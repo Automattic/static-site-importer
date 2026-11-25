@@ -6,7 +6,8 @@
 // that check, so this script gives each open transformer or importer pull
 // request's head the same replay and posts the verdict as the commit status
 // `import-loop/corpus`. Run it on a cadence (corpus-pr.json) on the machine
-// that holds the corpus; each head is measured once.
+// that holds the corpus; each head is measured once, and a regressed cell is
+// rechecked on the head and its trunk baseline so flicker is reported as flaky.
 //
 // Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--dry-run]
 import { execFileSync } from 'node:child_process';
@@ -15,27 +16,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck } from './corpus-check.mjs';
+import { metricSummary } from './corpus-metrics.mjs';
 import { mergedHead, repoClone } from './lib.mjs';
 
 export const CONTEXT = 'import-loop/corpus';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // The status a replay verdict posts: GitHub caps descriptions at 140 characters.
-export function corpusStatus({ failing, reasons }, sites) {
+// Structure and weight that moved against the trunk baseline follow the cell verdict.
+// Cells that flipped between runs (corpus-check.mjs) are counted as flaky, never failing.
+export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, sites) {
   const regressed = failing.flatMap((f) => f.corpus || []);
-  if (regressed.length) return { state: 'failure', description: `worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}`.slice(0, 140) };
+  const moved = structure.length ? `; ${metricSummary(structure)}` : '';
+  const flickered = flaky.length ? ` (${flaky.reduce((n, f) => n + f.cells.length, 0)} flaky: ${flaky.map((f) => f.site).join(', ')})` : '';
+  if (regressed.length) return { state: 'failure', description: `worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}${flickered}${moved}`.slice(0, 140) };
   if (reasons.length) return { state: 'error', description: reasons[0].slice(0, 140) };
-  return { state: 'success', description: `no regression on ${sites.length} corpus sites` };
+  return { state: 'success', description: `no regression on ${sites.length} corpus sites${flickered}${moved}`.slice(0, 140) };
 }
+
+// Whether a pull request's changed files reach the candidate the corpus imports with.
+export const touchesCandidate = (files, paths) => (files || []).some(({ path: file }) => paths.some((p) => file === p || file.startsWith(`${p}/`)));
 
 const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8', maxBuffer: 64 << 20 });
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
-function main() {
-  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
-  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--dry-run]');
+// Blocks Engine trunk tip, the latest importer release and a bare WordPress,
+// as both corpus cadences (this one and corpus-trunk.mjs) measure them.
+export function trunkSetup(runsDir, workName = 'corpus-pr') {
   const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
-  const runs = path.resolve(args.runs), work = path.join(runs, 'corpus-pr');
+  const runs = path.resolve(runsDir), work = path.join(runs, workName);
   fs.mkdirSync(work, { recursive: true });
   // Clones are fetched once per run; trunk is the transformer every importer head runs on.
   const clone = (name) => repoClone(repos[name].github, runs);
@@ -48,14 +57,29 @@ function main() {
   const bare = process.env.BARE_WP ? path.resolve(process.env.BARE_WP) : path.join(work, 'bare-wp');
   execFileSync('bash', [path.join(here, 'gates', 'bare-wp.sh'), bare], { stdio: ['ignore', 'ignore', 'inherit'] });
   const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip, bare_wp: bare } };
+  return { repos, work, clone, tip, trunk, release, triage };
+}
+
+function main() {
+  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
+  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--dry-run]');
+  const { repos, work, clone, tip, trunk, release, triage } = trunkSetup(args.runs);
 
   // Heads not yet measured, most recently updated first, at most --max per run.
   const pending = [];
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
-    for (const pr of JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', 'number,headRefOid,url,updatedAt'))) {
+    for (const pr of JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', 'number,headRefOid,url,updatedAt,files'))) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
-      if (!statuses.some((s) => s.context === CONTEXT && s.state !== 'pending')) pending.push({ name, repo, pr });
+      if (statuses.some((s) => s.context === CONTEXT && s.state !== 'pending')) continue;
+      // A head that changes none of the candidate's paths imports exactly as
+      // its base does: a replay measures only noise, so it passes unreplayed.
+      if (!touchesCandidate(pr.files, repo.candidate.paths)) {
+        log(pr.url, 'changes no candidate path; not replayed');
+        if (!args['dry-run']) gh('api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=changes no ${repo.candidate.slot} path; nothing to replay`);
+        continue;
+      }
+      pending.push({ name, repo, pr });
     }
   }
   pending.sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt));
@@ -80,6 +104,6 @@ function main() {
     if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${status.state}`, '-f', `context=${CONTEXT}`, '-f', `description=${status.description}`);
     fs.rmSync(head.dir, { recursive: true, force: true });
   }
-  console.log(JSON.stringify({ trunk, release, pending: pending.length, measured: heads.map((h) => ({ pr: h.key, ...corpusStatus(h.verdict, summary.sites || []) })), corpus: summary }));
+  console.log(JSON.stringify({ trunk, release, pending: pending.length, measured: heads.map((h) => ({ pr: h.key, ...corpusStatus(h.verdict, summary.sites || []), structure: h.verdict.structure || [] })), corpus: summary }));
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
