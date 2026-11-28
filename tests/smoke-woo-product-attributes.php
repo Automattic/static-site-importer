@@ -38,7 +38,7 @@ function wp_kses_post( string $value ): string {
 function post_type_exists( string $type ): bool {
 	return 'product' === $type; }
 function taxonomy_exists( string $taxonomy ): bool {
-	return 'product_cat' === $taxonomy || isset( $GLOBALS['taxonomies'][ $taxonomy ] ); }
+	return in_array( $taxonomy, array( 'product_cat', 'product_tag' ), true ) || isset( $GLOBALS['taxonomies'][ $taxonomy ] ); }
 function register_taxonomy( string $taxonomy ): void {
 	$GLOBALS['taxonomies'][ $taxonomy ] = true; }
 function get_page_by_path( string $slug, mixed $output = OBJECT, string $post_type = 'post' ): ?WP_Post {
