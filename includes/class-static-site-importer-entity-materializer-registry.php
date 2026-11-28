@@ -2557,12 +2557,12 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				// keep `image` a bare source path (e.g. the product-finding bridge).
 				$image['alt'] = trim( $product['image_alt'] );
 			}
-			foreach ( array( 'categories', 'source_selectors', 'tags' ) as $field ) {
+			foreach ( array( 'categories', 'source_selectors', 'tags', 'brands' ) as $field ) {
 				if ( ! array_key_exists( $field, $product ) ) {
 					continue;
 				}
 				$values = self::manifest_string_collection( $product[ $field ] );
-				if ( null === $values || ( 'tags' === $field && ! array_is_list( $values ) ) ) {
+				if ( null === $values || ( in_array( $field, array( 'tags', 'brands' ), true ) && ! array_is_list( $values ) ) ) {
 					$errors[] = array(
 						'path'    => $path_prefix . '.' . $field,
 						'message' => $field . ' must be an array of strings when provided.',
@@ -2657,7 +2657,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			if ( '' !== $price_label ) {
 				$summary['price_label'] = $price_label;
 			}
-			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'variants', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
+			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'brands', 'variants', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
 				if ( array_key_exists( $field, $product ) ) {
 					$summary[ $field ] = $product[ $field ];
 				}

@@ -644,27 +644,43 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				}
 			}
 
-			if ( isset( $manifest_product['tags'] ) ) {
-				$tag_ids = array();
-				foreach ( $manifest_product['tags'] as $tag ) {
-					$term = term_exists( $tag, 'product_tag' );
+			foreach ( array(
+				'tags'   => 'product_tag',
+				'brands' => 'product_brand',
+			) as $field => $taxonomy ) {
+				if ( ! isset( $manifest_product[ $field ] ) ) {
+					continue;
+				}
+				// WooCommerce registers `product_brand` since 9.6; an older store keeps the brand as a reported loss.
+				if ( ! taxonomy_exists( $taxonomy ) ) {
+					$losses[] = array(
+						'dimension'   => 'product',
+						'reason_code' => 'unsupported_product_taxonomy',
+						'taxonomy'    => $taxonomy,
+						'terms'       => array_values( $manifest_product[ $field ] ),
+					);
+					continue;
+				}
+				$term_ids = array();
+				foreach ( $manifest_product[ $field ] as $term_name ) {
+					$term = term_exists( $term_name, $taxonomy );
 					if ( ! $term ) {
-						$term = wp_insert_term( $tag, 'product_tag' );
+						$term = wp_insert_term( $term_name, $taxonomy );
 						if ( is_wp_error( $term ) ) {
 							// ssi-error-class: propagated
 							throw new RuntimeException( $term->get_error_message() );
 						}
 						$created_attributes['terms'][] = array(
-							'taxonomy' => 'product_tag',
+							'taxonomy' => $taxonomy,
 							'term_id'  => (int) $term['term_id'],
 						);
 					}
-					$tag_ids[] = (int) $term['term_id'];
+					$term_ids[] = (int) $term['term_id'];
 				}
-				$assigned = wp_set_object_terms( $product_id, $tag_ids, 'product_tag' );
+				$assigned = wp_set_object_terms( $product_id, $term_ids, $taxonomy );
 				if ( is_wp_error( $assigned ) ) {
 					// ssi-error-class: operational
-					throw new RuntimeException( 'Product tags could not be assigned.' );
+					throw new RuntimeException( 'Product ' . $field . ' could not be assigned.' );
 				}
 			}
 			foreach ( $variants as $variant ) {
@@ -790,6 +806,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'terms'           => wp_get_object_terms( $product_id, 'product_cat', array( 'fields' => 'ids' ) ),
 			'attribute_terms' => $attribute_terms,
 			'tags'            => taxonomy_exists( 'product_tag' ) ? wp_get_object_terms( $product_id, 'product_tag', array( 'fields' => 'ids' ) ) : array(),
+			'brands'          => taxonomy_exists( 'product_brand' ) ? wp_get_object_terms( $product_id, 'product_brand', array( 'fields' => 'ids' ) ) : array(),
 			'product_type'    => taxonomy_exists( 'product_type' ) ? wp_get_object_terms( $product_id, 'product_type', array( 'fields' => 'ids' ) ) : array(),
 		);
 	}
@@ -824,8 +841,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( is_wp_error( $terms ) ) {
 			$failures[] = 'product_terms_restore_failed'; }
 		foreach ( array(
-			'product_tag'  => 'tags',
-			'product_type' => 'product_type',
+			'product_tag'   => 'tags',
+			'product_brand' => 'brands',
+			'product_type'  => 'product_type',
 		) as $taxonomy => $key ) {
 			if ( taxonomy_exists( $taxonomy ) && is_wp_error( wp_set_object_terms( $product_id, array_map( 'intval', $before[ $key ] ?? array() ), $taxonomy ) ) ) {
 				$failures[] = 'product_terms_restore_failed';

@@ -86,6 +86,16 @@ foreach ( $ids as $index => $variation_id ) {
 $assert( ! isset( $GLOBALS['saved_products'][$ids[0]]->data['set_image_id'] ) && $parent->data['set_gallery_image_ids'][0] === $GLOBALS['saved_products'][$ids[1]]->data['set_image_id'], 'only differing variation image set, reusing gallery' );
 $tag_ids = wp_get_object_terms( $id, 'product_tag' );
 $assert( array( 'Everyday', 'Cotton' ) === array_map( static fn( int $term ): string => $GLOBALS['terms'][$term]['name'], $tag_ids ), 'product tags' );
+// Brands land on WooCommerce's product_brand taxonomy; a store without it keeps them as a loss.
+$branded = array( 'name' => 'Branded item', 'slug' => 'branded-item', 'regular_price' => '20.00', 'brands' => array( 'Acme', 'Acme Pro' ) );
+$branded_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $branded ) );
+$assert( array() === wp_get_object_terms( $branded_report['products'][0]['id'], 'product_brand' ) && 'product_brand' === ( $branded_report['products'][0]['losses'][0]['taxonomy'] ?? '' ), 'brands without product_brand are a loss', $branded_report );
+Static_Site_Importer_Woo_Product_Seeder::rollback( $branded_report );
+register_taxonomy( 'product_brand' );
+$branded['slug'] = 'branded-item-2';
+$branded_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $branded ) );
+$assert( array( 'Acme', 'Acme Pro' ) === array_map( static fn( int $term ): string => $GLOBALS['terms'][$term]['name'], wp_get_object_terms( $branded_report['products'][0]['id'], 'product_brand' ) ), 'product brands', $branded_report );
+Static_Site_Importer_Woo_Product_Seeder::rollback( $branded_report );
 $rollback = Static_Site_Importer_Woo_Product_Seeder::rollback( $report );
 $assert( 'rolled_back' === $rollback['status'] && empty( $GLOBALS['products'] ) && empty( $GLOBALS['terms'] ) && empty( $GLOBALS['attributes'] ), 'rollback removes parent, variations, images, tags and attributes', $rollback );
 
@@ -99,7 +109,7 @@ foreach ( array( 'bad', array( array( 'regular_price' => '20.00' ) ), array( $ro
 	$simple = $GLOBALS['saved_products'][$seeded['products'][0]['id']];
 	$assert( WC_Product_Simple::class === get_class( $simple ) && ! empty( $seeded['products'][0]['losses'] ), 'fallback seeds simple with loss' );
 }
-foreach ( array( 'sku' => 42, 'images' => array( array( 'src' => 'x', 'alt' => 42 ) ), 'tags' => array( 42 ), 'stock_status' => 'unknown', 'sale_price' => 42 ) as $field => $bad_value ) {
+foreach ( array( 'sku' => 42, 'images' => array( array( 'src' => 'x', 'alt' => 42 ) ), 'tags' => array( 42 ), 'brands' => array( '' ), 'stock_status' => 'unknown', 'sale_price' => 42 ) as $field => $bad_value ) {
 	$bad = $row;
 	$bad[$field] = $bad_value;
 	$assert( ! empty( $validate( $bad )['errors'] ), 'malformed ' . $field . ' rejected' );
