@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ad830fc7064faa81eeb1df4863a7ff24",
+    "content-hash": "628fb46cc6fd2e2788fdc8e2d9a0655f",
     "packages": [
         {
             "name": "automattic/blocks-engine-figma-transformer",
@@ -43,16 +43,16 @@
         },
         {
             "name": "automattic/blocks-engine-php-transformer",
-            "version": "v0.52.13",
+            "version": "v0.52.14",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Automattic/blocks-engine-php-transformer.git",
-                "reference": "6403dd563067f246960000a6b50a1e4db04f2ca9"
+                "reference": "8a0ac590058517a4384b54ab69ae6b51d20f5347"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Automattic/blocks-engine-php-transformer/zipball/6403dd563067f246960000a6b50a1e4db04f2ca9",
-                "reference": "6403dd563067f246960000a6b50a1e4db04f2ca9",
+                "url": "https://api.github.com/repos/Automattic/blocks-engine-php-transformer/zipball/8a0ac590058517a4384b54ab69ae6b51d20f5347",
+                "reference": "8a0ac590058517a4384b54ab69ae6b51d20f5347",
                 "shasum": ""
             },
             "require": {
@@ -95,8 +95,8 @@
                 "issues": "https://github.com/Automattic/blocks-engine/issues",
                 "source": "https://github.com/Automattic/blocks-engine-php-transformer"
             },
-            "time": "2026-11-28T21:04:46+00:00",
-            "published-time": "2026-11-28T21:06:38+00:00"
+            "time": "2026-11-28T22:20:30+00:00",
+            "published-time": "2026-11-28T22:22:38+00:00"
         },
         {
             "name": "dflydev/dot-access-data",
