@@ -37,7 +37,7 @@ $artifact = array(
 $args     = array( 'slug' => 'ssi-slug-' . strtolower( wp_generate_password( 8, false, false ) ), 'name' => 'Slug collision fixture', 'activate' => false, 'defer_materialization_commit' => true );
 $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $artifact, $args );
 $assert( ! is_wp_error( $compiled ), 'Compilation failed: ' . ( is_wp_error( $compiled ) ? $compiled->get_error_message() : '' ) );
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 try {
 	$assert( 'completed' === $receipt['status'], 'Import failed: ' . wp_json_encode( $receipt ) );
 	$state       = $receipt['transaction']->state;

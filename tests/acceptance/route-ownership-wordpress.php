@@ -116,7 +116,7 @@ if ( 'rollback' === $phase ) {
 		)
 	);
 	$assert( ! is_wp_error( $compiled ), 'Rollback probe compiles.' );
-	$failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+	$failed = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 	$assert( 'rolled_back' === ( $failed['rollback']['status'] ?? '' ), 'Late failure restores native route and registered SEO fields.' );
 }
 if ( 'switch' === $phase ) {

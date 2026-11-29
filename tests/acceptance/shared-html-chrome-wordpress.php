@@ -39,7 +39,7 @@ if ( $candidate ) {
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/rest.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-direct-artifact-import.php';
 wp_set_current_user( 1 );
 chrome_assert( '8.3.32' === PHP_VERSION && '7.1.2' === get_bloginfo( 'version' ), 'Proof requires WordPress7.1.2/PHP8.3.32' );
@@ -259,7 +259,7 @@ foreach ( defined( 'SSI_SHARED_CHROME_ROOT' ) ? array( SSI_SHARED_CHROME_ROOT ) 
 			'pages' => array_column( $compiled['plan']['pages'], 'source_path' ),
 			'parts' => array_map( static fn( $part ) => array_intersect_key( $part, array_flip( array( 'slug', 'area', 'placement', 'source_path' ) ) ), $compiled['plan']['template_parts'] ),
 		) ) );
-		$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 		chrome_assert( 'completed' === ( $receipt['status'] ?? '' ), 'Materialization: ' . wp_json_encode( $receipt['errors'] ?? array() ) );
 		$ids = array_values( array_diff( chrome_pages(), $before ) );
 		chrome_assert( 2 === count( $ids ), 'Only two real page records may be written' );

@@ -24,7 +24,7 @@ if ( ! $release_package_mode ) {
 }
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 if ( $release_package_mode ) {
 	require_once '/wordpress/wp-content/plugins/static-site-importer/tests/acceptance/taxonomy-release-package-proof.php';
 	$release_package_proof = ssi_taxonomy_release_package_proof();
@@ -158,7 +158,7 @@ if ( $expected_members !== $proven_members ) {
 		),
 	);
 }
-$receipt          = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $compiled['args'] );
+$receipt          = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $compiled['args'] );
 $import_completed = 'completed' === ( $receipt['status'] ?? '' );
 if ( ! $import_completed ) {
 	$acceptance_issues[]     = array(

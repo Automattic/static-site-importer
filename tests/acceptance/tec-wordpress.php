@@ -247,10 +247,10 @@ $failure_args                  = array(
 $runtime                       = static_site_importer_source_runtime( $changed['source'] );
 $planning                      = Static_Site_Importer_Canonical_Import_Service::plan_artifact( $runtime['artifact'], $failure_args, 'files', array() );
 ssi_tec_assert( ! empty( $planning['success'] ), 'The real compiler produces a canonical rollback candidate.' );
-$prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization( $planning['plan'], $failure_args );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $planning['plan'], $failure_args );
 ssi_tec_assert( 'prepared' === $prepared['status'], 'The canonical rollback candidate passes destination preparation.' );
 $lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $planning['plan'], $failure_args );
-$failure   = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared_lifecycle( $prepared, $lifecycle, null, array(), array( 'strategy' => 'block' ) );
+$failure   = Static_Site_Importer_Prepared_Plan_Application::materialize( $prepared, $lifecycle, null, array(), array( 'strategy' => 'block' ) );
 ssi_tec_assert( is_wp_error( $failure ), 'A late injected failure rejects the migration through the trusted materialization seam.' );
 ssi_tec_assert( get_post_field( 'post_content', $future ) === $before['content'] && get_post_field( 'post_title', $future ) === $before['title'] && get_post_meta( $future, '_EventStartDateUTC', true ) === $before['start'] && (int) get_post_thumbnail_id( $future ) === $before['thumbnail'], 'Provider compensation restores content, dates, title and image after a late failure.' );
 $ownership        = get_option( Static_Site_Importer_Redirection_Materializer::OWNERSHIP_OPTION, array() );

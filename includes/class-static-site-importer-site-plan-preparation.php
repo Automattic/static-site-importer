@@ -14,6 +14,31 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime as Blocks_Engine_WordPress_Runtime;
 
+if ( ! class_exists( 'Static_Site_Importer_Stylesheet_Materializer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-stylesheet-materializer.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Protected_Page_Policy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-protected-page-policy.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Default_Content' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-default-content.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Theme_Materialization_Strategy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-theme-materialization-strategy.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Import_Destination' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-import-destination.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Current_Site_Capabilities' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-current-site-capabilities.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Quality_Budget_Admission' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-quality-budget-admission.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Classic_Theme_Projection' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-classic-theme-projection.php';
+}
+
 require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 require_once __DIR__ . '/class-static-site-importer-footer-overlay-order.php';
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';

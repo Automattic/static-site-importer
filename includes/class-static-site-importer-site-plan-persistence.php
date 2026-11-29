@@ -9,6 +9,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Receipt' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-site-plan-receipt.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Route_Document_Metadata' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-document-metadata.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Route_Head_Metadata' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-head-metadata.php';
+}
+
+if ( ! class_exists( 'Static_Site_Importer_Media_Library_Materializer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-media-library-materializer.php';
+}
+
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
 require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
 require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
@@ -64,8 +78,29 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		'/(\'(?:url|href|action)\'\s*:\s*\')([^\']+)(\')/i',
 	);
 
+	/**
+	 * Materialize a fully canonical v2 plan. Compilation and plan validation belong to Blocks Engine.
+	 *
+	 * @param array<string,mixed> $plan Canonical v2 plan.
+	 * @param array<string,mixed> $args Materialization options.
+	 * @return array<string,mixed> Receipt.
+	 */
+	public static function materialize( array $plan, array $args = array() ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
+		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
+		if ( 'prepared' !== ( $prepared['status'] ?? '' ) ) {
+			return $prepared['receipt'];
+		}
+		return self::materialize_prepared( $prepared );
+	}
+
 	/** @param array<string,mixed> $prepared @return array<string,mixed> */
 	public static function materialize_prepared( array $prepared ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
 		if ( ! defined( 'WP_IMPORTING' ) ) {
 			define( 'WP_IMPORTING', true );
 		}

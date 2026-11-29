@@ -77,9 +77,9 @@ $prepared = $compiled['args'];
 $prepared['activate'] = true;
 $prepared['overwrite'] = true;
 $prepared['defer_materialization_commit'] = true;
-$deferred = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $prepared );
+$deferred = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $prepared );
 $assert( ! is_wp_error( $deferred ), 'Deferred materialization succeeds.' );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $deferred, 'consent_acceptance' );
+Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $deferred, 'consent_acceptance' );
 $assert( false === get_option( 'cookie_consent_template', false ), 'Rollback removes newly created option.' );
 // Leave the site imported for the browser acceptance.
 Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
