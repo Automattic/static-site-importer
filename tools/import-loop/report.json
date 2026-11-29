@@ -1,0 +1,24 @@
+{
+  "schema": "homeboy/workflow/v1",
+  "id": "import-loop-report",
+  "inputs": {
+    "message": {
+      "required": true
+    }
+  },
+  "budget": {
+    "max_step_runs": 1,
+    "deadline": "10m"
+  },
+  "steps": [
+    {
+      "id": "report",
+      "capacity": "none",
+      "timeout": "1m",
+      "exec": {
+        "program": "node",
+        "args": ["-e", "require('fs').writeFileSync(process.env.HOMEBOY_STEP_OUTPUT, JSON.stringify({ message: process.argv[1] }))", "{{inputs.message}}"]
+      }
+    }
+  ]
+}
