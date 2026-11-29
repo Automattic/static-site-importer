@@ -427,7 +427,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( '' === $region || '' === $grid_markup || 1 !== substr_count( $region, $grid_anchor ) ) {
 			return '';
 		}
-		$region = str_replace( $grid_anchor, $grid_markup . ( $paged ? self::PAGINATION : '' ), $region );
+		// The archive pages through the whole catalog at the source page's size.
+		$region = str_replace( $grid_anchor, $grid_markup . ( $paged || ! $page ? self::PAGINATION : '' ), $region );
 
 		$controls = array();
 		foreach ( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array() as $control ) {
@@ -475,6 +476,9 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'collection' => 'woocommerce/product-collection/product-catalog',
 			'className'  => Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS,
 		);
+		if ( ! $page && ! empty( $grid['items'] ) ) {
+			$attrs['query']['perPage'] = count( $grid['items'] );
+		}
 		if ( $paged ) {
 			// Page 1 is the source page: its products carry menu orders below the
 			// rest of the term, which follows in catalog order (menu order, then title).
@@ -914,8 +918,34 @@ document.addEventListener('click', function (event) {
 JS;
 	}
 
-	/** A source listing shows every product at once, so its archive has one page. */
+	/**
+	 * The designed archive pages at its collection's `perPage`, the source
+	 * listing's page size; WooCommerce reads an inheriting collection's page
+	 * size from the main query.
+	 */
 	public static function archive_per_page( mixed $per_page ): mixed {
-		return self::theme_designs_product_archive() ? -1 : $per_page;
+		$template = self::theme_designs_product_archive() ? (string) file_get_contents( get_theme_file_path( self::ARCHIVE_TEMPLATE ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- The theme's own template.
+		foreach ( '' === $template ? array() : parse_blocks( $template ) as $block ) {
+			$size = self::collection_per_page( $block );
+			if ( $size > 0 ) {
+				return $size;
+			}
+		}
+		return $per_page;
+	}
+
+	/** The first inheriting product collection's `perPage` in a block tree, or 0. */
+	private static function collection_per_page( array $block ): int {
+		$query = $block['attrs']['query'] ?? array();
+		if ( 'woocommerce/product-collection' === ( $block['blockName'] ?? '' ) && is_array( $query ) && ! empty( $query['inherit'] ) ) {
+			return max( 0, (int) ( $query['perPage'] ?? 0 ) );
+		}
+		foreach ( $block['innerBlocks'] ?? array() as $inner ) {
+			$size = is_array( $inner ) ? self::collection_per_page( $inner ) : 0;
+			if ( $size > 0 ) {
+				return $size;
+			}
+		}
+		return 0;
 	}
 }

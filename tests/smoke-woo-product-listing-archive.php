@@ -523,11 +523,14 @@ $archive = array_values( array_filter( $prepared['writes'], static fn( array $wr
 $data    = (string) ( $archive[0]['payload']['data'] ?? '' );
 $assert( 1 === count( $archive ) && ! str_contains( $data, 'wp:template-part' ) && str_contains( $data, '<!-- wp:heading -->' ) && str_contains( $data, '<!-- wp:woocommerce/product-collection' ) && ! str_contains( $data, 'wp:post-content' ) && hash( 'sha256', $data ) === $archive[0]['payload_hash'], 'listing-page-is-written-as-the-archive-product-template', $data );
 
-// --- 6. The archive lists every product with the shop page's styles.
+// --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
-// Any readable file stands in for the written template.
+$GLOBALS['ssi_listing_theme_file'] = (string) tempnam( sys_get_temp_dir(), 'ssi-archive' );
+file_put_contents( $GLOBALS['ssi_listing_theme_file'], $data );
+$source_size = count( $grid['items'] );
+$assert( $source_size > 0 && $source_size === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) && str_contains( $data, '<!-- wp:query-pagination ' ), 'designed-archive-pages-at-the-source-page-size', (string) Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) );
+unlink( $GLOBALS['ssi_listing_theme_file'] );
 $GLOBALS['ssi_listing_theme_file'] = __FILE__;
-$assert( -1 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'designed-archive-shows-every-product' );
 
 // --- 7. A wired control renders the requested archive state.
 $render               = static fn( mixed $block ): string => ! is_array( $block ) ? '' : Static_Site_Importer_Woo_Product_Listing_Materializer::render_control( render_block_stub( $block ), $block );
