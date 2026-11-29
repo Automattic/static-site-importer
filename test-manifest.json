@@ -201,6 +201,7 @@
     { "path": "tests/smoke-redirection-theme-permalinks.php", "environment": "wordpress-runtime" },
     { "path": "tests/woo-authored-shop-page-portable.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-woo-product-listing-page-collection.php", "environment": "wordpress-runtime" },
+    { "path": "tests/smoke-woo-product-category-paths.php", "environment": "operator-only", "reason": "Seeds and rolls back real WooCommerce category terms to prove term_exists/wp_insert_term parent semantics; run with STATIC_SITE_IMPORTER_WP_ROOT pointing at an installed WordPress with WooCommerce active, or via wp eval-file." },
     { "path": "tests/smoke-product-grid-runtime-flatten.php", "environment": "standalone-php" },
     { "path": "tests/smoke-source-findings.php", "environment": "standalone-php" },
     { "path": "tests/smoke-source-findings-equivalence.php", "environment": "standalone-php" },

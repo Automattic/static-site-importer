@@ -178,6 +178,44 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	}
 
 	/**
+	 * The seeded category this listing shows. The product seeder names it
+	 * after the listing (by name or slug); among same-named categories under
+	 * different parents, the listing's own holds the most of its products.
+	 *
+	 * @param array<string,mixed> $category    Listing category name and slug.
+	 * @param array<int,int>      $product_ids Products on the listing.
+	 */
+	private static function seeded_category( array $category, array $product_ids ): ?WP_Term {
+		if ( empty( $product_ids ) ) {
+			return null;
+		}
+		$terms = get_terms(
+			array(
+				'taxonomy'   => 'product_cat',
+				'object_ids' => $product_ids,
+				'hide_empty' => false,
+			)
+		);
+		$best  = null;
+		$share = 0;
+		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+			$names = array( $term->name, sanitize_title( $term->name ) );
+			if ( ! in_array( (string) $category['name'], $names, true ) && ! in_array( (string) $category['slug'], $names, true ) ) {
+				continue;
+			}
+			$held = 0;
+			foreach ( $product_ids as $id ) {
+				$held += has_term( (int) $term->term_id, 'product_cat', $id ) ? 1 : 0;
+			}
+			if ( $held > $share ) {
+				$best  = $term;
+				$share = $held;
+			}
+		}
+		return $best;
+	}
+
+	/**
 	 * Ensure the listing category and append grid membership, retaining a rollback receipt.
 	 *
 	 * @param array<string,mixed> $listing Prepared listing.
@@ -185,10 +223,10 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 */
 	private static function materialize_category( array $listing ): array {
 		$category = $listing['category'];
-		$term     = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
+		$ids      = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
+		$term     = self::seeded_category( $category, array_keys( $ids ) );
 		if ( ! $term instanceof WP_Term ) {
-			// The product seeder names the same category after the listing.
-			$term = get_term_by( 'name', (string) $category['name'], 'product_cat' );
+			$term = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
 		}
 		$created = false;
 		if ( $term instanceof WP_Term ) {
@@ -207,7 +245,6 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'assigned_product_ids' => array(),
 			'added_product_ids'    => array(),
 		);
-		$ids = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
 		foreach ( array_keys( $ids ) as $id ) {
 			$existing = has_term( $term_id, 'product_cat', $id );
 			$assigned = wp_set_object_terms( $id, $term_id, 'product_cat', true );

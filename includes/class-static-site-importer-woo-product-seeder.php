@@ -631,7 +631,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				);
 			}
 
-			$category_ids = self::ensure_category_ids( self::category_names( $manifest_product ), $created_terms );
+			$category_ids = self::ensure_category_ids( $manifest_product, $created_terms );
 			if ( is_wp_error( $category_ids ) ) {
 				// ssi-error-class: propagated
 				throw new RuntimeException( $category_ids->get_error_message() );
@@ -1262,15 +1262,36 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	}
 
 	/**
-	 * Ensure product categories exist and return term IDs.
+	 * Ensure the row's product categories exist and return term IDs.
 	 *
-	 * @param array<int, string> $category_names Category names.
-	 * @param array<int, int>    $created_terms Created term IDs, updated by reference.
+	 * A category path nests each name under the one before it, so same-named
+	 * categories under different parents stay distinct terms. The product joins
+	 * every category along the path, as it appears in each ancestor's listing.
+	 * Flat names a path already placed resolve to that path's term.
+	 *
+	 * @param array<string, mixed> $product       Product row.
+	 * @param array<int, int>      $created_terms Created term IDs, updated by reference.
 	 * @return array<int, int>|WP_Error
 	 */
-	private static function ensure_category_ids( array $category_names, array &$created_terms = array() ) {
+	private static function ensure_category_ids( array $product, array &$created_terms = array() ) {
 		$term_ids = array();
-		foreach ( $category_names as $category_name ) {
+		$placed   = array();
+		foreach ( is_array( $product['category_paths'] ?? null ) ? $product['category_paths'] : array() as $trail ) {
+			$parent = 0;
+			foreach ( is_array( $trail ) ? $trail : array() as $category_name ) {
+				$category_name = trim( (string) $category_name );
+				$parent        = self::ensure_category_id( $category_name, $created_terms, $parent );
+				if ( is_wp_error( $parent ) ) {
+					return $parent;
+				}
+				$term_ids[]               = $parent;
+				$placed[ $category_name ] = true;
+			}
+		}
+		foreach ( self::category_names( $product ) as $category_name ) {
+			if ( isset( $placed[ $category_name ] ) ) {
+				continue;
+			}
 			$term_id = self::ensure_category_id( $category_name, $created_terms );
 			if ( is_wp_error( $term_id ) ) {
 				return $term_id;
@@ -1281,13 +1302,17 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		return array_values( array_unique( array_filter( $term_ids ) ) );
 	}
 
-	/** @param array<int,int> $created_terms @return int|WP_Error */
-	private static function ensure_category_id( string $category_name, array &$created_terms ) {
+	/**
+	 * @param array<int,int> $created_terms
+	 * @param int|null       $parent_id Parent term ID for a path segment; null matches the name anywhere.
+	 * @return int|WP_Error
+	 */
+	private static function ensure_category_id( string $category_name, array &$created_terms, ?int $parent_id = null ) {
 		/** @var mixed $term */
-		$term    = term_exists( $category_name, 'product_cat' );
+		$term    = null === $parent_id ? term_exists( $category_name, 'product_cat' ) : term_exists( $category_name, 'product_cat', $parent_id );
 		$created = false;
 		if ( ! is_int( $term ) && ! is_array( $term ) ) {
-			$term    = wp_insert_term( $category_name, 'product_cat' );
+			$term    = null === $parent_id ? wp_insert_term( $category_name, 'product_cat' ) : wp_insert_term( $category_name, 'product_cat', array( 'parent' => $parent_id ) );
 			$created = true;
 			if ( is_wp_error( $term ) ) {
 				return $term;

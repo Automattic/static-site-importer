@@ -2582,6 +2582,23 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					}
 				}
 			}
+			// Each category path is a root-to-leaf trail of category names.
+			if ( isset( $product['category_paths'] ) ) {
+				$paths = is_array( $product['category_paths'] ) && array_is_list( $product['category_paths'] ) ? $product['category_paths'] : null;
+				foreach ( $paths ?? array() as $trail ) {
+					$names = is_array( $trail ) && array_is_list( $trail ) && ! empty( $trail ) ? self::manifest_string_collection( $trail ) : null;
+					if ( null === $names || in_array( '', array_map( 'trim', $names ), true ) ) {
+						$paths = null;
+						break;
+					}
+				}
+				if ( null === $paths ) {
+					$errors[] = array(
+						'path'    => $path_prefix . '.category_paths',
+						'message' => 'category_paths must be a list of non-empty lists of non-empty category names when provided.',
+					);
+				}
+			}
 			// A producer's single shopper-facing `category` joins `categories`.
 			if ( isset( $product['category'] ) ) {
 				if ( ! is_string( $product['category'] ) || '' === trim( $product['category'] ) ) {
@@ -2674,7 +2691,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			if ( '' !== $price_label ) {
 				$summary['price_label'] = $price_label;
 			}
-			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'brands', 'variants', 'options', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
+			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'category_paths', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'brands', 'variants', 'options', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
 				if ( array_key_exists( $field, $product ) ) {
 					$summary[ $field ] = $product[ $field ];
 				}

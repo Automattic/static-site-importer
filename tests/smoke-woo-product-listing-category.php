@@ -82,6 +82,9 @@ function get_term_by( string $field, string $slug, string $taxonomy ): WP_Term|f
 	}
 	return false;
 }
+function get_terms( array $args ): array {
+	return array_values( array_filter( $GLOBALS['ssi_category_terms'], static fn( WP_Term $term ): bool => (bool) array_filter( $args['object_ids'], static fn( int $id ): bool => has_term( $term->term_id, 'product_cat', $id ) ) ) );
+}
 function wp_insert_term( string $name, string $taxonomy, array $args ): array {
 	$id                                   = max( array_keys( $GLOBALS['ssi_category_terms'] ) ) + 1;
 	$GLOBALS['ssi_category_terms'][ $id ] = new WP_Term( $id, $name, $args['slug'] );
