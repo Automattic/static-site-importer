@@ -169,6 +169,37 @@ its step budget (`max_step_runs`, 400) only guards against a runaway pass; the
 `homeboy runs show <instance>` reports progress. Pass output lands in
 `<runs>/<slug>-p<N>-{eval,triage,confirm}/`.
 
+### Keep chains going (supervisor)
+
+A chain stops when triage has nothing left to cook, after `stop_unchanged`
+passes without progress, or when a pass fails. `supervise.json` is a Homeboy
+cadence that restarts it when that is worth doing. Every 15 minutes, while no
+import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
+(`<site>-s<N>`), in order, and does one thing:
+
+- relaunches it as `<site>-s<N+1>` when something its last pass depended on
+  changed since that pass scored: one of its triage issues closed or got
+  guidance (any comment that is not one of the loop's own notes), the loop's
+  tools changed on `origin/main`, or the capture client was released;
+- retries once a chain whose pass failed or ran out of budget;
+- otherwise reports once why the chain stopped, and once when a site is solved.
+
+A site whose last two relaunches did not reduce its blockers or occurrences is
+halted and reported; guidance on one of its issues lifts the halt. State lives
+in `<runs>/.supervisor.json`. Reports go through `report.json` to the given
+notification route, one message per decision:
+
+```sh
+homeboy workflow run tools/import-loop/supervise.json \
+  --input sites=base44-imb,lovable-apex --input runs_dir=<runs> \
+  --input tools_repo=<checkout> --input launcher=<program> \
+  --input notification_transport=discord.run-completion --input notification_route=<route>
+```
+
+The launcher is called as `<launcher> <site> <slug>`: `run.sh`, or a wrapper
+that sets its environment. `homeboy workflow cancel import-loop-supervisor`
+stops the supervisor.
+
 ## Regression attribution
 
 After evaluation, `bisect.mjs` runs alongside triage when `progress.added` is
