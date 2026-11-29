@@ -83,6 +83,14 @@ if ( $hp instanceof WP_Term && $dell instanceof WP_Term ) {
 	$listed  = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $listing ) ) );
 	$mapped  = $listed['product_listings'][0] ?? array();
 	$assert( $dell->term_id === (int) ( $mapped['term_id'] ?? 0 ) && empty( $mapped['term_created'] ), 'listing-maps-onto-its-own-same-named-category', (string) json_encode( $mapped ) );
+
+	// A de-duplicated source slug names no category; the listing still maps
+	// onto the most specific category its products share.
+	$listing['category']['slug'] = 'sas-1';
+	$deduped                     = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $listing ) ) );
+	$mapped                      = $deduped['product_listings'][0] ?? array();
+	$assert( $dell->term_id === (int) ( $mapped['term_id'] ?? 0 ) && empty( $mapped['term_created'] ), 'unnamed-listing-maps-onto-its-products-most-specific-category', (string) json_encode( $mapped ) );
+	Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $deduped );
 }
 
 $rolled = Static_Site_Importer_Woo_Product_Seeder::rollback( $report );
