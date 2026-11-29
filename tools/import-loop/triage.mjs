@@ -271,7 +271,7 @@ function unreleasedFix(issue) {
   if (repo === 'blocks-engine' || !bases[repo] || !repos[repo]) return null;
   if (!mergedFixes.has(repo)) mergedFixes.set(repo, JSON.parse(gh('pr', 'list', '-R', repos[repo].github, '--state', 'merged', '--json', 'url,headRefName,mergeCommit', '-L', '100')));
   const fixes = mergedFixes.get(repo).filter((pr) => pr.headRefName.match(/^fix\/issue-(\d+)-/)?.[1] === String(issue.number) && pr.mergeCommit?.oid);
-  return fixes.find((pr) => ['ahead', 'diverged'].includes(gh('api', `repos/${repos[repo].github}/compare/${bases[repo]}...${pr.mergeCommit.oid}`, '--jq', '.status').trim()))?.url || null;
+  return fixes.find((pr) => ['ahead', 'diverged'].includes(gh('api', `repos/${repos[repo].github}/compare/${bases[repo]}...${pr.mergeCommit.oid}`, '--jq', '.status').trim())) || null;
 }
 
 const tracked = [];
@@ -287,7 +287,8 @@ for (const finding of blockers) {
   if (awaiting) {
     // The fix merged but the release this pass measured predates it: the pass
     // cannot tell whether it holds, so the finding waits for that release.
-    entry = { status: 'untracked', issue_url: issue.url, number: issue.number, filed: false, reason: `awaiting release: ${awaiting} merged after ${issue.repository.name} ${bases[issue.repository.name].slice(0, 8)}, the release this pass measured` };
+    // The next pass's import waits for a release that carries it (import.sh).
+    entry = { status: 'untracked', issue_url: issue.url, number: issue.number, filed: false, awaiting_release: { repo: issue.repository.name, pr: awaiting.url, commit: awaiting.mergeCommit.oid }, reason: `awaiting release: ${awaiting.url} merged after ${issue.repository.name} ${bases[issue.repository.name].slice(0, 8)}, the release this pass measured` };
   }
   else if (rerouted && repos[rerouted.repo] && rerouted.repo !== issue.repository.name) entry = reroute(finding, issue, rerouted);
   else if (issue?.state === 'open') entry = { status: 'tracked', issue_url: issue.url, number: issue.number, filed: false };
@@ -689,9 +690,10 @@ const output = {
   excepted: tracked.filter((item) => item.excepted).map(({ issue_url, excepted, near_miss }) => ({ issue_url, ...excepted, ...(near_miss ? { near_miss } : {}) })),
   design: tracked.filter((item) => item.design).map(({ issue_url, design }) => ({ issue_url, round: design })),
   rerouted: tracked.filter((item) => item.rerouted_from).map(({ issue_url, rerouted_from }) => ({ issue_url, from: rerouted_from })),
-  // The next pass re-imports once this pass's fixes ship; Homeboy's next_pass
-  // stops the chain when evaluate's blocker signatures repeat.
-  continue: blockers.length > 0 && tracked.some((item) => !item.excepted),
+  // The next pass re-imports once this pass's fixes ship, merged or awaiting a
+  // release; Homeboy's next_pass stops the chain when evaluate's blocker
+  // signatures repeat.
+  continue: blockers.length > 0 && (tracked.some((item) => !item.excepted) || untracked.some((item) => item.awaiting_release)),
 };
 const triagePath = path.join(args.work, 'triage.json');
 fs.writeFileSync(triagePath, JSON.stringify(output, null, 2));

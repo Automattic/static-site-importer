@@ -77,7 +77,7 @@
     },
     {
       "id": "import",
-      "timeout": "60m",
+      "timeout": "105m",
       "retry": {
         "max": 8,
         "on": [
