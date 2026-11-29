@@ -828,6 +828,15 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				throw new InvalidArgumentException( 'file_conflict' );
 			}
 		}
+		// Overlay-only targets (per-form stylesheets) have no plan write to guard them.
+		$planned_paths = array_map( static fn( array $write ): string => $state['theme_dir'] . '/' . (string) ( $write['target_path'] ?? '' ), $state['resolved']['writes'] );
+		foreach ( array_diff( array_map( 'strval', array_keys( $overlay_writes ) ), $planned_paths ) as $path ) {
+			$composed = $state['composed_theme_writes'][ $path ] ?? $overlay_writes[ $path ];
+			if ( is_dir( $path ) || ( file_exists( $path ) && ! $overwrite && ! self::theme_belongs_to_run( $state['theme_dir'], $import_run_id ) && Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) !== hash( 'sha256', $composed ) ) ) {
+				// ssi-error-class: integrity
+				throw new InvalidArgumentException( 'provider_layout_overlay_rejected' );
+			}
+		}
 		foreach ( $state['report_destinations'] ?? array() as $path ) {
 			$parent = is_string( $path ) ? dirname( $path ) : '';
 			while ( '' !== $parent && ! file_exists( $parent ) ) {
