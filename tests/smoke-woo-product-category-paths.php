@@ -69,6 +69,24 @@ if ( $hp instanceof WP_Term && $dell instanceof WP_Term ) {
 	$assert( 1 === count( get_terms( array( 'taxonomy' => 'product_cat', 'name' => $root, 'hide_empty' => false ) ) ), 'the-shared-root-is-created-once' );
 	$assert( has_term( $hp_brand->term_id, 'product_cat', (int) $ids[ 'hp-' . $run ] ), 'products-join-every-category-along-their-path' );
 
+	// A category route without a captured page links to its seeded archive; an unseeded trail stays unresolved.
+	$category_routes = Static_Site_Importer_Site_Plan_Persistence::product_category_routes(
+		array(
+			array(
+				'path'         => array( $root, 'Dell', 'SAS' ),
+				'source_route' => '/shop/drives/dell/sas/',
+			),
+			array(
+				'path'         => array( $root, 'Lenovo', 'SAS' ),
+				'source_route' => '/shop/drives/lenovo/sas/',
+			),
+		)
+	);
+	$unresolved      = array();
+	$linked          = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="https://source.example/shop/drives/dell/sas/">Dell SAS</a><a href="https://source.example/shop/drives/lenovo/sas/">Lenovo SAS</a>', $category_routes, $unresolved, 'https://source.example/' );
+	$dell_archive    = wp_make_link_relative( get_term_link( $dell->term_id, 'product_cat' ) );
+	$assert( str_contains( $linked, 'href="' . $dell_archive . '"' ) && str_contains( $linked, 'https://source.example/shop/drives/lenovo/sas/' ), 'category-source-routes-link-to-their-seeded-archive', $linked );
+
 	// The Dell SAS listing maps onto Dell's SAS, not the first "SAS" seeded.
 	$listing = array(
 		'source_path' => 'dell-sas.html',

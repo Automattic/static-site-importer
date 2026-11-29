@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -75,9 +75,10 @@ final class Static_Site_Importer_Content_Index {
 		}
 		if ( null === $index ) {
 			return array(
-				'artifact' => $artifact,
-				'aliases'  => array(),
-				'findings' => array(),
+				'artifact'           => $artifact,
+				'aliases'            => array(),
+				'findings'           => array(),
+				'product_categories' => array(),
 			);
 		}
 
@@ -219,11 +220,34 @@ final class Static_Site_Importer_Content_Index {
 		}
 
 		return array(
-			'artifact' => $artifact,
+			'artifact'           => $artifact,
 			// Same-site, de-duplicated and self-redirect-free, like `_redirects`.
-			'aliases'  => Static_Site_Importer_Redirects_Manifest::parse( implode( "\n", $rules ) ),
-			'findings' => $findings,
+			'aliases'            => Static_Site_Importer_Redirects_Manifest::parse( implode( "\n", $rules ) ),
+			'findings'           => $findings,
+			'product_categories' => self::product_categories( $index['product_categories'] ?? null ),
 		);
+	}
+
+	/**
+	 * Catalog categories the producer lists with their source routes, so links
+	 * to category routes without captured pages still reach the seeded term.
+	 *
+	 * @param mixed $categories `product_categories` from the content index.
+	 * @return array<int,array{path:array<int,string>,source_route:string}>
+	 */
+	private static function product_categories( mixed $categories ): array {
+		$valid = array();
+		foreach ( is_array( $categories ) ? $categories : array() as $category ) {
+			$path  = is_array( $category ) && is_array( $category['path'] ?? null ) && array_is_list( $category['path'] ) ? array_map( static fn( mixed $name ): string => is_string( $name ) ? trim( $name ) : '', $category['path'] ) : array();
+			$route = is_array( $category ) && is_string( $category['source_route'] ?? null ) ? $category['source_route'] : '';
+			if ( array() !== $path && ! in_array( '', $path, true ) && str_starts_with( $route, '/' ) ) {
+				$valid[] = array(
+					'path'         => $path,
+					'source_route' => $route,
+				);
+			}
+		}
+		return $valid;
 	}
 
 	/**
