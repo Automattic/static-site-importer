@@ -365,6 +365,7 @@
     "static_site_importer_direct_artifact_payload_reference_invalid": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_direct_artifact_payload_unavailable": { "class": "operational", "owning_layer": "static-site-importer" },
     "static_site_importer_direct_artifact_phase_failed": { "class": "propagated", "owning_layer": "blocks-engine" },
+    "static_site_importer_direct_artifact_runtime_unavailable": { "class": "operational", "owning_layer": "wordpress" },
     "static_site_importer_direct_artifact_receipt_invalid": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_direct_artifact_receipt_set_mismatch": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_recompose_checkpoints_unavailable": { "class": "operational", "owning_layer": "static-site-importer" },

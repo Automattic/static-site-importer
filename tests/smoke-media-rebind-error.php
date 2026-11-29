@@ -16,15 +16,17 @@ class WP_Error {
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
+function wp_defer_term_counting( $defer ) {}
+function wp_defer_comment_counting( $defer ) {}
+function do_action( $hook ) {}
+function add_filter( $hook, $callback, $priority = 10, $args = 1 ) { return true; }
+function remove_filter( $hook, $callback, $priority = 10 ) { return true; }
 
 class Static_Site_Importer_Current_Site_Capabilities {
 	public static function check_plan( $state ) { return true; }
 }
 class Static_Site_Importer_Media_Library_Materializer {
 	public static function resolve_plan_assets( $state ) { return array( 'image' => array( 'id' => 1, 'url' => 'https://example.org/image.png' ) ); }
-}
-class Static_Site_Importer_WordPress_Site_Plan_Materializer {
-	const RECEIPT_SCHEMA = 'static-site-importer/wordpress-site-plan-receipt/v1';
 }
 class Static_Site_Importer_Site_Plan_Preparation {
 	public static $reject_refresh = false;
@@ -69,12 +71,11 @@ $state = array(
 	'theme_materialization' => array(),
 );
 $reason = 'WordPress site plan webfont SVG consumer is detached from canonical assets or writes.';
-$materialize = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'materialize_prepared_state' );
 foreach ( array( false, true ) as $reject_refresh ) {
 	Static_Site_Importer_Site_Plan_Preparation::$reject_refresh = $reject_refresh;
 	foreach ( array( $reason, $reason . ' /srv/private/secret.php token=supersecret https://private.example/secret ' . str_repeat( 'padding ', 200 ) ) as $detail ) {
 		Static_Site_Importer_Site_Plan_Preparation::$reason = $detail;
-		$receipt = $materialize->invoke( null, $state );
+		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $state );
 		$error = $receipt['errors'][0];
 		$assert( 'media_library_resolution_failed' === $error['code'], 'Stable media failure code must survive.' );
 		$assert( str_contains( $error['message'], $reason ), 'Public error must state the rejected rebind reason: ' . $error['message'] );

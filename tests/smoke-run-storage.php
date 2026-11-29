@@ -118,12 +118,6 @@ foreach ( $roots as $label => $root ) {
 	$assert( str_starts_with( $root, WP_CONTENT_DIR . '/static-site-importer' ), $label . '-under-private-root', $root );
 }
 
-// The legacy root stays resolvable so scheduled sweeps can still drain it.
-$assert(
-	$inside_uploads( Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/direct-artifact-imports' ),
-	'legacy-root-still-resolvable',
-	Static_Site_Importer_Run_Storage::legacy_uploads_root()
-);
 
 // Hosts can relocate every working directory with one filter.
 $relocated = sys_get_temp_dir() . '/ssi-run-storage-relocated-' . getmypid();

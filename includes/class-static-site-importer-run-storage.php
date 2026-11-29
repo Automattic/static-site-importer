@@ -47,34 +47,9 @@ final class Static_Site_Importer_Run_Storage {
 		return function_exists( 'apply_filters' ) ? (string) apply_filters( 'static_site_importer_run_storage_root', $root ) : $root;
 	}
 
-	/**
-	 * The uploads-based root earlier releases wrote to.
-	 *
-	 * Retained so scheduled expiry sweeps still reach state an upgraded site
-	 * left behind, and as the fallback when `wp-content` cannot be written.
-	 *
-	 * @return string
-	 */
-	public static function legacy_uploads_root(): string {
-		$uploads = function_exists( 'wp_upload_dir' ) ? wp_upload_dir() : array();
-		$basedir = trim( $uploads['basedir'] ?? '' );
-		return rtrim( '' !== $basedir ? $basedir : sys_get_temp_dir(), '/\\' ) . '/' . self::DIRECTORY;
-	}
-
-	/**
-	 * Prefer a private directory beside the media library, not inside it.
-	 *
-	 * @return string
-	 */
+	/** Resolve the private default; hosts with read-only content can configure another root. */
 	private static function default_root(): string {
-		$content = defined( 'WP_CONTENT_DIR' ) ? rtrim( WP_CONTENT_DIR, '/\\' ) : '';
-		if ( '' === $content ) {
-			return self::legacy_uploads_root();
-		}
-		$private = $content . '/' . self::DIRECTORY;
-		if ( is_dir( $private ) ) {
-			return $private;
-		}
-		return is_dir( $content ) && is_writable( $content ) ? $private : self::legacy_uploads_root(); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Chooses the importer-owned working root without initializing a global filesystem transport.
+		$content = defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : sys_get_temp_dir();
+		return rtrim( $content, '/\\' ) . '/' . self::DIRECTORY;
 	}
 }

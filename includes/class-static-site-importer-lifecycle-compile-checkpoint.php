@@ -210,12 +210,6 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 		if ( wp_mkdir_p( $root ) ) {
 			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $root );
 		}
-		// Sites upgraded from a release that stored checkpoints in the media
-		// library keep their expiry sweep until that tree drains.
-		$legacy = Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/lifecycle-checkpoints';
-		if ( $legacy !== $root && is_dir( $legacy ) ) {
-			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $legacy );
-		}
 	}
 
 	public static function current_owner(): string {

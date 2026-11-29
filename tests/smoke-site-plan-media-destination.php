@@ -13,7 +13,8 @@ if ( ! function_exists( 'wp_insert_attachment' ) ) {
 }
 require_once dirname( __DIR__ ) . '/static-site-importer.php';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -151,7 +152,7 @@ try {
 	$assert( $references_attachment, 'Dual-use CSS must reference the attachment URL.' );
 	// A repeated import reuses the content-addressed attachments. Its rollback
 	// must restore content without deleting media owned by the first import.
-	$repeat = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array_merge( $args, array( 'overwrite' => true ) ) );
+	$repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array_merge( $args, array( 'overwrite' => true ) ) );
 	$assert( 'completed' === $repeat['status'] && empty( $repeat['transaction']->state['applied']['attachments'] ), 'Reimport must reuse attachments: ' . wp_json_encode( $repeat['errors'] ?? array() ) );
 	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $repeat, 'smoke_reimport_cleanup' );
 	foreach ( $ids as $id ) {
@@ -172,7 +173,7 @@ $failure_args = array_merge(
 		'inject_materialization_failure' => 'font_verification',
 	)
 );
-$failed       = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $failure_args );
+$failed       = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $failure_args );
 $assert( 'completed' !== $failed['status'], 'Injected failure must reject the import.' );
 foreach ( array( 'block.png', 'dual.png' ) as $source ) {
 	$remaining = get_posts(

@@ -8,7 +8,7 @@ if ( ! defined( 'ABSPATH' ) || '1' !== getenv( 'SSI_THEME_METADATA_DISPOSABLE' )
 require_once WP_CONTENT_DIR . '/plugins/static-site-importer/vendor/autoload.php';
 require_once WP_CONTENT_DIR . '/plugins/static-site-importer/static-site-importer.php';
 require_once WP_CONTENT_DIR . '/plugins/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once WP_CONTENT_DIR . '/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once WP_CONTENT_DIR . '/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 require_once WP_CONTENT_DIR . '/plugins/static-site-importer/includes/class-static-site-importer-theme-exporter.php';
 
 $assert     = static function ( bool $condition, string $message ): void {
@@ -49,7 +49,7 @@ $compiled   = Static_Site_Importer_Compilation_Preparation::compile_website_arti
 	)
 );
 $assert( ! is_wp_error( $compiled ), 'Source artifact compiles: ' . ( is_wp_error( $compiled ) ? $compiled->get_error_message() : '' ) );
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 $assert( 'completed' === ( $receipt['status'] ?? '' ), 'First real WordPress materialization completes: ' . wp_json_encode( $receipt['errors'] ?? array() ) );
 $style_path = get_theme_root() . '/nick-diego-metadata/style.css';
 $style      = (string) file_get_contents( $style_path );
@@ -78,7 +78,7 @@ foreach ( $theme_files as $theme_file ) {
 }
 $assert( $source_css_persisted, 'Source stylesheet payload remains present in persisted theme files' );
 
-$reimport = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$reimport = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 $assert( 'completed' === ( $reimport['status'] ?? '' ) && file_get_contents( $style_path ) === $style, 'Real same-plan reimport completes and preserves exact style.css bytes' );
 
 $theme_snapshot = static function (): array {
@@ -105,7 +105,7 @@ $rollback       = Static_Site_Importer_Compilation_Preparation::compile_website_
 	)
 );
 $assert( ! is_wp_error( $rollback ), 'Rollback artifact compiles' );
-$failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $rollback['plan'], $rollback['args'] );
+$failed = Static_Site_Importer_Site_Plan_Persistence::materialize( $rollback['plan'], $rollback['args'] );
 $assert( 'partial' === ( $failed['status'] ?? '' ) && 'rolled_back' === ( $failed['rollback']['status'] ?? '' ), 'Injected late materialization failure is rolled back' );
 $assert( $before_files === $theme_snapshot(), 'Rollback restores all persisted theme files byte-for-byte' );
 $assert( array( get_option( 'stylesheet' ), get_option( 'template' ), get_option( 'blogname' ), get_option( 'show_on_front' ), get_option( 'page_on_front' ) ) === $before_options, 'Rollback restores active theme and site options' );
@@ -130,7 +130,7 @@ $round_trip             = Static_Site_Importer_Compilation_Preparation::compile_
 	)
 );
 $assert( ! is_wp_error( $round_trip ), 'Exported artifact recompiles: ' . ( is_wp_error( $round_trip ) ? $round_trip->get_error_message() : '' ) );
-$round_trip_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $round_trip['plan'], $round_trip['args'] );
+$round_trip_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $round_trip['plan'], $round_trip['args'] );
 $round_trip_style   = (string) file_get_contents( get_theme_root() . '/nick-diego-export-roundtrip/style.css' );
 $assert( 'completed' === ( $round_trip_receipt['status'] ?? '' ), 'Exported artifact reimports into a second real WordPress theme: ' . wp_json_encode( $round_trip_receipt['errors'] ?? array() ) );
 $assert( str_contains( $round_trip_style, 'Theme Name: Nick Diego' ) && str_contains( $round_trip_style, 'Author: Static Site Importer' ) && ! str_contains( $round_trip_style, 'Blocks Engine Site' ), 'Export/reimport keeps neutral source identity and SSI attribution' );

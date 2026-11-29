@@ -56,7 +56,6 @@ final class SSI_Test_Final_Hydration_Adapter implements Static_Site_Importer_Fin
 	public function verify( array $result, array $artifact, array $args ): bool { return true; }
 }
 
-$legacy_path = tempnam( sys_get_temp_dir(), 'ssi-legacy-' ); $delete_legacy_file = new ReflectionMethod( Static_Site_Importer_URL_Batch_Import::class, 'delete_legacy_file' ); if ( ! $delete_legacy_file->invoke( null, $legacy_path ) || is_file( $legacy_path ) ) { throw new RuntimeException( 'legacy cache cleanup must unlink its verified exact path without wp_delete_file filters' ); }
 $staged_workspace_root = sys_get_temp_dir() . '/ssi-staged-pages-' . bin2hex( random_bytes( 4 ) ); wp_mkdir_p( $staged_workspace_root );
 $staged_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $staged_workspace_root, 'page-checkpoint' );
 $staged_artifact = array( 'entrypoint' => 'one.html', 'files' => array( array( 'path' => 'one.html', 'mime_type' => 'text/html', 'content' => '<main>One</main>' ), array( 'path' => 'two.html', 'mime_type' => 'text/html', 'content' => '<main>Two</main>' ), array( 'path' => 'three.html', 'mime_type' => 'text/html', 'content' => '<main>Three</main>' ) ) );
@@ -147,33 +146,6 @@ $manifest_path = $first->get_error_data()['run_manifest'] ?? '';
 $manifest = json_decode( (string) file_get_contents( $manifest_path ), true );
 if ( 'failed' !== ( $manifest['state'] ?? '' ) || 'completed' !== ( $manifest['batches'][0]['state'] ?? '' ) || 3 !== ( $manifest['total_routes'] ?? 0 ) ) { throw new RuntimeException( 'manifest must checkpoint discovery and completed batches' ); }
 if ( ! preg_match( '/^batch-[a-f0-9]{16}$/', (string) ( $manifest['batches'][0]['batch_id'] ?? '' ) ) || 64 !== strlen( (string) ( $manifest['batches'][0]['result']['snapshot_sha256'] ?? '' ) ) ) { throw new RuntimeException( 'checkpointed batches must retain stable identities and source snapshot evidence' ); }
-$legacy_cache = $work_dir . '/url-response-cache-' . $manifest['source']['identity']; wp_mkdir_p( $legacy_cache ); foreach ( glob( $work_dir . '/.ssi-artifact-run-url-' . $manifest['source']['identity'] . '/cache/http-response/*.entry' ) ?: array() as $entry ) { copy( $entry, $legacy_cache . '/' . basename( $entry ) ); }
-// Completed batches must carry their frozen staged plans and content-addressed payloads through legacy cache migration so the terminal batch can finalize from the whole site plan.
-$run_dir = $work_dir . '/.ssi-artifact-run-url-' . $manifest['source']['identity'];
-$completed_batch_ids = array_fill_keys( array_column( array_filter( $manifest['batches'], static fn ( array $batch ): bool => 'completed' === ( $batch['state'] ?? '' ) ), 'batch_id' ), true );
-$kept_run_files = array();
-foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $run_dir, FilesystemIterator::SKIP_DOTS ) ) as $file_info ) {
-	if ( ! $file_info->isFile() || false !== strpos( $file_info->getPath(), '/cache/' ) ) { continue; }
-	$relative = ltrim( str_replace( $run_dir, '', (string) $file_info->getPathname() ), '/' );
-	// The interrupted batch restarts from scratch and the shared plan is rebuilt, so only completed-batch state survives the migration.
-	if ( 'staged-compiler-shared.json' === $relative || str_starts_with( $relative, 'collection-cursors/' ) ) { continue; }
-	if ( str_starts_with( $relative, 'batches/' ) ) {
-		$stem = basename( $relative );
-		foreach ( array( '.staged-pages.json', '.json' ) as $runtime_suffix ) {
-			if ( str_ends_with( $stem, $runtime_suffix ) ) { $stem = substr( $stem, 0, -strlen( $runtime_suffix ) ); break; }
-		}
-		if ( ! isset( $completed_batch_ids[ $stem ] ) ) { continue; }
-	}
-	$kept_run_files[ $relative ] = (string) file_get_contents( (string) $file_info->getPathname() );
-}
-$legacy_cache = $work_dir . '/url-response-cache-' . $manifest['source']['identity'];
-wp_mkdir_p( $legacy_cache );
-foreach ( glob( $run_dir . '/cache/http-response/*.entry' ) ?: array() as $entry ) { copy( $entry, $legacy_cache . '/' . basename( $entry ) ); }
-$legacy_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $work_dir, 'url-' . $manifest['source']['identity'] ); $legacy_workspace->purge();
-foreach ( $kept_run_files as $relative => $kept_bytes ) {
-	wp_mkdir_p( dirname( $run_dir . '/' . $relative ) );
-	file_put_contents( $run_dir . '/' . $relative, $kept_bytes );
-}
 $resumed = ssi_test_import( $request, $input, $fetcher, static fn( array $artifact, array $args ) => array( 'theme_slug' => 'batch-site', 'artifact' => $artifact, 'args' => $args, 'quality' => array( 'pass' => true, 'status' => 'success', 'metrics' => array( 'fallback_count' => 0 ), 'fallbacks' => array() ), 'import_report_summary' => array( 'status' => 'completed' ) ) );
 if ( is_wp_error( $resumed ) || true !== ( $resumed['terminal_batch_result']['args']['activate'] ?? false ) || isset( $resumed['pages'] ) || 2 !== ( $resumed['url_batch_run']['completed_batches'] ?? 0 ) || 3 !== ( $resumed['import_report_summary']['completed_routes'] ?? 0 ) ) { throw new RuntimeException( 'aggregate results must retain terminal output explicitly without misrepresenting it as whole-site output' . ( is_wp_error( $resumed ) ? ': ' . $resumed->get_error_code() . ' ' . $resumed->get_error_message() : ': ' . wp_json_encode( $resumed ) ) ); }
 $batch_quality = $resumed['url_batch_run']['batch_quality'] ?? array();
@@ -189,7 +161,7 @@ foreach ( $artifacts as $captured ) {
 }
 if ( ! $canonical_absolute_route ) { throw new RuntimeException( 'staged URL compilation must canonicalize proven same-origin absolute links to materialized routes' ); }
 $reference_backed = interface_exists( Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader::class );
-$probe = static function () use ( $artifacts, $first_files, $second_files, $reference_backed, &$requests, $resumed, $legacy_cache ): string {
+$probe = static function () use ( $artifacts, $first_files, $second_files, $reference_backed, &$requests, $resumed ): string {
 	if ( ! str_contains( (string) ( $artifacts[0]['content']['website/about/index.html'] ?? '' ), 'href="/about/team/"' ) ) { return 'link rewrite'; }
 	if ( $reference_backed && ( isset( $first_files['website/about/index.html']['content'] ) || 'blocks-engine/payload-reference/v1' !== ( $first_files['website/about/index.html']['payload_reference']['schema'] ?? '' ) ) ) { return 'opaque payload'; }
 	if ( ! isset( $first_files['website/empty.css'] ) ) { return 'empty css'; }
@@ -198,12 +170,10 @@ $probe = static function () use ( $artifacts, $first_files, $second_files, $refe
 	if ( ! isset( $second_files['website/about/team/index.html'] ) ) { return 'second missing team'; }
 	if ( empty( $artifacts[1]['args']['preserve_existing_theme_bootstrap'] ) ) { return 'bootstrap flag'; }
 	if ( 2 !== count( array_keys( $requests, 'https://batch.test/about/team/', true ) ) ) { return 'team fetch count: ' . count( array_keys( $requests, 'https://batch.test/about/team/', true ) ); }
-	if ( 1 > ( $resumed['url_batch_run']['fetch_cache']['hits'] ?? 0 ) ) { return 'cache hits: ' . wp_json_encode( $resumed['url_batch_run']['fetch_cache'] ?? array() ); }
-	if ( is_dir( $legacy_cache ) ) { return 'legacy cache dir remains'; }
 	return '';
 };
 $probe_reason = $probe();
-if ( '' !== $probe_reason ) { throw new RuntimeException( 'later batches must retain opaque verified payloads, exclude the unrelated root page, and preserve response reuse [' . $probe_reason . ']' ); }
+if ( '' !== $probe_reason ) { throw new RuntimeException( 'later batches must retain opaque verified payloads, and exclude the unrelated root page [' . $probe_reason . ']' ); }
 $again = ssi_test_import( $request, $input, $fetcher, static fn() => new WP_Error( 'should_not_run' ) );
 if ( is_wp_error( $again ) || 'batch-site' !== ( $again['theme_slug'] ?? '' ) ) { throw new RuntimeException( 'terminal runs must return their saved SSI result without reimporting' ); }
 $mismatch = ssi_test_import( $request, array( 'activate' => true, 'slug' => 'other-target' ), $fetcher, static fn() => new WP_Error( 'should_not_run' ) );
@@ -346,15 +316,15 @@ if ( ! is_wp_error( $html_failed ) || 'html_fetch_failed' !== $html_failed->get_
 $ownership_dir = sys_get_temp_dir() . '/ssi-retained-ownership-' . bin2hex( random_bytes( 4 ) ); wp_mkdir_p( $ownership_dir ); $ownership_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $ownership_dir, 'ownership' );
 $ownership_workspace->publish_json( 'batches/batch-stable.json', array( 'source_metadata' => array( 'snapshot' => array( 'files' => array( array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/stale/' ) ) ) ) ) );
 $retained_runtime_method = new ReflectionMethod( Static_Site_Importer_URL_Batch_Import::class, 'retained_runtime' );
-$owned_runtime = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-stable.json', 'batches/0.json', $ownership_dir . '/legacy.json', array( 'https://ownership.test/current/' ) );
+$owned_runtime = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-stable.json', array( 'https://ownership.test/current/' ) );
 if ( null !== $owned_runtime || null !== $ownership_workspace->read_raw( 'batches/batch-stable.json' ) ) { throw new RuntimeException( 'stable retained batch payloads must prove exact route ownership before reuse' ); }
 $redirected_runtime = array( 'source_metadata' => array( 'snapshot' => array( 'files' => array( array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/final' ) ) ), 'collection' => array( 'page_aliases' => array( 'https://ownership.test/requested.html' => 'https://ownership.test/final' ) ) ), 'artifact' => array( 'files' => array( array( 'mime_type' => 'text/html', 'metadata' => array( 'route_path' => '/final' ) ) ) ) );
 $ownership_workspace->publish_json( 'batches/batch-redirect.json', $redirected_runtime );
-$redirect_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-redirect.json', 'batches/2.json', $ownership_dir . '/legacy-redirect.json', array( 'https://ownership.test/requested.html' ) );
+$redirect_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-redirect.json', array( 'https://ownership.test/requested.html' ) );
 if ( ! is_string( $redirect_owned ) || null === $ownership_workspace->read_raw( 'batches/batch-redirect.json' ) ) { throw new RuntimeException( 'retained batch payloads must accept exact collector-proven page redirects' ); }
 $duplicate_runtime = array( 'source_metadata' => array( 'snapshot' => array( 'files' => array( array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/a/' ), array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/b/' ) ) ) ), 'artifact' => array( 'files' => array( array( 'mime_type' => 'text/html', 'metadata' => array( 'route_path' => '/same' ) ), array( 'mime_type' => 'text/html', 'metadata' => array( 'route_path' => '/same' ) ) ) ) );
 $ownership_workspace->publish_json( 'batches/batch-duplicate.json', $duplicate_runtime );
-$duplicate_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-duplicate.json', 'batches/1.json', $ownership_dir . '/legacy-duplicate.json', array( 'https://ownership.test/a/', 'https://ownership.test/b/' ) );
+$duplicate_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-duplicate.json', array( 'https://ownership.test/a/', 'https://ownership.test/b/' ) );
 if ( null !== $duplicate_owned || null !== $ownership_workspace->read_raw( 'batches/batch-duplicate.json' ) ) { throw new RuntimeException( 'retained batch payloads with colliding explicit routes must be recollected after route canonicalization upgrades' ); }
 $ownership_workspace->purge();
 $cache_dir = sys_get_temp_dir() . '/ssi-response-cache-' . bin2hex( random_bytes( 4 ) ); wp_mkdir_p( $cache_dir ); $network_calls = 0; $cache_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $cache_dir, 'cache' ); $cache = new Static_Site_Importer_Artifact_Byte_Cache( $cache_workspace, 'http-response' ); $cached_fetch = static function ( string $url, array $args ) use ( &$network_calls, $cache ) { $types = isset( $args['content_types'] ) ? $args['content_types'] : null; if ( is_array( $types ) ) { sort( $types ); } $key = hash( 'sha256', $url . "\n" . wp_json_encode( array( 'max_bytes' => $args['max_bytes'] ?? null, 'content_types' => $types, 'timeout' => $args['timeout'] ?? null ) ) ); $cached = $cache->get( $key ); if ( is_array( $cached ) ) { $cache->hit(); return array( 'body' => $cached['bytes'], 'metadata' => $cached['value'] ); } $cache->miss(); $network_calls++; $response = array( 'body' => 'body-' . $network_calls, 'metadata' => array( 'content_type' => 'text/plain', 'final_url' => $url ) ); $cache->put( $key, $response['body'], $response['metadata'] ); return $response; };

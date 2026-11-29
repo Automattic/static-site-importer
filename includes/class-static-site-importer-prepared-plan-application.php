@@ -93,7 +93,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				// ssi-error-class: integrity
 				return new WP_Error( $error->getMessage(), 'Source writes collide with the generated runtime package.' );
 			}
-			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepared_resolved_projection_hash( $prepared['base_resolved'] );
+			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
 			$prepared['args']['theme_runtime_payload']     = $runtime_payload;
 			// Bootstrap overlays cached before owner composition must be rebuilt
 			// from the new bootstrap, or a later overlay could drop its loader.
@@ -134,7 +134,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( is_wp_error( $companion ) ) {
 			return $companion;
 		}
-		$dependencies = $page_ready ? array() : Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_runtime_dependencies( $lifecycle, $args );
+		$dependencies = $page_ready ? array() : Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( $lifecycle, $args );
 		if ( is_wp_error( $dependencies ) ) {
 			return $dependencies;
 		}
@@ -208,7 +208,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 					unset( $prepared[ $overlay ] );
 				}
 			}
-			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepared_resolved_projection_hash( $prepared['base_resolved'] );
+			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
 			$prepared['args']['classic_runtime_bindings']  = $classic_bindings;
 		}
 		$prepared['args']['provider_layout_overlays'] = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::provider_layout_overlays( $entities );
@@ -222,7 +222,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		$prepared['args']['defer_materialization_commit'] = true;
 		$prepared['args']['panel_block_names']            = Static_Site_Importer_Companion_Plugin::generated_block_names( $runtime_payload, Static_Site_Importer_Site_Plan_Persistence::PANEL_BLOCK_TYPES );
 
-		$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared( $prepared );
+		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 		$receipt['completed'][ $theme_owned ? 'theme_runtime' : 'companion_plugin' ] = $companion;
 		$receipt['extensions']['gutenberg_gaps']                                     = Static_Site_Importer_Receipt_Projection::project_gutenberg_gaps( $gutenberg_gaps, (string) ( $companion['status'] ?? 'not_materialized' ) );
 		$receipt['completed']['runtime_declarations']['dependencies']                = $dependencies;
@@ -247,7 +247,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			$receipt['completed']['runtime_declarations']['entities'] = $entities;
 			if ( null !== $late['error'] ) {
 				$receipt['diagnostics'] = array_merge( $receipt['diagnostics'] ?? array(), $late['error']['diagnostics'] ?? array() );
-				$receipt                = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $receipt, (string) $late['error']['code'] );
+				$receipt                = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, (string) $late['error']['code'] );
 				Static_Site_Importer_Entity_Compensation::append( $receipt, $lifecycle, $entities, 'after_pages', (string) $late['error']['code'] );
 				// ssi-error-class: propagated
 				return new WP_Error( (string) $late['error']['code'], (string) $late['error']['message'], $receipt );

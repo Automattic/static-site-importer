@@ -7,7 +7,8 @@ if ( ! defined( 'ABSPATH' ) || '1' !== getenv( 'SSI_DATE_ARCHIVE_TEST' ) ) {
 wp_set_current_user( 1 );
 require_once dirname( __DIR__, 2 ) . '/static-site-importer.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-compilation-preparation.php';
-require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-preparation.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -65,12 +66,12 @@ $plan['plan_identity'] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePl
 // Apply the plan as the canonical import does, so the generated runtime ships the route owner.
 $lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $plan, $compiled['args'] );
 $assert( ! is_wp_error( $lifecycle ), 'The plan runtime lifecycle must resolve.' );
-$prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization( $plan, $compiled['args'] );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $compiled['args'] );
 $assert( 'prepared' === ( $prepared['status'] ?? '' ), 'The date archive plan must prepare: ' . wp_json_encode( $prepared['receipt']['errors'] ?? array() ) );
-$applied = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared_lifecycle( $prepared, $lifecycle, $compiled['companion_payload'], $compiled['gutenberg_gaps'], $compiled['theme_materialization'] );
+$applied = Static_Site_Importer_Prepared_Plan_Application::materialize( $prepared, $lifecycle, $compiled['companion_payload'], $compiled['gutenberg_gaps'], $compiled['theme_materialization'] );
 $assert( ! is_wp_error( $applied ), 'Date archive import must complete: ' . ( is_wp_error( $applied ) ? $applied->get_error_message() : '' ) );
 $receipt = $applied['receipt'];
-Static_Site_Importer_WordPress_Site_Plan_Materializer::commit_receipt( $receipt );
+Static_Site_Importer_Site_Plan_Persistence::commit_receipt( $receipt );
 $assert( 'completed' === ( $receipt['status'] ?? '' ), 'Date archive import must complete: ' . wp_json_encode( $receipt['errors'] ?? array() ) );
 $ids = $receipt['completed']['pages'] ?? array();
 foreach ( array( 'posts/october-first.html', 'posts/october-second.html' ) as $source ) {

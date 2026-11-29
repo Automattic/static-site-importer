@@ -28,7 +28,7 @@ $opaque_conversion = static fn( array $formats ): array => array_merge( $formats
 add_filter( 'image_editor_output_format', $opaque_conversion );
 add_image_size( 'ssi-record-proof', 80, 40 );
 try {
-	$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $compiled['args'] );
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $compiled['args'] );
 	$assert( 'completed' === $receipt['status'], 'Import failed: ' . wp_json_encode( $receipt ) );
 	$state = $receipt['transaction']->state;
 	$ids = $state['applied']['attachments'] ?? array();
@@ -74,7 +74,7 @@ try {
 	if ( getenv( 'SSI_IMAGE_RECORD_MARKUP' ) ) {
 		file_put_contents( getenv( 'SSI_IMAGE_RECORD_MARKUP' ), $content );
 	}
-	$repeat = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array_merge( $compiled['args'], array( 'overwrite' => true ) ) );
+	$repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array_merge( $compiled['args'], array( 'overwrite' => true ) ) );
 	$assert( 'completed' === $repeat['status'] && empty( $repeat['transaction']->state['applied']['attachments'] ), 'Reimport must reuse the record attachment without journaling it as new.' );
 	$assert( $id === $repeat['completed']['image_assets'][0]['destination']['attachment_id'], 'Reimport receipt must retain source-to-destination identity.' );
 	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $repeat, 'fixture_reimport_cleanup' );
@@ -94,6 +94,6 @@ $invalid = $compiled['args'];
 $source_path = array_key_first( $invalid['image_asset_records'] );
 $invalid['image_asset_records'][ $source_path ]['original']['width'] = 999;
 $invalid['slug'] = $slug . '-invalid';
-$failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $invalid );
+$failed = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $invalid );
 $assert( 'completed' !== $failed['status'] && empty( $failed['transaction']->state['applied']['attachments'] ), 'Mismatched original dimensions must fail before upload.' );
 echo "Capture image record import passed.\n";
