@@ -937,7 +937,11 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'error'   => null,
 			);
 		}
-		foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
+		// Grids and listings resolve their cards to seeded products, so the
+		// catalog seeds first whatever order the declarations arrived in.
+		$entities = $lifecycle['entities'] ?? array();
+		uasort( $entities, static fn( array $a, array $b ): int => (int) ( 'products' !== ( $a['adapter']['entity_collection'] ?? '' ) ) <=> (int) ( 'products' !== ( $b['adapter']['entity_collection'] ?? '' ) ) );
+		foreach ( $entities as $id => $prepared ) {
 			$adapter = $prepared['adapter'];
 			if ( ( $adapter['materialization_stage'] ?? 'before_pages' ) !== ( $args['materialization_stage'] ?? 'before_pages' ) ) {
 				continue;
