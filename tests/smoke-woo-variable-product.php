@@ -96,6 +96,14 @@ $branded['slug'] = 'branded-item-2';
 $branded_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $branded ) );
 $assert( array( 'Acme', 'Acme Pro' ) === array_map( static fn( int $term ): string => $GLOBALS['terms'][$term]['name'], wp_get_object_terms( $branded_report['products'][0]['id'], 'product_brand' ) ), 'product brands', $branded_report );
 Static_Site_Importer_Woo_Product_Seeder::rollback( $branded_report );
+// Priced options are validated and reported as a loss; a malformed set is dropped with its own loss.
+$memory = array( 'key' => '42', 'label' => 'Memory', 'required' => true, 'choices' => array( array( 'key' => '1', 'label' => 'None', 'price_delta' => '0.00', 'default' => true ), array( 'key' => '2', 'label' => '8GB [+$5]', 'price_delta' => '7.00' ) ) );
+$configured = array( 'name' => 'Configured server', 'slug' => 'configured-server', 'regular_price' => '1200.00', 'options' => array( $memory ) );
+$configured_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $configured ) );
+$assert( array( 'dimension' => 'product', 'reason_code' => 'product_options_not_carried', 'options' => array( 'Memory' ), 'choices' => 2 ) === ( $configured_report['products'][0]['losses'][0] ?? null ), 'priced options are a reported loss', $configured_report );
+Static_Site_Importer_Woo_Product_Seeder::rollback( $configured_report );
+$memory['choices'][1]['price_delta'] = '+$7';
+$assert( array( array( 'dimension' => 'product', 'reason_code' => 'unsupported_control_attribute', 'attribute' => 'options' ) ) === $validate( array( 'options' => array( $memory ) ) + $configured )['products'][0]['losses'], 'malformed options dropped with loss' );
 $rollback = Static_Site_Importer_Woo_Product_Seeder::rollback( $report );
 $assert( 'rolled_back' === $rollback['status'] && empty( $GLOBALS['products'] ) && empty( $GLOBALS['terms'] ) && empty( $GLOBALS['attributes'] ), 'rollback removes parent, variations, images, tags and attributes', $rollback );
 
@@ -135,6 +143,14 @@ wp_set_object_terms( 7, array( $original_tag ), 'product_tag' );
 $simple_row['tags'] = array( 'New tag' );
 $report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $simple_row ) );
 $assert( array( $original_tag ) === $report['rollback'][7]['tags'], 'prior tags captured' );
+// Priced options are validated and reported as a loss; a malformed set is dropped with its own loss.
+$memory = array( 'key' => '42', 'label' => 'Memory', 'required' => true, 'choices' => array( array( 'key' => '1', 'label' => 'None', 'price_delta' => '0.00', 'default' => true ), array( 'key' => '2', 'label' => '8GB [+$5]', 'price_delta' => '7.00' ) ) );
+$configured = array( 'name' => 'Configured server', 'slug' => 'configured-server', 'regular_price' => '1200.00', 'options' => array( $memory ) );
+$configured_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $configured ) );
+$assert( array( 'dimension' => 'product', 'reason_code' => 'product_options_not_carried', 'options' => array( 'Memory' ), 'choices' => 2 ) === ( $configured_report['products'][0]['losses'][0] ?? null ), 'priced options are a reported loss', $configured_report );
+Static_Site_Importer_Woo_Product_Seeder::rollback( $configured_report );
+$memory['choices'][1]['price_delta'] = '+$7';
+$assert( array( array( 'dimension' => 'product', 'reason_code' => 'unsupported_control_attribute', 'attribute' => 'options' ) ) === $validate( array( 'options' => array( $memory ) ) + $configured )['products'][0]['losses'], 'malformed options dropped with loss' );
 $rollback = Static_Site_Importer_Woo_Product_Seeder::rollback( $report );
 $assert( 'rolled_back' === $rollback['status'] && array( $original_tag ) === wp_get_object_terms( 7, 'product_tag' ) && 1 === count( $GLOBALS['terms'] ), 'rollback restores original tags and deletes only created tags' );
 
@@ -173,6 +189,14 @@ foreach ( $GLOBALS['terms'] as $term_row ) {
 	}
 }
 $assert( array( 's' => 0, 'm' => 1, 'l' => 2, 'xl' => 3, 'xxl' => 4 ) === $size_orders, 'created terms carry order meta 0..4 in first-seen source order', $size_orders );
+// Priced options are validated and reported as a loss; a malformed set is dropped with its own loss.
+$memory = array( 'key' => '42', 'label' => 'Memory', 'required' => true, 'choices' => array( array( 'key' => '1', 'label' => 'None', 'price_delta' => '0.00', 'default' => true ), array( 'key' => '2', 'label' => '8GB [+$5]', 'price_delta' => '7.00' ) ) );
+$configured = array( 'name' => 'Configured server', 'slug' => 'configured-server', 'regular_price' => '1200.00', 'options' => array( $memory ) );
+$configured_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $configured ) );
+$assert( array( 'dimension' => 'product', 'reason_code' => 'product_options_not_carried', 'options' => array( 'Memory' ), 'choices' => 2 ) === ( $configured_report['products'][0]['losses'][0] ?? null ), 'priced options are a reported loss', $configured_report );
+Static_Site_Importer_Woo_Product_Seeder::rollback( $configured_report );
+$memory['choices'][1]['price_delta'] = '+$7';
+$assert( array( array( 'dimension' => 'product', 'reason_code' => 'unsupported_control_attribute', 'attribute' => 'options' ) ) === $validate( array( 'options' => array( $memory ) ) + $configured )['products'][0]['losses'], 'malformed options dropped with loss' );
 $rollback = Static_Site_Importer_Woo_Product_Seeder::rollback( $report );
 $assert( 'rolled_back' === $rollback['status'] && empty( $GLOBALS['terms'] ), 'rollback removes the created terms with their order meta', $rollback );
 
@@ -188,6 +212,14 @@ $report = Static_Site_Importer_Woo_Product_Seeder::seed( array( 'products' => ar
 $assert( 1 === $report['counts']['created'], 'product seeded against the existing size', $report );
 $created_s = (int) term_exists( 's', 'pa_size' )['term_id'];
 $assert( 3 === get_term_meta( $existing_m, 'order', true ) && 4 === get_term_meta( $created_s, 'order', true ), 'a pre-existing term keeps its order while the created one follows the taxonomy maximum', array( $existing_m => get_term_meta( $existing_m, 'order', true ), $created_s => get_term_meta( $created_s, 'order', true ) ) );
+// Priced options are validated and reported as a loss; a malformed set is dropped with its own loss.
+$memory = array( 'key' => '42', 'label' => 'Memory', 'required' => true, 'choices' => array( array( 'key' => '1', 'label' => 'None', 'price_delta' => '0.00', 'default' => true ), array( 'key' => '2', 'label' => '8GB [+$5]', 'price_delta' => '7.00' ) ) );
+$configured = array( 'name' => 'Configured server', 'slug' => 'configured-server', 'regular_price' => '1200.00', 'options' => array( $memory ) );
+$configured_report = Static_Site_Importer_Woo_Product_Seeder::seed( $validate( $configured ) );
+$assert( array( 'dimension' => 'product', 'reason_code' => 'product_options_not_carried', 'options' => array( 'Memory' ), 'choices' => 2 ) === ( $configured_report['products'][0]['losses'][0] ?? null ), 'priced options are a reported loss', $configured_report );
+Static_Site_Importer_Woo_Product_Seeder::rollback( $configured_report );
+$memory['choices'][1]['price_delta'] = '+$7';
+$assert( array( array( 'dimension' => 'product', 'reason_code' => 'unsupported_control_attribute', 'attribute' => 'options' ) ) === $validate( array( 'options' => array( $memory ) ) + $configured )['products'][0]['losses'], 'malformed options dropped with loss' );
 $rollback = Static_Site_Importer_Woo_Product_Seeder::rollback( $report );
 $assert( 'rolled_back' === $rollback['status'] && array( $existing_m ) === array_keys( $GLOBALS['terms'] ) && 3 === get_term_meta( $existing_m, 'order', true ), 'rollback removes only the created term, leaving the pre-existing order untouched', $rollback );
 // An attachment with the product slug must not be treated as an existing product.
