@@ -334,6 +334,29 @@ namespace {
 	$assert( array( 'before_pages' ) === $stage_calls && array( 'before_pages' ) === array_keys( $before_stage['reports'] ), 'Deferred providers cannot run before canonical page persistence.' );
 	$after_stage = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $staged, array( 'materialization_stage' => 'after_pages' ) );
 	$assert( array( 'before_pages', 'after_pages' ) === $stage_calls && array( 'after_pages' ) === array_keys( $after_stage['reports'] ), 'The committed stage runs only deferred providers and never replays early providers.' );
+	// A listing declared before the catalog still finds its products seeded.
+	$order_calls = array();
+	$ordered     = array( 'entities' => array() );
+	foreach ( array( 'product_listings', 'products', 'forms' ) as $collection ) {
+		$ordered['entities'][ $collection ] = array(
+			'required' => true,
+			'manifest' => array( $collection => array() ),
+			'adapter'  => array(
+				'provider'          => 'neutral-order-fixture',
+				'entity_collection' => $collection,
+				'materializer'      => static function () use ( $collection, &$order_calls ): array {
+					$order_calls[] = $collection;
+					return array(
+						'status'   => 'completed',
+						'counts'   => array(),
+						'entities' => array(),
+					);
+				},
+			),
+		);
+	}
+	Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $ordered, array() );
+	$assert( array( 'products', 'product_listings', 'forms' ) === $order_calls, 'The catalog seeds before the listings and grids that resolve its products.', implode( ',', $order_calls ) );
 	$bound_adapter   = array(
 		'provider'          => 'test-provider',
 		'entity_collection' => 'forms',
