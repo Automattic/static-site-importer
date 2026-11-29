@@ -132,7 +132,7 @@ When a generated artifact contains full-document HTML, Static Site Importer rout
 - Composer dependencies installed with `composer install`.
 - Node dependencies installed only when running the JavaScript block-validation smoke tests.
 
-SSI pins `automattic/blocks-engine-php-transformer:0.33.0` from Packagist. The committed Composer lockfile records the immutable source reference for the `php-transformer-v0.33.0` release.
+SSI requires `automattic/blocks-engine-php-transformer` from Packagist with a stable caret range. The committed Composer lockfile records the exact version and immutable source reference used in SSI releases.
 
 At runtime, SSI loads the transformer package from `vendor/` and compiles with `new ArtifactCompiler()->compile()`. Theme export still calls `blocks_engine_php_transformer_convert_format()`.
 
@@ -693,6 +693,7 @@ This repo is Homeboy-managed:
 
 - `homeboy.json` declares the component ID, WordPress extension, version target in `static-site-importer.php`, and generated changelog target at `docs/CHANGELOG.md`.
 - Do not edit `docs/CHANGELOG.md` manually. Homeboy owns changelog generation from commits at release time.
+- SSI pushes release with the committed Composer lockfile. Published Blocks Engine updates are resolved and tested together on Mondays at 06:17 UTC, or by enabling `refresh-dependencies` on a manual release dispatch. Moving to a new PHP transformer minor line requires an explicit caret range change; the Figma transformer still uses an exact archive tag.
 - Do not hand-bump plugin versions. Homeboy updates version targets during release.
 - Use conventional commits so release notes and changelog entries are meaningful.
 

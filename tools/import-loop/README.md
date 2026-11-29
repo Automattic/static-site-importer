@@ -6,7 +6,8 @@ site and fixes what the import gets wrong, one pass at a time. Each pass:
 1. **imports** the site: the first pass captures every route with the latest released
    capture client (`compare-client.json`), freezing reference evidence for each
    one so every route is compared, and every pass re-imports that frozen capture through the latest Static Site
-   Importer release with the Blocks Engine transformer at trunk;
+   Importer release with the Blocks Engine transformer at trunk (or a pinned SHA),
+   replacing the copy shipped in the release zip;
 2. **evaluates** the import (the checks below) into `findings.json`;
 3. **triages** each blocker into a GitHub issue on its owning repository;
 4. **cooks** a fix for each issue, accepted only if the whole-site gate measures
@@ -139,6 +140,12 @@ LOOP_COOK_MODEL=<model route> tools/import-loop/run.sh https://example.com/
 `run.sh` derives the slug from the URL's host and path, keeps runs in
 `$LOOP_RUNS_DIR` (default `~/loop-runs`), and keeps its own Blocks Engine
 clone at `<runs>/clones/blocks-engine`, fetching `trunk` into it each pass.
+This measures merged engine fixes without waiting for a Blocks Engine or SSI
+release. To reproduce against a fixed engine revision, set
+`LOOP_BLOCKS_ENGINE_SHA` to its full commit SHA (`blocks_engine_sha` in the
+workflow). The pass records the selected SHA and uses that same transformer for
+triage and candidate comparisons. SSI and capture-client code still come from
+published releases; the loop does not poll for releases containing particular fixes.
 Reusing a slug continues that site's captures and issues; pass a second
 argument for a fresh run. `LOOP_COOK_PLACEMENT` and `LOOP_WP_CLI` override
 the workflow defaults (`auto` and `studio wp`), and any further arguments,
