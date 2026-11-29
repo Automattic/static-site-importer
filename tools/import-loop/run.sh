@@ -7,8 +7,8 @@
 # Otherwise the slug defaults to the URL's host and path. Reusing a slug continues that
 # site's captures and issues; pass a new one for a fresh run. Runs land in
 # $LOOP_RUNS_DIR (default ~/loop-runs). The loop keeps its own Blocks Engine
-# clone there and fetches trunk into it each pass. LOOP_COOK_PLACEMENT and
-# LOOP_WP_CLI override the workflow's defaults. LOOP_CORPUS (a frozen capture
+# clone there and fetches trunk into it each pass unless LOOP_BLOCKS_ENGINE_SHA
+# pins a commit. LOOP_COOK_PLACEMENT and LOOP_WP_CLI override the workflow's defaults. LOOP_CORPUS (a frozen capture
 # corpus, see corpus.mjs) and LOOP_CORPUS_SITES make confirm refuse any fix that
 # regresses another corpus site. Any further arguments, such as
 # --notification-transport and --notification-route, go to `homeboy workflow run`.
@@ -23,6 +23,7 @@ if [ "${url#*://}" = "$url" ]; then
   slug=$url
   url=$(jq -er --arg name "$url" '.[$name].url' "$(dirname "$0")/sites.json") || { echo "run.sh: no site '$slug' in sites.json" >&2; exit 2; }
 else
+  # shellcheck disable=SC2016 # JavaScript template literal, not shell expansion.
   slug=$(node -e 'const u = new URL(process.argv[1]); console.log(`${u.hostname}${u.pathname}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60))' "$url")
 fi
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then slug=$1; shift; fi
@@ -35,6 +36,7 @@ be="$runs/clones/blocks-engine"
 mkdir -p "$runs/clones"
 [ -d "$be/.git" ] || git clone -q https://github.com/Automattic/blocks-engine.git "$be"
 optional=()
+[ -n "${LOOP_BLOCKS_ENGINE_SHA:-}" ] && optional+=(--input "blocks_engine_sha=$LOOP_BLOCKS_ENGINE_SHA")
 [ -n "${LOOP_COOK_PLACEMENT:-}" ] && optional+=(--input "cook_placement=$LOOP_COOK_PLACEMENT")
 [ -n "${LOOP_WP_CLI:-}" ] && optional+=(--input "wp_cli=$LOOP_WP_CLI")
 [ -n "${LOOP_CORPUS:-}" ] && optional+=(--input "corpus=$LOOP_CORPUS")

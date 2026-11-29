@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Loop step: materialize the source at Blocks Engine trunk and report where the
-# evidence lives.
+# Loop step: materialize the source at Blocks Engine trunk (or a pinned SHA)
+# and report where the evidence lives.
 #
 # The capture client is the latest release of compare-client.json's repository,
 # resolved at runtime as Studio resolves its importer. The first pass captures
@@ -11,16 +11,17 @@
 # is compared. A pass re-captures when a newer client has been released, or the
 # arguments changed, since the kept capture. Every pass, including the first,
 # re-imports the frozen capture through the latest Static Site Importer release
-# with the transformer from Blocks Engine `trunk` (gates/reimport.sh, as triage, the Cook gate and
-# confirm do). A merged fix is therefore measured on the very next pass, without
+# with the transformer from the selected Blocks Engine commit (gates/reimport.sh).
+# In trunk mode, a merged engine fix is measured on the very next pass, without
 # waiting for a release to carry it into Studio.
 #
-# Usage: import.sh <url> <pass dir> <capture dir> <blocks-engine clone>
+# Usage: import.sh <url> <pass dir> <capture dir> <blocks-engine clone> [engine SHA]
 set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
 host=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$url")
-export GITHUB_TOKEN="$(gh auth token)"
+GITHUB_TOKEN=$(gh auth token)
+export GITHUB_TOKEN
 mkdir -p "$(dirname "$pass")"
 runs=$(cd "$(dirname "$pass")" && pwd)
 bare="$runs/bare-wp"
@@ -30,23 +31,16 @@ bare="$runs/bare-wp"
 # their loops still use their servers.
 for pid in "${pass%-p*}"-p[0-9]*/site/.server.pid; do [ -f "$pid" ] && kill -- "-$(cat "$pid")" 2> /dev/null || true; done
 
-# The previous pass's triage names fixes that merged after the release it
-# measured (`awaiting_release`). Wait, bounded by IMPORT_LOOP_RELEASE_WAIT
-# seconds, until the newest release of each repository contains its commit and
-# has uploaded its assets, so this pass measures the fix instead of repeating
-# the pass before it.
-iteration=${pass##*-p}
-previous="${pass%-p*}-p$((iteration - 1))-triage/triage.json"
-if [ "$iteration" -gt 1 ] && [ -f "$previous" ]; then
-  deadline=$((SECONDS + ${IMPORT_LOOP_RELEASE_WAIT:-2700}))
-  while read -r awaited_repo commit; do
-    github=$(jq -r --arg r "$awaited_repo" '.[$r].github' "$here/repos.json")
-    until tag=$(gh api "repos/$github/releases?per_page=5" --jq '[.[] | select((.draft or .prerelease | not) and (.assets | length > 0) and all(.assets[]; .state == "uploaded"))][0].tag_name' 2> /dev/null) \
-      && [ -n "$tag" ] && [[ $(gh api "repos/$github/compare/$commit...$tag" --jq .status 2> /dev/null) =~ ^(ahead|identical)$ ]]; do
-      [ "$SECONDS" -lt "$deadline" ] || { echo "import: $github has no release with $commit yet; measuring the latest release" >&2; break; }
-      sleep 120
-    done
-  done < <(jq -r '.untracked[]? | .awaiting_release // empty | "\(.repo) \(.commit)"' "$previous")
+# Resolve the measurement commit independently of the SSI zip. Do not read
+# FETCH_HEAD: other loops share this clone and may be fetching other refs.
+engine=${5:-}
+if [ -z "$engine" ]; then
+  git -C "$be" fetch -q --no-write-fetch-head origin '+refs/heads/trunk:refs/remotes/origin/trunk'
+  engine=$(git -C "$be" rev-parse 'refs/remotes/origin/trunk^{commit}')
+else
+  [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || { echo 'import: expected a full Blocks Engine commit SHA' >&2; exit 2; }
+  git -C "$be" cat-file -e "$engine^{commit}" 2>/dev/null || git -C "$be" fetch -q --no-write-fetch-head origin "$engine"
+  [ "$(git -C "$be" cat-file -t "$engine")" = commit ] || { echo 'import: Blocks Engine SHA must identify a commit' >&2; exit 2; }
 fi
 
 # The newest release with its package uploaded: auto-release publishes the tag
@@ -63,17 +57,16 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! cmp -s "$client" "$capture/.cap
   npx --yes "--package=$(jq -r .package "$client")" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
     "${capture_args[@]}" 2>&1 | tee "$first.log" || true
   # The client names the capture after the site's host and path.
-  kept=$(dirname "$(ls "$first-source"/*/capture-receipt.json 2> /dev/null | head -1 || true)")
+  receipts=("$first-source"/*/capture-receipt.json)
+  kept=$(dirname "${receipts[0]}")
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
   rm -rf "$capture"; mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"; cp "$client" "$capture/.capture-client.json"
   rm -rf "$first-source"
 fi
 
-# The transformer at Blocks Engine trunk, and the importer release Studio installs.
+# Archive the selected transformer without changing the shared clone's checkout.
 rm -rf "$pass"; mkdir -p "$pass/source"
-git -C "$be" fetch -q origin trunk
-trunk=$(git -C "$be" rev-parse FETCH_HEAD)
-git -C "$be" archive "$trunk" php-transformer | tar -x -C "$pass"
+git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 # The newest release whose zip is uploaded: auto-release publishes the tag a
 # few minutes before its asset.
 tag=$(bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
@@ -83,5 +76,5 @@ site_url=$(SSI_ZIP="$pass/static-site-importer.zip" BARE_WP="$bare" bash "$here/
   { tail -c 2000 "$pass/reimport.log" >&2; exit 1; }
 [ -n "$site_url" ] || { echo "re-import produced no site URL" >&2; exit 1; }
 jq -n --arg url "$url" --arg site "$pass/site" --arg site_url "$site_url" --arg log "$pass/reimport.log" --arg source "$pass/source" \
-  --arg wp_cli "php $bare/wp-cli.phar" --arg blocks_engine "$trunk" --arg ssi_zip "$pass/static-site-importer.zip" --arg ssi_release "$tag" \
+  --arg wp_cli "php $bare/wp-cli.phar" --arg blocks_engine "$engine" --arg ssi_zip "$pass/static-site-importer.zip" --arg ssi_release "$tag" \
   '{url:$url, site:$site, site_url:$site_url, log:$log, source:$source, wp_cli:$wp_cli, blocks_engine:$blocks_engine, ssi_zip:$ssi_zip, ssi_release:$ssi_release}' > "${HOMEBOY_STEP_OUTPUT:-/dev/stdout}"

@@ -157,8 +157,8 @@ test('pins an immutable WP Codebox release package, commit, and checksum togethe
   assert.ok(workflow.indexOf('recipe validate --recipe') < workflow.indexOf('playwright/cli.js" install --with-deps chromium'));
   assert.match(caller, /needs: blocks-engine-pin/);
   assert.match(caller, /blocks-engine-sha: \$\{\{ needs\.blocks-engine-pin\.outputs\.sha \}\}/);
-  assert.match(caller, /sparse-checkout: composer\.json/);
-  assert.match(caller, /\.require\["automattic\/blocks-engine-php-transformer"\]/);
+  assert.match(caller, /sparse-checkout: composer\.lock/);
+  assert.match(caller, /\.packages\[\] \| select\(\.name == "automattic\/blocks-engine-php-transformer"\) \| \.version' composer\.lock/);
   assert.ok(caller.includes('refs/tags/php-transformer-${VERSION}^{}'));
   assert.ok(caller.includes('[[ "$SHA" =~ ^[a-f0-9]{40}$ ]]'));
   assert.doesNotMatch(caller, /wp-codebox-sha:/);

@@ -1,24 +1,21 @@
 name: Refresh dependencies and release
 
-# SSI owns its own dependency freshness. It never receives a notification from
-# Blocks Engine (no repository_dispatch, no cross-repo token, no Homeboy App
-# installation on this repository) — it resolves the newest released Blocks
-# Engine coordinates itself, on every push, once a day on a schedule, and on
-# demand. A dependency refresh with no other change is itself a releasable
-# commit, so a newer upstream release ships even when nobody touched SSI.
+# Pushes release SSI code with the committed lockfile. Blocks Engine refreshes
+# are batched weekly or explicitly requested by a maintainer; upstream does
+# not dispatch this workflow.
 on:
   push:
     branches: [main]
   schedule:
-    # Hourly, at an off-the-hour minute to avoid the top-of-hour scheduler
-    # thundering herd. Affordable because a scheduled run first asks whether
-    # any declared dependency is behind its newest release (the `check` job,
-    # seconds) and runs the refresh, gate and release only when one is.
-    - cron: '17 * * * *'
+    - cron: '17 6 * * 1' # Mondays at 06:17 UTC
   workflow_dispatch:
     inputs:
+      refresh-dependencies:
+        description: Refresh Blocks Engine dependencies before releasing
+        type: boolean
+        default: false
       dry-run:
-        description: Preview dependency refresh and release without writes
+        description: Preview the release and any requested refresh without writes
         type: boolean
         default: false
 
@@ -32,64 +29,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # A scheduled run has no new SSI code to ship; its only job is to notice a
-  # newer Blocks Engine release. Answer that first, cheaply, from the
-  # dependency edges declared in homeboy.json: `homeboy deps stack outdated`
-  # compares each locked version with the newest release tag using ls-remote
-  # and composer.lock alone, with no installs. Only a behind edge runs the
-  # full pipeline. Pushes and manual dispatches skip this and always run it,
-  # because they may carry new SSI code that needs gating regardless.
-  check:
-    name: Check declared dependencies for newer releases
-    if: ${{ github.event_name == 'schedule' }}
-    runs-on: ubuntu-latest
-    outputs:
-      behind: ${{ steps.outdated.outputs.behind }}
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: Extra-Chill/homeboy-action@cad123d49bc1ef414d0ac802a436643294d3a45c # v2.20.3
-        with:
-          prepare-only: true
-          extension: wordpress
-          extension-ref: dd63b7befe89820c8704229f8b15486346e1e317 # empty workspace defaults do not require sibling helpers (#2907)
-          component: static-site-importer
-
-      # Exit 0: every edge current. 1: at least one behind. 2: at least one
-      # could not be checked. An unresolvable edge must not silently skip the
-      # refresh, so it runs the pipeline too, where the real refresh reports
-      # the cause loudly.
-      - name: Compare locked versions with newest releases
-        id: outdated
-        shell: bash
-        run: |
-          set +e
-          homeboy deps stack outdated
-          status=$?
-          set -e
-          case "${status}" in
-            0) echo "behind=false" >> "${GITHUB_OUTPUT}"; echo "::notice::Every declared dependency is current; skipping refresh and release." ;;
-            1|2) echo "behind=true" >> "${GITHUB_OUTPUT}" ;;
-            *) echo "::error::homeboy deps stack outdated exited ${status}"; exit "${status}" ;;
-          esac
-
   refresh:
-    name: Refresh published Blocks Engine pins
-    needs: check
-    # A release commit pushed back to main by the `release` job below must
-    # never retrigger this workflow against its own output — that is the
-    # infinite-loop path. Mirrors the same guard the reusable release
-    # workflow applies to its own push trigger.
-    # `check` only runs on schedule; on push and dispatch it is skipped, and
-    # always() lets this job run anyway. On schedule it runs only when an
-    # edge is behind.
+    name: Prepare SSI source
+    # Never retrigger on this workflow's own release commit.
     if: >-
-      ${{ always()
-          && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release:'))
-          && (github.event_name != 'schedule' || needs.check.outputs.behind == 'true') }}
+      ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release:') }}
+    env:
+      REFRESH_DEPENDENCIES: ${{ github.event_name == 'schedule' || inputs.refresh-dependencies == true }}
     runs-on: ubuntu-latest
     outputs:
       source-sha: ${{ steps.source.outputs.sha }}
+      refresh-pending: ${{ steps.source.outputs.refresh-pending }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -109,6 +59,7 @@ jobs:
       # lockfile declaration lives in the shared dependency-adapters asset,
       # outside the wordpress component, so it ships in no component release.
       - uses: Extra-Chill/homeboy-action@cad123d49bc1ef414d0ac802a436643294d3a45c # v2.20.3
+        if: env.REFRESH_DEPENDENCIES == 'true'
         with:
           prepare-only: true
           extension: wordpress
@@ -116,6 +67,7 @@ jobs:
           component: static-site-importer
 
       - name: Run Homeboy dependency refresh action
+        if: env.REFRESH_DEPENDENCIES == 'true'
         env:
           HOMEBOY_DRY_RUN: ${{ inputs.dry-run || 'false' }}
         run: bash scripts/release/refresh-blocks-engine.sh
@@ -124,25 +76,39 @@ jobs:
         if: inputs.dry-run == true
         run: git diff --exit-code -- composer.json composer.lock
 
+      # Composer may rewrite lock metadata without advancing either package.
+      # Do not test, commit or release a metadata-only rewrite.
+      - name: Check for changed Blocks Engine coordinates
+        id: pins
+        if: env.REFRESH_DEPENDENCIES == 'true' && inputs.dry-run != true
+        run: |
+          set -euo pipefail
+          coordinates() {
+            jq -cS '[.packages[] | select(.name == "automattic/blocks-engine-php-transformer" or .name == "automattic/blocks-engine-figma-transformer") | {name, version, source, dist}] | sort_by(.name)'
+          }
+          before=$(git show HEAD:composer.lock | coordinates)
+          after=$(coordinates < composer.lock)
+          if [[ "$before" != "$after" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No published Blocks Engine coordinates changed.'
+          fi
+
       # The browser half of the pin gate (#2967) runs the Editor Presentation
       # Browser suite, so Node and Playwright are needed here too. Kept out of
       # the gated step below so a failing install cannot be mistaken for a
       # pin-caused test failure; the job still stays red and blocks main.
       - name: Set up Node for the browser test gate
-        if: inputs.dry-run != true
+        if: steps.pins.outputs.changed == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
 
       - name: Install browser test gate dependencies
-        if: inputs.dry-run != true
+        if: steps.pins.outputs.changed == 'true'
         run: |
           set -euo pipefail
-          if git diff --quiet -- composer.json composer.lock; then
-            echo "No published Blocks Engine pin changed; nothing to set up."
-            exit 0
-          fi
           npm ci
           npx playwright install --with-deps chromium
 
@@ -159,15 +125,11 @@ jobs:
       # so it reuses the core extracted for the Homeboy PHP gate.
       - name: Test the refreshed pins before pushing them
         id: refreshed-tests
-        if: inputs.dry-run != true
+        if: steps.pins.outputs.changed == 'true'
         env:
           WORDPRESS_VERSION: '7.1.2'
         run: |
           set -euo pipefail
-          if git diff --quiet -- composer.json composer.lock; then
-            echo "No published Blocks Engine pin changed; nothing to test."
-            exit 0
-          fi
           {
             composer install --no-interaction --no-progress
             curl -fsSL "https://wordpress.org/wordpress-${WORDPRESS_VERSION}.tar.gz" | tar -xz -C "${RUNNER_TEMP}"
@@ -186,13 +148,9 @@ jobs:
         run: bash scripts/release/blocks-engine-refresh-pr.sh failure "${RUNNER_TEMP}/blocks-engine-refresh-tests.log"
 
       - name: Commit refreshed pins
-        if: inputs.dry-run != true
+        if: steps.pins.outputs.changed == 'true'
         run: |
           set -euo pipefail
-          if git diff --quiet -- composer.json composer.lock; then
-            echo "No published Blocks Engine pin changed."
-            exit 0
-          fi
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add composer.json composer.lock
@@ -206,7 +164,13 @@ jobs:
 
       - name: Resolve prepared source SHA
         id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # Also retry a batch already committed to main whose release failed.
+          if [[ "$(git log -1 --format=%s)" == 'fix(deps): refresh Blocks Engine pins to latest release' ]]; then
+            echo 'refresh-pending=true' >> "$GITHUB_OUTPUT"
+          fi
 
   # Issue #1808. Blocking consumer-contract gate: build the html-site-import
   # runtime-profile zip from the prepared commit and prove it imports a real
@@ -219,9 +183,8 @@ jobs:
   release-import-gate:
     name: Release import gate (html-site-import zip)
     needs: refresh
-    # always(): `check` runs only on schedule, and a skipped ancestor would
-    # otherwise skip this job on every push and dispatch.
-    if: always() && needs.refresh.result == 'success'
+    # A scheduled batch with nothing new to ship ends after dependency resolution.
+    if: github.event_name != 'schedule' || needs.refresh.outputs.refresh-pending == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -320,7 +283,6 @@ jobs:
   release:
     name: Release prepared SSI commit
     needs: [refresh, release-import-gate]
-    if: always() && needs.refresh.result == 'success' && needs.release-import-gate.result == 'success'
     # Pinned to an exact release tag, not the moving `v2` alias. `v2` currently
     # points at v2.18.0, which predates the `prepared-ref` input, and passing an
     # input a reusable workflow does not declare fails the run at startup with
@@ -338,8 +300,8 @@ jobs:
 
   resolve-refresh-pr:
     name: Retire resolved Blocks Engine refresh PR
-    needs: release
-    if: always() && needs.release.result == 'success' && inputs.dry-run != true
+    needs: [refresh, release]
+    if: needs.refresh.outputs.refresh-pending == 'true' && needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "87b5509cbc611fe02749391e643a5902",
+    "content-hash": "f063fedcdd08036c149e3a94caf993d5",
     "packages": [
         {
             "name": "automattic/blocks-engine-figma-transformer",
