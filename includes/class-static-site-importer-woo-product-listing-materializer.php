@@ -178,6 +178,39 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	}
 
 	/**
+	 * The seeded category this listing shows: the product seeder names it after
+	 * the listing, and among same-named categories under different parents the
+	 * listing's own holds the most of the listing's products.
+	 *
+	 * @param array<int,int> $product_ids Products on the listing.
+	 */
+	private static function seeded_category( string $name, array $product_ids ): ?WP_Term {
+		$terms = get_terms(
+			array(
+				'taxonomy'   => 'product_cat',
+				'name'       => $name,
+				'hide_empty' => false,
+			)
+		);
+		if ( ! is_array( $terms ) || empty( $terms ) ) {
+			return null;
+		}
+		$best  = null;
+		$share = -1;
+		foreach ( $terms as $term ) {
+			$held = 0;
+			foreach ( $product_ids as $id ) {
+				$held += has_term( (int) $term->term_id, 'product_cat', $id ) ? 1 : 0;
+			}
+			if ( $held > $share ) {
+				$best  = $term;
+				$share = $held;
+			}
+		}
+		return $best;
+	}
+
+	/**
 	 * Ensure the listing category and append grid membership, retaining a rollback receipt.
 	 *
 	 * @param array<string,mixed> $listing Prepared listing.
@@ -185,10 +218,10 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 */
 	private static function materialize_category( array $listing ): array {
 		$category = $listing['category'];
-		$term     = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
+		$ids      = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
+		$term     = self::seeded_category( (string) $category['name'], array_keys( $ids ) );
 		if ( ! $term instanceof WP_Term ) {
-			// The product seeder names the same category after the listing.
-			$term = get_term_by( 'name', (string) $category['name'], 'product_cat' );
+			$term = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
 		}
 		$created = false;
 		if ( $term instanceof WP_Term ) {
@@ -207,7 +240,6 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'assigned_product_ids' => array(),
 			'added_product_ids'    => array(),
 		);
-		$ids = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
 		foreach ( array_keys( $ids ) as $id ) {
 			$existing = has_term( $term_id, 'product_cat', $id );
 			$assigned = wp_set_object_terms( $id, $term_id, 'product_cat', true );
