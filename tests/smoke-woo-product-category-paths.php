@@ -18,8 +18,8 @@
 if ( ! function_exists( 'wp_insert_term' ) ) {
 	$ssi_wp_root = rtrim( (string) getenv( 'STATIC_SITE_IMPORTER_WP_ROOT' ), '/\\' );
 	if ( ! is_readable( $ssi_wp_root . '/wp-load.php' ) || ! is_readable( $ssi_wp_root . '/wp-config.php' ) ) {
-		echo "Woo product category paths smoke needs an installed WordPress with WooCommerce; not run.\n";
-		return;
+		fwrite( STDERR, "FAIL: Set STATIC_SITE_IMPORTER_WP_ROOT to an installed WordPress with WooCommerce active.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+		exit( 1 );
 	}
 	$_SERVER['HTTP_HOST']   = $_SERVER['HTTP_HOST'] ?? 'localhost';
 	$_SERVER['REQUEST_URI'] = $_SERVER['REQUEST_URI'] ?? '/';
