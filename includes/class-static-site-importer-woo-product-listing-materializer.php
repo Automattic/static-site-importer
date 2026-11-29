@@ -181,6 +181,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 * The seeded category this listing shows. The product seeder names it
 	 * after the listing (by name or slug); among same-named categories under
 	 * different parents, the listing's own holds the most of its products.
+	 * A listing named after neither (a page-title name, a de-duplicated `-1`
+	 * slug) shows the one most specific category holding all its products.
 	 *
 	 * @param array<string,mixed> $category    Listing category name and slug.
 	 * @param array<int,int>      $product_ids Products on the listing.
@@ -189,30 +191,38 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( empty( $product_ids ) ) {
 			return null;
 		}
-		$terms = get_terms(
+		$terms  = get_terms(
 			array(
 				'taxonomy'   => 'product_cat',
 				'object_ids' => $product_ids,
 				'hide_empty' => false,
 			)
 		);
-		$best  = null;
-		$share = 0;
+		$best   = null;
+		$share  = 0;
+		$common = array();
 		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
-			$names = array( $term->name, sanitize_title( $term->name ) );
-			if ( ! in_array( (string) $category['name'], $names, true ) && ! in_array( (string) $category['slug'], $names, true ) ) {
-				continue;
-			}
 			$held = 0;
 			foreach ( $product_ids as $id ) {
 				$held += has_term( (int) $term->term_id, 'product_cat', $id ) ? 1 : 0;
 			}
-			if ( $held > $share ) {
+			if ( count( $product_ids ) === $held ) {
+				$common[ (int) $term->term_id ] = $term;
+			}
+			$names = array( $term->name, sanitize_title( $term->name ) );
+			if ( ( in_array( (string) $category['name'], $names, true ) || in_array( (string) $category['slug'], $names, true ) ) && $held > $share ) {
 				$best  = $term;
 				$share = $held;
 			}
 		}
-		return $best;
+		if ( null !== $best ) {
+			return $best;
+		}
+		// Products join every category along their path, so the shared
+		// categories form a chain; its one leaf is the listing's category.
+		$parents = array_map( static fn( WP_Term $term ): int => (int) $term->parent, $common );
+		$leaves  = array_diff_key( $common, array_flip( $parents ) );
+		return 1 === count( $leaves ) ? reset( $leaves ) : null;
 	}
 
 	/**

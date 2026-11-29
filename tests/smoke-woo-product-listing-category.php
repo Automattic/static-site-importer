@@ -161,7 +161,19 @@ $assert(
 );
 $assert( 'Empty Collection' === $listings[1]['category']['name'], 'Empty listings receive a category.' );
 $assert( 200 >= mb_strlen( $listings[3]['category']['name'] ), 'Long listing titles are bounded to the WordPress term name limit.' );
-$grid                    = array( 'items' => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ) ) );
+$grid                    = array(
+	'items'         => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ) ),
+	'item_template' => array(
+		'block_markup' => '<!-- wp:group {"tagName":"article"} --><article class="wp-block-group"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">First</h3><!-- /wp:heading --></article><!-- /wp:group -->',
+		'slots'        => array(
+			array(
+				'id'   => 'slot-0',
+				'role' => 'name',
+				'path' => array( 0 ),
+			),
+		),
+	),
+);
 $listings[0]['grid']     = $grid;
 $listings[0]['bindings'] = array( array() );
 $listings[2]['grid']     = $grid;
