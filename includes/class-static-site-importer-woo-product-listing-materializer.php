@@ -30,7 +30,9 @@ defined( 'ABSPATH' ) || exit;
  *
  * Any other control keeps its source block unchanged. The theme serves this
  * archive markup as `archive-product`. Pages query their category, retaining
- * hand-picked source order when populated. Empty grids become no-results
+ * hand-picked source order when populated; a category holding more products
+ * than the source page pages through the whole term with native pagination,
+ * page 1 being the source products in source order. Empty grids become no-results
  * content beside a live product template. Page sort selects use catalog ordering;
  * other page controls retain their source markup.
  */
@@ -52,6 +54,9 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		'popularity' => 'popularity',
 		'rating'     => 'rating',
 	);
+
+	/** Native paging appended after the grid of a paginated page listing. */
+	private const PAGINATION = '<!-- wp:query-pagination {"layout":{"type":"flex","justifyContent":"center"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->';
 
 	/** Script handle that turns a wired source control's change into the archive URL. */
 	private const CONTROL_SCRIPT = 'static-site-importer-listing-controls';
@@ -160,8 +165,13 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			}
 			$report['product_listings'][] = $row;
 			++$report['counts'][ $status ];
-			if ( 'mapped' === $status && is_array( $listing['grid'] ?? null ) && array() === $report['rollback']['menu_order'] ) {
-				$report['rollback']['menu_order'] = self::apply_source_order( $listing['grid'] );
+			if ( 'mapped' === $status && is_array( $listing['grid'] ?? null ) ) {
+				// A paginated page listing always carries its source order; otherwise
+				// only the first populated listing sets the catalog order.
+				$floor = self::unlisted_menu_order( (int) ( $row['term_id'] ?? 0 ), array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) ) );
+				if ( null !== $floor || array() === $report['rollback']['menu_order'] ) {
+					$report['rollback']['menu_order'] += self::apply_source_order( $listing['grid'], $floor, $report['rollback']['menu_order'] );
+				}
 			}
 		}
 		return $report;
@@ -214,19 +224,60 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	}
 
 	/**
-	 * Number the grid's products in source order.
+	 * The lowest menu order among the term's published products outside the
+	 * grid, or null when the term holds only the grid's products.
 	 *
+	 * @param int   $term_id     Listing `product_cat` term.
+	 * @param int[] $product_ids Grid product ids.
+	 */
+	private static function unlisted_menu_order( int $term_id, array $product_ids ): ?int {
+		if ( $term_id <= 0 || array() === $product_ids || ! function_exists( 'get_posts' ) ) {
+			return null;
+		}
+		$unlisted = get_posts(
+			array(
+				'post_type'        => 'product',
+				'post_status'      => 'publish',
+				'posts_per_page'   => 1,
+				'post__not_in'     => array_map( 'intval', $product_ids ), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_post__not_in -- Bounded by one source page of products.
+				'orderby'          => 'menu_order',
+				'order'            => 'ASC',
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'tax_query'        => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- The listing's category membership.
+					array(
+						'taxonomy' => 'product_cat',
+						'field'    => 'term_id',
+						'terms'    => $term_id,
+					),
+				),
+			)
+		);
+		return isset( $unlisted[0] ) ? (int) $unlisted[0]->menu_order : null;
+	}
+
+	/**
+	 * Number the grid's products in source order. With a floor (a paginated
+	 * listing), the positions are negative and below it, so the source page sorts
+	 * ahead of the term's unlisted products, which default to menu order 0.
+	 *
+	 * @param array<string,mixed> $grid   Adopted grid.
+	 * @param int|null            $floor  Lowest menu order among the term's unlisted products.
+	 * @param array<int,int>      $placed Products another listing already ordered in this run.
 	 * @return array<int,int> Each reordered product's previous menu order, by id.
 	 */
-	private static function apply_source_order( array $grid ): array {
-		$previous = array();
-		$position = 0;
+	private static function apply_source_order( array $grid, ?int $floor = null, array $placed = array() ): array {
+		$products = array();
 		foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
 			$slug    = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
 			$product = '' === $slug ? null : get_page_by_path( $slug, OBJECT, 'product' );
-			if ( ! $product instanceof WP_Post || isset( $previous[ $product->ID ] ) ) {
-				continue;
+			if ( $product instanceof WP_Post && ! isset( $products[ $product->ID ] ) && ! isset( $placed[ $product->ID ] ) ) {
+				$products[ $product->ID ] = $product;
 			}
+		}
+		$previous = array();
+		$position = null === $floor ? 0 : min( 0, $floor ) - count( $products ) - 1;
+		foreach ( $products as $product ) {
 			$previous[ $product->ID ] = (int) $product->menu_order;
 			++$position;
 			if ( $position !== (int) $product->menu_order ) {
@@ -314,7 +365,15 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		$grid        = is_array( $entity['grid'] ?? null ) ? $entity['grid'] : array();
 		$product_ids = $page ? array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $grid ) ) : array();
 		$page        = $page && ( array() !== $product_ids || ! empty( $entity['empty_listing'] ) );
-		$region      = '';
+		$term_id     = 0;
+		if ( $page ) {
+			$term    = function_exists( 'get_term_by' ) ? get_term_by( 'slug', (string) ( $entity['category']['slug'] ?? '' ), 'product_cat' ) : null;
+			$term_id = (int) ( $entity['term_id'] ?? 0 );
+			$term_id = $term_id > 0 ? $term_id : ( $term instanceof WP_Term ? (int) $term->term_id : 0 );
+		}
+		// A term holding more products than the source page shows pages through all of them.
+		$paged  = $page && null !== self::unlisted_menu_order( $term_id, $product_ids );
+		$region = '';
 		foreach ( is_array( $entity['bindings'] ?? null ) ? $entity['bindings'] : array() as $binding ) {
 			$region = is_array( $binding ) && 'commerce_listing' === ( $binding['role'] ?? '' ) ? (string) ( $binding['search_block_markup'] ?? '' ) : $region;
 		}
@@ -331,7 +390,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( '' === $region || '' === $grid_markup || 1 !== substr_count( $region, $grid_anchor ) ) {
 			return '';
 		}
-		$region = str_replace( $grid_anchor, $grid_markup, $region );
+		$region = str_replace( $grid_anchor, $grid_markup . ( $paged ? self::PAGINATION : '' ), $region );
 
 		$controls = array();
 		foreach ( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array() as $control ) {
@@ -379,7 +438,15 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'collection' => 'woocommerce/product-collection/product-catalog',
 			'className'  => Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS,
 		);
-		if ( $page && array() !== $product_ids ) {
+		if ( $paged ) {
+			// Page 1 is the source page: its products carry menu orders below the
+			// rest of the term, which follows in catalog order (menu order, then title).
+			$attrs['query']['perPage'] = count( $product_ids );
+			$attrs['query']['pages']   = 0;
+			$attrs['query']['orderBy'] = 'menu_order';
+			$attrs['query']['order']   = 'asc';
+			$attrs['collection']       = 'woocommerce/product-collection/by-category';
+		} elseif ( $page && array() !== $product_ids ) {
 			$attrs['query']['inherit']                       = false;
 			$attrs['query']['woocommerceHandPickedProducts'] = $product_ids;
 			$attrs['query']['orderBy']                       = 'post__in';
@@ -388,11 +455,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$attrs['collection']                             = 'woocommerce/product-collection/hand-picked';
 		}
 		if ( $page ) {
-			$term                       = function_exists( 'get_term_by' ) ? get_term_by( 'slug', (string) ( $entity['category']['slug'] ?? '' ), 'product_cat' ) : null;
-			$attrs['query']['inherit']  = false;
-			$term_id                    = (int) ( $entity['term_id'] ?? 0 );
-			$term_id                    = $term_id > 0 ? $term_id : ( $term instanceof WP_Term ? (int) $term->term_id : 0 );
-			$attrs['query']['taxQuery'] = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
+			$attrs['query']['inherit']                        = false;
+			$attrs['query']['taxQuery']                       = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
 			$attrs['query']['staticSiteImporterListingQuery'] = true;
 		}
 		$json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $attrs ) : json_encode( $attrs ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
