@@ -199,7 +199,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		$best  = null;
 		$share = 0;
 		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
-			if ( (string) $category['name'] !== $term->name && (string) $category['slug'] !== sanitize_title( $term->name ) ) {
+			$names = array( $term->name, sanitize_title( $term->name ) );
+			if ( ! in_array( (string) $category['name'], $names, true ) && ! in_array( (string) $category['slug'], $names, true ) ) {
 				continue;
 			}
 			$held = 0;
