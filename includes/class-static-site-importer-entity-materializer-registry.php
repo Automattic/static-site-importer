@@ -2648,6 +2648,19 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					$product['variants'] = $variants;
 				}
 			}
+			if ( array_key_exists( 'options', $product ) ) {
+				$options = self::manifest_product_options( $product['options'] );
+				if ( null === $options ) {
+					unset( $product['options'] );
+					$product['losses'][] = array(
+						'dimension'   => 'product',
+						'reason_code' => 'unsupported_control_attribute',
+						'attribute'   => 'options',
+					);
+				} else {
+					$product['options'] = $options;
+				}
+			}
 
 			$summary = array(
 				'name'          => $name,
@@ -2657,7 +2670,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			if ( '' !== $price_label ) {
 				$summary['price_label'] = $price_label;
 			}
-			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'brands', 'variants', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
+			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'brands', 'variants', 'options', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
 				if ( array_key_exists( $field, $product ) ) {
 					$summary[ $field ] = $product[ $field ];
 				}
@@ -3220,6 +3233,43 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		}
 
 		return $normalized;
+	}
+
+	/**
+	 * Normalize priced options atomically: a partly priced option set is never carried.
+	 *
+	 * @param mixed $value Candidate generic/products/v1 options.
+	 * @return array<int,array{key:string,label:string,required:bool,choices:array<int,array<string,mixed>>}>|null Null when malformed.
+	 */
+	private static function manifest_product_options( mixed $value ): ?array {
+		if ( ! is_array( $value ) || ! array_is_list( $value ) || empty( $value ) ) {
+			return null;
+		}
+		$text    = static fn( array $row, string $field ): string => is_string( $row[ $field ] ?? null ) ? trim( $row[ $field ] ) : '';
+		$options = array();
+		foreach ( $value as $option ) {
+			if ( ! is_array( $option ) || '' === $text( $option, 'key' ) || '' === $text( $option, 'label' ) || ! is_bool( $option['required'] ?? null ) || ! is_array( $option['choices'] ?? null ) || ! array_is_list( $option['choices'] ) || empty( $option['choices'] ) ) {
+				return null;
+			}
+			$choices = array();
+			foreach ( $option['choices'] as $choice ) {
+				if ( ! is_array( $choice ) || '' === $text( $choice, 'key' ) || '' === $text( $choice, 'label' ) || ! preg_match( '/^-?\d+(?:\.\d+)?$/', $text( $choice, 'price_delta' ) ) || ( array_key_exists( 'default', $choice ) && true !== $choice['default'] ) ) {
+					return null;
+				}
+				$choices[] = array(
+					'key'         => $text( $choice, 'key' ),
+					'label'       => $text( $choice, 'label' ),
+					'price_delta' => $text( $choice, 'price_delta' ),
+				) + ( isset( $choice['default'] ) ? array( 'default' => true ) : array() );
+			}
+			$options[] = array(
+				'key'      => $text( $option, 'key' ),
+				'label'    => $text( $option, 'label' ),
+				'required' => $option['required'],
+				'choices'  => $choices,
+			);
+		}
+		return $options;
 	}
 
 	/** Normalize variants atomically: partial option sets must never be seeded. */

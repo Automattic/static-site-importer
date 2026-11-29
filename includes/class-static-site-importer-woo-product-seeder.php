@@ -683,6 +683,16 @@ class Static_Site_Importer_Woo_Product_Seeder {
 					throw new RuntimeException( 'Product ' . $field . ' could not be assigned.' );
 				}
 			}
+			// Priced options have no core WooCommerce field: the product sells
+			// at its default configuration and the options stay a reported loss.
+			if ( ! empty( $manifest_product['options'] ) ) {
+				$losses[] = array(
+					'dimension'   => 'product',
+					'reason_code' => 'product_options_not_carried',
+					'options'     => array_column( $manifest_product['options'], 'label' ),
+					'choices'     => array_sum( array_map( static fn( array $option ): int => count( $option['choices'] ), $manifest_product['options'] ) ),
+				);
+			}
 			foreach ( $variants as $variant ) {
 				$variation = new WC_Product_Variation();
 				$variation->set_parent_id( $product_id );
