@@ -30,6 +30,25 @@ bare="$runs/bare-wp"
 # their loops still use their servers.
 for pid in "${pass%-p*}"-p[0-9]*/site/.server.pid; do [ -f "$pid" ] && kill -- "-$(cat "$pid")" 2> /dev/null || true; done
 
+# The previous pass's triage names fixes that merged after the release it
+# measured (`awaiting_release`). Wait, bounded by IMPORT_LOOP_RELEASE_WAIT
+# seconds, until the newest release of each repository contains its commit and
+# has uploaded its assets, so this pass measures the fix instead of repeating
+# the pass before it.
+iteration=${pass##*-p}
+previous="${pass%-p*}-p$((iteration - 1))-triage/triage.json"
+if [ "$iteration" -gt 1 ] && [ -f "$previous" ]; then
+  deadline=$((SECONDS + ${IMPORT_LOOP_RELEASE_WAIT:-2700}))
+  while read -r awaited_repo commit; do
+    github=$(jq -r --arg r "$awaited_repo" '.[$r].github' "$here/repos.json")
+    until tag=$(gh api "repos/$github/releases?per_page=5" --jq '[.[] | select((.draft or .prerelease | not) and (.assets | length > 0) and all(.assets[]; .state == "uploaded"))][0].tag_name' 2> /dev/null) \
+      && [ -n "$tag" ] && [[ $(gh api "repos/$github/compare/$commit...$tag" --jq .status 2> /dev/null) =~ ^(ahead|identical)$ ]]; do
+      [ "$SECONDS" -lt "$deadline" ] || { echo "import: $github has no release with $commit yet; measuring the latest release" >&2; break; }
+      sleep 120
+    done
+  done < <(jq -r '.untracked[]? | .awaiting_release // empty | "\(.repo) \(.commit)"' "$previous")
+fi
+
 # The newest release with its package uploaded: auto-release publishes the tag
 # a few minutes before its asset.
 repo=$(jq -r --arg r "$(jq -r .owner_repo "$here/compare-client.json")" '.[$r].github' "$here/repos.json")
