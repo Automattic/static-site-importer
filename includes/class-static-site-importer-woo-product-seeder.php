@@ -1303,6 +1303,25 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	}
 
 	/**
+	 * The existing product category a trail of names nests to, or 0.
+	 *
+	 * Matches each name under the one before it, as seeding nests them.
+	 *
+	 * @param array<int,mixed> $path Category names, root first.
+	 */
+	public static function category_term_id( array $path ): int {
+		$term_id = 0;
+		foreach ( $path as $name ) {
+			$term    = function_exists( 'term_exists' ) ? term_exists( trim( (string) $name ), 'product_cat', $term_id ) : null;
+			$term_id = is_array( $term ) ? (int) $term['term_id'] : (int) $term;
+			if ( $term_id <= 0 ) {
+				return 0;
+			}
+		}
+		return $term_id;
+	}
+
+	/**
 	 * @param array<int,int> $created_terms
 	 * @param int|null       $parent_id Parent term ID for a path segment; null matches the name anywhere.
 	 * @return int|WP_Error

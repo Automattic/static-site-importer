@@ -1793,6 +1793,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
+		// Category routes without a captured page resolve to the seeded category archive.
+		$routes += self::product_category_routes( is_array( $state['args']['product_categories'] ?? null ) ? $state['args']['product_categories'] : array() );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
@@ -2822,6 +2824,28 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$leaf = basename( $route );
 		return ! str_contains( $leaf, '.' ) || (bool) preg_match( '/\.html?$/i', $leaf );
+	}
+
+	/**
+	 * Each catalog category's source route mapped to its seeded product category archive.
+	 *
+	 * @param array<int,array{path:array<int,string>,source_route:string}> $categories Content-index catalog categories.
+	 * @return array<string,string> Normalized source route => relative term link.
+	 */
+	public static function product_category_routes( array $categories ): array {
+		$routes = array();
+		if ( ! class_exists( 'Static_Site_Importer_Woo_Product_Seeder' ) ) {
+			return $routes;
+		}
+		foreach ( $categories as $category ) {
+			$route   = self::normalized_route_path( $category['source_route'] );
+			$term_id = '' === $route ? 0 : Static_Site_Importer_Woo_Product_Seeder::category_term_id( $category['path'] );
+			$link    = $term_id > 0 ? get_term_link( $term_id, 'product_cat' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
 	}
 
 	public static function normalized_route_path( string $path ): string {
