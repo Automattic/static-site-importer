@@ -178,26 +178,30 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	}
 
 	/**
-	 * The seeded category this listing shows: the product seeder names it after
-	 * the listing, and among same-named categories under different parents the
-	 * listing's own holds the most of the listing's products.
+	 * The seeded category this listing shows. The product seeder names it
+	 * after the listing (by name or slug); among same-named categories under
+	 * different parents, the listing's own holds the most of its products.
 	 *
-	 * @param array<int,int> $product_ids Products on the listing.
+	 * @param array<string,mixed> $category    Listing category name and slug.
+	 * @param array<int,int>      $product_ids Products on the listing.
 	 */
-	private static function seeded_category( string $name, array $product_ids ): ?WP_Term {
+	private static function seeded_category( array $category, array $product_ids ): ?WP_Term {
+		if ( empty( $product_ids ) ) {
+			return null;
+		}
 		$terms = get_terms(
 			array(
 				'taxonomy'   => 'product_cat',
-				'name'       => $name,
+				'object_ids' => $product_ids,
 				'hide_empty' => false,
 			)
 		);
-		if ( ! is_array( $terms ) || empty( $terms ) ) {
-			return null;
-		}
 		$best  = null;
-		$share = -1;
-		foreach ( $terms as $term ) {
+		$share = 0;
+		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+			if ( (string) $category['name'] !== $term->name && (string) $category['slug'] !== sanitize_title( $term->name ) ) {
+				continue;
+			}
 			$held = 0;
 			foreach ( $product_ids as $id ) {
 				$held += has_term( (int) $term->term_id, 'product_cat', $id ) ? 1 : 0;
@@ -219,7 +223,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	private static function materialize_category( array $listing ): array {
 		$category = $listing['category'];
 		$ids      = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
-		$term     = self::seeded_category( (string) $category['name'], array_keys( $ids ) );
+		$term     = self::seeded_category( $category, array_keys( $ids ) );
 		if ( ! $term instanceof WP_Term ) {
 			$term = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
 		}

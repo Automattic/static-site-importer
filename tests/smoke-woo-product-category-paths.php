@@ -73,8 +73,9 @@ if ( $hp instanceof WP_Term && $dell instanceof WP_Term ) {
 	$listing = array(
 		'source_path' => 'dell-sas.html',
 		'selector'    => 'main',
+		// Listings are named after their page title; the slug names the category.
 		'category'    => array(
-			'name' => 'SAS',
+			'name' => 'Drives - Dell - SAS',
 			'slug' => 'sas',
 		),
 		'grid'        => array( 'items' => array( array( 'product' => 'dell-' . $run ) ) ),
