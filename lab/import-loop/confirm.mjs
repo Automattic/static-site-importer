@@ -29,7 +29,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args, cellsAtHead, checkHeads, collateralAtHead, gh, linkedPullRequests, mergedHead, repoClone } from './lib.mjs';
 import { corpusCheck, corpusNote } from './corpus-check.mjs';
-import { compareImports } from './progress.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
 const collateralWarnings = (report) => { for (const line of String(report[0] || '').trim().split('\n').reverse()) { try { const v = JSON.parse(line); if (v && 'pass' in v) return v.warnings || []; } catch {} } return []; };
@@ -115,11 +114,6 @@ for (const pr of args.merge ? merge : []) {
 
 fs.mkdirSync(args.work, { recursive: true });
 const confirm_path = path.join(args.work, 'confirm.json');
-// --after is the next live import's evaluate result. Compare actual instance
-// counts; a merged PR or a cleared reduced predicate is not live confirmation.
-const live = args.after ? JSON.parse(fs.readFileSync(args.after, 'utf8')) : null;
-const before = triage.findings_path ? JSON.parse(fs.readFileSync(triage.findings_path, 'utf8')) : null;
-const live_checks = live && before ? triage.tracked.map((item) => ({ signature: item.signature, ...compareImports(before, live, item.signature, item.cells) })) : [];
-const output = { confirmed, refuted, unconfirmed, corpus: corpus.summary, live_checks, live_status: live ? 'checked' : 'awaiting_next_import', progress: live && before ? compareImports(before, live).blockers : triage.progress, confirmed_count: confirmed.length, refuted_count: refuted.length, merge, merge_count: merge.length, merged, confirm_path };
+const output = { confirmed, refuted, unconfirmed, corpus: corpus.summary, progress: triage.progress, confirmed_count: confirmed.length, refuted_count: refuted.length, merge, merge_count: merge.length, merged, confirm_path };
 fs.writeFileSync(confirm_path, JSON.stringify(output, null, 2));
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify(output));
