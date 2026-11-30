@@ -22,7 +22,7 @@
 // The launcher starts a chain: `<launcher> <site> <slug>` (run.sh, or a wrapper
 // that sets its environment). Reports go to the transport and route through
 // report.json; without them they are printed only.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
@@ -134,10 +134,13 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
       if (decision.state) state.sites[site] = decision.state;
       if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message); state.reported.push(decision.key); }
       if (decision.action === 'launch') {
-        const out = execFileSync(args.launcher, [site, decision.slug], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20 * 60_000 });
-        const instance = out.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null;
-        state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
-        report(`${decision.message} Instance: ${instance ?? 'unknown'}.`);
+        const run = spawnSync(args.launcher, [site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000 });
+        const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
+        if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
+        else state.sites[site] = memory; // nothing launched: the same decision comes due next tick
+        const failure = !instance && `${site}: launching ${decision.slug} failed (exit ${run.status ?? run.signal}).\n${`${run.stdout}\n${run.stderr}`.trim().slice(-1500)}`;
+        if (failure && !state.reported.includes(`${decision.slug}:launch-failed`)) { report(failure); state.reported.push(`${decision.slug}:launch-failed`); }
+        if (instance) report(`${decision.message} Instance: ${instance}.`);
       }
       done.push({ site, ...decision, state: undefined });
       if (decision.action === 'launch') break;
