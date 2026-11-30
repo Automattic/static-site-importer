@@ -424,16 +424,14 @@
   "remote_path": "wp-content/plugins/static-site-importer",
   "scopes": {
     "release": {
-      "exclude": [
-        "bench/",
-        "demos/",
-        "lib/",
-        "registry/",
-        "rigs/",
-        "test-manifest.json",
-        "tools/"
+      "include": [
+        "composer.json",
+        "composer.lock",
+        "includes/",
+        "runtime-package-manifest.json",
+        "static-site-importer.php"
       ],
-      "include": []
+      "exclude": []
     }
   },
   "version_targets": [
