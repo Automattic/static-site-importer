@@ -1,0 +1,84 @@
+<?php
+/**
+ * Live coverage for store page routes.
+ *
+ * A content index names the store's cart and account pages at their platform
+ * routes (BigCommerce `/cart.php`, `/login.php`); links to them, and to the
+ * conventional `/cart` and `/account`, reach WooCommerce's own pages.
+ *
+ * Run against an installed WordPress with WooCommerce active, either:
+ * STATIC_SITE_IMPORTER_WP_ROOT=/path/to/site php tests/smoke-woo-store-page-routes.php
+ * or: wp --path=/path/to/site eval-file tests/smoke-woo-store-page-routes.php
+ *
+ * @package StaticSiteImporter
+ */
+
+// phpcs:disable WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Standalone diagnostic serialization.
+
+if ( ! function_exists( 'wc_get_page_id' ) ) {
+	$ssi_wp_root = rtrim( (string) getenv( 'STATIC_SITE_IMPORTER_WP_ROOT' ), '/\\' );
+	if ( ! is_readable( $ssi_wp_root . '/wp-load.php' ) || ! is_readable( $ssi_wp_root . '/wp-config.php' ) ) {
+		fwrite( STDERR, "FAIL: Set STATIC_SITE_IMPORTER_WP_ROOT to an installed WordPress with WooCommerce active.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+		exit( 1 );
+	}
+	$_SERVER['HTTP_HOST']   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+	$_SERVER['REQUEST_URI'] = $_SERVER['REQUEST_URI'] ?? '/';
+	require $ssi_wp_root . '/wp-load.php';
+}
+if ( ! function_exists( 'wc_get_page_id' ) || wc_get_page_id( 'cart' ) <= 0 || wc_get_page_id( 'myaccount' ) <= 0 ) {
+	fwrite( STDERR, "FAIL: WooCommerce with cart and account pages is not active.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+	exit( 1 );
+}
+require_once dirname( __DIR__ ) . '/static-site-importer.php';
+
+$index = Static_Site_Importer_Content_Index::extract(
+	array(
+		'files' => array(
+			array(
+				'path'    => 'content-index.json',
+				'content' => wp_json_encode(
+					array(
+						'schema'      => 'data-liberation-agent/content-index/v1',
+						'posts'       => array(),
+						'terms'       => array(),
+						'redirects'   => array(),
+						'store_pages' => array(
+							array(
+								'role'  => 'cart',
+								'route' => '/cart.php',
+							),
+							array(
+								'role'  => 'account',
+								'route' => '/login.php',
+							),
+							array(
+								'role'  => 'checkout',
+								'route' => '/checkout.php',
+							),
+						),
+					)
+				),
+			),
+		),
+	)
+);
+if ( is_wp_error( $index ) ) {
+	fwrite( STDERR, 'FAIL: content index rejected: ' . $index->get_error_code() . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+	exit( 1 );
+}
+
+$cart       = wp_make_link_relative( (string) get_permalink( wc_get_page_id( 'cart' ) ) );
+$account    = wp_make_link_relative( (string) get_permalink( wc_get_page_id( 'myaccount' ) ) );
+$unresolved = array();
+$linked     = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references(
+	'<a href="https://source.example/cart.php">Cart</a><a href="https://source.example/login.php?from=header">Sign in</a><a href="/cart">Bag</a><a href="https://source.example/checkout.php">Checkout</a>',
+	Static_Site_Importer_Site_Plan_Persistence::store_page_routes( $index['store_pages'] ),
+	$unresolved,
+	'https://source.example/'
+);
+$expected   = '<a href="' . $cart . '">Cart</a><a href="' . $account . '?from=header">Sign in</a><a href="' . $cart . '">Bag</a><a href="https://source.example/checkout.php">Checkout</a>';
+if ( $expected !== $linked ) {
+	fwrite( STDERR, "FAIL: store page links must reach the store's own pages; undeclared roles stay as written.\n" . $linked . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+	exit( 1 );
+}
+echo "PASS: store page routes\n";
