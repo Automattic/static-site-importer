@@ -1830,6 +1830,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		// Category routes without a captured page resolve to the seeded category archive.
 		$routes += self::product_category_routes( is_array( $state['args']['product_categories'] ?? null ) ? $state['args']['product_categories'] : array() );
+		// Brand routes without a captured page resolve to the seeded brand archive.
+		$routes += self::product_brand_routes( is_array( $state['args']['product_brands'] ?? null ) ? $state['args']['product_brands'] : array() );
 		// Store page routes without a captured page resolve to the store's own cart and account pages.
 		$routes += self::store_page_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array() );
 		// Products own their canonical identity even when a captured page shares it.
@@ -2871,6 +2873,28 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$route   = self::normalized_route_path( $category['source_route'] );
 			$term_id = '' === $route ? 0 : Static_Site_Importer_Woo_Product_Seeder::category_term_id( $category['path'] );
 			$link    = $term_id > 0 ? get_term_link( $term_id, 'product_cat' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+	/**
+	 * Brand listing routes mapped to their seeded `product_brand` archives.
+	 *
+	 * @param array<int,array{name:string,source_route:string}> $brands Declared brands.
+	 * @return array<string,string>
+	 */
+	public static function product_brand_routes( array $brands ): array {
+		$routes = array();
+		if ( ! taxonomy_exists( 'product_brand' ) ) {
+			return $routes;
+		}
+		foreach ( $brands as $brand ) {
+			$route = self::normalized_route_path( $brand['source_route'] );
+			$term  = '' === $route ? null : term_exists( $brand['name'], 'product_brand' );
+			$link  = is_array( $term ) ? get_term_link( (int) $term['term_id'], 'product_brand' ) : '';
 			if ( is_string( $link ) && '' !== $link ) {
 				$routes[ $route ] = wp_make_link_relative( $link );
 			}
