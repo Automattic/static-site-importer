@@ -6,7 +6,9 @@
 # installed once per lockfile. A commit is pinned once for every chain.
 #
 # Usage: tools.sh <checkout> <ref> <runs dir>   (ref: a branch such as origin/main, or a commit)
-# Writes {"dir": "<pinned>/lab/import-loop", "commit": "<sha>"}.
+# Writes {"dir": "<pinned>/<loop dir>", "commit": "<sha>"}. The loop directory is
+# looked up in the pinned commit, so a running chain, whose own tools.sh is an
+# older pin, follows the loop when a commit moves it.
 set -euo pipefail
 repo=$1; ref=$2; runs=$3
 mkdir -p "$runs/loops"
@@ -42,4 +44,6 @@ touch "$pinned"
 find "$runs/loops" -mindepth 1 -maxdepth 1 -type d -name '[0-9a-f]*' ! -name 'deps-*' ! -name '*.tmp.*' -mtime +2 -print | while read -r stale; do
   git -C "$repo" worktree remove --force "$stale" 2> /dev/null || rm -rf "$stale"
 done
-jq -n --arg dir "$pinned/lab/import-loop" --arg commit "$commit" '{dir:$dir, commit:$commit}' > "${HOMEBOY_STEP_OUTPUT:-/dev/stdout}"
+loop=$(git -C "$repo" ls-tree -r --name-only "$commit" | sed -n 's#/tools\.sh$##p' | while read -r d; do git -C "$repo" cat-file -e "$commit:$d/loop.json" 2> /dev/null && echo "$d"; done | head -n1)
+[ -n "$loop" ] || { echo "tools.sh: no import loop (tools.sh with loop.json) in $commit" >&2; exit 1; }
+jq -n --arg dir "$pinned/$loop" --arg commit "$commit" '{dir:$dir, commit:$commit}' > "${HOMEBOY_STEP_OUTPUT:-/dev/stdout}"
