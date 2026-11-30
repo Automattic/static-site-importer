@@ -67,6 +67,11 @@ final class Static_Site_Importer_Redirects_Manifest {
 				if ( ! isset( $by_path[ $flat ] ) ) {
 					continue;
 				}
+				// A default document belongs to its parent route: index.html
+				// and index/index.html serve / and /index, not the same page.
+				if ( preg_match( '#(?:^|/)index\.html?$#i', $flat ) ) {
+					continue;
+				}
 				// Explicit producer routes are authoritative, not inferred aliases.
 				if ( ! empty( $kept[ $index ]['metadata']['route_path'] ) || ! empty( $kept[ $by_path[ $flat ] ]['metadata']['route_path'] ) ) {
 					continue;
