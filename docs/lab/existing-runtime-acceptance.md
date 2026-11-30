@@ -326,7 +326,7 @@ keys and credential-bearing URLs; auth hooks/endpoints are never serialized.
 ## Bounded observations and remaining integration evidence
 
 ```sh
-SSI_ACCEPTANCE_BROWSER_SMOKE=1 node --test tools/run-existing-runtime-review.test.mjs tools/visual-parity-oracle.test.mjs tools/acceptance-handoff.test.mjs tools/owner-handoff-evidence.test.mjs
+SSI_ACCEPTANCE_BROWSER_SMOKE=1 node --test tools/run-existing-runtime-review.test.mjs tools/visual-parity-oracle.test.mjs lab/fixture-matrix/tests/acceptance-handoff.test.mjs lab/fixture-matrix/tests/owner-handoff-evidence.test.mjs
 ```
 
 This exercises aggregate/stage/scope/hash/persistence predicates, a neutral real

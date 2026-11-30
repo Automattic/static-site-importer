@@ -16,7 +16,7 @@ A source is accepted when every captured route, at 390, 768 and 1440 px and in t
 
 ## Prerequisites
 
-From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)). Studio CLI is optional; `tools/import-loop/gates/bare-wp.sh` provisions a SQLite WordPress without it. A local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine) lets you import with the transformer at `trunk` or at a candidate branch.
+From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)). Studio CLI is optional; `lab/import-loop/gates/bare-wp.sh` provisions a SQLite WordPress without it. A local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine) lets you import with the transformer at `trunk` or at a candidate branch.
 
 ## 1. Capture
 
@@ -29,7 +29,7 @@ studio create --path ~/sites/example --from https://example.com/ --keep-source -
 # The capture is kept at the sibling ~/sites/example-source directory.
 ```
 
-Or run the DLA CLI directly. Pin an immutable release asset so repeated runs use the same capture bytes; the loop uses `--reference-sample all --route-limit all` (`tools/import-loop/compare-client.json`) so reference evidence is frozen for every route:
+Or run the DLA CLI directly. Pin an immutable release asset so repeated runs use the same capture bytes; the loop uses `--reference-sample all --route-limit all` (`lab/import-loop/compare-client.json`) so reference evidence is frozen for every route:
 
 ```sh
 npx --yes --package=https://github.com/Automattic/data-liberation-agent/releases/download/<tag>/<asset>.tgz \
@@ -45,10 +45,10 @@ DLA v0.27.0 or later writes the `blocks-engine-capture/capture-receipt/v1` recei
 Re-import the frozen capture with the importer release and a chosen transformer. `gates/reimport.sh` re-materializes the capture the way `studio create --from` does (`wp static-site-importer import`), but with the release's bundled transformer replaced by a Blocks Engine checkout. It serves the imported site and prints its URL:
 
 ```sh
-bash tools/import-loop/gates/bare-wp.sh /tmp/bare-wp                 # once: SQLite WordPress template
-bash tools/import-loop/ssi-release.sh /tmp/static-site-importer.zip   # newest SSI release zip (uses gh)
+bash lab/import-loop/gates/bare-wp.sh /tmp/bare-wp                 # once: SQLite WordPress template
+bash lab/import-loop/ssi-release.sh /tmp/static-site-importer.zip   # newest SSI release zip (uses gh)
 BARE_WP=/tmp/bare-wp SSI_ZIP=/tmp/static-site-importer.zip \
-  bash tools/import-loop/gates/reimport.sh /path/to/blocks-engine/php-transformer /tmp/example-capture/<capture> /tmp/example-site
+  bash lab/import-loop/gates/reimport.sh /path/to/blocks-engine/php-transformer /tmp/example-capture/<capture> /tmp/example-site
 ```
 
 Set `SSI_SOURCE` to an importer checkout's sources to lay a candidate importer over the release. WP-CLI for the site is `php /tmp/bare-wp/wp-cli.phar --path=/tmp/example-site`. Without the loop scripts, any WordPress with SSI active can import the capture directly:
@@ -61,10 +61,10 @@ A `files` request-bundle source may point at a raw capture directory; SSI import
 
 ## 3. Evaluate
 
-`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `tools/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json`:
+`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json`:
 
 ```sh
-node tools/import-loop/evaluate.mjs --url https://example.com/ \
+node lab/import-loop/evaluate.mjs --url https://example.com/ \
   --source <dir containing the capture as <hostname>/> \
   --site /tmp/example-site --wp-url http://127.0.0.1:<port> \
   --wp-cli 'php /tmp/bare-wp/wp-cli.phar' --out /tmp/example-p1-eval
@@ -75,12 +75,12 @@ node tools/import-loop/evaluate.mjs --url https://example.com/ \
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `visual_parity_unsampled`, `block_repeated_structure` and `block_duplicated_content_unverified` are advisory (`tools/import-loop/checks.mjs`); every other check is a blocker.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `visual_parity_unsampled`, `block_repeated_structure` and `block_duplicated_content_unverified` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen).
 
 ## 4. Find the owning repository
 
-`owner_repo` names the repository that must change. `tools/import-loop/repos.json` maps it to GitHub, branch and stage:
+`owner_repo` names the repository that must change. `lab/import-loop/repos.json` maps it to GitHub, branch and stage:
 
 | `owner_repo` | Owns |
 |---|---|
@@ -92,7 +92,7 @@ Confirm ownership before filing: apply the [owning-layer rules](../../CONTRIBUTI
 
 ## 5. Reduce
 
-Reduce the page to the smallest version that still shows the defect. A predicate is a command that exits **0 while the defect is still present**, 1 once it is gone and 2 on infrastructure failure. The loop's predicates live in `tools/import-loop/predicates/<check>.mjs` (`core_html_block_count`, `covering_element`, `emits`, `image_distorted`, `image_missing`, `non_core_block`, `raw_html_companion_block_count`, `render`) and take `<php-transformer dir> <candidate page>`. They read:
+Reduce the page to the smallest version that still shows the defect. A predicate is a command that exits **0 while the defect is still present**, 1 once it is gone and 2 on infrastructure failure. The loop's predicates live in `lab/import-loop/predicates/<check>.mjs` (`core_html_block_count`, `covering_element`, `emits`, `image_distorted`, `image_missing`, `non_core_block`, `raw_html_companion_block_count`, `render`) and take `<php-transformer dir> <candidate page>`. They read:
 
 - `PREDICATE_TARGET`: JSON `{ subject, route, width, evidence }` from the finding occurrence;
 - `WORDPRESS_PATH`: a WordPress with SSI active;
@@ -101,12 +101,12 @@ Reduce the page to the smallest version that still shows the defect. A predicate
 ```sh
 PREDICATE_TARGET='{"subject":"…","route":"/","width":1440,"evidence":{}}' \
 WORDPRESS_PATH=/tmp/example-site WP_CLI='php /tmp/bare-wp/wp-cli.phar' \
-node tools/reduce-finding.mjs --input /tmp/example-capture/<capture>/website/index.html --output /tmp/reduced \
-  --predicate 'node tools/import-loop/predicates/core_html_block_count.mjs /path/to/blocks-engine/php-transformer {candidate}' \
+node lab/reduce-finding.mjs --input /tmp/example-capture/<capture>/website/index.html --output /tmp/reduced \
+  --predicate 'node lab/import-loop/predicates/core_html_block_count.mjs /path/to/blocks-engine/php-transformer {candidate}' \
   --stage materialization --name <signature>
 ```
 
-`tools/reduce-finding.mjs` parses HTML with parse5 and CSS with a block-aware parser. It runs hierarchical delta debugging: ddmin over each level of the element tree, then unwrapping elements, dropping attributes and shortening text, then ddmin over CSS rules (including whole at-rule blocks and rules nested in `@media`/`@layer`) and declarations. It repeats until a round changes nothing or `--max-calls`/`--timeout-ms` runs out. Instead of `--predicate`, `--report-command '<cmd {candidate}>' --check '<path> <op> <value>'` checks a JSON report the command prints for each candidate, for example `--check 'metrics.raw_html_block_count > 0' --stage editability`.
+`lab/reduce-finding.mjs` parses HTML with parse5 and CSS with a block-aware parser. It runs hierarchical delta debugging: ddmin over each level of the element tree, then unwrapping elements, dropping attributes and shortening text, then ddmin over CSS rules (including whole at-rule blocks and rules nested in `@media`/`@layer`) and declarations. It repeats until a round changes nothing or `--max-calls`/`--timeout-ms` runs out. Instead of `--predicate`, `--report-command '<cmd {candidate}>' --check '<path> <op> <value>'` checks a JSON report the command prints for each candidate, for example `--check 'metrics.raw_html_block_count > 0' --stage editability`.
 
 The output directory holds `source.html` (the reduced page), `reduction.json` (counts, budget use and a failure signature) and `fixture.json`, a `blocks-engine/php-transformer/visual-parity-fixture/v1` fixture with 390 px and 1440 px viewports. Pass `--target-command '<cmd {source}>'` to write the transformer's WordPress render to `target.html`; without it the target is a placeholder (`metadata.target_status: "placeholder"`). The signature digests stage, check, blocks and structural features (tags, CSS property names, at-rules, selector features, value functions) and ignores names, text and literal values. Predicates can also be functions: `reportPredicate`, `editabilityPredicate` (Blocks Engine editability metrics such as `raw_html_block_count` or `max_nesting_depth`) and `visualParityPredicate` (visual parity report `reason_code`).
 
@@ -132,7 +132,7 @@ A fix is confirmed only on the whole site, not on the reduced page. Re-import th
 `progress.mjs` compares block instance counts (not boolean predicate results) and reports `blockers.removed`, `added` and `unchanged` with before/after counts. `gates/accept.mjs` runs the same checks for one signature on chosen cells:
 
 ```sh
-node tools/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/example-capture/<capture> \
+node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/example-capture/<capture> \
   --base-url <base wp url> --candidate-url <candidate wp url> \
   --base-site <base wordpress> --candidate-site <candidate wordpress> \
   --signature <signature> --cells '<route/width cells JSON>' \
@@ -145,10 +145,10 @@ Open the PR in the owning repository, linking the issue. Include the failing-the
 
 ## URL loop intake
 
-`tools/url-loop-intake.mjs` retains one fresh capture from a caller-configured capture command, then passes that exact generated-artifact tree through SSI's existing fixture intake. It never interprets fallback counts as solved-site acceptance and does not run a matrix unless explicitly requested:
+`lab/corpus/url-loop-intake.mjs` retains one fresh capture from a caller-configured capture command, then passes that exact generated-artifact tree through SSI's existing fixture intake. It never interprets fallback counts as solved-site acceptance and does not run a matrix unless explicitly requested:
 
 ```bash
-node tools/url-loop-intake.mjs https://example.com/ \
+node lab/corpus/url-loop-intake.mjs https://example.com/ \
   --capture-command '["npx","--yes","--package=<package spec>","<bin>","{url}","--output","{output}"]' \
   --output-root /path/to/retained/capture \
   --run-matrix --static-site-importer /path/to/static-site-importer \
@@ -178,7 +178,7 @@ The resulting `url-loop-handoff.json` records derived SHA256 provenance for the 
 
 ## Automating the loop with Homeboy
 
-`tools/import-loop/loop.json` is a [Homeboy](https://github.com/Extra-Chill/homeboy) workflow (`homeboy/workflow/v1`) that runs the cycle above unattended for one source URL. One pass is one workflow instance. Homeboy runs the steps, Cook fan-out, approval and the chain of passes; the scripts in `tools/import-loop/` hold the import-specific logic. `tools/import-loop/README.md` points here.
+`lab/import-loop/loop.json` is a [Homeboy](https://github.com/Extra-Chill/homeboy) workflow (`homeboy/workflow/v1`) that runs the cycle above unattended for one source URL. One pass is one workflow instance. Homeboy runs the steps, Cook fan-out, approval and the chain of passes; the scripts in `lab/import-loop/` hold the import-specific logic. `lab/import-loop/README.md` points here.
 
 Each pass:
 
@@ -219,7 +219,7 @@ Inputs:
 |---|---|---|
 | `url` | required | Source URL. |
 | `slug` | required | Run name; reusing a slug continues that site's captures and issues. |
-| `loop_dir` | required | `tools/import-loop` directory of the checkout. |
+| `loop_dir` | required | `lab/import-loop` directory of the checkout. |
 | `tools_repo` | required | Checkout whose `tools_ref` each pass pins (`tools.sh`). |
 | `tools_ref` | `origin/main` | Commit-ish the loop's scripts are pinned to each pass. |
 | `runs_dir` | required | Where passes, clones and scoreboards are kept. |
@@ -234,9 +234,9 @@ Inputs:
 `run.sh` (below) fills every input except the model. To call Homeboy directly, from the repository root (the host needs `studio`, an authenticated `gh`, PHP, Node and this repository's `npm ci` with Playwright Chromium):
 
 ```sh
-homeboy workflow run "$PWD/tools/import-loop/loop.json" \
+homeboy workflow run "$PWD/lab/import-loop/loop.json" \
   --input url=https://example.com/ --input slug=example \
-  --input loop_dir="$PWD/tools/import-loop" --input tools_repo="$PWD" --input runs_dir=/path/to/runs \
+  --input loop_dir="$PWD/lab/import-loop" --input tools_repo="$PWD" --input runs_dir=/path/to/runs \
   --input blocks_engine=/path/to/blocks-engine-clone --input cook_model=<model> \
   [--input cook_placement=auto] [--input wp_cli='studio wp'] \
   [--notification-transport <transport> --notification-route <route>]
@@ -250,7 +250,7 @@ homeboy runs show <instance>
 Give it a URL:
 
 ```sh
-LOOP_COOK_MODEL=<model route> tools/import-loop/run.sh https://example.com/
+LOOP_COOK_MODEL=<model route> lab/import-loop/run.sh https://example.com/
 ```
 
 `run.sh` derives the slug from the URL's host and path, keeps runs in
@@ -306,7 +306,7 @@ in `<runs>/.supervisor.json`. Reports go through `report.json` to the given
 notification route, one message per decision:
 
 ```sh
-homeboy workflow run tools/import-loop/supervise.json \
+homeboy workflow run lab/import-loop/supervise.json \
   --input sites=base44-imb,lovable-apex --input runs_dir=<runs> \
   --input tools_repo=<checkout> --input launcher=<program> \
   --input notification_transport=discord.run-completion --input notification_route=<route>
@@ -322,10 +322,10 @@ Keep `<corpus>/<site>/capture/` (including `.capture-client.json` and frozen
 reference evidence) for names in `sites.json`. From the worktree root:
 
 ```sh
-node tools/import-loop/corpus.mjs record --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --ssi-zip /tmp/static-site-importer.zip
-node tools/import-loop/corpus.mjs replay --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --jobs 2 --out /tmp/corpus-results
-node tools/import-loop/corpus.mjs replay --corpus /data/corpus --blocks-engine /src/blocks-engine --sites bolt-lumen --variant no-box-tree
-node --test tests/import-loop-corpus.test.mjs
+node lab/import-loop/corpus.mjs record --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --ssi-zip /tmp/static-site-importer.zip
+node lab/import-loop/corpus.mjs replay --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --jobs 2 --out /tmp/corpus-results
+node lab/import-loop/corpus.mjs replay --corpus /data/corpus --blocks-engine /src/blocks-engine --sites bolt-lumen --variant no-box-tree
+node --test lab/import-loop/tests/corpus.test.mjs
 node tools/run-test-manifest.mjs --check
 # Acceptance repro (when the frozen fixtures and gate are installed):
 SSI_ZIP=/tmp/static-site-importer.zip SSI3249_CORPUS=/data/corpus SSI3249_BE=/src/blocks-engine bash /path/to/ssi3249-gate.sh
@@ -387,7 +387,7 @@ site is replayed a second time, and only cells that fail both replays count.
   machine on the `corpus-pr.json` cadence:
 
 ```sh
-BARE_WP=<bare-wp> homeboy workflow run tools/import-loop/corpus-pr.json \
+BARE_WP=<bare-wp> homeboy workflow run lab/import-loop/corpus-pr.json \
   --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
   --input sites=agency,bizcasual,bolt-lumen,replit-zach,sdnunca
 ```
@@ -415,7 +415,7 @@ with changed values as `was→now*`; that table is the step output the
 notification carries. Run it daily on the corpus machine:
 
 ```sh
-BARE_WP=<bare-wp> homeboy workflow run tools/import-loop/corpus-trunk.json \
+BARE_WP=<bare-wp> homeboy workflow run lab/import-loop/corpus-trunk.json \
   --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
   --notification-transport discord.run-completion
 ```
@@ -514,16 +514,16 @@ finding.
 Run:
 
 ```sh
-node --test tests/import-loop-progress.test.mjs
-node tools/import-loop/evaluate.mjs --url <source> --wp-url <import> \
+node --test lab/import-loop/tests/progress.test.mjs
+node lab/import-loop/evaluate.mjs --url <source> --wp-url <import> \
   --site <wordpress> --source <kept-source-parent> --out <pass-p1-eval> \
   --wp-cli 'php <wp-cli.phar>'
-node tools/import-loop/gates/accept.mjs --url <source> --capture <capture> \
+node lab/import-loop/gates/accept.mjs --url <source> --capture <capture> \
   --base-url <base> --candidate-url <candidate> \
   --base-site <wordpress> --candidate-site <wordpress> \
   --signature <finding-signature> --cells '<route/width cells JSON>' \
   --wp-cli 'php <wp-cli.phar>' --out <artifacts>
-node tools/import-loop/confirm.mjs --triage <triage.json> \
+node lab/import-loop/confirm.mjs --triage <triage.json> \
   --blocks-engine <clone> --work <output> --after <next-live-findings.json>
 ```
 

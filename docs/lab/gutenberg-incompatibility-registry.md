@@ -2,7 +2,7 @@
 
 The fixture matrix emits `gutenberg-incompatibility-registry.json` and `gutenberg-incompatibility-registry.md` for every run. The JSON artifact is the deterministic decision engine for identifying recurring HTML/CSS/runtime patterns where WordPress core blocks cannot preserve source parity without `core/html`, a data URI fallback, a runtime island, or measurable fidelity loss.
 
-Schema: `registry/gutenberg-incompatibility-registry.schema.json`
+Schema: `lab/registry/gutenberg-incompatibility-registry.schema.json`
 
 ## Pattern Record
 
@@ -55,8 +55,8 @@ The registry also emits `fixture_decisions[]` so acceptance decisions do not req
 
 ## Existing Signal Inputs
 
-- Normalized finding packets from `lib/fixture-matrix/findings.mjs`, including `loss_class`, `reason_code`, `pattern_family`, `selector`, `source_snippet`, and `observed_block_name`.
-- Core HTML block composition counts from `lib/fixture-matrix/collectors/quality-metrics.mjs` via `block_composition` / `editor_quality.core_html_block_count`.
+- Normalized finding packets from `lab/fixture-matrix/findings.mjs`, including `loss_class`, `reason_code`, `pattern_family`, `selector`, `source_snippet`, and `observed_block_name`.
+- Core HTML block composition counts from `lab/fixture-matrix/collectors/quality-metrics.mjs` via `block_composition` / `editor_quality.core_html_block_count`.
 - Visual diff region causes from `visual_diff_regions` / `visual-diff-classification.json`.
 - Future editor-fidelity lane rows named `editor_render_divergence` or `editor_render_divergences` on a fixture result.
 
