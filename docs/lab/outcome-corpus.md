@@ -14,7 +14,7 @@ before/after differences with an explanation; they cannot exempt a check.
 Run from the SSI checkout:
 
 ```sh
-node tools/run-outcome-corpus.mjs \
+node lab/corpus/run-outcome-corpus.mjs \
   --manifest /private/corpus.json --output /private/runs/new \
   --producer-repository <owner/repo> \
   --compare /private/runs/previous/matrix.json

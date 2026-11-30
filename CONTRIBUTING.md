@@ -37,7 +37,7 @@ The command resolves the requested ref once, archives `php-transformer/` and `fi
 
 ## Tests
 
-`test-manifest.json` is the canonical repository-wide test inventory. It classifies every executable test (`tests/**/*.php|cjs|mjs|js` and `tools/**/*.test.mjs`) into one environment:
+`test-manifest.json` is the canonical repository-wide test inventory. It classifies every executable test (`tests/**/*.php|cjs|mjs|js`, `tools/**/*.test.mjs` and `lab/**/*.test.mjs`) into one environment:
 
 | Environment | Runs in |
 |---|---|
@@ -59,7 +59,7 @@ Focused scripts in `package.json` cover subsystems, for example `test:runtime-pa
 
 ### Adding a test
 
-1. Put it under `tests/` (or `tools/<name>.test.mjs` for tool tests).
+1. Put it under `tests/` (or `tools/<name>.test.mjs` for tool tests, or beside the lab code under `lab/` for lab tests).
 2. Declare it in `test-manifest.json` with its `environment`. Add `command` (an array of non-empty strings) only when the default runner does not fit, and `reason` for `operator-only` tests.
 3. If it is `standalone-php`, add the same path to `standalone_php_test_paths` in `homeboy.json`; Homeboy's test gate reads that list, so drift silently drops tests.
 4. Helpers and fixtures that are not tests go under `exclusions` with a reason (`tests/fixtures/**` is already excluded).
@@ -141,7 +141,7 @@ Import quality gates are **report-only**. An import that materialized is accepte
 
 ## Pull requests
 
-- Use conventional commit messages and PR titles (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`, `chore:`); release notes and the changelog are generated from them.
+- Use conventional commit messages and PR titles (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`, `chore:`); release notes and the changelog are generated from them. Title a change confined to the lab (`lab/`: the import loop and its harness) `chore(lab): …`.
 - Link the issue (`Closes #N` or `Part of #N`) and include the failing-then-passing test and how you verified it.
 - **AI disclosure goes in the PR body, never in commits.** If AI contributed, state the model, the tool, and how it contributed (for example: wrote the fix, wrote tests, drafted docs, ran verification). Commit messages carry no AI attribution or co-author trailers.
 - Keep PRs to one concern. Documentation moves must update every path reference in code, tests, workflows and packaging.

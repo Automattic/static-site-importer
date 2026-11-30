@@ -6,11 +6,12 @@ Instructions for coding agents working in this repository. [CONTRIBUTING.md](CON
 
 - `static-site-importer.php`: plugin bootstrap and version (Homeboy bumps it; do not edit the version).
 - `includes/`: the plugin. `cli.php` (WP-CLI), `rest.php` (REST routes), `abilities.php` (abilities), `class-static-site-importer-*.php` (intake, content policy, plan materialization, media, providers, reports).
-- `lib/`: Node and PHP libraries for tools, the fixture matrix and acceptance runners; the plugin does not load them.
+- `lib/`: Node and PHP libraries for plugin tests, release tooling and acceptance runners; the plugin does not load them.
 - `tests/`: smokes and tests, all declared in `test-manifest.json`. `tests/fixtures/` holds real input files and registries (`error-classification.json`).
-- `tools/`: test runner, build scripts, acceptance runners, `reduce-finding.mjs`, and `tools/import-loop/` (the import loop).
+- `tools/`: test runner, build and release scripts, acceptance runners.
+- `lab/`: everything for the import findings loop and its harness, never shipped (`/lab export-ignore`): `import-loop/` (the loop, tests in `import-loop/tests/`), `fixture-matrix/` (matrix library, runner, WP Codebox recipe), `bench/` and `rigs/` (the Homeboy fixture-matrix rig), `registry/` (Gutenberg incompatibility registry schema), `corpus/` (outcome corpus, URL-loop intake), `solved-site/` (solved-site promotion) and `reduce-finding.mjs`.
 - `docs/`: `guides/`, `architecture/`, `contracts/` (versioned schemas; tests load them), `lab/`, `playground/`. Index: [docs/README.md](docs/README.md). Never edit `docs/CHANGELOG.md`.
-- Also: `bench/` and `rigs/` (fixture matrix), `demos/playground-importer/` (separate Playground demo plugin), `runtime-package-manifest.json` (package profiles).
+- Also: `demos/playground-importer/` (separate Playground demo plugin), `runtime-package-manifest.json` (package profiles).
 
 ## Verify
 
@@ -54,8 +55,8 @@ Full procedure: [docs/lab/import-loop.md](docs/lab/import-loop.md).
 
 1. Read the finding in `findings.json`: `signature`, `severity` (fix blockers first), `check`, `owner_repo`, `occurrences`.
 2. Confirm `owner_repo` against the owning-layer rules. Work only in the owning repository.
-3. Search for an issue carrying `Loop signature: \`<signature>\``. If none, reduce the page with `node tools/reduce-finding.mjs` and `tools/import-loop/predicates/<check>.mjs` (exit 0 = still reproduces), then file one issue with the reduced page, the predicate command and the signature.
+3. Search for an issue carrying `Loop signature: \`<signature>\``. If none, reduce the page with `node lab/reduce-finding.mjs` and `lab/import-loop/predicates/<check>.mjs` (exit 0 = still reproduces), then file one issue with the reduced page, the predicate command and the signature.
 4. Turn the reduced page into a fixture and write a failing test through the public interface.
 5. Make the smallest fix that turns it green.
 6. Confirm on the full frozen capture: re-import, re-evaluate with `--before`, and check that the signature's count drops on every route and width with no new blockers and no collateral restyling.
-7. Open the PR with a conventional title, the issue link, the test, before/after counts and an AI disclosure in the PR body (model, tool, how AI contributed). Never put AI attribution in commits.
+7. Open the PR with a conventional title (a change confined to `lab/` is `chore(lab): …`), the issue link, the test, before/after counts and an AI disclosure in the PR body (model, tool, how AI contributed). Never put AI attribution in commits.

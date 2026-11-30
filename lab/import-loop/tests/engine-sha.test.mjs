@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const tools = fileURLToPath(new URL('../', import.meta.url));
+
+test('import measures merged trunk commits or an explicit SHA with the same SSI release', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'import-loop-engine-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const upstream = join(dir, 'upstream');
+  const clone = join(dir, 'clone');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git(dir, 'init', '-q', '-b', 'trunk', upstream);
+  mkdirSync(join(upstream, 'php-transformer'));
+  const commit = (code) => {
+    writeFileSync(join(upstream, 'php-transformer', 'VERSION'), code);
+    git(upstream, 'add', 'php-transformer');
+    git(upstream, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', code);
+    return git(upstream, 'rev-parse', 'HEAD');
+  };
+  const old = commit('before fix');
+  git(dir, 'clone', '-q', upstream, clone);
+  const merged = commit('merged fix');
+
+  const runner = join(dir, 'runner');
+  const capture = join(dir, 'capture');
+  mkdirSync(join(runner, 'gates'), { recursive: true });
+  mkdirSync(capture);
+  for (const file of ['import.sh', 'repos.json', 'compare-client.json']) cpSync(join(tools, file), join(runner, file));
+  writeFileSync(join(runner, 'gh'), '#!/bin/bash\ncase "$1" in auth) echo token ;; api) echo fixture.tgz ;; *) exit 1 ;; esac\n', { mode: 0o755 });
+  const client = JSON.parse(readFileSync(join(runner, 'compare-client.json')));
+  delete client.asset;
+  writeFileSync(join(capture, 'capture-receipt.json'), '{}');
+  // Match jq's formatting to exercise the existing-capture path.
+  writeFileSync(join(capture, '.capture-client.json'), `${JSON.stringify({ package: 'fixture.tgz', ...client }, null, 2)}\n`);
+  writeFileSync(join(runner, 'ssi-release.sh'), 'touch "$1"; echo v1.0.0\n');
+  writeFileSync(join(runner, 'gates/reimport.sh'), 'set -eu\ntest -f "$SSI_ZIP"\nmkdir -p "$3"\ncp "$1/VERSION" "$3/measured"\necho http://localhost:1234\n');
+  const run = (pass, sha) => spawnSync('bash', [join(runner, 'import.sh'), 'https://example.com', join(dir, pass), capture, clone, ...(sha ? [sha] : [])], {
+    encoding: 'utf8', env: { ...process.env, PATH: `${runner}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: join(dir, `${pass}.json`) },
+  });
+  const measure = (pass, sha, expected, code) => {
+    const result = run(pass, sha);
+    assert.equal(result.status, 0, result.stderr);
+    const output = JSON.parse(readFileSync(join(dir, `${pass}.json`)));
+    assert.equal(output.blocks_engine, expected);
+    assert.equal(output.ssi_release, 'v1.0.0');
+    assert.equal(readFileSync(join(output.site, 'measured'), 'utf8'), code);
+  };
+  measure('site-p1', undefined, merged, 'merged fix');
+  measure('site-p2', old, old, 'before fix');
+  const remoteOnly = commit('another merged fix');
+  measure('site-p3', remoteOnly, remoteOnly, 'another merged fix');
+  assert.equal(git(clone, 'rev-parse', 'HEAD'), old);
+  const invalid = run('site-p4', 'trunk');
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /expected a full Blocks Engine commit SHA/);
+});

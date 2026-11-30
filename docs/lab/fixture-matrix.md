@@ -1,6 +1,6 @@
 # Fixture matrix
 
-The repo owns the Static Site Importer fixture matrix under `bench/`, `tools/`, `lib/fixture-matrix/` and `rigs/static-site-importer-fixture-matrix/`. It is the product-level development gate for importer quality against generated static-site artifacts and the Blocks Engine fixture corpus. SSI keeps only minimal matrix smoke fixtures under `tests/fixtures/fixture-matrix`; the canonical site corpus lives in Blocks Engine. `npm run test:fixture-matrix` runs the matrix's own unit tests.
+The repo owns the Static Site Importer fixture matrix under `lab/`: `lab/bench/`, `lab/fixture-matrix/` and `lab/rigs/static-site-importer-fixture-matrix/`. It is the product-level development gate for importer quality against generated static-site artifacts and the Blocks Engine fixture corpus. SSI keeps only minimal matrix smoke fixtures under `tests/fixtures/fixture-matrix`; the canonical site corpus lives in Blocks Engine. `npm run test:fixture-matrix` runs the matrix's own unit tests.
 
 `static-site-importer-fixture-matrix` is a product-level fixture matrix for Static
 Site Importer quality checks. It keeps SSI-specific defaults, fixture discovery,
@@ -9,7 +9,7 @@ generic Homeboy/Homeboy Extensions primitives for WP Codebox recipe execution.
 
 ```bash
 homeboy rig check static-site-importer-fixture-matrix
-node bench/static-site-fixture-matrix.bench.mjs \
+node lab/bench/static-site-fixture-matrix.bench.mjs \
   --static-site-importer-path ~/Developer/static-site-importer \
   --blocks-engine-php-transformer-path ~/Developer/blocks-engine \
   --fixture-root ~/Developer/blocks-engine/fixtures/websites
@@ -18,12 +18,12 @@ node bench/static-site-fixture-matrix.bench.mjs \
 Generated/static artifact roots can be normalized into matrix fixtures first:
 
 ```bash
-node tools/artifact-intake.mjs \
+node lab/fixture-matrix/artifact-intake-cli.mjs \
   --artifact-root /path/to/generated-artifacts \
   --fixture-root /tmp/ssi-fixtures \
   --manifest /tmp/ssi-fixtures/intake.json
 
-node bench/static-site-fixture-matrix.bench.mjs \
+node lab/bench/static-site-fixture-matrix.bench.mjs \
   --artifact-root /path/to/generated-artifacts \
   --output-directory /tmp/ssi-matrix \
   --static-site-importer-path ~/Developer/static-site-importer
@@ -45,7 +45,7 @@ Use the operator wrapper for the release-free development loop against the
 canonical Blocks Engine fixture corpus (`blocks-engine/fixtures/websites`):
 
 ```bash
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --runner homeboy-lab \
   --static-site-importer ~/Developer/static-site-importer \
   --blocks-engine ~/Developer/blocks-engine
@@ -54,7 +54,7 @@ node tools/run-fixture-matrix.mjs \
 The wrapper composes the existing Homeboy surfaces rather than replacing the
 lower-level bench:
 
-- `homeboy rig install <this package> --id static-site-importer-fixture-matrix --reinstall`
+- `homeboy rig install <checkout>/lab --id static-site-importer-fixture-matrix --reinstall`
 - `homeboy rig sync static-site-importer-fixture-matrix`
 - `homeboy bench --rig static-site-importer-fixture-matrix --profile fixture-matrix --iterations 1`
 
@@ -103,7 +103,7 @@ fixture corpus. The wrapper composes existing repo-owned surfaces:
 
 - Blocks Engine `figma-transformer/scripts/figma-fixture-matrix.php` transforms
   each `.fig` into static HTML/CSS/assets.
-- SSI `bench/static-site-fixture-matrix.bench.mjs --artifact-root ... --run`
+- SSI `lab/bench/static-site-fixture-matrix.bench.mjs --artifact-root ... --run`
   imports those generated artifacts in WP Codebox and emits the standard matrix
   result, editor-quality, visual-parity, and finding-packet artifacts.
 - `artifacts/fig-fixture-e2e/summary.json` aggregates pass/fail status with
@@ -277,7 +277,7 @@ block, without running. Fresh/clean (or ahead-only) checkouts proceed with no
 new friction.
 
 ```bash
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --runner homeboy-lab \
   --static-site-importer ~/Developer/static-site-importer \
   --blocks-engine ~/Developer/blocks-engine \
@@ -290,7 +290,7 @@ Compare two fixture-matrix finding-packet artifacts without requiring Homeboy ru
 state:
 
 ```bash
-node tools/compare-finding-packets.mjs \
+node lab/fixture-matrix/compare-finding-packets.mjs \
   --base /path/to/main/finding-packets.json \
   --candidate /path/to/candidate/finding-packets.json \
   --base-label current-main \
@@ -356,13 +356,13 @@ Run a single lane or tag subset (matrix-wide, runner, or bench):
 
 ```bash
 # Operator runner
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --static-site-importer <path> --blocks-engine <path> \
   --class marketing/static --tag restaurant --capability forms --risk-profile low \
   --complexity 1 --max-complexity 2
 
 # Bench directly (also via SSI_FIXTURE_MATRIX_CLASS / SSI_FIXTURE_MATRIX_TAG)
-node bench/static-site-fixture-matrix.bench.mjs \
+node lab/bench/static-site-fixture-matrix.bench.mjs \
   --fixture-root <root> --class marketing/static --tag restaurant --capability forms --risk-profile low \
   --complexity 1 --max-complexity 2
 ```
@@ -404,12 +404,12 @@ Use the target lane while iterating, then the target-plus-solved promotion lane
 before promotion:
 
 ```bash
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --static-site-importer . \
   --blocks-engine /path/to/blocks-engine \
   --target-fixture <id>
 
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --static-site-importer . \
   --blocks-engine /path/to/blocks-engine \
   --target-fixture <id> \
@@ -424,7 +424,7 @@ not solved or any `solved_regression` fails the aggregate.
 CI can run the solved regression corpus without an active target:
 
 ```bash
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --static-site-importer . \
   --blocks-engine /path/to/blocks-engine \
   --solved-only
@@ -467,7 +467,7 @@ again against the post-save document. Any action, persistence, reload, or
 post-save block-validity failure fails the fixture.
 
 ```bash
-node tools/promote-solved-fixture.mjs \
+node lab/solved-site/promote-solved-fixture.mjs \
   --fixture-id <id> \
   --registry /path/to/run/gutenberg-incompatibility-registry.json \
   --blocks-engine /path/to/blocks-engine
@@ -629,7 +629,7 @@ does not automatically consume this Playwright evidence.
 The workload composes these generic surfaces:
 
 - Homeboy rig package discovery and `bench_workloads.nodejs` registration.
-- Repo-level `tools/wp-codebox/recipe.mjs` as a pass-through to Homeboy Extensions WP Codebox recipe execution when `--run` is explicitly provided.
+- Repo-level `lab/fixture-matrix/wp-codebox/recipe.mjs` as a pass-through to Homeboy Extensions WP Codebox recipe execution when `--run` is explicitly provided.
 - WP Codebox CLI availability and executable discovery are upstream runtime contract requirements, not rig-level fallback checks.
 - WP Codebox `workspace-recipe/v1` steps using generic `wordpress.wp-cli`
   commands.
@@ -739,7 +739,7 @@ Live caveat: the `editor-validate-blocks` step runs locally in WP Codebox today
 (see "Running the matrix locally" below) — a real local recipe-run executed the
 step and returned `validation_method: wp.blocks.validateBlock`,
 `blockTypesRegistered: 109`. The wiring and the finding-parsing/gating logic are
-unit-tested in `tools/fixture-matrix.test.mjs`. The remaining enablement for a
+unit-tested in `lab/fixture-matrix/tests/fixture-matrix.test.mjs`. The remaining enablement for a
 true imported-content assertion is targeting the imported post rather than a
 blank editor (gap documented above).
 
@@ -834,7 +834,7 @@ THIS fixture's imported front page at capture time, the real imported WordPress
 output. A fixture can override `source_url`/`candidate_url` to target a specific
 staged page or imported permalink. The wiring, source-staging, finding-parsing,
 threshold, deterministic setup, and gating logic are unit-tested in
-`tools/fixture-matrix.test.mjs`.
+`lab/fixture-matrix/tests/fixture-matrix.test.mjs`.
 
 Capture is full-page by default. wp-codebox's URL-target default is also
 full-page, but SSI previously overrode it with `full-page=false`, which limited
@@ -860,7 +860,7 @@ Replay for mrfoxtalbot:
 
 ```sh
 SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1 \
-node bench/static-site-fixture-matrix.bench.mjs --run \
+node lab/bench/static-site-fixture-matrix.bench.mjs --run \
   --fixture-ids mrfoxtalbot --fixture-root <fixtures> \
   --static-site-importer-path /Users/chubes/Developer/static-site-importer@feat-796-runtime-media-evidence
 ```
@@ -895,7 +895,7 @@ the composed Homeboy commands before running the matrix.
 
 `homeboy bench` receives typed placement explicitly. To run the matrix on this
 machine against local checkouts, a local fixture root, and a local WP Codebox,
-pass `--local` to `tools/run-fixture-matrix.mjs`. The wrapper passes
+pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
 `--placement local` to the bench command. Local setup commands remain local
 because `homeboy rig install` and `homeboy rig sync` do not support placement.
 Lab execution translates component/checkout paths into the remote workspace but forwards
@@ -903,7 +903,7 @@ Lab execution translates component/checkout paths into the remote workspace but 
 runner (`Permission denied`).
 
 ```
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --local \
   --static-site-importer <ssi-checkout> \
   --blocks-engine <blocks-engine-checkout> \
@@ -920,7 +920,7 @@ through to Homeboy.
 To offload to the connected Lab runner, select the runner and omit `--local`:
 
 ```
-node tools/run-fixture-matrix.mjs \
+node lab/fixture-matrix/run-fixture-matrix.mjs \
   --runner homeboy-lab \
   --static-site-importer <ssi-checkout> \
   --blocks-engine <blocks-engine-checkout>
@@ -1029,7 +1029,7 @@ surface and supplies all SSI policy from this package.
 
 ### Required Current Interfaces
 
-- `${package.root}/tools/wp-codebox/recipe.mjs` must expose `runWpCodeboxRecipe(options)` as a pass-through to the upstream Homeboy Extensions helper.
+- `${package.root}/fixture-matrix/wp-codebox/recipe.mjs` (the rig package root is `lab/`) must expose `runWpCodeboxRecipe(options)` as a pass-through to the upstream Homeboy Extensions helper.
 - `runWpCodeboxRecipe(options)` must accept `recipeFile`, `artifactsDir`,
   `outputFile`, and optional `wpCodeboxBin` without adding Rigs-owned watchdog,
   dedupe, CLI-discovery, or fallback artifact behavior.

@@ -432,6 +432,11 @@
         "static-site-importer.php"
       ],
       "exclude": []
+    },
+    "lint": {
+      "exclude": [
+        "lab/"
+      ]
     }
   },
   "version_targets": [

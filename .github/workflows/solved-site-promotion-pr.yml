@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/solved-site-promotion.yml'
       - '.github/workflows/solved-site-promotion-pr.yml'
-      - 'bench/**'
+      - 'lab/**'
       - 'includes/**'
       - 'lib/**'
       - 'tools/**'
