@@ -8,9 +8,6 @@ require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 if ( ! class_exists( 'Static_Site_Importer_Artifact_Run_Workspace' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-artifact-run.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Final_Hydration_Effects' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-final-hydration-effects.php';
-}
 if ( ! class_exists( 'Static_Site_Importer_Shared_Resource_Plan' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-shared-resource-plan.php';
 }
@@ -44,7 +41,19 @@ final class Static_Site_Importer_URL_Batch_Import {
 		'static_site_importer_url_malformed_response',
 		'static_site_importer_url_client_rendered_app',
 	);
-	public static function import( array $request, array $input, ?callable $fetcher = null, ?callable $importer = null, ?Static_Site_Importer_Final_Hydration_Adapter $final_hydration_adapter = null ) {
+	/**
+	 * Run or resume a bounded URL import.
+	 *
+	 * Every materialization goes through {@see Static_Site_Importer_Direct_Artifact_Import}.
+	 * $importer replaces that materializer and exists for tests only.
+	 *
+	 * @param array<string,mixed> $request  Batch request.
+	 * @param array<string,mixed> $input    Import input.
+	 * @param callable|null       $fetcher  Resource fetcher.
+	 * @param callable|null       $importer Test-only materializer.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	public static function import( array $request, array $input, ?callable $fetcher = null, ?callable $importer = null ) {
 		$args        = is_array( $request['provider_args'] ?? null ) ? $request['provider_args'] : array();
 		$batch_pages = (int) ( $args['batch_pages'] ?? 0 );
 		if ( $batch_pages < 1 ) {
@@ -222,17 +231,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 			$manifest['final_result']['url_batch_run']['fetch_cache'] = $manifest['fetch_cache'];
 			return $manifest['final_result'];
 		}
-		$importer                = $importer ?? static fn ( array $artifact, array $import_args ) => Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $import_args );
-		$final_hydration_adapter = $final_hydration_adapter ?? new Static_Site_Importer_Default_Final_Hydration_Adapter();
-		$adapter_descriptor      = array(
-			'id'                     => $final_hydration_adapter->id(),
-			'contract_version'       => $final_hydration_adapter->contract_version(),
-			'implementation_version' => $final_hydration_adapter->implementation_version(),
-			'capabilities'           => $final_hydration_adapter->capabilities(),
-		);
-		if ( array_diff( array( 'verify_result', 'reconcile_verified_result' ), $adapter_descriptor['capabilities'] ) ) {
-			return new WP_Error( 'static_site_importer_final_effect_unsupported', 'Final hydration adapter cannot verify and reconcile durable effect receipts.' );
-		}
+		$importer          = $importer ?? self::direct_importer();
 		$shared_plan       = new Static_Site_Importer_Shared_Resource_Plan( $workspace );
 		$payload_reader    = self::payload_reader( $workspace );
 		$cursor            = Static_Site_Importer_Artifact_Batch_Cursor::hydrate( $manifest['batches'] );
@@ -354,7 +353,13 @@ final class Static_Site_Importer_URL_Batch_Import {
 					$ready_import_args['preserve_existing_theme_bootstrap'] = $index > 0;
 					$ready_import_args['import_run_id']                     = $identity;
 					$ready_import_args['page_ready_checkpoint']             = true;
-					$ready_result = $importer( $ready_runtime['artifact'], $ready_import_args );
+					$ready_result = self::materialize( $workspace, $importer, $ready_runtime['artifact'], $ready_import_args );
+					if ( self::materialization_continuing( $ready_result ) ) {
+						$manifest['batches'] = self::manifest_batches( $cursor );
+						self::checkpoint_cache( $manifest, $cache );
+						$write = $run_manifest->save( $manifest );
+						return is_wp_error( $write ) ? $write : self::continuation_result( $manifest, $manifest_path, $index, $effective_batches, $max_effective_batches, $max_invocation_seconds, 'materialization_continuing' );
+					}
 					if ( is_wp_error( $ready_result ) ) {
 						if ( 'static_site_importer_page_ready_runtime_bindings_deferred' === $ready_result->get_error_code() ) {
 							$manifest['diagnostics'][]               = array(
@@ -623,68 +628,15 @@ final class Static_Site_Importer_URL_Batch_Import {
 				// This reader is invocation-local workspace access, never plan state.
 				$import_args['_static_site_importer_payload_reader'] = $payload_reader;
 
-				$batch_id        = (string) ( $batch['batch_id'] ?? $index );
-				$snapshot_hash   = (string) ( $runtime['source_metadata']['snapshot']['sha256'] ?? '' );
-				$plan_hash       = hash( 'sha256', (string) wp_json_encode( $compiled_staged ) );
-				$receipt_id      = Static_Site_Importer_Final_Hydration_Effects::identity( $identity, $batch_id, $snapshot_hash, $plan_hash, $adapter_descriptor );
-				$effect_receipts = new Static_Site_Importer_Final_Hydration_Effects( $workspace );
-				$claim_owner     = hash( 'sha256', $identity . ':' . $batch_id . ':' . microtime( true ) . ':' . bin2hex( random_bytes( 8 ) ) );
-				$claim           = $workspace->claim(
-					'effects/' . $receipt_id . '.claim',
-					$claim_owner,
-					array(
-						'receipt_id' => $receipt_id,
-						'adapter'    => $adapter_descriptor,
-					)
-				);
-				if ( is_wp_error( $claim ) ) {
-					return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $claim, $cache );
+				$result = self::materialize( $workspace, $importer, $runtime['artifact'], $import_args );
+				if ( self::materialization_continuing( $result ) ) {
+					$manifest['batches'] = self::manifest_batches( $cursor );
+					self::checkpoint_cache( $manifest, $cache );
+					$write = $run_manifest->save( $manifest );
+					return is_wp_error( $write ) ? $write : self::continuation_result( $manifest, $manifest_path, $index, $effective_batches, $max_effective_batches, $max_invocation_seconds, 'materialization_continuing' );
 				}
-				$release_claim = static function () use ( $workspace, $receipt_id, $claim_owner ): bool {
-					return $workspace->release_claim( 'effects/' . $receipt_id . '.claim', $claim_owner );
-				};
-				try {
-					$receipt = $effect_receipts->begin( $receipt_id, $identity, $batch_id, $snapshot_hash, $plan_hash, $adapter_descriptor );
-					if ( is_wp_error( $receipt ) && 'static_site_importer_final_effect_needs_recovery' === $receipt->get_error_code() ) {
-						$ambiguous  = $receipt->get_error_data();
-						$reconciled = is_array( $ambiguous ) ? $final_hydration_adapter->reconcile( $ambiguous, $runtime['artifact'], $import_args ) : new WP_Error( 'static_site_importer_final_effect_reconciliation_unavailable', 'Final hydration effect receipt could not be loaded for reconciliation.' );
-						if ( is_wp_error( $reconciled ) ) {
-							return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $reconciled, $cache );
-						}
-						$receipt = $effect_receipts->recover( $receipt_id, $reconciled );
-					}
-					if ( is_wp_error( $receipt ) ) {
-						return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $receipt, $cache );
-					}
-					if ( 'verified' === ( $receipt['state'] ?? '' ) && is_array( $receipt['effect']['result'] ?? null ) ) {
-						$result = $receipt['effect']['result'];
-						if ( ! $final_hydration_adapter->verify( $result, $runtime['artifact'], $import_args ) ) {
-							return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, new WP_Error( 'static_site_importer_final_effect_result_unverified', 'Verified final hydration result failed adapter verification.' ), $cache );
-						}
-					} else {
-						$result = $final_hydration_adapter->apply( $runtime['artifact'], $import_args );
-						if ( is_wp_error( $result ) ) {
-							$effect_receipts->fail( $receipt_id, $result );
-							return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $result, $cache );
-						}
-						if ( ! is_array( $result ) || ! $final_hydration_adapter->verify( $result, $runtime['artifact'], $import_args ) ) {
-							$unverified = new WP_Error( 'static_site_importer_final_effect_result_unverified', 'Final hydration adapter returned an unverifiable result.' );
-							$effect_receipts->fail( $receipt_id, $unverified );
-							return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $unverified, $cache );
-						}
-						$receipt = $effect_receipts->complete( $receipt_id, $result );
-						if ( is_wp_error( $receipt ) ) {
-							return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $receipt, $cache );
-						}
-					}
-				} catch ( Throwable $throwable ) {
-					$thrown = new WP_Error( 'static_site_importer_final_effect_threw', $throwable->getMessage() );
-					$effect_receipts->fail( $receipt_id, $thrown );
-					return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $thrown, $cache );
-				} finally {
-					if ( ! $release_claim() ) {
-						$manifest['diagnostics'][] = 'final_effect_claim_release_failed';
-					}
+				if ( is_wp_error( $result ) ) {
+					return self::failed( $run_manifest, $workspace, $manifest, $cursor, $index, $result, $cache );
 				}
 			}
 			$cursor = Static_Site_Importer_Artifact_Batch_Cursor::complete( $cursor, $index );
@@ -1030,6 +982,76 @@ final class Static_Site_Importer_URL_Batch_Import {
 				'files'      => array_values( $files ),
 			),
 		);
+	}
+
+	/**
+	 * Materialize one batch under the run's materialization lock.
+	 *
+	 * The lock keeps concurrent invocations of one URL run from starting two
+	 * materializations of the same batch; the losing invocation continues later.
+	 *
+	 * @param array<string,mixed> $artifact Batch artifact.
+	 * @param array<string,mixed> $args     Import args.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	private static function materialize( Static_Site_Importer_Artifact_Run_Workspace $workspace, callable $importer, array $artifact, array $args ) {
+		$lock = $workspace->acquire_lock( 'materialization.lock' );
+		if ( is_wp_error( $lock ) ) {
+			return array(
+				'continuation'        => true,
+				'continuation_reason' => 'run_in_progress',
+			);
+		}
+		try {
+			$result = $importer( $artifact, $args );
+		} catch ( Throwable $error ) {
+			$result = new WP_Error( 'static_site_importer_url_materialization_threw', $error->getMessage() );
+		} finally {
+			$workspace->release_lock( $lock );
+		}
+		if ( ! is_array( $result ) && ! is_wp_error( $result ) ) {
+			return new WP_Error( 'static_site_importer_url_materialization_invalid', 'The URL batch materializer returned no import result.' );
+		}
+		return $result;
+	}
+
+	/** Whether a materialization yielded before finishing; the batch resumes it next invocation. */
+	private static function materialization_continuing( mixed $result ): bool {
+		return is_array( $result ) && ! empty( $result['continuation'] );
+	}
+
+	/**
+	 * The materializer: one direct artifact import per batch.
+	 *
+	 * A yielded direct run is found again by its artifact and options, and
+	 * resumed instead of restarted, so its materialization claim holds.
+	 */
+	private static function direct_importer(): callable {
+		return static function ( array $artifact, array $args ) {
+			if ( ! class_exists( 'Static_Site_Importer_Direct_Artifact_Import' ) ) {
+				require_once __DIR__ . '/class-static-site-importer-direct-artifact-import.php';
+			}
+			$composed       = is_array( $args['compiled_artifact_result'] ?? null ) ? $args['compiled_artifact_result'] : null;
+			$payload_reader = is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null;
+			unset( $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'] );
+			$import_id = Static_Site_Importer_Direct_Artifact_Import::find_resumable( $artifact, $args, 'url', 'apply' );
+			$response  = '' !== $import_id
+				? Static_Site_Importer_Direct_Artifact_Import::resume(
+					$import_id,
+					$args,
+					'url',
+					'apply',
+					array(
+						'type'      => 'url',
+						'import_id' => $import_id,
+					)
+				)
+				: Static_Site_Importer_Direct_Artifact_Import::start( $artifact, $args, 'url', 'apply', array(), $payload_reader, $composed );
+			if ( is_wp_error( $response ) || ! empty( $response['continuation'] ) || ! is_array( $response['result'] ?? null ) ) {
+				return $response;
+			}
+			return $response['result'];
+		};
 	}
 
 	private static function staged_compiler(): mixed {
@@ -1401,7 +1423,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 		return array(
 			'theme_slug'                 => $result['theme_slug'] ?? '',
 			'snapshot_sha256'            => $runtime['source_metadata']['snapshot']['sha256'] ?? '',
-			'plan_identity'              => $result['materialization_receipt']['plan_identity'] ?? array(),
+			'plan_identity'              => $result['materialization_receipt']['plan_identity'] ?? ( $result['materialization_receipt_summary']['plan_identity'] ?? array() ),
 			'terminal_batch_report_path' => $result['report_path'] ?? '',
 			'quality'                    => self::quality_evidence( $result['quality'] ?? ( $result['import_report_summary']['quality_pass'] ?? null ) ),
 		);

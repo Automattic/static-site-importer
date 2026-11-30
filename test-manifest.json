@@ -311,7 +311,6 @@
     { "path": "tests/smoke-artifact-run-primitives.php", "environment": "standalone-php" },
     { "path": "tests/smoke-existing-theme-css.php", "environment": "standalone-php" },
     { "path": "tests/smoke-import-destination.php", "environment": "standalone-php" },
-    { "path": "tests/smoke-final-hydration-effects.php", "environment": "standalone-php" },
     { "path": "tests/smoke-shared-resource-plan.php", "environment": "standalone-php" },
     { "path": "tests/smoke-figma-workspace-lifecycle.php", "environment": "standalone-php" },
     { "path": "tests/smoke-url-batch-import.php", "environment": "standalone-php" },
