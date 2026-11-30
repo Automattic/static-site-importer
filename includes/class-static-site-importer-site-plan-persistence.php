@@ -1830,6 +1830,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		// Category routes without a captured page resolve to the seeded category archive.
 		$routes += self::product_category_routes( is_array( $state['args']['product_categories'] ?? null ) ? $state['args']['product_categories'] : array() );
+		// Store page routes without a captured page resolve to the store's own cart and account pages.
+		$routes += self::store_page_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array() );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
@@ -2037,16 +2039,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 				return $is_local ? null : Static_Site_Importer_Internal_Link_Runtime::join_reference_suffix( $target, $suffix );
 			}
-			if ( in_array( $route, array( '/cart', '/search', '/account' ), true ) && function_exists( 'wc_get_page_id' ) ) {
-				if ( '/search' === $route ) {
-					parse_str( ltrim( $suffix, '?' ), $query );
-					return wp_make_link_relative( home_url( '/?s=' . rawurlencode( is_string( $query['q'] ?? null ) ? $query['q'] : '' ) . '&post_type=product' ) );
-				}
-				$id     = (int) wc_get_page_id( '/account' === $route ? 'myaccount' : 'cart' );
-				$target = $id > 0 ? wp_make_link_relative( (string) get_permalink( $id ) ) : '';
-				if ( '' !== $target ) {
-					return Static_Site_Importer_Internal_Link_Runtime::join_reference_suffix( $target, $suffix );
-				}
+			if ( '/search' === $route && function_exists( 'wc_get_page_id' ) ) {
+				parse_str( ltrim( $suffix, '?' ), $query );
+				return wp_make_link_relative( home_url( '/?s=' . rawurlencode( is_string( $query['q'] ?? null ) ? $query['q'] : '' ) . '&post_type=product' ) );
 			}
 			if ( is_array( $unresolved ) && self::is_document_route( $route ) ) {
 				$unresolved[] = $route;
@@ -2878,6 +2873,38 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$link    = $term_id > 0 ? get_term_link( $term_id, 'product_cat' ) : '';
 			if ( is_string( $link ) && '' !== $link ) {
 				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+	/**
+	 * Store page routes mapped to the destination store's cart and account pages.
+	 *
+	 * The conventional `/cart` and `/account` routes are always included; a
+	 * producer adds its platform's own (BigCommerce `/cart.php`, for one).
+	 *
+	 * @param array<int,array{role:string,route:string}> $pages Declared store pages.
+	 * @return array<string,string>
+	 */
+	public static function store_page_routes( array $pages ): array {
+		$routes = array();
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $routes;
+		}
+		$pages[] = array(
+			'role'  => 'cart',
+			'route' => '/cart',
+		);
+		$pages[] = array(
+			'role'  => 'account',
+			'route' => '/account',
+		);
+		foreach ( $pages as $page ) {
+			$route = self::normalized_route_path( $page['route'] );
+			$id    = (int) wc_get_page_id( 'account' === $page['role'] ? 'myaccount' : 'cart' );
+			if ( '' !== $route && $id > 0 ) {
+				$routes[ $route ] = wp_make_link_relative( (string) get_permalink( $id ) );
 			}
 		}
 		return $routes;

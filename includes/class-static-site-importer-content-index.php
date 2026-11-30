@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -79,6 +79,7 @@ final class Static_Site_Importer_Content_Index {
 				'aliases'            => array(),
 				'findings'           => array(),
 				'product_categories' => array(),
+				'store_pages'        => array(),
 			);
 		}
 
@@ -225,7 +226,30 @@ final class Static_Site_Importer_Content_Index {
 			'aliases'            => Static_Site_Importer_Redirects_Manifest::parse( implode( "\n", $rules ) ),
 			'findings'           => $findings,
 			'product_categories' => self::product_categories( $index['product_categories'] ?? null ),
+			'store_pages'        => self::store_pages( $index['store_pages'] ?? null ),
 		);
+	}
+
+	/**
+	 * Store pages (cart, account) the producer names at their platform routes,
+	 * so links to them reach the destination store's own pages.
+	 *
+	 * @param mixed $pages `store_pages` from the content index.
+	 * @return array<int,array{role:string,route:string}>
+	 */
+	private static function store_pages( mixed $pages ): array {
+		$valid = array();
+		foreach ( is_array( $pages ) ? $pages : array() as $page ) {
+			$role  = is_array( $page ) && is_string( $page['role'] ?? null ) ? $page['role'] : '';
+			$route = is_array( $page ) && is_string( $page['route'] ?? null ) ? $page['route'] : '';
+			if ( in_array( $role, array( 'cart', 'account' ), true ) && str_starts_with( $route, '/' ) ) {
+				$valid[] = array(
+					'role'  => $role,
+					'route' => $route,
+				);
+			}
+		}
+		return $valid;
 	}
 
 	/**
