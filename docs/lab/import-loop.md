@@ -524,27 +524,20 @@ node lab/import-loop/gates/accept.mjs --url <source> --capture <capture> \
   --signature <finding-signature> --cells '<route/width cells JSON>' \
   --wp-cli 'php <wp-cli.phar>' --out <artifacts>
 node lab/import-loop/confirm.mjs --triage <triage.json> \
-  --blocks-engine <clone> --work <output> --after <next-live-findings.json>
+  --blocks-engine <clone> --work <output>
 ```
 
 `evaluate` accepts `--before <previous findings>` and automatically finds the
 previous `-pN-eval` directory in the workflow's naming convention. Counts are
 included in the workflow's stop-unchanged progress key.
 
-### Known gaps
+A merged fix is confirmed live by the next pass: `evaluate` compares against
+the previous pass (blockers removed, added, unchanged), and triage reopens a
+closed issue whose finding still reproduces.
 
-This implementation is not yet a completed implementation of issue #2861:
+### Open limits
 
-- The historical runs have not yet established the requested #5104 unchanged
-  captured-dialog and #5174 7→5 end-to-end results.
-- Frozen capture comparison may omit routes; missing route/width cells fail
-  closed, but the CLI cannot synthesize missing frozen references.
-- Theme restyling uses the authenticated Global Styles API, not the Styles UI;
-  shared-header editing and source page-type template coverage need stronger
-  behavioral tests. Asset proportionality still uses report metrics.
-- Canvas parity currently compares rendered semantic text/style samples, not a
-  screenshot; full controls coverage and browser fixtures for the per-image
-  replacement probes are still missing.
-- Non-transformer Cook gates still require repository-specific re-import support.
-- `confirm --after` supports live counts, but the workflow does not yet invoke
-  that live comparison automatically after the next import.
+- Template coverage checks only that a `page` or `index` template exists, not
+  one per source page type (#3374).
+- The editor checks run only against real imports; no fixture test proves the
+  checks themselves still work after a Gutenberg change (#3375).
