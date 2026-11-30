@@ -1,4 +1,8 @@
-# Companion Block Strategy
+# Companion blocks and the generated runtime
+
+When to use a generated companion block, where its runtime lives, and the contracts that protect saved content when companion blocks change.
+
+## Strategy
 
 Static Site Importer should use generated companion blocks only for generic
 runtime/editor gaps that WordPress core blocks cannot model with stable,
@@ -12,6 +16,84 @@ The generated theme and companion plugins are the terminal runtime artifact.
 They contain their complete render, editor, style, and island implementations,
 use WordPress core or explicitly materialized provider plugins only, and remain
 functional after Static Site Importer and Blocks Engine are removed.
+
+## Generated-theme runtime ownership
+
+Generated-theme imports package generated blocks, metadata, audited renderers,
+editor assets, preserved islands, form presentation, internal links, source-route
+redirects and external metrics under `ssi-runtime/` in their generated theme.
+`functions.php` loads `ssi-runtime/runtime.php` through WordPress's theme-file API.
+The loader is also valid when the existing batch-bootstrap primitive includes it
+from a subdirectory. Switching themes ends this runtime lifecycle.
+
+Existing-theme imports keep their explicitly destination-owned plugin. They do
+not write PHP into the destination site's existing theme. WooCommerce and Jetpack
+remain independent provider dependencies; moving the SSI runtime does not replace
+their entity storage or submission handling.
+
+### Contract and security
+
+The Blocks Engine producer contract is still
+`blocks-engine/wordpress-companion-plugin/v1`. The producer name is not an
+instruction to install a plugin. SSI selects the owner, independently of payload
+fields such as `mu_plugin`. Both destinations reuse the content-only validator,
+audited renderer dispatch, JSON-backed data wrappers and script dependency
+manifests. No source-authored PHP is admitted.
+
+### Optional runtime declarations
+
+The form, interaction and commerce runtimes ship only when a producer declares
+them. Every runtime payload, theme-owned or plugin-owned, must carry a
+`runtime_features` list (`forms`, `interactions`, `commerce`); a payload without
+it is rejected. The declarations come from the producers:
+
+- The compile step declares the payload's own features: `interactions` when the
+  plan's documents use core/tabs blocks or carry the capture-evidence
+  member-login marker.
+- A generated block may declare `runtime_features`; it counts only when that
+  block ships.
+- A provider adapter declares the runtime its documents need (`forms` for the
+  Jetpack form adapter, `commerce` for WooCommerce adapters). The import path
+  merges the selected adapters' declarations into the payload.
+
+No content is searched for marker strings. The theme-owned package also keeps
+only the generated blocks that a materialized document references. External
+metrics and post-source routes ship when their payload data is present.
+
+The theme package is composed into the resolved plan before mutable destination
+preflight. Its writes use the existing conflict checks, hash verification,
+reconciliation identities and rollback journal. Before editor admission, the
+materializer rebuilds the package from validated data, verifies every projected
+runtime file against the rebuilt bytes, journals and writes the package, then
+registers the metadata blocks. Exact owner type and runtime path are required to
+reuse a registered block name. This also applies to page-ready imports before
+theme activation. The package remains independent of SSI and the compiler at
+runtime. Receipts use `completed.theme_runtime`; exports identify the theme owner
+under `provenance.materialized_from.runtime_owner`.
+
+### Registration, refresh and export rules
+
+- Preflight admits only pending block names from a validated destination runtime package. Persistence repeats admission against WordPress's actual block registry. Existing unknown-block, conflict and filesystem preflight checks still run.
+- Runtime registration refreshes existing metadata/render declarations, removes stale registrations owned by the same destination, rejects foreign ownership and journals registration rollback.
+- Generated callback configuration reads fresh declarations; repeated lifecycle registration does not overwrite existing registry entries. Classic projection recomposes the loader without duplicating previously composed runtime files.
+- Export/reimport retains only local, materialized document-script references in page provenance and exports portable references to packaged script assets. Traversal, query, foreign and non-script targets are rejected.
+- The exporter uses its theme-directory resolver, including the requested export theme's metric configuration, so standalone export stays deterministic without `get_stylesheet_directory`.
+
+The disposable acceptance run that proves this lifecycle is described in [Runtime acceptance](../lab/runtime-acceptance.md#generated-theme-runtime-and-editor-companion-acceptance).
+
+## Existing companion block contracts
+
+Companion refresh accepts new blocks, additive attributes, authoring defaults, styles and implementation updates. Removing a registration or changing/removing an existing attribute schema triggers a saved-usage lookup before files are written. It parses candidate WordPress posts (including revisions, reusable blocks and template posts), then active theme templates and parts. Text mentions and block name prefixes are not treated as actual instances.
+
+If an instance still uses that contract, refresh returns `static_site_importer_companion_saved_contract_changed` with the block name, changed attributes and a post/template reference. An unused schema may change. An unavailable or capped lookup returns `static_site_importer_companion_usage_unverified`. `overwrite` is not a migration of every saved instance, including revisions.
+
+This check targets schema-driven data loss. JavaScript/save-function compatibility, default-value behavior and switching to another companion plugin remain separate concerns. Run `tests/companion-persistence.php` in a disposable WordPress site for the real multi-request regression and legitimate-refresh proof.
+
+## Portable external metric bindings
+
+Producer-declared WordPress.org metrics bind directly to native Paragraph and Heading text leaves. The generated companion carries fixed provider endpoints, validated configuration and source provenance, one-hour caching, per-request request deduplication, last-known-good fallback, editor refresh/detach controls, and runtime freshness receipts. Materialization receipts report the configured binding; after a frontend request, `static_site_importer_external_metric_receipts` records `fresh`, `stale`, `captured_fallback`, or `unresolved` with the fetch timestamp. Failed or partial aggregates never become zero. GitHub stars/forks remain unresolved until their separate bounded provider is implemented. See [the external metric runtime contract](../contracts/external-metric-runtime-v1.md).
+
+## Companion payload seam
 
 The existing seam is enough for first implementations:
 

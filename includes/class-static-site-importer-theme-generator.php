@@ -263,7 +263,7 @@ class Static_Site_Importer_Theme_Generator {
 	 * `html_product_grid_fallback` (name, slug, regular_price, and a classic
 	 * leaf selector) but no `bindings` anchor, because the finding alone
 	 * carries no per-product canonical block-replacement location — SSI does
-	 * not infer one from a selector (see docs/product-handoff-contract.md).
+	 * not infer one from a selector (see docs/architecture/product-handoff-contract.md).
 	 * The finding does carry the exact preserved fallback markup the whole
 	 * grid region already compiles to (`readable_blocks`); every product
 	 * detected inside that same grid safely shares that one exact,

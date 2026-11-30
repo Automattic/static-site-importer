@@ -12,7 +12,7 @@ exec > >(tee -a "$evidence/runner.log") 2>&1
 printf 'SSI_EDITOR_EVIDENCE_DIR=%s npm run test:editor-companion-acceptance\n' "$evidence" > "$evidence/acceptance-command.txt"
 git -C "$root" rev-parse HEAD > "$evidence/source-commit.txt"
 git -C "$root" diff --binary > "$evidence/source-change.patch"
-cp "$root/docs/theme-runtime-2014-remediation.md" "$evidence/remediation-record.md"
+cp "$root/docs/lab/runtime-acceptance.md" "$evidence/remediation-record.md"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ssi-editor-acceptance.XXXXXX")"
 project="ssi_editor_${RANDOM}_$$"

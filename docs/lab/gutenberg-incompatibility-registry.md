@@ -67,6 +67,6 @@ The registry also emits `fixture_decisions[]` so acceptance decisions do not req
 - SVG filter/gradient artwork: inline SVGs with defs/filter/gradient/mask/clip-path graphs or SVG data URIs whose DOM/ID graph must survive exactly. This should become an SVG artwork block candidate when recurrence crosses threshold.
 - Semantic description list: paired term/definition markup is carried by the demand-driven `blocks-engine/description-list` typed companion block after recurrence establishes the core gap.
 
-See `docs/companion-block-strategy.md` for the typed companion block contracts,
+See [Companion blocks](../architecture/companion-blocks.md) for the typed companion block contracts,
 runtime ownership boundaries, provider integration rules, and recommended build
 order for these candidates.
