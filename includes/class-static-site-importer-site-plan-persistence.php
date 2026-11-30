@@ -3225,6 +3225,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
+	/**
+	 * Frontend delivery for per-form overlay stylesheets.
+	 *
+	 * A rendered form block names its scope class; only then is that form's
+	 * stylesheet enqueued. Block themes render the template before `wp_head`,
+	 * so the stylesheet joins the head queue after the route and theme
+	 * stylesheets, keeping the overlay's place in the cascade. A form rendered
+	 * after the head (classic templates) enqueues straight into the footer.
+	 */
+	public const FORM_STYLESHEET_BOOTSTRAP = "\n/* Static Site Importer form overlay delivery. */\nadd_filter( 'render_block_jetpack/contact-form', static function ( \$content ) {\n\tif ( is_string( \$content ) && preg_match_all( '/\\bssi-form-[a-f0-9]{12}\\b/', \$content, \$matches ) ) {\n\t\tforeach ( array_unique( \$matches[0] ) as \$scope ) {\n\t\t\t\$path = 'assets/css/forms/' . \$scope . '.css';\n\t\t\tif ( ! isset( \$GLOBALS['static_site_importer_form_styles'][ \$scope ] ) && is_readable( get_theme_file_path( \$path ) ) ) {\n\t\t\t\t\$GLOBALS['static_site_importer_form_styles'][ \$scope ] = \$path;\n\t\t\t\tif ( did_action( 'wp_enqueue_scripts' ) ) {\n\t\t\t\t\twp_enqueue_style( 'static-site-importer-' . \$scope, get_theme_file_uri( \$path ), array(), wp_get_theme()->get( 'Version' ) );\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\treturn \$content;\n} );\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\tforeach ( \$GLOBALS['static_site_importer_form_styles'] ?? array() as \$scope => \$path ) {\n\t\twp_enqueue_style( 'static-site-importer-' . \$scope, get_theme_file_uri( \$path ), array(), wp_get_theme()->get( 'Version' ) );\n\t}\n}, 21 );\n";
+
 	/** Persist admitted provider overlay CSS and its frontend delivery bootstrap. */
 	public static function apply_provider_layout_overlays( array &$state, array $overlays ) {
 		$admitted = array_filter( $overlays, static fn( $overlay ): bool => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ) );
@@ -3237,6 +3248,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$reports = array();
 		foreach ( $writes as $path => $content ) {
+			self::journal_file( $state, $path );
 			$target   = ltrim( substr( $path, strlen( trailingslashit( $state['theme_dir'] ) ) ), '/' );
 			$existing = file_exists( $path ) ? ( is_readable( $path ) ? file_get_contents( $path ) : false ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verifies an existing generated stylesheet before reconciliation.
 			if ( false === $existing ) {
@@ -3338,8 +3350,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$writes = array_merge( $writes, $asset_css );
 
-		$bootstrap                                        = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
-		$writes[ $state['theme_dir'] . '/functions.php' ] = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
+		$bootstrap = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
+
+		$functions              = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
+		$form_stylesheet_prefix = $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::FORM_STYLESHEET_DIR;
+		if ( array() !== array_filter( array_keys( $writes ), static fn( string $path ): bool => str_starts_with( $path, $form_stylesheet_prefix ) ) && ! str_contains( $functions, self::FORM_STYLESHEET_BOOTSTRAP ) ) {
+			$functions .= self::FORM_STYLESHEET_BOOTSTRAP;
+		}
+		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
 	}
 

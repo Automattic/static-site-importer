@@ -48,7 +48,8 @@ namespace {
 					'sourceHtml' => $source,
 					'blocks'     => ssi_role_box_parse_blocks( (string) $row['block_markup'] ),
 					'frontHtml'  => ssi_role_box_render_form( ssi_role_box_parse_blocks( (string) $row['block_markup'] )[0] ),
-					'css'        => $writes['/theme/style.css'],
+					// A route rendering the form loads style.css, then the form's own stylesheet.
+					'css'        => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ),
 					'editorCss'  => $writes['/theme/assets/css/editor-style.css'],
 				),
 			),

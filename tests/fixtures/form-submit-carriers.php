@@ -23,4 +23,4 @@ $writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/the
 $blocks = ssi_role_box_parse_blocks( $row['block_markup'] );
 $form = ssi_role_box_render_form( $blocks[0] );
 $html = str_replace( $compiled['blocks'][ count( $compiled['blocks'] ) - 1 ]['innerHTML'], $form, $compiled['serialized_blocks'] );
-echo json_encode( array( 'source' => $source, 'html' => $html, 'css' => $writes['/theme/style.css'] ), JSON_UNESCAPED_SLASHES );
+echo json_encode( array( 'source' => $source, 'html' => $html, 'css' => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ) ), JSON_UNESCAPED_SLASHES );
