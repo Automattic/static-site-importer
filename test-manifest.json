@@ -385,6 +385,7 @@
     { "path": "lab/import-loop/tests/retention.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/reimport-refusal.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/gate-tools.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/tools-pin.test.mjs", "environment": "node" },
     { "path": "tests/media-library-asset-degradation.test.mjs", "environment": "node" },
     { "path": "tests/request-bundle-site-title.test.mjs", "environment": "node" },
     { "path": "lab/solved-site/tests/verify-solved-site-promotion.test.mjs", "environment": "node" },
