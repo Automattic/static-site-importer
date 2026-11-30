@@ -114,6 +114,9 @@ class Static_Site_Importer_Direct_Artifact_Import {
 		self::$last_args = $args;
 		return array( 'success' => true );
 	}
+	public static function run_lifecycle_phase( array $artifact, array $args ) {
+		return Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
+	}
 }
 
 require_once dirname( __DIR__ ) . '/includes/rest.php';

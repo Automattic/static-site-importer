@@ -15,6 +15,9 @@ if ( ! class_exists( 'Static_Site_Importer_Website_Artifact_Import_Input' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Run_Storage' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-run-storage.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Direct_Artifact_Import' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-direct-artifact-import.php';
+}
 
 /**
  * Runs SSI import validation in the current WordPress runtime.
@@ -114,7 +117,7 @@ class Static_Site_Importer_Validation_Runtime {
 		}
 		$import_args['runtime_lifecycle_invocation_id'] = self::invocation_id( $invocation_id );
 
-		$result = Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $import_args );
+		$result = Static_Site_Importer_Direct_Artifact_Import::run_lifecycle_phase( $artifact, $import_args );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -156,7 +159,7 @@ class Static_Site_Importer_Validation_Runtime {
 			$import_args['plan_checkpoint'] = (string) $input['plan_checkpoint'];
 		}
 		$import_args['runtime_lifecycle_invocation_id'] = self::invocation_id( $invocation_id );
-		$result = Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $import_args );
+		$result = Static_Site_Importer_Direct_Artifact_Import::run_lifecycle_phase( $artifact, $import_args );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -256,7 +259,7 @@ class Static_Site_Importer_Validation_Runtime {
 		if ( ! empty( $input['retain_compile_checkpoint'] ) ) {
 			$args['retain_compile_checkpoint'] = true;
 		}
-		return Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
+		return Static_Site_Importer_Direct_Artifact_Import::run_lifecycle_phase( $artifact, $args );
 	}
 
 	/**

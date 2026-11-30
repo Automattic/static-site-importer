@@ -332,6 +332,15 @@ $unknown_digest_receipt['artifact_digest']['schema'] = 'static-site-importer/lif
 $wp_json_encode_calls = 0;
 $assert( ! Static_Site_Importer_Validation_Runtime::lifecycle_receipt_matches_artifact( $unknown_digest_receipt, $lifecycle_artifact_path, $lifecycle_artifact ) && 0 === $wp_json_encode_calls, 'unknown-versioned-digest-is-rejected-without-changing-its-meaning' );
 
+// Direct_Artifact_Import owns every generator call; the validation runtime routes through it.
+$generator_callers = array();
+foreach ( glob( dirname( __DIR__ ) . '/includes/*.php' ) as $include_file ) {
+	if ( preg_match( '/Static_Site_Importer_Theme_Generator::import_website_artifact\s*\(/', (string) file_get_contents( $include_file ) ) ) {
+		$generator_callers[] = basename( $include_file );
+	}
+}
+$assert( array( 'class-static-site-importer-direct-artifact-import.php' ) === $generator_callers, 'direct-artifact-import-is-the-only-generator-caller', implode( ', ', $generator_callers ) );
+
 unlink( $report_path );
 unlink( $lifecycle_artifact_path );
 rmdir( $default_artifact_dir );

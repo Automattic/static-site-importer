@@ -243,6 +243,25 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return self::execute( $workspace, $run, $args );
 	}
 
+	/**
+	 * Run one runtime-lifecycle phase of an artifact import within this request.
+	 *
+	 * The validation runtime (`validate-artifact`, `plan-artifact-dependencies`,
+	 * `prepare-artifact-dependencies`) drives the importer's own lifecycle across
+	 * separate CLI processes: `plan` returns a dependency plan, `prepare` installs
+	 * dependencies and returns a lifecycle checkpoint, and `resume` (or no phase)
+	 * materializes. Each phase finishes in the calling request and returns the
+	 * importer's unbounded result, which the validation result contract projects.
+	 * It retains no direct run, so it has no import_id to resume.
+	 *
+	 * @param array<string,mixed> $artifact Website artifact bundle.
+	 * @param array<string,mixed> $args     Normalized import args.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	public static function run_lifecycle_phase( array $artifact, array $args ) {
+		return Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
+	}
+
 	private static function runtime_available(): bool {
 		return function_exists( 'wp_json_encode' ) && function_exists( 'wp_mkdir_p' );
 	}
