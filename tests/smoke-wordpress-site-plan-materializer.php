@@ -4899,6 +4899,19 @@ $assert( array() === Static_Site_Importer_Site_Plan_Persistence::template_asset_
 $runtime_plan['template_parts'] = array( array( 'canonical_block_markup' => $runtime_token ) );
 $assert( $runtime_covered === Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan ), 'Template parts activate the same runtime map.' );
 
+// #3119: functions.php resolves asset tokens referenced only by quality fallback readable blocks.
+$fallback_token = '{{wordpress-site-plan:asset:asset-fallback-only}}';
+$fallback_plan = array(
+	'templates' => array( array( 'canonical_block_markup' => '<!-- wp:paragraph --><p>No assets</p><!-- /wp:paragraph -->' ) ),
+	'reference_tokens' => array( array( 'token' => 'asset-fallback-only', 'target_path' => 'assets/fallback.png' ) ),
+	'quality' => array( 'fallbacks' => array( array( 'readable_blocks' => array( array( 'blockName' => 'core/image', 'attrs' => array( 'url' => $fallback_token ), 'innerHTML' => '<img src="' . $fallback_token . '">' ) ) ) ) ),
+);
+$fallback_covered = Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $fallback_plan );
+$assert( array( $fallback_token => true ) === $fallback_covered, 'Fallback readable blocks activate the runtime map.' );
+$fallback_content = "<?php\n\$ssi_assets = array( '" . $fallback_token . "' => 'assets/fallback.png' );\n";
+$fallback_write = Static_Site_Importer_Site_Plan_Persistence::write_file( $GLOBALS['ssi_plan_root'] . '/navigation-route', array( 'source_path' => 'functions.php', 'target_path' => 'functions.php', 'payload_hash' => hash( 'sha256', $fallback_content ), 'payload' => array( 'encoding' => 'utf8', 'data' => $fallback_content ) ), null, null, $fallback_covered );
+$assert( ! is_wp_error( $fallback_write ), 'functions.php carrying a fallback-only asset resolver materializes: ' . ( is_wp_error( $fallback_write ) ? $fallback_write->get_error_code() : '' ) );
+
 $segmented_saved_posts = $GLOBALS['ssi_plan_posts'];
 $GLOBALS['ssi_plan_posts'] = array();
 $segmented_artifact = array(
