@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { editorPages } from './editor.mjs';
+import { sitePlan } from './theme.mjs';
 import { authoringParity } from './authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
@@ -261,9 +262,14 @@ export async function checkImport(args) {
 
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
+  // The source's page types for template coverage: the capture's routes and
+  // the site plan the import materialized (its report and receipt).
+  let coverage;
   if (!reportFile) report({ stage: 'import', check: 'import_report_missing', owner_repo: 'static-site-importer', subject: 'import-report.json', evidence: args.site });
   else {
     const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+    const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
+    coverage = { routes, plan: sitePlan(imported, fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null) };
     for (const finding of coreHtmlFindings(imported, routes)) report(finding);
     const metrics = imported.design_system?.metrics || {};
     if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
@@ -275,7 +281,7 @@ export async function checkImport(args) {
   timings.import_report = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
-    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], report, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot);
+    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], report, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot, coverage);
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates } of pages) {
       const cell = { route, width: 1440 };

@@ -377,6 +377,7 @@
     { "path": "lab/import-loop/tests/quality.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/source-css.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/theme-shell.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/theme-templates.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/capture-routes.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/duplicated-content.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/cook-cap.test.mjs", "environment": "node" },
