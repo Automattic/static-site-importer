@@ -472,6 +472,26 @@ Theme checks run authenticated browser REST requests and render a reversible
 Global Styles restyle. These are disposable test imports: authentication resets
 the first administrator's password, as the previous editor checker did.
 
+The editor checks have their own end-to-end smoke test,
+`lab/import-loop/tests/editor-smoke.test.mjs`. It provisions a bare WordPress
+with `gates/bare-wp.sh`, serves it with `gates/serve.sh` as every gate site is
+served, and uses the bundled block theme's shared header and footer template
+parts. A known-good page (heading, paragraph, button, styled group and a Media
+Library image) must produce zero `editor_*` findings. A broken page (raw HTML
+text and CSS that outranks a group's padding control) must produce
+`editor_real_controls`, `editor_saved_text` and `editor_block_controls`. When
+Gutenberg renames a control or changes a dialog, this test fails, instead of the
+loop filing a false blocker against every site. It skips with the reason when
+PHP with SQLite, the WordPress download or Playwright Chromium is unavailable.
+`IMPORT_LOOP_EDITOR_SMOKE=require` turns a skip into a failure, and
+`IMPORT_LOOP_BARE_WP` reuses an existing bare install. CI runs it when
+`lab/import-loop/` changes and every day.
+
+```sh
+npx playwright install chromium
+node --test lab/import-loop/tests/editor-smoke.test.mjs
+```
+
 Quality checks hold the import to what developer-built block themes do
 (`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
 content block and a nesting depth of 10, and at most 10% of the site's block
@@ -543,8 +563,8 @@ This implementation is not yet a completed implementation of issue #2861:
   shared-header editing and source page-type template coverage need stronger
   behavioral tests. Asset proportionality still uses report metrics.
 - Canvas parity currently compares rendered semantic text/style samples, not a
-  screenshot; full controls coverage and browser fixtures for the per-image
-  replacement probes are still missing.
+  screenshot. The editor smoke test covers each check once on one known-good
+  and one broken page, not every control.
 - Non-transformer Cook gates still require repository-specific re-import support.
 - `confirm --after` supports live counts, but the workflow does not yet invoke
   that live comparison automatically after the next import.
