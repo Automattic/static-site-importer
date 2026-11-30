@@ -100,7 +100,6 @@ final class Static_Site_Importer_Compilation_Preparation {
 			$content_index['aliases']
 		);
 		$artifact                            = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
-		// A resumed precompiled run reads an artifact whose content index was already consumed; keep the categories it carried.
 		$args['product_categories']          = array() !== $content_index['product_categories'] ? $content_index['product_categories'] : ( is_array( $args['product_categories'] ?? null ) ? $args['product_categories'] : array() );
 		$script_policy                       = $precompiled ? array(
 			'artifact' => $artifact,
