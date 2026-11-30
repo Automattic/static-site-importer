@@ -1,6 +1,6 @@
 # Product Handoff Contract
 
-Static Site Importer's product handoff uses four machine-readable envelopes. The JSON fixture at `tests/fixtures/product-handoff-contract/v1.json` is the canonical contract sample used by tests.
+Static Site Importer's product handoff uses four machine-readable envelopes. The JSON fixture at `tests/fixtures/product-handoff-contract/v1.json` is the canonical contract sample, locked by `tests/smoke-product-handoff-contract.php`.
 
 ## Stages
 
@@ -15,6 +15,26 @@ Static Site Importer's product handoff uses four machine-readable envelopes. The
 - SSI owns WordPress writes, page provenance post meta, the generated theme `static-site-importer-manifest.json`, and the import report.
 - Codebox owns optional WordPress validation and artifact references.
 - Product callers consume these outputs directly; they should not depend on legacy SSI wrapper history.
+
+## Owner readiness
+
+Owner readiness after materialization uses `static-site-importer/owner-handoff-evidence/v1`. It binds the canonical plan identity and materialization receipt hashes, composes existing parity/editability/media/provider/metadata/runtime receipts, and renders the same envelope as a user-facing report card. Missing mandatory evidence is an `evidence_gap`; it is never treated as a pass. `accepted_built_allowed` is false when the report contains hard failures or evidence gaps. See [the owner handoff evidence contract](../contracts/owner-handoff-evidence-v1.md).
+
+Blocks Engine does not know about Codebox. Products that need sandbox validation request it after SSI materializes WordPress.
+
+## Current-runtime validation
+
+`static-site-importer/validate-artifact` validates a Blocks Engine website artifact in the current WordPress runtime and returns `static-site-importer/import-validation-result/v1` importer diagnostics. The ability accepts `artifact` plus normal import options; it is exposed through the Abilities REST API when that API is available.
+
+The matching CLI command reads an artifact JSON object, imports it with activation, overwrite, and dependency materialization enabled by default, and writes the result to stdout or `--output`:
+
+```bash
+wp static-site-importer validate-artifact \
+  --artifact=/path/to/website-artifact.json \
+  --slug=example-import \
+  --name="Example Import" \
+  --output=/path/to/validation-result.json
+```
 
 ## Content-index product catalog
 

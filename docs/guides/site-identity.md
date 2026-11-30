@@ -1,4 +1,17 @@
-# Native site identity evidence
+# Site identity and default content
+
+How an import sets the site title, tagline, logo and icon, names the generated theme, and cleans up WordPress seed content.
+
+## Theme name and slug
+
+The imported site's resolved title is also the generated theme name, so a producer's generic package name does not replace the site identity. Callers can still pass `name` and `slug`. Developers can customize the final values with `static_site_importer_theme_name` and `static_site_importer_theme_slug`:
+
+```php
+add_filter( 'static_site_importer_theme_name', static fn ( string $name ): string => $name . ' Theme' );
+add_filter( 'static_site_importer_theme_slug', static fn ( string $slug ): string => 'custom-' . $slug );
+```
+
+## Branding evidence
 
 SSI reads branding only from the ordinary artifact entrypoint. Supported source
 evidence is an explicit `Organization` or `WebSite` JSON-LD `logo` URL and
@@ -127,3 +140,7 @@ mounts stay inside WordPress's filesystem so secondary PHP requests see the
 same overlay. The additional checks cover native post title/body, category
 archives, empty queries, missing-route search recovery, shared chrome, and the
 captured classic homepage. The runner prints its durable result/evidence path.
+
+## Default content
+
+Imports remove untouched core seed content on sites where WordPress still reports `fresh_site`: the seed post, page, privacy-policy draft and comment, and the default fallback Navigation (a Page List titled "Navigation") that core publishes when a block theme header renders before the import, unless the import targets an existing theme. Records are fingerprinted before page materialization and checked again before deletion, so edited or replaced content is preserved. Set the canonical import argument `remove_default_content` to `false`, pass `--keep-default-content` to WP-CLI import commands, or use the `static_site_importer_remove_default_content` filter to disable cleanup.

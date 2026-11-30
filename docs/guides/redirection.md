@@ -1,4 +1,8 @@
-# Native source redirects
+# Redirection and source URL continuity
+
+Imported documents and internal links use native WordPress permalinks. Redirection is the sole owner of old-source URL continuity: imports with source documents prepare the plugin and create owner-manageable exact-path 301 rules wherever source paths differ, including `.html`, `index.html`, and nested directory aliases. Switching themes does not remove these rules. Generated themes and companion plugins contain no source-route resolver or permalink override; keep Redirection active to retain old URLs. Portable exports carry active rules through `_redirects` for reimport.
+
+## Provider
 
 SSI preserves supported source URLs directly. When captured `_redirects` aliases or canonical whole-page handoffs require a different native destination, the `redirects` provider prepares Redirection and binds exact-path 301 rules to committed page IDs and their real permalinks. A canonical `dependency` declaration with `capability: redirects` can also request provider readiness. Imports without redirect intent install no redirect plugin.
 

@@ -4,7 +4,7 @@ Refs #2431. This slice adds a private manifest contract and composes the existin
 URL intake, fixture matrix and runtime acceptance entry points. No private
 manifest or generated evidence belongs in the public repository.
 
-The manifest contract is [outcome-corpus-v1.schema.json](contracts/outcome-corpus-v1.schema.json).
+The manifest contract is [outcome-corpus-v1.schema.json](../contracts/outcome-corpus-v1.schema.json).
 Use opaque stable IDs. Each entry chooses an HTTP(S) source URL or a captured
 artifact directory (relative paths resolve beside the manifest). An artifact
 must satisfy the existing generated-artifact intake contract. Routes optionally

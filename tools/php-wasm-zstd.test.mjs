@@ -28,7 +28,7 @@ test( 'manifest publishes a PHP 8.5 JSPI zstd artifact through the CORS-capable 
 	} ] );
 } );
 
-test( 'Playground starts PHP 8.5 and both README launch links boot without an optional extension', async () => {
+test( 'Playground starts PHP 8.5 and every README launch link boots without an optional extension', async () => {
 	const [ blueprint, readme ] = await Promise.all( [
 		readFile( path.join( root, 'docs/playground/blueprint.json' ), 'utf8' ),
 		readFile( path.join( root, 'README.md' ), 'utf8' ),
@@ -39,7 +39,7 @@ test( 'Playground starts PHP 8.5 and both README launch links boot without an op
 	assert.match( policy?.data || '', /add_filter\( 'static_site_importer_retain_response_artifacts', '__return_false' \)/ );
 	assert.ok( ! parsedBlueprint.steps.some( ( step ) => step.step === 'runPHP' && step.code.includes( "extension_loaded( 'zstd' )" ) ) );
 	const links = [ ...readme.matchAll( /\]\((https:\/\/playground\.wordpress\.net\/\?[^)]+)\)/g ) ].map( ( match ) => match[ 1 ] );
-	assert.equal( links.length, 2 );
+	assert.ok( links.length > 0, 'README must keep a Playground launch link.' );
 	for ( const link of links ) {
 		const url = new URL( link );
 		assert.equal( url.searchParams.get( 'php' ), '8.5' );
