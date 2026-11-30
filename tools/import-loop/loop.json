@@ -192,7 +192,9 @@
           "--iteration",
           "{{inputs.iteration}}",
           "--wp-cli",
-          "{{inputs.wp_cli}}"
+          "{{inputs.wp_cli}}",
+          "--scoreboard",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-scoreboard.jsonl"
         ]
       },
       "retry": {
