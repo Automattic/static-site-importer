@@ -23,7 +23,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, rerouteScope, nearMiss, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, rerouteScope, nearMiss, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -444,6 +444,12 @@ const DESIGN_ROUNDS = Number(args['design-rounds'] || 2);
 // failing cells cook first; the rest wait for a pass that is minutes, not
 // hours, away, and are re-measured against whatever merged meanwhile.
 const MAX_COOKS = Number(args['max-cooks'] || 8);
+// Findings whose last Cook the acceptance gate could not reproduce on base
+// (score.mjs records it as `unreproduced`): the pass saw the finding and a
+// fresh capture did not, so it is intermittent. The gate cannot be its repro.
+const unreproduced = new Set((() => {
+  try { return (JSON.parse(fs.readFileSync(args.scoreboard, 'utf8').trim().split('\n').at(-1)).cooks || []).filter((c) => c.failure === 'unreproduced').map((c) => c.signature); } catch { return []; }
+})());
 const cookOrder = [...tracked].sort((a, b) => b.cells.length - a.cells.length);
 const deferred = [];
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: bases[item.repo], transformer: path.join(trunkTransformer, 'php-transformer'), work: args.work, reimport, site: result.site, url: result.url, routes: result.routes, trunk, base_findings: path.resolve(args.findings) });
@@ -487,6 +493,7 @@ for (const item of cookOrder) {
     item.design = history.designs + 1;
     log(`design round ${item.design} for ${item.issue_url}: ${history.failed} failed Cooks since guidance`);
   }
+  if (!item.refuted && unreproduced.has(item.signature)) item.intermittent = true;
   // One issue can hold several signatures (one root cause, several subjects): cook it once.
   const cookable = (!pr || item.refuted) && repo && !item.excepted && !cook_items.some((cook) => cook.issue_url === item.issue_url);
   if (cookable && cook_items.length >= MAX_COOKS) { item.deferred = true; delete item.design; deferred.push(item.issue_url); }
@@ -504,6 +511,10 @@ for (const item of cookOrder) {
         '- **accept**: the finding is correct output for this site, or no sound fix exists in any code path; change nothing.',
         `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== item.repo).map((name) => `\`${name}\``).join(', ')}); change nothing here, and give the evidence that places it there and what the fix there must do.`,
         'Begin your final summary with `Decision: narrow`, `Decision: approach`, `Decision: accept` or `Decision: reroute <repo>`, followed by the reason in one sentence. The loop reads that line: `accept` ends cooking for this finding, and `reroute` files it in that repository for this site with your summary as its diagnosis, so use them only when the evidence supports it.',
+        '',
+      ] : []),
+      ...(item.intermittent ? [
+        'This finding is intermittent. This pass found it, but the last Cook\'s acceptance gate captured the site again on the unchanged base and did not, so a fresh capture is not a reliable reproduction. Find the condition that makes it appear (timing, throttling, ordering, an empty or late response) from the evidence below and the issue\'s comments, and reproduce that condition deterministically in your regression test: it must fail on the base every time and pass with your fix. The acceptance gate still runs on your change as a verify gate, so nothing else may regress.',
         '',
       ] : []),
       `The static-site import loop found \`${item.check}\` on \`${item.subject}\`. ${item.site ? 'It is a whole-site check: the issue holds its occurrences and evidence, and there is no reduced page; the whole re-import is the reproduction.' : 'The issue holds the reduced page, the evidence, and a predicate that exits 0 while the defect reproduces.'} Read its comments too (\`gh issue view ${item.issue_url} --comments\`): they carry diagnosis, clarified acceptance, and what earlier attempts tried. Where a comment's diagnosis of the whole site differs from the reduced page, the whole site is authoritative.`,
@@ -570,6 +581,7 @@ for (const item of cookOrder) {
     // A rework's Cook reports on the pull request: record the rework on the
     // issue, where the cap counts it (cookHistory).
     if (item.refuted && !args['dry-run']) gh('issue', 'comment', item.issue_url, '--body', `${REWORK_NOTE}\nPass ${args.iteration} on ${result.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.\n\n${disclosure}`);
+    if (item.intermittent && !args['dry-run']) gh('issue', 'comment', item.issue_url, '--body', `${UNREPRODUCED_NOTE}\nPass ${args.iteration} on ${result.url} did not reproduce on a fresh base capture: the last Cook's acceptance gate passed on base. The finding is intermittent; a Cook fixes it with a deterministic regression test, with acceptance as its verify gate. This counts toward the issue's Cook cap.\n\n${disclosure}`);
     if (item.design && !args['dry-run']) gh('issue', 'comment', item.issue_url, '--body', `${DESIGN_NOTICE}\n${designScope({ site: result.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${item.design} of ${DESIGN_ROUNDS} on ${result.url}: ${COOK_CAP} or more Cooks since the last guidance stopped without a fix. The next Cook decides this finding's scope on this site from their reports (narrow, change approach, accept it as correct output, or reroute it to the repository the defect originates in) and acts on it.\n\n${disclosure}`);
     // A rework starts at its pull request's head, which often clears the
     // defect already (refuted for CI, a conflict, the corpus or collateral).
@@ -577,7 +589,7 @@ for (const item of cookOrder) {
     // before dispatch with `repro_passes_on_base`. A rework's candidate must
     // still pass acceptance, as a verify gate.
     const { repro, pixel_evidence, ...cook } = gate;
-    cook_items.push({ signature: item.signature, repo: item.repo, issue_url: item.issue_url, task_url: item.refuted ? pr.url : item.issue_url, prompt: `@${prompt}`, ...cook, repro: item.refuted ? [] : [repro], verify: item.refuted ? [repro] : [] });
+    cook_items.push({ signature: item.signature, repo: item.repo, issue_url: item.issue_url, task_url: item.refuted ? pr.url : item.issue_url, prompt: `@${prompt}`, ...cook, repro: item.refuted || item.intermittent ? [] : [repro], verify: item.refuted || item.intermittent ? [repro] : [] });
   }
 }
 

@@ -154,6 +154,9 @@ export const ownIssue = (hits, signature, site, repoNames) => {
   return null;
 };
 export const REWORK_NOTE = '<!-- import-loop:rework -->';
+// Triage's note that the last Cook's acceptance gate passed on base: the
+// finding is intermittent, and the Cook it opens counts like a rework.
+export const UNREPRODUCED_NOTE = '<!-- import-loop:unreproduced -->';
 export const CAP_NOTICE = '<!-- import-loop:cook-cap -->';
 export const DESIGN_NOTICE = '<!-- import-loop:design -->';
 export const NEAR_MISS = '<!-- import-loop:near-miss -->';
@@ -192,7 +195,7 @@ export const cookHistory = (comments, site) => {
         if (repo) rerouted = { repo, note: body };
       }
     }
-    else if (body.startsWith(REWORK_NOTE)) { const from = body.match(/ on (\S+) refuted /)?.[1]; if (!designs || !from || from === site) failed++; }
+    else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
       if (!scope || (scope.site === site && unrunDesign(comments, index, site))) continue;
