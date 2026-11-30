@@ -158,6 +158,21 @@ class Static_Site_Importer_Theme_Generator {
 			'import_report_summary' => array( 'status' => 'completed' ),
 		); }
 }
+// This smoke isolates the service/ability boundary; the real run is covered by smoke-direct-artifact-import.php.
+class Static_Site_Importer_Direct_Artifact_Import {
+	public static function find_resumable( ...$unused ): string { return ''; }
+	public static function start( $artifact, $args, $type, $operation, $provenance, $reader = null ): array|WP_Error {
+		if ( $reader ) { $args['_static_site_importer_payload_reader'] = $reader; }
+		if ( 'plan' === $operation ) {
+			return Static_Site_Importer_Canonical_Import_Service::plan_artifact( $artifact, $args, $type, $provenance );
+		}
+		$result = Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
+		return is_wp_error( $result ) ? $result : Static_Site_Importer_Canonical_Import_Service::success( $result, array(), false );
+	}
+	public static function resume( $id, $args, $type, $operation, $source ): array|WP_Error {
+		return self::start( array(), $args, $type, $operation, array() );
+	}
+}
 class Static_Site_Importer_Classic_Theme_Projection {
 	public static function build( $artifact, $plan ) {
 		return array(
@@ -166,7 +181,7 @@ class Static_Site_Importer_Classic_Theme_Projection {
 			'plan'     => $plan['schema'] ?? '',
 		); }
 }
-class Static_Site_Importer_WordPress_Site_Plan_Materializer {
+class Static_Site_Importer_Site_Plan_Persistence {
 	public static $plans     = array();
 	public static $completed = array();
 	public static $status    = 'completed';
@@ -501,7 +516,7 @@ $approved_staged_zip = static_site_importer_ability_import(
 		'source'    => array( 'type' => 'zip', 'ref' => 'staged-zip-1' ),
 	)
 );
-if ( empty( $approved_staged_zip['success'] ) || '/srv/private/website.zip' !== ( $GLOBALS['ssi_staged_reader_archives'][0]['staged_path'] ?? '' ) || ! is_object( Static_Site_Importer_WordPress_Site_Plan_Materializer::$plans[0]['args']['_static_site_importer_payload_reader'] ?? null ) ) {
+if ( empty( $approved_staged_zip['success'] ) || '/srv/private/website.zip' !== ( $GLOBALS['ssi_staged_reader_archives'][0]['staged_path'] ?? '' ) || ! is_object( Static_Site_Importer_Site_Plan_Persistence::$plans[0]['args']['_static_site_importer_payload_reader'] ?? null ) ) {
 	throw new RuntimeException( 'approved staged ZIP plans must reacquire a transient payload reader through the opaque resolver' ); }
 $url = static_site_importer_ability_import(
 	array(
@@ -531,8 +546,7 @@ $resumed = static_site_importer_ability_import(
 		'runtime_lifecycle_request_id' => 'prepared-request',
 		'source'                       => array(
 			'type'       => 'files',
-			'entrypoint' => 'website/index.html',
-			'files'      => $files,
+			'import_id'  => str_repeat( 'a', 64 ),
 		),
 	)
 );
@@ -549,7 +563,7 @@ $approved_apply = static_site_importer_ability_import(
 		'slug'      => 'approved-plan',
 	)
 );
-if ( empty( $approved_apply['success'] ) || $approved !== ( Static_Site_Importer_WordPress_Site_Plan_Materializer::$plans[1]['plan'] ?? null ) || 2 !== Static_Site_Importer_Theme_Generator::$applied ) {
+if ( empty( $approved_apply['success'] ) || $approved !== ( Static_Site_Importer_Site_Plan_Persistence::$plans[1]['plan'] ?? null ) || 2 !== Static_Site_Importer_Theme_Generator::$applied ) {
 	throw new RuntimeException( 'approved plan apply must delegate the exact plan without recompiling' ); }
 $classic_plan  = static_site_importer_ability_import(
 	array(
@@ -614,7 +628,7 @@ $choice_plan['diagnostics'] = array( array(
 	'preservation_strategy' => 'fallback_metadata_with_readable_blocks',
 	'runtime_requirement'   => 'server_or_client_form_handler',
 ) );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::$completed = array( 'pages' => array( 'question.html' => 42 ) );
+Static_Site_Importer_Site_Plan_Persistence::$completed = array( 'pages' => array( 'question.html' => 42 ) );
 foreach ( array( array(), array( 'fail_on_quality' => false, 'max_fallbacks' => 100 ) ) as $options ) {
 	$GLOBALS['ssi_actions'] = array();
 	$choice_apply = static_site_importer_ability_import( $options + array( 'operation' => 'apply', 'plan' => $choice_plan ) );
@@ -631,14 +645,14 @@ $preference_apply = static_site_importer_ability_import( array( 'operation' => '
 if ( empty( $preference_apply['success'] ) || 0 !== $preference_apply['result']['quality']['choice_submission_form_count'] || in_array( 'static_site_importer_import_completed', $GLOBALS['ssi_actions'], true ) ) {
 	throw new RuntimeException( 'non-submitting preferences must retain successful approved-plan behavior' );
 }
-Static_Site_Importer_WordPress_Site_Plan_Materializer::$completed['runtime_declarations']['entity_bindings'] = array( array(
+Static_Site_Importer_Site_Plan_Persistence::$completed['runtime_declarations']['entity_bindings'] = array( array(
 	'status' => 'completed', 'source_path' => 'question.html', 'superseded_runtime_selectors' => array( 'main > form:nth-of-type(1)' ),
 ) );
 $resolved_apply = static_site_importer_ability_import( array( 'operation' => 'apply', 'plan' => $choice_plan ) );
 if ( empty( $resolved_apply['success'] ) || 0 !== $resolved_apply['result']['quality']['choice_submission_form_count'] ) {
 	throw new RuntimeException( 'completed replacement bindings must supersede the original form warning' );
 }
-Static_Site_Importer_WordPress_Site_Plan_Materializer::$status = 'failed';
+Static_Site_Importer_Site_Plan_Persistence::$status = 'failed';
 $failed_apply = static_site_importer_ability_import( array( 'operation' => 'apply', 'plan' => $approved ) );
 if ( false !== $failed_apply['success'] || 'static_site_importer_materialization_failed' !== $failed_apply['error']['code'] ) {
 	throw new RuntimeException( 'materialization failures must preserve their original error' );

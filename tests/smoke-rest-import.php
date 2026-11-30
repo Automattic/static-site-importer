@@ -375,6 +375,10 @@ add_filter(
 		return (bool) $GLOBALS['ssi_figma_zstd_available'];
 	}
 );
+add_filter( 'static_site_importer_direct_artifact_run_policy', static function ( array $policy ): array {
+	$policy['yield_after_compose'] = false;
+	return $policy;
+} );
 require_once dirname( __DIR__ ) . '/includes/abilities.php';
 require_once dirname( __DIR__ ) . '/includes/rest.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-document.php';

@@ -32,7 +32,7 @@ $assert( 4 === count( $fonts ), 'Captured fonts must stay theme-owned records.' 
 
 $receipt = null;
 try {
-	$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $compiled['args'] );
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $compiled['args'] );
 	$assert( 'completed' === $receipt['status'], 'Import failed: ' . wp_json_encode( $receipt['failure_reason'] ?? $receipt['status'] ) );
 	$receipts[] = $receipt;
 	$state      = $receipt['transaction']->state;
@@ -124,13 +124,13 @@ try {
 	$lying_fonts = array_keys( array_filter( $lying['image_asset_records'], static fn( array $record ): bool => 'font' === Static_Site_Importer_Image_Assets::kind( $record ) ) );
 	$lying['image_asset_records'][ $lying_fonts[0] ]['original']['sha256'] = str_repeat( 'be', 32 );
 	$lying['slug'] = $slug . '-lying';
-	$failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $lying );
+	$failed = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $lying );
 	$failed_codes = array_column( $failed['errors'] ?? array(), 'code' );
 	$assert( 'completed' !== ( $failed['status'] ?? '' ) && in_array( 'image_resource_unresolved', $failed_codes, true ), 'A mismatched font digest must fail with the capture-record integrity error.' );
 	$assert( ! Static_Site_Importer_Image_Assets::verify_bytes( (string) file_get_contents( $font_files[0] ), $lying['image_asset_records'][ $lying_fonts[0] ] ), 'The same bytes must fail the lying record; verification is digest-bound.' );
 
 	// Reimport reuses every attachment without journaling new ones.
-	$repeat = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array_merge( $compiled['args'], array( 'overwrite' => true ) ) );
+	$repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array_merge( $compiled['args'], array( 'overwrite' => true ) ) );
 	$assert( 'completed' === $repeat['status'], 'Reimport failed.' );
 	$receipts[] = $repeat;
 	$repeat_ids = array_column( array_column( $repeat['completed']['image_assets'] ?? array(), 'destination' ), 'attachment_id' );

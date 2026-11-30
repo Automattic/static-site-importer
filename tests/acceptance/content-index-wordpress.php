@@ -24,7 +24,7 @@ if ( is_dir( $ssi_candidate . '/src' ) ) {
 }
 require_once $ssi_plugin . '/static-site-importer.php';
 require_once $ssi_plugin . '/includes/class-static-site-importer-compilation-preparation.php';
-require_once $ssi_plugin . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once $ssi_plugin . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once $ssi_plugin . '/includes/class-static-site-importer-redirection-materializer.php';
 
 $ssi_assert = static function ( bool $condition, string $message ): void {
@@ -49,7 +49,7 @@ $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifa
 	)
 );
 $ssi_assert( ! is_wp_error( $compiled ), 'The DLA artifact must compile: ' . ( is_wp_error( $compiled ) ? $compiled->get_error_message() : '' ) );
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 $ssi_assert( 'completed' === ( $receipt['status'] ?? '' ), 'The import must complete: ' . wp_json_encode( $receipt['errors'] ?? $receipt['status'] ?? null ) );
 $ids = $receipt['completed']['pages'] ?? array();
 

@@ -100,6 +100,10 @@ final class Static_Site_Importer_Compilation_Preparation {
 			$content_index['aliases']
 		);
 		$artifact                            = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
+		// A content index already consumed upstream keeps its declarations in args.
+		foreach ( array( 'product_categories', 'store_pages', 'product_brands' ) as $declaration ) {
+			$args[ $declaration ] = array() !== $content_index[ $declaration ] ? $content_index[ $declaration ] : ( is_array( $args[ $declaration ] ?? null ) ? $args[ $declaration ] : array() );
+		}
 		$script_policy                       = $precompiled ? array(
 			'artifact' => $artifact,
 			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),

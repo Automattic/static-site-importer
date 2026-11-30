@@ -29,6 +29,7 @@ function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
 function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000827'; }
 function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_run_storage_root' === $hook ) { return $GLOBALS['test_root'] . '/static-site-importer'; }
 	foreach ( $GLOBALS['ssi_direct_filters'][ $hook ] ?? array() as $callback ) {
 		$value = $callback( $value, ...$args );
 	}
@@ -437,7 +438,7 @@ $frozen_terminal = $frozen_resumed;
 for ( $attempt = 0; $attempt < 10 && ! empty( $frozen_terminal['continuation'] ); ++$attempt ) {
 	$frozen_terminal = Static_Site_Importer_Canonical_Import_Service::import( $resume( (string) $frozen['import_id'], 'plan' ) );
 }
-$assert( ! empty( $frozen_terminal['success'] ) && empty( $frozen_terminal['continuation'] ), 'the frozen plan run must drive to its terminal receipt so identical later plan requests own fresh runs' );
+$assert( ! empty( $frozen_terminal['success'] ) && empty( $frozen_terminal['continuation'] ), 'the frozen plan run must drive to its terminal receipt so identical later plan requests own fresh runs: ' . wp_json_encode( $frozen_terminal['error'] ?? array() ) );
 
 $first = Static_Site_Importer_Canonical_Import_Service::import( $input() );
 $assert( ! empty( $first['success'] ) && ! empty( $first['continuation'] ) && 'pages_remaining' === ( $first['continuation_reason'] ?? '' ) && 3 === ( $first['artifact_run']['progress']['prepared_count'] ?? 0 ) && 1 === ( $first['artifact_run']['progress']['receipt_count'] ?? -1 ) && 'continuing' === ( $first['import_report_summary']['status'] ?? '' ), 'the first invocation must durably prepare all page plans in one partition, compile one bounded receipt batch, and explicitly continue' );

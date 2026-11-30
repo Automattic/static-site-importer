@@ -460,7 +460,8 @@ require dirname( __DIR__ ) . '/includes/class-static-site-importer-font-material
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-viewport-metadata.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-document-type-classifier.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-artifact-diagnostics-adapter.php';
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
@@ -603,7 +604,7 @@ foreach ( $plan['pages'] as $page ) {
 	$register_document_blocks( $block_runtime->parseBlocks( (string) ( $page['canonical_block_markup'] ?? '' ) ) );
 }
 
-$editability_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'producer-editability-plan' ) );
+$editability_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'producer-editability-plan' ) );
 $assert( 'completed' === $editability_receipt['status'] && 'passed' === ( $editability_receipt['editability_report']['status'] ?? '' ) && 'blocks-engine/php-transformer/editability-policy/v1' === ( $editability_receipt['editability_report']['policy_schema'] ?? '' ), 'a passed producer editability policy is honoured as the single decision' );
 
 $finding_policy_plan = $plan;
@@ -623,13 +624,13 @@ $finding_policy_plan['quality']['editability_policy']['finding_totals'] = array(
 	'truncated' => false,
 );
 $finding_policy_plan['plan_identity']                                   = WordPressSitePlan::planIdentity( $finding_policy_plan );
-$finding_policy_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $finding_policy_plan, array( 'slug' => 'producer-editability-findings' ) );
+$finding_policy_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $finding_policy_plan, array( 'slug' => 'producer-editability-findings' ) );
 $assert( 'completed' === $finding_policy_receipt['status'] && 'passed' === ( $finding_policy_receipt['editability_report']['status'] ?? '' ) && 1 === ( $finding_policy_receipt['editability_report']['finding_count'] ?? 0 ) && 'about.html' === ( $finding_policy_receipt['editability_report']['findings'][0]['source_path'] ?? '' ), 'per-page producer editability findings are carried, not re-gated' );
 
 $forged_identity_plan                          = $plan;
 $forged_identity_plan['plan_identity']['hash'] = str_repeat( '0', 64 );
 $insert_calls_before_forged_identity           = $GLOBALS['ssi_plan_insert_calls'];
-$forged_identity_receipt                       = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $forged_identity_plan, array( 'slug' => 'forged-plan-identity' ) );
+$forged_identity_receipt                       = Static_Site_Importer_Site_Plan_Persistence::materialize( $forged_identity_plan, array( 'slug' => 'forged-plan-identity' ) );
 $assert( 'rejected' === $forged_identity_receipt['status'] && 'WordPress site plan identity is stale.' === ( $forged_identity_receipt['errors'][0]['code'] ?? '' ) && $insert_calls_before_forged_identity === $GLOBALS['ssi_plan_insert_calls'], 'forged canonical plan identities reject before materialization' );
 
 $failed_policy_plan                      = $plan;
@@ -641,7 +642,7 @@ $failed_policy_plan['quality']['editability_policy']['status']      = 'failed';
 $failed_policy_plan['quality']['editability_policy']['failures']    = array( array( 'metric' => 'max_nesting_depth', 'actual' => 21, 'maximum' => 20, 'source_path' => 'about.html' ) );
 $failed_policy_plan['plan_identity']                                = WordPressSitePlan::planIdentity( $failed_policy_plan );
 $insert_calls_before_failed_policy                                  = $GLOBALS['ssi_plan_insert_calls'];
-$failed_policy_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $failed_policy_plan, array( 'slug' => 'failed-editability-policy' ) );
+$failed_policy_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $failed_policy_plan, array( 'slug' => 'failed-editability-policy' ) );
 $assert( 'rejected' === $failed_policy_receipt['status'] && $insert_calls_before_failed_policy === $GLOBALS['ssi_plan_insert_calls'] && empty( $failed_policy_receipt['wordpress'] ) && empty( $failed_policy_receipt['generated_files'] ) && 'failed' === ( $failed_policy_receipt['editability_report']['status'] ?? '' ) && 'editability_policy_failed' === ( $failed_policy_receipt['editability_report']['diagnostic']['reason_code'] ?? '' ) && 'about.html' === ( $failed_policy_receipt['editability_report']['diagnostic']['threshold_failures'][0]['source_path'] ?? '' ), 'failed required producer thresholds reject before materialization while retaining actionable evidence' );
 $failed_policy_diagnostic = $failed_policy_receipt['editability_report']['diagnostic'] ?? array();
 $assert( 'editability_policy_failed' === ( $failed_policy_diagnostic['code'] ?? '' ) && 'error' === ( $failed_policy_diagnostic['severity'] ?? '' ) && 'about.html' === ( $failed_policy_diagnostic['source_path'] ?? '' ) && 1 === ( $failed_policy_diagnostic['threshold_failure_count'] ?? 0 ), 'the admission diagnostic is a failing diagnostic the public projection can read, not a bare reason code' );
@@ -708,7 +709,7 @@ $assert( 'installed_activated' === ( $gap_diagnostics[0]['materialization_status
 		$register_document_blocks( $block_runtime->parseBlocks( (string) ( $section_document['canonical_block_markup'] ?? '' ) ) );
 	}
 	$section_plan['plan_identity'] = WordPressSitePlan::planIdentity( $section_plan );
-	$section_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare( $section_plan, array( 'slug' => 'section-terms', 'defer_materialization_commit' => true ) );
+	$section_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $section_plan, array( 'slug' => 'section-terms', 'defer_materialization_commit' => true ) );
 	$section_prepared['plan']['taxonomy_entities'] = $section_entities;
 	$section_receipt = ( new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'materialize_prepared_state' ) )->invoke( null, $section_prepared );
 	$assert( 'completed' === ( $section_receipt['status'] ?? '' ), 'Archive-less section terms materialize: ' . wp_json_encode( $section_receipt['errors'] ?? array() ) );
@@ -772,10 +773,10 @@ $assert( 'installed_activated' === ( $gap_diagnostics[0]['materialization_status
 	}
 	$section_content = (string) get_post_field( 'post_content', (int) ( $section_receipt['completed']['pages']['index.html'] ?? 0 ) );
 	$assert( str_contains( $section_content, '"category":[' . term_exists( 'journal', 'category' )['term_id'] . ']' ) && ! str_contains( $section_content, '{{wordpress-site-plan:term:' ), 'Section Query Loop persists a bare integer term ID.' );
-	Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $section_receipt, 'section_terms_smoke' );
+	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $section_receipt, 'section_terms_smoke' );
 	$section_plan['taxonomy_entities'] = array();
 	$section_plan['plan_identity'] = WordPressSitePlan::planIdentity( $section_plan );
-	$section_failure_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare( $section_plan, array( 'slug' => 'unresolved-section-term' ) );
+	$section_failure_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $section_plan, array( 'slug' => 'unresolved-section-term' ) );
 	$section_failure = ( new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'materialize_prepared_state' ) )->invoke( null, $section_failure_prepared );
 	$assert( 'completed' !== ( $section_failure['status'] ?? '' ) && str_contains( wp_json_encode( $section_failure ), 'taxonomy_term_reference_unresolved' ), 'Undeclared term references fail import instead of persisting dangling tokens.' );
 }
@@ -817,7 +818,7 @@ foreach ( array_merge( $taxonomy_plan['pages'] ?? array(), $taxonomy_plan['templ
 $assert( 2 === count( $taxonomy_entities ) && array( 'stories/story-1.html', 'stories/story-2.html', 'stories/story-3.html' ) === ( $taxonomy_entities['personal']['membership_source_paths'] ?? null ), 'canonical source analysis emits reciprocal category memberships for both collections' );
 $assert( str_contains( (string) ( $taxonomy_template['canonical_block_markup'] ?? '' ), '"inherit":true' ) && str_contains( (string) ( $taxonomy_template['canonical_block_markup'] ?? '' ), '<!-- wp:query-pagination ' ), 'the archive template inherits category query scope and keeps native pagination' );
 $taxonomy_saved = array( 'posts' => $GLOBALS['ssi_plan_posts'], 'meta' => $GLOBALS['ssi_plan_meta'], 'options' => $GLOBALS['ssi_plan_options'], 'terms' => $GLOBALS['ssi_plan_terms'], 'memberships' => $GLOBALS['ssi_plan_term_memberships'], 'rewrite_rules' => $GLOBALS['ssi_plan_rewrite_rules'] );
-$taxonomy_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $taxonomy_plan, array( 'slug' => 'taxonomy-archive-contract' ) );
+$taxonomy_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $taxonomy_plan, array( 'slug' => 'taxonomy-archive-contract' ) );
 $taxonomy_pages = $taxonomy_receipt['completed']['pages'] ?? array();
 $taxonomy_first = (int) ( $taxonomy_pages['stories/story-1.html'] ?? 0 );
 $taxonomy_second = (int) ( $taxonomy_pages['stories/story-2.html'] ?? 0 );
@@ -863,7 +864,7 @@ foreach ( $template_reset_plan['pages'] as &$template_reset_page ) {
 }
 unset( $template_reset_page );
 $template_reset_plan['plan_identity'] = WordPressSitePlan::planIdentity( $template_reset_plan );
-$template_reset_receipt               = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $template_reset_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true, 'defer_materialization_commit' => true ) );
+$template_reset_receipt               = Static_Site_Importer_Site_Plan_Persistence::materialize( $template_reset_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true, 'defer_materialization_commit' => true ) );
 $assert( 'completed' === ( $template_reset_receipt['status'] ?? '' ) && array() !== $template_reset_ids, 'Re-import with a retired article template completes: ' . wp_json_encode( $template_reset_receipt['errors'] ?? $template_reset_receipt ) );
 foreach ( $template_reset_ids as $template_reset_id => $template_reset_source ) {
 	$assert( $template_reset_id === ( $template_reset_receipt['completed']['pages'][ $template_reset_source ] ?? 0 ) && 'default' === ( $GLOBALS['ssi_plan_posts'][ $template_reset_id ]['meta_input']['_wp_page_template'] ?? null ) && 'default' === ( $GLOBALS['ssi_plan_posts'][ $template_reset_id ]['page_template'] ?? null ), 'Re-import updates the existing post with an explicit default template instead of its stale assignment.' );
@@ -874,19 +875,19 @@ foreach ( $assigned_templates as $assigned_source => $assigned_slug ) {
 		$assert( $assigned_slug === ( $GLOBALS['ssi_plan_posts'][ $assigned_post_id ]['meta_input']['_wp_page_template'] ?? null ), 'Re-import retains an explicitly assigned shipped template.' );
 	}
 }
-$template_reset_rollback = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $template_reset_receipt, 'template_reset_smoke' );
+$template_reset_rollback = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $template_reset_receipt, 'template_reset_smoke' );
 foreach ( $template_reset_ids as $template_reset_id => $template_reset_source ) {
 	$assert( array( 'single-post-article-x' ) === get_post_meta( $template_reset_id, '_wp_page_template', false ), 'Rollback restores the previous template assignment.' );
 }
 $owner_term = wp_insert_term( 'Owner selected', 'category', array( 'slug' => 'owner-selected' ) );
 wp_set_object_terms( $taxonomy_second, array( $personal_term, $work_term, (int) $owner_term['term_id'] ), 'category', false );
 $recategorized_plan = ( new ArtifactCompiler() )->compile( $taxonomy_source_for( true ) )->toArray()['source_reports']['wordpress_site_plan'];
-$recategorized_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $recategorized_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true ) );
+$recategorized_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $recategorized_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true ) );
 $personal_after = wp_get_object_terms( $taxonomy_second, 'category', array( 'fields' => 'ids' ) );
 $assert( 'completed' === ( $recategorized_receipt['status'] ?? '' ) && ! in_array( $personal_term, $personal_after, true ) && in_array( $work_term, $personal_after, true ) && in_array( (int) $owner_term['term_id'], $personal_after, true ), 'Reimport recategorization moves only importer-owned membership and preserves a destination-owned category.' );
 $GLOBALS['ssi_plan_posts'][ 99001 ] = array( 'post_type' => 'page', 'post_name' => 'writing/category/personal', 'post_status' => 'publish' );
 $before_conflict_inserts = $GLOBALS['ssi_plan_insert_calls'];
-$archive_conflict = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare( $recategorized_plan, array( 'slug' => 'taxonomy-archive-owner-conflict' ) );
+$archive_conflict = Static_Site_Importer_Site_Plan_Preparation::prepare( $recategorized_plan, array( 'slug' => 'taxonomy-archive-owner-conflict' ) );
 $assert( 'rejected' === ( $archive_conflict['status'] ?? '' ) && 'taxonomy_archive_route_conflict' === ( $archive_conflict['receipt']['diagnostics'][0]['reason_code'] ?? '' ) && $before_conflict_inserts === $GLOBALS['ssi_plan_insert_calls'], 'A destination-owned page route blocks archive takeover before post writes.' );
 unset( $GLOBALS['ssi_plan_posts'][ 99001 ] );
 // Current plans carry no page for a native archive document; the entity alone
@@ -896,7 +897,7 @@ $assert( ! in_array( 'archives/personal.html', $plan_page_sources, true ) && 'ar
 $earlier_archive_identity = WordPressSitePlan::identity( 'page', 'archives/personal.html', '/writing/category/personal' );
 $GLOBALS['ssi_plan_posts'][ 99002 ] = array( 'post_type' => 'page', 'post_name' => 'writing/category/personal', 'post_status' => 'publish' );
 $GLOBALS['ssi_plan_meta'][ 99002 ] = array( '_static_site_importer_reconciliation_identity' => $earlier_archive_identity, '_blocks_engine_reconciliation_identity' => $earlier_archive_identity );
-$retirement_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $recategorized_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true ) );
+$retirement_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $recategorized_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true ) );
 $retirement_skips = array_values( array_filter( $retirement_receipt['skipped_targets'] ?? array(), static fn( $row ): bool => is_array( $row ) && 'native_taxonomy_archive' === ( $row['reason'] ?? '' ) && 'archives/personal.html' === ( $row['source_path'] ?? '' ) ) );
 $assert( 'completed' === ( $retirement_receipt['status'] ?? '' ) && 'draft' === get_post_status( 99002 ) && ! metadata_exists( 'post', 99002, '_static_site_importer_reconciliation_identity' ) && ! metadata_exists( 'post', 99002, '_blocks_engine_reconciliation_identity' ) && 1 === count( $retirement_skips ) && in_array( 99002, array_column( $retirement_receipt['wordpress'] ?? array(), 'id' ), true ), 'Re-import retires an earlier archive page found by entity identity to draft and records the native archive skip: ' . wp_json_encode( array( 'status' => $retirement_receipt['status'] ?? null, 'errors' => $retirement_receipt['errors'] ?? array(), 'skipped' => $retirement_receipt['skipped_targets'] ?? null, 'post' => $GLOBALS['ssi_plan_posts'][ 99002 ] ) ) );
 unset( $GLOBALS['ssi_plan_posts'][ 99002 ], $GLOBALS['ssi_plan_meta'][ 99002 ] );
@@ -918,7 +919,7 @@ $author_entity = $author_plan['author_entities'][0] ?? array();
 $assert( '/author/jane' === ( $author_entity['archive']['source_route'] ?? '' ) && ! in_array( (string) ( $author_entity['archive']['source_path'] ?? '' ), array_column( $author_plan['pages'] ?? array(), 'source_path' ), true ), 'The pinned producer emits the author archive as an entity without a plan page: ' . wp_json_encode( array( 'authors' => $author_plan['author_entities'] ?? null, 'pages' => array_column( $author_plan['pages'] ?? array(), 'source_path' ) ) ) );
 $GLOBALS['ssi_plan_posts'][ 99003 ] = array( 'post_type' => 'page', 'post_name' => 'author/jane', 'post_status' => 'publish' );
 $before_author_conflict_inserts = $GLOBALS['ssi_plan_insert_calls'];
-$author_conflict = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare( $author_plan, array( 'slug' => 'author-archive-owner-conflict' ) );
+$author_conflict = Static_Site_Importer_Site_Plan_Preparation::prepare( $author_plan, array( 'slug' => 'author-archive-owner-conflict' ) );
 $assert( 'rejected' === ( $author_conflict['status'] ?? '' ) && 'author_archive_route_conflict' === ( $author_conflict['receipt']['diagnostics'][0]['reason_code'] ?? '' ) && $before_author_conflict_inserts === $GLOBALS['ssi_plan_insert_calls'], 'A destination-owned page at an author archive route rejects the import before post writes: ' . wp_json_encode( $author_conflict['receipt']['diagnostics'] ?? $author_conflict ) );
 unset( $GLOBALS['ssi_plan_posts'][ 99003 ] );
 foreach ( array_diff( array_keys( $GLOBALS['ssi_plan_posts'] ), array_keys( $taxonomy_saved['posts'] ) ) as $created_id ) wp_delete_post( (int) $created_id, true );
@@ -928,16 +929,16 @@ $GLOBALS['ssi_plan_options'] = $taxonomy_saved['options'];
 $GLOBALS['ssi_plan_terms'] = $taxonomy_saved['terms'];
 $GLOBALS['ssi_plan_term_memberships'] = $taxonomy_saved['memberships'];
 $GLOBALS['ssi_plan_rewrite_rules'] = $taxonomy_saved['rewrite_rules'];
-$rollback_taxonomy_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $taxonomy_plan, array( 'slug' => 'taxonomy-archive-rollback', 'defer_materialization_commit' => true ) );
+$rollback_taxonomy_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $taxonomy_plan, array( 'slug' => 'taxonomy-archive-rollback', 'defer_materialization_commit' => true ) );
 $rollback_taxonomy_term_ids = array_column( $rollback_taxonomy_receipt['completed']['taxonomy_entities'] ?? array(), 'term_id' );
-$rollback_taxonomy_result = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $rollback_taxonomy_receipt, 'taxonomy_rollback_smoke' );
+$rollback_taxonomy_result = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $rollback_taxonomy_receipt, 'taxonomy_rollback_smoke' );
 $taxonomy_terms_remaining = array_filter( $GLOBALS['ssi_plan_terms'], static fn( array $term ): bool => in_array( $term['term_id'], $rollback_taxonomy_term_ids, true ) );
 $assert( 'completed' === ( $rollback_taxonomy_receipt['status'] ?? '' ) && 'rolled_back' === ( $rollback_taxonomy_result['rollback']['status'] ?? '' ) && array() === $taxonomy_terms_remaining && array() === $GLOBALS['ssi_plan_rewrite_rules'] && ! is_file( $GLOBALS['ssi_plan_root'] . '/taxonomy-archive-rollback/templates/category-personal.html' ), 'Rollback removes transaction-owned terms, memberships, posts, and files without introducing archive rules.' );
 } else {
 	fwrite( STDERR, "SKIP paired taxonomy consumer smoke: installed Blocks Engine release does not expose taxonomy_entities; run with BLOCKS_ENGINE_PHP_TRANSFORMER_ROOT pointing at the linked producer candidate.\n" );
 }
 
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'site-plan' ) );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'site-plan' ) );
 $assert( 'completed' === $receipt['status'], 'valid plan completes' );
 $assert( 'static-site-importer/materialization-receipt/v2' === $receipt['schema'] && $plan['plan_identity'] === ( $receipt['plan_identity'] ?? null ), 'receipt binds the producer plan identity.' );
 $assert( array() === array_diff( array_column( $plan['writes'], 'target_path' ), array_column( $receipt['generated_files'], 'target_path' ) ), 'all canonical writes are materialized alongside generated support assets' );
@@ -961,7 +962,7 @@ $importer_plan               = ( new ArtifactCompiler() )->compile(
 		'files'      => array( 'index.html' => '<main><h1>Importer authored</h1></main>' ),
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$importer_receipt            = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $importer_plan, array( 'slug' => 'importer-author-plan' ) );
+$importer_receipt            = Static_Site_Importer_Site_Plan_Persistence::materialize( $importer_plan, array( 'slug' => 'importer-author-plan' ) );
 $importer_id                 = (int) ( ( $importer_receipt['completed']['pages'] ?? array() )['index.html'] ?? 0 );
 $assert( 'completed' === ( $importer_receipt['status'] ?? '' ) && 23 === (int) ( $GLOBALS['ssi_plan_posts'][ $importer_id ]['post_author'] ?? 0 ) && false !== get_userdata( 23 ), 'imported page is authored by the user performing the import' );
 
@@ -972,7 +973,7 @@ $anonymous_plan              = ( new ArtifactCompiler() )->compile(
 		'files'      => array( 'index.html' => '<main><h1>Anonymous import</h1></main>' ),
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$anonymous_receipt           = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $anonymous_plan, array( 'slug' => 'anonymous-author-plan' ) );
+$anonymous_receipt           = Static_Site_Importer_Site_Plan_Persistence::materialize( $anonymous_plan, array( 'slug' => 'anonymous-author-plan' ) );
 $anonymous_id                = (int) ( ( $anonymous_receipt['completed']['pages'] ?? array() )['index.html'] ?? 0 );
 $anonymous_author            = (int) ( $GLOBALS['ssi_plan_posts'][ $anonymous_id ]['post_author'] ?? 0 );
 $assert( 'completed' === ( $anonymous_receipt['status'] ?? '' ) && $anonymous_author > 0 && false !== get_userdata( $anonymous_author ), 'import without a current user still stores a resolvable author rather than 0' );
@@ -993,7 +994,7 @@ $empty_body_plan  = ( new ArtifactCompiler() )->compile(
 		),
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$empty_body_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $empty_body_plan, array( 'slug' => 'empty-source-body-plan' ) );
+$empty_body_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $empty_body_plan, array( 'slug' => 'empty-source-body-plan' ) );
 $empty_body_page_id = (int) ( ( $empty_body_receipt['completed']['pages'] ?? array() )['members.html'] ?? 0 );
 $assert( 'completed' === ( $empty_body_receipt['status'] ?? '' ) && $empty_body_page_id > 0 && '' === (string) ( $GLOBALS['ssi_plan_posts'][ $empty_body_page_id ]['post_content'] ?? 'missing' ), 'a page with a proven empty source body materializes as an empty page' );
 $unproven_empty_plan = $empty_body_plan;
@@ -1002,13 +1003,13 @@ foreach ( $unproven_empty_plan['pages'] as &$unproven_empty_page ) {
 }
 unset( $unproven_empty_page );
 $unproven_empty_plan['plan_identity'] = WordPressSitePlan::planIdentity( $unproven_empty_plan );
-$unproven_empty_receipt               = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $unproven_empty_plan, array( 'slug' => 'unproven-empty-body-plan' ) );
+$unproven_empty_receipt               = Static_Site_Importer_Site_Plan_Persistence::materialize( $unproven_empty_plan, array( 'slug' => 'unproven-empty-body-plan' ) );
 $assert( 'completed' !== ( $unproven_empty_receipt['status'] ?? '' ), 'empty page content without the empty-source-body proof still fails closed' );
 
 $unicode_title_plan = $plan;
 $unicode_title_plan['pages'][0]['document_metadata']['title'] = 'Services – Southern Multi Product ltd';
 $unicode_title_plan['plan_identity']                          = WordPressSitePlan::planIdentity( $unicode_title_plan );
-$unicode_title_receipt                                        = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $unicode_title_plan, array( 'slug' => 'unicode-title-plan' ) );
+$unicode_title_receipt                                        = Static_Site_Importer_Site_Plan_Persistence::materialize( $unicode_title_plan, array( 'slug' => 'unicode-title-plan' ) );
 $unicode_title_source     = (string) ( $unicode_title_receipt['plan']['pages'][0]['source_path'] ?? '' );
 $unicode_title_page_id    = (int) ( $unicode_title_receipt['completed']['pages'][ $unicode_title_source ] ?? 0 );
 $unicode_title_provenance = json_decode( (string) get_post_meta( $unicode_title_page_id, '_static_site_importer_provenance', true ), true );
@@ -1028,12 +1029,12 @@ $GLOBALS['ssi_plan_meta_write_failure'] = array(
 	'key'        => '_static_site_importer_provenance',
 	'occurrence' => 1,
 );
-$initial_meta_failure_receipt           = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $initial_meta_failure_plan, array( 'slug' => 'initial-metadata-failure-plan' ) );
+$initial_meta_failure_receipt           = Static_Site_Importer_Site_Plan_Persistence::materialize( $initial_meta_failure_plan, array( 'slug' => 'initial-metadata-failure-plan' ) );
 $GLOBALS['ssi_plan_meta_write_failure'] = null;
 $assert( 'partial' === ( $initial_meta_failure_receipt['status'] ?? '' ) && 'materialization_provenance_metadata_write_failed' === ( $initial_meta_failure_receipt['errors'][0]['code'] ?? '' ) && $posts_before_initial_meta_failure === $GLOBALS['ssi_plan_posts'] && $meta_before_initial_meta_failure === $GLOBALS['ssi_plan_meta'], 'initial provenance metadata failure rolls back the inserted page and metadata' );
 
 $short_write_target  = (string) ( $plan['writes'][0]['target_path'] ?? '' );
-$short_write_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$short_write_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'                           => 'short-write-plan',
@@ -1065,7 +1066,7 @@ $reference_reader   = new class( $reference_reads ) {
 		++$this->reads;
 		return 'binary-bytes'; }
 };
-$reference_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare(
+$reference_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare(
 	$plan,
 	array(
 		'slug'                                 => 'reference-ephemeral',
@@ -1126,7 +1127,7 @@ $throwing_reader                    = new class( $throwing_reads ) {
 		++$this->reads;
 		throw new RuntimeException( 'workspace unavailable' ); }
 };
-$throwing_reference_receipt         = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$throwing_reference_receipt         = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$reference_plan,
 	array(
 		'slug'                                 => 'reference-admission-throwing',
@@ -1139,7 +1140,7 @@ $mismatched_reader            = new class() {
 	public function read( array $reference ): string {
 		return 'corrupt-reference-bytes'; }
 };
-$mismatched_reference_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$mismatched_reference_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$reference_plan,
 	array(
 		'slug'                                 => 'reference-admission-mismatched',
@@ -1151,7 +1152,7 @@ $valid_reader            = new class() {
 	public function read( array $reference ): string {
 		return 'canonical-reference-bytes'; }
 };
-$valid_reference_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$valid_reference_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$reference_plan,
 	array(
 		'slug'                                 => 'reference-admission-valid',
@@ -1159,15 +1160,15 @@ $valid_reference_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer
 	)
 );
 $assert( 'completed' === $valid_reference_receipt['status'] && $inserts_before_reference_admission < $GLOBALS['ssi_plan_insert_calls'] && file_exists( $GLOBALS['ssi_plan_root'] . '/reference-admission-valid/' . $reference_target ) && 'canonical-reference-bytes' === file_get_contents( $GLOBALS['ssi_plan_root'] . '/reference-admission-valid/' . $reference_target ), 'valid canonical reference readers pass admission and materialize the declared write: ' . wp_json_encode( array( 'status' => $valid_reference_receipt['status'] ?? null, 'errors' => $valid_reference_receipt['errors'] ?? array(), 'diagnostics' => $valid_reference_receipt['diagnostics'] ?? array() ) ) );
-$prepared_for_admission = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization(
+$prepared_for_admission = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization(
 	$reference_plan,
 	array(
 		'slug'                                 => 'reference-admission-prepared',
 		'_static_site_importer_payload_reader' => $valid_reader,
 	)
 );
-$admitted_prepared      = Static_Site_Importer_WordPress_Site_Plan_Materializer::admit_prepared( $prepared_for_admission );
-$assert( 'prepared' === ( $prepared_for_admission['status'] ?? '' ) && ! empty( $prepared_for_admission['payload_references_admitted'] ) && $prepared_for_admission === $admitted_prepared && ! str_contains( (string) wp_json_encode( $prepared_for_admission['plan'] ), 'payload_references_admitted' ) && ! str_contains( (string) wp_json_encode( Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared( $prepared_for_admission ) ), 'payload_references_admitted' ), 'materializer lifecycle preparation admits referenced payloads once, before lifecycle work, without adding transient state to plans or receipts' );
+$admitted_prepared      = Static_Site_Importer_Site_Plan_Preparation::admit_prepared( $prepared_for_admission );
+$assert( 'prepared' === ( $prepared_for_admission['status'] ?? '' ) && ! empty( $prepared_for_admission['payload_references_admitted'] ) && $prepared_for_admission === $admitted_prepared && ! str_contains( (string) wp_json_encode( $prepared_for_admission['plan'] ), 'payload_references_admitted' ) && ! str_contains( (string) wp_json_encode( Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared_for_admission ) ), 'payload_references_admitted' ), 'materializer lifecycle preparation admits referenced payloads once, before lifecycle work, without adding transient state to plans or receipts' );
 $rollback_order                 = array();
 $block_lifecycle                = array(
 	'dependencies' => array(),
@@ -1210,7 +1211,7 @@ $block_lifecycle                = array(
 		),
 	),
 );
-$block_prepared                 = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization(
+$block_prepared                 = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization(
 	$plan,
 	array(
 		'slug'                           => 'block-entity-late-failure',
@@ -1219,7 +1220,7 @@ $block_prepared                 = Static_Site_Importer_WordPress_Site_Plan_Mater
 		'inject_materialization_failure' => 'report_persistence',
 	)
 );
-$block_late_failure             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared_lifecycle(
+$block_late_failure             = Static_Site_Importer_Prepared_Plan_Application::materialize(
 	$block_prepared,
 	$block_lifecycle,
 	null,
@@ -1272,7 +1273,7 @@ $deferred_quality_lifecycle    = array(
 	),
 );
 $posts_before_deferred_quality = $GLOBALS['ssi_plan_posts'];
-$deferred_quality_prepared     = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization(
+$deferred_quality_prepared     = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization(
 	$deferred_quality_plan,
 	array( 'slug' => 'deferred-quality-compensation', 'seed_entities' => true, 'font_materialization' => array(), 'fail_on_quality' => true, '_static_site_importer_deferred_form_quality_admission' => true ),
 );
@@ -1359,11 +1360,11 @@ foreach ( array(
 			),
 			$fixture['args']
 		);
-	$late_prepared                            = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization(
+	$late_prepared                            = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization(
 		$fixture['plan'],
 		$late_args
 	);
-	$late_failure                             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared_lifecycle(
+	$late_failure                             = Static_Site_Importer_Prepared_Plan_Application::materialize(
 		$late_prepared,
 		$woo_late_failure_lifecycle,
 		null,
@@ -1397,7 +1398,7 @@ foreach ( array(
 	}
 }
 $compensated_failure_receipt = $late_receipt;
-$classic_receipt             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$classic_receipt             = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$classic_plan,
 	array(
 		'slug'                     => 'classic-site-plan',
@@ -1417,7 +1418,7 @@ $hostile_projection                                   = $classic_projection;
 $hostile_projection['pages']['index.html']['html']    = '<main><script>classic-hostile</script><img src="javascript:classic-hostile" onerror="classic-hostile"><iframe srcdoc="<script>classic-hostile</script>"></iframe><svg><animate attributeName="href" values="javascript:classic-hostile"></animate></svg></main>';
 $hostile_projection['chrome']['header']               = '<header onclick="classic-hostile"><a href="javascript:classic-hostile">Hostile</a><svg><set attributeName="href" to="javascript:classic-hostile"></set></svg></header>';
 $hostile_projection['stylesheets']['assets/site.css'] = 'body{background:url(javascript:classic-hostile);behavior:url(classic-hostile)}';
-$hostile_receipt                                      = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$hostile_receipt                                      = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$classic_plan,
 	array(
 		'slug'                     => 'classic-hostile-direct',
@@ -1434,7 +1435,7 @@ $invalid_projection['pages']['forged.html'] = array(
 	'source_path' => 'forged.html',
 	'html'        => '<script>classic-hostile</script>',
 );
-$invalid_projection_receipt                 = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$invalid_projection_receipt                 = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$classic_plan,
 	array(
 		'slug'                     => 'classic-invalid-direct',
@@ -1460,7 +1461,7 @@ $collected_overlays = $collect_overlays->invoke( null, array( array( 'forms' => 
 $assert( array( $overlay, array( 'malformed' => true ) ) === $collected_overlays, 'provider layout collection omits empty absence sentinels without hiding non-empty overlays from strict validation' );
 $declined_overlays = $collect_overlays->invoke( null, array( array( 'forms' => array( array( 'status' => 'skipped', 'reason' => 'form_receipt_loss_unaccepted', 'runtime_mapped' => false, 'provider_layout_overlay_css' => $overlay ) ) ) ) );
 $assert( array() === $declined_overlays, 'a declined form contributes no provider layout overlay because no provider block was materialized' );
-$overlay_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'                     => 'provider-overlay-plan',
@@ -1472,7 +1473,7 @@ $assert( 'completed' === $overlay_receipt['status'] && 'completed' === ( $overla
 $overlay_form_target = Static_Site_Importer_Stylesheet_Materializer::form_stylesheet_target( 'ssi-form-123456789abc' );
 $assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), 'provider layout overlay: abcdef123456' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ) && str_contains( (string) file_get_contents( $overlay_root . '/functions.php' ), "wp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri()" ) && 1 === substr_count( (string) file_get_contents( $overlay_root . '/functions.php' ), Static_Site_Importer_Site_Plan_Persistence::FORM_STYLESHEET_BOOTSTRAP ), 'the deduplicated form overlay ships in its own stylesheet, delivered where the form renders, and in the editor stylesheet; style.css carries none of it' );
 $assert( in_array( $overlay_form_target, array_column( $overlay_receipt['completed']['files'] ?? array(), 'target_path' ), true ), 'the form stylesheet is recorded in the file receipt' );
-$resumed_overlay_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$resumed_overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'                     => 'provider-overlay-plan',
@@ -1497,7 +1498,7 @@ $conflicting_overlay           = $overlay;
 $conflicting_overlay['css']    = str_replace( 'gap:1rem', 'gap:2rem', $overlay['css'] );
 $conflicting_overlay['sha256'] = hash( 'sha256', $conflicting_overlay['css'] );
 $conflicting_overlay['bytes']  = strlen( $conflicting_overlay['css'] );
-$conflicting_overlay_receipt   = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$conflicting_overlay_receipt   = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'                     => 'provider-overlay-plan',
@@ -1508,7 +1509,7 @@ $assert( 'rejected' === $conflicting_overlay_receipt['status'] && 'provider_layo
 $forged_overlay        = $overlay;
 $forged_overlay['css'] = "/* Static Site Importer provider layout overlay: abcdef123456 */\nbody{background:url(https://example.test/x)}\n";
 $forged_root           = $GLOBALS['ssi_plan_root'] . '/forged-provider-overlay-plan';
-$forged_receipt        = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$forged_receipt        = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'                     => 'forged-provider-overlay-plan',
@@ -1519,7 +1520,7 @@ $assert( 'rejected' === $forged_receipt['status'] && 'provider_layout_overlay_re
 $conflict_root = $GLOBALS['ssi_plan_root'] . '/canonical-file-conflict';
 mkdir( $conflict_root, 0777, true );
 file_put_contents( $conflict_root . '/theme.json', '{"conflict":true}' );
-$canonical_conflict_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'canonical-file-conflict' ) );
+$canonical_conflict_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'canonical-file-conflict' ) );
 $assert( 'rejected' === $canonical_conflict_receipt['status'] && 'file_conflict' === ( $canonical_conflict_receipt['diagnostics'][0]['reason_code'] ?? '' ) && '{"conflict":true}' === file_get_contents( $conflict_root . '/theme.json' ), 'unrelated canonical file conflicts remain rejected and unchanged' );
 
 $explicit_styles_root   = $GLOBALS['ssi_plan_root'] . '/explicit-canonical-styles';
@@ -1570,7 +1571,7 @@ $font_result          = ( new ArtifactCompiler() )->compile(
 $font_plan            = $font_result['source_reports']['wordpress_site_plan'];
 $font_materialization = $font_result['source_reports']['font_materialization'];
 $assert( $font_materialization === ( $font_plan['theme']['font_materialization'] ?? null ), 'released Blocks Engine places font materialization in the canonical theme plan' );
-$font_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$font_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$font_plan,
 	array(
 		'slug'                 => 'font-site-plan',
@@ -1620,11 +1621,11 @@ $no_font_plan     = ( new ArtifactCompiler() )->compile(
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
 $no_font_requests = count( $GLOBALS['ssi_plan_font_requests'] );
-$no_font_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $no_font_plan, array( 'slug' => 'no-font-intent' ) );
+$no_font_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $no_font_plan, array( 'slug' => 'no-font-intent' ) );
 $assert( 'completed' === $no_font_receipt['status'] && ! is_file( $GLOBALS['ssi_plan_root'] . '/no-font-intent/assets/css/embedded-fonts.css' ) && $no_font_requests === count( $GLOBALS['ssi_plan_font_requests'] ), 'canonical plans without font intent materialize no font files or requests' );
 
 $page_ready_requests = count( $GLOBALS['ssi_plan_font_requests'] );
-$page_ready_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $font_plan, array( 'slug' => 'page-ready-font-suppressed', 'page_ready_checkpoint' => 'page-ready-test' ) );
+$page_ready_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $font_plan, array( 'slug' => 'page-ready-font-suppressed', 'page_ready_checkpoint' => 'page-ready-test' ) );
 $assert( 'completed' === $page_ready_receipt['status'] && ! is_file( $GLOBALS['ssi_plan_root'] . '/page-ready-font-suppressed/assets/css/embedded-fonts.css' ) && $page_ready_requests === count( $GLOBALS['ssi_plan_font_requests'] ), 'page-ready execution suppresses canonical font materialization without changing plan intent' );
 
 $inter_payload                                        = "\xff" . str_repeat( "\x80", 1048575 );
@@ -1778,7 +1779,7 @@ try {
 } catch ( InvalidArgumentException $error ) {
 	throw new RuntimeException( 'typed canonical font plan is invalid: ' . $error->getMessage() );
 }
-$typed_font_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $typed_font_site_plan, array( 'slug' => 'typed-font-site-plan' ) );
+$typed_font_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $typed_font_site_plan, array( 'slug' => 'typed-font-site-plan' ) );
 $typed_font_root    = $GLOBALS['ssi_plan_root'] . '/typed-font-site-plan';
 $typed_faces        = $typed_font_receipt['completed']['font_materialization']['required_faces'] ?? array();
 $assert(
@@ -1869,7 +1870,7 @@ try {
 	$encoding_failure_error = $error;
 }
 $assert( isset( $encoding_failure_error ) && 'Failed to write a preflighted import artifact.' === $encoding_failure_error->getMessage() && 'previous report bytes' === file_get_contents( $encoding_failure_path ) && array() === glob( $GLOBALS['ssi_plan_root'] . '/.ssi-projection-*' ) && 'previous report bytes' === ( $encoding_failure_receipt['transaction']->state['rollback']['files'][ $encoding_failure_path ]['content'] ?? null ), 'partial JSON encoding failure retains prior destination bytes, journals them, and removes temporary output' );
-$deferred_font_receipt                       = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$deferred_font_receipt                       = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$typed_font_site_plan,
 	array(
 		'slug'                        => 'deferred-font-report-plan',
@@ -1909,7 +1910,7 @@ $invalid_typed_plan['webfont_contract']['imports'][0]['source']['expected_digest
 $invalid_typed_site_plan                                  = $typed_font_site_plan;
 $invalid_typed_site_plan['theme']['font_materialization'] = $invalid_typed_plan;
 $invalid_typed_site_plan['plan_identity']                 = WordPressSitePlan::planIdentity( $invalid_typed_site_plan );
-$invalid_typed_receipt                                    = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$invalid_typed_receipt                                    = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$invalid_typed_site_plan,
 	array( 'slug' => 'invalid-typed-font-site-plan' )
 );
@@ -1926,7 +1927,7 @@ $font_without_svg_result = ( new ArtifactCompiler() )->compile(
 )->toArray();
 $font_without_svg_plan   = $font_without_svg_result['source_reports']['wordpress_site_plan'];
 $assert( $font_without_svg_result['source_reports']['font_materialization'] === ( $font_without_svg_plan['theme']['font_materialization'] ?? null ), 'released Blocks Engine places no-SVG font intent in the canonical theme plan' );
-$font_without_svg_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$font_without_svg_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$font_without_svg_plan,
 	array( 'slug' => 'font-site-plan-without-svg' )
 );
@@ -1986,7 +1987,7 @@ $GLOBALS['ssi_plan_options'] = array(
 	'blogname'      => 'Before',
 	'use_smilies'   => true,
 );
-$front_page_links_receipt    = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$front_page_links_receipt    = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$front_page_links_plan,
 	array(
 		'slug'      => 'front-page-links',
@@ -2456,7 +2457,7 @@ foreach ( $binding_plan['pages'] as $page ) {
 WP_Block_Type_Registry::get_instance()->register( 'core/shortcode', array() );
 $binding_search      = '<!-- wp:paragraph --><p>Replace me</p><!-- /wp:paragraph -->';
 $binding_replacement = '<!-- wp:shortcode -->[add_to_cart id="42"]<!-- /wp:shortcode -->';
-$binding_receipt     = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$binding_receipt     = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'binding-plan',
@@ -2522,7 +2523,7 @@ $invalid_coverage_binding = array(
 	'reconciliation_identity'      => hash( 'sha256', 'invalid-coverage-binding' ),
 	'superseded_runtime_selectors' => '.add-to-cart',
 );
-$invalid_coverage_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$invalid_coverage_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'invalid-coverage-plan',
@@ -2537,7 +2538,7 @@ $duplicate_binding_plan    = ( new ArtifactCompiler() )->compile(
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
 $duplicate_search          = '<!-- wp:paragraph --><p>Same</p><!-- /wp:paragraph -->';
-$duplicate_binding_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$duplicate_binding_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$duplicate_binding_plan,
 	array(
 		'slug'                    => 'duplicate-binding-plan',
@@ -2574,7 +2575,7 @@ $malformed_fragment_binding['reconciliation_identity']      = hash( 'sha256', 'm
 $malformed_fragment_binding['replacement_block_markup']     = '<div>Provider control without a block wrapper</div>';
 $malformed_fragment_binding['superseded_runtime_selectors'] = array( '.add-to-cart' );
 $inserts_before_malformed_fragment                          = $GLOBALS['ssi_plan_insert_calls'];
-$malformed_fragment_receipt                                 = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$malformed_fragment_receipt                                 = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'malformed-fragment-binding-plan',
@@ -2589,7 +2590,7 @@ $topology_breaking_binding['search_block_markup']          = '<!-- wp:paragraph 
 $topology_breaking_binding['replacement_block_markup']     = '<!-- wp:shortcode /-->';
 $topology_breaking_binding['superseded_runtime_selectors'] = array( '.add-to-cart' );
 $inserts_before_topology_break                             = $GLOBALS['ssi_plan_insert_calls'];
-$topology_breaking_receipt                                 = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$topology_breaking_receipt                                 = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'topology-breaking-binding-plan',
@@ -2604,7 +2605,7 @@ $provider_binding                                 = $invalid_coverage_binding;
 $provider_binding['reconciliation_identity']      = hash( 'sha256', 'registered-provider-binding' );
 $provider_binding['replacement_block_markup']     = '<!-- wp:static-site-importer/runtime-provider-test --><div>Provider control</div><!-- /wp:static-site-importer/runtime-provider-test -->';
 $provider_binding['superseded_runtime_selectors'] = array( '.add-to-cart' );
-$provider_binding_receipt                         = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$provider_binding_receipt                         = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'registered-provider-binding-plan',
@@ -2626,7 +2627,7 @@ $assert( $contains_block( $block_runtime->parseBlocks( $provider_markup ), $prov
 $unknown_block_binding                             = $provider_binding;
 $unknown_block_binding['reconciliation_identity']  = hash( 'sha256', 'unknown-provider-binding' );
 $unknown_block_binding['replacement_block_markup'] = '<!-- wp:future-provider/control --><div>Future provider control</div><!-- /wp:future-provider/control -->';
-$unknown_block_receipt                             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$unknown_block_receipt                             = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'unknown-provider-binding-plan',
@@ -2640,17 +2641,17 @@ $GLOBALS['static_site_importer_companion_block_owners']['example/companion-contr
 $companion_binding                             = $provider_binding;
 $companion_binding['reconciliation_identity']  = hash( 'sha256', 'declared-companion-binding' );
 $companion_binding['replacement_block_markup'] = '<!-- wp:example/companion-control --><div>Companion control</div><!-- /wp:example/companion-control -->';
-$companion_receipt                             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $binding_plan, array( 'slug' => 'declared-companion-binding-plan', 'runtime_entity_bindings' => array( $companion_binding ) ) );
+$companion_receipt                             = Static_Site_Importer_Site_Plan_Persistence::materialize( $binding_plan, array( 'slug' => 'declared-companion-binding-plan', 'runtime_entity_bindings' => array( $companion_binding ) ) );
 $assert( 'completed' === $companion_receipt['status'], 'declared companion blocks pass after registration' );
 WP_Block_Type_Registry::get_instance()->register( 'example/restricted-parent', array( 'allowed_blocks' => array( 'core/paragraph' ) ) );
 WP_Block_Type_Registry::get_instance()->register( 'example/restricted-child', array( 'parent' => array( 'example/other-parent' ) ) );
 $hierarchy_binding                             = $provider_binding;
 $hierarchy_binding['reconciliation_identity']  = hash( 'sha256', 'hierarchy-diagnostic-binding' );
 $hierarchy_binding['replacement_block_markup'] = '<!-- wp:example/restricted-parent --><!-- wp:example/restricted-child --><div>Restricted child</div><!-- /wp:example/restricted-child --><!-- /wp:example/restricted-parent -->';
-$hierarchy_receipt                             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $binding_plan, array( 'slug' => 'hierarchy-diagnostic-binding-plan', 'runtime_entity_bindings' => array( $hierarchy_binding ) ) );
+$hierarchy_receipt                             = Static_Site_Importer_Site_Plan_Persistence::materialize( $binding_plan, array( 'slug' => 'hierarchy-diagnostic-binding-plan', 'runtime_entity_bindings' => array( $hierarchy_binding ) ) );
 $hierarchy_reasons                             = array_column( $hierarchy_receipt['diagnostics'] ?? array(), 'reason_code' );
 $assert( 'completed' === $hierarchy_receipt['status'] && array() === ( $hierarchy_receipt['errors'] ?? null ) && in_array( 'block_child_not_allowed', $hierarchy_reasons, true ) && in_array( 'block_parent_requirement_not_met', $hierarchy_reasons, true ), 'registered blocks retain parent and allowedBlocks editor-quality diagnostics without reporting transaction errors' );
-$hierarchy_failure_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$hierarchy_failure_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                           => 'hierarchy-diagnostic-failure-plan',
@@ -2670,7 +2671,7 @@ $invalid_binding         = array(
 	'declaration_id'           => $entity_declaration_id,
 	'reconciliation_identity'  => hash( 'sha256', 'invalid-binding-test' ),
 );
-$invalid_binding_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$invalid_binding_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'invalid-binding-plan',
@@ -2712,7 +2713,7 @@ $form_binding         = array(
 	'materialized_block_hash'          => hash( 'sha256', '<!-- wp:jetpack/contact-form -->newsletter<!-- /wp:jetpack/contact-form -->' ),
 	'provider'                         => 'jetpack',
 );
-$form_binding_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$form_binding_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'form-fallback-binding-plan',
@@ -2746,7 +2747,7 @@ $nested_binding = array_replace( $form_binding, array(
 	'fallback_hash' => Static_Site_Importer_Form_Fallback_Contract::reconciliation_hash( $nested_name['fallback'] ),
 	'materialized_block_hash' => hash( 'sha256', $nested_name['markup'] ),
 ) );
-$nested_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $binding_plan, array( 'slug' => 'nested-name-row', 'runtime_entity_bindings' => ! empty( $nested_name['row']['runtime_mapped'] ) ? array( $nested_binding ) : array() ) );
+$nested_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $binding_plan, array( 'slug' => 'nested-name-row', 'runtime_entity_bindings' => ! empty( $nested_name['row']['runtime_mapped'] ) ? array( $nested_binding ) : array() ) );
 $nested_report = Static_Site_Importer_Report_Diagnostics::new_conversion_report( 'index.html' );
 $nested_report->merge_quality( array( 'fallback_count' => 1 ) );
 $nested_report['diagnostics'] = array( $nested_name['fallback'] );
@@ -2834,7 +2835,7 @@ $tampered_content_report['materialization_receipt'] = $tampered_content_receipt;
 Static_Site_Importer_Quality_Gates::reconcile_provider_materialized_fallbacks( $tampered_content_report );
 $assert( 1 === ( $tampered_content_report['quality']['fallback_count'] ?? 0 ) && 'unresolved' === ( $tampered_content_report['quality_resolutions']['resolutions'][0]['state'] ?? '' ), 'tampered persisted page digest cannot resolve a fallback' );
 $deferred_form_plan                           = $binding_plan;
-$deferred_form_receipt                        = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$deferred_form_receipt                        = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$deferred_form_plan,
 	array(
 		'slug'                       => 'deferred-form-quality-plan',
@@ -2897,7 +2898,7 @@ $retried_quality_error                        = $final_quality_gate->invoke(
 );
 $retried_quality_receipt                      = $final_quality_receipt;
 $assert( ! is_wp_error( $retried_quality_error ) && 0 === $provider_rollbacks && $entity_compensation === ( $retried_quality_receipt['entity_compensation'] ?? array() ), 'repeated quality reporting does not invoke destructive rollback callbacks' );
-$cross_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$cross_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$deferred_form_plan,
 	array(
 		'slug'                        => 'deferred-form-quality-cross-receipt',
@@ -2983,7 +2984,7 @@ $ordered_rollback_options                                  = array(
 );
 $GLOBALS['ssi_plan_options']                               = $ordered_rollback_options;
 $GLOBALS['ssi_plan_theme_templates']['before-child-theme'] = 'before-parent-theme';
-$ordered_rollback_receipt                                  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$ordered_rollback_receipt                                  = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$ordered_rollback_plan,
 	array(
 		'slug'                       => 'ordered-production-rollback',
@@ -3097,15 +3098,15 @@ $partial_rollback_plan                  = ( new ArtifactCompiler() )->compile(
 		'files'      => array( 'partial-rollback/index.html' => '<main><h1>Partial rollback</h1></main>' ),
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$partial_rollback_receipt               = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $partial_rollback_plan, array( 'slug' => 'partial-rollback-journal', 'defer_materialization_commit' => true ) );
+$partial_rollback_receipt               = Static_Site_Importer_Site_Plan_Persistence::materialize( $partial_rollback_plan, array( 'slug' => 'partial-rollback-journal', 'defer_materialization_commit' => true ) );
 $partial_rollback_file                  = array_key_last( $partial_rollback_receipt['transaction']->state['rollback']['files'] ?? array() );
 $GLOBALS['ssi_plan_rollback_fail_file'] = true;
-$partial_rollback_result                = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $partial_rollback_receipt, 'injected_rollback_failure' );
+$partial_rollback_result                = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $partial_rollback_receipt, 'injected_rollback_failure' );
 $partial_rollback_failures              = $partial_rollback_result['rollback']['failures'] ?? array();
 $GLOBALS['ssi_plan_rollback_fail_file'] = false;
-$partial_rollback_retry                 = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $partial_rollback_result, 'injected_rollback_retry' );
+$partial_rollback_retry                 = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $partial_rollback_result, 'injected_rollback_retry' );
 $assert( 'partial' === ( $partial_rollback_result['rollback']['status'] ?? '' ) && 'file' === ( $partial_rollback_failures[0]['kind'] ?? '' ) && $partial_rollback_file === ( $partial_rollback_failures[0]['target'] ?? '' ) && ! empty( $partial_rollback_result['transaction']->state['rollback']['done'] ) && $partial_rollback_failures === ( $partial_rollback_retry['rollback']['failures'] ?? array() ) && is_file( $partial_rollback_file ), 'injected rollback failures retain partial journal evidence and do not replay destructive operations on retry' );
-$resumed_form_binding_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$resumed_form_binding_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
 	array(
 		'slug'                    => 'form-fallback-binding-plan',
@@ -3192,7 +3193,7 @@ $publication_artifact    = array(
 	),
 );
 $publication_plan        = ( new ArtifactCompiler() )->compile( $publication_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$publication_receipt     = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $publication_plan, array( 'slug' => 'publication-plan' ) );
+$publication_receipt     = Static_Site_Importer_Site_Plan_Persistence::materialize( $publication_plan, array( 'slug' => 'publication-plan' ) );
 $publication_id          = $publication_plan['runtime_declarations'][0]['reconciliation_identity'];
 $publication_report      = $publication_receipt['completed']['runtime_declarations']['asset_publications'][ $publication_id ] ?? array();
 $publication_file        = $GLOBALS['ssi_plan_root'] . '/publication-plan/assets/assets/logo.svg';
@@ -3209,7 +3210,7 @@ $GLOBALS['ssi_plan_options'] = array(
 	'blogname'      => 'Before',
 	'use_smilies'   => true,
 );
-$preview                     = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$preview                     = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'      => 'site-plan',
@@ -3227,7 +3228,7 @@ $assert(
 	'materialization reuses one immutable projection while repeating destination preflight'
 );
 $assert( 'posts' === $GLOBALS['ssi_plan_options']['show_on_front'] && ! isset( $GLOBALS['ssi_plan_options']['stylesheet'] ), 'activate=false preserves runtime options' );
-$activated = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$activated = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'       => 'site-plan',
@@ -3239,7 +3240,7 @@ $activated = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
 $assert( 'site-plan' === $GLOBALS['ssi_plan_options']['stylesheet'] && 'page' === $GLOBALS['ssi_plan_options']['show_on_front'] && 'Activated Plan' === $GLOBALS['ssi_plan_options']['blogname'], 'activate=true applies theme title and reading policy' );
 
 // A site title WordPress escapes on write is still applied: the read-back check must compare against the stored value.
-$escaped_title = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$escaped_title = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'       => 'site-plan',
@@ -3250,7 +3251,7 @@ $escaped_title = Static_Site_Importer_WordPress_Site_Plan_Materializer::material
 );
 $assert( 'completed' === $escaped_title['status'], 'site title containing an ampersand completes materialization' );
 $assert( 'Aagam &amp; Aayushi' === $GLOBALS['ssi_plan_options']['blogname'], 'escaped site title is stored as WordPress sanitizes it' );
-$repeat_escaped_title = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$repeat_escaped_title = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'       => 'site-plan',
@@ -3268,7 +3269,7 @@ $GLOBALS['ssi_plan_options'] = array(
 	'blogname'      => 'Before',
 	'use_smilies'   => true,
 );
-$receipt_default             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$receipt_default             = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'      => 'site-plan',
@@ -3280,7 +3281,7 @@ $assert( false === ( $receipt_default['completed']['runtime_policy']['disable_sm
 $assert( true === $GLOBALS['ssi_plan_options']['use_smilies'] && ! isset( $GLOBALS['ssi_plan_options']['sharing-options'], $GLOBALS['ssi_plan_options']['disabled_likes'] ), 'non-activating-import-preserves-runtime-options' );
 
 // Explicit opt-out, non-activating: requested and applied both false.
-$receipt_off = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$receipt_off = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'            => 'site-plan',
@@ -3291,7 +3292,7 @@ $receipt_off = Static_Site_Importer_WordPress_Site_Plan_Materializer::materializ
 $assert( false === ( $receipt_off['completed']['runtime_policy']['disable_smilies']['requested'] ?? null ) && false === ( $receipt_off['completed']['runtime_policy']['disable_smilies']['applied'] ?? null ), 'disable-smilies-false-requested-and-applied-false' );
 
 // Activating import with default policy flips the option so literal :) stays text.
-$activated_smilies = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$activated_smilies = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'       => 'site-plan',
@@ -3311,7 +3312,7 @@ $GLOBALS['ssi_plan_options'] = array(
 	'blogname'      => 'Before',
 	'use_smilies'   => true,
 );
-$activated_off               = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$activated_off               = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'            => 'site-plan',
@@ -3326,7 +3327,7 @@ $assert( false === ( $activated_off['completed']['runtime_policy']['disable_smil
 
 // Repeated activating import: use_smilies already false, update_option returns false (unchanged value).
 $GLOBALS['ssi_plan_options']['use_smilies'] = false;
-$receipt_repeat_policy                      = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$receipt_repeat_policy                      = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'       => 'site-plan',
@@ -3350,7 +3351,7 @@ foreach ( array( 'missing', 'existing', 'opt_out' ) as $sharing_case ) {
 		$GLOBALS['ssi_plan_options']['sharing-options'] = $sharing_before;
 	}
 	$sharing_snapshot = $GLOBALS['ssi_plan_options'];
-	$sharing_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+	$sharing_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		$plan,
 		array_merge(
 			array(
@@ -3370,7 +3371,7 @@ foreach ( array( 'missing', 'existing', 'opt_out' ) as $sharing_case ) {
 	}
 	$sharing_actual = $GLOBALS['ssi_plan_options']['sharing-options'] ?? null;
 	$likes_actual   = $GLOBALS['ssi_plan_options']['disabled_likes'] ?? null;
-	$sharing_result = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $sharing_receipt, 'sharing_policy_smoke' );
+	$sharing_result = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $sharing_receipt, 'sharing_policy_smoke' );
 	$assert(
 		'completed' === $sharing_receipt['status']
 		&& $sharing_expected === $sharing_actual
@@ -3393,7 +3394,7 @@ foreach ( array( 'after_activation', 'after_show_on_front', 'after_page_on_front
 		'use_smilies'   => true,
 	);
 	$GLOBALS['ssi_plan_options'] = $before_options;
-	$failed_runtime              = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+	$failed_runtime              = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		$plan,
 		array(
 			'slug'                           => 'site-plan',
@@ -3413,7 +3414,7 @@ foreach ( $font_plan['writes'] as $write ) {
 	$path                 = $GLOBALS['ssi_plan_root'] . '/font-site-plan/' . $write['target_path'];
 	$font_before[ $path ] = is_file( $path ) ? file_get_contents( $path ) : false;
 }
-$font_failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$font_failed = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$font_plan,
 	array(
 		'slug'                           => 'font-site-plan',
@@ -3426,7 +3427,7 @@ foreach ( $font_before as $path => $bytes ) {
 	$assert( $bytes === ( is_file( $path ) ? file_get_contents( $path ) : false ), 'font verification rollback restores theme bytes exactly: ' . $path );
 }
 
-$repeat = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'site-plan', 'site_title' => 'Repeat Policy' ) );
+$repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'site-plan', 'site_title' => 'Repeat Policy' ) );
 $assert( 'completed' === $repeat['status'], 'reconciliation repeat completes' );
 $plan_page_identities  = array_column( $plan['pages'], 'reconciliation_identity' );
 $reconciled_plan_posts = array_filter(
@@ -3439,17 +3440,17 @@ $before_posts      = count( $GLOBALS['ssi_plan_posts'] );
 $before_files      = count( glob( $GLOBALS['ssi_plan_root'] . '/reject/**/*' ) ?: array() );
 $invalid           = $plan;
 $invalid['schema'] = 'blocks-engine/wordpress-site-plan/v1';
-$rejected          = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $invalid, array( 'slug' => 'reject' ) );
+$rejected          = Static_Site_Importer_Site_Plan_Persistence::materialize( $invalid, array( 'slug' => 'reject' ) );
 $assert( 'rejected' === $rejected['status'], 'invalid plan is rejected' );
 $assert( $before_posts === count( $GLOBALS['ssi_plan_posts'] ), 'invalid plan creates no posts' );
 $assert( $before_files === count( glob( $GLOBALS['ssi_plan_root'] . '/reject/**/*' ) ?: array() ), 'invalid plan writes no files' );
 
 $missing_identity = $plan;
 unset( $missing_identity['plan_identity'] );
-$missing_identity_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $missing_identity, array( 'slug' => 'missing-plan-identity' ) );
+$missing_identity_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $missing_identity, array( 'slug' => 'missing-plan-identity' ) );
 $assert( 'rejected' === $missing_identity_receipt['status'] && 'WordPress site plan plan_identity must be an array.' === ( $missing_identity_receipt['errors'][0]['code'] ?? '' ), 'the Blocks Engine resolver rejects a plan without a versioned producer identity before materialization' );
 
-$tampered_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare(
+$tampered_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare(
 	$plan,
 	array(
 		'slug'      => 'tampered-prepared',
@@ -3457,10 +3458,10 @@ $tampered_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prep
 	)
 );
 $tampered_prepared['base_resolved']['pages'][0]['resolved_block_markup'] .= '<p>tampered</p>';
-$tampered_result = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared( $tampered_prepared );
+$tampered_result = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $tampered_prepared );
 $assert( 'rejected' === $tampered_result['status'] && 'prepared_projection_changed' === ( $tampered_result['diagnostics'][0]['reason_code'] ?? '' ), 'changed immutable prepared projections are rejected before mutation' );
 
-$destination_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare(
+$destination_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare(
 	$plan,
 	array(
 		'slug'      => 'changed-prepared-destination',
@@ -3468,14 +3469,14 @@ $destination_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::p
 	)
 );
 symlink( sys_get_temp_dir(), $GLOBALS['ssi_plan_root'] . '/changed-prepared-destination' );
-$destination_changed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared( $destination_prepared );
+$destination_changed = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $destination_prepared );
 unlink( $GLOBALS['ssi_plan_root'] . '/changed-prepared-destination' );
 $assert( 'rejected' === $destination_changed['status'] && 'unsafe_theme_destination' === ( $destination_changed['diagnostics'][0]['reason_code'] ?? '' ), 'mutable destination safety is rechecked immediately before writes' );
 
 $unsafe = $GLOBALS['ssi_plan_root'] . '/unsafe';
 mkdir( $unsafe, 0777, true );
 symlink( sys_get_temp_dir(), $unsafe . '/assets' );
-$unsafe_result = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$unsafe_result = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
 		'slug'      => 'unsafe',
@@ -3494,19 +3495,19 @@ $assert( 'not_proven' === $external_dynamic_plan['reference_semantics']['dynamic
 $dynamic_before_posts   = $GLOBALS['ssi_plan_posts'];
 $dynamic_before_meta    = $GLOBALS['ssi_plan_meta'];
 $dynamic_before_options = $GLOBALS['ssi_plan_options'];
-$dynamic_prepared       = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare( $external_dynamic_plan, array( 'slug' => 'external-dynamic-plan' ) );
+$dynamic_prepared       = Static_Site_Importer_Site_Plan_Preparation::prepare( $external_dynamic_plan, array( 'slug' => 'external-dynamic-plan' ) );
 $assert( 'rejected' === $dynamic_prepared['status'], 'external dynamic scripts reject during preparation' );
 $assert( 'WordPress site plan cannot prove dynamic client asset references.' === $dynamic_prepared['receipt']['diagnostics'][0]['reason_code'], 'preparation preserves the canonical destination rejection reason' );
 $assert( $dynamic_before_posts === $GLOBALS['ssi_plan_posts'] && $dynamic_before_meta === $GLOBALS['ssi_plan_meta'] && $dynamic_before_options === $GLOBALS['ssi_plan_options'], 'preparation rejects external dynamic scripts before page or option mutation' );
 $assert( ! is_dir( $GLOBALS['ssi_plan_root'] . '/external-dynamic-plan' ), 'preparation rejects external dynamic scripts before file mutation' );
 
-$dynamic_rejected = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $external_dynamic_plan, array( 'slug' => 'external-dynamic-plan' ) );
+$dynamic_rejected = Static_Site_Importer_Site_Plan_Persistence::materialize( $external_dynamic_plan, array( 'slug' => 'external-dynamic-plan' ) );
 $assert( 'rejected' === $dynamic_rejected['status'], 'external dynamic scripts reject during materialization' );
 $assert( 'WordPress site plan cannot prove dynamic client asset references.' === $dynamic_rejected['diagnostics'][0]['reason_code'], 'materialization preserves the canonical destination rejection reason' );
 $assert( $dynamic_before_posts === $GLOBALS['ssi_plan_posts'] && $dynamic_before_meta === $GLOBALS['ssi_plan_meta'] && $dynamic_before_options === $GLOBALS['ssi_plan_options'], 'materialization rejects external dynamic scripts before page or option mutation' );
 $assert( ! is_dir( $GLOBALS['ssi_plan_root'] . '/external-dynamic-plan' ), 'materialization rejects external dynamic scripts before file mutation' );
 
-$dynamic_allowed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$dynamic_allowed = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$external_dynamic_plan,
 	array(
 		'slug'                                 => 'allowed-external-dynamic-plan',
@@ -3519,7 +3520,7 @@ $dynamic_artifact                            = $artifact;
 $dynamic_artifact['files']['index.html']    .= '<script src="assets/site.js"></script>';
 $dynamic_artifact['files']['assets/site.js'] = 'window.sitePlan = true;';
 $dynamic_plan                                = ( new ArtifactCompiler() )->compile( $dynamic_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$dynamic_completed                           = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $dynamic_plan, array( 'slug' => 'dynamic-plan' ) );
+$dynamic_completed                           = Static_Site_Importer_Site_Plan_Persistence::materialize( $dynamic_plan, array( 'slug' => 'dynamic-plan' ) );
 $assert( 'completed' === $dynamic_completed['status'], 'declared static local scripts are proven and materialize' );
 
 $many_files = array( 'index.html' => '<main><h1>Index</h1></main>' );
@@ -3532,7 +3533,7 @@ $many_plan    = ( new ArtifactCompiler() )->compile(
 		'files'      => $many_files,
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$many_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $many_plan, array( 'slug' => 'many-pages-plan' ) );
+$many_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $many_plan, array( 'slug' => 'many-pages-plan' ) );
 $assert( 51 === ( $many_receipt['completed']['block_provenance_count'] ?? 0 ) && 50 === count( $many_receipt['completed']['block_provenance'] ?? array() ) && true === ( $many_receipt['completed']['block_provenance_truncated'] ?? false ), 'receipt enforces the provenance cap before downstream projection' );
 
 $provider_receipt_diagnostics  = Static_Site_Importer_Diagnostic_Contract::build(
@@ -3630,7 +3631,7 @@ $nested_index_artifact     = array(
 	),
 );
 $nested_index_plan         = ( new ArtifactCompiler() )->compile( $nested_index_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$nested_index_receipt      = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $nested_index_plan, array( 'slug' => 'nested-index-plan' ) );
+$nested_index_receipt      = Static_Site_Importer_Site_Plan_Persistence::materialize( $nested_index_plan, array( 'slug' => 'nested-index-plan' ) );
 $nested_index_ids          = $nested_index_receipt['completed']['pages'] ?? array();
 $home_id                   = (int) ( $nested_index_ids['website/index.html'] ?? 0 );
 $about_id                  = (int) ( $nested_index_ids['website/about/index.html'] ?? 0 );
@@ -3654,29 +3655,29 @@ $synthetic_parent_plan     = ( new ArtifactCompiler() )->compile(
 		),
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$synthetic_parent_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
+$synthetic_parent_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
 $synthetic_parent_id       = (int) ( $synthetic_parent_receipt['completed']['pages'][ $synthetic_parent_source ] ?? 0 );
 $synthetic_child_id        = (int) ( $synthetic_parent_receipt['completed']['pages']['website/parent/child/index.html'] ?? 0 );
 $synthetic_parent_rows     = array_values( array_filter( $synthetic_parent_receipt['wordpress'] ?? array(), static fn( $row ) => 'synthetic_hierarchy_parent' === ( $row['route_ownership'] ?? '' ) ) );
 $assert( 'completed' === $synthetic_parent_receipt['status'] && 'draft' === ( $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'] ?? null ), 'a synthetic parent without a source document materializes as a draft' );
 $assert( 'publish' === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_status'] ?? null ) && $synthetic_parent_id === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_parent'] ?? null ), 'the published child keeps the draft synthetic parent as its native parent' );
 $assert( 1 === count( $synthetic_parent_rows ) && 'draft' === $synthetic_parent_rows[0]['post_status'] && ! isset( $synthetic_parent_rows[0]['alias_target_source_path'] ), 'the receipt records the alias-free synthetic hierarchy parent draft' );
-$synthetic_parent_repeat = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
+$synthetic_parent_repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
 $assert( 'completed' === $synthetic_parent_repeat['status'] && $synthetic_parent_id === (int) ( $synthetic_parent_repeat['completed']['pages'][ $synthetic_parent_source ] ?? 0 ) && 'draft' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'] && 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_status'], 'reimport keeps the synthetic parent a draft and the child published' );
 $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'] = 'publish';
-Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
+Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
 $assert( 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'reimport never demotes a synthetic parent the owner published' );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
+Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
 $assert( 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'an owner-published synthetic parent stays published across repeated reimports' );
 $synthetic_legacy_provenance = json_decode( (string) $GLOBALS['ssi_plan_meta'][ $synthetic_parent_id ]['_static_site_importer_provenance'], true );
 unset( $synthetic_legacy_provenance['synthetic_parent_status'] );
 $GLOBALS['ssi_plan_meta'][ $synthetic_parent_id ]['_static_site_importer_provenance'] = json_encode( $synthetic_legacy_provenance );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
+Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
 $assert( 'draft' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'an unedited parent an earlier import published becomes a draft on reimport' );
 $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status']  = 'publish';
 $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_content'] = 'Owner hub content';
 $GLOBALS['ssi_plan_meta'][ $synthetic_parent_id ]['_static_site_importer_provenance'] = json_encode( $synthetic_legacy_provenance );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
+Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
 $assert( 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'reimport never demotes a published synthetic parent the owner edited' );
 
 $GLOBALS['ssi_plan_posts'] = array();
@@ -3691,7 +3692,7 @@ $classify_artifact         = array(
 	),
 );
 $classify_plan             = ( new ArtifactCompiler() )->compile( $classify_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$classify_receipt          = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $classify_plan, array( 'slug' => 'classify-plan' ) );
+$classify_receipt          = Static_Site_Importer_Site_Plan_Persistence::materialize( $classify_plan, array( 'slug' => 'classify-plan' ) );
 $classify_ids              = $classify_receipt['completed']['pages'] ?? array();
 $home_id                   = (int) ( $classify_ids['index.html'] ?? 0 );
 $post_id                   = (int) ( $classify_ids['blog/hello.html'] ?? 0 );
@@ -3705,7 +3706,7 @@ $assert( 0 === ( $GLOBALS['ssi_plan_posts'][ $post_id ]['post_parent'] ?? -1 ), 
 
 // Re-import the same plan without resetting the post store: reconciliation
 // must reuse existing rows and keep both count and post types stable.
-$classify_repeat = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $classify_plan, array( 'slug' => 'classify-plan' ) );
+$classify_repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $classify_plan, array( 'slug' => 'classify-plan' ) );
 $assert( 'completed' === $classify_repeat['status'] && count( $classify_ids ) === count( $classify_repeat['completed']['pages'] ?? array() ), 'classification re-import completes with the same page count' );
 foreach ( array( 'index.html', 'blog/hello.html', '2024/03/dated-post.html', 'blog/about-the-blog.html' ) as $real_source ) {
 	$id            = (int) ( $classify_ids[ $real_source ] ?? 0 );
@@ -3729,7 +3730,7 @@ $tz_artifact = array(
 	),
 );
 $tz_plan     = ( new ArtifactCompiler() )->compile( $tz_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$tz_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $tz_plan, array( 'slug' => 'tz-plan' ) );
+$tz_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $tz_plan, array( 'slug' => 'tz-plan' ) );
 $tz_id       = (int) ( ( $tz_receipt['completed']['pages'] ?? array() )['essays/dated.html'] ?? 0 );
 // post_date is site-local and wp_insert_post derives it from post_date_gmt;
 // the standalone stub stores the array verbatim, so only the UTC storage value
@@ -3770,7 +3771,7 @@ $reclassify_artifact       = array(
 	),
 );
 $reclassify_plan           = ( new ArtifactCompiler() )->compile( $reclassify_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$reclassify_first          = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $reclassify_plan, array( 'slug' => 'reclassify-plan' ) );
+$reclassify_first          = Static_Site_Importer_Site_Plan_Persistence::materialize( $reclassify_plan, array( 'slug' => 'reclassify-plan' ) );
 $first_id                  = (int) ( ( $reclassify_first['completed']['pages'] ?? array() )['notes/post.html'] ?? 0 );
 $assert( 'page' === ( $GLOBALS['ssi_plan_posts'][ $first_id ]['post_type'] ?? null ), 'undated document imports as a page before reclassification' );
 $reclassify_plan['pages']         = array_map(
@@ -3789,7 +3790,7 @@ $reclassify_plan['pages']         = array_map(
 	$reclassify_plan['pages']
 );
 $reclassify_plan['plan_identity'] = WordPressSitePlan::planIdentity( $reclassify_plan );
-$reclassify_second                = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $reclassify_plan, array( 'slug' => 'reclassify-plan' ) );
+$reclassify_second                = Static_Site_Importer_Site_Plan_Persistence::materialize( $reclassify_plan, array( 'slug' => 'reclassify-plan' ) );
 $second_id                        = (int) ( ( $reclassify_second['completed']['pages'] ?? array() )['notes/post.html'] ?? 0 );
 $assert( $first_id === $second_id && 'post' === ( $GLOBALS['ssi_plan_posts'][ $second_id ]['post_type'] ?? null ) && '2024-06-01 08:00:00' === ( $GLOBALS['ssi_plan_posts'][ $second_id ]['post_date_gmt'] ?? null ), 'page-to-post reclassification reuses the existing post and updates its type and date' );
 
@@ -3804,7 +3805,7 @@ $parented_artifact         = array(
 	),
 );
 $parented_plan             = ( new ArtifactCompiler() )->compile( $parented_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$parented_receipt          = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $parented_plan, array( 'slug' => 'parented-plan' ) );
+$parented_receipt          = Static_Site_Importer_Site_Plan_Persistence::materialize( $parented_plan, array( 'slug' => 'parented-plan' ) );
 $parented_ids              = $parented_receipt['completed']['pages'] ?? array();
 $parented_blog_id          = (int) ( $parented_ids['about/blog/index.html'] ?? 0 );
 $assert( 'post' === ( $GLOBALS['ssi_plan_posts'][ $parented_blog_id ]['post_type'] ?? null ), 'a dated article nested under a page hierarchy still classifies as a post' );
@@ -3819,7 +3820,7 @@ $explicit_artifact         = array(
 	),
 );
 $explicit_plan             = ( new ArtifactCompiler() )->compile( $explicit_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$explicit_receipt          = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $explicit_plan, array( 'slug' => 'explicit-plan' ) );
+$explicit_receipt          = Static_Site_Importer_Site_Plan_Persistence::materialize( $explicit_plan, array( 'slug' => 'explicit-plan' ) );
 $explicit_ids              = $explicit_receipt['completed']['pages'] ?? array();
 $ideas_id                  = (int) ( $explicit_ids['notes/ideas.md'] ?? 0 );
 $assert( 'post' === ( $GLOBALS['ssi_plan_posts'][ $ideas_id ]['post_type'] ?? null ), 'explicit markdown frontmatter post_type overrides signal-free detection' );
@@ -3906,7 +3907,7 @@ $assert( 'post' === $defaulted_route['post_type'] && 'dated_route' === $defaulte
 $GLOBALS['ssi_plan_posts']      = array();
 $GLOBALS['ssi_plan_meta']       = array();
 $GLOBALS['ssi_plan_fail_after'] = 1;
-$partial                        = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'partial-plan' ) );
+$partial                        = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'partial-plan' ) );
 $assert( 'partial' === $partial['status'], 'runtime mutation failure returns partial receipt' );
 $assert( 'simulated_post_failure' === $partial['diagnostics'][0]['reason_code'], 'partial receipt keeps mutation failure identity' );
 
@@ -3938,7 +3939,7 @@ $register_plan_blocks           = static function ( array $candidate ) use ( $re
 };
 $register_plan_blocks( $parent_plan );
 $register_plan_blocks( $child_plan );
-$parent_batch = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$parent_batch = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$parent_plan,
 	array(
 		'slug'          => 'batch-parent-plan',
@@ -3946,7 +3947,7 @@ $parent_batch = Static_Site_Importer_WordPress_Site_Plan_Materializer::materiali
 	)
 );
 file_put_contents( $GLOBALS['ssi_plan_root'] . '/batch-parent-plan/static-site-importer-manifest.json', json_encode( array( 'import_run_id' => 'batch-parent-run' ) ) );
-$child_batch = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$child_batch = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$child_plan,
 	array(
 		'slug'                              => 'batch-parent-plan',
@@ -3997,10 +3998,10 @@ $GLOBALS['ssi_plan_meta_write_failure'] = array(
 	'key'        => '_static_site_importer_provenance',
 	'occurrence' => count( $route_plan['pages'] ) + 1,
 );
-$route_meta_failure_receipt             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $route_plan, array( 'slug' => 'route-link-metadata-failure-plan' ) );
+$route_meta_failure_receipt             = Static_Site_Importer_Site_Plan_Persistence::materialize( $route_plan, array( 'slug' => 'route-link-metadata-failure-plan' ) );
 $GLOBALS['ssi_plan_meta_write_failure'] = null;
 $assert( 'partial' === ( $route_meta_failure_receipt['status'] ?? '' ) && 'route_link_rewrite_failed' === ( $route_meta_failure_receipt['errors'][0]['code'] ?? '' ) && $posts_before_route_meta_failure === $GLOBALS['ssi_plan_posts'] && $meta_before_route_meta_failure === $GLOBALS['ssi_plan_meta'], 'route-link provenance metadata failure rolls back all inserted pages and metadata' );
-$route_receipt     = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $route_plan, array( 'slug' => 'route-link-plan' ) );
+$route_receipt     = Static_Site_Importer_Site_Plan_Persistence::materialize( $route_plan, array( 'slug' => 'route-link-plan' ) );
 $route_home        = current( array_filter( $GLOBALS['ssi_plan_posts'], static fn( array $post ): bool => 'home' === ( $post['post_name'] ?? '' ) ) );
 $route_content     = is_array( $route_home ) ? stripslashes( (string) ( $route_home['post_content'] ?? '' ) ) : '';
 $route_rendered    = $route_content;
@@ -4023,7 +4024,7 @@ $GLOBALS['ssi_plan_meta']                = array();
 $GLOBALS['ssi_plan_permalink_structure'] = 'postname';
 $destination_plan                        = ( new ArtifactCompiler() )->compile( $route_artifact )->toArray()['source_reports']['wordpress_site_plan'];
 $register_plan_blocks( $destination_plan );
-$destination_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $destination_plan, array( 'slug' => 'route-link-destination-plan' ) );
+$destination_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $destination_plan, array( 'slug' => 'route-link-destination-plan' ) );
 $destination_home    = current( array_filter( $GLOBALS['ssi_plan_posts'], static fn( array $post ): bool => 'home' === ( $post['post_name'] ?? '' ) ) );
 $destination_stored  = is_array( $destination_home ) ? stripslashes( (string) ( $destination_home['post_content'] ?? '' ) ) : '';
 $assert( 'completed' === ( $destination_receipt['status'] ?? '' ) && str_contains( $destination_stored, '/news/' ) && ! str_contains( $destination_stored, '/2024/03/news/' ), 'internal links store the destination permalink structure at import' );
@@ -4055,7 +4056,7 @@ $root_media_result = ( new ArtifactCompiler() )->compile(
 )->toArray();
 $root_media_plan   = $root_media_result['source_reports']['wordpress_site_plan'];
 $register_plan_blocks( $root_media_plan );
-$root_media_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $root_media_plan, array( 'slug' => 'root-media-plan' ) );
+$root_media_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $root_media_plan, array( 'slug' => 'root-media-plan' ) );
 $root_media_page_id = (int) ( $root_media_receipt['completed']['pages']['website/index.html'] ?? 0 );
 $root_media_content = stripslashes( (string) ( $GLOBALS['ssi_plan_posts'][ $root_media_page_id ]['post_content'] ?? '' ) );
 $root_media_url     = 'https://example.test/wp-content/themes/root-media-plan/assets/website/media/example.jpg';
@@ -4064,7 +4065,7 @@ $assert( 'completed' === $root_media_receipt['status'] && 3 === substr_count( $r
 $assert( ( $root_media_plan['pages'][0]['reconciliation_identity'] ?? '' ) === ( $GLOBALS['ssi_plan_meta'][ $root_media_page_id ]['_blocks_engine_reconciliation_identity'] ?? '' ), 'materialized posts expose the producer reconciliation identity required by scoped theme bootstrap assets' );
 unset( $GLOBALS['ssi_plan_meta'][ $root_media_page_id ]['_blocks_engine_reconciliation_identity'] );
 $assert( wp_delete_file( (string) $root_media_receipt['theme']['dir'] . '/style.css' ), 'rollback fixture removes one generated target to force overwrite materialization' );
-$root_media_rollback = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$root_media_rollback = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$root_media_plan,
 	array(
 		'slug'                           => 'root-media-plan',
@@ -4117,7 +4118,7 @@ $GLOBALS['ssi_plan_meta']  = array(
 );
 $GLOBALS['ssi_plan_options']['static_site_importer_protected_pages'] = array( 'protected-stale-page' );
 $GLOBALS['ssi_plan_post_status_transitions']                         = array();
-$draft_rollback_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+$draft_rollback_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$canonical_plan,
 	array(
 		'slug'                       => 'draft-rollback-reconciliation',
@@ -4263,9 +4264,9 @@ foreach ( array( 'success', 'batch', 'stale_cleanup', 'report_persistence', 'ext
 		$case_args['report'] = $external_parent . '/late-external-report.json';
 	}
 	$register_plan_blocks( $canonical_plan );
-	$case_prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization( $canonical_plan, $case_args );
+	$case_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $canonical_plan, $case_args );
 	$assert( 'prepared' === ( $case_prepared['status'] ?? '' ), $projection_case . ' projection fixture prepares a real write plan' );
-	$case_materialized = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared_lifecycle( $case_prepared, $block_lifecycle, null, array(), array() );
+	$case_materialized = Static_Site_Importer_Prepared_Plan_Application::materialize( $case_prepared, $block_lifecycle, null, array(), array() );
 	$assert( isset( $case_materialized['receipt']['transaction'] ), $projection_case . ' retains the deferred transaction until projection' );
 	if ( 'external_destination' === $projection_case ) {
 		mkdir( $case_args['report'] );
@@ -4363,7 +4364,7 @@ $generated_surface_plan    = ( new ArtifactCompiler() )->compile(
 		),
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
-$generated_surface_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $generated_surface_plan, array( 'slug' => 'generated-surface', 'overwrite' => true ) );
+$generated_surface_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $generated_surface_plan, array( 'slug' => 'generated-surface', 'overwrite' => true ) );
 $generated_surface_css     = get_theme_root() . '/generated-surface/assets/assets/page.css';
 $generated_surface_styles  = array_values( array_filter(
 	$generated_surface_receipt['completed']['files'] ?? array(),
@@ -4469,7 +4470,7 @@ foreach ( array( 'source-title' => $title_html, 'meta-description' => str_replac
 	$GLOBALS['ssi_plan_options']['blogdescription'] = '';
 	$title_compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => $html ) ) ), array( 'slug' => $title_case, 'activate' => true ) );
 	$assert( ! is_wp_error( $title_compiled ), $title_case . ' compiles' );
-	$title_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $title_compiled['plan'], $title_compiled['args'] );
+	$title_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $title_compiled['plan'], $title_compiled['args'] );
 	$title_page_id = $title_receipt['completed']['pages']['index.html'] ?? 0;
 	$expected_title = 'Home';
 	$assert( 'completed' === $title_receipt['status'] && $expected_title === ( $GLOBALS['ssi_plan_posts'][ $title_page_id ]['post_title'] ?? '' ), $title_case . ' uses the segmented plan title or Home, not heading spans or site identity' );
@@ -4495,12 +4496,12 @@ $preview_artifact = array(
 foreach ( array( 'block', 'classic' ) as $preview_strategy ) {
 	$preview_compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $preview_artifact, array( 'slug' => 'preview-' . $preview_strategy, 'theme_materialization' => $preview_strategy ) );
 	$assert( ! is_wp_error( $preview_compiled ) && isset( $preview_compiled['args']['theme_screenshot'] ), 'artifact compilation discovers the portable preview (' . $preview_strategy . '): ' . ( is_wp_error( $preview_compiled ) ? $preview_compiled->get_error_code() . ' ' . $preview_compiled->get_error_message() : 'missing preview' ) );
-	$preview_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $preview_compiled['plan'], $preview_compiled['args'] );
+	$preview_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $preview_compiled['plan'], $preview_compiled['args'] );
 	$preview_theme   = $GLOBALS['ssi_plan_root'] . '/preview-' . $preview_strategy;
 	$assert( 'completed' === $preview_receipt['status'] && file_get_contents( $preview_theme . '/screenshot.png' ) === $preview_png, 'generated theme contains the exact producer PNG (' . $preview_strategy . ')' );
 	$preview_files = array_filter( $preview_receipt['completed']['files'], static fn( array $file ): bool => 'screenshot.png' === $file['target_path'] );
 	$assert( 1 === count( $preview_files ), 'thumbnail has a canonical completed-file receipt (' . $preview_strategy . ')' );
-	$preview_retry = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $preview_compiled['plan'], $preview_compiled['args'] );
+	$preview_retry = Static_Site_Importer_Site_Plan_Persistence::materialize( $preview_compiled['plan'], $preview_compiled['args'] );
 	$assert( 'completed' === $preview_retry['status'], 'byte-identical thumbnail reconciles on retry (' . $preview_strategy . ')' );
 	if ( getenv( 'SSI_THEME_PREVIEW' ) ) {
 		echo 'Generated preview theme: ' . $preview_theme . "\n";
@@ -4528,7 +4529,7 @@ $identity_artifact   = array(
 	),
 );
 $identity_plan       = ( new ArtifactCompiler() )->compile( $identity_artifact )->toArray()['source_reports']['wordpress_site_plan'];
-$identity_receipt    = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $identity_plan, array( 'slug' => 'identity-scaffold' ) );
+$identity_receipt    = Static_Site_Importer_Site_Plan_Persistence::materialize( $identity_plan, array( 'slug' => 'identity-scaffold' ) );
 $identity_style_path = $GLOBALS['ssi_plan_root'] . '/identity-scaffold/style.css';
 $identity_style      = is_file( $identity_style_path ) ? (string) file_get_contents( $identity_style_path ) : '';
 $assert( 'completed' === $identity_receipt['status'] && '' !== $identity_style, 'identity scaffold plan materializes a generated block theme' );
@@ -4537,7 +4538,7 @@ $assert( str_starts_with( $identity_style, "/*\nTheme Name: Dana Whitfield\n" ),
 $assert( str_contains( $identity_style, "\nText Domain: identity-scaffold\n" ), 'generated block theme header carries the generated theme text domain', $identity_style );
 $assert( str_contains( $identity_style, "\nAuthor: Static Site Importer\n" ) && str_contains( $identity_style, "\nDescription: Materialized from a compiled website artifact.\n" ), 'generated block theme header carries generator attribution and description', $identity_style );
 $assert( ! str_contains( $identity_style, 'Blocks Engine Site' ), 'the producer placeholder header never reaches the generated theme', $identity_style );
-$named_receipt        = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $identity_plan, array( 'slug' => 'identity-named', 'name' => 'Whitfield Atelier' ) );
+$named_receipt        = Static_Site_Importer_Site_Plan_Persistence::materialize( $identity_plan, array( 'slug' => 'identity-named', 'name' => 'Whitfield Atelier' ) );
 $identity_named_style = (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/identity-named/style.css' );
 $assert( 'completed' === $named_receipt['status'] && str_starts_with( $identity_named_style, "/*\nTheme Name: Whitfield Atelier\n" ), 'an explicit identity name wins over the extracted source title', $identity_named_style );
 $identity_provenance = array(
@@ -4546,12 +4547,12 @@ $identity_provenance = array(
 	'engine_version' => '9.9.9',
 	'artifact_hash'  => str_repeat( 'cafe', 8 ),
 );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $identity_plan, array( 'slug' => 'identity-provenance', 'artifact_provenance' => $identity_provenance ) );
+Static_Site_Importer_Site_Plan_Persistence::materialize( $identity_plan, array( 'slug' => 'identity-provenance', 'artifact_provenance' => $identity_provenance ) );
 $identity_provenance_style = (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/identity-provenance/style.css' );
 $identity_version          = array();
 $identity_update_uri       = array();
 $assert( 1 === preg_match( '/^Version: [0-9][0-9A-Za-z.\-]*\+cafecafe$/m', $identity_provenance_style, $identity_version ) && 1 === preg_match( '/^Update URI: (\S+)$/m', $identity_provenance_style, $identity_update_uri ) && 'static-site-importer.invalid' === ( parse_url( (string) $identity_update_uri[1], PHP_URL_HOST ) ?? '' ) && 'identity-provenance' === trim( (string) parse_url( (string) $identity_update_uri[1], PHP_URL_PATH ), '/' ), 'provenance-carrying scaffold headers keep the producing-build version and parseable artifact Update URI', $identity_provenance_style );
-$identity_retry = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $identity_plan, array( 'slug' => 'identity-scaffold' ) );
+$identity_retry = Static_Site_Importer_Site_Plan_Persistence::materialize( $identity_plan, array( 'slug' => 'identity-scaffold' ) );
 $assert( 'completed' === $identity_retry['status'] && file_get_contents( $identity_style_path ) === $identity_style, 'identity scaffold reconciles byte-identically on retry' );
 $classic_identity_artifact = array(
 	'entrypoint' => $identity_artifact['entrypoint'],
@@ -4563,11 +4564,11 @@ $classic_identity_artifact = array(
 );
 $classic_identity_compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $classic_identity_artifact, array( 'slug' => 'identity-classic', 'theme_materialization' => 'classic' ) );
 $assert( ! is_wp_error( $classic_identity_compiled ), 'classic identity compilation prepares: ' . ( is_wp_error( $classic_identity_compiled ) ? $classic_identity_compiled->get_error_message() : '' ) );
-$classic_identity_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $classic_identity_compiled['plan'], array( 'slug' => 'identity-classic', 'theme_materialization' => 'classic', 'classic_theme_projection' => $classic_identity_compiled['args']['classic_theme_projection'] ) );
+$classic_identity_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $classic_identity_compiled['plan'], array( 'slug' => 'identity-classic', 'theme_materialization' => 'classic', 'classic_theme_projection' => $classic_identity_compiled['args']['classic_theme_projection'] ) );
 $classic_identity_style   = (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/identity-classic/style.css' );
 $assert( 'completed' === $classic_identity_receipt['status'] && str_starts_with( $classic_identity_style, "/*\nTheme Name: Dana Whitfield\nText Domain: static-site-importer\n" ), 'classic scaffold resolves the source-backed identity when no explicit name is supplied', $classic_identity_style );
 $classic_named_compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $classic_identity_artifact, array( 'slug' => 'identity-classic-named', 'name' => 'Whitfield Atelier', 'theme_materialization' => 'classic' ) );
-$classic_named_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $classic_named_compiled['plan'], array( 'slug' => 'identity-classic-named', 'name' => 'Whitfield Atelier', 'theme_materialization' => 'classic', 'classic_theme_projection' => $classic_named_compiled['args']['classic_theme_projection'] ) );
+$classic_named_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $classic_named_compiled['plan'], array( 'slug' => 'identity-classic-named', 'name' => 'Whitfield Atelier', 'theme_materialization' => 'classic', 'classic_theme_projection' => $classic_named_compiled['args']['classic_theme_projection'] ) );
 $assert( 'completed' === $classic_named_receipt['status'] && str_starts_with( (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/identity-classic-named/style.css' ), "/*\nTheme Name: Whitfield Atelier\n" ), 'classic scaffold keeps an explicit identity name', (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/identity-classic-named/style.css' ) );
 // Preview omission is diagnosable through one bounded evidence vocabulary: a
 // closed status set projected into the import report, never a silent null.
@@ -4651,7 +4652,7 @@ if ( ! is_wp_error( $reference_compiled ) ) {
 	$reference_write_evidence = $reference_compiled['args']['theme_screenshot_evidence'];
 	$evidence_assert( $reference_write_evidence, 'materialized', 'compile-level evidence' );
 	$assert( 'payload_reference' === $reference_write_evidence['transport'], 'compile-level evidence records the payload-reference transport' );
-	$reference_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $reference_compiled['plan'], $reference_compiled['args'] );
+	$reference_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $reference_compiled['plan'], $reference_compiled['args'] );
 	$assert(
 		'completed' === $reference_receipt['status'] && file_get_contents( $GLOBALS['ssi_plan_root'] . '/preview-reference/screenshot.png' ) === $preview_png,
 		'a staged-ZIP-equivalent preview materializes byte-identical PNG bytes'
@@ -4687,7 +4688,7 @@ $assert( ! is_wp_error( $unavailable_compiled ), 'an unreadable optional preview
 if ( ! is_wp_error( $unavailable_compiled ) ) {
 	$evidence_assert( $unavailable_compiled['args']['theme_screenshot_evidence'], 'unavailable', 'compile without a payload reader' );
 	$assert( ! isset( $unavailable_compiled['args']['theme_screenshot'] ), 'unavailable previews attach no theme write payload' );
-	$unavailable_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $unavailable_compiled['plan'], $unavailable_compiled['args'] );
+	$unavailable_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $unavailable_compiled['plan'], $unavailable_compiled['args'] );
 	$assert( 'completed' === $unavailable_receipt['status'] && ! file_exists( $GLOBALS['ssi_plan_root'] . '/preview-unavailable/screenshot.png' ), 'unavailable previews leave legacy imports with no partial thumbnail [' . $unavailable_receipt['status'] . ' ' . wp_json_encode( array_slice( $unavailable_receipt['errors'] ?? array(), 0, 2 ) ) . ']' );
 	$unavailable_report  = Static_Site_Importer_Receipt_Projection::compose(
 		$unavailable_receipt,
@@ -4714,7 +4715,7 @@ $invalid_compiled = Static_Site_Importer_Compilation_Preparation::compile_websit
 $assert( ! is_wp_error( $invalid_compiled ) && Static_Site_Importer_Theme_Screenshot::STATUS_INVALID === ( $invalid_compiled['args']['theme_screenshot_evidence']['status'] ?? '' ), 'non-PNG preview bytes stay invalid at the compile boundary' );
 if ( ! is_wp_error( $invalid_compiled ) ) {
 	$invalid_report = Static_Site_Importer_Receipt_Projection::compose(
-		Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $invalid_compiled['plan'], $invalid_compiled['args'] ),
+		Static_Site_Importer_Site_Plan_Persistence::materialize( $invalid_compiled['plan'], $invalid_compiled['args'] ),
 		$invalid_compiled['args'],
 		array(),
 		array(),
@@ -4778,7 +4779,7 @@ foreach ( array( 'family' => '', 'outside-srcset' => '', 'img-tag' => '', 'indep
 	unset( $media_write );
 	$media_plan['plan_identity'] = WordPressSitePlan::planIdentity( $media_plan );
 	$before_media = array_keys( $GLOBALS['ssi_media_files'] ?? array() );
-	$media_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $media_plan, array( 'slug' => 'srcset-' . $case ) );
+	$media_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $media_plan, array( 'slug' => 'srcset-' . $case ) );
 	$assert( 'completed' === $media_receipt['status'], 'public srcset plan materializes (' . $case . '): ' . wp_json_encode( $media_receipt['errors'] ?? array() ) );
 	$new_media = array_values( array_diff( array_keys( $GLOBALS['ssi_media_files'] ?? array() ), $before_media ) );
 	$assert( ( in_array( $case, array( 'independent-src', 'independent-href' ), true ) ? 2 : 1 ) === count( $new_media ), 'srcset-only files fold, independent src/href references retain attachments: ' . $case );
@@ -4842,7 +4843,7 @@ $nav_result = array_diff_key( $nav_candidate, array( 'schema' => true ) ) + arra
 	'post_type' => 'product', 'document_destination' => 'template',
 );
 $register_document_blocks( $block_runtime->parseBlocks( $nav_markup ) );
-$nav_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $nav_plan, array( 'slug' => 'navigation-route', 'whole_page_provider_results' => array( $nav_result ) ) );
+$nav_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $nav_plan, array( 'slug' => 'navigation-route', 'whole_page_provider_results' => array( $nav_result ) ) );
 $assert( 'completed' === $nav_receipt['status'], 'Navigation route materializes: ' . wp_json_encode( $nav_receipt['errors'] ?? array() ) );
 $nav_post = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( str_repeat( 'cd', 32 ), 'wp_navigation' );
 $nav_id = (int) $nav_post->ID;
@@ -4912,7 +4913,7 @@ $segmented_artifact = array(
 );
 $segmented_compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $segmented_artifact, array( 'slug' => 'segmented-front-page', 'activate' => true ) );
 $assert( ! is_wp_error( $segmented_compiled ), 'segmented front-page artifact compiles' );
-$segmented_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $segmented_compiled['plan'], $segmented_compiled['args'] );
+$segmented_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $segmented_compiled['plan'], $segmented_compiled['args'] );
 $assert( 'completed' === $segmented_receipt['status'], 'segmented front-page import completes: ' . wp_json_encode( $segmented_receipt['errors'] ?? $segmented_receipt ) );
 foreach ( array( 'index.html' => 'Home', 'about/index.html' => 'About' ) as $source_path => $expected_title ) {
 	$page_id = $segmented_receipt['completed']['pages'][ $source_path ] ?? 0;

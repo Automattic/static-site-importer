@@ -1,6 +1,6 @@
 <?php
 /**
- * Durable, bounded compilation for direct multi-page artifacts.
+ * Durable, bounded compilation and application for direct artifacts.
  *
  * @package StaticSiteImporter
  */
@@ -37,8 +37,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	private const CLEANUP_HOOK                  = 'static_site_importer_purge_direct_artifact_imports';
 	private static array $checkpoint_read_cache = array();
 
-	/** Start a server-owned run after normal canonical source normalization. */
-	public static function start( array $artifact, array $args, string $source_type, string $operation, array $provenance, ?object $payload_reader = null ) {
+	/** Start a server-owned run. Only the retained URL adapter supplies a server-verified composed view. */
+	public static function start( array $artifact, array $args, string $source_type, string $operation, array $provenance, ?object $payload_reader = null, ?array $composed = null ) {
+		if ( ! self::runtime_available() ) {
+			return self::runtime_unavailable();
+		}
 		self::$checkpoint_read_cache = array();
 
 		$freeze_started  = microtime( true );
@@ -49,7 +52,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			return $workspace;
 		}
 		$verified_text = array();
-		$admission     = Static_Site_Importer_Content_Policy::admit_artifact(
+		$admission     = null !== $composed ? array(
+			'artifact' => $artifact,
+			'findings' => array(),
+		) : Static_Site_Importer_Content_Policy::admit_artifact(
 			$artifact,
 			$payload_reader,
 			static function ( array $file, string $bytes ) use ( $workspace, &$verified_text ) {
@@ -101,6 +107,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		}
 		$artifact                     = $redirects['artifact'];
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
+		$args['product_categories']   = $content_index['product_categories'];
+		$args['store_pages']          = $content_index['store_pages'];
+		$args['product_brands']       = $content_index['product_brands'];
 		$artifact                     = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
 
 		$retained = self::retain_payloads( $artifact, $payload_reader, $workspace, $verified_text );
@@ -127,7 +136,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$artifact['block_namespace'] = Static_Site_Importer_Existing_Theme_Runtime::namespace_for( $args, $site_identity['block_namespace'] );
 		$artifact['class_namespace'] = (string) $site_identity['slug'];
 		unset( $args['_static_site_importer_payload_reader'] );
-		$policy                                = Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args );
+		$policy                                = null !== $composed ? array(
+			'artifact' => $artifact,
+			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
+		) : Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args );
 		$artifact                              = $policy['artifact'];
 		$args['client_script_policy_report']   = $policy['report'];
 		$args['source_metadata']['collection'] = is_array( $args['source_metadata']['collection'] ?? null ) ? $args['source_metadata']['collection'] : array();
@@ -156,8 +168,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// Anchors the host's import deadline across continuation steps.
 			'started_at' => (float) call_user_func( self::run_policy()['clock'] ),
 			'work'       => array(
-				'content_policy_applications'       => 1,
-				'client_script_policy_applications' => 1,
+				'content_policy_applications'       => null === $composed ? 1 : 0,
+				'client_script_policy_applications' => null === $composed ? 1 : 0,
 				'payloads_retained'                 => $retained,
 				'shared_prepares'                   => 0,
 				'page_prepare_passes'               => 0,
@@ -195,9 +207,30 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$workspace->purge();
 			return $artifact_ref;
 		}
-		$run['refs']['artifact']  = $artifact_ref;
-		$run['phase']             = 'preparing_shared';
-		$run['progress']['phase'] = 'preparing_shared';
+		$run['refs']['artifact'] = $artifact_ref;
+		$run['phase']            = 'preparing_shared';
+		if ( null !== $composed ) {
+			$ref = self::publish_checkpoint(
+				$workspace,
+				$run,
+				'composed',
+				'composed-result.json',
+				array(
+					'result'        => $composed,
+					'terminal_work' => array(
+						'html_document_transform_count' => 0,
+						'normalization_count'           => 0,
+					),
+				)
+			);
+			if ( is_wp_error( $ref ) ) {
+				$workspace->purge();
+				return $ref;
+			}
+			$run['refs']['composed'] = $ref;
+			$run['phase']            = 'composed';
+		}
+		$run['progress']['phase'] = $run['phase'];
 		$write                    = self::write_run( $workspace, $run );
 		if ( is_wp_error( $write ) ) {
 			return $write;
@@ -210,8 +243,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return self::execute( $workspace, $run, $args );
 	}
 
+	private static function runtime_available(): bool {
+		return function_exists( 'wp_json_encode' ) && function_exists( 'wp_mkdir_p' );
+	}
+
+	private static function runtime_unavailable(): WP_Error {
+		return new WP_Error( 'static_site_importer_direct_artifact_runtime_unavailable', 'Artifact imports require a loaded WordPress runtime with filesystem and JSON support.' );
+	}
+
 	/** Resume an opaque run without reacquiring source bytes. */
 	public static function resume( string $import_id, array $args, string $source_type, string $operation, array $source ) {
+		if ( ! self::runtime_available() ) {
+			return self::runtime_unavailable();
+		}
 		self::$checkpoint_read_cache = array();
 		if ( ! preg_match( '/^[a-f0-9]{64}$/', $import_id ) ) {
 			return new WP_Error( 'static_site_importer_invalid_direct_artifact_import_id', 'The direct artifact import_id is invalid.' );
@@ -268,7 +312,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	 */
 	public static function find_resumable( array $artifact, array $args, string $source_type, string $operation ): string {
 		$root = self::root();
-		if ( ! is_dir( $root ) ) {
+		if ( ! self::runtime_available() || ! is_dir( $root ) ) {
 			return '';
 		}
 		$requested = array(
@@ -1971,12 +2015,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( wp_mkdir_p( $root ) ) {
 			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $root );
 		}
-		// Sites upgraded from a release that stored run state in the media
-		// library keep their expiry sweep until that tree drains.
-		$legacy = Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/direct-artifact-imports';
-		if ( $legacy !== $root && is_dir( $legacy ) ) {
-			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $legacy );
-		}
 	}
 
 	/** Resolve the importer-owned root that holds retained direct artifact runs. */
@@ -1988,7 +2026,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	private static function compiler() {
 		$class = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler';
 		if ( ! class_exists( $class ) ) {
-			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required for direct multi-page imports.' );
+			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required for direct artifact imports.' );
 		}
 		$compiler = new $class();
 		return function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_direct_artifact_compiler', $compiler ) : $compiler;
@@ -2149,7 +2187,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'Static_Site_Importer_Canonical_Import_Service',
 			'Static_Site_Importer_Theme_Generator',
 			'Static_Site_Importer_Theme_Materialization_Strategy',
-			'Static_Site_Importer_WordPress_Site_Plan_Materializer',
+			'Static_Site_Importer_Site_Plan_Preparation',
+			'Static_Site_Importer_Site_Plan_Persistence',
+			'Static_Site_Importer_Prepared_Plan_Application',
 			self::class,
 			'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler',
 		);
@@ -2162,7 +2202,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	private static function binding_args( array $args ): array {
-		unset( $args['native_site_identity_evidence'], $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['import_run_id'], $args['source_route_aliases'], $args['image_asset_records'], $args['consent_banner'] );
+		unset( $args['native_site_identity_evidence'], $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['import_run_id'], $args['source_route_aliases'], $args['product_categories'], $args['store_pages'], $args['product_brands'], $args['image_asset_records'], $args['consent_banner'] );
 		if ( is_array( $args['source_metadata']['collection'] ?? null ) ) {
 			unset( $args['source_metadata']['collection']['script_policy'] );
 			if ( empty( $args['source_metadata']['collection'] ) ) {

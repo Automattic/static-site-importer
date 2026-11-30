@@ -20,6 +20,7 @@ if ( ! class_exists( 'Static_Site_Importer_Journaled_Report_Writer' ) ) {
 }
 
 require_once __DIR__ . '/class-static-site-importer-entity-compensation.php';
+require_once __DIR__ . '/class-static-site-importer-prepared-plan-application.php';
 
 if ( ! class_exists( 'Static_Site_Importer_Generated_State_Reconciliation' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-generated-state-reconciliation.php';
@@ -164,7 +165,10 @@ class Static_Site_Importer_Theme_Generator {
 			}
 			return $dependency_plan;
 		}
-		$prepared = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare_for_materialization( $plan, $args );
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
+		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
 		if ( 'prepared' !== ( $prepared['status'] ?? '' ) ) {
 			$receipt = isset( $prepared['receipt'] ) && is_array( $prepared['receipt'] ) ? $prepared['receipt'] : array();
 			$error   = $receipt['errors'][0] ?? array();
@@ -194,7 +198,7 @@ class Static_Site_Importer_Theme_Generator {
 			}
 			$dependencies = 'existing_theme' === ( $args['destination'] ?? '' )
 				? array()
-				: Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_runtime_dependencies( $lifecycle, $args );
+				: Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( $lifecycle, $args );
 			if ( is_wp_error( $dependencies ) ) {
 				Static_Site_Importer_Lifecycle_Compile_Checkpoint::discard( $handle, (string) ( $args['_static_site_importer_lifecycle_checkpoint_root'] ?? '' ) );
 				return $dependencies;
@@ -230,7 +234,7 @@ class Static_Site_Importer_Theme_Generator {
 			}
 		}
 		if ( 'existing_theme' === ( $args['destination'] ?? '' ) ) {
-			$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared( $prepared );
+			$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 			if ( 'completed' !== ( $receipt['status'] ?? '' ) ) {
 				$error = $receipt['errors'][0] ?? array();
 				// ssi-error-class: propagated
@@ -259,7 +263,7 @@ class Static_Site_Importer_Theme_Generator {
 	 * `html_product_grid_fallback` (name, slug, regular_price, and a classic
 	 * leaf selector) but no `bindings` anchor, because the finding alone
 	 * carries no per-product canonical block-replacement location — SSI does
-	 * not infer one from a selector (see docs/product-handoff-contract.md).
+	 * not infer one from a selector (see docs/architecture/product-handoff-contract.md).
 	 * The finding does carry the exact preserved fallback markup the whole
 	 * grid region already compiles to (`readable_blocks`); every product
 	 * detected inside that same grid safely shares that one exact,
@@ -343,7 +347,7 @@ class Static_Site_Importer_Theme_Generator {
 		try {
 			return self::public_result_from_wordpress_site_plan_receipt( $result['receipt'], $args, $result['lifecycle'], $result['dependencies'], $result['entities'] );
 		} catch ( Throwable $error ) {
-			$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $result['receipt'], 'static_site_importer_projection_write_failed' );
+			$receipt = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $result['receipt'], 'static_site_importer_projection_write_failed' );
 			$receipt['status'] = 'partial';
 			$receipt['errors'][] = array(
 				'code'    => 'static_site_importer_projection_write_failed',
@@ -419,7 +423,7 @@ class Static_Site_Importer_Theme_Generator {
 			$external_validation_result_path = trailingslashit( $external_dir ) . 'import-validation-result.json';
 			$external_finding_packets_path   = trailingslashit( $external_dir ) . 'finding-packets.json';
 			foreach ( array( $external_report_path, $external_validation_result_path, $external_finding_packets_path ) as $path ) {
-				if ( ! Static_Site_Importer_WordPress_Site_Plan_Materializer::safe_external_report_destination( $path ) ) {
+				if ( ! Static_Site_Importer_Site_Plan_Preparation::safe_external_report_destination( $path ) ) {
 					// ssi-error-class: integrity
 					throw new RuntimeException( 'External report destination changed after preflight.' );
 				}
@@ -432,7 +436,7 @@ class Static_Site_Importer_Theme_Generator {
 			// ssi-error-class: programmer
 			throw new RuntimeException( 'Injected report persistence failure.' );
 		}
-		Static_Site_Importer_WordPress_Site_Plan_Materializer::commit_receipt( $receipt );
+		Static_Site_Importer_Site_Plan_Persistence::commit_receipt( $receipt );
 		return array(
 			'theme_slug'                      => $theme['slug'],
 			'theme_name'                      => isset( $args['name'] ) ? (string) $args['name'] : $theme['slug'],

@@ -9,6 +9,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Receipt' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-site-plan-receipt.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Route_Document_Metadata' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-document-metadata.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Route_Head_Metadata' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-head-metadata.php';
+}
+
+if ( ! class_exists( 'Static_Site_Importer_Media_Library_Materializer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-media-library-materializer.php';
+}
+
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
 require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
 require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
@@ -64,8 +78,29 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		'/(\'(?:url|href|action)\'\s*:\s*\')([^\']+)(\')/i',
 	);
 
+	/**
+	 * Materialize a fully canonical v2 plan. Compilation and plan validation belong to Blocks Engine.
+	 *
+	 * @param array<string,mixed> $plan Canonical v2 plan.
+	 * @param array<string,mixed> $args Materialization options.
+	 * @return array<string,mixed> Receipt.
+	 */
+	public static function materialize( array $plan, array $args = array() ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
+		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
+		if ( 'prepared' !== ( $prepared['status'] ?? '' ) ) {
+			return $prepared['receipt'];
+		}
+		return self::materialize_prepared( $prepared );
+	}
+
 	/** @param array<string,mixed> $prepared @return array<string,mixed> */
 	public static function materialize_prepared( array $prepared ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
 		if ( ! defined( 'WP_IMPORTING' ) ) {
 			define( 'WP_IMPORTING', true );
 		}
@@ -1793,6 +1828,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
+		// Category routes without a captured page resolve to the seeded category archive.
+		$routes += self::product_category_routes( is_array( $state['args']['product_categories'] ?? null ) ? $state['args']['product_categories'] : array() );
+		// Brand routes without a captured page resolve to the seeded brand archive.
+		$routes += self::product_brand_routes( is_array( $state['args']['product_brands'] ?? null ) ? $state['args']['product_brands'] : array() );
+		// Store page routes without a captured page resolve to the store's own cart and account pages.
+		$routes += self::store_page_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array() );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
@@ -2000,16 +2041,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 				return $is_local ? null : Static_Site_Importer_Internal_Link_Runtime::join_reference_suffix( $target, $suffix );
 			}
-			if ( in_array( $route, array( '/cart', '/search', '/account' ), true ) && function_exists( 'wc_get_page_id' ) ) {
-				if ( '/search' === $route ) {
-					parse_str( ltrim( $suffix, '?' ), $query );
-					return wp_make_link_relative( home_url( '/?s=' . rawurlencode( is_string( $query['q'] ?? null ) ? $query['q'] : '' ) . '&post_type=product' ) );
-				}
-				$id     = (int) wc_get_page_id( '/account' === $route ? 'myaccount' : 'cart' );
-				$target = $id > 0 ? wp_make_link_relative( (string) get_permalink( $id ) ) : '';
-				if ( '' !== $target ) {
-					return Static_Site_Importer_Internal_Link_Runtime::join_reference_suffix( $target, $suffix );
-				}
+			if ( '/search' === $route && function_exists( 'wc_get_page_id' ) ) {
+				parse_str( ltrim( $suffix, '?' ), $query );
+				return wp_make_link_relative( home_url( '/?s=' . rawurlencode( is_string( $query['q'] ?? null ) ? $query['q'] : '' ) . '&post_type=product' ) );
 			}
 			if ( is_array( $unresolved ) && self::is_document_route( $route ) ) {
 				$unresolved[] = $route;
@@ -2822,6 +2856,82 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$leaf = basename( $route );
 		return ! str_contains( $leaf, '.' ) || (bool) preg_match( '/\.html?$/i', $leaf );
+	}
+
+	/**
+	 * Each catalog category's source route mapped to its seeded product category archive.
+	 *
+	 * @param array<int,array{path:array<int,string>,source_route:string}> $categories Content-index catalog categories.
+	 * @return array<string,string> Normalized source route => relative term link.
+	 */
+	public static function product_category_routes( array $categories ): array {
+		$routes = array();
+		if ( ! class_exists( 'Static_Site_Importer_Woo_Product_Seeder' ) ) {
+			return $routes;
+		}
+		foreach ( $categories as $category ) {
+			$route   = self::normalized_route_path( $category['source_route'] );
+			$term_id = '' === $route ? 0 : Static_Site_Importer_Woo_Product_Seeder::category_term_id( $category['path'] );
+			$link    = $term_id > 0 ? get_term_link( $term_id, 'product_cat' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+	/**
+	 * Brand listing routes mapped to their seeded `product_brand` archives.
+	 *
+	 * @param array<int,array{name:string,source_route:string}> $brands Declared brands.
+	 * @return array<string,string>
+	 */
+	public static function product_brand_routes( array $brands ): array {
+		$routes = array();
+		if ( ! taxonomy_exists( 'product_brand' ) ) {
+			return $routes;
+		}
+		foreach ( $brands as $brand ) {
+			$route = self::normalized_route_path( $brand['source_route'] );
+			$term  = '' === $route ? null : term_exists( $brand['name'], 'product_brand' );
+			$link  = is_array( $term ) ? get_term_link( (int) $term['term_id'], 'product_brand' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+	/**
+	 * Store page routes mapped to the destination store's cart and account pages.
+	 *
+	 * The conventional `/cart` and `/account` routes are always included; a
+	 * producer adds its platform's own (BigCommerce `/cart.php`, for one).
+	 *
+	 * @param array<int,array{role:string,route:string}> $pages Declared store pages.
+	 * @return array<string,string>
+	 */
+	public static function store_page_routes( array $pages ): array {
+		$routes = array();
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $routes;
+		}
+		$pages[] = array(
+			'role'  => 'cart',
+			'route' => '/cart',
+		);
+		$pages[] = array(
+			'role'  => 'account',
+			'route' => '/account',
+		);
+		foreach ( $pages as $page ) {
+			$route = self::normalized_route_path( $page['route'] );
+			$id    = (int) wc_get_page_id( 'account' === $page['role'] ? 'myaccount' : 'cart' );
+			if ( '' !== $route && $id > 0 ) {
+				$routes[ $route ] = wp_make_link_relative( (string) get_permalink( $id ) );
+			}
+		}
+		return $routes;
 	}
 
 	public static function normalized_route_path( string $path ): string {

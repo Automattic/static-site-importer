@@ -1261,13 +1261,14 @@ if ( ! function_exists( 'static_site_importer_cli_apply_import_id' ) ) {
 		if ( '' === $import_id ) {
 			return $input;
 		}
-		$type   = (string) ( $input['source']['type'] ?? '' );
-		$source = array(
+		$original = $input['source'] ?? $input['plan']['source'] ?? array();
+		$type     = (string) ( $original['type'] ?? '' );
+		$source   = array(
 			'type'      => $type,
 			'import_id' => $import_id,
 		);
 		if ( 'url' === $type ) {
-			$source['url'] = (string) ( $input['source']['url'] ?? '' );
+			$source['url'] = (string) ( $original['url'] ?? $original['provenance']['url'] ?? '' );
 		}
 		$input['source'] = $source;
 		return $input;

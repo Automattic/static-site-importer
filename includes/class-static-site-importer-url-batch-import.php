@@ -118,8 +118,6 @@ final class Static_Site_Importer_URL_Batch_Import {
 				return ( str_starts_with( $type, 'text/html' ) || str_starts_with( $type, 'application/xhtml+xml' ) ) && 'error' === ( Static_Site_Importer_URL_Fetcher::html_source_diagnostic( $bytes )['severity'] ?? '' );
 			}
 		);
-		$cache->adopt_legacy( trailingslashit( $work_dir ) . 'url-response-cache-' . $identity );
-		$cache->adopt_legacy( $workspace->directory() . '/responses' );
 		$source_fetcher = $fetcher ?? static fn ( string $resource_url, array $fetch_args ) => Static_Site_Importer_URL_Fetcher::fetch( $resource_url, $fetch_args );
 		if ( null !== $deadline ) {
 			$source         = $source_fetcher;
@@ -209,7 +207,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 			}$cursor                  = Static_Site_Importer_Artifact_Batch_Cursor::create( array_keys( $routes ), min( self::MAX_BATCH_PAGES, $batch_pages ) );
 			$manifest['total_routes'] = count( $routes );
 			$manifest['routes']       = $routes;
-			$manifest['batches']      = self::legacy_batches( $cursor );
+			$manifest['batches']      = self::manifest_batches( $cursor );
 			$manifest['phase']        = 'importing_batches';
 			$manifest['progress']     = array(
 				'phase'      => 'importing_batches',
@@ -222,7 +220,6 @@ final class Static_Site_Importer_URL_Batch_Import {
 		}
 		if ( 'completed' === ( $manifest['state'] ?? '' ) && is_array( $manifest['final_result'] ?? null ) ) {
 			$manifest['final_result']['url_batch_run']['fetch_cache'] = $manifest['fetch_cache'];
-			$cache->cleanup_adopted();
 			return $manifest['final_result'];
 		}
 		$importer                = $importer ?? static fn ( array $artifact, array $import_args ) => Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $import_args );
@@ -246,7 +243,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 				break;
 			}
 			if ( null !== $max_effective_batches && $effective_batches >= $max_effective_batches ) {
-				$manifest['batches'] = self::legacy_batches( $cursor );
+				$manifest['batches'] = self::manifest_batches( $cursor );
 				self::checkpoint_cache( $manifest, $cache );
 				if ( is_wp_error( $run_manifest->save( $manifest ) ) ) {
 					return $run_manifest->save( $manifest );
@@ -259,7 +256,6 @@ final class Static_Site_Importer_URL_Batch_Import {
 			$omitted              = is_array( $batch['omitted'] ?? null );
 			$cache_name           = 'batches/' . $batch['batch_id'] . '.json';
 			$ready_cache_name     = 'batches/' . $batch['batch_id'] . '.page-ready.json';
-			$old_cache            = trailingslashit( $work_dir ) . 'url-site-batch-cache-' . $identity . '-' . $index . '.json';
 			$manifest['progress'] = array(
 				'phase'       => 'collecting_batch',
 				'batch_id'    => $batch['batch_id'],
@@ -273,7 +269,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 			}
 			if ( null !== $deadline && ! $omitted ) {
 				$known_asset_paths = $shared_plan->source_paths();
-				$ready_raw         = self::retained_runtime( $workspace, $ready_cache_name, $ready_cache_name, $ready_cache_name, $routes );
+				$ready_raw         = self::retained_runtime( $workspace, $ready_cache_name, $routes );
 				$ready_runtime     = array();
 				if ( is_string( $ready_raw ) && is_array( json_decode( $ready_raw, true ) ) ) {
 					$ready_runtime = json_decode( $ready_raw, true );
@@ -322,7 +318,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 					$ready_runtime = Static_Site_Importer_URL_Site_Collector::collect( $batch_entry, $ready_args, $fetcher );
 					if ( is_wp_error( $ready_runtime ) ) {
 						if ( self::deadline_error( $ready_runtime ) ) {
-							$manifest['batches'] = self::legacy_batches( $cursor );
+							$manifest['batches'] = self::manifest_batches( $cursor );
 							self::checkpoint_cache( $manifest, $cache );
 							$write = $run_manifest->save( $manifest );
 							if ( is_wp_error( $write ) ) {
@@ -367,7 +363,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 							);
 							$cursor[ $index ]['page_ready_deferred'] = true;
 							$batch                                   = $cursor[ $index ];
-							$manifest['batches']                     = self::legacy_batches( $cursor );
+							$manifest['batches']                     = self::manifest_batches( $cursor );
 							self::checkpoint_cache( $manifest, $cache );
 							$write = $run_manifest->save( $manifest );
 							if ( is_wp_error( $write ) ) {
@@ -380,7 +376,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 						$cursor[ $index ]['state']  = 'page_ready';
 						$cursor[ $index ]['result'] = self::result_evidence( $ready_result, $ready_runtime );
 						$batch                      = $cursor[ $index ];
-						$manifest['batches']        = self::legacy_batches( $cursor );
+						$manifest['batches']        = self::manifest_batches( $cursor );
 						self::checkpoint_cache( $manifest, $cache );
 						$write = $run_manifest->save( $manifest );
 						if ( is_wp_error( $write ) ) {
@@ -389,7 +385,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 					}
 				}
 			}
-			$raw     = $omitted ? null : self::retained_runtime( $workspace, $cache_name, 'batches/' . $index . '.json', $old_cache, $routes );
+			$raw     = $omitted ? null : self::retained_runtime( $workspace, $cache_name, $routes );
 			$decoded = is_string( $raw ) ? json_decode( $raw, true ) : null;
 			$runtime = is_array( $decoded ) ? $decoded : array();
 			if ( ! $omitted && empty( $runtime ) ) {
@@ -440,7 +436,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 				$runtime                = Static_Site_Importer_URL_Site_Collector::collect( $batch_entry, $collect_args, $fetcher );
 				if ( is_wp_error( $runtime ) ) {
 					if ( self::deadline_error( $runtime ) ) {
-						$manifest['batches'] = self::legacy_batches( $cursor );
+						$manifest['batches'] = self::manifest_batches( $cursor );
 						self::checkpoint_cache( $manifest, $cache );
 						$write = $run_manifest->save( $manifest );
 						if ( is_wp_error( $write ) ) {
@@ -450,7 +446,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 					$route_failure = self::route_failure( $runtime, $routes, $url );
 					if ( 'split' === $route_failure ) {
 						$cursor              = Static_Site_Importer_Artifact_Batch_Cursor::split( $cursor, $index );
-						$manifest['batches'] = self::legacy_batches( $cursor );
+						$manifest['batches'] = self::manifest_batches( $cursor );
 						self::checkpoint_cache( $manifest, $cache );
 						$manifest['diagnostics'][] = array(
 							'code'         => 'batch_subdivided',
@@ -490,13 +486,13 @@ final class Static_Site_Importer_URL_Batch_Import {
 				$omitted                     = true;
 			}
 			if ( $omitted ) {
-				$manifest['batches'] = self::legacy_batches( $cursor );
+				$manifest['batches'] = self::manifest_batches( $cursor );
 				// Only an applied run whose last batch is omitted still owes the
 				// whole-site composition; every other omitted batch is complete.
 				if ( 'plan' === (string) ( $input['operation'] ?? 'apply' ) || array_key_last( $cursor ) !== $index ) {
 					$cursor[ $index ]['state']           = 'completed';
 					$cursor[ $index ]['completed_units'] = 0;
-					$manifest['batches']                 = self::legacy_batches( $cursor );
+					$manifest['batches']                 = self::manifest_batches( $cursor );
 					self::checkpoint_cache( $manifest, $cache );
 					$write = $run_manifest->save( $manifest );
 					if ( is_wp_error( $write ) ) {
@@ -573,7 +569,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 				$manifest['stage_counters']['compiler_page_prepares']      = (int) ( $manifest['stage_counters']['compiler_page_prepares'] ?? 0 ) + $staged['page_prepared'];
 				$manifest['external_asset_retained']                       = self::merge_external_assets( $manifest['external_asset_retained'] ?? array(), $runtime['source_metadata']['collection']['external_asset_retained'] ?? array(), $index );
 				self::checkpoint_cache( $manifest, $cache );
-				$manifest['batches'] = self::legacy_batches( $cursor );
+				$manifest['batches'] = self::manifest_batches( $cursor );
 				if ( is_wp_error( $run_manifest->save( $manifest ) ) ) {
 					return $run_manifest->save( $manifest );
 				}
@@ -696,7 +692,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 				$cursor[ $index ]['completed_units'] = 0;
 			}
 			$cursor[ $index ]['result'] = self::result_evidence( $result, $runtime );
-			$manifest['batches']        = self::legacy_batches( $cursor );
+			$manifest['batches']        = self::manifest_batches( $cursor );
 			$manifest['diagnostics']    = array_slice( array_merge( $manifest['diagnostics'], $result['import_validation_result']['diagnostics'] ?? array() ), -100 );
 			$manifest['progress']       = array(
 				'phase'      => 'importing_batches',
@@ -704,10 +700,6 @@ final class Static_Site_Importer_URL_Batch_Import {
 			);
 			if ( is_wp_error( $run_manifest->save( $manifest ) ) ) {
 				return $run_manifest->save( $manifest );
-			}
-			// Keep verified prepared input until terminal cleanup for interruption recovery.
-			if ( is_file( $old_cache ) ) {
-				self::delete_legacy_file( $old_cache );
 			}
 			++$effective_batches;
 			$final = $result;
@@ -717,7 +709,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 			$final = self::compose_complete_plan( $workspace, $cursor, $payload_reader, null !== $deadline ? static fn (): bool => self::deadline_reached( $deadline, $clock ) : null, $input );
 			if ( is_wp_error( $final ) ) {
 				if ( self::deadline_error( $final ) || 'static_site_importer_url_compose_ready' === $final->get_error_code() ) {
-					$manifest['batches'] = self::legacy_batches( $cursor );
+					$manifest['batches'] = self::manifest_batches( $cursor );
 					self::checkpoint_cache( $manifest, $cache );
 					$write  = $run_manifest->save( $manifest );
 					$reason = 'static_site_importer_url_compose_ready' === $final->get_error_code() ? 'pages_compiled' : 'deadline_exhausted';
@@ -727,7 +719,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 			}
 			$manifest['stage_counters']['compiler_compositions'] = (int) ( $manifest['stage_counters']['compiler_compositions'] ?? 0 ) + 1;
 		}
-		$manifest['batches']      = self::legacy_batches( $cursor );
+		$manifest['batches']      = self::manifest_batches( $cursor );
 		$aggregate                = self::aggregate_result( $manifest, $manifest_path, $final ?? array() );
 		$manifest['state']        = 'completed';
 		$manifest['phase']        = 'completed';
@@ -737,10 +729,8 @@ final class Static_Site_Importer_URL_Batch_Import {
 		);
 		$manifest['completed_at'] = gmdate( 'c' );
 		self::checkpoint_cache( $manifest, $cache );
-		$legacy_cleanup                                     = $cache->cleanup_adopted();
-		$aggregate['url_batch_run']['cleanup']              = $workspace->cleanup( 'plan' === (string) ( $input['operation'] ?? 'apply' ) ? 'plan' : 'success' );
-		$aggregate['url_batch_run']['legacy_cache_cleanup'] = $legacy_cleanup;
-		$manifest['final_result']                           = $aggregate;
+		$aggregate['url_batch_run']['cleanup'] = $workspace->cleanup( 'plan' === (string) ( $input['operation'] ?? 'apply' ) ? 'plan' : 'success' );
+		$manifest['final_result']              = $aggregate;
 		if ( is_wp_error( $run_manifest->save( $manifest ) ) ) {
 			return $run_manifest->save( $manifest );
 		}
@@ -1117,7 +1107,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 		$code = strtolower( (string) $error->get_error_code() );
 		return str_contains( $code, 'timeout' ) || str_contains( $code, 'connect' ) || str_contains( $code, 'tls' ) || str_contains( $code, 'dns' );
 	}
-	private static function legacy_batches( array $cursor ): array {
+	private static function manifest_batches( array $cursor ): array {
 		return array_map(
 			static fn ( array $row ): array => array_filter(
 				array(
@@ -1140,7 +1130,7 @@ final class Static_Site_Importer_URL_Batch_Import {
 	private static function failed( Static_Site_Importer_Artifact_Run_Manifest $run_manifest, Static_Site_Importer_Artifact_Run_Workspace $workspace, array $manifest, array $cursor, int $index, WP_Error $error, Static_Site_Importer_Artifact_Byte_Cache $cache ): WP_Error {
 		$cursor              = Static_Site_Importer_Artifact_Batch_Cursor::fail( $cursor, $index );
 		$manifest['state']   = 'failed';
-		$manifest['batches'] = self::legacy_batches( $cursor );
+		$manifest['batches'] = self::manifest_batches( $cursor );
 		self::checkpoint_cache( $manifest, $cache );
 		$manifest['failures'][] = array(
 			'batch'   => $index,
@@ -1174,32 +1164,15 @@ final class Static_Site_Importer_URL_Batch_Import {
 			$counters[ $key ] = (int) ( $counters[ $key ] ?? 0 );
 		}return $counters;
 	}
-	private static function retained_runtime( Static_Site_Importer_Artifact_Run_Workspace $workspace, string $stable, string $indexed, string $legacy, array $routes ): ?string {
+	private static function retained_runtime( Static_Site_Importer_Artifact_Run_Workspace $workspace, string $stable, array $routes ): ?string {
 		$raw = $workspace->read_raw( $stable );
-		if ( is_string( $raw ) && self::owns_runtime( $raw, $routes ) ) {
-			return $raw;
-		}if ( is_string( $raw ) ) {
-			$workspace->delete( $stable );
-		}foreach ( array( $indexed, $legacy ) as $source ) {
-			if ( 'batches/' === substr( $source, 0, 8 ) ) {
-				$candidate = $workspace->read_raw( $source );
-			} elseif ( is_file( $source ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads an importer-owned legacy batch artifact.
-				$candidate = file_get_contents( $source );
-			} else {
-				$candidate = null;
+		if ( is_string( $raw ) ) {
+			if ( self::owns_runtime( $raw, $routes ) ) {
+				return $raw;
 			}
-			if ( ! is_string( $candidate ) || ! self::owns_runtime( $candidate, $routes ) ) {
-				continue;
-			}$published = $workspace->publish_raw( $stable, $candidate );
-			if ( is_wp_error( $published ) || $workspace->read_raw( $stable ) !== $candidate ) {
-				continue;
-			}if ( $source === $indexed ) {
-				$workspace->delete( $indexed );
-			} elseif ( is_file( $source ) ) {
-				self::delete_legacy_file( $source );
-			}return $candidate;
-		}return null;
+			$workspace->delete( $stable );
+		}
+		return null;
 	}
 	private static function invalidate_prepared_batches( Static_Site_Importer_Artifact_Run_Workspace $workspace, array $cursor, int $from ): void {
 		foreach ( $cursor as $index => $batch ) {
@@ -1274,10 +1247,6 @@ final class Static_Site_Importer_URL_Batch_Import {
 			}
 		);
 		return $routes;
-	}
-	private static function delete_legacy_file( string $path ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Deletes this verified importer-owned legacy cache path exactly; wp_delete_file filters could redirect it.
-		return unlink( $path );
 	}
 	private static function url_parts( string $url, int $component = -1 ) {
 		if ( function_exists( 'wp_parse_url' ) ) {

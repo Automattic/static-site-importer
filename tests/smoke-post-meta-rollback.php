@@ -71,11 +71,11 @@ function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['ssi_rollback_meta'][ $id ][ $key ] );
 }
 
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 
 $receipt = array( 'transaction' => (object) array( 'state' => array( 'rollback' => array( 'posts' => array() ) ) ) );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::journal_receipt_post( $receipt, 1 );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::journal_receipt_post( $receipt, 2 );
+Static_Site_Importer_Site_Plan_Persistence::journal_receipt_post( $receipt, 1 );
+Static_Site_Importer_Site_Plan_Persistence::journal_receipt_post( $receipt, 2 );
 
 $state = $receipt['transaction']->state;
 if ( true === $state['rollback']['posts'][1]['producer_reconciliation_identity_exists'] || true !== $state['rollback']['posts'][2]['producer_reconciliation_identity_exists'] ) {

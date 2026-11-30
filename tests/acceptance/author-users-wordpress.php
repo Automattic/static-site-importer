@@ -10,7 +10,8 @@ if ( ! defined( 'SSI_AUTHOR_DISPOSABLE_TEST' ) || ! SSI_AUTHOR_DISPOSABLE_TEST )
 }
 require_once '/wordpress/wp-content/plugins/static-site-importer/vendor/autoload.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-preparation.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 
 $assert = static function ( bool $ok, string $message ): void {
 	if ( ! $ok ) {

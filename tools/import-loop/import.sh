@@ -59,6 +59,20 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! cmp -s "$client" "$capture/.cap
   # The client names the capture after the site's host and path.
   receipts=("$first-source"/*/capture-receipt.json)
   kept=$(dirname "${receipts[0]}")
+  # A route can fail transiently (a throttled source renders it empty), leaving
+  # the capture incomplete. The client resumes a capture in place: retry the
+  # missing routes while each resume captures more of them.
+  # The receipt's routes list is the whole capture; a resume's summary counts
+  # only the routes it captured itself.
+  missing() { jq -r '(.summary.routesDiscovered // 0) - (.routes | length)' "$kept/capture-receipt.json" 2> /dev/null || echo 0; }
+  for resume in 1 2 3; do
+    before=$(missing)
+    [ "$before" -gt 0 ] || break
+    echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
+    npx --yes "--package=$(jq -r .package "$client")" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
+      "${capture_args[@]}" --resume 2>&1 | tee -a "$first.log" || true
+    [ "$(missing)" -lt "$before" ] || break
+  done
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
   rm -rf "$capture"; mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"; cp "$client" "$capture/.capture-client.json"
   rm -rf "$first-source"

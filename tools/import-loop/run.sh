@@ -31,7 +31,9 @@ if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then slug=$1; shift; fi
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 runs=${LOOP_RUNS_DIR:-$HOME/loop-runs}
 ref=${LOOP_TOOLS_REF:-origin/main}
-here=$(bash "$(dirname "$0")/tools.sh" "$repo" "$ref" "$runs" | jq -r .dir)
+# tools.sh writes to $HOMEBOY_STEP_OUTPUT when set; launched from a Homeboy step
+# (the supervisor), its answer belongs on stdout here.
+here=$(HOMEBOY_STEP_OUTPUT= bash "$(dirname "$0")/tools.sh" "$repo" "$ref" "$runs" | jq -r .dir)
 be="$runs/clones/blocks-engine"
 mkdir -p "$runs/clones"
 [ -d "$be/.git" ] || git clone -q https://github.com/Automattic/blocks-engine.git "$be"

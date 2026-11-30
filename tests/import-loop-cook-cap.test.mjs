@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { collateralResult, cookHistory, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE } from '../tools/import-loop/lib.mjs';
+import { collateralResult, cookHistory, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../tools/import-loop/lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };
@@ -17,6 +17,8 @@ test('Cook history counts failures and design rounds since guidance', () => {
   // A refuted PR's rework reports on the PR; triage's issue note is what counts it.
   const rework = { body: `${REWORK_NOTE}\nPass 3 on https://a.test/ refuted #6023 at head \`82aa72eb\`.` };
   const reworkElsewhere = { body: `${REWORK_NOTE}\nPass 3 on https://b.test/ refuted #6024 at head \`91bb83fc\`.` };
+  // An intermittent finding's Cook counts like a rework, for its own site.
+  const unreproduced = (site) => ({ body: `${UNREPRODUCED_NOTE}\nPass 2 on ${site} did not reproduce on a fresh base capture.` });
   for (const [comments, history] of [
     [[], { failed: 0, designs: 0, accepted: false }],
     [[note, note, guidance, note], { failed: 1, designs: 0, accepted: false }],
@@ -26,6 +28,8 @@ test('Cook history counts failures and design rounds since guidance', () => {
     [[accept, note], { failed: 2, designs: 0, accepted: false }],
     [[note, design, accept, cap, guidance], { failed: 0, designs: 0, accepted: false }],
     [[rework, rework, design, rework], { failed: 1, designs: 1, accepted: false }],
+    [[unreproduced('https://a.test/'), guidance, unreproduced('https://a.test/'), unreproduced('https://a.test/')], { failed: 2, designs: 0, accepted: false }],
+    [[note, design, ran, unreproduced('https://b.test/'), unreproduced('https://a.test/')], { failed: 2, designs: 1, accepted: false }],
     [[note, note, elsewhere, accept], { failed: 3, designs: 0, accepted: false }],
     // A reroute holds for its site, and the loop's own notice re-arms nothing.
     [[note, note, design, reroute, { body: `${REROUTE_NOTICE}\nRerouted.` }], { failed: 1, designs: 1, accepted: false, rerouted: { repo: 'capture-repo', note: reroute.body } }],

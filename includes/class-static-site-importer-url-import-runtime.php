@@ -213,7 +213,7 @@ class Static_Site_Importer_URL_Import_Runtime {
 		}
 		if ( isset( $result['url_batch_run'] ) && is_array( $result['url_batch_run'] ) ) {
 			unset( $result['url_batch_run']['run_manifest'] );
-			unset( $result['url_batch_run']['cleanup'], $result['url_batch_run']['legacy_cache_cleanup'] );
+			unset( $result['url_batch_run']['cleanup'] );
 			$result['url_batch_run']['import_id'] = (string) $record['identity'];
 		}
 

@@ -93,11 +93,16 @@ const cooks = (run?.steps?.cook?.items || []).map((item, n) => {
   if (!item.run_id) return cook;
   const terminal = homeboy('agent-task', 'status', item.run_id)?.terminal_outcome ?? null;
   const outer = homeboy('runs', 'show', item.run_id)?.payload?.run ?? null;
-  const failure = classify(terminal);
+  // Cook refuses before dispatch when the repro passes on base: the gate's
+  // fresh capture did not show the finding, so it is intermittent, not a
+  // Homeboy mechanics failure.
+  const refusal = terminal?.kind === 'infrastructure' ? homeboy('agent-task', 'diagnose', item.run_id)?.root_cause?.details?.details?.classification : null;
+  const failure = refusal === 'repro_passes_on_base' ? 'unreproduced' : classify(terminal);
   const settled = { ...cook, run: item.run_id, terminal: terminal?.kind ?? null, ...(terminal?.pr ? { pr: terminal.pr } : {}), timing: timing(outer) };
   if (!failure) return settled;
   // Homeboy's cook verdict names a mechanics failure directly (a GitHub
   // error, a lost runner); diagnose can quote the prompt instead.
+  if (failure === 'unreproduced') return { ...settled, failure, cause: 'the acceptance gate passed on base: a fresh capture did not reproduce the finding' };
   const reason = failure === 'mechanics' ? outer?.cook?.reason : null;
   return { ...settled, failure, cause: String(reason ?? explain(item.run_id, terminal) ?? item.error ?? '').split(/\n|\\n/)[0].slice(0, 240) || null };
 });

@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+// Keeps import-loop chains going without an operator. A chain stops when its
+// triage has nothing left to cook, when it makes no progress for
+// `stop_unchanged` passes, or when a pass fails. Each tick (supervise.json,
+// a Homeboy cadence) looks at the latest chain of every site it is given, in
+// order, and does at most one thing:
+//
+// - while any import-loop chain runs, nothing (one site at a time);
+// - relaunch a stopped site when something its last pass depended on changed
+//   since that pass scored: an issue it tracked or excepted was closed or got a
+//   comment that is not one of the loop's own notes (guidance), the loop's tools
+//   changed, or the capture client was released;
+// - retry once a chain whose last pass failed (a mechanics failure, reported);
+// - otherwise report, once per stopped chain, why it stopped.
+//
+// A site whose last two relaunches did not reduce its blockers is halted and
+// reported: more passes on unchanged evidence are not progress. New guidance
+// on one of its issues lifts the halt. A solved site is reported once and left.
+//
+// Usage: supervise.mjs --sites <a,b> --runs <dir> --launcher <program> --repo <tools checkout>
+//          [--transport <id> --route <route>]
+// The launcher starts a chain: `<launcher> <site> <slug>` (run.sh, or a wrapper
+// that sets its environment). Reports go to the transport and route through
+// report.json; without them they are printed only.
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
+
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'budget_exhausted']);
+const FAILED = new Set(['failed', 'budget_exhausted']);
+const LOOP_NOTES = [COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE];
+export const isGuidance = (body = '') => !LOOP_NOTES.some((marker) => body.startsWith(marker)) && !body.includes('<!-- import-loop:');
+export const STRIKES = 2;
+
+// What to do with one site. `chain` is its latest scored chain: {slug, n, last
+// (final scoreboard line), tail (its newest workflow instance)}. `pending` is a
+// chain this supervisor launched that has not scored yet: {slug, tail}.
+// `changes` lists what changed since `last.at`; `guided` is whether any of that
+// is guidance. `memory` is this site's supervisor state. Pure, so the policy is
+// testable.
+export function decide({ site, chain, pending, changes = [], guided = false, memory = {} }) {
+  if (pending) {
+    // Nothing runs, so the launched chain stopped before its first score.
+    const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
+    if (memory.retried && memory.retried === (pending.tail?.instance ?? 'none')) return { action: 'report', key: `${pending.slug}:unscored`, message: `${site}: ${failure} again after a retry. Mechanics failure; not retrying.`, state: memory };
+    return { action: 'launch', slug: pending.slug, message: `${site}: ${failure}. Mechanics failure; retrying once.`, state: { ...memory, retried: pending.tail?.instance ?? 'none' } };
+  }
+  if (!chain) return { action: 'none' };
+  const { slug, n, last, tail } = chain;
+  const { launched, before, ...state } = memory;
+  // Settle the previous relaunch once its chain has scored: did it reduce the blockers?
+  if (launched === slug && before) state.strikes = reduced(before, last) ? 0 : (state.strikes ?? 0) + 1;
+  if (guided) state.strikes = 0;
+  const strikes = state.strikes ?? 0;
+  if (last.solved) return { action: 'report', key: `${slug}:solved`, message: `${site}: solved by ${slug} (pass ${last.iteration}).`, state };
+  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues lifts the halt.`, state };
+  // A cancelled chain was stopped on purpose; a failed or exhausted one by mechanics.
+  const failed = tail && FAILED.has(tail.status) && tail.instance !== state.retried;
+  if (changes.length || failed) {
+    const next = `${site}-s${n + 1}`;
+    const why = [...changes, ...(failed ? [`pass ${tail.instance} ended ${tail.status} (mechanics failure)`] : [])];
+    return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${slug} stopped at ${summary(last)}; since then: ${why.join('; ')}.`, state: { ...state, launched: next, before: pick(last), ...(failed ? { retried: tail.instance } : {}) } };
+  }
+  return { action: 'report', key: `${slug}:${tail?.instance ?? last.instance}:stopped`, message: `${site}: ${slug} stopped at ${summary(last)}; nothing it depends on has changed since ${last.at}. Waiting for a fix, a release or guidance.`, state };
+}
+
+const pick = (line) => ({ blocker_count: line.blocker_count, occurrences: line.occurrences });
+export const reduced = (before, after) => Boolean(after.solved) || (after.blocker_count ?? Infinity) < (before.blocker_count ?? Infinity) || (after.occurrences ?? Infinity) < (before.occurrences ?? Infinity);
+const summary = (line) => `pass ${line.iteration}, ${line.blocker_count ?? '?'} blocker(s), ${line.occurrences ?? '?'} occurrence(s)${line.excepted?.length ? `, excepted: ${line.excepted.join(' ')}` : ''}`;
+
+const readLines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+const homeboy = (...argv) => JSON.parse(execFileSync('homeboy', argv, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }));
+
+const tailOf = (instance, instances) => {
+  let tail = instances.find((i) => i.instance === instance);
+  for (let child; tail && (child = instances.find((i) => i.parent === tail.instance)); tail = child);
+  return tail ?? null;
+};
+
+// The site's latest chain: the highest <site>-s<N> with a scoreboard, and the
+// newest instance descended from its last scored pass.
+function latestChain(site, runs, instances) {
+  const n = Math.max(-1, ...fs.readdirSync(runs).map((name) => name.match(new RegExp(`^${site.replace(/[^\w-]/g, '')}-s(\\d+)-scoreboard\\.jsonl$`))?.[1]).filter(Boolean).map(Number));
+  if (n < 0) return null;
+  const slug = `${site}-s${n}`;
+  const last = readLines(path.join(runs, `${slug}-scoreboard.jsonl`)).at(-1);
+  return { slug, n, last, tail: tailOf(last.instance, instances) };
+}
+
+const issuesOf = (value) => [...new Set(JSON.stringify(value).match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+/g) || [])];
+
+// What changed since the chain's last pass scored.
+function changesSince(chain, runs, repo) {
+  const since = Date.parse(chain.last.at);
+  const changes = [];
+  let guided = false;
+  const triage = path.join(runs, `${chain.slug}-p${chain.last.iteration}-triage`, 'triage.json');
+  for (const url of fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []) {
+    const issue = JSON.parse(gh('issue', 'view', url, '--json', 'state,closedAt,comments'));
+    if (issue.state === 'CLOSED' && Date.parse(issue.closedAt) > since) changes.push(`${url} closed`);
+    if (issue.comments.some((c) => Date.parse(c.createdAt) > since && isGuidance(c.body))) { changes.push(`guidance on ${url}`); guided = true; }
+  }
+  execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
+  const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', 'tools/import-loop'], { encoding: 'utf8' }).trim().split(' ');
+  if (Number(tools[0]) * 1000 > since) changes.push(`loop tools changed (${tools[1]})`);
+  const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
+  const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;
+  const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
+  if (release && Date.parse(release.publishedAt) > since) changes.push(`capture client ${release.tagName} released`);
+  return { changes, guided };
+}
+
+function report(message) {
+  console.log(message);
+  if (!args.transport || !args.route) return;
+  execFileSync('homeboy', ['workflow', 'run', new URL('./report.json', import.meta.url).pathname, '--input', `message=${message}`, '--notification-transport', args.transport, '--notification-route', args.route], { stdio: 'ignore' });
+}
+
+if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+  const runs = args.runs;
+  const stateFile = path.join(runs, '.supervisor.json');
+  const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { sites: {}, reported: [] };
+  const instances = homeboy('runs', 'list', '--kind', 'workflow').data.entities.filter((i) => i.workflow === 'import-findings-loop');
+  const running = instances.filter((i) => !TERMINAL.has(i.status)).map((i) => i.instance);
+  const done = [];
+  if (running.length) done.push({ action: 'wait', running });
+  else {
+    for (const site of args.sites.split(',').filter(Boolean)) {
+      const memory = state.sites[site] ?? {};
+      const chain = latestChain(site, runs, instances);
+      const pending = memory.launched && memory.launched !== chain?.slug ? { slug: memory.launched, tail: tailOf(memory.instance, instances) } : null;
+      const decision = decide({ site, chain, pending, ...(!pending && chain && !chain.last.solved ? changesSince(chain, runs, args.repo) : {}), memory });
+      if (decision.state) state.sites[site] = decision.state;
+      if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message); state.reported.push(decision.key); }
+      if (decision.action === 'launch') {
+        const run = spawnSync(args.launcher, [site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000 });
+        const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
+        if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
+        else state.sites[site] = memory; // nothing launched: the same decision comes due next tick
+        const failure = !instance && `${site}: launching ${decision.slug} failed (exit ${run.status ?? run.signal}).\n${`${run.stdout}\n${run.stderr}`.trim().slice(-1500)}`;
+        if (failure && !state.reported.includes(`${decision.slug}:launch-failed`)) { report(failure); state.reported.push(`${decision.slug}:launch-failed`); }
+        if (instance) report(`${decision.message} Instance: ${instance}.`);
+      }
+      done.push({ site, ...decision, state: undefined });
+      if (decision.action === 'launch') break;
+    }
+  }
+  state.reported = state.reported.slice(-200);
+  fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+  fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', `${JSON.stringify({ decisions: done })}\n`);
+}

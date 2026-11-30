@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 require_once dirname( __DIR__ ) . '/static-site-importer.php';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -54,7 +54,7 @@ try {
 		)
 	)->toArray()['source_reports']['wordpress_site_plan'];
 	$assert( $attachment_id === get_page_by_path( $slug, OBJECT, 'post' )->ID, 'Fixture must reproduce core attachment fallback before materialization.' );
-	$result   = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => $slug ) );
+	$result   = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => $slug ) );
 	$post_ids = $result['completed']['pages'] ?? $result['pages'] ?? array();
 	$assert( 'completed' === ( $result['status'] ?? '' ), 'Materialization must complete: ' . wp_json_encode( $result['diagnostics'] ?? array() ) );
 	$post_id = (int) ( $post_ids[ $slug . '.html' ] ?? 0 );
