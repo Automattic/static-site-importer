@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -80,6 +80,7 @@ final class Static_Site_Importer_Content_Index {
 				'findings'           => array(),
 				'product_categories' => array(),
 				'store_pages'        => array(),
+				'product_brands'     => array(),
 			);
 		}
 
@@ -227,7 +228,30 @@ final class Static_Site_Importer_Content_Index {
 			'findings'           => $findings,
 			'product_categories' => self::product_categories( $index['product_categories'] ?? null ),
 			'store_pages'        => self::store_pages( $index['store_pages'] ?? null ),
+			'product_brands'     => self::product_brands( $index['product_brands'] ?? null ),
 		);
+	}
+
+	/**
+	 * Catalog brands the producer lists with their source routes, so links to
+	 * brand listings without captured pages reach the seeded brand.
+	 *
+	 * @param mixed $brands `product_brands` from the content index.
+	 * @return array<int,array{name:string,source_route:string}>
+	 */
+	private static function product_brands( mixed $brands ): array {
+		$valid = array();
+		foreach ( is_array( $brands ) ? $brands : array() as $brand ) {
+			$name  = is_array( $brand ) && is_string( $brand['name'] ?? null ) ? trim( $brand['name'] ) : '';
+			$route = is_array( $brand ) && is_string( $brand['source_route'] ?? null ) ? $brand['source_route'] : '';
+			if ( '' !== $name && str_starts_with( $route, '/' ) ) {
+				$valid[] = array(
+					'name'         => $name,
+					'source_route' => $route,
+				);
+			}
+		}
+		return $valid;
 	}
 
 	/**
