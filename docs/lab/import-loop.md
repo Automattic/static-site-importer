@@ -72,6 +72,8 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
 
 `--source` is the parent directory: the capture is read from `<source>/<hostname of --url>`. Pass `--before <previous findings.json>` to compare with a previous pass. Install the pinned DLA release's Playwright Chromium first: parity runs that release through `npx` and requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred.
 
+Template coverage (`theme_template_coverage`, `lab/import-loop/theme.mjs`) maps each captured route to a page type from the import's site plan: the plan page's post type, the taxonomy archives the receipt bound to native terms, and the posts index and WooCommerce shop WordPress serves natively. A route the plan does not name is a page. For each route it asks `/wp/v2/templates/lookup` which template WordPress resolves. A page type served by a generic fallback (`index`, or `single` for products) is reported once, with evidence `{ page_type, routes, expected, resolved }`. The finding is owned by `static-site-importer`, because the site plan decides which templates materialize.
+
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
