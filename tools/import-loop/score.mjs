@@ -64,7 +64,7 @@ const gaveUpReason = (runId) => {
 const explain = (runId, outcome) => {
   if (FAILURE[outcome?.kind] === 'gave_up') { const reason = gaveUpReason(runId); if (reason) return reason; }
   const data = homeboy('agent-task', 'diagnose', runId);
-  const verdict = (data?.gate_failure_output || '').split('\n').filter((l) => l.startsWith('{"pass":')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).at(-1);
+  const verdict = (data?.gate_failure_outputs || []).join('\n').split('\n').filter((l) => l.startsWith('{"pass":')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).at(-1);
   if (verdict) {
     const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; added ${verdict.blockers_added?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions`;
     return verdict.pass ? `acceptance passed (${measured})` : measured;
