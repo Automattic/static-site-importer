@@ -392,7 +392,12 @@ BARE_WP=<bare-wp> homeboy workflow run tools/import-loop/corpus-pr.json \
   --input sites=agency,bizcasual,bolt-lumen,replit-zach,sdnunca
 ```
 
+Like the loop, each run first pins the tools at `origin/main` of the `tools`
+checkout (`tools.sh`), so merged tool changes apply on the next run without
+updating the checkout. The cadence keeps the workflow definition it was
+registered with: re-register it after the definition itself changes.
 Each head is measured once, most recently updated first, up to `max` per run.
+A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow
 its cell verdict in the status (`squarespace-bedford 1-child 576→540`), and the
