@@ -50,11 +50,16 @@ function knownMergeable(github, { number, mergeable }) {
 // Merging waits on its own: `homeboy git pr merge-when-green`.
 const FAILED = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ERROR', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
 const GREEN = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
+// The frozen-corpus commit status (corpus-pr.mjs). Its `error` means the
+// replay could not measure the head (an import that failed to set up), not
+// that the head regressed: the cadence measures it again, so it is pending.
+export const CORPUS_CONTEXT = 'import-loop/corpus';
+const unmeasured = (c) => c.context === CORPUS_CONTEXT && c.state === 'ERROR';
 export function prHealth({ statusCheckRollup: checks = [], mergeable }) {
   const name = (c) => c.name || c.context;
   return {
-    failed: checks.filter((c) => FAILED.includes(c.conclusion || c.state)).map((c) => ({ name: name(c), url: c.detailsUrl || c.targetUrl })),
-    pending: checks.filter((c) => ![...FAILED, ...GREEN].includes(c.conclusion || c.state)).map(name),
+    failed: checks.filter((c) => FAILED.includes(c.conclusion || c.state) && !unmeasured(c)).map((c) => ({ name: name(c), url: c.detailsUrl || c.targetUrl })),
+    pending: checks.filter((c) => unmeasured(c) || ![...FAILED, ...GREEN].includes(c.conclusion || c.state)).map(name),
     no_checks: !checks.length,
     mergeable,
   };

@@ -17,9 +17,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck } from './corpus-check.mjs';
 import { metricSummary } from './corpus-metrics.mjs';
-import { mergedHead, repoClone } from './lib.mjs';
+import { CORPUS_CONTEXT, mergedHead, repoClone } from './lib.mjs';
 
-export const CONTEXT = 'import-loop/corpus';
+export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // The status a replay verdict posts: GitHub caps descriptions at 140 characters.
@@ -71,7 +71,9 @@ function main() {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
     for (const pr of JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', 'number,headRefOid,url,updatedAt,files'))) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
-      if (statuses.some((s) => s.context === CONTEXT && s.state !== 'pending')) continue;
+      // A verdict stands; a replay that could not measure (`error`) runs again.
+      // GitHub lists a commit's statuses newest first.
+      if (['success', 'failure'].includes(statuses.find((s) => s.context === CONTEXT)?.state)) continue;
       // A head that changes none of the candidate's paths imports exactly as
       // its base does: a replay measures only noise, so it passes unreplayed.
       if (!touchesCandidate(pr.files, repo.candidate.paths)) {
