@@ -39,7 +39,6 @@ Versioned machine-readable contracts. Schemas here are loaded by tests; do not m
 - [Acceptance handoff v1](contracts/acceptance-handoff-v1.md) ([schema](contracts/acceptance-handoff-v1.schema.json)): the portable root for corpus quality admission.
 - [Consent banner v1](contracts/consent-banner-v1.md): optional site-level consent banner evidence and intent.
 - [External metric runtime v1](contracts/external-metric-runtime-v1.md): live WordPress.org metric bindings.
-- [Final hydration effect receipt v1](contracts/final-hydration-effect-receipt-v1.md): receipts written around each final hydration importer effect.
 - [Image assets](contracts/image-assets.md): capture resource records mapped to attachments and verified theme files.
 - [Outcome corpus v1 schema](contracts/outcome-corpus-v1.schema.json): the private outcome corpus manifest.
 - [Owner handoff evidence v1](contracts/owner-handoff-evidence-v1.md) ([schema](contracts/owner-handoff-evidence-v1.schema.json)): post-materialization owner readiness.
