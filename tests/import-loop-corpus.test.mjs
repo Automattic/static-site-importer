@@ -33,6 +33,19 @@ test('a corpus replay posts failure for regressions, error when unmeasured, succ
   assert.deepEqual(corpusStatus({ failing: [], reasons: [] }, sites), { state: 'success', description: 'no regression on 2 corpus sites' });
 });
 
+test('an unmeasured corpus replay leaves the pull request pending, not failed', async () => {
+  const { prHealth } = await import('../tools/import-loop/lib.mjs');
+  const status = (context, state) => ({ context, state });
+  for (const [check, failed, pending] of [
+    [status('import-loop/corpus', 'ERROR'), [], ['import-loop/corpus']],
+    [status('import-loop/corpus', 'FAILURE'), ['import-loop/corpus'], []],
+    [status('ci/other', 'ERROR'), ['ci/other'], []],
+  ]) {
+    const health = prHealth({ statusCheckRollup: [check] });
+    assert.deepEqual([health.failed.map((c) => c.name), health.pending], [failed, pending]);
+  }
+});
+
 test('A pull request is replayed only when it changes a candidate path', async () => {
   const { touchesCandidate } = await import('../tools/import-loop/corpus-pr.mjs');
   const importer = ['static-site-importer.php', 'includes'];
