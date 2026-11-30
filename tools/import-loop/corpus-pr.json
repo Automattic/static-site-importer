@@ -35,12 +35,33 @@
   },
   "steps": [
     {
+      "id": "tools",
+      "timeout": "20m",
+      "retry": {
+        "max": 3,
+        "on": [
+          "failed",
+          "timed_out"
+        ],
+        "backoff": "2m"
+      },
+      "exec": {
+        "program": "bash",
+        "args": [
+          "{{inputs.tools}}/tools/import-loop/tools.sh",
+          "{{inputs.tools}}",
+          "origin/main",
+          "{{inputs.runs_dir}}"
+        ]
+      }
+    },
+    {
       "id": "replay",
       "timeout": "150m",
       "exec": {
         "program": "node",
         "args": [
-          "{{inputs.tools}}/tools/import-loop/corpus-pr.mjs",
+          "corpus-pr.mjs",
           "--corpus",
           "{{inputs.corpus}}",
           "--runs",
@@ -49,8 +70,12 @@
           "{{inputs.sites}}",
           "--max",
           "{{inputs.max}}"
-        ]
-      }
+        ],
+        "cwd": "{{steps.tools.output/dir}}"
+      },
+      "needs": [
+        "tools"
+      ]
     }
   ]
 }
