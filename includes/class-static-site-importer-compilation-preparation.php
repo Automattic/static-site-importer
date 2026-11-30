@@ -92,14 +92,14 @@ final class Static_Site_Importer_Compilation_Preparation {
 				(string) ( $args['site_title'] ?? '' )
 			);
 		}
-		$args['source_route_aliases']        = Static_Site_Importer_Content_Index::append_aliases(
+		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases(
 			array_merge(
 				is_array( $args['source_route_aliases'] ?? null ) ? $args['source_route_aliases'] : array(),
 				$redirects['aliases']
 			),
 			$content_index['aliases']
 		);
-		$artifact                            = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
+		$artifact                     = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
 		// A content index already consumed upstream keeps its declarations in args.
 		foreach ( array( 'product_categories', 'store_pages', 'product_brands' ) as $declaration ) {
 			$args[ $declaration ] = array() !== $content_index[ $declaration ] ? $content_index[ $declaration ] : ( is_array( $args[ $declaration ] ?? null ) ? $args[ $declaration ] : array() );
