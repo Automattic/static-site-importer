@@ -5,7 +5,8 @@
  * A content index names the store's cart and account pages at their platform
  * routes (BigCommerce `/cart.php`, `/login.php`); links to them, and to the
  * conventional `/cart` and `/account`, reach WooCommerce's own pages. Brand
- * listing routes (`/brands/Dell.html`) reach the seeded `product_brand` archive.
+ * listing routes (`/brands/Dell.html`) reach the seeded `product_brand` archive,
+ * and redirect there when visited.
  *
  * Run against an installed WordPress with WooCommerce active, either:
  * STATIC_SITE_IMPORTER_WP_ROOT=/path/to/site php tests/smoke-woo-store-page-routes.php
@@ -31,6 +32,7 @@ if ( ! function_exists( 'wc_get_page_id' ) || wc_get_page_id( 'cart' ) <= 0 || w
 	exit( 1 );
 }
 require_once dirname( __DIR__ ) . '/static-site-importer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
 
 $index = Static_Site_Importer_Content_Index::extract(
 	array(
@@ -86,7 +88,12 @@ if ( is_wp_error( $brand ) ) {
 $brand_unresolved = array();
 $brand_links      = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Site_Plan_Persistence::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
 $brand_archive    = wp_make_link_relative( (string) get_term_link( (int) $brand['term_id'], 'product_brand' ) );
+$brand_redirects  = Static_Site_Importer_Redirection_Materializer::routes( array(), array( 'product_brands' => $index['product_brands'] ) );
 wp_delete_term( (int) $brand['term_id'], 'product_brand' );
+if ( array( '/brands/SSI-Smoke.html' => home_url( $brand_archive ) ) !== $brand_redirects ) {
+	fwrite( STDERR, "FAIL: a seeded brand's old listing URL must redirect to its archive.\n" . wp_json_encode( $brand_redirects ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+	exit( 1 );
+}
 if ( '<a href="' . $brand_archive . '">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>' !== $brand_links ) {
 	fwrite( STDERR, "FAIL: brand listing links must reach the seeded brand archive; unseeded brands stay as written.\n" . $brand_links . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
 	exit( 1 );
