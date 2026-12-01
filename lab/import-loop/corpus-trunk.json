@@ -30,7 +30,7 @@
     "overlap": "skip"
   },
   "budget": {
-    "max_step_runs": 1,
+    "max_step_runs": 2,
     "deadline": "12h"
   },
   "steps": [
