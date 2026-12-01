@@ -1002,6 +1002,19 @@ $bounded = static_site_importer_cli_run_import_host(
 );
 $assert( 'failed' === ( $bounded['status'] ?? '' ) && 2 === ( $bounded['steps'] ?? 0 ), 'bound-exceeded-steps' );
 $assert( 'static_site_importer_cli_continuation_bound_exceeded' === ( $bounded['response']['error']['code'] ?? '' ), 'bound-exceeded-code' );
+$resumable = static_site_importer_cli_run_import_host(
+	array( 'source' => array( 'type' => 'zip' ) ),
+	static fn (): array => array(
+		'success'      => true,
+		'continuation' => true,
+		'import_id'    => 'opaque-bounded-id',
+	),
+	1,
+	null,
+	"wp static-site-importer import '/tmp/site.zip' --import-id=<import-id>"
+);
+$assert( "wp static-site-importer import '/tmp/site.zip' --import-id=opaque-bounded-id" === ( $resumable['resume_command'] ?? '' ), 'bound-exceeded-receipt-names-the-resume-command' );
+$assert( ! isset( static_site_importer_cli_import_receipt( static_site_importer_cli_import_error( 'x', 'y' ), 1, 'wp static-site-importer import --import-id=<import-id>' )['resume_command'] ), 'non-resumable-failure-has-no-resume-command' );
 
 $stalled = static_site_importer_cli_run_import_host(
 	array( 'source' => array( 'type' => 'zip' ) ),
@@ -1056,6 +1069,12 @@ $resume_command = static_site_importer_cli_import_resume_command(
 	'opaque-resume-id'
 );
 $assert( "wp static-site-importer import --url='https://example.com/' --slug='example' --activate --import-id=opaque-resume-id" === $resume_command, 'resume-command-preserves-import-arguments-and-omits-host-controls' );
+$path_resume_command = static_site_importer_cli_import_resume_command( array( 'name' => 'Acme', 'activate' => false, 'state' => '/tmp/state.json' ), 'opaque-path-id', array( '/nonexistent/capture' ) );
+$assert( "wp static-site-importer import '/nonexistent/capture' --name='Acme' --no-activate --import-id=opaque-path-id" === $path_resume_command, 'resume-command-carries-the-source-path-and-negated-flags' );
+$path_conflict = static_site_importer_cli_import_input( array( '/tmp' ), array( 'request' => '/tmp/request.json' ) );
+$assert( is_wp_error( $path_conflict ) && 'static_site_importer_cli_request_conflict' === $path_conflict->get_error_code(), 'source-path-conflicts-with-request' );
+$missing_path = static_site_importer_cli_import_input( array( '/nonexistent/ssi-source' ), array() );
+$assert( is_wp_error( $missing_path ) && 'static_site_importer_cli_source_not_found' === $missing_path->get_error_code(), 'missing-source-path-is-rejected' );
 
 $decoded = static_site_importer_cli_decode_import_step( "Deprecated: noise\n{\"success\":true,\"continuation\":false}\n" );
 $assert( true === ( $decoded['success'] ?? false ) && empty( $decoded['continuation'] ), 'fresh-process-decoding-selects-final-json-line' );

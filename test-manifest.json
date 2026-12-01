@@ -393,6 +393,7 @@
     { "path": "lab/import-loop/tests/tools-pin.test.mjs", "environment": "node" },
     { "path": "tests/media-library-asset-degradation.test.mjs", "environment": "node" },
     { "path": "tests/request-bundle-site-title.test.mjs", "environment": "node" },
+    { "path": "tests/cli-import-path.test.mjs", "environment": "node" },
     { "path": "lab/solved-site/tests/verify-solved-site-promotion.test.mjs", "environment": "node" },
     { "path": "tests/smoke-generated-theme-block-validation.cjs", "environment": "browser-wp-codebox" },
     { "path": "tests/editor-companion-acceptance.mjs", "environment": "browser-wp-codebox", "command": ["bash", "tools/run-editor-companion-acceptance.sh"] },

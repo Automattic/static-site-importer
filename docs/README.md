@@ -6,7 +6,7 @@ Start with the [root README](../README.md) for what SSI does and how to run an i
 
 How to use the importer.
 
-- [WP-CLI](guides/cli.md): `wp static-site-importer import` sources, options, continuation and receipts, plus the other commands.
+- [WP-CLI](guides/cli.md): `wp static-site-importer import <path>`, the host contract; `import` sources, options, continuation and receipts, plus the other commands.
 - [REST API and abilities](guides/rest.md): the `static-site-importer/import` ability, the REST routes, and URL, ZIP and local intake rules.
 - [WooCommerce and commerce imports](guides/woocommerce.md): the generated store contract, WooCommerce dependency materialization and storefront readiness.
 - [Existing-theme imports](guides/existing-theme-imports.md): importing pages into the active theme instead of generating one.
