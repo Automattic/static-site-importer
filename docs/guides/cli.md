@@ -2,13 +2,55 @@
 
 `wp static-site-importer import` is the canonical host command. Its request file is the exact input of the `static-site-importer/import` ability, so every source type and option has one contract across PHP, REST and WP-CLI.
 
+## `import <path>`: the host contract
+
+Hosts (Studio, WordPress.com's sandbox capture runner, the import loop) pass a source path and host facts; SSI classifies the source and applies its own import defaults, so every host imports the same source the same way. Hosts do not build import requests.
+
+```bash
+wp static-site-importer import /absolute/path/to/capture --name='Acme' --source-url=https://acme.example/ --overwrite --receipt=/tmp/import-receipt.json
+```
+
+| Source path | Imported as |
+|---|---|
+| A Data Liberation capture root (`capture-receipt.json` with schema `blocks-engine-capture/capture-receipt/v1`) | Only the receipt, its `websiteRoot` and the `reports` it declares are read ([Capture directories](#capture-directories)); evidence trees beside them, such as `resources/`, are ignored. |
+| A directory with an `artifact.json` of schema `blocks-engine/php-transformer/site-artifact/v1`, or a bare `.json` site artifact | A `files` source from the artifact's `entrypoint` and `files`; its other fields travel as source metadata. The artifact's own `theme_materialization` is ignored. |
+| A `.zip` archive | A `zip` source. |
+| Any other single file | A one-file `files` source. |
+| Any other non-empty directory | A `files` source of the directory tree. |
+
+Remote URLs are not source paths (capture them first, or use `--url`), and `.fig` files are imported with a `figma` `--request` source.
+
+Host facts are the only options:
+
+| Option | Meaning |
+|---|---|
+| `--name=<name>` | Generated theme name; also the site title when `--site-title` is absent. |
+| `--site-title=<title>` | Explicit site title. |
+| `--slug=<slug>` | Generated theme slug. |
+| `--source-url=<url>` | The original source URL, recorded as `source_metadata.source_path` (otherwise the resolved local path). |
+| `--deadline-seconds=<seconds>` | `import_deadline_seconds` (see [Continuation and receipts](#continuation-and-receipts)). |
+| `--overwrite` | Replace an existing generated theme with the same slug. |
+| `--activate` / `--no-activate` | Activate the generated theme and assign the front page; on by default. |
+| `--receipt=<file>` | Also write the terminal receipt to this file. |
+| `--report=<file>` | Operator-owned destination for the import report. |
+| `--state`, `--max-steps`, `--single-step`, `--import-id` | The continuation and resume flags below. |
+
+Everything else is SSI's default policy from `Static_Site_Importer_Website_Artifact_Import_Input`: a block theme, WordPress default content removed, dependencies materialized, proven dynamic client assets required, and the default client-script and entity-seeding policies. There are no policy flags; a host that needs different policy uses `--request`.
+
+The site title is resolved in this order: `--site-title`, then `--name`, then the artifact's `site_title`, `title`, `name` or `provenance.title`, then the capture receipt's `title`. Without any of them SSI derives it from the source documents ([Site identity](site-identity.md)).
+
+A directory, capture root or `.zip` source is read in place, and the command writes its short-lived continuation request beside the source, so the source's parent directory must be writable.
+
+The result is the terminal receipt described in [Continuation and receipts](#continuation-and-receipts): one JSON line on stdout (and in `--receipt=<file>`), exit 0 when `status` is `completed` and 1 otherwise.
+
 ## `import`
 
 Supply exactly one source:
 
 | Source | Meaning |
 |---|---|
-| `--request=<file>` | A JSON file holding the full ability input. |
+| `<path>` | A source path; see [`import <path>`](#import-path-the-host-contract). |
+| `--request=<file>` | A JSON file holding the full ability input, for hosts that need full control. |
 | `--url=<url>` | A public site URL; a minimal ergonomic source argument. |
 | `--plan=<file>` | A saved plan response to apply (from `--operation=plan`). |
 
@@ -67,6 +109,29 @@ A classic plan response includes a versioned, hashed normalized artifact, projec
 ### Continuation and receipts
 
 The command owns bounded continuation: it relaunches the same import step in fresh WordPress runtimes, passes SSI's opaque `import_id`, and prints one terminal `static-site-importer/import-cli-receipt/v1` JSON object. By default it continues while every step advances the import and stops after 16 consecutive steps without progress; `--max-steps=<count>` caps the steps. `--import-id`, `--state` and `--single-step` are the internal fresh-runtime seam; host integrations invoke the command without them. When a run stops before completion, the printed receipt includes a resume command with `--import-id`.
+
+The terminal receipt has this shape:
+
+```json
+{
+  "schema": "static-site-importer/import-cli-receipt/v1",
+  "status": "failed",
+  "steps": 3,
+  "response": {
+    "success": false,
+    "error": {
+      "code": "static_site_importer_cli_continuation_bound_exceeded",
+      "message": "The import exceeded its operator step bound.",
+      "data": { "import_id": "…", "resumable": true }
+    }
+  },
+  "resume_command": "wp static-site-importer import '/path/to/capture' --name='Acme' --import-id=…"
+}
+```
+
+- `status` is `completed` (`response.success: true`) or `failed`.
+- On failure, `response.error.code` and `response.error.message` name the cause.
+- `resume_command` is present only when the failure left a durable run that the same import can continue; running it resumes from the last checkpoint.
 
 An import that materialized is accepted: its receipt has `status: "completed"` and `response.success: true`. Quality findings never reject it; `quality.pass`, `failure_reasons`, counters, scorecards, diagnostics and finding packets still report follow-up work. A failed receipt is reserved for genuine failures such as compilation or materialization errors; it prints the same machine-readable envelope and exits 1.
 

@@ -548,6 +548,20 @@ if ( ! function_exists( 'static_site_importer_cli_import_error' ) ) {
 	}
 }
 
+if ( ! function_exists( 'static_site_importer_cli_import_resumable_error' ) ) {
+	/** An import error for a durable run the same import can continue. */
+	function static_site_importer_cli_import_resumable_error( string $code, string $message, string $import_id ): array {
+		$error = static_site_importer_cli_import_error( $code, $message );
+		if ( '' !== $import_id ) {
+			$error['error']['data'] = array(
+				'import_id' => $import_id,
+				'resumable' => true,
+			);
+		}
+		return $error;
+	}
+}
+
 if ( ! function_exists( 'static_site_importer_cli_read_request_json' ) ) {
 	/** Read a canonical import ability request from a local regular file. */
 	function static_site_importer_cli_read_request_json( string $path ) {
@@ -1275,6 +1289,175 @@ if ( ! function_exists( 'static_site_importer_cli_apply_import_id' ) ) {
 	}
 }
 
+if ( ! function_exists( 'static_site_importer_cli_read_site_artifact' ) ) {
+	/**
+	 * Read a site artifact JSON object from an operator-supplied file.
+	 *
+	 * @return array<string,mixed>|WP_Error
+	 */
+	function static_site_importer_cli_read_site_artifact( string $path ) {
+		$raw      = is_file( $path ) && is_readable( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads an operator-supplied site artifact.
+		$artifact = is_string( $raw ) ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $artifact ) || ( array() !== $artifact && array_is_list( $artifact ) ) ) {
+			return new WP_Error( 'static_site_importer_cli_artifact_invalid', sprintf( 'The site artifact must be a readable JSON object: %s', $path ) );
+		}
+		return $artifact;
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_cli_site_artifact_title' ) ) {
+	/**
+	 * The site title a site artifact declares: `site_title`, `title`, `name`, then `provenance.title`.
+	 *
+	 * @param array<string,mixed> $artifact
+	 */
+	function static_site_importer_cli_site_artifact_title( array $artifact ): string {
+		$provenance = isset( $artifact['provenance'] ) && is_array( $artifact['provenance'] ) ? $artifact['provenance'] : array();
+		foreach ( array( $artifact['site_title'] ?? null, $artifact['title'] ?? null, $artifact['name'] ?? null, $provenance['title'] ?? null ) as $candidate ) {
+			if ( is_string( $candidate ) && '' !== trim( $candidate ) ) {
+				return trim( $candidate );
+			}
+		}
+		return '';
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_cli_path_import_input' ) ) {
+	/**
+	 * Build the import request for `wp static-site-importer import <path>`.
+	 *
+	 * SSI classifies the source and applies its own import defaults, so every
+	 * host that passes a path imports the same way. The caller supplies host
+	 * facts only: name, site title, slug, source URL, deadline, overwrite and
+	 * activation. Sources:
+	 * - a Data Liberation capture root (its `capture-receipt.json` carries the
+	 *   capture receipt schema): only the receipt, its `websiteRoot` and the
+	 *   reports it declares are read;
+	 * - a directory holding a `blocks-engine/php-transformer/site-artifact/v1`
+	 *   `artifact.json`, or a bare `.json` site artifact;
+	 * - a `.zip` archive, a single file, or a plain directory.
+	 *
+	 * @param array<string,mixed> $assoc_args
+	 * @return array<string,mixed>|WP_Error
+	 */
+	function static_site_importer_cli_path_import_input( string $path, array $assoc_args ) {
+		if ( preg_match( '#^https?://#i', $path ) ) {
+			return new WP_Error( 'static_site_importer_cli_source_unsupported', 'A remote URL is not a source path. Capture it with Data Liberation and import the capture directory, or use --url=<url>.' );
+		}
+		$real = realpath( $path );
+		if ( false === $real ) {
+			return new WP_Error( 'static_site_importer_cli_source_not_found', sprintf( 'Import source not found: %s', $path ) );
+		}
+
+		$title    = '';
+		$artifact = null;
+		$bundle   = null;
+		$files    = null;
+		if ( is_dir( $real ) ) {
+			$artifact_path = $real . DIRECTORY_SEPARATOR . 'artifact.json';
+			if ( is_file( $artifact_path ) ) {
+				$candidate = static_site_importer_cli_read_site_artifact( $artifact_path );
+				if ( is_wp_error( $candidate ) ) {
+					return $candidate;
+				}
+				if ( 'blocks-engine/php-transformer/site-artifact/v1' === ( $candidate['schema'] ?? null ) ) {
+					$artifact = $candidate;
+				}
+			}
+			if ( null === $artifact ) {
+				$receipt = static_site_importer_cli_capture_receipt( $real );
+				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
+					$title = trim( $receipt['title'] );
+				}
+				if ( null === $receipt && array() === array_diff( (array) scandir( $real ), array( '.', '..' ) ) ) {
+					return new WP_Error( 'static_site_importer_cli_source_empty', sprintf( 'Import source directory is empty: %s', $path ) );
+				}
+				// A capture root resolves to its receipt's websiteRoot and declared
+				// reports when the request bundle is prepared; evidence trees beside
+				// them are never read.
+				$bundle = 'files';
+			}
+		} elseif ( is_file( $real ) ) {
+			$extension = strtolower( pathinfo( $real, PATHINFO_EXTENSION ) );
+			if ( 'json' === $extension ) {
+				$artifact = static_site_importer_cli_read_site_artifact( $real );
+				if ( is_wp_error( $artifact ) ) {
+					return $artifact;
+				}
+			} elseif ( 'zip' === $extension ) {
+				$bundle = 'zip';
+			} elseif ( 'fig' === $extension ) {
+				return new WP_Error( 'static_site_importer_cli_source_unsupported', 'Figma files are imported with --request; see the Figma guide.' );
+			} else {
+				$files = array(
+					array(
+						'path'           => basename( $real ),
+						'content_base64' => base64_encode( (string) file_get_contents( $real ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- CLI reads one operator-supplied source file into the files source contract.
+					),
+				);
+			}
+		} else {
+			return new WP_Error( 'static_site_importer_cli_source_unsupported', sprintf( 'Import source must be a file or directory: %s', $path ) );
+		}
+
+		$input = array( 'operation' => 'apply' );
+		if ( is_array( $artifact ) ) {
+			$title    = static_site_importer_cli_site_artifact_title( $artifact );
+			$metadata = $artifact;
+			// The artifact's own theme_materialization is not honored: SSI's
+			// default theme materialization applies to every host.
+			unset( $metadata['schema'], $metadata['entrypoint'], $metadata['files'], $metadata['theme_materialization'] );
+			$input['source'] = array(
+				'type'       => 'files',
+				'entrypoint' => is_string( $artifact['entrypoint'] ?? null ) ? $artifact['entrypoint'] : '',
+				'files'      => is_array( $artifact['files'] ?? null ) ? $artifact['files'] : array(),
+				'metadata'   => $metadata,
+			);
+		} elseif ( null !== $files ) {
+			$input['source'] = array(
+				'type'  => 'files',
+				'files' => $files,
+			);
+		} else {
+			$input['source'] = array(
+				'type' => $bundle,
+				'ref'  => 'request-bundle:' . basename( $real ),
+			);
+		}
+
+		$name       = isset( $assoc_args['name'] ) ? trim( (string) $assoc_args['name'] ) : '';
+		$site_title = isset( $assoc_args['site-title'] ) ? trim( (string) $assoc_args['site-title'] ) : '';
+		$site_title = '' !== $site_title ? $site_title : ( '' !== $name ? $name : $title );
+		$source_url = isset( $assoc_args['source-url'] ) ? trim( (string) $assoc_args['source-url'] ) : '';
+		$input     += array_filter(
+			array(
+				'name'       => $name,
+				'site_title' => $site_title,
+				'slug'       => isset( $assoc_args['slug'] ) ? (string) $assoc_args['slug'] : '',
+				'report'     => isset( $assoc_args['report'] ) ? (string) $assoc_args['report'] : '',
+			),
+			static fn ( string $value ): bool => '' !== $value
+		);
+
+		$input['activate']        = ! isset( $assoc_args['activate'] ) || false !== $assoc_args['activate'];
+		$input['overwrite']       = isset( $assoc_args['overwrite'] ) && false !== $assoc_args['overwrite'];
+		$input['source_metadata'] = array(
+			'source'      => 'static-site-importer-cli-path',
+			'source_path' => '' !== $source_url ? $source_url : $real,
+		);
+		if ( isset( $assoc_args['deadline-seconds'] ) ) {
+			$input['import_deadline_seconds'] = $assoc_args['deadline-seconds'];
+		}
+
+		if ( null !== $bundle ) {
+			// The request bundle resolves beside the source; nothing is written
+			// at this path, only its directory is used.
+			return static_site_importer_cli_prepare_request_bundle( $input, dirname( $real ) . DIRECTORY_SEPARATOR . 'import-request.json' );
+		}
+		return $input;
+	}
+}
+
 if ( ! function_exists( 'static_site_importer_cli_import_input' ) ) {
 	/**
 	 * Normalize host command arguments into a canonical import ability request.
@@ -1284,14 +1467,20 @@ if ( ! function_exists( 'static_site_importer_cli_import_input' ) ) {
 	 * @return array<string,mixed>|WP_Error
 	 */
 	function static_site_importer_cli_import_input( array $args, array $assoc_args ) {
-		unset( $args );
+		$path        = isset( $args[0] ) ? (string) $args[0] : '';
+		$has_path    = '' !== $path;
 		$has_request = isset( $assoc_args['request'] );
 		$has_url     = isset( $assoc_args['url'] );
 		$has_plan    = isset( $assoc_args['plan'] );
-		if ( (int) $has_request + (int) $has_url + (int) $has_plan > 1 ) {
-			return new WP_Error( 'static_site_importer_cli_request_conflict', 'Provide exactly one of --request, --url, or --plan.' );
+		if ( (int) $has_path + (int) $has_request + (int) $has_url + (int) $has_plan > 1 ) {
+			return new WP_Error( 'static_site_importer_cli_request_conflict', 'Provide exactly one of <path>, --request, --url, or --plan.' );
 		}
-		if ( $has_request ) {
+		if ( $has_path ) {
+			$input = static_site_importer_cli_path_import_input( $path, $assoc_args );
+			if ( is_wp_error( $input ) ) {
+				return $input;
+			}
+		} elseif ( $has_request ) {
 			$request_path = (string) $assoc_args['request'];
 			$input        = static_site_importer_cli_read_request_json( $request_path );
 			if ( is_wp_error( $input ) ) {
@@ -1322,7 +1511,7 @@ if ( ! function_exists( 'static_site_importer_cli_import_input' ) ) {
 				'url'  => $url,
 			);
 		} else {
-			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires --request=<readable JSON request file>.' );
+			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires a source <path> or --request=<readable JSON request file>.' );
 		}
 		$operation = (string) ( $input['operation'] ?? 'apply' );
 		if ( ! in_array( $operation, array( 'plan', 'apply' ), true ) ) {
@@ -1351,17 +1540,25 @@ if ( ! function_exists( 'static_site_importer_cli_import_receipt' ) ) {
 	 * @param array<string,mixed> $result
 	 * @return array<string,mixed>
 	 */
-	function static_site_importer_cli_import_receipt( array $result, int $steps ): array {
+	function static_site_importer_cli_import_receipt( array $result, int $steps, string $resume_command = '' ): array {
 		if ( ! empty( $result['continuation'] ) ) {
 			$result = static_site_importer_cli_import_error( 'static_site_importer_cli_nonterminal_receipt', 'A continuation is not a terminal import receipt.' );
 		}
 		$success = ! empty( $result['success'] ) && empty( $result['continuation'] );
-		return array(
+		$receipt = array(
 			'schema'   => 'static-site-importer/import-cli-receipt/v1',
 			'status'   => $success ? 'completed' : 'failed',
 			'steps'    => $steps,
 			'response' => $result,
 		);
+		// A failure that left a durable, resumable run names the exact command
+		// that continues it.
+		$data      = is_array( $result['error']['data'] ?? null ) ? $result['error']['data'] : array();
+		$import_id = (string) ( $data['import_id'] ?? '' );
+		if ( ! $success && '' !== $resume_command && '' !== $import_id && true === ( $data['resumable'] ?? false ) ) {
+			$receipt['resume_command'] = str_replace( '<import-id>', $import_id, $resume_command );
+		}
+		return $receipt;
 	}
 }
 
@@ -1846,7 +2043,7 @@ if ( ! function_exists( 'static_site_importer_cli_run_import_host' ) ) {
 				}
 			}
 			if ( empty( $result['continuation'] ) ) {
-				return static_site_importer_cli_import_receipt( $result, $steps );
+				return static_site_importer_cli_import_receipt( $result, $steps, $resume_command );
 			}
 			$import_id = (string) ( $result['import_id'] ?? '' );
 			if ( '' === $import_id ) {
@@ -1863,31 +2060,37 @@ if ( ! function_exists( 'static_site_importer_cli_run_import_host' ) ) {
 			$fingerprint = $next;
 			if ( $stalled >= static_site_importer_cli_import_stall_limit() ) {
 				return static_site_importer_cli_import_receipt(
-					static_site_importer_cli_import_error( 'static_site_importer_cli_continuation_stalled', 'The import stopped advancing across consecutive continuation steps.' ),
-					$steps
+					static_site_importer_cli_import_resumable_error( 'static_site_importer_cli_continuation_stalled', 'The import stopped advancing across consecutive continuation steps.', $import_id ),
+					$steps,
+					$resume_command
 				);
 			}
 			$input    = static_site_importer_cli_next_import_input( $input, $result );
 			$previous = $result;
 		}
 		return static_site_importer_cli_import_receipt(
-			static_site_importer_cli_import_error( 'static_site_importer_cli_continuation_bound_exceeded', 'The import exceeded its operator step bound.' ),
-			$max_steps
+			static_site_importer_cli_import_resumable_error( 'static_site_importer_cli_continuation_bound_exceeded', 'The import exceeded its operator step bound.', (string) ( $previous['import_id'] ?? '' ) ),
+			$max_steps,
+			$resume_command
 		);
 	}
 }
 
 if ( ! function_exists( 'static_site_importer_cli_import_resume_command' ) ) {
 	/** Build the exact command that resumes a durable CLI import. */
-	function static_site_importer_cli_import_resume_command( array $assoc_args, string $import_id ): string {
+	function static_site_importer_cli_import_resume_command( array $assoc_args, string $import_id, array $args = array() ): string {
 		$parts = array( 'wp', 'static-site-importer', 'import' );
+		foreach ( array_slice( $args, 0, 1 ) as $path ) {
+			$real    = realpath( (string) $path );
+			$parts[] = escapeshellarg( false === $real ? (string) $path : $real );
+		}
 		foreach ( $assoc_args as $key => $value ) {
 			// `state` is the externally driven mode's own bookkeeping; a durable
 			// resume command carries the import id instead.
 			if ( in_array( $key, array( 'import-id', 'max-steps', 'single-step', 'state' ), true ) ) {
 				continue;
 			}
-			$parts[] = is_bool( $value ) ? '--' . $key : '--' . $key . '=' . escapeshellarg( (string) $value );
+			$parts[] = is_bool( $value ) ? ( $value ? '--' : '--no-' ) . $key : '--' . $key . '=' . escapeshellarg( (string) $value );
 		}
 		$parts[] = '--import-id=' . $import_id;
 		return implode( ' ', $parts );
@@ -1896,12 +2099,16 @@ if ( ! function_exists( 'static_site_importer_cli_import_resume_command' ) ) {
 
 if ( ! function_exists( 'static_site_importer_cli_emit_import_receipt' ) ) {
 	/** @param array<string,mixed> $receipt */
-	function static_site_importer_cli_emit_import_receipt( array $receipt ): void {
+	function static_site_importer_cli_emit_import_receipt( array $receipt, string $receipt_path = '' ): void {
 		$json = wp_json_encode( $receipt, JSON_UNESCAPED_SLASHES );
 		if ( false === $json ) {
 			WP_CLI::error( 'Failed to encode import receipt.' );
 		}
 		WP_CLI::line( (string) $json );
+		// --receipt=<file> hands the same receipt to the host without output scraping.
+		if ( '' !== $receipt_path && false === file_put_contents( $receipt_path, $json . "\n" ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Writes the operator-requested CLI receipt file.
+			WP_CLI::error( sprintf( 'Failed to write the import receipt to %s.', $receipt_path ) );
+		}
 		if ( 'completed' !== ( $receipt['status'] ?? '' ) ) {
 			WP_CLI::halt( 1 );
 		}
@@ -1934,15 +2141,17 @@ if ( ! function_exists( 'static_site_importer_cli_emit_import_step' ) ) {
 }
 
 if ( ! function_exists( 'static_site_importer_cli_import_command' ) ) {
-	/** Canonical host command for static-site-importer/import. */
+	/** Canonical host command for static-site-importer/import: `import <path>` with host facts, or `--request`, `--url` or `--plan`. */
 	function static_site_importer_cli_import_command( array $args, array $assoc_args ): void {
-		$input = static_site_importer_cli_import_input( $args, $assoc_args );
+		$receipt_path = isset( $assoc_args['receipt'] ) ? (string) $assoc_args['receipt'] : '';
+		$input        = static_site_importer_cli_import_input( $args, $assoc_args );
 		if ( is_wp_error( $input ) ) {
 			static_site_importer_cli_emit_import_receipt(
 				static_site_importer_cli_import_receipt(
 					static_site_importer_cli_import_error( (string) $input->get_error_code(), $input->get_error_message() ),
 					0
-				)
+				),
+				$receipt_path
 			);
 			return;
 		}
@@ -1967,7 +2176,7 @@ if ( ! function_exists( 'static_site_importer_cli_import_command' ) ) {
 			return;
 		}
 		$max_steps      = isset( $assoc_args['max-steps'] ) ? (int) $assoc_args['max-steps'] : 0;
-		$resume_command = static_site_importer_cli_import_resume_command( $assoc_args, '<import-id>' );
+		$resume_command = static_site_importer_cli_import_resume_command( $assoc_args, '<import-id>', $args );
 		static_site_importer_cli_emit_import_receipt(
 			static_site_importer_cli_run_import_host(
 				$input,
@@ -1975,7 +2184,8 @@ if ( ! function_exists( 'static_site_importer_cli_import_command' ) ) {
 				$max_steps,
 				'static_site_importer_cli_emit_import_progress',
 				$resume_command
-			)
+			),
+			$receipt_path
 		);
 	}
 }
