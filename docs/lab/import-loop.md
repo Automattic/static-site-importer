@@ -81,12 +81,12 @@ jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}
 
 `--source` is the directory holding the capture as `<hostname of --url>/` (`import.sh` links it there); evaluation reads `<source>/<hostname>/.capture-client.json` and stops with `evaluate_capture_client_missing` when that file is absent. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium, step 1) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. `evaluate.mjs` exits 1 (after writing `findings.json`) when a check could not run.
 
-Template coverage (`theme_template_coverage`, `lab/import-loop/theme.mjs`) maps each captured route to a page type from the import's site plan: the plan page's post type, the taxonomy archives the receipt bound to native terms, and the posts index and WooCommerce shop WordPress serves natively. A route the plan does not name is a page. For each route it asks `/wp/v2/templates/lookup` which template WordPress resolves. A page type served by a generic fallback (`index`, or `single` for products) is reported once, with evidence `{ page_type, routes, expected, resolved }`. The finding is owned by `static-site-importer`, because the site plan decides which templates materialize.
+Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) and `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads), which are advisory. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `visual_parity_unsampled`, `block_repeated_structure` and `block_duplicated_content_unverified` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `visual_parity_unsampled`, `block_repeated_structure`, `block_duplicated_content_unverified`, `theme_scorecard_content_quality` and `theme_scorecard_proportionate_assets` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen).
 
 ## 4. Find the owning repository
@@ -480,7 +480,7 @@ A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
 Theme checks run authenticated browser REST requests and render a reversible
-Global Styles restyle. These are disposable test imports: authentication resets
+Global Styles restyle; static theme properties come from the scorecard. These are disposable test imports: authentication resets
 the first administrator's password, as the previous editor checker did.
 
 The editor checks have their own end-to-end smoke test,
@@ -507,7 +507,8 @@ Quality checks hold the import to what developer-built block themes do
 (`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
 content block and a nesting depth of 10, and at most 10% of the site's block
 style values may be literal rather than theme presets (CSS-wide keywords such
-as `inherit` count as neither). Each threshold sits just past the maximum
+as `inherit` count as neither; the scorecard's `design_tokens` check measures
+an import's share). Each threshold sits just past the maximum
 `calibrate.mjs` measures across Twenty Twenty-Five, Twenty Twenty-Four, Ollie
 and Frost; rerun it with more themes or `--site <imported WordPress>` to see an
 import against them. Each route may load up to the larger of 90 KB or its

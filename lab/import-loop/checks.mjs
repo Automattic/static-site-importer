@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { editorPages } from './editor.mjs';
-import { sitePlan } from './theme.mjs';
 import { authoringParity } from './authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
@@ -19,6 +18,33 @@ export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
 const advisory = new Set(['restyle_coverage_low', 'quality_status', 'visual_parity_unsampled', 'block_repeated_structure', 'block_duplicated_content_unverified']);
+
+// The plugin's block theme scorecard measures the theme's static properties
+// (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
+// check is a finding `theme_scorecard_<check>`, owned by the layer the
+// scorecard routes it to. A failing check is a blocker, except these, whose
+// thresholds are provisional and noisy:
+export const SCORECARD_ADVISORY = {
+  // Counts provider form blocks (jetpack/*) as custom blocks (#3123); its block
+  // count, raw HTML and depth limits restate the loop's own editor checks.
+  content_quality: 'counts provider form blocks as custom (#3123) and restates the editor checks',
+  // A provisional 3x ratio of shipped theme CSS to source CSS; the loop's
+  // calibrated per-route theme_css_weight measures the CSS a route loads.
+  proportionate_assets: 'provisional shipped-CSS ratio; theme_css_weight measures loaded CSS',
+};
+for (const check of Object.keys(SCORECARD_ADVISORY)) advisory.add(`theme_scorecard_${check}`);
+export const severityOf = (check) => (advisory.has(check) ? 'advisory' : 'blocker');
+const SCORECARD_OWNERS = { 'static-site-importer': 'static-site-importer', 'blocks-engine/php-transformer': 'blocks-engine' };
+
+// The import report writes one finding packet per failing scorecard check
+// (`finding_packets.packets[]`, type `block_theme_scorecard_check`); the
+// check name is the packet's reason code after `block_theme_scorecard_`.
+export const scorecardFindings = (importReport) => (importReport?.finding_packets?.packets || [])
+  .filter((packet) => packet?.type === 'block_theme_scorecard_check')
+  .map((packet) => {
+    const check = String(packet.observed?.reason_code || '').replace(/^block_theme_scorecard_/, '');
+    return { stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured: packet.observed?.measured ?? null, pass_threshold: packet.expected?.pass_threshold ?? null } };
+  });
 const findReport = (dir) => {
   for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
     const full = path.join(dir, entry.name);
@@ -202,7 +228,7 @@ export async function checkImport(args) {
     const signature = createHash('sha1').update(JSON.stringify([stage, check, owner_repo, subject])).digest('hex').slice(0, 12);
     if (scope && !UNCHECKED.has(check) && !scope.some((s) => s.signature === signature)) return;
     if (scope && route != null && !scopedCell(route, width)) return;
-    const finding = findings.get(signature) || { signature, severity: severity || (advisory.has(check) ? 'advisory' : 'blocker'), stage, check, owner_repo, subject, evidence, occurrences: [] };
+    const finding = findings.get(signature) || { signature, severity: severity || severityOf(check), stage, check, owner_repo, subject, evidence, occurrences: [] };
     finding.occurrences.push({ route, width, evidence });
     findings.set(signature, finding);
   };
@@ -265,15 +291,11 @@ export async function checkImport(args) {
 
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
-  // The source's page types for template coverage: the capture's routes and
-  // the site plan the import materialized (its report and receipt).
-  let coverage;
   if (!reportFile) report({ stage: 'import', check: 'import_report_missing', owner_repo: 'static-site-importer', subject: 'import-report.json', evidence: args.site });
   else {
     const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
     const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
-    coverage = { routes, plan: sitePlan(imported, receipt) };
     // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
     // captured route's page title and slug, and Media Library ownership of
     // page images, read from the WordPress the import wrote.
@@ -284,6 +306,7 @@ export async function checkImport(args) {
       const planPages = sitePlanPages(args.site, imported.materialization_receipt?.plan_identity || receipt?.plan_identity);
       for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, owner_repo, subject, evidence, route });
     } catch (error) { report({ stage: 'owner_metadata', check: 'owner_metadata_unverified', owner_repo: 'static-site-importer', subject: 'wordpress_snapshot', evidence: error.message }); }
+    for (const finding of scorecardFindings(imported)) report(finding);
     for (const finding of coreHtmlFindings(imported, routes)) report(finding);
     const metrics = imported.design_system?.metrics || {};
     if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
@@ -295,7 +318,7 @@ export async function checkImport(args) {
   timings.import_report = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
-    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], report, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot, coverage);
+    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], report, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot);
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates } of pages) {
       const cell = { route, width: 1440 };

@@ -59,6 +59,9 @@ export function repeatedStructures(blocks, min = 3) {
 // Colors and font settings on blocks: a preset slug or `var:preset|` reference
 // follows the theme when Global Styles change; a literal value does not. A
 // CSS-wide keyword such as `inherit` is not a design value either way.
+// calibrate.mjs measures developer themes with it; an import's share is
+// measured once, by the plugin scorecard's design_tokens check, against
+// QUALITY.literal_share.
 const PRESET_ATTRIBUTES = new Set(['textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily']);
 const KEYWORDS = new Set(['inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent']);
 const TOKEN_PATH = /^style\.(?:.*\.)?(?:color\.[a-zA-Z]+|border\.color|typography\.font(?:Size|Family))$/;

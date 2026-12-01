@@ -4,7 +4,9 @@ define( 'ABSPATH', __DIR__ . '/' );
 function apply_filters( $hook, $value, ...$args ) { return $value; }
 function wp_json_encode( $value, $flags = 0, $depth = 512 ) { return json_encode( $value, $flags, $depth ); }
 require_once __DIR__ . '/fixtures/core-block-parser.php';
-ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
+$wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
+ssi_test_require_core_block_parser( $wp_root );
+require_once $wp_root . '/wp-includes/block-template-utils.php'; // get_template_hierarchy() for template_hierarchy.
 require_once __DIR__ . '/../includes/class-static-site-importer-block-theme-scorecard.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-import-report.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-diagnostic-projection.php';
@@ -20,7 +22,7 @@ $routes = array( array( 'route' => '/', 'post_content' => '<!-- wp:paragraph -->
 try {
 	foreach ( array( 'good', 'bad' ) as $name ) {
 		$dir = $root . '/' . $name; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
-		file_put_contents( $dir . '/templates/index.html', $template );
+		file_put_contents( $dir . '/templates/index.html', $template ); file_put_contents( $dir . '/templates/page.html', $template );
 		file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
 		file_put_contents( $dir . '/style.css', "/*\nTheme Name: Good\nDescription: Test\nRequires at least: 6.0\nTested up to: 6.8\nRequires PHP: 8.0\nLicense: GPL-2.0-or-later\n*/\n" );
 		file_put_contents( $dir . '/functions.php', '<?php' ); file_put_contents( $dir . '/screenshot.png', base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' ) );
