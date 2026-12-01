@@ -35,7 +35,7 @@ test('import measures merged trunk commits or an explicit SHA with the same SSI 
   // A kept capture made by the latest release with compare-client.json's
   // options is current: import.sh re-imports it without capturing again.
   const { capture_options: captureOptions } = JSON.parse(readFileSync(join(runner, 'compare-client.json')));
-  writeFileSync(join(capture, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation', version: '0.41.38', package: 'fixture.tgz' }, captureOptions: { acquisition: 'browser', ...captureOptions } }));
+  writeFileSync(join(capture, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation', version: '0.42.0', package: 'fixture.tgz' }, captureOptions: { acquisition: 'browser', ...captureOptions } }));
   writeFileSync(join(runner, 'ssi-release.sh'), 'touch "$1"; echo v1.0.0\n');
   writeFileSync(join(runner, 'gates/reimport.sh'), 'set -eu\ntest -f "$SSI_ZIP"\nmkdir -p "$3"\ncp "$1/VERSION" "$3/measured"\necho http://localhost:1234\n');
   const run = (pass, sha) => spawnSync('bash', [join(runner, 'import.sh'), 'https://example.com', join(dir, pass), capture, clone, ...(sha ? [sha] : [])], {

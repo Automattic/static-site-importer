@@ -22,7 +22,7 @@ From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright instal
 git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine
 ```
 
-Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.41.38 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.41.38, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
+Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.42.0 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.42.0, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
 
 ## 1. Import
 
@@ -367,7 +367,7 @@ stops the supervisor.
 
 Keep `<corpus>/<site>/capture/` (its `capture-receipt.json` names the client
 that made it, and frozen reference evidence) for names in `sites.json`. A
-capture made before DLA v0.41.38 names no client: replay reports it
+capture made before DLA v0.42.0 names no client: replay reports it
 `unmeasured` with `capture_producer_missing` until it is captured again. From
 the worktree root:
 

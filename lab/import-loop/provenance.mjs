@@ -1,5 +1,5 @@
 // Which capture client made a capture, and with which options: read from the
-// capture's own receipt. Data Liberation Agent v0.41.38 and later record
+// capture's own receipt. Data Liberation Agent v0.42.0 and later record
 // `producer` ({ name, version, package? }) and `captureOptions` in every
 // `capture-receipt.json`, whoever ran it: lab/import-loop/import.sh, Studio's
 // `studio create --from … --keep-source`, or the CLI by hand. Evaluate, triage,
@@ -23,7 +23,7 @@ export function captureProvenance(captureRoot) {
   const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
   const producer = receipt.producer;
   if (!producer || typeof producer !== 'object') {
-    throw new Error(`capture_producer_missing: ${file} records no producer, so the capture client that made it is unknown. Captures made before Data Liberation Agent v0.41.38 do not record one: capture the site again with a current release (lab/import-loop/import.sh, or studio create --from <url> --keep-source).`);
+    throw new Error(`capture_producer_missing: ${file} records no producer, so the capture client that made it is unknown. Captures made before Data Liberation Agent v0.42.0 do not record one: capture the site again with a current release (lab/import-loop/import.sh, or studio create --from <url> --keep-source).`);
   }
   if (!PACKAGE_NAME.test(String(producer.name)) || !SEMVER.test(String(producer.version))) throw new Error(`capture_producer_invalid: ${file} producer ${JSON.stringify(producer)}`);
   if (producer.package !== undefined && (typeof producer.package !== 'string' || !producer.package.trim())) throw new Error(`capture_producer_invalid: ${file} producer.package ${JSON.stringify(producer.package)}`);

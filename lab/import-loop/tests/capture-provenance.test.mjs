@@ -21,7 +21,7 @@ const capture = (edit) => {
 
 test('the capture client and options come from the receipt producer', async (t) => {
   await t.test('producer.package is the client when the capture recorded it', () => {
-    const pkg = 'https://github.com/Automattic/data-liberation-agent/releases/download/v0.41.38/data-liberation-0.41.38.tgz';
+    const pkg = 'https://github.com/Automattic/data-liberation-agent/releases/download/v0.42.0/data-liberation-0.42.0.tgz';
     const { root } = capture((r) => ({ ...r, producer: { ...r.producer, package: pkg } }));
     const provenance = captureProvenance(root);
     assert.equal(provenance.package, pkg);
@@ -44,7 +44,7 @@ test('the capture client and options come from the receipt producer', async (t) 
       (error) => {
         assert.match(error.message, /^capture_producer_missing: /);
         assert.ok(error.message.includes(path.join(root, 'capture-receipt.json')), error.message);
-        assert.match(error.message, /v0\.41\.38/);
+        assert.match(error.message, /v0\.42\.0/);
         assert.match(error.message, /capture the site again/);
         return true;
       },

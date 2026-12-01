@@ -2,7 +2,7 @@
   "schema": "blocks-engine-capture/capture-receipt/v1",
   "producer": {
     "name": "data-liberation",
-    "version": "0.41.37"
+    "version": "0.42.0"
   },
   "captureOptions": {
     "acquisition": "browser",
