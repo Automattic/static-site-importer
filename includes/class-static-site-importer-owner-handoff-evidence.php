@@ -311,7 +311,7 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 	 */
 	private static function receipt_status( mixed $evidence ): string {
 		$row = self::object( $evidence );
-		if ( ! in_array( $row['schema'] ?? '', array( 'static-site-importer/materialization-receipt/v1', 'static-site-importer/materialization-receipt/v2' ), true ) ) {
+		if ( 'static-site-importer/materialization-receipt/v2' !== ( $row['schema'] ?? '' ) ) {
 			return 'evidence_gap';
 		}
 		if ( 'failed' === ( $row['status'] ?? '' ) ) {
@@ -367,7 +367,7 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 		$presentation = self::object( $row['editor_presentation'] ?? $row );
 		$persistence  = self::object( $row['persistence'] ?? $row['editor_persistence'] ?? null );
 		$coverage     = $presentation['coverage_complete'] ?? null;
-		if ( ! in_array( $presentation['schema'] ?? '', array( 'static-site-importer/editor-presentation-evidence/v1', 'static-site-importer/editor-presentation-evidence/v2' ), true ) || null === $coverage ) {
+		if ( 'static-site-importer/editor-presentation-evidence/v3' !== ( $presentation['schema'] ?? '' ) || null === $coverage ) {
 			return 'evidence_gap';
 		}
 		if ( true !== $coverage ) {

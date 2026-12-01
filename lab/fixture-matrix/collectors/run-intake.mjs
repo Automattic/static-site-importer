@@ -555,9 +555,6 @@ function completedMaterializationReceipt(receipt, planIdentity) {
   if (receipt.status !== 'completed') {
     return false;
   }
-  if (receipt.schema === 'static-site-importer/materialization-receipt/v1') {
-    return true;
-  }
   return receipt.schema === 'static-site-importer/materialization-receipt/v2'
     && planIdentity.schema === 'blocks-engine/wordpress-site-plan-identity/v1'
     && sha256(planIdentity.hash);
@@ -996,13 +993,12 @@ function validProvenance(value) {
 }
 
 function validReceipt(row) {
-  const allowed = ['schema', 'status', 'plan_hash', 'plan_identity', 'page_count', 'file_count', 'operation_count', 'loss_count', 'failure_code', 'provider_totals', 'computed_layout_totals', 'operation_rows', 'loss_rows', 'truncated', 'design_system_summary'];
+  const allowed = ['schema', 'status', 'plan_identity', 'page_count', 'file_count', 'operation_count', 'loss_count', 'failure_code', 'provider_totals', 'computed_layout_totals', 'operation_rows', 'loss_rows', 'truncated', 'design_system_summary'];
   if (Object.keys(row).some((key) => !allowed.includes(key))) return false;
   if (Object.hasOwn(row, 'design_system_summary') && !(typeof row.design_system_summary === 'string' && row.design_system_summary.length <= 500 && /^[\x20-\x7E]+$/.test(row.design_system_summary))) return false;
-  if (!['static-site-importer/materialization-receipt/v1', 'static-site-importer/materialization-receipt/v2'].includes(row.schema) || !['completed', 'failed'].includes(row.status)) return false;
+  if (row.schema !== 'static-site-importer/materialization-receipt/v2' || !['completed', 'failed'].includes(row.status)) return false;
   if (row.status === 'failed') return boundedCount(row.page_count) && boundedCount(row.file_count) && boundedCount(row.operation_count) && boundedCount(row.loss_count) && safeToken(row.failure_code, 80);
-  if (row.schema === 'static-site-importer/materialization-receipt/v1' && !sha256(row.plan_hash)) return false;
-  if (row.schema === 'static-site-importer/materialization-receipt/v2' && !validPlanIdentity(row.plan_identity)) return false;
+  if (!validPlanIdentity(row.plan_identity)) return false;
   if (!['page_count', 'file_count', 'operation_count', 'loss_count'].every((key) => boundedCount(row[key]))) return false;
   if (!validCounts(row.provider_totals, ['completed']) || !validCounts(row.computed_layout_totals, ['applied', 'losses', 'operations'])) return false;
   if (!Array.isArray(row.operation_rows) || !Array.isArray(row.loss_rows) || row.operation_rows.length > 25 || row.loss_rows.length > 25) return false;

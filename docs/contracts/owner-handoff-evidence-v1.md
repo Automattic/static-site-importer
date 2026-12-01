@@ -8,7 +8,7 @@ their checks. The contract is implemented by
 `lab/fixture-matrix/owner-handoff-evidence.mjs`.
 
 Bindings require `blocks-engine/wordpress-site-plan-identity/v1` and the SHA-256
-of the terminal `static-site-importer/materialization-receipt/v2` (or v1). The
+of the terminal `static-site-importer/materialization-receipt/v2`. The
 producer never fills absent facts from aggregate status.
 
 ## Result statuses

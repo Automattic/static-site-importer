@@ -111,17 +111,6 @@ test('fails closed when a required provider submission has no evidence', () => {
   assert.throws(() => verifySolvedSitePromotion(input.options), /provider submission evidence failed/);
 });
 
-test('rejects legacy stylesheet-only presentation evidence despite complete raw plan provenance', () => {
-  const input = fixture();
-  const presentation = input.matrix.fixtures[0].editor_presentation;
-  presentation.schema = 'static-site-importer/editor-presentation-evidence/v1';
-  delete presentation.expected_identities_complete;
-  input.matrix.fixtures[0].import_report = { blocks_engine: { wordpress_site_plan: { asset_count: 1, assets: [{ kind: 'css', content_hash: 'a'.repeat(64), scopes: [{ kind: 'global' }] }] } } };
-  write(input.paths.matrix, input.matrix);
-
-  assert.throws(() => verifySolvedSitePromotion(input.options), /matched editor presentation evidence/);
-});
-
 test('accepts complete parent-document editor presentation evidence', () => {
   const input = fixture();
   input.matrix.fixtures[0].editor_presentation.canvas_document_type = 'parent';

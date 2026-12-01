@@ -3543,10 +3543,13 @@ $assert( 51 === ( $many_receipt['completed']['block_provenance_count'] ?? 0 ) &&
 $provider_receipt_diagnostics  = Static_Site_Importer_Diagnostic_Contract::build(
 	array(
 		'materialization_receipt' => array(
-			'schema'    => 'static-site-importer/materialization-receipt/v1',
-			'status'    => 'completed',
-			'plan_hash' => 'provider-plan-hash',
-			'completed' => array(
+			'schema'        => 'static-site-importer/materialization-receipt/v2',
+			'status'        => 'completed',
+			'plan_identity' => array(
+				'schema' => 'blocks-engine/wordpress-site-plan-identity/v1',
+				'hash'   => str_repeat( 'a', 64 ),
+			),
+			'completed'     => array(
 				'block_provenance_count' => 1,
 				'block_provenance'       => array(
 					array(

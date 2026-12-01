@@ -143,7 +143,7 @@ function verifyFixture(fixture, decision, options, requiredFiles) {
   assert(editorPresentation.schema === 'static-site-importer/editor-presentation-evidence/v3', `${id}: matched editor presentation evidence is missing.`);
   assert(editorPresentation.provider_schema === 'wp-codebox/editor-presentation/v1', `${id}: editor presentation must use WP Codebox canvas evidence.`);
   assert(Number(editorPresentation.expected_identity_count) > 0, `${id}: editor presentation has no expected generated styles.`);
-  assert(editorPresentationEvidenceComplete(editorPresentation, fixture), `${id}: editor presentation evidence is incomplete or contradictory.`);
+  assert(editorPresentationEvidenceComplete(editorPresentation), `${id}: editor presentation evidence is incomplete or contradictory.`);
   const matchedRendering = editorPresentation.matched_rendering || {};
   for (const [slot, label] of [['frontend_screenshot', 'matched frontend screenshot'], ['editor_screenshot', 'matched editor screenshot'], ['diff_screenshot', 'matched editor diff']]) {
     addRequiredFile(requiredFiles, matchedRendering[slot], `${id}: ${label}`, options.artifactRoot, id);

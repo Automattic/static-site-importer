@@ -249,7 +249,7 @@ function projectDimension(id, evidence, receipt) {
 
 function receiptStatus(evidence) {
   const row = object(evidence);
-  if (!['static-site-importer/materialization-receipt/v1', 'static-site-importer/materialization-receipt/v2'].includes(row.schema)) return 'evidence_gap';
+  if (row.schema !== 'static-site-importer/materialization-receipt/v2') return 'evidence_gap';
   if (row.status === 'failed') return 'hard_failure';
   return row.status === 'completed' ? 'pass' : 'evidence_gap';
 }

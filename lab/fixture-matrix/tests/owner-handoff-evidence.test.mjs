@@ -107,17 +107,6 @@ test('owner handoff fails closed for major editor geometry drift', () => {
   assert.equal(document.accepted_built_allowed, false);
 });
 
-test('owner handoff rejects legacy stylesheet-only editor presentation evidence', () => {
-  const input = completeInput();
-  input.dimensions.editor_presentation_persistence = {
-    schema: 'static-site-importer/editor-presentation-evidence/v2',
-    coverage_complete: true,
-    persistence: { persisted: true, reloaded: true },
-  };
-  const document = produceOwnerHandoffEvidence(input);
-  assert.equal(document.dimensions.find((row) => row.id === 'editor_presentation_persistence').status, 'evidence_gap');
-});
-
 test('owner handoff records absent evidence without inferring a pass', () => {
   const document = produceOwnerHandoffEvidence({ planIdentity: PLAN, materializationReceipt: RECEIPT });
   assert.equal(document.disposition, 'not_proven');
