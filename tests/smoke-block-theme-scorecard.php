@@ -4,9 +4,7 @@ define( 'ABSPATH', __DIR__ . '/' );
 function apply_filters( $hook, $value, ...$args ) { return $value; }
 function wp_json_encode( $value, $flags = 0, $depth = 512 ) { return json_encode( $value, $flags, $depth ); }
 require_once __DIR__ . '/fixtures/core-block-parser.php';
-$wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
-ssi_test_require_core_block_parser( $wp_root );
-require_once $wp_root . '/wp-includes/block-template-utils.php'; // get_template_hierarchy() for template_hierarchy.
+ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
 require_once __DIR__ . '/../includes/class-static-site-importer-block-theme-scorecard.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-import-report.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-diagnostic-projection.php';

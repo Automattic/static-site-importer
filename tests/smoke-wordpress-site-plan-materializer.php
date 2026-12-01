@@ -253,6 +253,10 @@ function metadata_exists( string $meta_type, int $id, string $key ): bool {
 function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ); }
 function get_posts( array $args ): array {
+	if ( ! isset( $args['meta_key'] ) ) {
+		$ids = array_keys( array_filter( $GLOBALS['ssi_plan_posts'], static fn( $post ) => ( $post['post_type'] ?? '' ) === ( $args['post_type'] ?? '' ) ) );
+		return 'ids' === ( $args['fields'] ?? '' ) ? $ids : array_map( static fn( $id ) => new WP_Post( $id ), $ids );
+	}
 	foreach ( $GLOBALS['ssi_plan_meta'] as $id => $meta ) {
 		if ( isset( $meta[ $args['meta_key'] ] ) && ( ! isset( $args['meta_value'] ) || $meta[ $args['meta_key'] ] === $args['meta_value'] ) ) {
 			$matches[] = 'ids' === ( $args['fields'] ?? '' ) ? $id : new WP_Post( $id ); }
