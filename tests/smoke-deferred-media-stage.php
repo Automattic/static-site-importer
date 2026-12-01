@@ -41,7 +41,7 @@ try {
 		return $limits;
 	};
 	add_filter( 'static_site_importer_cli_request_bundle_limits', $limit_filter );
-	$bundle = static_site_importer_cli_request_bundle_files( $root . '/website' );
+	$bundle = Static_Site_Importer_Request_Bundle::files( $root . '/website' );
 	remove_filter( 'static_site_importer_cli_request_bundle_limits', $limit_filter );
 	$assert( ! is_wp_error( $bundle ), 'Deferred files must not exhaust intake limits.' );
 	$assert( array( 'index.html' ) === array_column( $bundle['files'], 'path' ), 'Deferred media must never enter compilation or theme copying.' );
