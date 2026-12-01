@@ -11,6 +11,8 @@ import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, UNCHECKED } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { routeDocument } from './lib.mjs';
+import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
+import { wordpressRunner } from './wordpress.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
@@ -59,7 +61,6 @@ export const parityCellReports = (cell) => {
 // receipt lists every captured page, whether the source serves a directory
 // (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
 // `/about.html`).
-const receiptRoute = (file) => '/' + file.replace(/^website\//, '').replace(/(?:^|\/)index\.html$/, (m) => (m.startsWith('/') ? '/' : ''));
 export const captureRoutes = (captureRoot) => {
   const receipt = JSON.parse(fs.readFileSync(path.join(captureRoot, 'capture-receipt.json'), 'utf8'));
   const routes = (receipt.routes || []).map(({ path: file }) => receiptRoute(file));
@@ -271,7 +272,18 @@ export async function checkImport(args) {
   else {
     const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
-    coverage = { routes, plan: sitePlan(imported, fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null) };
+    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
+    coverage = { routes, plan: sitePlan(imported, receipt) };
+    // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
+    // captured route's page title and slug, and Media Library ownership of
+    // page images, read from the WordPress the import wrote.
+    try {
+      const desired = imported.source_of_truth?.desired?.pages || [];
+      const snapshot = wordpressSnapshot(wordpressRunner(args.site, args['wp-cli']), desired.map((p) => p.materialized_post_id).filter(Boolean));
+      const identity = receipt?.completed?.site_identity || imported.materialization_receipt?.completed?.site_identity;
+      const planPages = sitePlanPages(args.site, imported.materialization_receipt?.plan_identity || receipt?.plan_identity);
+      for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, owner_repo, subject, evidence, route });
+    } catch (error) { report({ stage: 'owner_metadata', check: 'owner_metadata_unverified', owner_repo: 'static-site-importer', subject: 'wordpress_snapshot', evidence: error.message }); }
     for (const finding of coreHtmlFindings(imported, routes)) report(finding);
     const metrics = imported.design_system?.metrics || {};
     if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
