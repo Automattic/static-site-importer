@@ -2336,7 +2336,7 @@ $assert( 'Contact Me' === ( $runtime_form_manifest['form']['context_before'][0][
 $assert( '200px' === ( $runtime_form_manifest['controls'][1]['height'] ?? '' ) && 'Send' === ( $runtime_form_manifest['form']['submit_presentation']['text'] ?? '' ) && in_array( 'wsite-button', $runtime_form_manifest['form']['submit_presentation']['classes'] ?? array(), true ), 'canonical form bindings preserve textarea sizing and visible submit presentation before provider validation' );
 $large_binding_form                                        = $topology_form;
 $large_binding_form['bindings'][0]['search_block_markup'] .= str_repeat( ' ', 300000 );
-$large_binding_validation                                  = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $large_binding_form ) ) );
+$large_binding_validation                                  = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $large_binding_form ) ) );
 $assert( empty( $large_binding_validation['errors'] ) && 262144 < strlen( $large_binding_validation['forms'][0]['bindings'][0]['search_block_markup'] ?? '' ), 'runtime form bindings use the producer declaration payload bound instead of an incompatible 256 KiB consumer cap' );
 $prepared_form_lifecycle = $prepare_lifecycle->invoke( null, $runtime_form_plan, array( 'runtime_lifecycle_phase' => 'prepare' ) );
 $prepared_form_manifest  = is_wp_error( $prepared_form_lifecycle ) ? array() : ( $prepared_form_lifecycle['entities'][ $form_declaration_id ]['manifest']['forms'][0] ?? array() );

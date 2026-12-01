@@ -280,7 +280,7 @@ namespace {
 		);
 		$assert( empty( $routed['errors'] ) && $route === ( $routed['products'][0]['source_route'] ?? null ), 'product-url-route:' . $url, wp_json_encode( $routed ) );
 	}
-	$duplicate_forms = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest(
+	$duplicate_forms = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest(
 		array(
 			'forms' => array(
 				array(

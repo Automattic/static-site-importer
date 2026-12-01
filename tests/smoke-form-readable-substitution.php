@@ -16,7 +16,7 @@ $result = ( new ArtifactCompiler() )->compile( array(
 $plan = $result['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 $row = Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 $checks = array(
 	'validated tree reaches seeder' => empty( $validated['errors'] ) && ! empty( $validated['forms'][0]['readable_blocks'] ),
@@ -137,7 +137,7 @@ $boxes_result = ( new ArtifactCompiler() )->compile(
 $boxes_plan        = $boxes_result['source_reports']['wordpress_site_plan'];
 $boxes_declaration = current( array_filter( $boxes_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
 $boxes_entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $boxes_declaration['payload']['entities'], $boxes_plan );
-$boxes_validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $boxes_entities ) );
+$boxes_validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $boxes_entities ) );
 $boxes_row         = Static_Site_Importer_Form_Seeder::seed( $boxes_validated )['forms'][0];
 $checks['box fixture uses readable substitution'] = empty( $boxes_validated['errors'] ) && Static_Site_Importer_Form_Readable_Substitution::supports( $boxes_validated['forms'][0] ) && 'mapped' === $boxes_row['status'];
 $boxes_css = $boxes_row['provider_layout_overlay_css']['css'] ?? '';
@@ -152,7 +152,7 @@ $plain_result = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $plain_plan = $plain_result['source_reports']['wordpress_site_plan'];
 $plain_declaration = current( array_filter( $plain_plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-$plain_row = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $plain_declaration['payload']['entities'], $plain_plan ) ) ) )['forms'][0];
+$plain_row = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $plain_declaration['payload']['entities'], $plain_plan ) ) ) )['forms'][0];
 $plain_overlays = Static_Site_Importer_Entity_Materializer_Registry::provider_layout_overlays( array( array( 'forms' => array( $plain_row ) ) ) );
 $checks['unstyled form overlay is admitted'] = 'mapped' === $plain_row['status'] && 1 === count( $plain_overlays ) && null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $plain_overlays[0] );
 // A label in a sibling layout cell names its control by `for`: the provider
@@ -164,7 +164,7 @@ $cells_result      = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $cells_plan        = $cells_result['source_reports']['wordpress_site_plan'];
 $cells_declaration = current( array_filter( $cells_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
-$cells_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $cells_declaration['payload']['entities'], $cells_plan ) ) ) )['forms'][0];
+$cells_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $cells_declaration['payload']['entities'], $cells_plan ) ) ) )['forms'][0];
 $cells_labels      = array();
 $collect_labels    = static function ( array $blocks ) use ( &$collect_labels, &$cells_labels ): void {
 	foreach ( $blocks as $block ) {
@@ -189,7 +189,7 @@ $phone_result      = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $phone_plan        = $phone_result['source_reports']['wordpress_site_plan'];
 $phone_declaration = current( array_filter( $phone_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
-$phone_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $phone_declaration['payload']['entities'], $phone_plan ) ) ) )['forms'][0];
+$phone_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $phone_declaration['payload']['entities'], $phone_plan ) ) ) )['forms'][0];
 $phone_markup      = $phone_row['block_markup'] ?? '';
 $phone_fields      = array();
 $collect_phone     = static function ( array $blocks ) use ( &$collect_phone, &$phone_fields ): void {

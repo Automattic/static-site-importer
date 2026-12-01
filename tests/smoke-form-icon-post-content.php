@@ -40,7 +40,7 @@ $plan        = ( new ArtifactCompiler() )->compile(
 )->toArray()['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'][0];
+$row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'][0];
 $check( 1 === preg_match( '~\{\{wordpress-site-plan:asset:([^}]+)\}\}~', $row['block_markup'], $icon ), 'the-provider-form-carries-the-icon-token', $row['block_markup'] );
 $target = array_values( array_filter( $plan['reference_tokens'], static fn( array $token ): bool => $icon[1] === $token['token'] ) )[0]['target_path'] ?? '';
 

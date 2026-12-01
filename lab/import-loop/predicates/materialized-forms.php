@@ -36,7 +36,7 @@ foreach ($plan['runtime_declarations'] ?? array() as $declaration) {
     if ('forms' !== ($declaration['type'] ?? null)) continue;
     $entities = $registry::with_form_source_html($declaration['payload']['entities'], $plan);
     $entities = array_map(array($registry, 'prepare_form_entity'), $entities);
-    $manifest = $registry::validate_forms_manifest(array('forms' => $entities));
+    $manifest = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest(array('forms' => $entities));
     if (is_wp_error($manifest)) throw new RuntimeException($manifest->get_error_message());
     $report = Static_Site_Importer_Form_Seeder::seed($manifest);
     if (is_wp_error($report)) throw new RuntimeException($report->get_error_message());
