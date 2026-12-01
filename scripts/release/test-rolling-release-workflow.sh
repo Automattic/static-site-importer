@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # The registry-backed PHP Transformer uses the Composer-owned latest-stable
-# discovery contract with the declared caret constraint. The inline Figma package still resolves exact upstream
+# discovery contract. The inline Figma package still resolves exact upstream
 # tag/SHA coordinates. Verify both payload shapes, dry-run propagation, and
 # that a failed PHP action stops before the Figma coordinate lookup.
 
@@ -49,10 +49,12 @@ figma_call="$(sed -n '2p' "${TMP_DIR}/capture")"
 grep -F -- 'release.update_dependency' <<<"${php_call}" >/dev/null
 grep -F -- 'automattic/blocks-engine-php-transformer' <<<"${php_call}" >/dev/null
 grep -F -- '"version":"latest"' <<<"${php_call}" >/dev/null
+grep -F -- '"discovery_constraint":">=0.1.0 <1.0.0"' <<<"${php_call}" >/dev/null
+grep -F -- '"allow_constraint_replacement":true' <<<"${php_call}" >/dev/null
 grep -F -- '"expected_source":"https://github.com/Automattic/blocks-engine-php-transformer.git"' <<<"${php_call}" >/dev/null
-for stale in discovery_constraint allow_constraint_replacement expected_source_sha tag sha; do
+for stale in expected_source_sha tag sha; do
   if grep -F -- "\"${stale}\"" <<<"${php_call}" >/dev/null; then
-    printf 'FAIL: registry PHP payload must not override its constraint or mirror coordinates with %s\n' "${stale}" >&2
+    printf 'FAIL: registry PHP payload must not carry monorepo coordinate %s\n' "${stale}" >&2
     exit 1
   fi
 done

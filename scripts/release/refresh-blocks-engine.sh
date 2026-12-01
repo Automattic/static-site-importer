@@ -9,9 +9,12 @@ set -euo pipefail
 # `release.update_dependency` action; this script only supplies the
 # coordinates for the two Blocks Engine packages SSI depends on.
 #
-# Each action writes through a temp directory and only replaces the manifests
-# after a successful solve and verification. If either action fails, the
-# workflow stops without committing, even if the first action succeeded.
+# No newer release for either package is a successful no-op: this script
+# still exits 0, the caller's `git diff` finds nothing to commit, and SSI's
+# own release (if any) proceeds unaffected. A failed resolution, a failed
+# Composer solve, or a rejected verification exits non-zero and leaves
+# composer.json/composer.lock byte-for-byte unchanged — the extension action
+# writes through a temp directory and only moves files into place on success.
 
 invoke() {
   local action_payload
@@ -19,6 +22,15 @@ invoke() {
   homeboy extension action wordpress release.update_dependency --payload "${action_payload}"
 }
 
+# The registry-backed PHP transformer is resolved from Composer's available
+# stable releases, not from a raw Blocks Engine monorepo tag. Its declared
+# 0.x discovery range intentionally admits cross-minor releases; the owning
+# release import gate tests the refreshed package before the SSI release.
+# `release.update_dependency` resolves Composer's stable version, verifies the
+# published source, replaces the exact pin and lock atomically, and refuses a
+# downgrade. A minor release not yet mirrored to Packagist therefore cannot
+# become an unavailable Composer pin.
+#
 # Figma transformer is an inline monorepo-archive package, so it still needs
 # exact upstream tag and commit coordinates.
 resolve_coordinates() {
@@ -35,9 +47,10 @@ dry_run() {
   fi
 }
 
-# Composer resolves the latest stable release within the declared caret range
-# without rewriting it. The lock points at the subtree mirror, not the monorepo.
-php_payload='{"release":{"component_id":"static-site-importer"},"dependency":{"package":"automattic/blocks-engine-php-transformer","version":"latest","expected_source":"https://github.com/Automattic/blocks-engine-php-transformer.git"}}'
+# The PHP Transformer's Packagist source/dist refs belong to its subtree
+# mirror; Composer resolves those refs with the selected available version.
+# Do not derive or assert them from the separate monorepo tag SHA.
+php_payload='{"release":{"component_id":"static-site-importer"},"dependency":{"package":"automattic/blocks-engine-php-transformer","version":"latest","discovery_constraint":">=0.1.0 <1.0.0","allow_constraint_replacement":true,"expected_source":"https://github.com/Automattic/blocks-engine-php-transformer.git"}}'
 invoke "$(dry_run "${php_payload}")"
 
 # automattic/blocks-engine-figma-transformer is an inline monorepo-archive
