@@ -17,7 +17,7 @@
       "timeout": "1m",
       "exec": {
         "program": "node",
-        "args": ["-e", "require('fs').writeFileSync(process.env.HOMEBOY_STEP_OUTPUT, JSON.stringify({ message: process.argv[1] }))", "{{inputs.message}}"]
+        "args": ["-e", "require('fs').writeFileSync(process.env.HOMEBOY_STEP_OUTPUT, JSON.stringify({ message: process.argv[1], notify: { title: 'Import loop', body: process.argv[1] } }))", "{{inputs.message}}"]
       }
     }
   ]

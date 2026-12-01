@@ -349,7 +349,8 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
 halted and reported; guidance on one of its issues lifts the halt. State lives
-in `<runs>/.supervisor.json`. Reports go through `report.json` to the given
+in `<runs>/.supervisor.json`. Reports go through `report.json`, whose step
+output carries a `notify` message that Homeboy delivers once to the given
 notification route, one message per decision:
 
 ```sh
