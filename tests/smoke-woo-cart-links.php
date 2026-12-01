@@ -11,7 +11,7 @@ require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';
 require_once $core . '/wp-includes/utf8.php';
-foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php' ) as $file ) {
+foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php', 'block-template-utils.php' ) as $file ) {
 	if ( is_file( $core . '/wp-includes/' . $file ) ) {
 		require_once $core . '/wp-includes/' . $file;
 	}

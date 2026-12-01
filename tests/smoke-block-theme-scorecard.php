@@ -20,7 +20,7 @@ $routes = array( array( 'route' => '/', 'post_content' => '<!-- wp:paragraph -->
 try {
 	foreach ( array( 'good', 'bad' ) as $name ) {
 		$dir = $root . '/' . $name; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
-		file_put_contents( $dir . '/templates/index.html', $template );
+		file_put_contents( $dir . '/templates/index.html', $template ); file_put_contents( $dir . '/templates/page.html', $template );
 		file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
 		file_put_contents( $dir . '/style.css', "/*\nTheme Name: Good\nDescription: Test\nRequires at least: 6.0\nTested up to: 6.8\nRequires PHP: 8.0\nLicense: GPL-2.0-or-later\n*/\n" );
 		file_put_contents( $dir . '/functions.php', '<?php' ); file_put_contents( $dir . '/screenshot.png', base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' ) );
