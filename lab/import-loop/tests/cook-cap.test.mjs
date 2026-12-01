@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { collateralResult, cookHistory, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, cookHistory, withPullRequestNotes, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };
@@ -45,6 +45,18 @@ test('Cook history counts failures and design rounds since guidance', () => {
     // Two sites opening rounds together use up neither's rounds.
     [[note, note, design, elsewhere, elsewhere, ran], { failed: 1, designs: 1, accepted: false }],
   ]) assert.deepEqual(cookHistory(comments, 'https://a.test/'), history);
+});
+
+test('a design round reworking a refuted fix decides through the note its Cook posted on the pull request', () => {
+  const at = (minute, body) => ({ createdAt: `2026-12-01T09:${minute}:00Z`, body });
+  const issue = [
+    at('10', `${REWORK_NOTE}\nPass 6 on https://a.test/ refuted #7618 at head \`4e30c220\`.`),
+    at('11', `${REWORK_NOTE}\nPass 7 on https://a.test/ refuted #7618 at head \`d5d91efb\`.`),
+    at('12', `${DESIGN_NOTICE}\n${designScope({ site: 'https://a.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`),
+  ];
+  const decision = at('40', `${COOK_NOTE}wf-a-cook-i7-n0-a1 -->\n**Summary:** Decision: reroute static-site-importer — the opaque classes are the importer's.`);
+  const pr = [at('05', 'Draft fix.'), at('30', `${COOK_NOTE}wf-z-cook-i6-n0-a1 -->\nstopped`), decision];
+  assert.deepEqual(cookHistory(withPullRequestNotes(issue, [pr]), 'https://a.test/'), { failed: 0, designs: 1, accepted: false, rerouted: { repo: 'static-site-importer', note: decision.body } });
 });
 
 test('A site tracks a finding on its own rerouted issue, else the shared one', () => {
