@@ -9,6 +9,7 @@ import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { captureProvenance } from './provenance.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -122,7 +123,7 @@ async function main() {
         fs.cpSync(capture, input, { recursive: true });
         removeTrees(input);
       }
-      const client = json(path.join(capture, '.capture-client.json')).package;
+      const client = captureProvenance(capture).package;
       const env = { ...process.env, BARE_WP: bare, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' };
       const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env);
       fs.writeFileSync(path.join(dir, 'reimport.log'), imported.stdout + imported.stderr);

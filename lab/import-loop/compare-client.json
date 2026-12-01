@@ -7,5 +7,10 @@
     "all",
     "--route-limit",
     "all"
-  ]
+  ],
+  "capture_options": {
+    "referenceSample": "all",
+    "routeLimit": "all",
+    "deferReference": false
+  }
 }

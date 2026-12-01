@@ -4,12 +4,14 @@
 #
 # The capture client is the latest release of compare-client.json's repository,
 # resolved at runtime as Studio resolves its importer. The first pass captures
-# the source with it and the arguments in compare-client.json, and keeps the
-# capture with the client it used (<capture>/.capture-client.json, which
-# evaluate, triage and every gate compare with): `--reference-sample all
-# --route-limit all` freezes reference evidence for every route, so every route
-# is compared. A pass re-captures when a newer client has been released, or the
-# arguments changed, since the kept capture. Every pass, including the first,
+# the source with it and the arguments in compare-client.json, passing the
+# release asset as `--producer-package`: the capture's receipt records the
+# client that made it (`producer`) and the options it resolved
+# (`captureOptions`), and evaluate, triage and every gate compare with that
+# client. `--reference-sample all --route-limit all` freezes reference evidence
+# for every route, so every route is compared. A pass re-captures when the kept
+# receipt's `producer.package` is not the latest release, or its
+# `captureOptions` differ from compare-client.json's `capture_options`. Every pass, including the first,
 # re-imports the frozen capture through the latest Static Site Importer release
 # with the transformer from the selected Blocks Engine commit (gates/reimport.sh).
 # In trunk mode, a merged engine fix is measured on the very next pass, without
@@ -50,13 +52,19 @@ fi
 repo=$(jq -r --arg r "$(jq -r .owner_repo "$here/compare-client.json")" '.[$r].github' "$here/repos.json")
 package=$(gh api "repos/$repo/releases?per_page=10" --jq "[.[] | select((.draft or .prerelease) | not) | .assets[] | select(.state == \"uploaded\" and (.name | endswith(\"$(jq -r .asset "$here/compare-client.json")\")))][0].browser_download_url")
 [ -n "$package" ] || { echo "no released capture client package in $repo" >&2; exit 1; }
-client="$pass-capture-client.json"
-jq --arg package "$package" '{package: $package} + del(.asset)' "$here/compare-client.json" > "$client"
-if [ ! -f "$capture/capture-receipt.json" ] || ! cmp -s "$client" "$capture/.capture-client.json"; then
+client="$here/compare-client.json"
+# The kept capture is current when its receipt names this release and the
+# options these arguments resolve to.
+current() {
+  jq -e --arg package "$package" --argjson options "$(jq -c .capture_options "$client")" \
+    '.producer.package == $package and ((.captureOptions // {}) as $o | $options | to_entries | all(.value == $o[.key]))' \
+    "$capture/capture-receipt.json" > /dev/null 2>&1
+}
+if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
   first="$pass-capture"
   rm -rf "$first-source"
-  capture_args=(); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
-  npx --yes "--package=$(jq -r .package "$client")" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
+  capture_args=(--producer-package "$package"); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
+  npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
     "${capture_args[@]}" 2>&1 | tee "$first.log" >&2 || true
   # The client names the capture after the site's host and path.
   receipts=("$first-source"/*/capture-receipt.json)
@@ -71,12 +79,12 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! cmp -s "$client" "$capture/.cap
     before=$(missing)
     [ "$before" -gt 0 ] || break
     echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
-    npx --yes "--package=$(jq -r .package "$client")" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
+    npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
       "${capture_args[@]}" --resume 2>&1 | tee -a "$first.log" >&2 || true
     [ "$(missing)" -lt "$before" ] || break
   done
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
-  rm -rf "$capture"; mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"; cp "$client" "$capture/.capture-client.json"
+  rm -rf "$capture"; mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"
   rm -rf "$first-source"
 fi
 
