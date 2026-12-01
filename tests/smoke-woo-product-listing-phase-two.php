@@ -140,13 +140,13 @@ $lifecycle = array(
 		),
 	),
 );
-$prepared  = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, $plan, $fallbacks );
+$prepared  = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, $plan, $fallbacks );
 $assert( array() === $prepared['entities'][1]['manifest']['product_grids'], 'An empty grid is owned by its listing, never materialized as a card grid.' );
 $entity = $prepared['entities'][0]['manifest']['product_listings'][0];
 $assert( ! empty( $entity['empty_listing'] ) && array( $region_binding ) === $entity['bindings'], 'Empty region is adopted even without products.' );
 $undeclared = $lifecycle;
 unset( $undeclared['entities'][1] );
-$not_empty = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $undeclared, $plan, $fallbacks );
+$not_empty = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $undeclared, $plan, $fallbacks );
 $assert( empty( $not_empty['entities'][0]['manifest']['product_listings'][0]['bindings'] ), 'Without a declared empty grid the listing is not adopted.' );
 $report = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $entity ) ) );
 $assert( 'mapped' === $report['product_listings'][0]['status'], 'Empty listing materializes.' );
@@ -161,7 +161,7 @@ $rendered = Static_Site_Importer_Woo_Product_Listing_Materializer::render_contro
 $assert( str_contains( $rendered, 'name="orderby"' ) && str_contains( $rendered, 'value="price"' ) && str_contains( $rendered, 'disabled' ), 'Select uses orderby; unknown options are disabled, not guessed.' );
 $record_method = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'block_binding_record' );
 $receipt       = $record_method->invoke( null, 'listing', $region_binding, $markup, $entity, array( 'provider' => 'woocommerce' ) );
-$expected      = Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( 'product-grid', $source, '#items' );
+$expected      = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', $source, '#items' );
 $assert( $expected[0] === $receipt['fallback_reconciliation_identity'] && hash( 'sha256', $markup ) === $receipt['materialized_block_hash'], 'Empty grid has the standard adopted-region receipt.' );
 $assert( in_array( Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback ), $receipt['replaced_fallback_identities'], true ), 'Sort form fallback is reconciled by the listing receipt.' );
 foreach ( array( 'import-report', 'diagnostic-projection', 'quality-gates' ) as $file ) {
@@ -201,7 +201,7 @@ $lifecycle['entities'][0]['manifest']['product_listings'][0]['controls'][0]['opt
 		'label' => 'Surprise me',
 	),
 );
-$prepared       = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, $plan, $fallbacks );
+$prepared       = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, $plan, $fallbacks );
 $unknown        = $prepared['entities'][0]['manifest']['product_listings'][0];
 $unknown_markup = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $unknown, array( 'status' => 'mapped' ) );
 $unknown_report = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $unknown ) ) );
@@ -247,17 +247,17 @@ $beside_lifecycle['entities'][0]['manifest']['product_listings'][0]['bindings'][
 $beside_lifecycle['entities'][0]['manifest']['product_listings'][0]['bindings'][1]['projected_anchor']    = $anchor( $beside_page, $select );
 $beside_fallbacks                           = $fallbacks;
 $beside_fallbacks[0]['binding']['position'] = $span( $beside_page, $nested_form );
-$beside                                     = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $beside_lifecycle, $beside_plan, $beside_fallbacks )['entities'][0]['manifest']['product_listings'][0];
+$beside                                     = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $beside_lifecycle, $beside_plan, $beside_fallbacks )['entities'][0]['manifest']['product_listings'][0];
 $assert( ! empty( $beside['replaced_fallback_identities'] ), 'A sort form placed beside the listing region reconciles when its control is bound.' );
 // An identical form elsewhere on the page holds no bound control; it stays a fallback.
 $elsewhere_fallbacks                                      = $beside_fallbacks;
 $elsewhere_fallbacks[0]['binding']['position']['offset'] += strlen( $beside_page );
-$elsewhere = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $beside_lifecycle, $beside_plan, $elsewhere_fallbacks )['entities'][0]['manifest']['product_listings'][0];
+$elsewhere = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $beside_lifecycle, $beside_plan, $elsewhere_fallbacks )['entities'][0]['manifest']['product_listings'][0];
 $assert( empty( $elsewhere['replaced_fallback_identities'] ), 'A sort form whose span holds no bound control stays unresolved.' );
 $normalize  = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'normalize_block_binding' );
 $normalized = $normalize->invoke( null, $beside_lifecycle['entities'][0]['manifest']['product_listings'][0]['bindings'][1] );
 $assert( $span( $beside_page, $select )['offset'] === ( $normalized['projected_anchor']['source_position']['offset'] ?? null ), 'Normalization keeps the control span the producer declared.' );
-$prepared = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, $plan, $fallbacks );
+$prepared = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, $plan, $fallbacks );
 $nested   = $prepared['entities'][0]['manifest']['product_listings'][0];
 $assert( ! empty( $nested['replaced_fallback_identities'] ), 'A sort select inside its single-select form reconciles the form.' );
 
@@ -310,16 +310,16 @@ foreach ( array(
 	$case_fallback['control_count'] = count( $case_fallback['controls'] );
 	$case_fallback['binding']['search_block_markup'] = $case_form;
 	$case_fallback['binding']['position'] = $span( $case_region, $case_form );
-	$case_entity = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $case_lifecycle, $case_plan, array( $case_fallback ) )['entities'][0]['manifest']['product_listings'][0];
+	$case_entity = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $case_lifecycle, $case_plan, array( $case_fallback ) )['entities'][0]['manifest']['product_listings'][0];
 	if ( 'price bounds' === $case ) {
 		foreach ( array( 'reset', 'button', 'image' ) as $action_type ) {
 			$action_fallback = $case_fallback;
 			$action_fallback['controls'][2]['type'] = $action_type;
-			$action_entity = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $case_lifecycle, $case_plan, array( $action_fallback ) )['entities'][0]['manifest']['product_listings'][0];
+			$action_entity = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $case_lifecycle, $case_plan, array( $action_fallback ) )['entities'][0]['manifest']['product_listings'][0];
 			$assert( ! empty( $action_entity['replaced_fallback_identities'] ), $action_type . ' inputs are not entry controls.' );
 		}
 		$action_fallback['controls'][2] = array( 'tag' => 'button' );
-		$action_entity = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $case_lifecycle, $case_plan, array( $action_fallback ) )['entities'][0]['manifest']['product_listings'][0];
+		$action_entity = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $case_lifecycle, $case_plan, array( $action_fallback ) )['entities'][0]['manifest']['product_listings'][0];
 		$assert( ! empty( $action_entity['replaced_fallback_identities'] ), 'Buttons are not entry controls, even without a type.' );
 	}
 	$case_markup = Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $case_entity );

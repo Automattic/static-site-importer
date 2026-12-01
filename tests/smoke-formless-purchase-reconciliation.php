@@ -102,7 +102,7 @@ foreach ( array( 'unique', 'declared', 'ambiguous', 'unseeded', 'missing_anchor'
 	);
 	$reports   = array( 'catalog' => array( 'products' => $rows ) );
 	$content   = 'missing_anchor' === $scenario ? '<p>No purchase region</p>' : $schema . ( 'ambiguous' === $scenario ? '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Other shirt"}</script>' : '' ) . $region;
-	$bound     = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings(
+	$bound     = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings(
 		$lifecycle,
 		$reports,
 		array( $finding ),

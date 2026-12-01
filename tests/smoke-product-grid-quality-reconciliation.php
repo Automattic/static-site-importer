@@ -57,8 +57,8 @@ $binding_identity   = hash( 'sha256', 'commerce-product-grid-binding' );
 // The page-and-selector identity derivation is part of this contract. On the
 // pre-fix codebase the derivation does not exist yet, so the receipt carries no
 // joining identity and every reconciliation assertion below fails.
-list( $grid_identity, $grid_fallback_hash ) = method_exists( 'Static_Site_Importer_Entity_Materializer_Registry', 'page_region_fallback_identity' )
-	? Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( 'product-grid', $grid_source_path, $grid_selector )
+list( $grid_identity, $grid_fallback_hash ) = method_exists( 'Static_Site_Importer_Product_Fallback_Reconciler', 'page_region_fallback_identity' )
+	? Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', $grid_source_path, $grid_selector )
 	: array( '', '' );
 
 // A grid finding exactly as Blocks Engine now emits it: page and selector

@@ -139,7 +139,7 @@ foreach ( array(
 	);
 	$listings[] = array( 'source_path' => $source );
 }
-$prepared = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions(
+$prepared = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions(
 	array(
 		'entities' => array(
 			array(
