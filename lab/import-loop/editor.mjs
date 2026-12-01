@@ -18,8 +18,14 @@ import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePar
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
-// contenteditable element.
+// contenteditable element. The probes use only visible blocks, as the site's
+// owner would: an import faithfully keeps source content hidden at this width
+// (a "top of page" anchor, a mobile-only button, an empty figure), and a click
+// on it times out. Hidden and duplicated content is measured by its own checks
+// (block_duplicated_content, source_device_documents); a page with no visible
+// editable text still fails.
 const EDITABLE_TEXT = ':is([data-type="core/paragraph"], [data-type="core/heading"])[contenteditable="true"]:not([inert])';
+const visible = (locator) => locator.filter({ visible: true });
 
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
@@ -119,7 +125,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         } finally { await front.close(); }
       });
       await check('editor_real_controls', async () => {
-        await frame.locator(EDITABLE_TEXT).first().click();
+        await visible(frame.locator(EDITABLE_TEXT)).first().click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');
       });
       await check('editor_list_view', async () => {
@@ -135,7 +141,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
       try {
         await check('editor_saved_text', async () => {
-          const text = frame.locator(EDITABLE_TEXT).first();
+          const text = visible(frame.locator(EDITABLE_TEXT)).first();
           await text.fill(marker);
           await page.evaluate(async () => { await window.wp.data.dispatch('core/editor').savePost(); });
           const front = await browser.newPage();
@@ -145,13 +151,13 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             if (!(await front.locator('body').textContent()).includes(marker)) throw new Error('Saved text absent from frontend');
           } finally { await front.close(); }
         });
-        // Probe every non-inert image up to a small bound: a fix that moves a
+        // Probe every visible, non-inert image up to a small bound: a fix that moves a
         // header (with its logo) into a template part used to shift this probe
         // onto an unrelated image, and its Replace timeout was scored against
         // the fix without naming any image at all. Each probe reports its own
         // image by src or anchor, so a failure points at the defect.
         if (blocks.some((b) => b.name === 'core/image')) {
-          const images = frame.locator('[data-type="core/image"]:not([inert])');
+          const images = visible(frame.locator('[data-type="core/image"]:not([inert])'));
           const probes = Math.min(await images.count(), SAVED_IMAGE_PROBES);
           for (let index = 0; index < probes; index++) {
             const image = images.nth(index);
