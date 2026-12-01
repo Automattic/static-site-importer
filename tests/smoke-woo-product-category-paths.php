@@ -70,7 +70,7 @@ if ( $hp instanceof WP_Term && $dell instanceof WP_Term ) {
 	$assert( has_term( $hp_brand->term_id, 'product_cat', (int) $ids[ 'hp-' . $run ] ), 'products-join-every-category-along-their-path' );
 
 	// A category route without a captured page links to its seeded archive; an unseeded trail stays unresolved.
-	$category_routes = Static_Site_Importer_Site_Plan_Persistence::product_category_routes(
+	$category_routes = Static_Site_Importer_Route_Link_Rewriter::product_category_routes(
 		array(
 			array(
 				'path'         => array( $root, 'Dell', 'SAS' ),
@@ -83,7 +83,7 @@ if ( $hp instanceof WP_Term && $dell instanceof WP_Term ) {
 		)
 	);
 	$unresolved      = array();
-	$linked          = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="https://source.example/shop/drives/dell/sas/">Dell SAS</a><a href="https://source.example/shop/drives/lenovo/sas/">Lenovo SAS</a>', $category_routes, $unresolved, 'https://source.example/' );
+	$linked          = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="https://source.example/shop/drives/dell/sas/">Dell SAS</a><a href="https://source.example/shop/drives/lenovo/sas/">Lenovo SAS</a>', $category_routes, $unresolved, 'https://source.example/' );
 	$dell_archive    = wp_make_link_relative( get_term_link( $dell->term_id, 'product_cat' ) );
 	$assert( str_contains( $linked, 'href="' . $dell_archive . '"' ) && str_contains( $linked, 'https://source.example/shop/drives/lenovo/sas/' ), 'category-source-routes-link-to-their-seeded-archive', $linked );
 

@@ -131,6 +131,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-site-plan-receipt.php',
 	'class-static-site-importer-site-plan-preparation.php',
 	'class-static-site-importer-rewrite-base-collision.php',
+	'class-static-site-importer-route-link-rewriter.php',
 	'class-static-site-importer-site-plan-persistence.php',
 	'class-static-site-importer-prepared-plan-application.php',
 	'class-static-site-importer-journaled-report-writer.php',
