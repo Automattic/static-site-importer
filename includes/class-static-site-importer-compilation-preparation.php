@@ -20,6 +20,7 @@ foreach ( array(
 	'Static_Site_Importer_Site_Identity'                  => 'class-static-site-importer-site-identity.php',
 	'Static_Site_Importer_Compiler_Diagnostic_Normalizer' => 'class-static-site-importer-compiler-diagnostic-normalizer.php',
 	'Static_Site_Importer_Report_Diagnostics'             => 'class-static-site-importer-report-diagnostics.php',
+	'Static_Site_Importer_Interaction_Inventory'          => 'class-static-site-importer-interaction-inventory.php',
 	'Static_Site_Importer_Companion_Plugin'               => 'class-static-site-importer-companion-plugin.php',
 	'Static_Site_Importer_Build_Provenance'               => 'class-static-site-importer-build-provenance.php',
 ) as $class => $file ) {
@@ -92,14 +93,18 @@ final class Static_Site_Importer_Compilation_Preparation {
 				(string) ( $args['site_title'] ?? '' )
 			);
 		}
-		$args['source_route_aliases']        = Static_Site_Importer_Content_Index::append_aliases(
+		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases(
 			array_merge(
 				is_array( $args['source_route_aliases'] ?? null ) ? $args['source_route_aliases'] : array(),
 				$redirects['aliases']
 			),
 			$content_index['aliases']
 		);
-		$artifact                            = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
+		$artifact                     = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
+		// A content index already consumed upstream keeps its declarations in args.
+		foreach ( array( 'product_categories', 'store_pages', 'product_brands' ) as $declaration ) {
+			$args[ $declaration ] = array() !== $content_index[ $declaration ] ? $content_index[ $declaration ] : ( is_array( $args[ $declaration ] ?? null ) ? $args[ $declaration ] : array() );
+		}
 		$script_policy                       = $precompiled ? array(
 			'artifact' => $artifact,
 			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
@@ -144,6 +149,9 @@ final class Static_Site_Importer_Compilation_Preparation {
 		// independently re-deriving ssi-<site_slug>.
 		require_once __DIR__ . '/class-static-site-importer-existing-theme-runtime.php';
 		$artifact['block_namespace'] = Static_Site_Importer_Existing_Theme_Runtime::namespace_for( $args, $identity['block_namespace'] );
+		// The theme slug is the class namespace: Blocks Engine publishes every
+		// class it authors as <theme-slug>-<semantic>.
+		$artifact['class_namespace'] = (string) $args['slug'];
 
 		// A URL batch run composes this canonical compiler result before the one
 		// serialized WordPress mutation. Direct callers retain whole-artifact compilation.
@@ -213,7 +221,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$args['unsafe_layout_constraint_diagnostics']  = Static_Site_Importer_Diagnostic_Projection::unsafe_layout_constraint_diagnostics( $plan, $artifact );
 		$inventory_plan                                = $plan;
 		$inventory_plan['compiler_diagnostics']        = is_array( $compiled['diagnostics'] ?? null ) ? $compiled['diagnostics'] : array();
-		$interaction_inventory                         = Static_Site_Importer_Diagnostic_Projection::captured_interaction_inventory( $artifact, $inventory_plan );
+		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan );
 		$args['captured_interaction_diagnostics']      = $interaction_inventory['diagnostics'];
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
 		$args['runtime_features']                      = self::declared_runtime_features( $plan );

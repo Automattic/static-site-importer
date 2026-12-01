@@ -292,6 +292,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			'presentation_targets' => array_column( $validated_map['presentation_targets'] ?? array(), null, 'index' ),
 			'rules'                => array(),
 			'chrome'               => array(),
+			// Base flex growth per control index, which responsive patches inherit.
+			'control_flex_grow'    => array(),
 			'operations'           => $operations,
 			// Receipt contract: every pass records the context fallback losses once
 			// per context artifact the overlay carries (front end and editor).
@@ -502,7 +504,23 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @phpstan-param Surface_Pass $pass
 	 */
 	private static function present( array &$pass, array $destinations, array $styles, int $index, string $role, ?array $condition, bool $emit_resets = true ): void {
-		self::compile_presentation_destinations( $destinations, $styles, $index, $role, $condition, $pass['declared']['prefix'], $pass['rules'], $pass['operations'], $pass['losses'], $emit_resets );
+		$grow = self::flex_grow( $styles );
+		if ( 'control' === $role && null === $condition ) {
+			$pass['control_flex_grow'][ $index ] = $grow ?? 0.0;
+		}
+		$grow ??= 'control' === $role ? ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) : 0.0;
+		self::compile_presentation_destinations( $destinations, $styles, $index, $role, $condition, $pass['declared']['prefix'], $pass['rules'], $pass['operations'], $pass['losses'], $emit_resets, $grow );
+	}
+
+	/** The flex grow factor styles state, or null when they leave it to the cascade. */
+	private static function flex_grow( array $styles ): ?float {
+		if ( isset( $styles['flex_grow'] ) && is_numeric( $styles['flex_grow'] ) ) {
+			return (float) $styles['flex_grow'];
+		}
+		if ( ! is_string( $styles['flex'] ?? null ) ) {
+			return null;
+		}
+		return preg_match( '/^([0-9]+(?:\.[0-9]+)?)(?:\s|$)/', $styles['flex'], $flex ) ? (float) $flex[1] : 0.0;
 	}
 
 	/**
@@ -1117,7 +1135,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$native_safe = ( str_contains( $selector, '.ssi-native-form-topology' ) && self::safe_selector( $selector, $scope ) )
 				|| ( in_array( substr( $selector, strlen( $scope ) ), array( ' .ssi-native-control-shell', ...array_keys( self::NATIVE_PASSTHROUGH ), self::SURFACES[ self::SURFACE_FRONT_END ]['container_passthrough'][0]['suffix'] ), true ) && 'display:contents' === $matches[2] );
 		}
-		if ( ! preg_match( '/^' . $scope_selector . '$/D', $matches[1] ) && ! $native_safe ) {
+		$unguarded_selector = preg_replace( '/:not\(:has\(\.ssi-node-[a-f0-9]{12}(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
+		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])' ), '', $unguarded_selector );
+		if ( ! preg_match( '/^' . $scope_selector . '$/D', $unguarded_selector ) && ! $native_safe ) {
 			return false;
 		}
 		$layout_allowed       = array( 'display', 'float', 'width', 'height', 'grid-template-columns', 'grid-template-rows', 'gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap', 'align-items', 'align-content', 'justify-content', 'align-self', 'justify-self', 'order', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-column', 'grid-row', 'grid-area', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'position', 'z-index', 'pointer-events', ...array_values( self::box_property_map() ) );
@@ -1578,9 +1598,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	}
 
 	/** Compile one adapter-owned destination without knowing its provider or markup. */
-	private static function compile_presentation_destinations( array $destinations, array $styles, int $index, string $role, ?array $condition, string $prefix, array &$rules, array &$operations, array &$losses, bool $emit_resets = true ): void {
+	private static function compile_presentation_destinations( array $destinations, array $styles, int $index, string $role, ?array $condition, string $prefix, array &$rules, array &$operations, array &$losses, bool $emit_resets = true, float $grow = 0.0 ): void {
 		$represented = array();
 		$state       = 'state' === ( $condition['kind'] ?? null );
+		$is_submit   = (bool) array_filter( $destinations, static fn( array $destination ): bool => str_contains( $destination['selector'], 'wp-block-button__link' ) || str_ends_with( $destination['selector'], ' .rich-text' ) );
 		// The provider adds a flex item around the source button. Its percentage
 		// width must resolve against a full row, not a shrink-to-fit label box.
 		if ( ! $state && isset( $styles['width'] ) && ( '100%' === $styles['width'] || null !== $condition ) ) {
@@ -1604,6 +1625,13 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$destination['selector'] = $destination['checked'];
 			}
 			$emit_styles = $styles;
+			// The provider field shell now occupies the source control's flex
+			// slot. Auto width on its non-flex-item child would instead use the
+			// native control's intrinsic width; let that child fill the slot. A
+			// responsive patch restating `width:auto` grows by the base factor.
+			if ( ! $is_submit && 'control' === $role && 'auto' === ( $styles['width'] ?? null ) && $grow > 0 && in_array( 'width', $destination['properties'], true ) && preg_match( '/ \.ssi-node-[a-f0-9]{12}$/D', $destination['selector'] ) ) {
+				$emit_styles['width'] = '100%';
+			}
 			if ( str_ends_with( (string) ( $destination['selector'] ?? '' ), ' > .wp-block-button__link' ) ) {
 				$emit_styles = array_diff_key( $styles, array_flip( array( 'position', 'inset', 'top', 'right', 'bottom', 'left' ) ) );
 				// The link is the source button's inner box, so its display is the
@@ -1650,8 +1678,34 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			if ( 'important' === ( $destination['priority'] ?? '' ) ) {
 				$declarations = array_map( static fn( string $declaration ): string => $declaration . '!important', $declarations );
 			}
-			$rule         = self::surface_selector( $prefix, self::authoritative_presentation_selector( $destination['selector'] ) ) . '{' . implode( ';', $declarations ) . '}';
-			$rules[]      = null === $condition || $state ? $rule : self::conditional_rule( $condition, $rule );
+			// Core saves native settings on the wrapper or its inner link, depending
+			// on the rendering surface. Imported paint and wrapper resets are only
+			// fallbacks: neither may defeat an explicit inspector setting.
+			// Ordinary provider declarations keep their existing cascade; only
+			// forced presentation needs exclusions to yield to inline settings.
+			$groups = array();
+			foreach ( $declarations as $declaration ) {
+				$property = explode( ':', $declaration, 2 )[0];
+				$guard    = '';
+				if ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'font' === $property || str_starts_with( $property, 'font-' ) ) ) {
+					$guard = ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])';
+				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'padding' === $property || str_starts_with( $property, 'padding-' ) ) ) {
+					$guard = ':not([style*="padding"])';
+				}
+				$groups[ $guard ][] = $declaration;
+			}
+			foreach ( $groups as $guard => $group ) {
+				$selector = self::authoritative_presentation_selector( $destination['selector'] );
+				if ( '' !== $guard && ! str_contains( $destination['selector'], 'wp-block-button__link' ) && ! str_ends_with( $destination['selector'], ' .rich-text' ) ) {
+					// Wrapper resets must yield too. Keep the provider's wrapper
+					// target intact and exclude only its explicitly styled instance.
+					$selector = preg_replace( '/^(\\.ssi-form-[a-f0-9]{12})/', '$1:not(:has(' . substr( $destination['selector'], strpos( $destination['selector'], ' ' ) + 1 ) . ':not(' . $guard . ')))', $selector, 1 );
+				} else {
+					$selector .= $guard;
+				}
+				$rule    = self::surface_selector( $prefix, $selector ) . '{' . implode( ';', $group ) . '}';
+				$rules[] = null === $condition || $state ? $rule : self::conditional_rule( $condition, $rule );
+			}
 			$operations[] = self::presentation_operation( $index, $role, $destination['selector'], null !== $condition && ! $state );
 			// A select restored to its native appearance draws its own chevron;
 			// the provider's decorative chevron inside the same hook then hides.

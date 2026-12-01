@@ -101,9 +101,9 @@ if ( in_array( '--legacy', $argv, true ) ) {
 	}
 	unset( $prepared );
 } else {
-	$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, $resolved, $plan['quality']['fallbacks'] );
+	$lifecycle = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, $resolved, $plan['quality']['fallbacks'] );
 }
-$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings( $lifecycle, $reports, $plan['quality']['fallbacks'], $resolved );
+$lifecycle = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $lifecycle, $reports, $plan['quality']['fallbacks'], $resolved );
 $bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $reports );
 $binding_reports = array();
 $diagnostics = array();

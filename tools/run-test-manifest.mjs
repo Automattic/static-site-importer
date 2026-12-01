@@ -100,7 +100,7 @@ export function validateManifest(candidate = manifest) {
 }
 
 export function discoverExecutableTests(directory = root) {
-  return execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "tests", "tools"], { cwd: directory, encoding: "utf8" })
+  return execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "tests", "tools", "lab"], { cwd: directory, encoding: "utf8" })
     .split("\0").filter(Boolean)
     // The index still lists unstaged deletions; validate the runnable working tree.
     .filter((path) => existsSync(resolve(directory, path)))
@@ -108,7 +108,7 @@ export function discoverExecutableTests(directory = root) {
 }
 
 function isExecutableTest(path) {
-  return (/^tests\/.*\.(?:php|cjs|mjs|js)$/).test(path) || /^tools\/.*\.test\.mjs$/.test(path)
+  return (/^tests\/.*\.(?:php|cjs|mjs|js)$/).test(path) || /^(?:tools|lab)\/.*\.test\.mjs$/.test(path)
 }
 
 function matches(pattern, path) {

@@ -210,12 +210,6 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 		if ( wp_mkdir_p( $root ) ) {
 			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $root );
 		}
-		// Sites upgraded from a release that stored checkpoints in the media
-		// library keep their expiry sweep until that tree drains.
-		$legacy = Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/lifecycle-checkpoints';
-		if ( $legacy !== $root && is_dir( $legacy ) ) {
-			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $legacy );
-		}
 	}
 
 	public static function current_owner(): string {
@@ -251,7 +245,7 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 	}
 
 	private static function binding( array $artifact, array $args, string $owner ): array {
-		unset( $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['plan_checkpoint'], $args['retain_compile_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['report'], $args['failed_plan_report_destination'], $args['failed_plan_artifact_prefix'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['_static_site_importer_lifecycle_reference_backed'], $args['import_run_id'], $args['source_route_aliases'] );
+		unset( $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['plan_checkpoint'], $args['retain_compile_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['report'], $args['failed_plan_report_destination'], $args['failed_plan_artifact_prefix'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['_static_site_importer_lifecycle_reference_backed'], $args['import_run_id'], $args['source_route_aliases'], $args['product_categories'], $args['store_pages'], $args['product_brands'] );
 		if ( is_array( $args['source_metadata']['collection'] ?? null ) ) {
 			unset( $args['source_metadata']['collection']['script_policy'] );
 			if ( empty( $args['source_metadata']['collection'] ) ) {

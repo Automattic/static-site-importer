@@ -322,7 +322,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 				}
 			}
 			if ( $id > 0 ) {
-				Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, $option );
+				Static_Site_Importer_Persistence_Journal::journal_option( $state, $option );
 				if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( $option, $id ) ) {
 					// ssi-error-class: operational
 					return new WP_Error( 'native_' . $option . '_not_applied' );
@@ -355,7 +355,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			'source' => $source,
 		);
 		if ( '' !== $tagline && '' === trim( (string) get_option( 'blogdescription', '' ) ) ) {
-			Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, 'blogdescription' );
+			Static_Site_Importer_Persistence_Journal::journal_option( $state, 'blogdescription' );
 			if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( 'blogdescription', sanitize_text_field( $tagline ) ) ) {
 				return new WP_Error( 'site_tagline_not_applied' );
 			}
@@ -643,14 +643,8 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		// their slug namespace with attachments. Reserve the planned page slugs
 		// so an image never takes its page's source route: core suffixes the
 		// attachment exactly as it would beside an existing page.
-		$page_slugs = array();
-		foreach ( $state['ordered_pages'] ?? array() as $page ) {
-			if ( 'page' === ( $page['post_type'] ?? 'page' ) && '' === ( $page['parent_source_path'] ?? '' ) ) {
-				$page_slugs[ (string) $page['slug'] ] = true;
-			}
-		}
-		$reserve_page_slugs = static fn( bool $bad, string $slug ): bool => $bad || isset( $page_slugs[ $slug ] );
-		add_filter( 'wp_unique_post_slug_is_bad_attachment_slug', $reserve_page_slugs, 10, 2 );
+		require_once __DIR__ . '/class-static-site-importer-route-slug-reservation.php';
+		$release_route_slugs = Static_Site_Importer_Route_Slug_Reservation::reserve( $state['ordered_pages'] ?? array() );
 		try {
 			$writes = array_column( $state['resolved']['writes'], null, 'target_path' );
 			foreach ( $assets as $asset ) {
@@ -769,7 +763,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			}
 			return $resolutions;
 		} finally {
-			remove_filter( 'wp_unique_post_slug_is_bad_attachment_slug', $reserve_page_slugs, 10 );
+			$release_route_slugs();
 			foreach ( $files as $file ) {
 				wp_delete_file( $file );
 				$parent = dirname( $file );
@@ -881,6 +875,60 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			'target_path' => (string) ( $asset['target_path'] ?? '' ),
 			'message'     => sprintf( 'The image %1$s could not be added to the Media Library (%2$s); it is served from the theme instead.', (string) ( $asset['source_path'] ?? '' ), $reason ),
 		);
+	}
+
+	/**
+	 * Create (or reuse) the Media Library attachment for one plan image that a
+	 * runtime entity (a seeded product) consumes before pages materialize.
+	 *
+	 * Uses the exact identity, SVG admission and capture-record rules of
+	 * resolve_plan_assets(), so page content materialized later in the same
+	 * import binds this same attachment instead of creating a second one.
+	 *
+	 * @param string                   $theme_dir   Prepared theme directory (only its basename scopes identity).
+	 * @param string                   $target_path Plan asset target path.
+	 * @param string                   $bytes       Verified plan bytes for that path.
+	 * @param string                   $alt         Alt text for a new attachment.
+	 * @param array<string,mixed>|null $record      Capture record for the plan asset, if any.
+	 * @return array{id:int,created:bool} Attachment id (0 when refused) and whether this call created it.
+	 */
+	public static function plan_image_attachment( string $theme_dir, string $target_path, string $bytes, string $alt, ?array $record = null ): array {
+		$none = array(
+			'id'      => 0,
+			'created' => false,
+		);
+		if ( '' === $bytes || '' === $theme_dir || ! function_exists( 'wp_insert_attachment' ) ) {
+			return $none;
+		}
+		$root = get_temp_dir() . 'ssi-media-' . wp_generate_uuid4();
+		$dir  = $root . '/' . basename( $theme_dir );
+		$file = $dir . '/' . $target_path;
+		if ( ! wp_mkdir_p( dirname( $file ) ) || false === file_put_contents( $file, $bytes ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary staging of verified plan bytes.
+			return $none;
+		}
+		$state = array( 'applied' => array( 'attachments' => array() ) );
+		if ( is_array( $record ) ) {
+			$state['staged_resource_records'][ $target_path ] = $record;
+		}
+		$attachments = array();
+		$by_hash     = array();
+		$error       = null;
+		try {
+			$id = self::attachment_from_source( $dir, $target_path, $alt, $state, $attachments, $by_hash, $error );
+		} finally {
+			wp_delete_file( $file );
+			$parent = dirname( $file );
+			while ( str_starts_with( $parent, $root ) && is_dir( $parent ) ) {
+				if ( ! @rmdir( $parent ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only empty temporary staging directories.
+					break;
+				}
+				$parent = dirname( $parent );
+			}
+		}
+		return null === $error && $id > 0 ? array(
+			'id'      => $id,
+			'created' => in_array( $id, $state['applied']['attachments'], true ),
+		) : $none;
 	}
 
 	/** Create (or reuse) the attachment for one theme-relative image file. */

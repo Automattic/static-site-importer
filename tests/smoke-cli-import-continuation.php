@@ -75,7 +75,7 @@ $admit_normalized = static function ( array $source, ?object $reader ) {
 };
 // A CLI request bundle through the same normalization and admission as REST and staged ZIPs.
 $admit_bundle = static function ( string $directory ) use ( $admit_normalized ) {
-	$bundle = static_site_importer_cli_request_bundle_files( $directory );
+	$bundle = Static_Site_Importer_Request_Bundle::files( $directory );
 	return is_wp_error( $bundle ) ? $bundle : $admit_normalized( array( 'files' => $bundle['files'] ), $bundle['payload_reader'] );
 };
 // Left out of the import with exactly one finding for the path.
@@ -181,7 +181,7 @@ file_put_contents(
 $bundle_input = static_site_importer_cli_import_input( array(), array( 'request' => $bundle_request ) );
 $bundle_real_dir = realpath( $bundle_dir );
 $assert( is_array( $bundle_input ) && $bundle_real_dir === ( $bundle_input['_cli_request_bundle_dir'] ?? '' ), 'request-bundle-registers-directory' );
-$assert( realpath( $bundle_source ) === static_site_importer_cli_request_bundle_path( $bundle_request, 'request-bundle:source' ), 'request-bundle-resolves-source' );
+$assert( realpath( $bundle_source ) === Static_Site_Importer_Request_Bundle::path( $bundle_request, 'request-bundle:source' ), 'request-bundle-resolves-source' );
 $resolved_bundle = apply_filters( 'static_site_importer_resolve_source_reference', null, 'request-bundle:source', 'files' );
 $bundle_files    = array_column( $resolved_bundle['source']['files'] ?? array(), null, 'path' );
 $assert( isset( $bundle_files['index.html'] ), 'request-bundle-registers-opaque-resolver' );
@@ -190,8 +190,8 @@ $assert( isset( $bundle_files[ $word_path ] ) && strlen( $word_bytes ) === $bund
 if ( isset( $bundle_files[ $word_path ] ) ) {
 	$assert( $word_bytes === $resolved_bundle['payload_reader']->read( $bundle_files[ $word_path ]['payload_reference'] ), 'request-bundle-reader-retains-portable-word-bytes' );
 }
-$assert( ! static_site_importer_cli_request_bundle_is_read_source( $word_path ), 'request-bundle-budgets-word-as-opaque-media' );
-$assert( 104857600 === static_site_importer_cli_request_bundle_file_byte_limit( $word_path, static_site_importer_cli_request_bundle_limits(), 0 ), 'request-bundle-bounds-word-by-media-file-cap' );
+$assert( ! Static_Site_Importer_Request_Bundle::is_read_source( $word_path ), 'request-bundle-budgets-word-as-opaque-media' );
+$assert( 104857600 === Static_Site_Importer_Request_Bundle::file_byte_limit( $word_path, Static_Site_Importer_Request_Bundle::limits(), 0 ), 'request-bundle-bounds-word-by-media-file-cap' );
 $projected_bundle = Static_Site_Importer_Portable_Source_Manifest::project(
 	array( 'files' => $resolved_bundle['source']['files'] ),
 	$resolved_bundle['payload_reader']
@@ -244,7 +244,7 @@ $resolved_staged = apply_filters( 'static_site_importer_resolve_source_reference
 $staged_paths    = array_column( $resolved_staged['source']['files'] ?? array(), 'path' );
 sort( $staged_paths );
 $assert( is_array( $staged_input ) && array( 'capture-receipt.json', 'index.html', 'media/mark.svg' ) === $staged_paths, 'request-bundle-declared-capture-receipt-keeps-the-staged-artifact-root' );
-$escaped_capture = static_site_importer_cli_prepare_request_bundle( array( 'source' => array( 'type' => 'files', 'ref' => 'request-bundle:capture' ) ), $capture_request );
+$escaped_capture = Static_Site_Importer_Request_Bundle::prepare( array( 'source' => array( 'type' => 'files', 'ref' => 'request-bundle:capture' ) ), $capture_request );
 $assert( is_wp_error( $escaped_capture ) && 'static_site_importer_cli_capture_website_root_invalid' === $escaped_capture->get_error_code(), 'request-bundle-capture-root-rejects-escaping-website-root' );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $capture_bundle_dir, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $item ) {
 	$item->isDir() ? rmdir( $item->getPathname() ) : unlink( $item->getPathname() );
@@ -283,7 +283,7 @@ rmdir( $report_bundle_dir );
 
 $figma_source = $bundle_dir . '/design.fig';
 file_put_contents( $figma_source, 'figma bytes' );
-$figma_bundle_input = static_site_importer_cli_prepare_request_bundle(
+$figma_bundle_input = Static_Site_Importer_Request_Bundle::prepare(
 	array( 'source' => array( 'type' => 'figma', 'ref' => 'request-bundle:design.fig' ) ),
 	$bundle_request
 );
@@ -294,13 +294,13 @@ $assert( is_string( $bundle_step ) && $bundle_real_dir === dirname( $bundle_step
 if ( is_string( $bundle_step ) ) {
 	unlink( $bundle_step );
 }
-$traversal = static_site_importer_cli_request_bundle_path( $bundle_request, 'request-bundle:../source' );
+$traversal = Static_Site_Importer_Request_Bundle::path( $bundle_request, 'request-bundle:../source' );
 $assert( is_wp_error( $traversal ) && 'static_site_importer_cli_request_bundle_invalid' === $traversal->get_error_code(), 'request-bundle-rejects-traversal' );
-$missing_source = static_site_importer_cli_request_bundle_path( $bundle_request, 'request-bundle:missing' );
+$missing_source = Static_Site_Importer_Request_Bundle::path( $bundle_request, 'request-bundle:missing' );
 $assert( is_wp_error( $missing_source ), 'request-bundle-rejects-missing-source' );
 $bundle_link = $bundle_dir . '/linked';
 symlink( $bundle_source, $bundle_link );
-$linked_source = static_site_importer_cli_request_bundle_path( $bundle_request, 'request-bundle:linked' );
+$linked_source = Static_Site_Importer_Request_Bundle::path( $bundle_request, 'request-bundle:linked' );
 $assert( is_wp_error( $linked_source ), 'request-bundle-rejects-symlink' );
 unlink( $bundle_link );
 unlink( $figma_source );
@@ -320,7 +320,7 @@ try {
 	$cursor_bytes = file_get_contents( __DIR__ . '/fixtures/cursor.cur' );
 	file_put_contents( $cursor_bundle_dir . '/index.html', '<main style="cursor:url(assets/pointer.cur),pointer">Cursor</main>' );
 	file_put_contents( $cursor_bundle_dir . '/assets/pointer.cur', $cursor_bytes );
-	$cursor_bundle = static_site_importer_cli_request_bundle_files( $cursor_bundle_dir );
+	$cursor_bundle = Static_Site_Importer_Request_Bundle::files( $cursor_bundle_dir );
 	$cursor_files  = is_array( $cursor_bundle ) ? array_column( $cursor_bundle['files'], null, 'path' ) : array();
 	$assert( isset( $cursor_files['index.html'], $cursor_files['assets/pointer.cur'] ), 'request-bundle-retains-static-cursor-assets' );
 	if ( isset( $cursor_files['assets/pointer.cur'] ) ) {
@@ -349,7 +349,7 @@ for ( $index = 0; $index < 500; ++$index ) {
 for ( $index = 0; $index < 4600; ++$index ) {
 	file_put_contents( $bounded_bundle_dir . '/photo-' . $index . '.jpg', 'x' );
 }
-$bounded_bundle = static_site_importer_cli_request_bundle_files( $bounded_bundle_dir );
+$bounded_bundle = Static_Site_Importer_Request_Bundle::files( $bounded_bundle_dir );
 $assert( is_array( $bounded_bundle ) && 5101 === count( $bounded_bundle['files'] ?? array() ), 'request-bundle-retains-files-above-compiler-default' );
 $assert(
 	array(
@@ -430,7 +430,7 @@ mkdir( $count_limit_dir );
 for ( $index = 0; $index <= 5000; ++$index ) {
 	file_put_contents( $count_limit_dir . '/asset-' . $index . '.css', '' );
 }
-$count_limit = static_site_importer_cli_request_bundle_files( $count_limit_dir );
+$count_limit = Static_Site_Importer_Request_Bundle::files( $count_limit_dir );
 $assert( is_wp_error( $count_limit ) && 'static_site_importer_cli_request_bundle_file_limit_exceeded' === $count_limit->get_error_code(), 'request-bundle-rejects-file-count-over-hard-boundary' );
 foreach ( scandir( $count_limit_dir ) as $entry ) {
 	if ( '.' !== $entry && '..' !== $entry ) {
@@ -456,16 +456,16 @@ file_put_contents(
 	. '<script type="text/javascript">console.log(1);</script>'
 	. '</head><body></body></html>'
 );
-$assert( 2 === count( static_site_importer_cli_inline_expansion_keys( $expansion_page ) ), 'inline-expansion-reserves-only-blocks-blocks-engine-expands' );
+$assert( 2 === count( Static_Site_Importer_Request_Bundle::inline_expansion_keys( $expansion_page ) ), 'inline-expansion-reserves-only-blocks-blocks-engine-expands' );
 
 // A document with no expandable stylesheet still reserves one slot, because
 // spacing authored on <body> is carried as generated CSS.
 file_put_contents( $expansion_page, '<html><head><style></style></head><body style="margin:3rem"></body></html>' );
-$assert( 1 === count( static_site_importer_cli_inline_expansion_keys( $expansion_page ) ), 'inline-expansion-keeps-a-slot-for-generated-body-spacing-css' );
+$assert( 1 === count( Static_Site_Importer_Request_Bundle::inline_expansion_keys( $expansion_page ) ), 'inline-expansion-keeps-a-slot-for-generated-body-spacing-css' );
 
 // A page that expands into nothing reserves nothing.
 file_put_contents( $expansion_page, '<html><head><style></style><script src="vendor.js"></script></head><body></body></html>' );
-$assert( 0 === count( static_site_importer_cli_inline_expansion_keys( $expansion_page ) ), 'inline-expansion-reserves-nothing-for-a-page-that-expands-into-nothing' );
+$assert( 0 === count( Static_Site_Importer_Request_Bundle::inline_expansion_keys( $expansion_page ) ), 'inline-expansion-reserves-nothing-for-a-page-that-expands-into-nothing' );
 
 // A capture whose pages are dense with non-expanding blocks must be accepted.
 unlink( $expansion_page );
@@ -475,7 +475,7 @@ for ( $index = 0; $index < 40; ++$index ) {
 		'<html><head>' . str_repeat( '<style></style>', 60 ) . '<style type="text/css">.a{color:red}</style></head><body></body></html>'
 	);
 }
-$expansion_bundle = static_site_importer_cli_request_bundle_files( $expansion_dir );
+$expansion_bundle = Static_Site_Importer_Request_Bundle::files( $expansion_dir );
 $assert( ! is_wp_error( $expansion_bundle ), 'request-bundle-accepts-pages-dense-with-non-expanding-blocks' );
 // Blocks Engine content-addresses expansions: one stylesheet body repeated on
 // every page is one generated file, not one per page.
@@ -492,7 +492,7 @@ mkdir( $file_limit_dir );
 $file_limit_handle = fopen( $file_limit_dir . '/asset.css', 'w' );
 ftruncate( $file_limit_handle, 10485761 );
 fclose( $file_limit_handle );
-$file_limit = static_site_importer_cli_request_bundle_files( $file_limit_dir );
+$file_limit = Static_Site_Importer_Request_Bundle::files( $file_limit_dir );
 $assert( is_wp_error( $file_limit ) && 'static_site_importer_cli_request_bundle_file_too_large' === $file_limit->get_error_code(), 'request-bundle-rejects-file-bytes-over-hard-boundary' );
 $assert( str_contains( $file_limit->get_error_message(), '10 MiB' ), 'request-bundle-parsed-file-rejection-message-reports-the-parse-limit-it-exceeded' );
 unlink( $file_limit_dir . '/asset.css' );
@@ -507,7 +507,7 @@ $media_bundle_dir  = realpath( $media_bundle_dir );
 $media_clip_handle = fopen( $media_bundle_dir . '/clip.mp4', 'w' );
 ftruncate( $media_clip_handle, 13600000 );
 fclose( $media_clip_handle );
-$media_bundle = static_site_importer_cli_request_bundle_files( $media_bundle_dir );
+$media_bundle = Static_Site_Importer_Request_Bundle::files( $media_bundle_dir );
 $media_files  = is_array( $media_bundle ) ? array_column( $media_bundle['files'], null, 'path' ) : array();
 $assert( ! is_wp_error( $media_bundle ) && isset( $media_files['clip.mp4'] ) && 13600000 === $media_files['clip.mp4']['payload_reference']['bytes'], 'request-bundle-accepts-a-media-file-above-the-old-flat-per-file-cap-when-the-aggregate-budget-allows' );
 unlink( $media_bundle_dir . '/clip.mp4' );
@@ -519,7 +519,7 @@ rmdir( $media_bundle_dir );
 $parsed_over_cap_dir = sys_get_temp_dir() . '/ssi-request-bundle-parsed-' . bin2hex( random_bytes( 6 ) );
 mkdir( $parsed_over_cap_dir );
 file_put_contents( $parsed_over_cap_dir . '/index.html', '<html><body>' . str_repeat( 'a', 10485761 ) . '</body></html>' );
-$parsed_over_cap = static_site_importer_cli_request_bundle_files( $parsed_over_cap_dir );
+$parsed_over_cap = Static_Site_Importer_Request_Bundle::files( $parsed_over_cap_dir );
 $assert( is_wp_error( $parsed_over_cap ) && 'static_site_importer_cli_request_bundle_file_too_large' === $parsed_over_cap->get_error_code(), 'request-bundle-still-rejects-a-parsed-html-file-above-the-parse-cap' );
 $assert( str_contains( $parsed_over_cap->get_error_message(), '10 MiB' ), 'request-bundle-parsed-html-rejection-message-reports-the-parse-limit' );
 unlink( $parsed_over_cap_dir . '/index.html' );
@@ -538,7 +538,7 @@ for ( $index = 0; $index < 6; ++$index ) {
 	ftruncate( $hero_handle, 47185920 );
 	fclose( $hero_handle );
 }
-$media_aggregate = static_site_importer_cli_request_bundle_files( $media_aggregate_dir );
+$media_aggregate = Static_Site_Importer_Request_Bundle::files( $media_aggregate_dir );
 $assert( ! is_wp_error( $media_aggregate ) && 7 === count( $media_aggregate['files'] ?? array() ), 'request-bundle-admits-media-past-the-aggregate-budget-for-parsed-sources' );
 foreach ( scandir( $media_aggregate_dir ) as $entry ) {
 	if ( '.' !== $entry && '..' !== $entry ) {
@@ -560,7 +560,7 @@ $declared_reports = array( 'capture-receipt.json', 'asset-evidence.json' );
 file_put_contents( $report_dir . '/website/index.html', '<main><h1>Ghestilistes</h1></main>' );
 file_put_contents( $report_dir . '/capture-receipt.json', '{"schema":"blocks-engine-capture/capture-receipt/v1"}' );
 file_put_contents( $report_dir . '/asset-evidence.json', '{"assets":"' . str_repeat( 'x', 10666142 - 13 ) . '"}' );
-$report_bundle = static_site_importer_cli_request_bundle_files( $report_dir, $declared_reports );
+$report_bundle = Static_Site_Importer_Request_Bundle::files( $report_dir, $declared_reports );
 $report_files  = is_array( $report_bundle ) ? array_column( $report_bundle['files'], null, 'path' ) : array();
 $assert( ! is_wp_error( $report_bundle ) && isset( $report_files['asset-evidence.json'] ) && 10666142 === $report_files['asset-evidence.json']['payload_reference']['bytes'], 'request-bundle-admits-a-declared-capture-report-above-the-parse-budget' );
 $assert(
@@ -570,7 +570,7 @@ $assert(
 
 // The declaration, not the extension or the directory, decides the budget: the
 // very same file is still refused as page source when no manifest declares it.
-$undeclared_report = static_site_importer_cli_request_bundle_files( $report_dir );
+$undeclared_report = Static_Site_Importer_Request_Bundle::files( $report_dir );
 $assert( is_wp_error( $undeclared_report ) && 'static_site_importer_cli_request_bundle_file_too_large' === $undeclared_report->get_error_code(), 'request-bundle-still-budgets-an-undeclared-json-file-as-page-source' );
 
 // Growth past the report budget is still refused, under its own error code and
@@ -582,7 +582,7 @@ file_put_contents( $over_report_dir . '/index.html', '<main>Report budget</main>
 $over_report_handle = fopen( $over_report_dir . '/asset-evidence.json', 'w' );
 ftruncate( $over_report_handle, 33554433 );
 fclose( $over_report_handle );
-$over_report = static_site_importer_cli_request_bundle_files( $over_report_dir, array( 'asset-evidence.json' ) );
+$over_report = Static_Site_Importer_Request_Bundle::files( $over_report_dir, array( 'asset-evidence.json' ) );
 $assert( is_wp_error( $over_report ) && 'static_site_importer_cli_request_bundle_report_file_too_large' === $over_report->get_error_code(), 'request-bundle-refuses-a-declared-report-past-the-report-budget-under-its-own-code' );
 $assert( str_contains( $over_report->get_error_message(), 'asset-evidence.json' ) && str_contains( $over_report->get_error_message(), '32 MiB' ), 'request-bundle-report-rejection-message-names-the-report-and-its-limit' );
 
@@ -596,7 +596,7 @@ fclose( $report_aggregate_handle );
 $report_overflow_handle = fopen( $over_report_dir . '/cleanup-evidence.json', 'w' );
 ftruncate( $report_overflow_handle, 1 );
 fclose( $report_overflow_handle );
-$report_aggregate = static_site_importer_cli_request_bundle_files( $over_report_dir, array( 'asset-evidence.json', 'diagnostics.json', 'cleanup-evidence.json' ) );
+$report_aggregate = Static_Site_Importer_Request_Bundle::files( $over_report_dir, array( 'asset-evidence.json', 'diagnostics.json', 'cleanup-evidence.json' ) );
 $assert( is_wp_error( $report_aggregate ) && 'static_site_importer_cli_request_bundle_report_total_too_large' === $report_aggregate->get_error_code(), 'request-bundle-rejects-the-report-aggregate-independently' );
 $assert( is_wp_error( $report_aggregate ) && str_contains( $report_aggregate->get_error_message(), '67108865 bytes' ) && str_contains( $report_aggregate->get_error_message(), '64 MiB aggregate report budget' ), 'request-bundle-report-aggregate-rejection-reports-total-and-budget' );
 foreach ( scandir( $over_report_dir ) as $entry ) {
@@ -611,7 +611,7 @@ rmdir( $over_report_dir );
 $report_source_handle = fopen( $report_dir . '/website/huge.html', 'w' );
 ftruncate( $report_source_handle, 10485761 );
 fclose( $report_source_handle );
-$report_source = static_site_importer_cli_request_bundle_files( $report_dir, $declared_reports );
+$report_source = Static_Site_Importer_Request_Bundle::files( $report_dir, $declared_reports );
 $assert( is_wp_error( $report_source ) && 'static_site_importer_cli_request_bundle_file_too_large' === $report_source->get_error_code(), 'request-bundle-still-refuses-oversized-page-source-beside-a-declared-report' );
 $assert( str_contains( $report_source->get_error_message(), '10 MiB' ), 'request-bundle-page-source-rejection-beside-a-report-still-reports-the-parse-limit' );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $report_dir, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $report_item ) {
@@ -660,7 +660,7 @@ foreach ( $large_reports as $large_report ) {
 $large_overflow = static_site_importer_cli_import_input( array(), array( 'request' => $large_request ) );
 $assert( is_wp_error( $large_overflow ) && 'static_site_importer_cli_request_bundle_report_total_too_large' === $large_overflow->get_error_code(), 'large-capture-public-request-rejects-scaled-aggregate' );
 $assert( is_wp_error( $large_overflow ) && str_contains( $large_overflow->get_error_message(), '143000000 bytes' ) && str_contains( $large_overflow->get_error_message(), '128 MiB aggregate report budget' ), 'large-capture-aggregate-error-names-full-total-and-scaled-budget' );
-$assert( 83886080 === static_site_importer_cli_request_bundle_limits( 20 )['max_report_total_bytes'], 'report-budget-scales-per-route-before-hard-ceiling' );
+$assert( 83886080 === Static_Site_Importer_Request_Bundle::limits( 20 )['max_report_total_bytes'], 'report-budget-scales-per-route-before-hard-ceiling' );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $large_capture, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $large_item ) {
 	$large_item->isDir() ? rmdir( $large_item->getPathname() ) : unlink( $large_item->getPathname() );
 }
@@ -668,13 +668,13 @@ rmdir( $large_capture );
 
 // Blocks Engine hydrates a declared report too, so the two sides must agree on
 // the budget that bounds it, exactly as they agree on the read-source rule.
-$assert( static_site_importer_cli_request_bundle_declared_reports( array( './asset-evidence.json', '../escape.json', '/abs.json', 42 ) ) === array( 'asset-evidence.json' => true ), 'request-bundle-reads-the-report-declaration-as-safe-relative-paths-only' );
+$assert( Static_Site_Importer_Request_Bundle::declared_reports( array( './asset-evidence.json', '../escape.json', '/abs.json', 42 ) ) === array( 'asset-evidence.json' => true ), 'request-bundle-reads-the-report-declaration-as-safe-relative-paths-only' );
 $artifact_path_class = 'Automattic\\BlocksEngine\\PhpTransformer\\Path\\ArtifactPath';
 if ( class_exists( $artifact_path_class ) ) {
 	foreach ( array( './asset-evidence.json', '../escape.json', '/abs.json', 'reports//a.json', 'asset-evidence.json' ) as $declared_path ) {
 		$blocks_engine_path = (string) $artifact_path_class::safeRelativePath( $declared_path );
 		$assert(
-			array_keys( static_site_importer_cli_request_bundle_declared_reports( array( $declared_path ) ) ) === ( '' === $blocks_engine_path ? array() : array( $blocks_engine_path ) ),
+			array_keys( Static_Site_Importer_Request_Bundle::declared_reports( array( $declared_path ) ) ) === ( '' === $blocks_engine_path ? array() : array( $blocks_engine_path ) ),
 			'request-bundle-tracks-the-blocks-engine-report-declaration-rule-for-' . $declared_path
 		);
 	}
@@ -690,14 +690,14 @@ foreach ( $blocks_engine_parsed_extensions as $extension ) {
 		// Never reaches a budget: a non-static source is refused outright.
 		continue;
 	}
-	$assert( static_site_importer_cli_request_bundle_is_read_source( 'source.' . $extension ), 'request-bundle-budgets-' . $extension . '-as-a-read-source' );
+	$assert( Static_Site_Importer_Request_Bundle::is_read_source( 'source.' . $extension ), 'request-bundle-budgets-' . $extension . '-as-a-read-source' );
 }
 $normalizer_class = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactNormalizer';
 if ( class_exists( $normalizer_class ) && ( new ReflectionClass( $normalizer_class ) )->hasConstant( 'REFERENCE_TEXT_EXTENSIONS' ) ) {
 	$assert( constant( $normalizer_class . '::REFERENCE_TEXT_EXTENSIONS' ) === $blocks_engine_parsed_extensions, 'request-bundle-tracks-the-blocks-engine-read-source-rule' );
 }
 foreach ( array( 'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp4', 'webm', 'mp3', 'wav', 'ogg', 'pdf', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'ico', 'cur', 'bmp' ) as $extension ) {
-	$assert( ! static_site_importer_cli_request_bundle_is_read_source( 'media.' . $extension ), 'request-bundle-budgets-' . $extension . '-as-media' );
+	$assert( ! Static_Site_Importer_Request_Bundle::is_read_source( 'media.' . $extension ), 'request-bundle-budgets-' . $extension . '-as-media' );
 }
 
 // The wider media ceiling never loosens the static-content decision: a
@@ -718,7 +718,7 @@ mkdir( $redirects_bundle_dir );
 $redirects_bundle_dir = realpath( $redirects_bundle_dir );
 file_put_contents( $redirects_bundle_dir . '/index.html', '<main>Home</main>' );
 file_put_contents( $redirects_bundle_dir . '/_redirects', "/blog.html  /blog/index.html  301\n" );
-$redirects_bundle = static_site_importer_cli_request_bundle_files( $redirects_bundle_dir );
+$redirects_bundle = Static_Site_Importer_Request_Bundle::files( $redirects_bundle_dir );
 $redirects_files  = is_array( $redirects_bundle ) ? array_column( $redirects_bundle['files'], 'path' ) : array();
 $assert( is_array( $redirects_bundle ) && in_array( '_redirects', $redirects_files, true ), 'request-bundle-accepts-root-redirects-manifest' );
 file_put_contents( $redirects_bundle_dir . '/evil', 'payload' );
@@ -748,7 +748,7 @@ $oversized_redirects = fopen( $named_bundle_dir . '/_redirects', 'w' );
 ftruncate( $oversized_redirects, Static_Site_Importer_Content_Policy::REDIRECTS_MANIFEST_MAX_BYTES + 1 );
 fclose( $oversized_redirects );
 $oversized_rejection = $admit_bundle( $named_bundle_dir );
-$assert( is_wp_error( $oversized_rejection ) && 'static_site_importer_executable_source_rejected' === $oversized_rejection->get_error_code(), 'request-bundle-oversized-redirects-manifest-fails-closed' );
+$assert( is_wp_error( $oversized_rejection ) && 'static_site_importer_redirects_manifest_too_large' === $oversized_rejection->get_error_code(), 'request-bundle-oversized-redirects-manifest-fails-closed' );
 $assert( is_wp_error( $oversized_rejection ) && str_contains( $oversized_rejection->get_error_message(), '_redirects' ) && 'website/_redirects' === ( $oversized_rejection->get_error_data()['path'] ?? null ) && 'redirects_manifest_too_large' === ( $oversized_rejection->get_error_data()['reason_code'] ?? null ), 'request-bundle-oversized-redirects-rejection-names-the-path' );
 unlink( $named_bundle_dir . '/_redirects' );
 unlink( $named_bundle_dir . '/index.html' );
@@ -763,14 +763,14 @@ for ( $index = 0; $index < 26; ++$index ) {
 	ftruncate( $total_limit_handle, 10485760 );
 	fclose( $total_limit_handle );
 }
-$total_limit = static_site_importer_cli_request_bundle_files( $total_limit_dir );
+$total_limit = Static_Site_Importer_Request_Bundle::files( $total_limit_dir );
 $assert( is_wp_error( $total_limit ) && 'static_site_importer_cli_request_bundle_total_too_large' === $total_limit->get_error_code(), 'request-bundle-rejects-aggregate-bytes-over-hard-boundary' );
 // Media beside those parsed sources does not bring the aggregate forward: the
 // same 260 MiB of CSS is what refuses the bundle, not the media next to it.
 $total_limit_media_handle = fopen( $total_limit_dir . '/clip.mp4', 'w' );
 ftruncate( $total_limit_media_handle, 94371840 );
 fclose( $total_limit_media_handle );
-$total_limit_with_media = static_site_importer_cli_request_bundle_files( $total_limit_dir );
+$total_limit_with_media = Static_Site_Importer_Request_Bundle::files( $total_limit_dir );
 $assert( is_wp_error( $total_limit_with_media ) && 'static_site_importer_cli_request_bundle_total_too_large' === $total_limit_with_media->get_error_code(), 'request-bundle-charges-the-parsed-aggregate-to-parsed-sources-alone' );
 foreach ( scandir( $total_limit_dir ) as $entry ) {
 	if ( '.' !== $entry && '..' !== $entry ) {
@@ -1002,6 +1002,19 @@ $bounded = static_site_importer_cli_run_import_host(
 );
 $assert( 'failed' === ( $bounded['status'] ?? '' ) && 2 === ( $bounded['steps'] ?? 0 ), 'bound-exceeded-steps' );
 $assert( 'static_site_importer_cli_continuation_bound_exceeded' === ( $bounded['response']['error']['code'] ?? '' ), 'bound-exceeded-code' );
+$resumable = static_site_importer_cli_run_import_host(
+	array( 'source' => array( 'type' => 'zip' ) ),
+	static fn (): array => array(
+		'success'      => true,
+		'continuation' => true,
+		'import_id'    => 'opaque-bounded-id',
+	),
+	1,
+	null,
+	"wp static-site-importer import '/tmp/site.zip' --import-id=<import-id>"
+);
+$assert( "wp static-site-importer import '/tmp/site.zip' --import-id=opaque-bounded-id" === ( $resumable['resume_command'] ?? '' ), 'bound-exceeded-receipt-names-the-resume-command' );
+$assert( ! isset( static_site_importer_cli_import_receipt( static_site_importer_cli_import_error( 'x', 'y' ), 1, 'wp static-site-importer import --import-id=<import-id>' )['resume_command'] ), 'non-resumable-failure-has-no-resume-command' );
 
 $stalled = static_site_importer_cli_run_import_host(
 	array( 'source' => array( 'type' => 'zip' ) ),
@@ -1056,6 +1069,12 @@ $resume_command = static_site_importer_cli_import_resume_command(
 	'opaque-resume-id'
 );
 $assert( "wp static-site-importer import --url='https://example.com/' --slug='example' --activate --import-id=opaque-resume-id" === $resume_command, 'resume-command-preserves-import-arguments-and-omits-host-controls' );
+$path_resume_command = static_site_importer_cli_import_resume_command( array( 'name' => 'Acme', 'activate' => false, 'state' => '/tmp/state.json' ), 'opaque-path-id', array( '/nonexistent/capture' ) );
+$assert( "wp static-site-importer import '/nonexistent/capture' --name='Acme' --no-activate --import-id=opaque-path-id" === $path_resume_command, 'resume-command-carries-the-source-path-and-negated-flags' );
+$path_conflict = static_site_importer_cli_import_input( array( '/tmp' ), array( 'request' => '/tmp/request.json' ) );
+$assert( is_wp_error( $path_conflict ) && 'static_site_importer_cli_request_conflict' === $path_conflict->get_error_code(), 'source-path-conflicts-with-request' );
+$missing_path = static_site_importer_cli_import_input( array( '/nonexistent/ssi-source' ), array() );
+$assert( is_wp_error( $missing_path ) && 'static_site_importer_cli_source_not_found' === $missing_path->get_error_code(), 'missing-source-path-is-rejected' );
 
 $decoded = static_site_importer_cli_decode_import_step( "Deprecated: noise\n{\"success\":true,\"continuation\":false}\n" );
 $assert( true === ( $decoded['success'] ?? false ) && empty( $decoded['continuation'] ), 'fresh-process-decoding-selects-final-json-line' );

@@ -37,6 +37,7 @@ $index     = array(
 			'kind'      => 'term-archive',
 			'sourceUrl' => $origin . '/search/label/Food',
 			'path'      => '/' . $food_path,
+			'generated' => true,
 		),
 	),
 	'redirects' => array(),

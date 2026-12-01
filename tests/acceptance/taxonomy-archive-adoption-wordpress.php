@@ -19,7 +19,7 @@ if ( ! $release_package_mode ) {
 }
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 if ( $release_package_mode ) {
 	require_once '/wordpress/wp-content/plugins/static-site-importer/tests/acceptance/taxonomy-release-package-proof.php';
 	echo 'SSI-TAXONOMY-RELEASE-PACKAGE:' . wp_json_encode( ssi_taxonomy_release_package_proof() ) . "\n";
@@ -99,7 +99,7 @@ $before               = get_post( $frozen_id, ARRAY_A );
 $failure_args         = $args;
 $failure_args['slug'] = 'taxonomy-adoption-late-failure';
 $failure_args['inject_materialization_failure'] = 'theme_write_short';
-$failure                                        = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $failure_args );
+$failure                                        = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $failure_args );
 $after                   = get_post( $frozen_id, ARRAY_A );
 $restored_identity       = get_post_meta( $frozen_id, '_static_site_importer_reconciliation_identity', true );
 $failure_receipt_summary = array(
@@ -115,7 +115,7 @@ $assert(
 	'Late failure did not restore prior frozen archive content, route ancestry, status, and reconciliation ownership.'
 );
 
-$adopted = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $args );
+$adopted = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $args );
 $assert( 'completed' === ( $adopted['status'] ?? '' ) && 'draft' === get_post_status( $frozen_id ) && ! metadata_exists( 'post', $frozen_id, '_static_site_importer_reconciliation_identity' ), 'Reconciliation-matched frozen archive page was not retired on successful adoption.' );
 $archive_redirects = Static_Site_Importer_Redirection_Materializer::routes( $adopted, array() );
 $term_receipt      = $adopted['completed']['taxonomy_entities'][0];
@@ -130,7 +130,7 @@ wp_update_post(
 		'post_content' => $owner_body,
 	)
 );
-$rejected             = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $args );
+$rejected             = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $args );
 $remaining_owner_body = get_post_field( 'post_content', $frozen_id );
 $assert( 'rejected' === ( $rejected['status'] ?? '' ) && 'taxonomy_archive_route_conflict' === ( $rejected['errors'][0]['code'] ?? '' ), 'Destination-owned archive route was not rejected: ' . wp_json_encode( $rejected ) );
 $assert( 'publish' === get_post_status( $frozen_id ) && $owner_body === $remaining_owner_body && ! metadata_exists( 'post', $frozen_id, '_static_site_importer_reconciliation_identity' ), 'Destination-owned archive changed during conflict rejection.' );

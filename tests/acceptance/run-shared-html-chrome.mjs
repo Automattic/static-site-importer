@@ -20,12 +20,15 @@ if ( ! cli || ! released || ! parent || ( sourceOverride && ! compiler ) ) {
 for ( const path of [ cli, join( released, 'vendor/autoload.php' ), parent, ...( sourceOverride ? [ join( compiler, 'src/ArtifactCompiler/ArtifactCompiler.php' ) ] : [] ) ] ) {
 	if ( ! existsSync( path ) ) throw new Error( `Missing required input: ${ path }` );
 }
+const lock = JSON.parse( readFileSync( join( root, 'composer.lock' ), 'utf8' ) );
+const compilerVersion = lock.packages.find( ( entry ) => entry.name === 'automattic/blocks-engine-php-transformer' )?.version;
+if ( ! compilerVersion ) throw new Error( 'The PHP transformer is missing from composer.lock.' );
 cases: for ( const sourceRoot of [ '', 'website/' ] ) for ( const ingress of [ 'artifact', 'files', 'zip' ] ) {
 const evidence = mkdtempSync( join( resolve( parent ), 'shared-chrome-' ) );
 const config = JSON.parse( readFileSync( join( root, 'tests/acceptance/shared-html-chrome-codebox.json' ), 'utf8' ) );
 config.blueprint.steps[ 0 ].consts.SSI_SHARED_CHROME_CANDIDATE = sourceOverride;
 config.blueprint.steps[ 0 ].consts.SSI_SHARED_CHROME_RELEASED = releasedAcceptance;
-config.blueprint.steps[ 0 ].consts.SSI_SHARED_CHROME_COMPILER_VERSION = JSON.parse( readFileSync( join( root, 'composer.json' ), 'utf8' ) ).require[ 'automattic/blocks-engine-php-transformer' ];
+config.blueprint.steps[ 0 ].consts.SSI_SHARED_CHROME_COMPILER_VERSION = compilerVersion.replace( /^v/, '' );
 config.blueprint.steps[ 0 ].consts.SSI_SHARED_CHROME_ROOT = sourceRoot;
 config.blueprint.steps[ 0 ].consts.SSI_SHARED_CHROME_INGRESS = ingress;
 config.mounts = [

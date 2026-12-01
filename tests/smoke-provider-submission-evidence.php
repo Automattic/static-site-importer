@@ -67,9 +67,12 @@ $assert     = static function ( bool $condition, string $label, string $detail =
 };
 
 $receipt = array(
-	'schema'    => 'static-site-importer/materialization-receipt/v2',
-	'status'    => 'completed',
-	'plan_hash' => str_repeat( 'b', 64 ),
+	'schema'        => 'static-site-importer/materialization-receipt/v2',
+	'status'        => 'completed',
+	'plan_identity' => array(
+		'schema' => 'blocks-engine/wordpress-site-plan-identity/v1',
+		'hash'   => str_repeat( 'b', 64 ),
+	),
 );
 $sidecar = sys_get_temp_dir() . '/ssi-provider-submission-sidecar-' . bin2hex( random_bytes( 4 ) ) . '.json';
 $output  = sys_get_temp_dir() . '/ssi-provider-submission-evidence-' . bin2hex( random_bytes( 4 ) ) . '.json';

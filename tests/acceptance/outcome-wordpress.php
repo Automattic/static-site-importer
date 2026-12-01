@@ -7,7 +7,7 @@ if ( ! $root || '1' !== getenv( 'SSI_OUTCOME_DISPOSABLE' ) ) {
 require_once $root . '/vendor/autoload.php';
 require_once $root . '/static-site-importer.php';
 require_once $root . '/includes/class-static-site-importer-compilation-preparation.php';
-require_once $root . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once $root . '/includes/class-static-site-importer-site-plan-persistence.php';
 wp_set_current_user( 1 );
 // Shared chrome: every route renders the same navigation anchor. The front
 // page owns the anchor target; the about route deliberately does not, so the
@@ -39,7 +39,7 @@ $compiled    = Static_Site_Importer_Compilation_Preparation::compile_website_art
 if ( is_wp_error( $compiled ) ) {
 	throw new RuntimeException( esc_html( $compiled->get_error_message() ) );
 }
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 if ( 'completed' !== $receipt['status'] ) {
 	throw new RuntimeException( wp_json_encode( $receipt ) );
 }

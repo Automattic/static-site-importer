@@ -12,20 +12,33 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanRe
 require_once __DIR__ . '/class-static-site-importer-entity-compensation.php';
 require_once __DIR__ . '/class-static-site-importer-runtime-entity-binding-validation.php';
 require_once __DIR__ . '/class-static-site-importer-receipt-projection.php';
+require_once __DIR__ . '/class-static-site-importer-route-slug-reservation.php';
 
 final class Static_Site_Importer_Prepared_Plan_Application {
 	/**
 	 * Materialize runtime dependencies, entities, and the prepared plan as one transaction.
 	 *
+	 * Entity providers (product photos, event images) create attachments before
+	 * pages materialize. The planned route slugs stay reserved for the whole
+	 * transaction so no attachment takes a page's source route.
+	 *
 	 * @return array<string,mixed>|WP_Error
 	 */
 	public static function materialize( array $prepared, array $lifecycle, $companion_payload, array $gutenberg_gaps, array $theme_materialization ) {
+		return Static_Site_Importer_Route_Slug_Reservation::during(
+			is_array( $prepared['resolved']['pages'] ?? null ) ? $prepared['resolved']['pages'] : array(),
+			static fn() => self::materialize_reserved( $prepared, $lifecycle, $companion_payload, $gutenberg_gaps, $theme_materialization )
+		);
+	}
+
+	/** @return array<string,mixed>|WP_Error */
+	private static function materialize_reserved( array $prepared, array $lifecycle, $companion_payload, array $gutenberg_gaps, array $theme_materialization ) {
 		$args      = is_array( $prepared['args'] ?? null ) ? $prepared['args'] : array();
 		$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::with_resolved_binding_manifests( $lifecycle, is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array() );
 		if ( is_wp_error( $lifecycle ) ) {
 			return $lifecycle;
 		}
-		$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array(), $prepared['plan']['quality']['fallbacks'] ?? array() );
+		$lifecycle = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array(), $prepared['plan']['quality']['fallbacks'] ?? array() );
 		$classic   = Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC === ( $args['theme_materialization'] ?? null );
 		$preflight = $classic ? Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_classic_runtime_entity_bindings( $prepared['args']['classic_theme_projection'], $lifecycle, $args ) : Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $prepared['resolved'] ?? array(), $lifecycle, $args );
 		if ( is_wp_error( $preflight ) ) {
@@ -46,12 +59,13 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		// failure must occur before any runtime dependency can require compensation.
 		$runtime_payload = self::with_runtime_companion_configuration( $companion_payload, $lifecycle, $args );
 		// Routing is a runtime dependency even when the import declares no blocks.
+		$serves_routes = ! empty( $prepared['plan']['date_archives'] );
 		foreach ( $prepared['resolved']['pages'] ?? array() as $page ) {
-			if ( 'post' === ( $page['post_type'] ?? '' ) && ! empty( $page['source_path'] ) && empty( $page['skip_materialization'] ) ) {
-				$runtime_payload                       = is_array( $runtime_payload ) ? $runtime_payload : self::runtime_payload( (string) $prepared['theme']['slug'], (string) $prepared['theme']['name'], $args );
-				$runtime_payload['post_source_routes'] = true;
-				break;
-			}
+			$serves_routes = $serves_routes || ( 'post' === ( $page['post_type'] ?? '' ) && ! empty( $page['source_path'] ) && empty( $page['skip_materialization'] ) );
+		}
+		if ( $serves_routes ) {
+			$runtime_payload                       = is_array( $runtime_payload ) ? $runtime_payload : self::runtime_payload( (string) $prepared['theme']['slug'], (string) $prepared['theme']['name'], $args );
+			$runtime_payload['post_source_routes'] = true;
 		}
 		$theme_owned = Static_Site_Importer_Import_Destination::GENERATED_THEME === ( $prepared['destination']['mode'] ?? Static_Site_Importer_Import_Destination::GENERATED_THEME );
 		if ( $theme_owned ) {
@@ -79,7 +93,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				// ssi-error-class: integrity
 				return new WP_Error( $error->getMessage(), 'Source writes collide with the generated runtime package.' );
 			}
-			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepared_resolved_projection_hash( $prepared['base_resolved'] );
+			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
 			$prepared['args']['theme_runtime_payload']     = $runtime_payload;
 			// Bootstrap overlays cached before owner composition must be rebuilt
 			// from the new bootstrap, or a later overlay could drop its loader.
@@ -120,7 +134,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( is_wp_error( $companion ) ) {
 			return $companion;
 		}
-		$dependencies = $page_ready ? array() : Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_runtime_dependencies( $lifecycle, $args );
+		$dependencies = $page_ready ? array() : Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( $lifecycle, $args );
 		if ( is_wp_error( $dependencies ) ) {
 			return $dependencies;
 		}
@@ -140,7 +154,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			return self::lifecycle_failure( $entity_result['error'], $lifecycle, $dependencies, $entities, 'entity_materialization' );
 		}
 		if ( ! $page_ready ) {
-			$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
+			$lifecycle = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
 		}
 		$bindings = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities );
 		if ( is_wp_error( $bindings ) ) {
@@ -155,7 +169,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				'runtime_entity_bindings'
 			);
 		}
-		$prepared['args']['runtime_entity_bindings'] = $classic ? array() : $bindings;
+		$prepared['args']['runtime_entity_bindings'] = $classic ? array() : self::resolve_binding_asset_references( $bindings, $prepared['plan'] ?? array(), $prepared['resolved'] ?? array() );
 		if ( $classic ) {
 			$classic_bindings = Static_Site_Importer_Entity_Materializer_Registry::classic_bindings( $lifecycle, $entities );
 			if ( is_wp_error( $classic_bindings ) ) {
@@ -194,7 +208,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 					unset( $prepared[ $overlay ] );
 				}
 			}
-			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepared_resolved_projection_hash( $prepared['base_resolved'] );
+			$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
 			$prepared['args']['classic_runtime_bindings']  = $classic_bindings;
 		}
 		$prepared['args']['provider_layout_overlays'] = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::provider_layout_overlays( $entities );
@@ -206,8 +220,9 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		$prepared['args']['whole_page_provider_results']  = $page_ready ? array() : self::whole_page_provider_results( $entities );
 		$prepared['args']['activate']                     = $page_ready ? false : ! empty( $prepared['args']['activate'] );
 		$prepared['args']['defer_materialization_commit'] = true;
+		$prepared['args']['panel_block_names']            = Static_Site_Importer_Companion_Plugin::generated_block_names( $runtime_payload, Static_Site_Importer_Route_Link_Rewriter::PANEL_BLOCK_TYPES );
 
-		$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize_prepared( $prepared );
+		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 		$receipt['completed'][ $theme_owned ? 'theme_runtime' : 'companion_plugin' ] = $companion;
 		$receipt['extensions']['gutenberg_gaps']                                     = Static_Site_Importer_Receipt_Projection::project_gutenberg_gaps( $gutenberg_gaps, (string) ( $companion['status'] ?? 'not_materialized' ) );
 		$receipt['completed']['runtime_declarations']['dependencies']                = $dependencies;
@@ -232,7 +247,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			$receipt['completed']['runtime_declarations']['entities'] = $entities;
 			if ( null !== $late['error'] ) {
 				$receipt['diagnostics'] = array_merge( $receipt['diagnostics'] ?? array(), $late['error']['diagnostics'] ?? array() );
-				$receipt                = Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $receipt, (string) $late['error']['code'] );
+				$receipt                = Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, (string) $late['error']['code'] );
 				Static_Site_Importer_Entity_Compensation::append( $receipt, $lifecycle, $entities, 'after_pages', (string) $late['error']['code'] );
 				// ssi-error-class: propagated
 				return new WP_Error( (string) $late['error']['code'], (string) $late['error']['message'], $receipt );
@@ -363,6 +378,42 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		return $payload;
 	}
 
+	/**
+	 * Resolve plan asset tokens in provider fragments to the theme URLs the
+	 * resolved documents they patch already carry.
+	 *
+	 * A form provider builds its fragment from the form's readable blocks,
+	 * which are canonical plan markup: an inline icon kept as an image asset
+	 * stays a token. Bindings patch resolved markup, so without this the
+	 * page's post content kept that token whenever no Media Library rebind
+	 * resolved the fragments later.
+	 *
+	 * @param array<int,array<string,mixed>> $bindings Runtime entity bindings.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function resolve_binding_asset_references( array $bindings, array $plan, array $resolved ): array {
+		$tokens    = isset( $plan['reference_tokens'] ) && is_array( $plan['reference_tokens'] ) ? $plan['reference_tokens'] : array();
+		$theme_uri = isset( $resolved['resolution']['theme_uri'] ) && is_string( $resolved['resolution']['theme_uri'] ) ? $resolved['resolution']['theme_uri'] : '';
+		if ( empty( $tokens ) || '' === $theme_uri ) {
+			return $bindings;
+		}
+		$references = WordPressSitePlanResolver::references( $tokens, $theme_uri );
+		foreach ( $bindings as $index => $binding ) {
+			$changed = false;
+			foreach ( array( 'search_block_markup', 'replacement_block_markup', 'archive_replacement_block_markup' ) as $key ) {
+				if ( is_string( $binding[ $key ] ?? null ) && str_contains( $binding[ $key ], WordPressSitePlan::TOKEN_PREFIX ) ) {
+					$bindings[ $index ][ $key ] = WordPressSitePlanResolver::resolveMarkup( $binding[ $key ], $references );
+					$changed                    = true;
+				}
+			}
+			// The resolved fragment is the materialized block; its proof hash follows it.
+			if ( $changed && '' !== (string) ( $binding['materialized_block_hash'] ?? '' ) && is_string( $bindings[ $index ]['replacement_block_markup'] ?? null ) ) {
+				$bindings[ $index ]['materialized_block_hash'] = hash( 'sha256', $bindings[ $index ]['replacement_block_markup'] );
+			}
+		}
+		return $bindings;
+	}
+
 	/** Resolve the compiled plan's entrypoint page source path, used to root artifact-relative asset references. */
 	private static function plan_entrypoint_source_path( array $plan ): string {
 		$entries = array_values( array_filter( $plan['pages'] ?? array(), static fn( mixed $page ): bool => is_array( $page ) && ! empty( $page['entrypoint'] ) ) );
@@ -384,7 +435,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 	 *
 	 * @param array<string,mixed> $lifecycle Runtime entity lifecycle.
 	 * @param array<string,mixed> $prepared  Prepared plan state (`plan`, `resolved`, `payload_reader`).
-	 * @return array<string,array{bytes:string,mime_type:string,target_path:string}> Resolved images keyed by their manifest `image` value.
+	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null}> Resolved images keyed by their manifest `image` value.
 	 */
 	private static function resolve_product_image_references( array $lifecycle, array $prepared ): array {
 		$plan     = isset( $prepared['plan'] ) && is_array( $prepared['plan'] ) ? $prepared['plan'] : array();
@@ -444,11 +495,17 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			}
 		}
 		$mime_type_by_target_path = array();
+		$record_by_target_path    = array();
+		$records                  = isset( $prepared['args']['image_asset_records'] ) && is_array( $prepared['args']['image_asset_records'] ) ? $prepared['args']['image_asset_records'] : array();
 		foreach ( isset( $plan['assets'] ) && is_array( $plan['assets'] ) ? $plan['assets'] : array() as $asset ) {
 			if ( is_array( $asset ) && is_string( $asset['target_path'] ?? null ) && is_string( $asset['mime_type'] ?? null ) ) {
 				$mime_type_by_target_path[ $asset['target_path'] ] = $asset['mime_type'];
 			}
+			if ( is_array( $asset ) && is_string( $asset['target_path'] ?? null ) && is_array( $records[ $asset['source_path'] ?? '' ] ?? null ) ) {
+				$record_by_target_path[ $asset['target_path'] ] = $records[ $asset['source_path'] ];
+			}
 		}
+		$theme_dir = is_string( $prepared['theme_dir'] ?? null ) ? $prepared['theme_dir'] : '';
 
 		$resolved_images = array();
 		foreach ( array_keys( $sources ) as $source ) {
@@ -469,6 +526,9 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				'bytes'       => $bytes,
 				'mime_type'   => (string) ( $mime_type_by_target_path[ $target_path ] ?? '' ),
 				'target_path' => $target_path,
+				// Products and page content share one attachment per source image.
+				'theme_dir'   => $theme_dir,
+				'record'      => $record_by_target_path[ $target_path ] ?? null,
 			);
 		}
 		return $resolved_images;

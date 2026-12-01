@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { provisionWordPress } from '../lib/disposable-wordpress.mjs';
-import { compareVisualParityPngFiles } from '../lib/fixture-matrix/image-comparison.mjs';
+import { compareVisualParityPngFiles } from '../lab/fixture-matrix/image-comparison.mjs';
 
 const args = process.argv.slice(2);
 const hostIndex = args.indexOf('--host');

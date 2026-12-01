@@ -34,11 +34,11 @@ test('internal links are destination permalinks without importer or generated th
     await writeFile(script, `<?php
 require_once WP_PLUGIN_DIR . '/static-site-importer/vendor/autoload.php';
 require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 $artifact = json_decode(base64_decode('${Buffer.from(JSON.stringify(artifact)).toString('base64')}'), true);
 $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact($artifact, array('slug' => 'import-links', 'activate' => true, 'overwrite' => true));
 if (is_wp_error($compiled)) { throw new RuntimeException($compiled->get_error_message()); }
-$result = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize($compiled['plan'], $compiled['args']);
+$result = Static_Site_Importer_Site_Plan_Persistence::materialize($compiled['plan'], $compiled['args']);
 if ('completed' !== ($result['status'] ?? '')) { throw new RuntimeException(wp_json_encode($result)); }
 $posts = get_posts(array('post_type' => array('page', 'post', 'wp_navigation', 'wp_template_part'), 'posts_per_page' => -1));
 $stored = array_map(static fn($p) => array('type' => $p->post_type, 'content' => $p->post_content), $posts);

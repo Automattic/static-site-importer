@@ -988,7 +988,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return $block;
 		}
 		$tag->add_class( Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS );
-		$block['innerContent'][0]   = $tag->get_updated_html();
+		$block['innerContent'][0]    = $tag->get_updated_html();
 		$block['attrs']['className'] = trim( (string) ( $block['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS );
 		return $block;
 	}

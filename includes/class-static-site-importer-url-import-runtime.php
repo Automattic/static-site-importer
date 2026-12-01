@@ -37,8 +37,7 @@ class Static_Site_Importer_URL_Import_Runtime {
 	/**
 	 * Acquire a URL through the opaque resumable batch run for canonical imports.
 	 *
-	 * Unlike import_url(), this never accepts a provider-built shortcut: every
-	 * canonical request has the same bounded, identity-bound continuation path.
+	 * Every canonical request has the same bounded, identity-bound continuation path.
 	 *
 	 * @param array<string,mixed> $input Canonical ability input.
 	 * @return array<string,mixed>|WP_Error
@@ -58,39 +57,6 @@ class Static_Site_Importer_URL_Import_Runtime {
 	}
 
 	/**
-	 * Import a URL and return the normal Static Site Importer result/report envelope.
-	 *
-	 * @param array<string,mixed> $input Ability-style input.
-	 * @return array<string,mixed>|WP_Error
-	 */
-	public static function import_url( array $input ) {
-		$url = isset( $input['url'] ) ? Static_Site_Importer_URL_Fetcher::normalize_url( (string) $input['url'] ) : '';
-		if ( '' === $url ) {
-			return new WP_Error( 'static_site_importer_missing_url', 'The url input is required.' );
-		}
-		$input['url'] = $url;
-		if ( ! empty( $input['import_id'] ) ) {
-			return self::continue_batch_import( $url, $input );
-		}
-		$request         = self::provider_request( $url, $input );
-		$provider_output = self::provider_output( $request );
-		if ( is_wp_error( $provider_output ) ) {
-			return $provider_output;
-		}
-		if ( is_array( $provider_output ) ) {
-			$runtime = $provider_output;
-		} else {
-			return self::start_batch_import( $url, $input );
-		}
-		if ( empty( $runtime['artifact'] ) || ! is_array( $runtime['artifact'] ) ) {
-			return new WP_Error( 'static_site_importer_url_provider_missing_artifact', 'The URL import provider did not return a website artifact.' );
-		}
-
-		$args = self::import_args( $input, $runtime );
-		return Static_Site_Importer_Theme_Generator::import_website_artifact( $runtime['artifact'], $args );
-	}
-
-	/**
 	 * Build a provider request envelope.
 	 *
 	 * @param string              $url   Source URL.
@@ -105,21 +71,6 @@ class Static_Site_Importer_URL_Import_Runtime {
 			'work_dir'        => self::default_work_dir(),
 			'source_metadata' => isset( $input['source_metadata'] ) && is_array( $input['source_metadata'] ) ? $input['source_metadata'] : array(),
 		);
-	}
-
-	/** @return null|array<string,mixed>|WP_Error */
-	private static function provider_output( array $request ) {
-		/**
-		 * Filters URL import provider output before the built-in public URL fetcher runs.
-		 *
-		 * Return WP_Error to fail the import, or an array with an `artifact` key to import
-		 * a provider-built website artifact. Hosted/private runtimes should hook here
-		 * rather than product code spawning local processes.
-		 *
-		 * @param null|array<string,mixed>|WP_Error $provider_output Provider output.
-		 * @param array<string,mixed>               $request         Provider request.
-		 */
-		return apply_filters( 'static_site_importer_url_import_provider', null, $request );
 	}
 
 	/**
@@ -189,10 +140,7 @@ class Static_Site_Importer_URL_Import_Runtime {
 		$request['work_dir']      = (string) $record['workspace'];
 		$request['provider_args'] = self::batch_args();
 		$fetcher                  = apply_filters( 'static_site_importer_url_batch_import_fetcher', null, $request, $input );
-		$importer                 = apply_filters( 'static_site_importer_url_batch_importer', null, $request, $input );
-		$importer_callback        = is_callable( $importer ) ? $importer : null;
-		$adapter                  = $importer instanceof Static_Site_Importer_Final_Hydration_Adapter ? $importer : null;
-		$result                   = Static_Site_Importer_URL_Batch_Import::import( $request, $input, is_callable( $fetcher ) ? $fetcher : null, $adapter ? null : $importer_callback, $adapter );
+		$result                   = Static_Site_Importer_URL_Batch_Import::import( $request, $input, is_callable( $fetcher ) ? $fetcher : null );
 		if ( is_wp_error( $result ) ) {
 			$data = $result->get_error_data();
 			if ( is_array( $data ) ) {
@@ -213,7 +161,7 @@ class Static_Site_Importer_URL_Import_Runtime {
 		}
 		if ( isset( $result['url_batch_run'] ) && is_array( $result['url_batch_run'] ) ) {
 			unset( $result['url_batch_run']['run_manifest'] );
-			unset( $result['url_batch_run']['cleanup'], $result['url_batch_run']['legacy_cache_cleanup'] );
+			unset( $result['url_batch_run']['cleanup'] );
 			$result['url_batch_run']['import_id'] = (string) $record['identity'];
 		}
 

@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   collectEditorValidation,
   collectEditorValidationDiagnostics,
-} from '../lib/fixture-matrix/collectors/editor-validation.mjs';
+} from '../lab/fixture-matrix/collectors/editor-validation.mjs';
 
 test('fails editor validation when Gutenberg substitutes core/missing for a declared block', () => {
   const payload = {

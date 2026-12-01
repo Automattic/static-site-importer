@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ac39dfb285372403dd539100dda18e96",
+    "content-hash": "f063fedcdd08036c149e3a94caf993d5",
     "packages": [
         {
             "name": "automattic/blocks-engine-figma-transformer",
@@ -43,16 +43,16 @@
         },
         {
             "name": "automattic/blocks-engine-php-transformer",
-            "version": "v0.51.40",
+            "version": "v0.52.44",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Automattic/blocks-engine-php-transformer.git",
-                "reference": "915dd9851ae9e2dc35fb3c305463ea0c9f9d184b"
+                "reference": "658d7c2c9a12f3f3126c3b222ebce071231c662c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Automattic/blocks-engine-php-transformer/zipball/915dd9851ae9e2dc35fb3c305463ea0c9f9d184b",
-                "reference": "915dd9851ae9e2dc35fb3c305463ea0c9f9d184b",
+                "url": "https://api.github.com/repos/Automattic/blocks-engine-php-transformer/zipball/658d7c2c9a12f3f3126c3b222ebce071231c662c",
+                "reference": "658d7c2c9a12f3f3126c3b222ebce071231c662c",
                 "shasum": ""
             },
             "require": {
@@ -95,8 +95,8 @@
                 "issues": "https://github.com/Automattic/blocks-engine/issues",
                 "source": "https://github.com/Automattic/blocks-engine-php-transformer"
             },
-            "time": "2026-11-20T16:09:07+00:00",
-            "published-time": "2026-11-20T16:11:00+00:00"
+            "time": "2026-12-01T21:47:00+00:00",
+            "published-time": "2026-12-01T21:49:03+00:00"
         },
         {
             "name": "dflydev/dot-access-data",
@@ -176,16 +176,16 @@
         },
         {
             "name": "league/commonmark",
-            "version": "2.10.7",
+            "version": "2.10.10",
             "source": {
                 "type": "git",
                 "url": "https://github.com/thephpleague/commonmark.git",
-                "reference": "8eb53e906fd60c67038d22f1f1cab420ed58b8be"
+                "reference": "3e956235b26ea34ea721a302e27eae9a32cb9ef0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/8eb53e906fd60c67038d22f1f1cab420ed58b8be",
-                "reference": "8eb53e906fd60c67038d22f1f1cab420ed58b8be",
+                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/3e956235b26ea34ea721a302e27eae9a32cb9ef0",
+                "reference": "3e956235b26ea34ea721a302e27eae9a32cb9ef0",
                 "shasum": ""
             },
             "require": {
@@ -279,8 +279,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-31T13:35:37+00:00",
-            "published-time": "2026-10-31T13:35:57+00:00"
+            "time": "2026-11-26T14:08:53+00:00",
+            "published-time": "2026-11-26T14:12:37+00:00"
         },
         {
             "name": "league/config",
@@ -828,7 +828,9 @@
     "packages-dev": [],
     "aliases": [],
     "minimum-stability": "dev",
-    "stability-flags": {},
+    "stability-flags": {
+        "automattic/blocks-engine-php-transformer": 0
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {

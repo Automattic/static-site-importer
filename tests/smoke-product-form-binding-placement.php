@@ -147,7 +147,7 @@ $resolved   = array(
 		),
 	),
 );
-$bound      = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings(
+$bound      = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings(
 	$lifecycle,
 	$reports,
 	array( $desktop_fallback, $mobile_fallback ),

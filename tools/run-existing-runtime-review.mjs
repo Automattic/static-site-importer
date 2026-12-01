@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { compareVisualParityPngFiles } from '../lib/fixture-matrix/image-comparison.mjs';
+import { compareVisualParityPngFiles } from '../lab/fixture-matrix/image-comparison.mjs';
 import { captureEditorPresentation, normalizePresentationMap, presentationEvidencePassed } from '../lib/editor-presentation.mjs';
 
 const DESKTOP = { name: 'desktop', width: 1440, height: 1000 };

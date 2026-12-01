@@ -14,6 +14,31 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime as Blocks_Engine_WordPress_Runtime;
 
+if ( ! class_exists( 'Static_Site_Importer_Stylesheet_Materializer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-stylesheet-materializer.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Protected_Page_Policy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-protected-page-policy.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Default_Content' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-default-content.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Theme_Materialization_Strategy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-theme-materialization-strategy.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Import_Destination' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-import-destination.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Current_Site_Capabilities' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-current-site-capabilities.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Quality_Budget_Admission' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-quality-budget-admission.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Classic_Theme_Projection' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-classic-theme-projection.php';
+}
+
 require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 require_once __DIR__ . '/class-static-site-importer-footer-overlay-order.php';
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
@@ -826,6 +851,15 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				}
 				// ssi-error-class: integrity
 				throw new InvalidArgumentException( 'file_conflict' );
+			}
+		}
+		// Overlay-only targets (per-form stylesheets) have no plan write to guard them.
+		$planned_paths = array_map( static fn( array $write ): string => $state['theme_dir'] . '/' . (string) ( $write['target_path'] ?? '' ), $state['resolved']['writes'] );
+		foreach ( array_diff( array_map( 'strval', array_keys( $overlay_writes ) ), $planned_paths ) as $path ) {
+			$composed = $state['composed_theme_writes'][ $path ] ?? $overlay_writes[ $path ];
+			if ( is_dir( $path ) || ( file_exists( $path ) && ! $overwrite && ! self::theme_belongs_to_run( $state['theme_dir'], $import_run_id ) && Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) !== hash( 'sha256', $composed ) ) ) {
+				// ssi-error-class: integrity
+				throw new InvalidArgumentException( 'provider_layout_overlay_rejected' );
 			}
 		}
 		foreach ( $state['report_destinations'] ?? array() as $path ) {

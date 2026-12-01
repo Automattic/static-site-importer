@@ -8,6 +8,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-static-site-importer-source-route.php';
+require_once __DIR__ . '/class-static-site-importer-route-link-rewriter.php';
 
 final class Static_Site_Importer_Redirection_Materializer {
 	public const OWNERSHIP_OPTION = 'static_site_importer_redirect_ownership';
@@ -49,7 +50,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 			$owned = get_option( self::OWNERSHIP_OPTION, array() );
 			return ! empty( $owned[ (string) ( $args['slug'] ?? '' ) ] );
 		}
-		if ( ! empty( $args['source_route_aliases'] ) ) {
+		if ( ! empty( $args['source_route_aliases'] ) || ! empty( $args['product_categories'] ) || ! empty( $args['product_brands'] ) ) {
 			return true; }
 		foreach ( $plan['pages'] ?? array() as $page ) {
 			// The plan route predicts native page ancestry. Provider-owned pages
@@ -298,6 +299,20 @@ final class Static_Site_Importer_Redirection_Materializer {
 				}
 			}
 		}
+		// A store's declared category and brand listings that no committed
+		// document claims resolve to their seeded archives, so the old store
+		// URLs keep working (BigCommerce `/categories/storage.html`).
+		$listings = empty( $args['product_categories'] ) && empty( $args['product_brands'] ) ? array() : Static_Site_Importer_Route_Link_Rewriter::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
+			+ Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
+		foreach ( $listings as $from => $target ) {
+			if ( isset( $routes[ $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' ) ] ) || self::published_route_owner( $from ) ) {
+				continue;
+			}
+			$result = self::add_route( $routes, $from, self::resolved_target( $target ), $home_path );
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+		}
 		// Paged families are the only pattern sources; exact sources are keys.
 		$families = array_values( array_filter( array_keys( $routes ), static fn( string $source ): bool => str_starts_with( $source, '^' ) ) );
 		foreach ( $routes as $from => $target ) {
@@ -326,6 +341,39 @@ final class Static_Site_Importer_Redirection_Materializer {
 	private static function canonical_source_route( string $route ): string {
 		$route = rawurldecode( $route );
 		return class_exists( 'Red_Item_Sanitize' ) ? ( new Red_Item_Sanitize() )->sanitize_url( $route, false ) : $route;
+	}
+
+	/**
+	 * The form a destination is stored in: own-site targets lose their origin,
+	 * so a rule keeps working when the site moves to another domain.
+	 */
+	public static function stored_target( string $target ): string {
+		$origin = self::origin( home_url( '/' ) );
+		if ( '' === $origin || self::origin( $target ) !== $origin ) {
+			return $target;
+		}
+		$path = preg_replace( '~^[a-z][a-z0-9+.-]*://[^/?#]*~i', '', $target );
+		// A path starting with two slashes would be read as another host.
+		if ( ! is_string( $path ) || ! str_starts_with( $path, '/' ) || str_starts_with( $path, '//' ) ) {
+			return $target;
+		}
+		return $path;
+	}
+
+	/** The current site's URL for a stored destination, whichever form it is in. */
+	public static function resolved_target( string $target ): string {
+		if ( ! str_starts_with( $target, '/' ) || str_starts_with( $target, '//' ) ) {
+			return $target;
+		}
+		preg_match( '~^[a-z][a-z0-9+.-]*://[^/?#]*~i', home_url( '/' ), $origin );
+		return ( $origin[0] ?? '' ) . $target;
+	}
+
+	/** Host and port, ignoring the scheme: http and https address the same site. */
+	private static function origin( string $url ): string {
+		$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+		$port = (string) wp_parse_url( $url, PHP_URL_PORT );
+		return '' === $host ? '' : $host . ( '' === $port ? '' : ':' . $port );
 	}
 
 	/** Apply the same canonical source and collision checks to every native entity. */
@@ -599,6 +647,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 				);
 			}
 			foreach ( $routes as $from => $target ) {
+				$target = self::stored_target( $target );
 				$params = array(
 					'url'         => $from,
 					'group_id'    => $next['group_id'],
@@ -851,8 +900,9 @@ final class Static_Site_Importer_Redirection_Materializer {
 			if ( ! empty( $item['regex'] ) || 'url' !== ( $item['match_type'] ?? '' ) || 'url' !== ( $item['action_type'] ?? '' ) || 301 !== (int) ( $item['action_code'] ?? 0 ) || ! is_string( $item['action_data']['url'] ?? null ) || ( $item['match_data'] ?? null ) !== ( $row['config']['match_data'] ?? null ) ) {
 				return new WP_Error( 'static_site_importer_redirect_export_unproven', 'An owner-edited native rule no longer fits the portable exact-path contract.' );
 			}
-			$target_id = url_to_postid( $item['action_data']['url'] );
-			if ( $target_id <= 0 || get_permalink( $target_id ) !== $item['action_data']['url'] ) {
+			$target    = self::resolved_target( $item['action_data']['url'] );
+			$target_id = url_to_postid( $target );
+			if ( $target_id <= 0 || get_permalink( $target_id ) !== $target ) {
 				return new WP_Error( 'static_site_importer_redirect_export_unproven', 'A native target does not exactly match its portable document permalink.' );
 			}
 			if ( ! isset( $documents[ $target_id ] ) ) {

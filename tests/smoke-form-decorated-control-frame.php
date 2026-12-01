@@ -17,7 +17,7 @@ $icon = '<svg class="lead" width="16" height="16" viewBox="0 0 16 16"><circle cx
 $css  = '<style>.field{display:flex;flex-direction:column;gap:8px}.wrap{position:relative;display:flex;align-items:center}.lead{position:absolute;left:14px}.wrap input{width:100%;padding:13px 16px 13px 40px}</style>';
 $seed = static function ( string $form ) use ( $css ): array {
 	$compiled = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $css . '<main>' . $form . '</main>' ) ) )->toArray();
-	$valid    = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ?? array() ) ) );
+	$valid    = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ?? array() ) ) );
 	$row      = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
 	$blocks   = ssi_role_box_parse_blocks( (string) ( $row['block_markup'] ?? '' ) );
 	return array( (string) ( $row['block_markup'] ?? '' ), isset( $blocks[0] ) ? ssi_role_box_render_form( $blocks[0] ) : '' );

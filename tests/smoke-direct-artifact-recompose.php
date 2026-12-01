@@ -26,7 +26,8 @@ function wp_upload_dir(): array { return array( 'basedir' => $GLOBALS['test_root
 function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
 function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000827'; }
-function apply_filters( string $hook, $value, ...$args ) { return $value; }
+function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_run_storage_root' === $hook ) { return $GLOBALS['test_root'] . '/static-site-importer'; } return $value; }
 function add_filter( ...$args ): void {}
 function add_action( ...$args ): void {}
 function do_action( ...$args ): void {}
