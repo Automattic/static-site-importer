@@ -164,7 +164,9 @@ final class Static_Site_Importer_Content_Index {
 				'position' => $position,
 				'path'     => (string) $kept[ $position ]['path'],
 			);
-			$metadata              = array( 'declared_content' => array( 'term_archive' => array( 'name' => $name ) ) );
+			// The exporter marks an archive it generated for a term the source never rendered.
+			$archive  = array( 'name' => $name ) + ( true === ( $term['generated'] ?? null ) ? array( 'generated' => true ) : array() );
+			$metadata = array( 'declared_content' => array( 'term_archive' => $archive ) );
 			if ( '' !== $route ) {
 				$metadata['route_path'] = $route;
 				if ( self::differs( $source, $route, (string) $term['path'] ) ) {
