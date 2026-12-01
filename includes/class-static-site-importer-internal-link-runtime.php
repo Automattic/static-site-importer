@@ -98,33 +98,117 @@ final class Static_Site_Importer_Internal_Link_Runtime {
 		$attribute = Static_Site_Importer_Capture_Evidence::MEMBER_LOGIN;
 		$prefix    = Static_Site_Importer_Capture_Evidence::MEMBER_LOGIN_CLASS_PREFIX;
 		// The class prefix extends the attribute name, so one check finds either marker.
-		if ( ! str_contains( $content, $attribute ) || ! function_exists( 'wp_login_url' ) ) {
+		if ( ! str_contains( $content, $attribute ) || ! function_exists( 'wp_login_url' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) || ! method_exists( 'WP_HTML_Tag_Processor', 'next_token' ) ) {
 			return $content;
 		}
-		$login  = esc_url( wp_login_url( self::current_url() ) );
-		$marked = '(?=[^>]*(?:\s' . preg_quote( $attribute, '~' ) . '(?=[\s=/>])|\sclass\s*=\s*["\'][^"\']*(?<![\w-])' . preg_quote( $prefix, '~' ) . '[a-z0-9_-]+))';
-		$href   = '~\s+href\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)~i';
-		$type   = '~\s+type\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)~i';
-		$link   = static fn( string $attributes ): string => '<a href="' . $login . '"' . (string) preg_replace( array( $href, $type ), '', $attributes ) . '>';
+		$login = esc_url( wp_login_url( self::current_url() ) );
+		// Exposes the byte span of the current token, so the rewrite can
+		// replace whole tags while the parser decides where each tag and each
+		// attribute starts and ends.
+		$processor = new class( $content ) extends WP_HTML_Tag_Processor {
+			/** @return array{int,int}|null */
+			public function token_span(): ?array {
+				if ( ! $this->set_bookmark( 'ssi-member-login' ) ) {
+					return null;
+				}
+				$span = $this->bookmarks['ssi-member-login'] ?? null;
+				$this->release_bookmark( 'ssi-member-login' );
+				return $span ? array( (int) $span->start, (int) $span->length ) : null;
+			}
+		};
 
-		// The button inside a marked core/button wrapper.
-		$content = preg_replace_callback(
-			'~(<div\b' . $marked . '[^>]*>\s*)<button\b([^>]*)>(.*?)</button>~is',
-			static fn( array $m ): string => $m[1] . $link( $m[2] ) . $m[3] . '</a>',
-			$content
-		) ?? $content;
-		// A marked button itself (buttons cannot nest, so the first close is its own).
-		$content = preg_replace_callback(
-			'~<button\b' . $marked . '([^>]*)>(.*?)</button>~is',
-			static fn( array $m ): string => $link( $m[1] ) . $m[2] . '</a>',
-			$content
-		) ?? $content;
+		$edits   = array();
+		$wrapped = false;
+		while ( $processor->next_token() ) {
+			$token = $processor->get_token_type();
+			if ( '#text' === $token && '' === trim( $processor->get_modifiable_text() ) ) {
+				continue;
+			}
+			if ( '#tag' !== $token || $processor->is_tag_closer() ) {
+				$wrapped = false;
+				continue;
+			}
+			$tag    = $processor->get_tag();
+			$marked = self::is_member_login_marked( $processor, $attribute, $prefix );
+			if ( 'A' === $tag && $marked ) {
+				$span = $processor->token_span();
+				if ( null !== $span ) {
+					$edits[] = array( $span[0], $span[1], self::member_login_opener( $processor, $login ) );
+				}
+			} elseif ( 'BUTTON' === $tag && ( $marked || $wrapped ) ) {
+				// A marked button, or the button directly inside a marked
+				// core/button wrapper. Buttons cannot nest, so the next button
+				// closer is its own.
+				$opener   = $processor->token_span();
+				$tag_html = self::member_login_opener( $processor, $login );
+				$closer   = null;
+				while ( null !== $opener && $processor->next_token() ) {
+					if ( '#tag' === $processor->get_token_type() && 'BUTTON' === $processor->get_tag() && $processor->is_tag_closer() ) {
+						$closer = $processor->token_span();
+						break;
+					}
+				}
+				if ( null !== $opener && null !== $closer ) {
+					$edits[] = array( $opener[0], $opener[1], $tag_html );
+					$edits[] = array( $closer[0], $closer[1], '</a>' );
+				}
+				$wrapped = false;
+				continue;
+			}
+			$wrapped = 'DIV' === $tag && $marked;
+		}
 
-		return preg_replace_callback(
-			'~<a\b' . $marked . '([^>]*)>~i',
-			static fn( array $m ): string => $link( $m[1] ),
-			$content
-		) ?? $content;
+		for ( $i = count( $edits ) - 1; $i >= 0; $i-- ) {
+			$content = substr_replace( $content, $edits[ $i ][2], $edits[ $i ][0], $edits[ $i ][1] );
+		}
+
+		return $content;
+	}
+
+	/**
+	 * Whether the current tag carries the member sign-in marker as a real
+	 * attribute or class, never as text inside another attribute's value.
+	 *
+	 * @param WP_HTML_Tag_Processor $processor Processor paused on an opening tag.
+	 */
+	private static function is_member_login_marked( $processor, string $attribute, string $prefix ): bool {
+		if ( null !== $processor->get_attribute( $attribute ) ) {
+			return true;
+		}
+		$class = $processor->get_attribute( 'class' );
+		if ( ! is_string( $class ) ) {
+			return false;
+		}
+		foreach ( preg_split( '/[ \t\n\f\r]+/', strtolower( $class ) ) ?: array() as $name ) {
+			if ( strlen( $name ) > strlen( $prefix ) && str_starts_with( $name, $prefix ) && 1 === preg_match( '/^[a-z0-9_-]+$/', substr( $name, strlen( $prefix ) ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A login link opening tag carrying the current tag's own attributes,
+	 * except `href` (replaced by the login URL) and `type` (a button's).
+	 * Every name comes from the parser and every value is re-escaped, so
+	 * nothing inside an attribute value can become an attribute.
+	 *
+	 * @param WP_HTML_Tag_Processor $processor Processor paused on an opening tag.
+	 * @param string                $login     Escaped login URL.
+	 */
+	private static function member_login_opener( $processor, string $login ): string {
+		$html = '<a href="' . $login . '"';
+		foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
+			if ( 'href' === $name || 'type' === $name || 1 !== preg_match( '/^[a-z_:][a-z0-9_.:-]*$/', $name ) ) {
+				continue;
+			}
+			$value = $processor->get_attribute( $name );
+			if ( null === $value ) {
+				continue;
+			}
+			$html .= ' ' . $name . ( true === $value ? '' : '="' . htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' );
+		}
+		return $html . '>';
 	}
 
 	/**

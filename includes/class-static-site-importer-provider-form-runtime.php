@@ -275,14 +275,22 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( ! is_string( $name ) || '' === trim( $name ) ) {
 			return $html;
 		}
-		$label     = htmlspecialchars( trim( $name ), ENT_QUOTES, 'UTF-8' );
-		$projected = preg_replace_callback(
-			'/<(button|a)\b([^>]*)>/i',
-			static fn ( array $matches ): string => preg_match( '/\saria-label\s*=/i', $matches[2] ) ? $matches[0] : '<' . $matches[1] . $matches[2] . ' aria-label="' . $label . '">',
-			$html,
-			1
-		);
-		return is_string( $projected ) ? $projected : $html;
+		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+			return $html;
+		}
+		// Parse the control's attributes, so an aria-label written inside
+		// another attribute's value is neither mistaken for one nor split.
+		$tags = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag() ) {
+			if ( ! in_array( $tags->get_tag(), array( 'BUTTON', 'A' ), true ) ) {
+				continue;
+			}
+			if ( null === $tags->get_attribute( 'aria-label' ) ) {
+				$tags->set_attribute( 'aria-label', trim( $name ) );
+			}
+			break;
+		}
+		return $tags->get_updated_html();
 	}
 
 	/** Move source submit presentation from Core's wrapper onto its button control. */

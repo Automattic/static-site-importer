@@ -115,6 +115,7 @@ function ssi_equivalence_attributes_part( string $root, bool $rename ): array {
 	$_SERVER['HTTP_HOST']     = 'playground.test';
 	$_SERVER['REQUEST_URI']   = '/scope:abc/bylaws/';
 	require __DIR__ . '/fixtures/link-runtime-stubs.php';
+	require_once __DIR__ . '/fixtures/core-html-api.php';
 	foreach ( array( 'capture-evidence', 'internal-link-runtime' ) as $name ) {
 		$file = $root . '/includes/class-static-site-importer-' . $name . '.php';
 		if ( is_readable( $file ) ) {
