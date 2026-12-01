@@ -16,15 +16,42 @@ A source is accepted when every captured route, at 390, 768 and 1440 px and in t
 
 ## Prerequisites
 
-From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), plus `git`, `jq`, `curl`, `unzip` and an authenticated `gh` (`gh auth login`). You need a local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine): the loop imports with its php-transformer at `trunk` or at a commit you choose. Studio and Homeboy are not needed; `lab/import-loop/gates/bare-wp.sh` provisions a SQLite WordPress.
+From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), plus `git`, `jq`, `curl`, `unzip` and an authenticated `gh` (`gh auth login`). To start from what customers get, you need [WordPress Studio](https://developer.wordpress.com/studio/)'s `studio` CLI. To re-import a candidate, you need a local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine): `import.sh` imports with its php-transformer at `trunk` or at a commit you choose, into a SQLite WordPress that `lab/import-loop/gates/bare-wp.sh` provisions. Homeboy is not needed.
 
 ```sh
 git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine
 ```
 
-## 1. Capture and re-import
+Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.41.38 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.41.38, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
 
-`lab/import-loop/import.sh` does both steps in one command, exactly as the automated loop does:
+## 1. Import
+
+### First measurement: a Studio import
+
+Measure first what customers get: `studio create --from` captures the source with the newest DLA release and imports it with the newest Static Site Importer release. `--keep-source` keeps the capture at `<site>-source/<hostname>/`:
+
+```sh
+studio create --from https://example.com/ --keep-source --path /tmp/loop/example --skip-browser
+```
+
+Studio prints the site's URL (for example `http://localhost:8881`). Feed [step 3](#3-evaluate) the Studio values:
+
+| `evaluate.mjs` argument | Studio value |
+|---|---|
+| `--site` | the site path, `/tmp/loop/example` |
+| `--wp-url` | the site's URL, `http://localhost:8881` (`studio site status --path /tmp/loop/example`) |
+| `--source` | the kept source directory, `/tmp/loop/example-source` (it holds the capture as `example.com/`) |
+| `--wp-cli` | `studio wp`: the checks run it as `studio wp --path=<site> <command>` |
+
+What a Studio capture measures: the released capture client and importer exactly as a customer runs them, on the routes Studio captured. What it can't:
+
+- **Routes past the time budget.** Studio captures with DLA's default route budget (`captureOptions.routeLimit: "time-budget"`, about 17 minutes of capture). Routes it left out (`summary.routesOmitted`) were never imported nor measured; evaluation reports them as one `capture_routes_omitted` blocker, so the verdict is never `accepted` on partial coverage.
+- **Parity on unsampled routes.** Studio freezes reference evidence for DLA's default sample, the homepage only (`captureOptions.referenceSample: 1`), and defers even that (`deferReference: true`): the capture declares its reference cells in `reference-stage.json` but observes none. `evaluate.mjs` freezes them once, into the kept capture, with the capture's own release (`data-liberation reference <capture>`, which Studio's own `compare` runs in place too), so every later pass compares with the same frozen evidence; when that fails, compare retries it in its working copy. A deferred reference is observed after export, so it cannot feed image renditions or entrance poses back into the exported site. Every other route has no reference: each of its cells is a `visual_parity_unsampled` blocker, and a cell whose reference could not be frozen is a `visual_parity` blocker with subject `reference_missing`. Missing cells are never inferred from the sampled ones.
+- **Candidates.** Studio imports released versions only. To measure a Blocks Engine commit or an importer change, re-import with `import.sh` (below and [step 2](#2-re-import-a-candidate)); it captures every route with full reference evidence.
+
+### Re-import with `import.sh`
+
+`lab/import-loop/import.sh` captures and re-imports in one command, exactly as the automated loop does:
 
 ```sh
 bash lab/import-loop/import.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
@@ -33,8 +60,8 @@ bash lab/import-loop/import.sh https://example.com/ /tmp/loop/example-p1 /tmp/lo
 
 Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
 
-1. resolves the latest Data Liberation Agent (DLA) release, as `lab/import-loop/compare-client.json` names it;
-2. captures the source into the capture directory with that release and `--reference-sample all --route-limit all`, so reference evidence is frozen for every route, resuming routes that failed transiently, and records the release in `<capture>/.capture-client.json`. `evaluate.mjs` compares with that same release, so it needs this file;
+1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
+2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all`), so reference evidence is frozen for every route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
 3. downloads the newest Static Site Importer release zip and re-imports the capture into a SQLite WordPress (`<pass>/site`, from the template at `<pass dir's parent>/bare-wp`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`), and serves the site on `127.0.0.1`;
 4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
 
@@ -47,10 +74,10 @@ Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), t
 The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import.sh` again:
 
 ```sh
-npx --yes --package="$(jq -r .package /tmp/loop/example-p1-capture-client.json)" -c 'playwright install chromium'
+npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture-receipt.json)" -c 'playwright install chromium'
 ```
 
-Starting a pass stops the servers of the same slug's earlier passes; `evaluate.mjs` serves a pass's site again before measuring it. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when a newer DLA release is out or the capture arguments changed. WP-CLI for the imported site is `<wp_cli> --path=<site>`.
+Starting a pass stops the servers of the same slug's earlier passes; `evaluate.mjs` serves a pass's site again before measuring it. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). WP-CLI for the imported site is `<wp_cli> --path=<site>`.
 
 ## 2. Re-import a candidate
 
@@ -64,11 +91,20 @@ bash lab/import-loop/import.sh https://example.com/ /tmp/loop/example-p2 /tmp/lo
   > /tmp/loop/example-p2.json
 ```
 
-DLA v0.27.0 or later writes the `blocks-engine-capture/capture-receipt/v1` receipt that SSI accepts. Captures made another way (`studio create --from … --keep-source`, or the DLA CLI run by hand) carry no `.capture-client.json`, so `evaluate.mjs` stops with `evaluate_capture_client_missing`; capture with `import.sh` instead. For a bounded single-URL handoff into the fixture matrix, see [URL loop intake](#url-loop-intake).
+`import.sh` keeps its own capture: to compare a candidate with a Studio import, evaluate both and pass the Studio import's `findings.json` as `--before`. For a bounded single-URL handoff into the fixture matrix, see [URL loop intake](#url-loop-intake).
 
 ## 3. Evaluate
 
-`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. Feed it `import.sh`'s output:
+`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. For a Studio import, pass the Studio values from step 1:
+
+```sh
+node lab/import-loop/evaluate.mjs --url https://example.com/ \
+  --source /tmp/loop/example-source --site /tmp/loop/example \
+  --wp-url http://localhost:8881 --wp-cli 'studio wp' \
+  --out /tmp/loop/example-studio-eval
+```
+
+For an `import.sh` pass, feed it `import.sh`'s output:
 
 ```sh
 pass=/tmp/loop/example-p1.json
@@ -79,14 +115,14 @@ node lab/import-loop/evaluate.mjs --url "$(jq -r .url $pass)" \
 jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-p1-eval/findings.json
 ```
 
-`--source` is the directory holding the capture as `<hostname of --url>/` (`import.sh` links it there); evaluation reads `<source>/<hostname>/.capture-client.json` and stops with `evaluate_capture_client_missing` when that file is absent. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium, step 1) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. `evaluate.mjs` exits 1 (after writing `findings.json`) when a check could not run.
+`--source` is the directory holding the capture as `<hostname of --url>/` (`import.sh` links it there; Studio keeps it there). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in step 1 with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. `evaluate.mjs` exits 1 (after writing `findings.json`) when a check could not run.
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) and `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads), which are advisory. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `visual_parity_unsampled`, `block_repeated_structure`, `block_duplicated_content_unverified`, `theme_scorecard_content_quality` and `theme_scorecard_proportionate_assets` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `block_duplicated_content_unverified`, `theme_scorecard_content_quality` and `theme_scorecard_proportionate_assets` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen).
 
 ## 4. Find the owning repository
@@ -329,8 +365,11 @@ stops the supervisor.
 
 ### Frozen-capture corpus
 
-Keep `<corpus>/<site>/capture/` (including `.capture-client.json` and frozen
-reference evidence) for names in `sites.json`. From the worktree root:
+Keep `<corpus>/<site>/capture/` (its `capture-receipt.json` names the client
+that made it, and frozen reference evidence) for names in `sites.json`. A
+capture made before DLA v0.41.38 names no client: replay reports it
+`unmeasured` with `capture_producer_missing` until it is captured again. From
+the worktree root:
 
 ```sh
 node lab/import-loop/corpus.mjs record --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --ssi-zip /tmp/static-site-importer.zip

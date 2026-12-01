@@ -12,12 +12,13 @@ import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { routeDocument } from './lib.mjs';
 import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
+import { captureProvenance } from './provenance.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'visual_parity_unsampled', 'block_repeated_structure', 'block_duplicated_content_unverified']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'block_duplicated_content_unverified']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -69,6 +70,9 @@ export const parityCellReports = (cell) => {
       classes.set(cls.subject, entry);
     }
   }
+  // A cell with no frozen reference at all (the capture deferred it and
+  // freezing it failed) measured nothing: the capture owns the missing evidence.
+  if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ owner_repo: compareClient.owner_repo, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
   // A route the imported site answers with 404 was never published: which
   // pages exist is the importer's plan, so it is SSI's finding, not an
   // unmeasured parity cell for the materializer.
@@ -216,10 +220,9 @@ export async function checkImport(args) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   fs.mkdirSync(args.out, { recursive: true });
   const captureRoot = path.join(args.source, new URL(args.url).hostname);
-  // The release the capture was taken with (import.sh): compare with the same one.
-  const clientFile = path.join(captureRoot, '.capture-client.json');
-  if (!fs.existsSync(clientFile)) throw new Error(`evaluate_capture_client_missing: ${clientFile} (lab/import-loop/import.sh writes it with the capture; --source must be the directory holding the capture as <hostname of --url>/)`);
-  const capturedWith = JSON.parse(fs.readFileSync(clientFile, 'utf8')).package;
+  // The release the capture was taken with, from its receipt: compare with the same one.
+  const provenance = captureProvenance(captureRoot);
+  const capturedWith = provenance.package;
   const scope = args['check-scope'];
   const scopedCell = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && (c.width == null || width == null || c.width === width)));
   const routes = captureRoutes(captureRoot).filter((route) => !scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route)));
@@ -236,14 +239,12 @@ export async function checkImport(args) {
     finding.occurrences.push({ route, width, evidence });
     findings.set(signature, finding);
   };
+  // Routes the capture's route budget left out (a browser capture's default
+  // time budget, as Studio captures) were never imported nor measured: the
+  // verdict cannot accept the site on partial coverage.
+  if (provenance.routesOmitted > 0) report({ stage: 'capture', check: 'capture_routes_omitted', owner_repo: compareClient.owner_repo, subject: 'route_budget', evidence: { routes_omitted: provenance.routesOmitted, route_limit: provenance.captureOptions?.routeLimit ?? null, time_budget_ms: provenance.captureOptions?.timeBudgetMs ?? null } });
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
-  // A cell whose frozen reference drifted from the exported page compares the
-  // import with a page it was not given: its pixel scores measure the capture,
-  // which this drift finding owns, not the materializer.
-  const drift = referenceDrift(captureRoot, args.url);
-  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
-  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
 
   // Compare writes artifacts into the capture: never mutate a gate input or
   // reuse stale evidence from another run. The same pinned release checks both.
@@ -277,16 +278,26 @@ export async function checkImport(args) {
   } catch (error) {
     report({ stage: 'materialization', check: 'visual_parity_unverified', owner_repo: compareClient.owner_repo, subject: 'compare', evidence: { command: ['npx', ...command], status: run.status, error: error.message } });
   }
+  // The reference compare scored against is the copy's: a capture that
+  // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
+  // that, by compare's first run in the copy.
+  // A cell whose frozen reference drifted from the exported page compares the
+  // import with a page it was not given: its pixel scores measure the capture,
+  // which this drift finding owns, not the materializer.
+  const drift = referenceDrift(capture, args.url);
+  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
+  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
   const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url);
   if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', owner_repo: compareClient.owner_repo, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
   // A capture freezes reference evidence for a sample of its routes (the
-  // capture's --reference-sample; default 1, the homepage). An unsampled route
-  // is uncompared scope by the capture's contract, not a parity failure. A
-  // sampled route without scores still fails.
-  const measured = visualCells(captureRoot, routes, parity, args.url);
+  // capture's --reference-sample; default 1, the homepage, as Studio
+  // captures). An unsampled route has no reference, so its cells are never
+  // measured: each is a blocker, never inferred from the sampled ones. A
+  // sampled route without scores fails too.
+  const measured = visualCells(capture, routes, parity, args.url);
   const visual = measured.cells.filter(c => scopedCell(c.route, c.width));
   for (const { route, width } of measured.unsampled) {
-    if (scopedCell(route, width)) report({ stage: 'materialization', check: 'visual_parity_unsampled', owner_repo: 'static-site-importer', subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference.scope.referenceSample }, route, width });
+    if (scopedCell(route, width)) report({ stage: 'capture', check: 'visual_parity_unsampled', owner_repo: compareClient.owner_repo, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
   }
   for (const cell of visual) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;

@@ -1,0 +1,358 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "producer": {
+    "name": "data-liberation",
+    "version": "0.41.37"
+  },
+  "captureOptions": {
+    "acquisition": "browser",
+    "referenceSample": 1,
+    "deferReference": true,
+    "routeLimit": "time-budget",
+    "routeSelection": "template-coverage",
+    "templateClusters": true,
+    "timeBudgetMs": 1020000,
+    "deviceMode": "auto",
+    "learnFluid": true,
+    "captureImages": false,
+    "resume": false,
+    "maxFileBytes": 52428800,
+    "maxTotalBytes": 262144000,
+    "maxFiles": 5000
+  },
+  "cleanup": {
+    "policy": {
+      "schema": "blocks-engine-capture/source-cleanup/v10",
+      "rules": [
+        {
+          "id": "ad-slots",
+          "category": "advertisement",
+          "selector": ".adsbygoogle,[data-ad-slot],[data-ad-unit],[data-ad-client],[data-google-query-id],[id^=\"div-gpt-ad\"],.ad-slot,.ad-container,.advertisement,.OUTBRAIN,.trc_rbox_container,[aria-label=\"Advertisement\" i],[aria-label=\"Advertisements\" i]"
+        },
+        {
+          "id": "ad-frames",
+          "category": "advertisement",
+          "selector": "iframe[id^=\"google_ads_iframe\"],iframe[id^=\"aswift_\"]"
+        },
+        {
+          "id": "ad-network",
+          "category": "advertisement",
+          "selector": "iframe[src],script[src]",
+          "hosts": [
+            "googlesyndication.com",
+            "doubleclick.net",
+            "ads.yahoo.com",
+            "adnxs.com"
+          ]
+        },
+        {
+          "id": "provider-acquisition",
+          "category": "source-attribution",
+          "selector": "body > div,body > aside,footer > div",
+          "promotion": true
+        },
+        {
+          "id": "captcha-widget",
+          "category": "provider-service",
+          "selector": ".frc-captcha,#frcFieldContainer,.g-recaptcha,.grecaptcha-badge,.h-captcha,.cf-turnstile"
+        },
+        {
+          "id": "tracking-image",
+          "category": "tracking",
+          "selector": "img",
+          "trackingImage": true,
+          "evidence": "Loaded image of at most 8×8 px, rendered at most 1×1 px or not rendered, outside a link, without alt or a lazy-load source"
+        },
+        {
+          "id": "tracking-frame",
+          "category": "tracking",
+          "selector": "iframe[src]",
+          "trackingFrame": true,
+          "evidence": "Rendered frame loading a network source, at most 1×1 px"
+        },
+        {
+          "id": "builder-chrome",
+          "category": "source-attribution",
+          "builderChrome": true,
+          "selector": "body > div,body > aside,body > a,body > span,footer > div"
+        }
+      ],
+      "promotion": {
+        "text": "\\bpowered by\\b|\\bcreate your own (?:unique )?website\\b",
+        "signup": "\\b(?:sign[ -]?up|get started|start (?:your|a) (?:site|website))\\b"
+      },
+      "builderChrome": {
+        "affordance": "\\b(?:edit|made|built|created|designed|generated)\\s+(?:\\w+\\s+){0,4}?(?:with|on|by|using)\\b|\\bcreate\\s+(?:a|an|your(?:\\s+own)?)\\s+(?:unique\\s+)?(?:site|website|app)\\b|\\bfree\\s+trial\\b"
+      }
+    },
+    "evidencePath": "cleanup-evidence.json",
+    "complete": true
+  },
+  "websiteRoot": "website",
+  "entrypoint": "website/index.html",
+  "source": {
+    "url": "https://example.com/",
+    "platform": "unknown",
+    "detection": {
+      "url": "https://example.com/",
+      "platform": "unknown",
+      "confidence": "low",
+      "signals": []
+    }
+  },
+  "title": "Example Domain",
+  "document_scope_classes": [
+    "data-blocks-engine-capture-desktop-document",
+    "data-blocks-engine-capture-mobile-document"
+  ],
+  "routes": [
+    {
+      "url": "https://example.com/",
+      "path": "website/index.html",
+      "fluidGeometry": {
+        "desktop": {
+          "applied": 0,
+          "unmodelled": 0,
+          "breakpoints": [],
+          "canvasFloor": null,
+          "byKind": {},
+          "sampledWidths": []
+        }
+      }
+    }
+  ],
+  "assets": [],
+  "assetEvidence": {
+    "path": "asset-evidence.json",
+    "schema": "blocks-engine-capture/asset-evidence/v1"
+  },
+  "portableMedia": {
+    "selected_count": 0,
+    "selected_bytes": 0,
+    "retained_external_count": 0,
+    "blanked_count": 0,
+    "max_bytes": 167772160,
+    "reserved_bytes": 0
+  },
+  "interactions": {
+    "component_count": 0,
+    "component_captured_count": 0,
+    "component_unsupported_count": 0,
+    "component_partial_count": 0,
+    "candidate_count": 0,
+    "captured_count": 0,
+    "no_dialog_count": 0,
+    "click_failed_count": 0,
+    "truncated_count": 0,
+    "ancestor_state_unverified_count": 0,
+    "initial_dialog_count": 0,
+    "initial_captured_count": 0,
+    "initial_dismissal_verified_count": 0
+  },
+  "scrollStates": {
+    "page_count": 0,
+    "toggle_count": 0
+  },
+  "layoutGeometry": {
+    "schema": "blocks-engine/layout-geometry-proof/v1",
+    "accepted_reductions": 0,
+    "omissions": {},
+    "capture_omissions": {
+      "capture_missing": 1
+    }
+  },
+  "sourceProfile": {
+    "schema": "blocks-engine-capture/source-profile/v1",
+    "variants": "single",
+    "documentsPerRoute": 1,
+    "geometry": "declarative",
+    "switchWidth": null,
+    "switchWidthSource": "default",
+    "breakpoints": [],
+    "learned": {
+      "applied": 0,
+      "frozen": 0,
+      "routes": 1,
+      "documents": 1
+    },
+    "mobileRedirects": [],
+    "sourceDeadFragments": [
+      {
+        "path": "index.html",
+        "fragments": []
+      }
+    ]
+  },
+  "excludedRoutes": [],
+  "sourceOutcomes": [],
+  "duplicateRoutes": [],
+  "linkedPageCoverage": {
+    "limits": {
+      "maxPages": 256,
+      "maxDepth": 8,
+      "timeoutMs": 850229
+    },
+    "requiredUrls": [
+      "https://example.com/"
+    ],
+    "scheduled": 1,
+    "diagnostics": []
+  },
+  "discoveryDiagnostics": [
+    {
+      "code": "sitemap_absent",
+      "url": "https://example.com/",
+      "reason": "No sitemap found; linked-page fallback closed. https://example.com/sitemap-index.xml: HTTP 404; https://example.com/sitemap.xml: HTTP 404"
+    },
+    {
+      "code": "fallback_link_closure",
+      "url": "https://example.com/",
+      "reason": "1/100 HTTP requests (including redirects); 1 HTML documents parsed; 0 routes retained; 0 queued documents unvisited; 0 over-limit link occurrences; entry rendering attempted: true. Limits: 60000 ms, 2097152 bytes/document, 1000 routes. Scope: same-origin page links, not unlinked routes or linked-page runtime navigation."
+    }
+  ],
+  "summary": {
+    "routesDiscovered": 1,
+    "routesCaptured": 1,
+    "routesSkipped": 0,
+    "routesPending": 0,
+    "sourceRequests": [
+      {
+        "origin": "https://example.com",
+        "requests": 16,
+        "requestCounts": {
+          "document": 12,
+          "device-check": 2,
+          "asset-original": 0,
+          "subresource": 2,
+          "refusal-probe": 0,
+          "retry": 0
+        },
+        "throttleEvents": 0,
+        "concurrency": 6,
+        "sustainedRate": 0.94411990322771
+      }
+    ],
+    "routesFailed": 0,
+    "routesOmitted": 0,
+    "routesDerived": 0,
+    "durationMs": 13644,
+    "deviceMode": "reflow-only",
+    "dualRoutes": 0,
+    "complete": true
+  },
+  "reports": [
+    "asset-evidence.json",
+    "breakpoints.json",
+    "capture-receipt.json",
+    "cleanup-evidence.json",
+    "computed-styles.json",
+    "css-variables.json",
+    "diagnostics.json",
+    "layout-geometry-report.json",
+    "palette.json",
+    "source-profile.json",
+    "typography.json"
+  ],
+  "exportBudget": {
+    "maxTotalBytes": 262144000,
+    "maxFiles": 5000,
+    "reservedBytes": 8388608,
+    "reservedFiles": 16,
+    "totalBytes": 74066,
+    "files": 2,
+    "withinBudget": true,
+    "droppedAssets": 0,
+    "droppedRenditions": 0,
+    "droppedBoxTrees": 0,
+    "droppedRoutes": 0,
+    "passes": 1,
+    "final": {
+      "totalBytes": 148277,
+      "files": 4,
+      "withinBudget": true
+    }
+  },
+  "preview": {
+    "status": "captured",
+    "path": "website/site-preview.png",
+    "width": 1200,
+    "height": 900,
+    "origin": "portable_render"
+  },
+  "reference": {
+    "status": "pending"
+  },
+  "templateClustersDecision": {
+    "enabled": true,
+    "source": "default"
+  },
+  "templateGroups": {
+    "schema": "data-liberation-agent/template-groups/v1",
+    "report": "template-groups.json",
+    "routes": 1,
+    "fingerprinted": 1,
+    "unfingerprinted": 0,
+    "groups": 1,
+    "singletons": 1,
+    "selection": {
+      "mode": "template-coverage",
+      "groupsRepresented": 1,
+      "groupsOmitted": 0
+    }
+  },
+  "templateClusters": {
+    "report": "template-clusters.json",
+    "derived": 0,
+    "escalated": 0,
+    "httpAcquired": 0,
+    "unavailable": 0,
+    "clusters": 0
+  },
+  "deviceMode": {
+    "mode": "reflow-only",
+    "reason": "the entrypoint serves the same HTML to the desktop and phone identities; each route is captured at desktop only unless its phone check finds a different document",
+    "requested": "auto",
+    "url": "https://example.com/",
+    "serverHtml": "identical",
+    "structure": {
+      "desktopElements": 19,
+      "phoneElements": 19,
+      "differingPaths": 0
+    },
+    "ignored": {
+      "serverHtml": [
+        "nonce attribute values",
+        "values of attributes, meta tags, hidden inputs and JSON keys named like csrf, xsrf, nonce or authenticity token, or ending in token",
+        "ISO-8601 date-time stamps",
+        "Cloudflare window.__CF$cv$params r/t values and challenge-platform scripts/jsd/main.js ray query values"
+      ],
+      "structure": [
+        "differences inside <head> (reported, not compared)",
+        "script",
+        "style",
+        "noscript",
+        "template",
+        "invisible (at most 1 px or visibility:hidden) iframes and images appended directly to <body>, such as tracking pixels",
+        "elements carrying data-lib-* probe markers or capture evidence attributes",
+        "cookie/consent overlay subtrees (consent dialogs and consent vendor elements), which consent managers lay out per viewport",
+        "the sibling position of empty HTML containers, elements with no child nodes other than void, replaced and form elements (their presence still counts)"
+      ]
+    },
+    "phoneProbe": {
+      "status": "none",
+      "triggers": 0,
+      "captured": 0
+    },
+    "durationMs": 5339,
+    "routes": {
+      "checked": 1,
+      "reflowOnly": 1,
+      "dual": [],
+      "checkMs": {
+        "total": 3415,
+        "median": 3415,
+        "max": 3415
+      }
+    }
+  }
+}

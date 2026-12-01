@@ -12,9 +12,9 @@
 # reads that as a regression. A change to how the client captures the browser
 # shows in the next pass's own capture instead. The packed client stays as
 # <capture>/.client.tgz so the compare uses the same build
-# (IMPORT_LOOP_CLIENT_PACKAGE in checks.mjs), and <capture>/.capture-client.json
-# names it as the client the capture was exported with, as import.sh does for
-# a release capture. The merged tree is no git checkout, so pack skips the
+# (IMPORT_LOOP_CLIENT_PACKAGE in checks.mjs), and the re-export records it as
+# the receipt's `producer.package` (`--producer-package`), as import.sh does
+# for a release capture. The merged tree is no git checkout, so pack skips the
 # release's provenance stamp (prepack).
 #
 # Usage: client-candidate.sh <client source> <url> <base capture> <capture> <php-transformer dir> <site dir>
@@ -30,9 +30,9 @@ package=$(ls "$work"/*.tgz | head -1)
 capture_args=(); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
 # The client resumes the site directory it names for <url> under --output.
 kept="$work/source/$(node -e 'const u = new URL(process.argv[1]); console.log((u.hostname + u.pathname).toLowerCase().replace(/\/$/, "").replace(/[^a-z0-9.-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""))' "$url")"
-mkdir -p "$work/source"; cp -RL "$base" "$kept"; chmod -R u+w "$kept"; rm -f "$kept/.client.tgz" "$kept/.capture-client.json"
-npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$work/source" --resume "${capture_args[@]}" >&2 || true
+mkdir -p "$work/source"; cp -RL "$base" "$kept"; chmod -R u+w "$kept"; rm -f "$kept/.client.tgz"
+mkdir -p "$(dirname "$capture")"; kept_package="$(cd "$(dirname "$capture")" && pwd)/$(basename "$capture")/.client.tgz"
+npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$work/source" --resume --producer-package "$kept_package" "${capture_args[@]}" >&2 || true
 [ -f "$kept/capture-receipt.json" ] || { echo "import_failed: the candidate client kept no capture for $url" >&2; exit 1; }
-rm -rf "$capture"; mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"; cp "$package" "$capture/.client.tgz"
-jq -n --arg package "$(cd "$capture" && pwd)/.client.tgz" '{package: $package}' > "$capture/.capture-client.json"
+rm -rf "$capture"; mv "$kept" "$capture"; cp "$package" "$kept_package"
 bash "$here/reimport.sh" "$transformer" "$capture" "$site"
