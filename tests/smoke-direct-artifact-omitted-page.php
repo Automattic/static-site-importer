@@ -322,7 +322,7 @@ $assert( ! empty( $slow['response']['success'] ) && 3 === count( $slow['response
 $use_policy( array(
 	'compile_shard_pages' => 2,
 	'compile_fanout_pages' => 4,
-	'compile_fanout' => 'static_site_importer_cli_compile_artifact_pages_fanout',
+	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
 	'import_deadline_seconds' => 4,
 ) );
@@ -349,7 +349,7 @@ $expired_fanout = static function ( string $import_id, array $shards, ?int $work
 			unset( $shards[ $index ] );
 		}
 	}
-	return static_site_importer_cli_compile_artifact_pages_fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
+	return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
 };
 foreach ( array( true, false ) as $compile_entry ) {
 	$use_policy( array(
