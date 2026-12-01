@@ -347,7 +347,7 @@ class Static_Site_Importer_Theme_Generator {
 		try {
 			return self::public_result_from_wordpress_site_plan_receipt( $result['receipt'], $args, $result['lifecycle'], $result['dependencies'], $result['entities'] );
 		} catch ( Throwable $error ) {
-			$receipt = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $result['receipt'], 'static_site_importer_projection_write_failed' );
+			$receipt = Static_Site_Importer_Persistence_Journal::rollback_receipt( $result['receipt'], 'static_site_importer_projection_write_failed' );
 			$receipt['status'] = 'partial';
 			$receipt['errors'][] = array(
 				'code'    => 'static_site_importer_projection_write_failed',
@@ -436,7 +436,7 @@ class Static_Site_Importer_Theme_Generator {
 			// ssi-error-class: programmer
 			throw new RuntimeException( 'Injected report persistence failure.' );
 		}
-		Static_Site_Importer_Site_Plan_Persistence::commit_receipt( $receipt );
+		Static_Site_Importer_Persistence_Journal::commit_receipt( $receipt );
 		return array(
 			'theme_slug'                      => $theme['slug'],
 			'theme_name'                      => isset( $args['name'] ) ? (string) $args['name'] : $theme['slug'],

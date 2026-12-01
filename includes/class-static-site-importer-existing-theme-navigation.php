@@ -117,8 +117,8 @@ final class Static_Site_Importer_Existing_Theme_Navigation {
 			$ownership[ $id ][ $link['source_path'] ] = $bytes;
 			$added[]                                  = $link;
 		}
-		Static_Site_Importer_Site_Plan_Persistence::journal_post( $state, array( 'planned_existing_id' => $id ) );
-		Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, $key );
+		Static_Site_Importer_Persistence_Journal::journal_post( $state, array( 'planned_existing_id' => $id ) );
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, $key );
 		$result = wp_update_post(
 			wp_slash(
 				array(

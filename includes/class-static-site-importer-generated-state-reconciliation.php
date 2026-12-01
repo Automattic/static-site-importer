@@ -108,7 +108,7 @@ final class Static_Site_Importer_Generated_State_Reconciliation {
 				);
 				continue;
 			}
-			Static_Site_Importer_Site_Plan_Persistence::journal_receipt_file( $receipt, $path );
+			Static_Site_Importer_Persistence_Journal::journal_receipt_file( $receipt, $path );
 			if ( ! wp_delete_file( $path ) ) {
 				return new WP_Error( 'static_site_importer_stale_generated_file_delete_failed', sprintf( 'Failed to delete stale generated theme file: %s', $relative ) );
 			}
@@ -203,7 +203,7 @@ final class Static_Site_Importer_Generated_State_Reconciliation {
 			);
 			if ( 'draft' === $reconciliation['action'] ) {
 				if ( 'draft' !== $post->post_status ) {
-					Static_Site_Importer_Site_Plan_Persistence::journal_receipt_post( $receipt, $post_id );
+					Static_Site_Importer_Persistence_Journal::journal_receipt_post( $receipt, $post_id );
 					$result = wp_update_post(
 						array(
 							'ID'          => $post_id,

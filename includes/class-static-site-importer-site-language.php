@@ -387,7 +387,7 @@ final class Static_Site_Importer_Site_Language {
 			return $report;
 		}
 		$locale = $pack;
-		Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, 'WPLANG' );
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, 'WPLANG' );
 		if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( 'WPLANG', $locale ) ) {
 			$report['status']      = 'owner_handoff';
 			$report['reason']      = 'site_language_option_write_failed';

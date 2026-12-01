@@ -71,7 +71,7 @@ $assert( 'prepared' === ( $prepared['status'] ?? '' ), 'The date archive plan mu
 $applied = Static_Site_Importer_Prepared_Plan_Application::materialize( $prepared, $lifecycle, $compiled['companion_payload'], $compiled['gutenberg_gaps'], $compiled['theme_materialization'] );
 $assert( ! is_wp_error( $applied ), 'Date archive import must complete: ' . ( is_wp_error( $applied ) ? $applied->get_error_message() : '' ) );
 $receipt = $applied['receipt'];
-Static_Site_Importer_Site_Plan_Persistence::commit_receipt( $receipt );
+Static_Site_Importer_Persistence_Journal::commit_receipt( $receipt );
 $assert( 'completed' === ( $receipt['status'] ?? '' ), 'Date archive import must complete: ' . wp_json_encode( $receipt['errors'] ?? array() ) );
 $ids = $receipt['completed']['pages'] ?? array();
 foreach ( array( 'posts/october-first.html', 'posts/october-second.html' ) as $source ) {

@@ -154,13 +154,13 @@ try {
 	// must restore content without deleting media owned by the first import.
 	$repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array_merge( $args, array( 'overwrite' => true ) ) );
 	$assert( 'completed' === $repeat['status'] && empty( $repeat['transaction']->state['applied']['attachments'] ), 'Reimport must reuse attachments: ' . wp_json_encode( $repeat['errors'] ?? array() ) );
-	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $repeat, 'smoke_reimport_cleanup' );
+	Static_Site_Importer_Persistence_Journal::rollback_receipt( $repeat, 'smoke_reimport_cleanup' );
 	foreach ( $ids as $id ) {
 		$assert( 'attachment' === get_post_type( $id ), 'Rollback must not delete reused attachments.' );
 	}
 } finally {
 	if ( is_array( $receipt ) ) {
-		Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, 'smoke_cleanup' );
+		Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'smoke_cleanup' );
 	}
 }
 foreach ( $ids ?? array() as $id ) {

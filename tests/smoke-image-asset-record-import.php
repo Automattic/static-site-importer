@@ -77,14 +77,14 @@ try {
 	$repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array_merge( $compiled['args'], array( 'overwrite' => true ) ) );
 	$assert( 'completed' === $repeat['status'] && empty( $repeat['transaction']->state['applied']['attachments'] ), 'Reimport must reuse the record attachment without journaling it as new.' );
 	$assert( $id === $repeat['completed']['image_assets'][0]['destination']['attachment_id'], 'Reimport receipt must retain source-to-destination identity.' );
-	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $repeat, 'fixture_reimport_cleanup' );
+	Static_Site_Importer_Persistence_Journal::rollback_receipt( $repeat, 'fixture_reimport_cleanup' );
 	$assert( 'attachment' === get_post_type( $id ), 'Reimport rollback must not remove reused media.' );
 } finally {
 	update_option( 'site_icon', $previous_icon );
 	remove_filter( 'image_editor_output_format', $opaque_conversion );
 	remove_image_size( 'ssi-record-proof' );
 	if ( is_array( $receipt ) ) {
-		Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, 'fixture_cleanup' );
+		Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'fixture_cleanup' );
 	}
 }
 $assert( null === get_post( $id ), 'Rollback must delete newly owned attachment and its files.' );

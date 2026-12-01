@@ -777,7 +777,7 @@ $assert( 'installed_activated' === ( $gap_diagnostics[0]['materialization_status
 	}
 	$section_content = (string) get_post_field( 'post_content', (int) ( $section_receipt['completed']['pages']['index.html'] ?? 0 ) );
 	$assert( str_contains( $section_content, '"category":[' . term_exists( 'journal', 'category' )['term_id'] . ']' ) && ! str_contains( $section_content, '{{wordpress-site-plan:term:' ), 'Section Query Loop persists a bare integer term ID.' );
-	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $section_receipt, 'section_terms_smoke' );
+	Static_Site_Importer_Persistence_Journal::rollback_receipt( $section_receipt, 'section_terms_smoke' );
 	$section_plan['taxonomy_entities'] = array();
 	$section_plan['plan_identity'] = WordPressSitePlan::planIdentity( $section_plan );
 	$section_failure_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $section_plan, array( 'slug' => 'unresolved-section-term' ) );
@@ -879,7 +879,7 @@ foreach ( $assigned_templates as $assigned_source => $assigned_slug ) {
 		$assert( $assigned_slug === ( $GLOBALS['ssi_plan_posts'][ $assigned_post_id ]['meta_input']['_wp_page_template'] ?? null ), 'Re-import retains an explicitly assigned shipped template.' );
 	}
 }
-$template_reset_rollback = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $template_reset_receipt, 'template_reset_smoke' );
+$template_reset_rollback = Static_Site_Importer_Persistence_Journal::rollback_receipt( $template_reset_receipt, 'template_reset_smoke' );
 foreach ( $template_reset_ids as $template_reset_id => $template_reset_source ) {
 	$assert( array( 'single-post-article-x' ) === get_post_meta( $template_reset_id, '_wp_page_template', false ), 'Rollback restores the previous template assignment.' );
 }
@@ -935,7 +935,7 @@ $GLOBALS['ssi_plan_term_memberships'] = $taxonomy_saved['memberships'];
 $GLOBALS['ssi_plan_rewrite_rules'] = $taxonomy_saved['rewrite_rules'];
 $rollback_taxonomy_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $taxonomy_plan, array( 'slug' => 'taxonomy-archive-rollback', 'defer_materialization_commit' => true ) );
 $rollback_taxonomy_term_ids = array_column( $rollback_taxonomy_receipt['completed']['taxonomy_entities'] ?? array(), 'term_id' );
-$rollback_taxonomy_result = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $rollback_taxonomy_receipt, 'taxonomy_rollback_smoke' );
+$rollback_taxonomy_result = Static_Site_Importer_Persistence_Journal::rollback_receipt( $rollback_taxonomy_receipt, 'taxonomy_rollback_smoke' );
 $taxonomy_terms_remaining = array_filter( $GLOBALS['ssi_plan_terms'], static fn( array $term ): bool => in_array( $term['term_id'], $rollback_taxonomy_term_ids, true ) );
 $assert( 'completed' === ( $rollback_taxonomy_receipt['status'] ?? '' ) && 'rolled_back' === ( $rollback_taxonomy_result['rollback']['status'] ?? '' ) && array() === $taxonomy_terms_remaining && array() === $GLOBALS['ssi_plan_rewrite_rules'] && ! is_file( $GLOBALS['ssi_plan_root'] . '/taxonomy-archive-rollback/templates/category-personal.html' ), 'Rollback removes transaction-owned terms, memberships, posts, and files without introducing archive rules.' );
 } else {
@@ -3105,10 +3105,10 @@ $partial_rollback_plan                  = ( new ArtifactCompiler() )->compile(
 $partial_rollback_receipt               = Static_Site_Importer_Site_Plan_Persistence::materialize( $partial_rollback_plan, array( 'slug' => 'partial-rollback-journal', 'defer_materialization_commit' => true ) );
 $partial_rollback_file                  = array_key_last( $partial_rollback_receipt['transaction']->state['rollback']['files'] ?? array() );
 $GLOBALS['ssi_plan_rollback_fail_file'] = true;
-$partial_rollback_result                = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $partial_rollback_receipt, 'injected_rollback_failure' );
+$partial_rollback_result                = Static_Site_Importer_Persistence_Journal::rollback_receipt( $partial_rollback_receipt, 'injected_rollback_failure' );
 $partial_rollback_failures              = $partial_rollback_result['rollback']['failures'] ?? array();
 $GLOBALS['ssi_plan_rollback_fail_file'] = false;
-$partial_rollback_retry                 = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $partial_rollback_result, 'injected_rollback_retry' );
+$partial_rollback_retry                 = Static_Site_Importer_Persistence_Journal::rollback_receipt( $partial_rollback_result, 'injected_rollback_retry' );
 $assert( 'partial' === ( $partial_rollback_result['rollback']['status'] ?? '' ) && 'file' === ( $partial_rollback_failures[0]['kind'] ?? '' ) && $partial_rollback_file === ( $partial_rollback_failures[0]['target'] ?? '' ) && ! empty( $partial_rollback_result['transaction']->state['rollback']['done'] ) && $partial_rollback_failures === ( $partial_rollback_retry['rollback']['failures'] ?? array() ) && is_file( $partial_rollback_file ), 'injected rollback failures retain partial journal evidence and do not replay destructive operations on retry' );
 $resumed_form_binding_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$binding_plan,
@@ -3375,7 +3375,7 @@ foreach ( array( 'missing', 'existing', 'opt_out' ) as $sharing_case ) {
 	}
 	$sharing_actual = $GLOBALS['ssi_plan_options']['sharing-options'] ?? null;
 	$likes_actual   = $GLOBALS['ssi_plan_options']['disabled_likes'] ?? null;
-	$sharing_result = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $sharing_receipt, 'sharing_policy_smoke' );
+	$sharing_result = Static_Site_Importer_Persistence_Journal::rollback_receipt( $sharing_receipt, 'sharing_policy_smoke' );
 	$assert(
 		'completed' === $sharing_receipt['status']
 		&& $sharing_expected === $sharing_actual

@@ -29,7 +29,7 @@ class Static_Site_Importer_Journaled_Report_Writer {
 	 * @throws RuntimeException When the projection cannot be published.
 	 */
 	public static function write( string $path, array $payload, array &$receipt = array() ): void {
-		Static_Site_Importer_Site_Plan_Persistence::journal_receipt_file( $receipt, $path );
+		Static_Site_Importer_Persistence_Journal::journal_receipt_file( $receipt, $path );
 		$temp    = tempnam( dirname( $path ), '.ssi-projection-' );
 		$stream  = false !== $temp ? fopen( $temp, 'wb' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Streams a public projection into an atomic temporary file.
 		$written = is_resource( $stream ) && self::write_json_projection( $stream, $payload, 0 ) && self::write_all( $stream, "\n" ) && fflush( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fflush -- Flushes the complete temporary projection before publication.

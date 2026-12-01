@@ -48,6 +48,6 @@ try {
 	$assert( $basename . '-2' === get_post_field( 'post_name', $attachments[0] ), 'The attachment yields the slug as it would to an existing page.' );
 	$assert( str_contains( get_post_field( 'post_content', $page ), 'wp-image-' . $attachments[0] ), 'The page must reference its attachment.' );
 } finally {
-	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, 'fixture_cleanup' );
+	Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'fixture_cleanup' );
 }
 echo "Page slug media collision passed.\n";
