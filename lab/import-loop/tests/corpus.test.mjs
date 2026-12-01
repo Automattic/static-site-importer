@@ -97,3 +97,23 @@ test('a regression trunk also shows on recheck is flicker in the baseline', asyn
   const { status } = await fixtureCheck([report(['/@390', '/@768']), { sites: [{ site: 'sdnunca', regressions: ['/@390', '/@768'] }] }, { sites: [{ site: 'sdnunca', regressions: ['/@768'] }] }]);
   assert.deepEqual(status, { state: 'failure', description: 'worse on sdnunca (1) (1 flaky: sdnunca)' });
 });
+
+test('a baseline that measures no site errors every head and is announced once, with the reason', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { corpusCheck } = await import('../corpus-check.mjs');
+  const { corpusStatus, baselineDownNotice } = await import('../corpus-pr.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-down-'));
+  const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '', bare_wp: '' } };
+  const why = 'agency: capture_producer_missing: agency/capture/capture-receipt.json records no producer';
+  const verdict = { failing: [], reasons: [] };
+  try {
+    const { summary } = corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus: () => ({ sites: [{ site: 'agency', unmeasured: [why.slice('agency: '.length)] }] }), heads: [{ verdict, key: 'pr', transformer: '/head/php-transformer' }] });
+    assert.deepEqual(corpusStatus(verdict, summary.sites), { state: 'error', description: `the corpus has no measured baseline at ${'t'.repeat(12)}-v1.0.0` });
+    const notice = baselineDownNotice(summary);
+    assert.equal(notice.title, 'Import loop corpus gate is down');
+    assert.ok(notice.body.includes(why), notice.body);
+    assert.equal(baselineDownNotice(summary), null);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
