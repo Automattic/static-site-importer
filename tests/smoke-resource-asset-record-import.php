@@ -141,7 +141,7 @@ try {
 	$assert( 0 === count( array_intersect( $repeat['transaction']->state['applied']['attachments'] ?? array(), $planned ) ), 'Reimport must not journal reused attachments as new.' );
 } finally {
 	foreach ( $receipts as $receipt ) {
-		Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, 'fixture_cleanup' );
+		Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'fixture_cleanup' );
 	}
 }
 echo "Capture resource record import passed.\n";

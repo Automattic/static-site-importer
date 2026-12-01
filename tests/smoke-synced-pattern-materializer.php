@@ -65,7 +65,7 @@ function delete_post_meta( int $pattern_id, string $key ): void {
 function metadata_exists( string $type, int $pattern_id, string $key ): bool {
 	return 'post' === $type && array_key_exists( $key, $GLOBALS['ssi_pattern_meta'][ $pattern_id ] ?? array() ); }
 
-class Static_Site_Importer_Site_Plan_Persistence {
+class Static_Site_Importer_Persistence_Journal {
 	public static function journal_post( array &$state, array $block_post ): void {
 		$pattern_id                                = (int) $block_post['planned_existing_id'];
 		$state['rollback']['posts'][ $pattern_id ] = array(
@@ -73,6 +73,9 @@ class Static_Site_Importer_Site_Plan_Persistence {
 			'post'     => $GLOBALS['ssi_pattern_posts'][ $pattern_id ],
 		);
 	}
+}
+
+class Static_Site_Importer_Site_Plan_Persistence {
 	public static function reconciled_post( string $identity, string|array $post_types = 'any' ) {
 		foreach ( $GLOBALS['ssi_pattern_meta'] as $pattern_id => $meta ) {
 			if ( ( $meta[ Static_Site_Importer_Synced_Pattern_Materializer::META_KEY ] ?? null ) === $identity && in_array( $GLOBALS['ssi_pattern_posts'][ $pattern_id ]['post_type'], (array) $post_types, true ) ) {

@@ -96,7 +96,7 @@ $comment_plan['comment_entities'][0]['content'] = '<p>Rolled back reply.</p>';
 $comment_plan['comment_entities'][0]['avatar_url'] = 'https://example.com/changed.png';
 $comment_plan['plan_identity'] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::planIdentity( $comment_plan );
 $staged = Static_Site_Importer_Site_Plan_Persistence::materialize( $comment_plan, array( 'slug' => 'comment-entities', 'overwrite' => true, 'defer_materialization_commit' => true ) );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $staged, 'test_rollback' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $staged, 'test_rollback' );
 $assert( '<p>Updated reply.</p>' === $GLOBALS['ssi_comments'][ $comment_ids['comment-250'] ]['comment_content'], 'rollback restores existing content' );
 $assert( $reply['avatar_url'] === get_avatar_url( new WP_Comment( $comment_ids['comment-250'] ) ), 'rollback restores existing avatar' );
 echo "Comment entities smoke passed.\n";

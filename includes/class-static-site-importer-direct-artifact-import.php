@@ -2189,6 +2189,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'Static_Site_Importer_Theme_Materialization_Strategy',
 			'Static_Site_Importer_Site_Plan_Preparation',
 			'Static_Site_Importer_Site_Plan_Persistence',
+			'Static_Site_Importer_Persistence_Journal',
 			'Static_Site_Importer_Prepared_Plan_Application',
 			self::class,
 			'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler',

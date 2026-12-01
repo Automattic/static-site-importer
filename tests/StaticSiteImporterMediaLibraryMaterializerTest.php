@@ -280,7 +280,7 @@ class StaticSiteImporterMediaLibraryMaterializerTest extends WP_UnitTestCase {
 		$attachment = $state['applied']['attachments'][0];
 		$this->assertInstanceOf( WP_Post::class, get_post( $attachment ) );
 
-		Static_Site_Importer_Site_Plan_Persistence::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 
 		$this->assertNull( get_post( $attachment ) );
 	}
@@ -309,7 +309,7 @@ class StaticSiteImporterMediaLibraryMaterializerTest extends WP_UnitTestCase {
 		$this->assertSame( $report['site_icon'], (int) get_option( 'site_icon' ) );
 		$this->assertSame( 1, $report['attachment_count'], 'the icon reuses the page image attachment for the same file' );
 
-		Static_Site_Importer_Site_Plan_Persistence::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 		$this->assertSame( 0, (int) get_option( 'site_icon', 0 ) );
 	}
 

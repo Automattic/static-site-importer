@@ -247,7 +247,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			$receipt['completed']['runtime_declarations']['entities'] = $entities;
 			if ( null !== $late['error'] ) {
 				$receipt['diagnostics'] = array_merge( $receipt['diagnostics'] ?? array(), $late['error']['diagnostics'] ?? array() );
-				$receipt                = Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, (string) $late['error']['code'] );
+				$receipt                = Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, (string) $late['error']['code'] );
 				Static_Site_Importer_Entity_Compensation::append( $receipt, $lifecycle, $entities, 'after_pages', (string) $late['error']['code'] );
 				// ssi-error-class: propagated
 				return new WP_Error( (string) $late['error']['code'], (string) $late['error']['message'], $receipt );
