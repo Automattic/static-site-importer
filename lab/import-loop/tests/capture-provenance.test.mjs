@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { checkImport } from '../checks.mjs';
 import { captureProvenance } from '../provenance.mjs';
+import { adoptCaptureProducer } from '../adopt-capture-producer.mjs';
 
 // A real receipt: Data Liberation Agent's capture of https://example.com/ the
 // way Studio's `studio create --from … --keep-source` captures
@@ -49,5 +50,15 @@ test('the capture client and options come from the receipt producer', async (t) 
         return true;
       },
     );
+  });
+
+  await t.test('a pre-v0.42.0 capture adopts the client the loop recorded beside it', () => {
+    const pkg = 'https://github.com/Automattic/data-liberation-agent/releases/download/v0.40.20/data-liberation-0.40.20.tgz';
+    const { root } = capture(({ producer, ...r }) => r);
+    assert.throws(() => captureProvenance(root), /^Error: capture_producer_missing: /);
+    fs.writeFileSync(path.join(root, '.capture-client.json'), JSON.stringify({ package: pkg, owner_repo: 'data-liberation-agent' }));
+    assert.equal(adoptCaptureProducer(root).adopted, true);
+    assert.deepEqual(captureProvenance(root).producer, { name: 'data-liberation', version: '0.40.20', package: pkg });
+    assert.deepEqual(adoptCaptureProducer(root), { capture: root, adopted: false, reason: 'producer already recorded' });
   });
 });

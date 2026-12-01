@@ -368,9 +368,15 @@ stops the supervisor.
 
 Keep `<corpus>/<site>/capture/` (its `capture-receipt.json` names the client
 that made it, and frozen reference evidence) for names in `sites.json`. A
-capture made before DLA v0.42.0 names no client: replay reports it
-`unmeasured` with `capture_producer_missing` until it is captured again. From
-the worktree root:
+capture made before DLA v0.42.0 names no client in its receipt: replay reports
+it `unmeasured` with `capture_producer_missing`. The loop recorded the client
+of its own captures beside the receipt in `.capture-client.json`, and
+`node lab/import-loop/adopt-capture-producer.mjs <corpus>/*/capture` copies it
+into the receipt as `producer`; a capture without that file must be captured
+again. While no corpus site can be measured, no baseline records and every
+pull request's `import-loop/corpus` status is `error`: `corpus-pr.mjs`
+announces that once per baseline through its step's `notify` output. From the
+worktree root:
 
 ```sh
 node lab/import-loop/corpus.mjs record --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --ssi-zip /tmp/static-site-importer.zip
