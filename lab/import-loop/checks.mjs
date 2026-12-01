@@ -186,7 +186,9 @@ export async function checkImport(args) {
   fs.mkdirSync(args.out, { recursive: true });
   const captureRoot = path.join(args.source, new URL(args.url).hostname);
   // The release the capture was taken with (import.sh): compare with the same one.
-  const capturedWith = JSON.parse(fs.readFileSync(path.join(captureRoot, '.capture-client.json'), 'utf8')).package;
+  const clientFile = path.join(captureRoot, '.capture-client.json');
+  if (!fs.existsSync(clientFile)) throw new Error(`evaluate_capture_client_missing: ${clientFile} (lab/import-loop/import.sh writes it with the capture; --source must be the directory holding the capture as <hostname of --url>/)`);
+  const capturedWith = JSON.parse(fs.readFileSync(clientFile, 'utf8')).package;
   const scope = args['check-scope'];
   const scopedCell = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && (c.width == null || width == null || c.width === width)));
   const routes = captureRoutes(captureRoot).filter((route) => !scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route)));

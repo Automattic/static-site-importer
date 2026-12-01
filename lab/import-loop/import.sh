@@ -16,6 +16,8 @@
 # waiting for a release to carry it into Studio.
 #
 # Usage: import.sh <url> <pass dir> <capture dir> <blocks-engine clone> [engine SHA]
+# Prints evaluate.mjs's inputs as JSON (source, site, site_url, wp_cli, ...) to
+# $HOMEBOY_STEP_OUTPUT when set, otherwise to stdout; progress goes to stderr.
 set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
@@ -55,7 +57,7 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! cmp -s "$client" "$capture/.cap
   rm -rf "$first-source"
   capture_args=(); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
   npx --yes "--package=$(jq -r .package "$client")" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
-    "${capture_args[@]}" 2>&1 | tee "$first.log" || true
+    "${capture_args[@]}" 2>&1 | tee "$first.log" >&2 || true
   # The client names the capture after the site's host and path.
   receipts=("$first-source"/*/capture-receipt.json)
   kept=$(dirname "${receipts[0]}")
@@ -70,7 +72,7 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! cmp -s "$client" "$capture/.cap
     [ "$before" -gt 0 ] || break
     echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
     npx --yes "--package=$(jq -r .package "$client")" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
-      "${capture_args[@]}" --resume 2>&1 | tee -a "$first.log" || true
+      "${capture_args[@]}" --resume 2>&1 | tee -a "$first.log" >&2 || true
     [ "$(missing)" -lt "$before" ] || break
   done
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
@@ -91,4 +93,6 @@ site_url=$(SSI_ZIP="$pass/static-site-importer.zip" BARE_WP="$bare" bash "$here/
 [ -n "$site_url" ] || { echo "re-import produced no site URL" >&2; exit 1; }
 jq -n --arg url "$url" --arg site "$pass/site" --arg site_url "$site_url" --arg log "$pass/reimport.log" --arg source "$pass/source" \
   --arg wp_cli "php $bare/wp-cli.phar" --arg blocks_engine "$engine" --arg ssi_zip "$pass/static-site-importer.zip" --arg ssi_release "$tag" \
-  '{url:$url, site:$site, site_url:$site_url, log:$log, source:$source, wp_cli:$wp_cli, blocks_engine:$blocks_engine, ssi_zip:$ssi_zip, ssi_release:$ssi_release}' > "${HOMEBOY_STEP_OUTPUT:-/dev/stdout}"
+  '{url:$url, site:$site, site_url:$site_url, log:$log, source:$source, wp_cli:$wp_cli, blocks_engine:$blocks_engine, ssi_zip:$ssi_zip, ssi_release:$ssi_release}' |
+  # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
+  if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi

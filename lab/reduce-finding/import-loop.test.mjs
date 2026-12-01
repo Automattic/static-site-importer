@@ -87,6 +87,13 @@ exit 1
     assert.equal(alive(servers['loop-p1']), false);
     assert.equal(alive(servers['other-p1']), true);
     process.kill(servers['other-p1']);
+    // By hand (no HOMEBOY_STEP_OUTPUT), stdout holds evaluate.mjs's inputs
+    // alone: the capture client's log goes to stderr.
+    const { HOMEBOY_STEP_OUTPUT: _, ...byHand } = env;
+    const manual = spawnSync('/bin/bash', ['lab/import-loop/import.sh', 'https://example.org/', site, path.join(dir, `capture-${attempt++}`), engine], { cwd: root, env: byHand, encoding: 'utf8' });
+    assert.equal(manual.status, 0, manual.stderr);
+    assert.equal(JSON.parse(manual.stdout).site_url, 'http://localhost:9000');
+    assert.match(manual.stderr, /static_site_importer_quality_failed/);
     env.CREATE_CAPTURE = 'no';
     assert.notEqual(run().status, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
