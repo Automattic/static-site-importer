@@ -84,7 +84,7 @@ $assert = static function ( $condition, $message ) {
 	}
 };
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
-$manifest = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+$manifest = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
 	array(
 		'schema_version' => 1,
 		'products'       => array(
@@ -149,29 +149,29 @@ $assert( str_contains( $stored, 'https://elsewhere.example/products/field-kit' )
 $assert( 2 === substr_count( $stored, '/entity/42/' ), 'Both references store the product permalink.' );
 $assert( str_contains( $stored, '/entity/88/' ), 'Cart stores the Woo page permalink at import.' );
 $assert( str_contains( $stored, '?s=field%20kit&post_type=product' ), 'Search is a local product search.' );
-$assert( null === Static_Site_Importer_Site_Plan_Persistence::scoped_product_reference( '/products/not-field-kit', array( '/products/field-kit' => '/?p=42' ) ), 'Other handles do not match.' );
+$assert( null === Static_Site_Importer_Route_Link_Rewriter::scoped_product_reference( '/products/not-field-kit', array( '/products/field-kit' => '/?p=42' ) ), 'Other handles do not match.' );
 // Data URL attributes can also contain flags; only URL-shaped values are links.
 foreach ( array( '"', "'", '\\"', '\\u0022', '\\u005cu0022' ) as $quote ) {
 	$fixture = '<product-info data-update-url="true" data-url="/products/x"><a href="/products/x">x</a></product-info>';
 	$fixture = str_replace( '"', $quote, $fixture );
 	$unresolved = array();
-	$rewritten = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $fixture, array( '/products/x' => '/local/x' ), $unresolved, '', array(), '/website/products/x/index.html' );
+	$rewritten = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $fixture, array( '/products/x' => '/local/x' ), $unresolved, '', array(), '/website/products/x/index.html' );
 	$assert( str_replace( '/products/x', '/local/x', $fixture ) === $rewritten && array() === $unresolved, 'Neutral product fixture rewrites real links without reporting the boolean flag.' );
 	foreach ( array( 'true', 'false', '', '42', '1.5', 'variant' ) as $value ) {
 		$attribute = 'data-update-url=' . $quote . $value . $quote;
 		$unresolved = array();
-		$rewritten = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $attribute, array( '/website/products/x/' . $value => '/must-not-rewrite' ), $unresolved, '', array(), '/website/products/x/index.html' );
+		$rewritten = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $attribute, array( '/website/products/x/' . $value => '/must-not-rewrite' ), $unresolved, '', array(), '/website/products/x/index.html' );
 		$assert( $attribute === $rewritten && array() === $unresolved, 'Non-URL data values are neither rewritten nor diagnosed.' );
 	}
 	foreach ( array( '/products/x', 'products/x', './products/x', '../products/x', 'x.html', 'https://source.example/products/x', '//source.example/products/x', '?view=all', '#details' ) as $value ) {
 		$unresolved = array();
-		Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( 'data-url=' . $quote . $value . $quote, array(), $unresolved, 'https://source.example/', array(), '/current.html' );
+		Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( 'data-url=' . $quote . $value . $quote, array(), $unresolved, 'https://source.example/', array(), '/current.html' );
 		$assert( array() !== $unresolved, 'URL-shaped data values remain link candidates.' );
 	}
 }
 $unresolved = array();
-$relative   = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="../../products/field-kit?ref=nav#details">Relative</a>', array( '/products/field-kit' => '/?p=42' ), $unresolved, 'https://source.example/', array(), '/collections/tools/index.html' );
-$nested     = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '{"html":"\\u005cu003ca href=\\u005cu0022https://source.example/products/field-kit\\u005cu0022\\u005cu003e"}', array(), $unresolved, 'https://source.example/', array( '/products/field-kit' => '/?p=42' ) );
+$relative   = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="../../products/field-kit?ref=nav#details">Relative</a>', array( '/products/field-kit' => '/?p=42' ), $unresolved, 'https://source.example/', array(), '/collections/tools/index.html' );
+$nested     = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '{"html":"\\u005cu003ca href=\\u005cu0022https://source.example/products/field-kit\\u005cu0022\\u005cu003e"}', array(), $unresolved, 'https://source.example/', array( '/products/field-kit' => '/?p=42' ) );
 $assert( str_contains( $nested, 'href=\\u005cu0022/?p=42\\u005cu0022' ), 'HTML escaped twice inside block attributes is rewritten.' );
 $assert( str_contains( $relative, '/?p=42&ref=nav#details' ), 'Document-relative routes preserve query and fragment.' );
 const EXAMPLE_PANEL_BLOCKS = array( 'example/authored-button', 'example/layout-shell', 'example/accessible-link' );
@@ -198,7 +198,7 @@ $panel_case = static function ( string $label, string $name, array $snapshot, ar
 	$block = '<!-- wp:example/authored-button ' . \Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes::encode( array( 'sourceAttributes' => array( array( 'name' => $name, 'value' => $state ) ) ) ) . ' -->'
 		. '<button ' . $name . '="' . htmlspecialchars( $state, ENT_QUOTES, 'UTF-8' ) . '">Menu</button><!-- /wp:example/authored-button -->';
 	$unresolved = array();
-	$block      = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $block, $routes + array( '/' => '/', '/second' => '/second-page/', '/about--us' => '/about-us/' ), $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+	$block      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $block, $routes + array( '/' => '/', '/second' => '/second-page/', '/about--us' => '/about-us/' ), $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 	foreach ( $panel_copies( $block )[ $name ] ?? array( 'missing' => null ) as $copy => $decoded ) {
 		$assert( $expected === $decoded, $label . ': the ' . $copy . ' decodes to the rewritten panel.' );
 	}
@@ -257,7 +257,7 @@ $panel_state  = (string) json_encode( array( 'html' => '<a hreflang="en" href="/
 $panel_after  = array( 'html' => '<a hreflang="en" href="/second-page/">Second</a>' );
 $shape_case   = static function ( string $label, string $block, array $expected ) use ( $assert, $panel_copies, $panel_routes ): string {
 	$unresolved = array();
-	$block      = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+	$block      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 	$copies     = $panel_copies( $block );
 	foreach ( $expected as $name => $value ) {
 		foreach ( $copies[ $name ] ?? array( 'missing' => null ) as $copy => $decoded ) {
@@ -274,7 +274,7 @@ $shape_case( 'Two spaces after the comment opener', '<!--  wp:example/authored-b
 $shape_case( 'Value before name', '<!-- wp:example/authored-button ' . $encode_block( array( 'sourceAttributes' => array( array( 'value' => $panel_state, 'name' => $panel_key ) ) ) ) . ' -->' . $markup, array( $panel_key => $panel_after ) );
 // The route patterns alone, exactly as on main: no panel block names are given.
 $route_patterns = static function ( string $content, array $routes ) use ( &$unresolved ): string {
-	return Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $content, $routes, $unresolved, 'https://source.example/', array(), '/index.html' );
+	return Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $content, $routes, $unresolved, 'https://source.example/', array(), '/index.html' );
 };
 // Markup with each snapshot value masked, in the saved markup and the block comment.
 $outside_snapshots = static fn( string $content ): string => (string) preg_replace( array( '/(data-blocks-engine-capture-(?:dialog-panel-state|existing-panel)=)"[^"]*"/', '/"\\{\\\\u0022(?:[^"\\\\]++|\\\\.)*+"/' ), array( '$1"snapshot"', '"snapshot"' ), $content );
@@ -282,11 +282,11 @@ $outside_snapshots = static fn( string $content ): string => (string) preg_repla
 // keeps the route patterns, as on main.
 $raw_close_block = '<!-- wp:example/authored-button {"label":"a-->b",' . substr( $encode_block( array( 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => $panel_state ) ) ) ), 1 ) . ' -->' . $markup;
 $unresolved      = array();
-$assert( $route_patterns( $raw_close_block, $panel_routes ) === Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $raw_close_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A raw comment closer inside attribute JSON keeps the route patterns.' );
+$assert( $route_patterns( $raw_close_block, $panel_routes ) === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $raw_close_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A raw comment closer inside attribute JSON keeps the route patterns.' );
 $anchor_input = '<!-- wp:example/authored-button ' . $encode_block( array( 'url' => '/second/index.html', 'sourceAttributes' => array( array( 'name' => 'href', 'value' => '/second/index.html' ), array( 'name' => 'hreflang', 'value' => '/en/index.html' ), array( 'name' => $panel_key, 'value' => $panel_state ) ) ) ) . ' -->'
 	. '<a href="/second/index.html" hreflang="/en/index.html" xlink:href="/second/index.html" data-href="/second/index.html" data-config=\'{"url":"/second/index.html"}\' ' . $panel_key . '="' . htmlspecialchars( $panel_state, ENT_QUOTES, 'UTF-8' ) . '">Menu</a><!-- /wp:example/authored-button -->';
 $unresolved   = array();
-$anchor       = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $anchor_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$anchor       = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $anchor_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 // The route patterns rewrite the trigger's own links, so the whole block keeps their output.
 $assert( $route_patterns( $anchor_input, $panel_routes ) === $anchor, 'An anchor trigger whose own links the route patterns rewrite keeps their output.' );
 $assert( $outside_snapshots( $route_patterns( $anchor_input, $panel_routes ) ) === $outside_snapshots( $anchor ), 'Everything outside the snapshots of an anchor trigger matches the route patterns.' );
@@ -298,7 +298,7 @@ $wrapper_block  = '<!-- wp:example/layout-shell ' . $encode_block( array( 'wrapp
 	. '<div href="/second/index.html" data-href="/second/index.html" data-url="/second/index.html" ' . $existing_key . '="' . htmlspecialchars( $existing, ENT_QUOTES, 'UTF-8' ) . '"></div><!-- /wp:example/layout-shell -->';
 $wrapper_input  = $wrapper_block;
 $unresolved     = array();
-$wrapper_block  = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $wrapper_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$wrapper_block  = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $wrapper_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $wrapper_parsed = new WP_Block_Processor( $wrapper_block );
 $wrapper_parsed->next_delimiter();
 $wrapper_attrs = $wrapper_parsed->allocate_and_return_parsed_attributes()['wrappers'][0]['attributes'] ?? array();
@@ -308,7 +308,7 @@ $wrapper_after = array( 'resting' => array( 'html' => '<a href="/second-page/">S
 $assert( $route_patterns( $wrapper_input, $panel_routes ) === $wrapper_block, 'A keyed existing-panel snapshot whose wrapper links the route patterns rewrite keeps their output.' );
 $plain_wrapper = '<!-- wp:example/layout-shell ' . $encode_block( array( 'wrappers' => array( array( 'tagName' => 'div', 'attributes' => array( 'class' => 'menu', $existing_key => $existing ) ) ) ) ) . ' -->'
 	. '<div class="menu" ' . $existing_key . '="' . htmlspecialchars( $existing, ENT_QUOTES, 'UTF-8' ) . '"></div><!-- /wp:example/layout-shell -->';
-$plain_after   = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $plain_wrapper, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$plain_after   = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $plain_wrapper, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $plain_parsed  = new WP_Block_Processor( $plain_after );
 $plain_parsed->next_delimiter();
 $plain_tag = new WP_HTML_Tag_Processor( $plain_after );
@@ -344,7 +344,7 @@ foreach ( array(
 	'A scalar snapshot value'           => array( '"scalar"', '"scalar"' ),
 ) as $label => list( $shell_state, $shell_expected ) ) {
 	$shell_input = $shell_block( $shell_state, array( 'data-config' => $config_links ) );
-	$shell_after = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $shell_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+	$shell_after = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $shell_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 	$copies      = $shell_copies( $shell_after );
 	$assert( array( $config_after, $config_after ) === ( $copies['data-config'] ?? null ), $label . ': every data-config link is rewritten in both copies.' );
 	$assert( json_decode( $shell_expected ) == json_decode( (string) $copies[ $existing_key ][0] ) && $copies[ $existing_key ][0] === $copies[ $existing_key ][1], $label . ': both snapshot copies decode to the expected panel.' );
@@ -354,30 +354,32 @@ $panel_block = static fn( string $name, array $attributes, string $tag ): string
 $panel_attr  = static fn( string $state ): string => $panel_key . '="' . htmlspecialchars( $state, ENT_QUOTES, 'UTF-8' ) . '"';
 // A block without a snapshot keeps the route patterns, so both href copies agree.
 $decoy  = $panel_block( 'button', array( 'sourceAttributes' => array( array( 'name' => 'title', 'value' => 'Example: href=' ), array( 'name' => 'href', 'value' => '/second/index.html' ) ) ), '<a title="Example: href=" href="/second/index.html">Second</a>' );
-$copies = $panel_copies( Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $decoy, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ) );
+$copies = $panel_copies( Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $decoy, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ) );
 $assert( $copies['href']['block comment'] === $copies['href']['saved markup'] && 'Example: href=' === $copies['title']['block comment'], 'A block without a snapshot keeps matching href copies.' );
-// When a route pattern match runs from outside a snapshot into it, the document
-// keeps the route patterns' output whole.
+// A route pattern match cannot run from a JSON value into a neighboring snapshot:
+// the span is not a JSON string, so the label stays as written and the panel's
+// own link is rewritten in both copies.
 $labelled_input = $panel_block( 'authored-button', array( 'sourceAttributes' => array( array( 'name' => 'title', 'value' => 'href="/search?other=' ), array( 'name' => $panel_key, 'value' => $panel_state ) ), 'text' => 'Menu "label"' ), '<button title="href=&quot;/search?other=" ' . $panel_attr( $panel_state ) . '>Menu "label"</button>' );
-$labelled       = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $labelled_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
-$assert( $route_patterns( $labelled_input, $panel_routes ) === $labelled, 'A pattern match that crosses into a snapshot keeps the route patterns.' );
+$labelled       = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $labelled_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$copies         = $panel_copies( $labelled );
+$assert( 'href="/search?other=' === $copies['title']['block comment'] && 'href="/search?other=' === $copies['title']['saved markup'] && $copies[ $panel_key ]['block comment'] === $copies[ $panel_key ]['saved markup'] && str_contains( (string) $copies[ $panel_key ]['saved markup']['html'], 'href="/second-page/"' ), 'A label that reads like a link does not swallow a neighboring snapshot.' );
 $labelled_input = $panel_block( 'authored-button', array( 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => $panel_state ), array( 'name' => 'title', 'value' => 'Find "more"' ) ), 'text' => 'Menu "label"' ), '<button ' . $panel_attr( $panel_state ) . ' title="Find &quot;more&quot;">Menu "label"</button>' );
 $labelled       = $shape_case( 'A title with quotes', $labelled_input, array( $panel_key => $panel_after, 'title' => 'Find "more"' ) );
 $labelled_blocks = new WP_Block_Processor( $labelled );
 $labelled_blocks->next_delimiter();
 $assert( 'Menu "label"' === ( $labelled_blocks->allocate_and_return_parsed_attributes()['text'] ?? null ) && str_contains( $labelled, '>Menu "label"</button>' ), 'Block text survives verbatim.' );
 // A resolved query with a quote is written as main writes it.
-$assert( '<a href="/second-page/?label="quote"">Q</a>' === Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="/second/index.html?label=&quot;quote&quot;">Q</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A quote in a resolved query is written as main writes it.' );
+$assert( '<a href="/second-page/?label="quote"">Q</a>' === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/second/index.html?label=&quot;quote&quot;">Q</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A quote in a resolved query is written as main writes it.' );
 // A comment that only looks like a delimiter changes nothing; a delimiter only the
 // block editor reads keeps the route patterns without affecting the panels after it.
 $menu_block = $panel_block( 'authored-button', array( 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => $panel_state ) ) ), '<button ' . $panel_attr( $panel_state ) . '>Menu</button>' );
-$mixed      = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<!-- wp: this is a note -->' . $raw_close_block . $menu_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$mixed      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<!-- wp: this is a note -->' . $raw_close_block . $menu_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( str_starts_with( $mixed, '<!-- wp: this is a note -->' . $route_patterns( $raw_close_block, $panel_routes ) ), 'The block Core cannot parse keeps the route patterns.' );
 $assert( $panel_after === ( $panel_copies( substr( $mixed, strlen( '<!-- wp: this is a note -->' . $route_patterns( $raw_close_block, $panel_routes ) ) ) )[ $panel_key ]['saved markup'] ?? null ), 'Other panels in the document are still rewritten.' );
 $shape_case( 'A panel after a note comment', '<!-- wp: this is a note -->' . $menu_block, array( $panel_key => $panel_after ) );
 // Rewriting a panel leaves unrelated JSON as written: empty objects, numeric keys, floats.
 $exact_state = '{"html":"<a href=\\"/second/index.html\\">Second</a>","meta":{},"keys":{"0":"a"},"ratio":1.0}';
-$exact       = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<!-- wp:example/authored-button {"meta":{},"keys":{"0":"a"},"ratio":1.0,' . substr( $encode_block( array( 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => $exact_state ) ) ) ), 1 ) . ' --><button ' . $panel_attr( $exact_state ) . '>Menu</button><!-- /wp:example/authored-button -->', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$exact       = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<!-- wp:example/authored-button {"meta":{},"keys":{"0":"a"},"ratio":1.0,' . substr( $encode_block( array( 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => $exact_state ) ) ) ), 1 ) . ' --><button ' . $panel_attr( $exact_state ) . '>Menu</button><!-- /wp:example/authored-button -->', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $exact_after = str_replace( '/second/index.html', '/second-page/', $exact_state );
 $exact_tag   = new WP_HTML_Tag_Processor( $exact );
 $exact_tag->next_tag( 'button' );
@@ -396,7 +398,7 @@ foreach ( array(
 	' /new'                   => ' /new',
 	"/new/#m\tenu"             => "/new/#m\tenu",
 ) as $destination => $written ) {
-	$offsite = $panel_copies( Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $menu_block, array( '/second' => $destination ), $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ) );
+	$offsite = $panel_copies( Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $menu_block, array( '/second' => $destination ), $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ) );
 	$expect  = null === $written ? json_decode( $panel_state, true ) : array( 'html' => '<a hreflang="en" href="' . $written . '">Second</a>' );
 	$assert( $expect === $offsite[ $panel_key ]['block comment'] && $expect === $offsite[ $panel_key ]['saved markup'], 'Destination ' . json_encode( $destination ) . ' is written safely into both panel copies.' );
 }
@@ -415,7 +417,7 @@ foreach ( array(
 		'sourceAttributes' => array(),
 	);
 	$link_block      = '<!-- wp:example/accessible-link ' . $encode_block( $link_attributes ) . ' -->' . $link_generator->markup( $link_attributes ) . '<!-- /wp:example/accessible-link -->';
-	$link_after      = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $link_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+	$link_after      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $link_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 	$link_blocks     = new WP_Block_Processor( $link_after );
 	$link_blocks->next_delimiter();
 	$link_attrs = $link_blocks->allocate_and_return_parsed_attributes();
@@ -426,13 +428,13 @@ foreach ( array(
 // A block type whose saved fields are not covered keeps the route patterns, so a
 // visible link in it is rewritten as on main.
 $label_block = $panel_block( 'authored-label', array( 'sourceAttributes' => array( $panel_key => $panel_state ) ), '<label ' . $panel_attr( $panel_state ) . '><a href="/second/index.html">Terms</a></label>' );
-$label_after = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $label_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$label_after = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $label_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( $route_patterns( $label_block, $panel_routes ) === $label_after && str_contains( $label_after, '<a href="/second-page/">Terms</a>' ), 'An uncovered block type keeps the route patterns and its visible link is rewritten.' );
 // Nested blocks are independent: an uncovered child does not stop its covered parent
 // or sibling, and the parent does not stop the child.
 $nested_shell = '<!-- wp:example/layout-shell ' . $encode_block( array( 'wrappers' => array( array( 'tagName' => 'div', 'attributes' => array( 'data-href' => '/second/index.html', $existing_key => $existing ) ) ) ) ) . ' -->'
 	. '<div data-href="/second/index.html" ' . $existing_key . '="' . htmlspecialchars( $existing, ENT_QUOTES, 'UTF-8' ) . '">' . $label_block . $menu_block . '</div><!-- /wp:example/layout-shell -->';
-$nested_after = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $nested_shell, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$nested_after = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $nested_shell, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $nested_tag   = new WP_HTML_Tag_Processor( $nested_after );
 $nested_tag->next_tag();
 $nested_main  = new WP_HTML_Tag_Processor( $route_patterns( $nested_shell, $panel_routes ) );
@@ -443,32 +445,32 @@ $assert( $panel_after === ( $panel_copies( substr( $nested_after, strpos( $neste
 // A delimiter only the block editor reads, naming a snapshot in a label, keeps the
 // route patterns and leaves everything after it to be rewritten.
 $editor_link = '<!-- wp:example/accessible-link {"accessibleLabel":"' . $panel_key . ' x-->y","href":"/second/index.html"} --><a href="/second/index.html">Open</a><!-- /wp:example/accessible-link -->';
-$editor_after = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $editor_link . $menu_block . '<a href="/second/index.html">After</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$editor_after = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $editor_link . $menu_block . '<a href="/second/index.html">After</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( str_starts_with( $editor_after, $route_patterns( $editor_link, $panel_routes ) ) && str_ends_with( $editor_after, '<a href="/second-page/">After</a>' ), 'An editor-only delimiter keeps the route patterns and nothing after it is held.' );
 $assert( str_contains( $editor_after, '"href":"/second-page/"} --><a href="/second-page/">Open</a>' ), 'An editor-only delimiter naming a snapshot has its links rewritten, as on main.' );
 // Many editor-only delimiters before a few MB of paragraphs stay linear.
 $editor_only = str_repeat( $raw_close_block, 30000 ) . str_repeat( '<!-- wp:paragraph --><p><a href="/second/index.html">a link</a></p><!-- /wp:paragraph -->', 30000 ) . $menu_block;
 $started     = microtime( true );
-$editor_many = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $editor_only, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$editor_many = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $editor_only, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( microtime( true ) - $started < 2.0, 'Thirty thousand editor-only blocks before a few MB rewrite in under two seconds.' );
 $assert( 30000 === substr_count( $editor_many, '<a href="/second-page/">a link</a>' ), 'Paragraph links after editor-only blocks are rewritten.' );
 unset( $editor_only, $editor_many );
 // A comment that is not a block opener changes nothing after it.
-$note_after = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<!-- wp:note this is a note -->' . $menu_block . '<a href="/second/index.html">After</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$note_after = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<!-- wp:note this is a note -->' . $menu_block . '<a href="/second/index.html">After</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( str_ends_with( $note_after, '<a href="/second-page/">After</a>' ) && $panel_after === ( $panel_copies( substr( $note_after, strlen( '<!-- wp:note this is a note -->' ) ) )[ $panel_key ]['saved markup'] ?? null ), 'Links after a note comment are still rewritten.' );
 $notes = str_repeat( '<!-- wp:note this is a note -->', 100 ) . str_repeat( '<!-- wp:paragraph --><p><a href="/second/index.html">a link</a></p><!-- /wp:paragraph -->', 30000 ) . $menu_block;
 memory_reset_peak_usage();
 $memory_before = memory_get_usage();
-$notes_after   = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $notes, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$notes_after   = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $notes, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( memory_get_peak_usage() - $memory_before < 64 * 1048576, 'A hundred note comments before a few MB stay within 64 MB of working memory.' );
 $assert( 30000 === substr_count( $notes_after, '<a href="/second-page/">a link</a>' ), 'Every paragraph link after the notes is rewritten.' );
 unset( $notes, $notes_after );
 // Attribute JSON that cannot be encoded again stays as written around the snapshot.
 $overflow       = str_replace( '<!-- wp:example/authored-button {', '<!-- wp:example/authored-button {"quantity":1e309,', $menu_block );
-$overflow_after = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $overflow, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$overflow_after = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $overflow, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( str_starts_with( $overflow_after, '<!-- wp:example/authored-button {"quantity":1e309,' ) && $outside_snapshots( $route_patterns( $overflow, $panel_routes ) ) === $outside_snapshots( $overflow_after ), 'Attribute JSON that cannot be re-encoded stays as written outside the snapshot.' );
 // Outside snapshots, destinations are written exactly as the route patterns write them.
-$assert( '<a href="/new/?q=summer sale">S</a>' === Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="/second/index.html">S</a>', array( '/second' => '/new/?q=summer sale' ), $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A space in a destination outside a snapshot is written as resolved.' );
+$assert( '<a href="/new/?q=summer sale">S</a>' === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/second/index.html">S</a>', array( '/second' => '/new/?q=summer sale' ), $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A space in a destination outside a snapshot is written as resolved.' );
 // Without a covered snapshot, output is exactly what main writes, control characters included.
 $tab_routes = array( '/second' => "/second-page/\t" );
 $other      = '<!-- wp:example/other ' . $encode_block( array( 'href' => '/second', 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => '{"html":"<a href=\\"/second\\">A</a>"}' ) ) ) ) . ' --><a href="/second" ' . $panel_attr( '{"html":"<a href=\\"/second\\">A</a>"}' ) . '>Other</a><!-- /wp:example/other -->';
@@ -478,17 +480,17 @@ foreach ( array(
 	array( '<!-- wp:paragraph --><p><a href="/second">Open</a></p><!-- /wp:paragraph -->', $tab_routes, "<!-- wp:paragraph --><p><a href=\"/second-page/\t\">Open</a></p><!-- /wp:paragraph -->" ),
 	array( $other, $tab_routes, str_replace( array( '"href":"/second"', 'href="/second"' ), array( '"href":"/second-page/\\t"', "href=\"/second-page/\t\"" ), $other ) ),
 ) as list( $input, $routes, $expected ) ) {
-	$assert( $expected === Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $input, $routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'Output without a covered snapshot is written exactly as main writes it.' );
+	$assert( $expected === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $input, $routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'Output without a covered snapshot is written exactly as main writes it.' );
 }
 // Inside a snapshot, a destination is written exactly as it is around it.
-$tab_mixed = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $menu_block . '<a href="/second">After</a>', $tab_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$tab_mixed = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $menu_block . '<a href="/second">After</a>', $tab_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( array( 'html' => "<a hreflang=\"en\" href=\"/second-page/\t\">Second</a>" ) === ( $panel_copies( $tab_mixed )[ $panel_key ]['saved markup'] ?? null ) && str_ends_with( $tab_mixed, "<a href=\"/second-page/\t\">After</a>" ), 'Snapshot destinations are not percent-encoded.' );
 // A snapshot that is also written inside an HTML field has a third copy, so the block keeps the route patterns.
 $field_span  = '<span ' . $panel_attr( $panel_state ) . '>Panel</span>';
 $field_block = $panel_block( 'accessible-link', array( 'href' => '/second/index.html', 'content' => $field_span, 'contentAttributes' => array( $panel_key => $panel_state ) ), '<a href="/second/index.html">' . $field_span . '</a>' );
-$assert( $route_patterns( $field_block, $panel_routes ) === Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $field_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A snapshot inside an HTML field keeps the route patterns.' );
+$assert( $route_patterns( $field_block, $panel_routes ) === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $field_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A snapshot inside an HTML field keeps the route patterns.' );
 // Outside snapshot values, output is exactly main's, quotes in raw text and resolved queries included.
-$rewrite_panels = static fn( string $content, array $routes ): string => Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $content, $routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$rewrite_panels = static fn( string $content, array $routes ): string => Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $content, $routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( '<xmp>href="/second-page/?x="y""</xmp>' === $rewrite_panels( '<xmp>href="/second/index.html?x=&quot;y&quot;"</xmp>', $panel_routes ), 'Raw text that reads like a link is written as main writes it.' );
 $oreilly_input = $shell_block( 'not-json', array( 'data-config' => "{'url':'/second/index.html'}" ) );
 $oreilly       = $rewrite_panels( $oreilly_input, array( '/second' => "/second-page/?name=O'Reilly" ) );
@@ -500,7 +502,7 @@ $assert( array( 'html' => "<a href=\"/second-page/#m\tenu\">Menu</a>" ) == json_
 // Only the exact panel block names given are rewritten; another namespace's block of the same local name keeps main's output.
 $foreign_state = '{"html":"<a href=\\"/second\\">Menu</a>"}';
 $foreign       = '<!-- wp:third-party/layout-shell ' . $encode_block( array( $panel_key => $foreign_state ) ) . ' --><div class="wp-block-third-party-layout-shell" ' . $panel_attr( $foreign_state ) . ' data-address="second">Menu</div><!-- /wp:third-party/layout-shell -->';
-$assert( $foreign !== Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( str_replace( 'third-party/', 'example/', $foreign ), $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'The same block under a listed name has its snapshot rewritten.' );
+$assert( $foreign !== Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( str_replace( 'third-party/', 'example/', $foreign ), $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'The same block under a listed name has its snapshot rewritten.' );
 $assert( $foreign === $rewrite_panels( $foreign, $panel_routes ), 'A block from another namespace is left as main leaves it.' );
 // Only the value bytes of a snapshot attribute change; its spacing stays as written.
 $spaced       = str_replace( $existing_key . '="', $existing_key . ' = "', $shell_block( $existing, array() ) );
@@ -508,7 +510,7 @@ $spaced_after = $rewrite_panels( $spaced, $panel_routes );
 $assert( str_contains( $spaced_after, $existing_key . ' = "' ) && $wrapper_after === json_decode( (string) ( $shell_copies( $spaced_after )[ $existing_key ][1] ?? '' ), true ), 'A spaced snapshot attribute keeps its spacing and is rewritten.' );
 // The attribute JSON scan uses no regular expression, so a large snapshot is read
 // whatever the PCRE backtrack limit, as with PCRE JIT off.
-$scan        = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'json_snapshot_values' );
+$scan        = new ReflectionMethod( Static_Site_Importer_Route_Link_Rewriter::class, 'json_snapshot_values' );
 $large_state = (string) json_encode( array( 'html' => '<a href="/second/index.html">Second</a><pre>' . str_repeat( 'C:\\Floors\\"quoted"\\ ', 60000 ) . '</pre>' ), JSON_UNESCAPED_SLASHES );
 $limit       = ini_get( 'pcre.backtrack_limit' );
 ini_set( 'pcre.backtrack_limit', '1000' );
@@ -543,7 +545,7 @@ $bigint_doc = $menu_for( '{"html":"<a href=\"/second/index.html\">Menu</a>","id"
 $assert( $route_patterns( $bigint_doc, $panel_routes ) === $rewrite_panels( $bigint_doc, $panel_routes ), 'A snapshot with an integer beyond 64 bits keeps the route patterns\' output.' );
 // Panel block names from the companion payload, as build_block() registers them.
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-companion-plugin.php';
-$names_for = static fn( $payload ): array => Static_Site_Importer_Companion_Plugin::generated_block_names( $payload, Static_Site_Importer_Site_Plan_Persistence::PANEL_BLOCK_TYPES );
+$names_for = static fn( $payload ): array => Static_Site_Importer_Companion_Plugin::generated_block_names( $payload, Static_Site_Importer_Route_Link_Rewriter::PANEL_BLOCK_TYPES );
 $name_base = array( 'schema' => Static_Site_Importer_Companion_Plugin::PAYLOAD_SCHEMA, 'site_slug' => 'my-theme' );
 $assert( array( 'my-theme/authored-button' ) === $names_for( $name_base + array( 'blocks' => array( array( 'name' => 'authored-button', 'block_json' => (object) array( 'name' => 'my-theme/authored-button' ) ) ) ) ), 'Block metadata given as an object is read.' );
 $assert( array() === $names_for( array( 'blocks' => array( array( 'name' => 'authored-button', 'block_json' => array() ) ) ) ), 'A block with no namespace is skipped.' );
@@ -585,12 +587,12 @@ unset( $linked_page, $linked_after );
 $many_entries = array_fill( 0, 5000, array( 'name' => $panel_key, 'value' => $panel_state ) );
 $many_input   = $panel_block( 'authored-button', array( 'sourceAttributes' => $many_entries ), '<button ' . $panel_attr( $panel_state ) . '>Menu</button>' );
 $started      = microtime( true );
-$many         = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( $many_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$many         = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $many_input, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( microtime( true ) - $started < 0.5, 'Five thousand snapshots on one block are read in under half a second.' );
 $assert( $route_patterns( $many_input, $panel_routes ) === $many, 'Snapshot copies that disagree keep the route patterns.' );
 // Many covered blocks: each snapshot is decoded and encoded once.
 $started = microtime( true );
-$many    = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( str_repeat( $menu_block, 1000 ), $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
+$many    = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( str_repeat( $menu_block, 1000 ), $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
 $assert( microtime( true ) - $started < 0.5, 'A thousand panel blocks rewrite in under half a second.' );
 $assert( 2000 === substr_count( $many, '/second-page/' ) && ! str_contains( $many, '/second/index.html' ), 'Both snapshot copies of every panel block are rewritten.' );
 // Order-of-magnitude guard: one pass over the document, however many blocks precede the panel.
@@ -605,7 +607,7 @@ foreach ( array(
 	'\\/caf\\u00e9\\u0026\\u003c\\u003e\\u0022/index.html' => '/café&<>"',
 ) as $escaped_route => $route ) {
 	foreach ( array( '?page_id=7', '/local--page?label=<a>&quote="yes"' ) as $target ) {
-		$block = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references(
+		$block = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
 			'<!-- wp:navigation-link {"label":"Oman","url":"' . $escaped_route . '"} /-->',
 			array( $route => $target ),
 			$unresolved,
@@ -622,12 +624,12 @@ foreach ( array(
 		$assert( ! str_contains( substr( $block, 4, -3 ), '--' ), 'Block attributes never contain a raw comment delimiter.' );
 	}
 }
-$plain = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="/oman---unterwegs/index.html">Oman</a>', array( '/oman---unterwegs' => '?page_id=7' ), $unresolved );
+$plain = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/oman---unterwegs/index.html">Oman</a>', array( '/oman---unterwegs' => '?page_id=7' ), $unresolved );
 $assert( '<a href="?page_id=7">Oman</a>' === $plain, 'Plain HTML links containing double hyphens still resolve.' );
 $assert( array() === $unresolved, 'Escaped block routes and plain HTML routes leave nothing unresolved.' );
-$assert( '/?p=42' === Static_Site_Importer_Site_Plan_Persistence::scoped_product_reference( '/groups/tools/items/field-kit', array( '/items/field-kit' => '/?p=42' ) ), 'Scoped matching keys on the product route resource segment, not a platform.' );
-$assert( ! Static_Site_Importer_Site_Plan_Persistence::same_source_origin( 'https://source.example:444/products/field-kit', 'https://source.example/' ), 'Other ports are cross-origin.' );
-$assert( ! Static_Site_Importer_Site_Plan_Persistence::same_source_origin( 'http://source.example/products/field-kit', 'https://source.example/' ), 'Other schemes are cross-origin.' );
+$assert( '/?p=42' === Static_Site_Importer_Route_Link_Rewriter::scoped_product_reference( '/groups/tools/items/field-kit', array( '/items/field-kit' => '/?p=42' ) ), 'Scoped matching keys on the product route resource segment, not a platform.' );
+$assert( ! Static_Site_Importer_Route_Link_Rewriter::same_source_origin( 'https://source.example:444/products/field-kit', 'https://source.example/' ), 'Other ports are cross-origin.' );
+$assert( ! Static_Site_Importer_Route_Link_Rewriter::same_source_origin( 'http://source.example/products/field-kit', 'https://source.example/' ), 'Other schemes are cross-origin.' );
 $GLOBALS['entity_link_content'] = '<!-- wp:navigation-link {"url":"/nav-missing"} /-->';
 $navigation_state = $state;
 $navigation_state['ordered_pages'] = array();
@@ -654,7 +656,7 @@ foreach ( array(
 }
 $fragment_targets = array();
 $missing_routes = array();
-Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references(
+Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
 	'<a href="#contact">Contact</a><a href="#top">Top</a><a href="#">Empty</a><a href="about.html#team">Team</a><a href="about.html#team">Again</a>',
 	array( '/' => '/?page_id=1', '/about.html' => '/?page_id=2' ),
 	$missing_routes,
@@ -665,4 +667,17 @@ Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references(
 	$fragment_targets
 );
 $assert( array() === $missing_routes && 2 === count( $fragment_targets ) && 'team' === $fragment_targets[0]['fragment'], 'Fragment validation checks the target page, skips resolved and special anchors, and retains observations for distinct-target aggregation.' );
+// Markup inside block-attribute JSON escapes `--` and `&`; the anchor and query are matched decoded.
+$fragment_targets = array();
+$embedded         = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
+	'{"html":"\u003cuse href=\u0022#icon-x\u002d\u002dmobile\u0022/\u003e\u003ca href=\u0022/shop?a=1\u0026b=2\u0022\u003e"}',
+	array( '/' => '/?page_id=1', '/shop' => '/?page_id=3' ),
+	$missing_routes,
+	'',
+	array(),
+	'/index.html',
+	array( '/?page_id=1' => array( 'route' => '/', 'ids' => array( 'icon-x--mobile' => true ) ) ),
+	$fragment_targets
+);
+$assert( array() === $fragment_targets && str_contains( $embedded, 'href=\u0022/?page_id=3\u0026a=1\u0026b=2\u0022' ), 'Links in block-attribute JSON resolve decoded anchors and stay JSON-escaped.' );
 echo "Materialized entity links smoke passed.\n";

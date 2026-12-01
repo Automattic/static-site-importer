@@ -680,7 +680,6 @@ final class Static_Site_Importer_Artifact_Byte_Cache {
 		'negative_expired'         => 0,
 		'network_requests_avoided' => 0,
 	);
-	private array $adopted     = array();
 
 	public function __construct( Static_Site_Importer_Artifact_Run_Workspace $workspace, string $cache_namespace, int $max_entries = 25000, int $max_bytes = 4294967296 ) {
 		$this->workspace       = $workspace;
@@ -841,57 +840,6 @@ final class Static_Site_Importer_Artifact_Byte_Cache {
 		}
 		$this->entry_count = count( $files );
 		$this->used_bytes  = array_sum( array_map( 'filesize', $files ) );
-	}
-
-	public function adopt_legacy( string $directory ): void {
-		if ( is_link( $directory ) || ! is_dir( $directory ) ) {
-			return;
-		}
-		$paths = glob( rtrim( $directory, '/' ) . '/*.entry' );
-		if ( false === $paths ) {
-			$paths = array();
-		}
-		foreach ( $paths as $path ) {
-			if ( is_link( $path ) ) {
-				continue;
-			}
-			$raw   = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a verified importer-owned legacy cache entry.
-			$line  = is_string( $raw ) ? strpos( $raw, "\n" ) : false;
-			$meta  = false === $line ? null : json_decode( substr( (string) $raw, 0, $line ), true );
-			$bytes = false === $line ? false : substr( (string) $raw, $line + 1 );
-			$value = is_array( $meta ) ? ( $meta['metadata'] ?? $meta['value'] ?? null ) : null;
-			if ( is_array( $meta ) && is_string( $bytes ) && strlen( $bytes ) === (int) ( $meta['bytes'] ?? -1 ) && hash( 'sha256', $bytes ) === ( $meta['sha256'] ?? '' ) && is_array( $value ) ) {
-				$key = basename( $path, '.entry' );
-				$this->put( $key, $bytes, $value );
-				$verified = $this->get( $key );
-				if ( is_array( $verified ) && $verified['bytes'] === $bytes && $verified['value'] === $value ) {
-					$this->adopted[ $directory ][] = $path;
-				}
-			}
-		}
-	}
-
-	public function cleanup_adopted(): array {
-		$removed = array();
-		$failed  = array();
-		foreach ( $this->adopted as $directory => $paths ) {
-			foreach ( $paths as $path ) {
-				if ( ! is_link( $path ) && is_file( $path ) && unlink( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes a verified importer-owned legacy cache entry.
-					$removed[] = $path;
-				} elseif ( is_file( $path ) ) {
-					$failed[] = $path;
-				}
-			}
-			$children = glob( $directory . '/*' );
-			if ( ! is_link( $directory ) && is_dir( $directory ) && ( false === $children || empty( $children ) ) ) {
-				rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes an empty verified importer-owned legacy cache directory.
-			}
-		}
-
-		return array(
-			'removed' => $removed,
-			'failed'  => $failed,
-		);
 	}
 
 	public function hit(): void {

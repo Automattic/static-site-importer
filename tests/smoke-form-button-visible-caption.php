@@ -32,7 +32,7 @@ $seed = static function ( string $form, callable $adjust ): array {
 	$html        = '<!doctype html><html><head></head><body><main>' . $form . '</main></body></html>';
 	$plan        = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['source_reports']['wordpress_site_plan'];
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-	$validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+	$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
 	foreach ( $validated['forms'][0]['controls'] as $index => $control ) {
 		if ( 'button' === ( $control['tag'] ?? '' ) ) {
 			$validated['forms'][0]['controls'][ $index ] = $adjust( $control );

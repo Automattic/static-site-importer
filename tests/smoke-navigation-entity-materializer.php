@@ -79,11 +79,14 @@ function get_posts( array $args ): array {
 	return $matches;
 }
 
-class Static_Site_Importer_Site_Plan_Persistence {
+class Static_Site_Importer_Persistence_Journal {
 	public static function journal_post( array &$state, array $post ): void {
 		$id = $post['planned_existing_id'];
 		$state['rollback']['posts'][ $id ] = array( 'existing' => true, 'post' => $GLOBALS['ssi_nav_posts'][ $id ] );
 	}
+}
+
+class Static_Site_Importer_Site_Plan_Persistence {
 	public static function rewrite_route_references( string $content, array $routes, ?array &$unresolved = null ): string {
 		unset( $routes, $unresolved );
 		return $content;

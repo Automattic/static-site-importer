@@ -1,0 +1,131 @@
+{
+  "id": "static-site-importer-fixture-matrix",
+  "description": "Static Site Importer fixture matrix workload that composes upstream WP Codebox recipe contracts while keeping SSI-specific fixture and diagnostic policy in the product repo.",
+  "components": {
+    "static-site-importer": {
+      "component_id": "static-site-importer",
+      "default_ref": "origin/main",
+      "branch": "main"
+    }
+  },
+  "resources": {
+    "exclusive": [
+      "static-site-importer-fixture-matrix:${env.HOMEBOY_SETTINGS_STATIC_SITE_IMPORTER_FIXTURE_MATRIX_NAMESPACE}"
+    ],
+    "paths": [
+      "${components.static-site-importer.path}",
+      "/tmp/static-site-importer-fixture-matrix-${env.HOMEBOY_SETTINGS_STATIC_SITE_IMPORTER_FIXTURE_MATRIX_NAMESPACE}"
+    ]
+  },
+  "requirements": {
+    "runner_tools": [
+      {
+        "tool": "wp-codebox",
+        "command": "wp-codebox",
+        "env": ["HOMEBOY_WP_CODEBOX_BIN"],
+        "capabilities": [
+          "wordpress.editor-open",
+          "wordpress.editor-canvas-probe",
+          "wordpress.editor-actions",
+          "wordpress.editor-validate-blocks",
+          "wordpress.browser-probe",
+          "wordpress.visual-compare"
+        ],
+        "remediation": "Use a runner with a WP Codebox binary from HOMEBOY_WP_CODEBOX_BIN that supports fixture-matrix browser validation and visual comparison commands."
+      }
+    ]
+  },
+  "bench": {
+    "default_component": "static-site-importer",
+    "iterations": 1,
+    "warmup_iterations": 0,
+    "path_inputs": [
+      "--path",
+      "bench_env.SSI_FIXTURE_MATRIX_FIXTURE_ROOT",
+      "bench_env.SSI_FIXTURE_MATRIX_BLOCKS_ENGINE_PHP_TRANSFORMER_PATH",
+      "bench_env.SSI_FIXTURE_MATRIX_STATIC_SITE_IMPORTER_PATH"
+    ],
+    "accepted_settings": [
+      "static_site_importer_fixture_matrix_namespace"
+    ],
+    "result_gates": {
+      "fixture_count": { "gte": 1 },
+      "failed_fixture_count": { "lte": 0 },
+      "not_run_fixture_count": { "lte": 0 }
+    }
+  },
+  "bench_workloads": {
+    "nodejs": [
+      {
+        "path": "${package.root}/bench/static-site-fixture-matrix.bench.mjs",
+        "env_provider_extensions": ["wordpress"]
+      }
+    ]
+  },
+  "bench_profiles": {
+    "smoke": ["static-site-fixture-matrix"],
+    "fixture-matrix": ["static-site-fixture-matrix"]
+  },
+  "pipeline": {
+    "up": [
+      {
+        "kind": "command",
+        "label": "Hydrate Static Site Importer Composer dependencies",
+        "command": "cd \"${components.static-site-importer.path}\" && composer install --no-interaction --prefer-dist --no-progress"
+      }
+    ],
+    "check": [
+      {
+        "kind": "requirement",
+        "label": "Static Site Importer checkout exists",
+        "file": "${components.static-site-importer.path}/static-site-importer.php",
+        "component": "static-site-importer",
+        "component_path_contains": "static-site-importer",
+        "remediation": "Pass homeboy bench --path /path/to/static-site-importer or update components.static-site-importer.path before running static-site-importer-fixture-matrix."
+      },
+      {
+        "kind": "requirement",
+        "label": "Fixture matrix workload entrypoint exists",
+        "file": "${components.static-site-importer.path}/lab/bench/static-site-fixture-matrix.bench.mjs",
+        "remediation": "Refresh the Static Site Importer checkout before running static-site-importer-fixture-matrix."
+      },
+      {
+        "kind": "requirement",
+        "label": "Fixture matrix WP Codebox recipe entrypoint exists",
+        "file": "${components.static-site-importer.path}/lab/fixture-matrix/wp-codebox/recipe.mjs",
+        "remediation": "Refresh the Static Site Importer checkout before running static-site-importer-fixture-matrix."
+      },
+      {
+        "kind": "requirement",
+        "label": "Hydrated pixelmatch entrypoint exists",
+        "file": "${components.static-site-importer.path}/node_modules/pixelmatch/index.js",
+        "remediation": "Dependencies are missing. Run `homeboy deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix."
+      },
+      {
+        "kind": "requirement",
+        "label": "Hydrated pngjs entrypoint exists",
+        "file": "${components.static-site-importer.path}/node_modules/pngjs/lib/png.js",
+        "remediation": "Dependencies are missing. Run `homeboy deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix."
+      },
+      {
+        "kind": "requirement",
+        "label": "Hydrated Composer autoloader exists",
+        "file": "${components.static-site-importer.path}/vendor/autoload.php",
+        "remediation": "Composer dependencies are missing. Run `homeboy rig up static-site-importer-fixture-matrix` so Homeboy hydrates the checkout, then rerun the fixture matrix."
+      },
+      {
+        "kind": "requirement",
+        "label": "Node.js runtime exists",
+        "executable": "node",
+        "remediation": "Use a Homeboy runner with Node.js available on PATH before running static-site-importer-fixture-matrix."
+      }
+    ],
+    "down": [
+      {
+        "kind": "command",
+        "label": "Remove run-scoped SSI fixture matrix temp resources",
+        "command": "test -n \"${env.HOMEBOY_SETTINGS_STATIC_SITE_IMPORTER_FIXTURE_MATRIX_NAMESPACE}\" && rm -rf \"/tmp/static-site-importer-fixture-matrix-${env.HOMEBOY_SETTINGS_STATIC_SITE_IMPORTER_FIXTURE_MATRIX_NAMESPACE}\" || true"
+      }
+    ]
+  }
+}

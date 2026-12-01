@@ -365,11 +365,11 @@ $lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lif
 $assert( ! is_wp_error( $lifecycle ) && 1 === count( $lifecycle['entities'][ $list_id ]['manifest']['product_listings'] ?? array() ), 'listing-declaration-plans-and-validates', is_wp_error( $lifecycle ) ? $lifecycle->get_error_message() . ' ' . json_encode( $lifecycle->get_error_data() ) : '' );
 $unnamed                           = $listing;
 $unnamed['bindings'][1]['control'] = 'facet:missing';
-$validated                         = Static_Site_Importer_Entity_Materializer_Registry::validate_product_listings_manifest( array( 'product_listings' => array( $unnamed, $listing ) ) );
+$validated                         = Static_Site_Importer_Commerce_Manifest_Validator::validate_product_listings_manifest( array( 'product_listings' => array( $unnamed, $listing ) ) );
 $assert( 1 === count( $validated['product_listings'] ) && '$.product_listings[0]' === ( $validated['errors'][0]['path'] ?? '' ), 'validator-rejects-a-control-anchor-naming-no-control', (string) json_encode( $validated['errors'] ) );
 
 // --- 2. The listing adopts its grid; the grid's own anchor is absorbed.
-$adopted = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, $plan, array() );
+$adopted = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, $plan, array() );
 $owned   = $adopted['entities'][ $list_id ]['manifest']['product_listings'][0] ?? array();
 $assert( ( $owned['grid']['selector'] ?? null ) === $grid['selector'] && array( 'commerce_listing' ) === array_column( $owned['bindings'] ?? array(), 'role' ) && 7 === count( $owned['control_bindings'] ?? array() ), 'listing-adopts-its-grid-and-keeps-only-its-region-anchor', (string) json_encode( array_column( $owned['bindings'] ?? array(), 'role' ) ) );
 $assert( array() === ( $adopted['entities'][ $grid_id ]['manifest']['product_grids'][0]['bindings'] ?? null ), 'grid-anchor-inside-the-listing-is-absorbed' );
@@ -391,12 +391,13 @@ $with_products['entities']['catalog'] = array(
 $titled                               = $plan;
 $titled['pages'][0]['title']          = 'Shop';
 $titled['pages'][0]['slug']           = 'shop';
-$members                              = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $with_products, $titled, array() );
+$members                              = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $with_products, $titled, array() );
 $category                             = (string) ( $members['entities'][ $list_id ]['manifest']['product_listings'][0]['category']['name'] ?? '' );
-$assert( 'Shop' === $category && array( 'Existing', 'Shop' ) === ( $members['entities']['catalog']['manifest']['products'][0]['categories'] ?? null ) && ! isset( $members['entities']['catalog']['manifest']['products'][1]['categories'] ), 'listed-products-carry-the-listing-category-to-the-seeder', (string) json_encode( $members['entities']['catalog']['manifest']['products'] ) );
+// The listing materializer assigns its own category; the page title never becomes a seeded product category.
+$assert( 'Shop' === $category && array( 'Existing' ) === ( $members['entities']['catalog']['manifest']['products'][0]['categories'] ?? null ) && ! isset( $members['entities']['catalog']['manifest']['products'][1]['categories'] ), 'listing-titles-stay-out-of-product-categories', (string) json_encode( $members['entities']['catalog']['manifest']['products'] ) );
 $elsewhere = $plan;
 $elsewhere['runtime_declarations'][2]['payload']['entities'][0]['grid_selector'] = 'main > ul';
-$unowned = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $elsewhere, array() ), $elsewhere, array() );
+$unowned = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $elsewhere, array() ), $elsewhere, array() );
 $assert( null === ( $unowned['entities'][ $list_id ]['manifest']['product_listings'][0]['grid'] ?? null ) && array() === $unowned['entities'][ $list_id ]['manifest']['product_listings'][0]['bindings'] && 1 === count( $unowned['entities'][ $grid_id ]['manifest']['product_grids'][0]['bindings'] ), 'listing-without-its-grid-keeps-the-source-controls-and-grid' );
 // A listing whose only control is a result count changes nothing the archive
 // query would, so it adopts nothing: the grid keeps its own collection.
@@ -408,7 +409,7 @@ $counted['runtime_declarations'][2]['payload']['entities'][0]['controls'] = arra
 	),
 );
 $counted['runtime_declarations'][2]['payload']['entities'][0]['bindings'] = array( $anchor( $region, 'commerce_listing' ), $anchor( $count, 'commerce_listing_control', 'result_count' ) );
-$count_only = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $counted, array() ), $counted, array() );
+$count_only = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $counted, array() ), $counted, array() );
 $assert( null === ( $count_only['entities'][ $list_id ]['manifest']['product_listings'][0]['grid'] ?? null ) && array() === ( $count_only['entities'][ $list_id ]['manifest']['product_listings'][0]['bindings'] ?? null ) && 1 === count( $count_only['entities'][ $grid_id ]['manifest']['product_grids'][0]['bindings'] ?? array() ), 'count-only-listing-leaves-its-grid-its-own-collection', (string) json_encode( $count_only['entities'][ $list_id ]['manifest']['product_listings'][0] ?? array() ) );
 
 // --- 3. Materializing orders the catalog by the grid's source order.
@@ -522,11 +523,14 @@ $archive = array_values( array_filter( $prepared['writes'], static fn( array $wr
 $data    = (string) ( $archive[0]['payload']['data'] ?? '' );
 $assert( 1 === count( $archive ) && ! str_contains( $data, 'wp:template-part' ) && str_contains( $data, '<!-- wp:heading -->' ) && str_contains( $data, '<!-- wp:woocommerce/product-collection' ) && ! str_contains( $data, 'wp:post-content' ) && hash( 'sha256', $data ) === $archive[0]['payload_hash'], 'listing-page-is-written-as-the-archive-product-template', $data );
 
-// --- 6. The archive lists every product with the shop page's styles.
+// --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
-// Any readable file stands in for the written template.
+$GLOBALS['ssi_listing_theme_file'] = (string) tempnam( sys_get_temp_dir(), 'ssi-archive' );
+file_put_contents( $GLOBALS['ssi_listing_theme_file'], $data );
+$source_size = count( $grid['items'] );
+$assert( $source_size > 0 && $source_size === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) && str_contains( $data, '<!-- wp:query-pagination ' ), 'designed-archive-pages-at-the-source-page-size', (string) Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) );
+unlink( $GLOBALS['ssi_listing_theme_file'] );
 $GLOBALS['ssi_listing_theme_file'] = __FILE__;
-$assert( -1 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'designed-archive-shows-every-product' );
 
 // --- 7. A wired control renders the requested archive state.
 $render               = static fn( mixed $block ): string => ! is_array( $block ) ? '' : Static_Site_Importer_Woo_Product_Listing_Materializer::render_control( render_block_stub( $block ), $block );

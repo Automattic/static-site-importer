@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Static Site Importer
  * Description: Materialize compiled website artifacts into WordPress block and classic themes.
- * Version: 1.39.0
+ * Version: 1.42.2
  * Author: Chris Huber
  * Requires at least: 7.1
  * Requires PHP: 8.3
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'STATIC_SITE_IMPORTER_PATH', plugin_dir_path( __FILE__ ) );
 define( 'STATIC_SITE_IMPORTER_URL', plugin_dir_url( __FILE__ ) );
-define( 'STATIC_SITE_IMPORTER_VERSION', '1.39.0' );
+define( 'STATIC_SITE_IMPORTER_VERSION', '1.42.2' );
 
 $static_site_importer_autoload = STATIC_SITE_IMPORTER_PATH . 'vendor/autoload.php';
 if ( is_readable( $static_site_importer_autoload ) ) {
@@ -70,20 +70,21 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-ip-classifier.php',
 	'class-static-site-importer-url-fetcher.php',
 	'class-static-site-importer-artifact-run.php',
-	'class-static-site-importer-final-hydration-adapter.php',
-	'class-static-site-importer-default-final-hydration-adapter.php',
-	'class-static-site-importer-callable-final-hydration-adapter.php',
-	'class-static-site-importer-final-hydration-effects.php',
 	'class-static-site-importer-source-normalizer.php',
 	'class-static-site-importer-portable-source-manifest.php',
 	'class-static-site-importer-runtime-capabilities.php',
 	'class-static-site-importer-content-policy.php',
+	'class-static-site-importer-request-bundle.php',
+	'class-static-site-importer-compile-workers.php',
 	'class-static-site-importer-url-site-collector.php',
 	'class-static-site-importer-url-import-runtime.php',
 	'class-static-site-importer-companion-plugin.php',
 	'class-static-site-importer-plugin-materializer.php',
 	'class-static-site-importer-dependency-manager.php',
 	'class-static-site-importer-entity-materializer-registry.php',
+	'class-static-site-importer-commerce-manifest-validator.php',
+	'class-static-site-importer-form-manifest-validator.php',
+	'class-static-site-importer-product-fallback-reconciler.php',
 	'class-static-site-importer-public-error-projection.php',
 	'class-static-site-importer-entity-compensation.php',
 	'class-static-site-importer-runtime-entity-binding-validation.php',
@@ -119,6 +120,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-validation-runtime.php',
 	'class-static-site-importer-block-theme-scorecard.php',
 	'class-static-site-importer-diagnostic-projection.php',
+	'class-static-site-importer-interaction-inventory.php',
 	'class-static-site-importer-quality-gates.php',
 	'class-static-site-importer-visual-parity-oracle.php',
 	'class-static-site-importer-product-finding-materializer.php',
@@ -135,8 +137,10 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-site-plan-receipt.php',
 	'class-static-site-importer-site-plan-preparation.php',
 	'class-static-site-importer-rewrite-base-collision.php',
+	'class-static-site-importer-route-link-rewriter.php',
+	'class-static-site-importer-persistence-journal.php',
 	'class-static-site-importer-site-plan-persistence.php',
-	'class-static-site-importer-wordpress-site-plan-materializer.php',
+	'class-static-site-importer-prepared-plan-application.php',
 	'class-static-site-importer-journaled-report-writer.php',
 	'class-static-site-importer-generated-state-reconciliation.php',
 	'class-static-site-importer-receipt-projection.php',

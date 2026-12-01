@@ -71,7 +71,7 @@ $reply = array_merge( $top, array( 'source_id' => 'comment-250', 'parent_source_
 // Deliberately put the reply first: input order must not lose threading.
 $comment_plan['comment_entities'] = array( $reply, $top );
 $comment_plan['plan_identity'] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::planIdentity( $comment_plan );
-$comment_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $comment_plan, array( 'slug' => 'comment-entities' ) );
+$comment_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $comment_plan, array( 'slug' => 'comment-entities' ) );
 $assert( 'completed' === $comment_receipt['status'], 'comment plan completes' );
 $assert( 2 === count( $comment_receipt['applied']['comment_entities'] ?? array() ), 'receipt lists both comments' );
 $assert( 2 === count( $GLOBALS['ssi_comments'] ?? array() ), 'two comments inserted' );
@@ -87,7 +87,7 @@ foreach ( array( $top, $reply ) as $entity ) {
 }
 $comment_plan['comment_entities'][0]['content'] = '<p>Updated reply.</p>';
 $comment_plan['plan_identity'] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::planIdentity( $comment_plan );
-$again = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $comment_plan, array( 'slug' => 'comment-entities', 'overwrite' => true ) );
+$again = Static_Site_Importer_Site_Plan_Persistence::materialize( $comment_plan, array( 'slug' => 'comment-entities', 'overwrite' => true ) );
 $assert( 'completed' === $again['status'] && 2 === count( $GLOBALS['ssi_comments'] ), 'reimport does not duplicate comments' );
 $assert( $again['applied']['comment_entities'] === $comment_receipt['applied']['comment_entities'], 'stable receipt IDs' );
 $assert( '<p>Updated reply.</p>' === $GLOBALS['ssi_comments'][ $comment_ids['comment-250'] ]['comment_content'], 'reimport updates content' );
@@ -95,8 +95,8 @@ $assert( 'default-avatar' === get_avatar_url( new WP_Comment( 999 ) ) && 'defaul
 $comment_plan['comment_entities'][0]['content'] = '<p>Rolled back reply.</p>';
 $comment_plan['comment_entities'][0]['avatar_url'] = 'https://example.com/changed.png';
 $comment_plan['plan_identity'] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::planIdentity( $comment_plan );
-$staged = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $comment_plan, array( 'slug' => 'comment-entities', 'overwrite' => true, 'defer_materialization_commit' => true ) );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $staged, 'test_rollback' );
+$staged = Static_Site_Importer_Site_Plan_Persistence::materialize( $comment_plan, array( 'slug' => 'comment-entities', 'overwrite' => true, 'defer_materialization_commit' => true ) );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $staged, 'test_rollback' );
 $assert( '<p>Updated reply.</p>' === $GLOBALS['ssi_comments'][ $comment_ids['comment-250'] ]['comment_content'], 'rollback restores existing content' );
 $assert( $reply['avatar_url'] === get_avatar_url( new WP_Comment( $comment_ids['comment-250'] ) ), 'rollback restores existing avatar' );
 echo "Comment entities smoke passed.\n";

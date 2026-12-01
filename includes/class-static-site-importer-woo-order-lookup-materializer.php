@@ -29,7 +29,7 @@ final class Static_Site_Importer_Woo_Order_Lookup_Materializer {
 			'runtime_features'         => array( 'commerce' ),
 			'label'                    => 'WooCommerce order tracking',
 			'waiver_arg'               => 'allow_missing_woocommerce',
-			'validator'                => array( 'Static_Site_Importer_Entity_Materializer_Registry', 'validate_order_lookups_manifest' ),
+			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_order_lookups_manifest' ),
 			'materializer'             => array( self::class, 'materialize' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'rollback_contract_id'     => 'static-site-importer/woocommerce-order-lookup-rollback/v1',

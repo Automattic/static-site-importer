@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { measurePresentation, evaluateEditorPresentation, presentationEvidencePassed, markRestingCanvas, measureSelectedPresentation } from '../lib/editor-presentation.mjs';
-import { compareVisualParityPngFiles } from '../lib/fixture-matrix/image-comparison.mjs';
+import { compareVisualParityPngFiles } from '../lab/fixture-matrix/image-comparison.mjs';
 import { captureAlignedRegion } from '../lib/aligned-region-capture.mjs';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';

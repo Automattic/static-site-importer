@@ -1,0 +1,1130 @@
+{
+    "materialization_receipt": {
+        "theme": {
+            "dir": "/wp-content/themes/fixture"
+        },
+        "scorecard_context": {
+            "source_css_bytes": 1000,
+            "distinct_menus": 1
+        }
+    },
+    "quality": [],
+    "block_theme_scorecard": {
+        "schema": "static-site-importer/block-theme-scorecard/v1",
+        "gating": false,
+        "checks": {
+            "template_hierarchy": {
+                "measured": {
+                    "index_exists": true,
+                    "template_count": 4,
+                    "page_types": [],
+                    "uncovered_page_types": []
+                },
+                "pass_threshold": {
+                    "index_exists": true,
+                    "uncovered_page_types": 0
+                },
+                "status": "pass"
+            },
+            "shared_shell": {
+                "measured": {
+                    "templates_missing_shell": [],
+                    "unreferenced_parts": [],
+                    "duplicated_parts_by_route": [],
+                    "page_shell_landmarks": [],
+                    "retained_shell_areas": 0,
+                    "header_variants": 1,
+                    "footer_variants": 1
+                },
+                "pass_threshold": {
+                    "templates_missing_shell": 0,
+                    "unreferenced_parts": 0,
+                    "duplicated_parts_by_route": 0,
+                    "page_shell_landmarks": 0,
+                    "retained_shell_areas": 0
+                },
+                "status": "pass"
+            },
+            "navigation": {
+                "measured": {
+                    "navigation_blocks_with_ref": 1,
+                    "navigation_blocks_without_ref": 0,
+                    "distinct_navigation_refs": 1,
+                    "unsaved_navigation_refs": null,
+                    "distinct_menus": 1,
+                    "navigation_shaped_button_rows": 0
+                },
+                "pass_threshold": {
+                    "distinct_navigation_refs": 1,
+                    "navigation_blocks_without_ref": 0,
+                    "unsaved_navigation_refs": 0,
+                    "navigation_shaped_button_rows": 0
+                },
+                "status": "pass"
+            },
+            "design_tokens": {
+                "measured": {
+                    "preset_counts": {
+                        "palette": 1,
+                        "font_families": 1,
+                        "font_sizes": 1,
+                        "spacing": 1
+                    },
+                    "preset_style_values": 0,
+                    "literal_style_values": 0,
+                    "literal_style_share": 0,
+                    "top_literal_values": [],
+                    "design_system_metrics": null
+                },
+                "pass_threshold": {
+                    "each_preset_count_min": 1,
+                    "literal_style_share_max": 0.1
+                },
+                "status": "pass"
+            },
+            "theme_json": {
+                "measured": {
+                    "elements": {
+                        "link": {
+                            "used": false,
+                            "styled": false
+                        },
+                        "button": {
+                            "used": false,
+                            "styled": false
+                        },
+                        "heading": {
+                            "used": false,
+                            "styled": false
+                        }
+                    },
+                    "unstyled_used": [],
+                    "block_style_count": 0,
+                    "appearance_tools": true,
+                    "content_size": null,
+                    "wide_size": null
+                },
+                "pass_threshold": {
+                    "unstyled_used": 0,
+                    "appearance_tools": true
+                },
+                "status": "pass"
+            },
+            "proportionate_assets": {
+                "measured": {
+                    "theme_css_bytes": 26,
+                    "source_css_bytes": 1000,
+                    "css_ratio": 0.026,
+                    "css_file_count": 1,
+                    "functions_php_bytes": 0
+                },
+                "pass_threshold": {
+                    "css_ratio_max": 3,
+                    "css_file_count_max": 20,
+                    "functions_php_bytes_max": 65536
+                },
+                "status": "pass"
+            },
+            "content_quality": {
+                "measured": {
+                    "totals": [],
+                    "worst_routes": [],
+                    "routes": []
+                },
+                "pass_threshold": {
+                    "core_html_count_max": 0,
+                    "custom_block_count_max": 0,
+                    "inline_style_attributes_per_route_max": 50,
+                    "block_count_per_route_max": 500,
+                    "max_nesting_depth": 12
+                },
+                "status": "pass"
+            },
+            "theme_metadata": {
+                "measured": {
+                    "headers": {
+                        "Theme Name": "Fixture",
+                        "Description": "",
+                        "Requires at least": "",
+                        "Tested up to": "",
+                        "Requires PHP": "",
+                        "License": ""
+                    },
+                    "screenshot_exists": false
+                },
+                "pass_threshold": {
+                    "all_headers_populated": true,
+                    "screenshot_exists": true
+                },
+                "status": "fail"
+            },
+            "template_economy": {
+                "measured": {
+                    "custom_template_count": 2,
+                    "distinct_template_structures": 2,
+                    "distinct_custom_template_structures": 1,
+                    "repeated_block_markup_bytes": 126
+                },
+                "pass_threshold": {
+                    "custom_templates_max": 1,
+                    "repeated_block_markup_bytes_max": 0
+                },
+                "status": "fail"
+            },
+            "class_naming": {
+                "measured": {
+                    "class_tokens": 0,
+                    "engine_class_tokens": 0,
+                    "distinct_engine_classes": 0,
+                    "opaque_class_tokens": 0,
+                    "theme_namespaced_tokens": 0,
+                    "engine_class_families": []
+                },
+                "pass_threshold": {
+                    "engine_class_tokens_max": 0,
+                    "opaque_class_tokens_max": 0
+                },
+                "status": "pass"
+            }
+        }
+    },
+    "compact_summary": {
+        "schema": "static-site-importer/import-metrics/v1",
+        "version": 1,
+        "report_version": 0,
+        "status": "completed",
+        "theme_slug": "",
+        "entry_file": "",
+        "compiler": {
+            "available": false,
+            "fragment_count": 0
+        },
+        "quality_pass": false,
+        "fail_import": false,
+        "failure_reasons": [],
+        "fallback_count": 0,
+        "unsupported_fallback_count": 0,
+        "accepted_preserved_runtime_island_count": 0,
+        "content_loss_count": 0,
+        "empty_conversion_count": 0,
+        "core_html_block_count": 0,
+        "raw_html_companion_block_count": 0,
+        "freeform_block_count": 0,
+        "invalid_block_count": null,
+        "parser_invalid_block_count": 0,
+        "invalid_block_document_count": 0,
+        "gutenberg_save_validation": "unverified",
+        "image_missing_source_count": 0,
+        "interaction_candidate_count": 0,
+        "choice_submission_form_count": 0,
+        "runtime_dependency_parity_issue_count": 0,
+        "semantic_parity_failure_count": 0,
+        "unsafe_layout_constraint_count": 0,
+        "omitted_file_count": 0,
+        "visual_parity_failure_count": 0,
+        "source_document_count": 0,
+        "unresolved_link_count": 0,
+        "commerce": [],
+        "commerce_context": [],
+        "plugin_materialization": [],
+        "product_seeding": [],
+        "visual_parity_artifacts": {
+            "schema": "static-site-importer/visual-parity-artifacts/v1",
+            "status": "pending",
+            "owner": "codebox_runtime",
+            "contract": "durable_artifact_refs_only",
+            "missing": [
+                "browser_render",
+                "source_screenshot",
+                "imported_screenshot",
+                "visual_diff",
+                "block_validation"
+            ],
+            "artifacts": {
+                "browser_render": {
+                    "status": "pending",
+                    "kind": "browser_render_evidence",
+                    "capture_state": "not_captured",
+                    "reason": "Codebox/runtime browser render evidence was not provided."
+                },
+                "source_screenshot": {
+                    "status": "pending",
+                    "kind": "source_screenshot",
+                    "capture_state": "not_captured",
+                    "reason": "Source screenshot was not captured by the runtime."
+                },
+                "imported_screenshot": {
+                    "status": "pending",
+                    "kind": "imported_screenshot",
+                    "capture_state": "not_captured",
+                    "reason": "Imported WordPress screenshot was not captured by the runtime."
+                },
+                "visual_diff": {
+                    "status": "pending",
+                    "kind": "visual_diff",
+                    "capture_state": "not_captured",
+                    "reason": "Visual diff output was not captured by the runtime."
+                },
+                "import_report": {
+                    "status": "captured",
+                    "kind": "static-site-importer/import-report",
+                    "ref": {
+                        "kind": "static-site-importer/import-report",
+                        "artifact_name": "import-report.json"
+                    }
+                },
+                "import_validation_result": {
+                    "status": "captured",
+                    "kind": "static-site-importer/import-validation-result",
+                    "ref": {
+                        "kind": "static-site-importer/import-validation-result",
+                        "artifact_name": "import-validation-result.json"
+                    }
+                },
+                "finding_packets": {
+                    "status": "captured",
+                    "kind": "static-site-importer/finding-packets",
+                    "ref": {
+                        "kind": "static-site-importer/finding-packets",
+                        "artifact_name": "finding-packets.json"
+                    }
+                },
+                "block_validation": {
+                    "status": "unverified",
+                    "kind": "gutenberg_block_validation",
+                    "capture_state": "not_captured",
+                    "reason": "Gutenberg validateBlock/save() was not executed. PHP parse_blocks/serialize_blocks is a structural round-trip only and cannot detect a registered save() mismatch.",
+                    "gutenberg_save_validation": "unverified",
+                    "validation_method": "not_run"
+                }
+            },
+            "local_paths": "omitted",
+            "notes": [
+                "Screenshot and diff slots stay pending until Codebox/runtime validation supplies durable artifact refs.",
+                "The block_validation slot stays unverified until a JS runtime runs wp.blocks.validateBlock; PHP parse_blocks/serialize_blocks cannot detect a registered save() mismatch.",
+                "Reviewer-facing refs use artifact IDs, URLs, or artifact names; local filesystem paths are intentionally omitted."
+            ]
+        },
+        "semantic_parity": {
+            "status": "requires_external_render_check",
+            "owner": "benchmark_harness"
+        },
+        "diagnostic_count": 0,
+        "diagnostic_summary": {
+            "total": 0,
+            "error": 0,
+            "warning": 0,
+            "notice": 0,
+            "info": 0,
+            "loss_class": {
+                "native_conversion": 0,
+                "editable_approximation": 0,
+                "preserved_runtime_island": 0,
+                "page_compile_omitted": 0,
+                "degraded_unit": 0,
+                "omitted_unit": 0,
+                "unsupported_loss": 0,
+                "importer_materialization_bug": 0
+            }
+        },
+        "loss_class_summary": {
+            "native_conversion": 0,
+            "editable_approximation": 0,
+            "preserved_runtime_island": 0,
+            "page_compile_omitted": 0,
+            "degraded_unit": 0,
+            "omitted_unit": 0,
+            "unsupported_loss": 0,
+            "importer_materialization_bug": 0
+        },
+        "loss_count": 0,
+        "loss_counts": {
+            "page_compile_omitted": 0,
+            "degraded_unit": 0,
+            "omitted_unit": 0,
+            "unsupported_loss": 0,
+            "importer_materialization_bug": 0
+        },
+        "omitted_page_count": 0,
+        "warning_summaries": [],
+        "error_summaries": [],
+        "diagnostics": [],
+        "non_public_theme_file_count": null,
+        "literal_preset_color_count": null,
+        "empty_asset_count": null,
+        "unreferenced_engine_class_count": null,
+        "unnamed_preset_count": null,
+        "duplicate_preset_name_count": null,
+        "unused_runtime_file_count": null,
+        "bootstrap_unit_without_feature_count": null,
+        "engine_class_token_share": null,
+        "block_theme_scorecard": {
+            "gating": false,
+            "status": "fail",
+            "check_count": 10,
+            "failing_checks": [
+                "theme_metadata",
+                "template_economy"
+            ]
+        }
+    },
+    "finding_packets": {
+        "schema": "blocks-engine/finding-packets/v1",
+        "artifact_type": "FindingPacketSet",
+        "version": 1,
+        "status": "reported",
+        "count": 2,
+        "packets": [
+            {
+                "schema": "blocks-engine/finding-packet/v1",
+                "artifact_type": "FindingPacket",
+                "version": 1,
+                "id": "finding-block-theme-scorecard-theme_metadata",
+                "diagnostic_id": "diag-block-theme-scorecard-theme_metadata",
+                "type": "block_theme_scorecard_check",
+                "severity": "warning",
+                "category": "theme_quality",
+                "loss_class": "native_conversion",
+                "diagnostic_class": "native_conversion",
+                "repair_class": "inspect_import_diagnostic",
+                "acceptability": "acceptable_conversion",
+                "source_diagnostic": {
+                    "id": "diag-block-theme-scorecard-theme_metadata",
+                    "type": "block_theme_scorecard_check",
+                    "reason_code": "block_theme_scorecard_theme_metadata",
+                    "stage": "materialization",
+                    "engine": "static-site-importer"
+                },
+                "owner": "static-site-importer",
+                "routing": {
+                    "component": "static-site-importer",
+                    "stage": "materialization",
+                    "suggested_repair_class": "inspect_import_diagnostic",
+                    "repair_class": "inspect_import_diagnostic",
+                    "repair_bucket": "",
+                    "loss_class": "native_conversion",
+                    "acceptability": "acceptable_conversion"
+                },
+                "preservation": [],
+                "provenance": {
+                    "producer": "static-site-importer",
+                    "producer_version": "unknown",
+                    "source": [],
+                    "compiler_summary": [],
+                    "compiler_input": [],
+                    "compiler_provenance": []
+                },
+                "reproduction_context": {
+                    "entry_file": "",
+                    "theme_slug": "",
+                    "source_documents": [],
+                    "artifacts": {
+                        "import_report": {
+                            "path": "import-report.json",
+                            "kind": "blocks-engine/import-report"
+                        },
+                        "import_validation_result": {
+                            "path": "import-validation-result.json",
+                            "kind": "blocks-engine/import-validation-result"
+                        },
+                        "finding_packets": {
+                            "path": "finding-packets.json",
+                            "kind": "blocks-engine/finding-packets"
+                        }
+                    },
+                    "source_path": "",
+                    "selector": "",
+                    "block_path": ""
+                },
+                "source": {
+                    "path": "",
+                    "selector": "",
+                    "snippet": ""
+                },
+                "observed": {
+                    "output": "",
+                    "block_name": "",
+                    "reason_code": "block_theme_scorecard_theme_metadata",
+                    "measured": {
+                        "headers": {
+                            "Theme Name": "Fixture",
+                            "Description": "",
+                            "Requires at least": "",
+                            "Tested up to": "",
+                            "Requires PHP": "",
+                            "License": ""
+                        },
+                        "screenshot_exists": false
+                    }
+                },
+                "expected": {
+                    "outcome": "The materialized theme should meet the block theme scorecard pass threshold for the theme_metadata check.",
+                    "pass_threshold": {
+                        "all_headers_populated": true,
+                        "screenshot_exists": true
+                    }
+                },
+                "refs": [
+                    {
+                        "path": "import-report.json",
+                        "kind": "blocks-engine/import-report"
+                    },
+                    {
+                        "path": "import-validation-result.json",
+                        "kind": "blocks-engine/import-validation-result"
+                    },
+                    {
+                        "path": "finding-packets.json",
+                        "kind": "blocks-engine/finding-packets"
+                    }
+                ]
+            },
+            {
+                "schema": "blocks-engine/finding-packet/v1",
+                "artifact_type": "FindingPacket",
+                "version": 1,
+                "id": "finding-block-theme-scorecard-template_economy",
+                "diagnostic_id": "diag-block-theme-scorecard-template_economy",
+                "type": "block_theme_scorecard_check",
+                "severity": "warning",
+                "category": "theme_quality",
+                "loss_class": "native_conversion",
+                "diagnostic_class": "native_conversion",
+                "repair_class": "inspect_import_diagnostic",
+                "acceptability": "acceptable_conversion",
+                "source_diagnostic": {
+                    "id": "diag-block-theme-scorecard-template_economy",
+                    "type": "block_theme_scorecard_check",
+                    "reason_code": "block_theme_scorecard_template_economy",
+                    "stage": "materialization",
+                    "engine": "blocks-engine/php-transformer"
+                },
+                "owner": "blocks-engine/php-transformer",
+                "routing": {
+                    "component": "blocks-engine/php-transformer",
+                    "stage": "materialization",
+                    "suggested_repair_class": "inspect_import_diagnostic",
+                    "repair_class": "inspect_import_diagnostic",
+                    "repair_bucket": "",
+                    "loss_class": "native_conversion",
+                    "acceptability": "acceptable_conversion"
+                },
+                "preservation": [],
+                "provenance": {
+                    "producer": "static-site-importer",
+                    "producer_version": "unknown",
+                    "source": [],
+                    "compiler_summary": [],
+                    "compiler_input": [],
+                    "compiler_provenance": []
+                },
+                "reproduction_context": {
+                    "entry_file": "",
+                    "theme_slug": "",
+                    "source_documents": [],
+                    "artifacts": {
+                        "import_report": {
+                            "path": "import-report.json",
+                            "kind": "blocks-engine/import-report"
+                        },
+                        "import_validation_result": {
+                            "path": "import-validation-result.json",
+                            "kind": "blocks-engine/import-validation-result"
+                        },
+                        "finding_packets": {
+                            "path": "finding-packets.json",
+                            "kind": "blocks-engine/finding-packets"
+                        }
+                    },
+                    "source_path": "",
+                    "selector": "",
+                    "block_path": ""
+                },
+                "source": {
+                    "path": "",
+                    "selector": "",
+                    "snippet": ""
+                },
+                "observed": {
+                    "output": "",
+                    "block_name": "",
+                    "reason_code": "block_theme_scorecard_template_economy",
+                    "measured": {
+                        "custom_template_count": 2,
+                        "distinct_template_structures": 2,
+                        "distinct_custom_template_structures": 1,
+                        "repeated_block_markup_bytes": 126
+                    }
+                },
+                "expected": {
+                    "outcome": "The materialized theme should meet the block theme scorecard pass threshold for the template_economy check.",
+                    "pass_threshold": {
+                        "custom_templates_max": 1,
+                        "repeated_block_markup_bytes_max": 0
+                    }
+                },
+                "refs": [
+                    {
+                        "path": "import-report.json",
+                        "kind": "blocks-engine/import-report"
+                    },
+                    {
+                        "path": "import-validation-result.json",
+                        "kind": "blocks-engine/import-validation-result"
+                    },
+                    {
+                        "path": "finding-packets.json",
+                        "kind": "blocks-engine/finding-packets"
+                    }
+                ]
+            }
+        ]
+    },
+    "import_validation_result": {
+        "schema": "blocks-engine/import-validation-result/v1",
+        "artifact_type": "ImportValidationResult",
+        "version": 1,
+        "status": "reported",
+        "quality_pass": false,
+        "fail_import": false,
+        "failure_reasons": [],
+        "counts": {
+            "source_documents": 0,
+            "diagnostics": 0,
+            "fallback_blocks": 0,
+            "unsupported_fallbacks": 0,
+            "accepted_preserved_runtime_islands": 0,
+            "content_loss": 0,
+            "empty_conversions": 0,
+            "core_html_blocks": 0,
+            "raw_html_companion_blocks": 0,
+            "freeform_blocks": 0,
+            "invalid_blocks": 0,
+            "invalid_block_documents": 0,
+            "images_missing_source": 0,
+            "unsafe_svgs": 0,
+            "svg_materialization_failures": 0,
+            "svg_sprite_reference_failures": 0,
+            "commerce_dependency_failures": 0,
+            "interaction_candidates": 0,
+            "choice_submission_forms": 0,
+            "runtime_dependency_parity": 0,
+            "semantic_parity_failures": 0,
+            "unsafe_layout_constraints": 0,
+            "unresolved_internal_links": 0,
+            "unresolved_fragment_links": 0,
+            "omitted_artifact_files": 0,
+            "omitted_pages": 0,
+            "visual_parity_failures": 0
+        },
+        "quality_gates": {
+            "fallback_blocks": {
+                "name": "fallback_blocks",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "accepted_preserved_runtime_islands": {
+                "name": "accepted_preserved_runtime_islands",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "conversion_failures": {
+                "name": "conversion_failures",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "generated_fallback_blocks": {
+                "name": "generated_fallback_blocks",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "asset_materialization": {
+                "name": "asset_materialization",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "commerce_dependencies": {
+                "name": "commerce_dependencies",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "interaction_candidates": {
+                "name": "interaction_candidates",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "runtime_dependency_parity": {
+                "name": "runtime_dependency_parity",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "semantic_parity": {
+                "name": "semantic_parity",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "unsafe_layout_constraints": {
+                "name": "unsafe_layout_constraints",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "omitted_artifact_files": {
+                "name": "omitted_artifact_files",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "omitted_pages": {
+                "name": "omitted_pages",
+                "status": "passed",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "visual_parity": {
+                "status": "requires_runtime_visual_parity_check",
+                "owner": "codebox_runtime",
+                "count": 0,
+                "diagnostic_refs": []
+            },
+            "visual_fidelity": {
+                "status": "requires_external_render_check",
+                "owner": "benchmark_harness"
+            },
+            "semantic_fidelity": {
+                "status": "requires_external_render_check",
+                "owner": "benchmark_harness"
+            },
+            "gutenberg_block_validation": {
+                "status": "unverified",
+                "owner": "js_runtime",
+                "method": "wp.blocks.validateBlock",
+                "invalid_block_count": null,
+                "reason": "Gutenberg validateBlock/save() was not executed. PHP parse_blocks/serialize_blocks is a structural round-trip only and cannot detect a registered save() mismatch."
+            }
+        },
+        "quality_budget_admission": [],
+        "diagnostic_summary": {
+            "total": 0,
+            "error": 0,
+            "warning": 0,
+            "notice": 0,
+            "info": 0,
+            "loss_class": {
+                "native_conversion": 0,
+                "editable_approximation": 0,
+                "preserved_runtime_island": 0,
+                "page_compile_omitted": 0,
+                "degraded_unit": 0,
+                "omitted_unit": 0,
+                "unsupported_loss": 0,
+                "importer_materialization_bug": 0
+            }
+        },
+        "diagnostics": [],
+        "diagnostic_refs": [],
+        "artifacts": {
+            "import_report": {
+                "path": "import-report.json",
+                "kind": "blocks-engine/import-report"
+            },
+            "import_validation_result": {
+                "path": "import-validation-result.json",
+                "kind": "blocks-engine/import-validation-result"
+            },
+            "finding_packets": {
+                "path": "finding-packets.json",
+                "kind": "blocks-engine/finding-packets"
+            }
+        },
+        "visual_parity_artifacts": {
+            "schema": "static-site-importer/visual-parity-artifacts/v1",
+            "status": "pending",
+            "owner": "codebox_runtime",
+            "contract": "durable_artifact_refs_only",
+            "missing": [
+                "browser_render",
+                "source_screenshot",
+                "imported_screenshot",
+                "visual_diff",
+                "block_validation"
+            ],
+            "artifacts": {
+                "browser_render": {
+                    "status": "pending",
+                    "kind": "browser_render_evidence",
+                    "capture_state": "not_captured",
+                    "reason": "Codebox/runtime browser render evidence was not provided."
+                },
+                "source_screenshot": {
+                    "status": "pending",
+                    "kind": "source_screenshot",
+                    "capture_state": "not_captured",
+                    "reason": "Source screenshot was not captured by the runtime."
+                },
+                "imported_screenshot": {
+                    "status": "pending",
+                    "kind": "imported_screenshot",
+                    "capture_state": "not_captured",
+                    "reason": "Imported WordPress screenshot was not captured by the runtime."
+                },
+                "visual_diff": {
+                    "status": "pending",
+                    "kind": "visual_diff",
+                    "capture_state": "not_captured",
+                    "reason": "Visual diff output was not captured by the runtime."
+                },
+                "import_report": {
+                    "status": "captured",
+                    "kind": "static-site-importer/import-report",
+                    "ref": {
+                        "kind": "static-site-importer/import-report",
+                        "artifact_name": "import-report.json"
+                    }
+                },
+                "import_validation_result": {
+                    "status": "captured",
+                    "kind": "static-site-importer/import-validation-result",
+                    "ref": {
+                        "kind": "static-site-importer/import-validation-result",
+                        "artifact_name": "import-validation-result.json"
+                    }
+                },
+                "finding_packets": {
+                    "status": "captured",
+                    "kind": "static-site-importer/finding-packets",
+                    "ref": {
+                        "kind": "static-site-importer/finding-packets",
+                        "artifact_name": "finding-packets.json"
+                    }
+                },
+                "block_validation": {
+                    "status": "unverified",
+                    "kind": "gutenberg_block_validation",
+                    "capture_state": "not_captured",
+                    "reason": "Gutenberg validateBlock/save() was not executed. PHP parse_blocks/serialize_blocks is a structural round-trip only and cannot detect a registered save() mismatch.",
+                    "gutenberg_save_validation": "unverified",
+                    "validation_method": "not_run"
+                }
+            },
+            "local_paths": "omitted",
+            "notes": [
+                "Screenshot and diff slots stay pending until Codebox/runtime validation supplies durable artifact refs.",
+                "The block_validation slot stays unverified until a JS runtime runs wp.blocks.validateBlock; PHP parse_blocks/serialize_blocks cannot detect a registered save() mismatch.",
+                "Reviewer-facing refs use artifact IDs, URLs, or artifact names; local filesystem paths are intentionally omitted."
+            ]
+        },
+        "provenance": {
+            "producer": "static-site-importer",
+            "producer_version": "unknown",
+            "source": [],
+            "compiler_summary": [],
+            "compiler_input": [],
+            "compiler_provenance": []
+        },
+        "reproduction_context": {
+            "entry_file": "",
+            "theme_slug": "",
+            "source_documents": [],
+            "artifacts": {
+                "import_report": {
+                    "path": "import-report.json",
+                    "kind": "blocks-engine/import-report"
+                },
+                "import_validation_result": {
+                    "path": "import-validation-result.json",
+                    "kind": "blocks-engine/import-validation-result"
+                },
+                "finding_packets": {
+                    "path": "finding-packets.json",
+                    "kind": "blocks-engine/finding-packets"
+                }
+            }
+        }
+    },
+    "owner_handoff_evidence": {
+        "schema": "static-site-importer/owner-handoff-evidence/v1",
+        "plan_identity": null,
+        "materialization_receipt_sha256": null,
+        "dimensions": [
+            {
+                "id": "route_content_completeness",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "visual_acceptance",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "editability_shared_regions",
+                "status": "evidence_gap",
+                "owning_repository": "blocks-engine",
+                "evidence_reference": null
+            },
+            {
+                "id": "editor_presentation_persistence",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "media_library_ownership",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "link_portability",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "provider_functionality",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "site_identity_metadata",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "accessibility",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "frontend_performance",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "deployment_rollback",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            },
+            {
+                "id": "owner_tasks",
+                "status": "evidence_gap",
+                "owning_repository": "static-site-importer",
+                "evidence_reference": null
+            }
+        ],
+        "findings": [
+            {
+                "dimension": "route_content_completeness",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "materialization_receipt",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Supply a completed materialization receipt bound to the canonical plan hash."
+            },
+            {
+                "dimension": "visual_acceptance",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "visual",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Provide desktop and mobile visual acceptance evidence for every materialized route."
+            },
+            {
+                "dimension": "editability_shared_regions",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "editability_report",
+                "evidence_reference": null,
+                "owning_repository": "blocks-engine",
+                "recommended_next_action": "Record the Blocks Engine editability policy decision for the canonical plan."
+            },
+            {
+                "dimension": "editor_presentation_persistence",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "editor",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Provide editor presentation coverage and persisted edit/save/reload evidence."
+            },
+            {
+                "dimension": "media_library_ownership",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "media_library",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Import replaceable media as WordPress attachments with stable Media Library IDs."
+            },
+            {
+                "dimension": "link_portability",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "links",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Prove internal-link rewrites and inventory remaining external URLs."
+            },
+            {
+                "dimension": "provider_functionality",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "provider",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Record provider-functionality receipts, including a successful form submission."
+            },
+            {
+                "dimension": "site_identity_metadata",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "site_identity",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Materialize document titles, canonical metadata, site identity, and unresolved placeholders."
+            },
+            {
+                "dimension": "accessibility",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "accessibility",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Provide keyboard and accessibility evidence for the generated frontend."
+            },
+            {
+                "dimension": "frontend_performance",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "frontend_performance",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Provide bounded generated-frontend performance evidence."
+            },
+            {
+                "dimension": "deployment_rollback",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "rollback",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Record dependency, deployment, and rollback readiness on the materialization receipt."
+            },
+            {
+                "dimension": "owner_tasks",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "text_edit",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation."
+            },
+            {
+                "dimension": "owner_tasks",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "image_replace",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation."
+            },
+            {
+                "dimension": "owner_tasks",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "navigation_edit",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation."
+            },
+            {
+                "dimension": "owner_tasks",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "shared_footer_edit",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation."
+            },
+            {
+                "dimension": "owner_tasks",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "form_recipient_edit",
+                "evidence_reference": null,
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation."
+            },
+            {
+                "dimension": "route_content_completeness",
+                "status": "evidence_gap",
+                "route": "",
+                "component": "plan_identity",
+                "evidence_reference": {
+                    "schema": "",
+                    "hash": ""
+                },
+                "owning_repository": "static-site-importer",
+                "recommended_next_action": "Bind the report to a canonical plan identity hash and materialization receipt hash."
+            }
+        ],
+        "owner_tasks": {
+            "schema": "static-site-importer/owner-task-check/v1",
+            "status": "evidence_gap",
+            "tasks": [
+                {
+                    "id": "text_edit",
+                    "status": "evidence_gap",
+                    "persisted": null,
+                    "reloaded": null
+                },
+                {
+                    "id": "image_replace",
+                    "status": "evidence_gap",
+                    "persisted": null,
+                    "reloaded": null
+                },
+                {
+                    "id": "navigation_edit",
+                    "status": "evidence_gap",
+                    "persisted": null,
+                    "reloaded": null
+                },
+                {
+                    "id": "shared_footer_edit",
+                    "status": "evidence_gap",
+                    "persisted": null,
+                    "reloaded": null
+                },
+                {
+                    "id": "form_recipient_edit",
+                    "status": "evidence_gap",
+                    "persisted": null,
+                    "reloaded": null
+                }
+            ]
+        },
+        "disposition": "not_proven",
+        "accepted_built_allowed": false,
+        "report_card": "# Owner handoff report card\n\nDisposition: `not_proven`\nAccepted/built allowed: no\n\n## Dimensions\n- route_content_completeness: `evidence_gap`\n- visual_acceptance: `evidence_gap`\n- editability_shared_regions: `evidence_gap`\n- editor_presentation_persistence: `evidence_gap`\n- media_library_ownership: `evidence_gap`\n- link_portability: `evidence_gap`\n- provider_functionality: `evidence_gap`\n- site_identity_metadata: `evidence_gap`\n- accessibility: `evidence_gap`\n- frontend_performance: `evidence_gap`\n- deployment_rollback: `evidence_gap`\n- owner_tasks: `evidence_gap`\n\n## Remaining actions\n- `evidence_gap` route_content_completeness (materialization_receipt) \u2014 Supply a completed materialization receipt bound to the canonical plan hash. (owning: static-site-importer)\n- `evidence_gap` visual_acceptance (visual) \u2014 Provide desktop and mobile visual acceptance evidence for every materialized route. (owning: static-site-importer)\n- `evidence_gap` editability_shared_regions (editability_report) \u2014 Record the Blocks Engine editability policy decision for the canonical plan. (owning: blocks-engine)\n- `evidence_gap` editor_presentation_persistence (editor) \u2014 Provide editor presentation coverage and persisted edit/save/reload evidence. (owning: static-site-importer)\n- `evidence_gap` media_library_ownership (media_library) \u2014 Import replaceable media as WordPress attachments with stable Media Library IDs. (owning: static-site-importer)\n- `evidence_gap` link_portability (links) \u2014 Prove internal-link rewrites and inventory remaining external URLs. (owning: static-site-importer)\n- `evidence_gap` provider_functionality (provider) \u2014 Record provider-functionality receipts, including a successful form submission. (owning: static-site-importer)\n- `evidence_gap` site_identity_metadata (site_identity) \u2014 Materialize document titles, canonical metadata, site identity, and unresolved placeholders. (owning: static-site-importer)\n- `evidence_gap` accessibility (accessibility) \u2014 Provide keyboard and accessibility evidence for the generated frontend. (owning: static-site-importer)\n- `evidence_gap` frontend_performance (frontend_performance) \u2014 Provide bounded generated-frontend performance evidence. (owning: static-site-importer)\n- `evidence_gap` deployment_rollback (rollback) \u2014 Record dependency, deployment, and rollback readiness on the materialization receipt. (owning: static-site-importer)\n- `evidence_gap` owner_tasks (text_edit) \u2014 Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation. (owning: static-site-importer)\n- `evidence_gap` owner_tasks (image_replace) \u2014 Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation. (owning: static-site-importer)\n- `evidence_gap` owner_tasks (navigation_edit) \u2014 Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation. (owning: static-site-importer)\n- `evidence_gap` owner_tasks (shared_footer_edit) \u2014 Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation. (owning: static-site-importer)\n- `evidence_gap` owner_tasks (form_recipient_edit) \u2014 Prove text, image, navigation, shared-footer, and form-recipient edits with save/reload validation. (owning: static-site-importer)\n- `evidence_gap` route_content_completeness (plan_identity) \u2014 Bind the report to a canonical plan identity hash and materialization receipt hash. (owning: static-site-importer)\n\n\n## Block theme scorecard (signals only)\n\n| Check | Status | Measured | Pass threshold |\n| --- | --- | --- | --- |\n| template_hierarchy | pass | {\"index_exists\":true,\"template_count\":4,\"page_types\":[],\"uncovered_page_types\":[]} | {\"index_exists\":true,\"uncovered_page_types\":0} |\n| shared_shell | pass | {\"templates_missing_shell\":[],\"unreferenced_parts\":[],\"duplicated_parts_by_route\":[],\"page_shell_landmarks\":[],\"retained_shell_areas\":0,\"header_variants\":1,\"footer_variants\":1} | {\"templates_missing_shell\":0,\"unreferenced_parts\":0,\"duplicated_parts_by_route\":0,\"page_shell_landmarks\":0,\"retained_shell_areas\":0} |\n| navigation | pass | {\"navigation_blocks_with_ref\":1,\"navigation_blocks_without_ref\":0,\"distinct_navigation_refs\":1,\"unsaved_navigation_refs\":null,\"distinct_menus\":1,\"navigation_shaped_button_rows\":0} | {\"distinct_navigation_refs\":1,\"navigation_blocks_without_ref\":0,\"unsaved_navigation_refs\":0,\"navigation_shaped_button_rows\":0} |\n| design_tokens | pass | {\"preset_counts\":{\"palette\":1,\"font_families\":1,\"font_sizes\":1,\"spacing\":1},\"preset_style_values\":0,\"literal_style_values\":0,\"literal_style_share\":0,\"top_literal_values\":[],\"design_system_metrics\":null} | {\"each_preset_count_min\":1,\"literal_style_share_max\":0.1} |\n| theme_json | pass | {\"elements\":{\"link\":{\"used\":false,\"styled\":false},\"button\":{\"used\":false,\"styled\":false},\"heading\":{\"used\":false,\"styled\":false}},\"unstyled_used\":[],\"block_style_count\":0,\"appearance_tools\":true,\"content_size\":null,\"wide_size\":null} | {\"unstyled_used\":0,\"appearance_tools\":true} |\n| proportionate_assets | pass | {\"theme_css_bytes\":26,\"source_css_bytes\":1000,\"css_ratio\":0.026,\"css_file_count\":1,\"functions_php_bytes\":0} | {\"css_ratio_max\":3,\"css_file_count_max\":20,\"functions_php_bytes_max\":65536} |\n| content_quality | pass | {\"totals\":[],\"worst_routes\":[],\"routes\":[]} | {\"core_html_count_max\":0,\"custom_block_count_max\":0,\"inline_style_attributes_per_route_max\":50,\"block_count_per_route_max\":500,\"max_nesting_depth\":12} |\n| theme_metadata | fail | {\"headers\":{\"Theme Name\":\"Fixture\",\"Description\":\"\",\"Requires at least\":\"\",\"Tested up to\":\"\",\"Requires PHP\":\"\",\"License\":\"\"},\"screenshot_exists\":false} | {\"all_headers_populated\":true,\"screenshot_exists\":true} |\n| template_economy | fail | {\"custom_template_count\":2,\"distinct_template_structures\":2,\"distinct_custom_template_structures\":1,\"repeated_block_markup_bytes\":126} | {\"custom_templates_max\":1,\"repeated_block_markup_bytes_max\":0} |\n| class_naming | pass | {\"class_tokens\":0,\"engine_class_tokens\":0,\"distinct_engine_classes\":0,\"opaque_class_tokens\":0,\"theme_namespaced_tokens\":0,\"engine_class_families\":[]} | {\"engine_class_tokens_max\":0,\"opaque_class_tokens_max\":0} |\n"
+    }
+}

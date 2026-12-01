@@ -1,0 +1,12 @@
+{
+  "schema": "blocks-engine/php-transformer/site-artifact/v1",
+  "site_title": "Copperleaf Bakery",
+  "theme_materialization": "classic",
+  "entrypoint": "index.html",
+  "files": [
+    {
+      "path": "index.html",
+      "content": "<!doctype html><html><head><title>Fresh bread daily</title></head><body><main><h1>Fresh bread daily</h1><p>Sourdough and pastries baked every morning.</p></main></body></html>"
+    }
+  ]
+}

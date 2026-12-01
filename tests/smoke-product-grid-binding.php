@@ -218,7 +218,7 @@ $assert( ! isset( $by_slug['lone-item']['bindings'] ), 'bridge-leaves-an-unancho
 
 // --- 5. validate_woo_products_manifest() accepts the new shared-anchor role
 
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+$validated = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
 	array(
 		'schema_version' => 1,
 		'products'       => array(
@@ -345,7 +345,7 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-quality-
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-import-report.php';
 
 $grid_diagnostic                            = $diagnostics[0];
-list( $grid_identity, $grid_fallback_hash ) = Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( 'product-grid', 'website/browse.html', 'ul.products' );
+list( $grid_identity, $grid_fallback_hash ) = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/browse.html', 'ul.products' );
 $grid_binding_row                           = array(
 	'schema'                           => 'static-site-importer/runtime-entity-binding/v1',
 	'status'                           => 'completed',
@@ -571,7 +571,7 @@ $mixed_lifecycle   = array(
 $mixed_unadopted   = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $mixed_plan, $mixed_lifecycle, array() );
 $assert( is_wp_error( $mixed_unadopted ) && 'static_site_importer_runtime_binding_claim_conflict' === $mixed_unadopted->get_error_code(), 'mixed-grid-nested-controls-overlap-the-collection-before-adoption' );
 
-$mixed_adopted = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $mixed_lifecycle, $mixed_plan, array() );
+$mixed_adopted = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $mixed_lifecycle, $mixed_plan, array() );
 $card_c        = $mixed_adopted['entities']['products-declaration']['manifest']['products'][2]['bindings'] ?? array();
 $assert( array( $mixed_collection, $mixed_elsewhere ) === $card_c, 'mixed-grid-nested-card-controls-join-the-enclosing-collection', (string) wp_json_encode( array_column( $card_c, 'role' ) ) );
 $assert( array( $mixed_collection ) === ( $mixed_adopted['entities']['products-declaration']['manifest']['products'][0]['bindings'] ?? array() ), 'mixed-grid-collection-members-keep-their-shared-anchor' );
@@ -583,7 +583,7 @@ $assert( true === $mixed_preflight, 'mixed-grid-preflight-accepts-the-adopted-co
 $mixed_partial            = array_merge( $mixed_nested, array( 'search_block_markup' => '</div><!-- /wp:group -->' . $mixed_tail ) );
 $mixed_partial_lifecycle  = $mixed_lifecycle;
 $mixed_partial_lifecycle['entities']['products-declaration']['manifest']['products'][2]['bindings'] = array( $mixed_partial );
-$mixed_partial_adopted    = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $mixed_partial_lifecycle, $mixed_plan, array() );
+$mixed_partial_adopted    = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $mixed_partial_lifecycle, $mixed_plan, array() );
 $assert( array( $mixed_partial ) === ( $mixed_partial_adopted['entities']['products-declaration']['manifest']['products'][2]['bindings'] ?? array() ), 'mixed-grid-partly-overlapping-controls-keep-their-own-claim' );
 $mixed_partial_preflight  = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $mixed_plan, $mixed_partial_adopted, array() );
 $assert( is_wp_error( $mixed_partial_preflight ) && 'static_site_importer_runtime_binding_claim_conflict' === $mixed_partial_preflight->get_error_code(), 'mixed-grid-preflight-still-rejects-a-partial-overlap' );
@@ -604,12 +604,12 @@ $mixed_reports   = array(
 		),
 	),
 );
-$mixed_bound     = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings( $mixed_adopted, $mixed_reports, $mixed_fallbacks, $mixed_plan );
+$mixed_bound     = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $mixed_adopted, $mixed_reports, $mixed_fallbacks, $mixed_plan );
 $mixed_bindings  = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $mixed_bound, $mixed_reports );
 $assert( is_array( $mixed_bindings ) && 2 === count( $mixed_bindings ), 'mixed-grid-resolves-one-grid-and-the-off-grid-controls' );
 $mixed_shop = array_values( array_filter( is_array( $mixed_bindings ) ? $mixed_bindings : array(), static fn( array $binding ): bool => 'website/shop.html' === $binding['source_path'] ) );
 $assert( 1 === count( $mixed_shop ) && str_contains( (string) ( $mixed_shop[0]['replacement_block_markup'] ?? '' ), '"woocommerceHandPickedProducts":[501,502,503]' ), 'mixed-grid-collection-hand-picks-every-card-including-the-nested-one' );
-$assert( 1 === count( $mixed_shop ) && $mixed_grid === ( $mixed_shop[0]['selector'] ?? '' ) && Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( 'product-grid', 'website/shop.html', $mixed_grid )[0] === ( $mixed_shop[0]['fallback_reconciliation_identity'] ?? '' ), 'mixed-grid-collection-receipt-joins-its-anchorless-grid-finding' );
+$assert( 1 === count( $mixed_shop ) && $mixed_grid === ( $mixed_shop[0]['selector'] ?? '' ) && Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/shop.html', $mixed_grid )[0] === ( $mixed_shop[0]['fallback_reconciliation_identity'] ?? '' ), 'mixed-grid-collection-receipt-joins-its-anchorless-grid-finding' );
 
 // The same link-only product also sits in a mixed grid on a later page, at
 // another container. The product is declared once, with the selectors of its
@@ -631,12 +631,12 @@ $repeat_adopted  = $mixed_adopted;
 $repeat_adopted['entities']['products-declaration']['manifest']['products'][0]['bindings'][] = $repeat_binding;
 $repeat_fallback = array( 'diagnostic_code' => 'html_product_grid_fallback', 'source' => 'website/living.html', 'selector' => $repeat_grid, 'container_selector' => $repeat_grid, 'products' => array( $repeat_card( $repeat_binding ), array( 'name' => 'Card D' ) ) );
 $repeat_decoy    = array( 'diagnostic_code' => 'html_product_grid_fallback', 'source' => 'website/living.html', 'selector' => $mixed_grid, 'container_selector' => $mixed_grid, 'products' => array( $repeat_card( array_merge( $repeat_binding, array( 'search_block_markup' => $repeat_other ) ) ) ) );
-$repeat_bound    = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings( $repeat_adopted, $mixed_reports, array_merge( $mixed_fallbacks, array( $repeat_fallback, $repeat_decoy ) ), $repeat_plan );
+$repeat_bound    = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $repeat_adopted, $mixed_reports, array_merge( $mixed_fallbacks, array( $repeat_fallback, $repeat_decoy ) ), $repeat_plan );
 $repeat_joined   = $repeat_bound['entities']['products-declaration']['manifest']['products'][0]['bindings'][1]['product_grid_fallback']['container_selector'] ?? '';
 $assert( $repeat_grid === $repeat_joined, 'repeat-collection-member-joins-the-later-pages-grid-by-its-card-anchor', $repeat_joined );
 $repeat_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $repeat_bound, $mixed_reports );
 $repeat_living   = array_values( array_filter( is_array( $repeat_bindings ) ? $repeat_bindings : array(), static fn( array $binding ): bool => 'website/living.html' === $binding['source_path'] ) );
-$assert( 1 === count( $repeat_living ) && $repeat_grid === ( $repeat_living[0]['selector'] ?? '' ) && Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( 'product-grid', 'website/living.html', $repeat_grid )[0] === ( $repeat_living[0]['fallback_reconciliation_identity'] ?? '' ), 'repeat-collection-member-receipt-joins-the-later-pages-grid-finding', (string) wp_json_encode( array_column( $repeat_living, 'selector' ) ) );
+$assert( 1 === count( $repeat_living ) && $repeat_grid === ( $repeat_living[0]['selector'] ?? '' ) && Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/living.html', $repeat_grid )[0] === ( $repeat_living[0]['fallback_reconciliation_identity'] ?? '' ), 'repeat-collection-member-receipt-joins-the-later-pages-grid-finding', (string) wp_json_encode( array_column( $repeat_living, 'selector' ) ) );
 $repeat_shop = array_values( array_filter( is_array( $repeat_bindings ) ? $repeat_bindings : array(), static fn( array $binding ): bool => 'website/shop.html' === $binding['source_path'] ) );
 $assert( 1 === count( $repeat_shop ) && $mixed_grid === ( $repeat_shop[0]['selector'] ?? '' ), 'repeat-collection-member-first-pages-grid-still-joins-by-container' );
 
@@ -693,7 +693,7 @@ $dialog_lifecycle = array(
 $dialog_unadopted = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $dialog_plan, $dialog_lifecycle, array() );
 $assert( is_wp_error( $dialog_unadopted ) && 'static_site_importer_runtime_binding_claim_conflict' === $dialog_unadopted->get_error_code(), 'card-cart-dialogs-overlap-the-collection-before-adoption' );
 
-$dialog_adopted = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $dialog_lifecycle, $dialog_plan, array() );
+$dialog_adopted = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $dialog_lifecycle, $dialog_plan, array() );
 $dialog_carts   = $dialog_adopted['entities']['carts-declaration']['manifest']['carts'] ?? array();
 $assert( 4 === count( $dialog_carts ) && array() === ( $dialog_carts[0]['bindings'] ?? null ) && array() === ( $dialog_carts[1]['bindings'] ?? null ) && array() === ( $dialog_carts[2]['bindings'] ?? null ), 'card-cart-dialogs-are-subsumed-by-the-enclosing-collection', (string) wp_json_encode( array_map( static fn( array $view ): int => count( $view['bindings'] ?? array() ), $dialog_carts ) ) );
 $assert( $dialog_views[3]['bindings'] === ( $dialog_carts[3]['bindings'] ?? null ), 'cart-page-view-outside-the-grid-keeps-its-own-binding' );
@@ -733,7 +733,7 @@ foreach (
 ) {
 	$conflict_lifecycle = $dialog_lifecycle;
 	$conflict_lifecycle['entities']['carts-declaration']['manifest']['carts'] = array( array( 'source_path' => 'website/shop.html', 'selector' => $dialog_grid, 'bindings' => array( $dialog_cart( 'website/shop.html', $markup ) ) ) );
-	$conflict_adopted   = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $conflict_lifecycle, $dialog_plan, array() );
+	$conflict_adopted   = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $conflict_lifecycle, $dialog_plan, array() );
 	$assert( 1 === count( $conflict_adopted['entities']['carts-declaration']['manifest']['carts'][0]['bindings'] ?? array() ), 'card-cart-dialogs-' . $label . '-cart-claim-is-kept' );
 	$conflict_preflight = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $dialog_plan, $conflict_adopted, array() );
 	$assert( is_wp_error( $conflict_preflight ) && 'static_site_importer_runtime_binding_claim_conflict' === $conflict_preflight->get_error_code(), 'card-cart-dialogs-preflight-still-rejects-a-' . $label . '-cart-claim' );
@@ -741,7 +741,7 @@ foreach (
 
 // The grid's completed receipt proves each card's cart-view finding, which
 // it replaced whole; a cart-view finding outside the grid stays unresolved.
-list( $dialog_identity, $dialog_hash ) = Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( 'product-grid', 'website/shop.html', $dialog_grid );
+list( $dialog_identity, $dialog_hash ) = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/shop.html', $dialog_grid );
 $dialog_grid_row                       = array_merge(
 	$grid_binding_row,
 	array(

@@ -22,8 +22,8 @@ $plugin_root = dirname( __DIR__ );
 if ( ! defined( 'STATIC_SITE_IMPORTER_PATH' ) && is_readable( $plugin_root . '/static-site-importer.php' ) ) {
 	require_once $plugin_root . '/static-site-importer.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_WordPress_Site_Plan_Materializer', false ) ) {
-	require_once $plugin_root . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Persistence', false ) ) {
+	require_once $plugin_root . '/includes/class-static-site-importer-site-plan-persistence.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier', false ) ) {
 	require_once $plugin_root . '/includes/class-static-site-importer-document-type-classifier.php';
@@ -75,7 +75,7 @@ $plan     = $compiler->compile(
  * fails, keeping the DB clean on any exit path.
  */
 $materialize = static function ( array $plan, string $slug, array &$collect ): array {
-	$result = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => $slug ) );
+	$result = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => $slug ) );
 	$pages  = $result['completed']['pages'] ?? $result['pages'] ?? array();
 	foreach ( $pages as $path => $id ) {
 		$id = (int) $id;

@@ -16,13 +16,14 @@ $result      = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $plan        = $result['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-$validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
 $row         = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 $overlay     = $row['provider_layout_overlay_css'];
 $state       = array( 'theme_dir' => '/tmp/linked-placeholder-theme', 'theme' => array( 'slug' => 'linked-placeholder' ), 'resolved' => array( 'writes' => $plan['writes'] ) );
 $writes      = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, array( $overlay ) );
-preg_match( '/\.ssi-form-[a-f0-9]{12}/', $overlay['css'], $match );
-$scope       = ':is(' . str_repeat( $match[0], 5 ) . ' *)';
+preg_match( '/\.(ssi-form-[a-f0-9]{12})/', $overlay['css'], $match );
+$scope       = Static_Site_Importer_Stylesheet_Materializer::FORM_PLACEHOLDER_SCOPE;
+$form_path   = $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::form_stylesheet_target( $match[1] );
 $assets      = array();
 $checks      = array( 'fixture maps' => 'mapped' === $row['status'] && empty( $validated['errors'] ) );
 foreach ( $plan['writes'] as $write ) {
@@ -54,6 +55,9 @@ $style  = $writes[ $state['theme_dir'] . '/style.css' ] ?? '';
 $editor = $writes[ $state['theme_dir'] . '/assets/css/editor-style.css' ] ?? '';
 $checks['style.css carries one theme header'] = 1 === substr_count( $style, 'Theme Name:' ) && str_contains( $style, 'Theme Name: linked-placeholder' );
 $checks['editor-style.css carries no theme header'] = ! str_contains( $editor, 'Theme Name:' );
+$checks['style.css carries no form overlay selector'] = 0 === preg_match( '/\.ssi-(?:form|node)-[a-f0-9]{12}/', $style );
+$checks['the form stylesheet carries the frontend overlay'] = str_contains( $writes[ $form_path ] ?? '', '::placeholder{color:revert}' );
+$checks['the form stylesheet is delivered where the form renders'] = str_contains( $writes[ $state['theme_dir'] . '/functions.php' ] ?? '', Static_Site_Importer_Site_Plan_Persistence::FORM_STYLESHEET_BOOTSTRAP );
 $resolved_state = $state;
 foreach ( $resolved_state['resolved']['writes'] as &$write ) {
 	if ( 'style.css' === $write['target_path'] ) {
@@ -65,7 +69,7 @@ $resolved_style = Static_Site_Importer_Site_Plan_Persistence::provider_layout_st
 $checks['a resolved scaffold header is kept once with its text domain'] = 1 === substr_count( $resolved_style, 'Theme Name:' ) && str_contains( $resolved_style, 'Text Domain: linked-placeholder' );
 $checks['no forms leave assets alone'] = array() === Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, array() );
 if ( in_array( '--json', $argv, true ) ) {
-	echo json_encode( array( 'assets' => $assets, 'css' => $writes[ $state['theme_dir'] . '/style.css' ], 'editor' => $writes[ $state['theme_dir'] . '/assets/css/editor-style.css' ], 'overlay' => $overlay['css'], 'markup' => $row['block_markup'] ) );
+	echo json_encode( array( 'assets' => $assets, 'css' => $writes[ $state['theme_dir'] . '/style.css' ] . "\n" . ( $writes[ $form_path ] ?? '' ), 'editor' => $writes[ $state['theme_dir'] . '/assets/css/editor-style.css' ], 'overlay' => $overlay['css'], 'markup' => $row['block_markup'] ) );
 	exit;
 }
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );

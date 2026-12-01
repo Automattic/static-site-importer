@@ -292,9 +292,6 @@ for ( $attempt = 0; $attempt < 10; ++$attempt ) {
 	};
 	$resumed_finalization = Static_Site_Importer_URL_Site_Collector::collect( 'https://finalize.test/', $attempt_args, $finalization_fetcher );
 	$finalization_steps[] = (int) ( $finalization_cursor['finalization']['next_resource'] ?? 0 );
-	if ( 0 === $attempt && is_wp_error( $resumed_finalization ) ) {
-		$finalization_cursor['schema'] = 'static-site-importer/url-collection-cursor/v1';
-	}
 	if ( ! is_wp_error( $resumed_finalization ) ) {
 		break;
 	}
@@ -383,34 +380,17 @@ for ( $attempt = 0; $attempt < 20; ++$attempt ) {
 		return 64 < ++$yield_checks;
 	};
 	$linear_result = Static_Site_Importer_URL_Site_Collector::collect( 'https://linear-finalize.test/', $attempt_args, $linear_fetcher );
-	if ( 0 === $attempt && is_wp_error( $linear_result ) ) {
-		foreach ( array( 'resources', 'finalization' ) as $section ) {
-			$records = 'resources' === $section ? $linear_cursor['resources'] : $linear_cursor['finalization']['files'];
-			$key     = 'resources' === $section ? $linear_cursor['finalization']['resource_urls'][100] : array_key_first( $records );
-			$record  = $records[ $key ];
-			$old_ref = ( 'resources' === $section ? 'collection-resources/' : 'collection-finalized/' ) . $record['sha256'] . '.bin';
-			$linear_payloads[ $old_ref ] = $linear_payloads[ $record['body_ref'] ];
-			$record['body_ref']           = $old_ref;
-			unset( $record['retention_schema'] );
-			if ( 'resources' === $section ) {
-				$linear_cursor['resources'][ $key ] = $record;
-			} else {
-				$linear_cursor['finalization']['files'][ $key ] = $record;
-			}
-		}
-		$linear_cursor['schema'] = 'static-site-importer/url-collection-cursor/v1';
-	}
 	if ( ! is_wp_error( $linear_result ) ) {
 		break;
 	}
 }
 $linear_resource_count = $linear_asset_count + 1;
 $assert( 0 === $linear_raw_cursors, 'retained-cursors-never-rewrite-raw-payloads' );
-$assert( 2 * $linear_resource_count + 2 === $linear_store_calls, 'retained-payload-storage-is-linear-in-produced-resources' );
+$assert( 2 * $linear_resource_count === $linear_store_calls, 'retained-payload-storage-is-linear-in-produced-resources' );
 $assert( $linear_attempts === $linear_finalization_saves, 'large-finalization-persists-once-per-bounded-slice' );
 $assert( 17 === $linear_attempts && $linear_resource_count === (int) ( $linear_cursor['finalization']['next_resource'] ?? 0 ) && $linear_resource_count === (int) ( $linear_cursor['finalization']['assembly_next'] ?? 0 ), 'large-finalization-and-assembly-resume-in-bounded-linear-chunks' );
 $assert( ! is_wp_error( $linear_result ) && $linear_resource_count === count( $linear_result['artifact']['files'] ?? array() ), 'large-resumed-finalization-produces-the-complete-artifact' );
-$assert( ! is_wp_error( $linear_result ) && array() === array_filter( $linear_result['artifact']['files'], static fn ( array $file ): bool => ! str_starts_with( (string) ( $file['payload_reference']['id'] ?? '' ), 'linear/' ) ), 'legacy-retained-references-migrate-to-canonical-artifact-identities' );
+$assert( ! is_wp_error( $linear_result ) && array() === array_filter( $linear_result['artifact']['files'], static fn ( array $file ): bool => ! str_starts_with( (string) ( $file['payload_reference']['id'] ?? '' ), 'linear/' ) ), 'retained-references-use-canonical-artifact-identities' );
 
 $schedule_calls = array();
 $schedule_delays = array();

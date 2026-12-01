@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -75,9 +75,12 @@ final class Static_Site_Importer_Content_Index {
 		}
 		if ( null === $index ) {
 			return array(
-				'artifact' => $artifact,
-				'aliases'  => array(),
-				'findings' => array(),
+				'artifact'           => $artifact,
+				'aliases'            => array(),
+				'findings'           => array(),
+				'product_categories' => array(),
+				'store_pages'        => array(),
+				'product_brands'     => array(),
 			);
 		}
 
@@ -161,7 +164,9 @@ final class Static_Site_Importer_Content_Index {
 				'position' => $position,
 				'path'     => (string) $kept[ $position ]['path'],
 			);
-			$metadata              = array( 'declared_content' => array( 'term_archive' => array( 'name' => $name ) ) );
+			// The exporter marks an archive it generated for a term the source never rendered.
+			$archive  = array( 'name' => $name ) + ( true === ( $term['generated'] ?? null ) ? array( 'generated' => true ) : array() );
+			$metadata = array( 'declared_content' => array( 'term_archive' => $archive ) );
 			if ( '' !== $route ) {
 				$metadata['route_path'] = $route;
 				if ( self::differs( $source, $route, (string) $term['path'] ) ) {
@@ -184,10 +189,10 @@ final class Static_Site_Importer_Content_Index {
 		}
 		$artifact['files'] = array_values( $kept );
 		if ( array_key_exists( 'products', $index ) ) {
-			if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
-				require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+			if ( ! class_exists( 'Static_Site_Importer_Commerce_Manifest_Validator' ) ) {
+				require_once __DIR__ . '/class-static-site-importer-commerce-manifest-validator.php';
 			}
-			$validation = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+			$validation = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
 				array(
 					'schema_version' => 1,
 					'products'       => $index['products'],
@@ -219,11 +224,80 @@ final class Static_Site_Importer_Content_Index {
 		}
 
 		return array(
-			'artifact' => $artifact,
+			'artifact'           => $artifact,
 			// Same-site, de-duplicated and self-redirect-free, like `_redirects`.
-			'aliases'  => Static_Site_Importer_Redirects_Manifest::parse( implode( "\n", $rules ) ),
-			'findings' => $findings,
+			'aliases'            => Static_Site_Importer_Redirects_Manifest::parse( implode( "\n", $rules ) ),
+			'findings'           => $findings,
+			'product_categories' => self::product_categories( $index['product_categories'] ?? null ),
+			'store_pages'        => self::store_pages( $index['store_pages'] ?? null ),
+			'product_brands'     => self::product_brands( $index['product_brands'] ?? null ),
 		);
+	}
+
+	/**
+	 * Catalog brands the producer lists with their source routes, so links to
+	 * brand listings without captured pages reach the seeded brand.
+	 *
+	 * @param mixed $brands `product_brands` from the content index.
+	 * @return array<int,array{name:string,source_route:string}>
+	 */
+	private static function product_brands( mixed $brands ): array {
+		$valid = array();
+		foreach ( is_array( $brands ) ? $brands : array() as $brand ) {
+			$name  = is_array( $brand ) && is_string( $brand['name'] ?? null ) ? trim( $brand['name'] ) : '';
+			$route = is_array( $brand ) && is_string( $brand['source_route'] ?? null ) ? $brand['source_route'] : '';
+			if ( '' !== $name && str_starts_with( $route, '/' ) ) {
+				$valid[] = array(
+					'name'         => $name,
+					'source_route' => $route,
+				);
+			}
+		}
+		return $valid;
+	}
+
+	/**
+	 * Store pages (cart, account) the producer names at their platform routes,
+	 * so links to them reach the destination store's own pages.
+	 *
+	 * @param mixed $pages `store_pages` from the content index.
+	 * @return array<int,array{role:string,route:string}>
+	 */
+	private static function store_pages( mixed $pages ): array {
+		$valid = array();
+		foreach ( is_array( $pages ) ? $pages : array() as $page ) {
+			$role  = is_array( $page ) && is_string( $page['role'] ?? null ) ? $page['role'] : '';
+			$route = is_array( $page ) && is_string( $page['route'] ?? null ) ? $page['route'] : '';
+			if ( in_array( $role, array( 'cart', 'account' ), true ) && str_starts_with( $route, '/' ) ) {
+				$valid[] = array(
+					'role'  => $role,
+					'route' => $route,
+				);
+			}
+		}
+		return $valid;
+	}
+
+	/**
+	 * Catalog categories the producer lists with their source routes, so links
+	 * to category routes without captured pages still reach the seeded term.
+	 *
+	 * @param mixed $categories `product_categories` from the content index.
+	 * @return array<int,array{path:array<int,string>,source_route:string}>
+	 */
+	private static function product_categories( mixed $categories ): array {
+		$valid = array();
+		foreach ( is_array( $categories ) ? $categories : array() as $category ) {
+			$path  = is_array( $category ) && is_array( $category['path'] ?? null ) && array_is_list( $category['path'] ) ? array_map( static fn( mixed $name ): string => is_string( $name ) ? trim( $name ) : '', $category['path'] ) : array();
+			$route = is_array( $category ) && is_string( $category['source_route'] ?? null ) ? $category['source_route'] : '';
+			if ( array() !== $path && ! in_array( '', $path, true ) && str_starts_with( $route, '/' ) ) {
+				$valid[] = array(
+					'path'         => $path,
+					'source_route' => $route,
+				);
+			}
+		}
+		return $valid;
 	}
 
 	/**

@@ -229,10 +229,12 @@
           "tests/smoke-form-control-background-image-reset.php",
           "tests/form-materializer-smoke.php",
           "tests/smoke-form-readable-substitution.php",
+          "tests/smoke-form-icon-post-content.php",
           "tests/smoke-fieldset-radio-option-wrappers.php",
           "tests/smoke-form-caption-presentation.php",
           "tests/smoke-shared-part-form.php",
           "tests/smoke-form-control-box-shell.php",
+          "tests/smoke-form-flex-control-shell.php",
           "tests/smoke-form-control-box-frame-paint.php",
           "tests/smoke-form-wrapping-choice-label.php",
           "tests/smoke-form-label-equals-description.php",
@@ -286,7 +288,6 @@
           "tests/smoke-external-report-destinations.php",
           "tests/smoke-failed-plan-validation.php",
           "tests/smoke-figma-workspace-lifecycle.php",
-          "tests/smoke-final-hydration-effects.php",
           "tests/smoke-font-face-unavailable.php",
           "tests/smoke-form-intent-routing.php",
           "tests/smoke-choice-submission-form.php",
@@ -308,6 +309,7 @@
           "tests/smoke-existing-theme-css.php",
           "tests/smoke-import-destination.php",
           "tests/smoke-import-diagnostic-contract.php",
+          "tests/smoke-provider-resolved-fallback-gate-refs.php",
           "tests/smoke-import-permission-filter.php",
           "tests/smoke-import-report-loss-ledger.php",
           "tests/smoke-import-report-size.php",
@@ -409,6 +411,7 @@
           "tests/source-content-decision.php",
           "tests/source-local-post-date.php",
           "tests/smoke-block-theme-scorecard.php",
+          "tests/smoke-block-theme-scorecard-theme-checks.php",
           "tests/smoke-wordpress-site-plan-materializer.php",
           "tests/smoke-comment-entities.php",
           "tests/smoke-direct-artifact-recompose.php",
@@ -422,16 +425,19 @@
   "remote_path": "wp-content/plugins/static-site-importer",
   "scopes": {
     "release": {
-      "exclude": [
-        "bench/",
-        "demos/",
-        "lib/",
-        "registry/",
-        "rigs/",
-        "test-manifest.json",
-        "tools/"
+      "include": [
+        "composer.json",
+        "composer.lock",
+        "includes/",
+        "runtime-package-manifest.json",
+        "static-site-importer.php"
       ],
-      "include": []
+      "exclude": []
+    },
+    "lint": {
+      "exclude": [
+        "lab/"
+      ]
     }
   },
   "version_targets": [

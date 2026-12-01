@@ -10,7 +10,7 @@ $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\Artifa
 	'files' => array( 'index.html' => $html ),
 ) )->toArray();
 $form = current( array_filter( $compiled['fallbacks'], static fn( array $row ): bool => ! empty( $row['controls'] ) ) );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $form ) ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $form ) ) );
 $markup = Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0]['block_markup'];
 preg_match( '/<!-- wp:jetpack\/label (\{.*?\}) \/?-->/s', $markup, $match );
 $phone = json_decode( $match[1] ?? '{}', true );

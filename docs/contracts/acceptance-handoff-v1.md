@@ -3,7 +3,7 @@
 `static-site-importer/acceptance-handoff/v1` is a source-neutral, portable root
 for corpus quality admission. Every artifact is copied below the root and exposed
 only through a relative SHA-256 reference. The contract is implemented by
-`lib/fixture-matrix/acceptance-handoff.mjs` and its JSON schema is adjacent.
+`lab/fixture-matrix/acceptance-handoff.mjs` and its JSON schema is adjacent.
 
 The producer records supplied input identity, compiler identity, a
 `blocks-engine/wordpress-site-plan/v3` (v2 is still accepted), terminal materialization receipt and
@@ -44,7 +44,7 @@ headers/footers do not count. Missing evidence produces
 `authoring_parity_evidence_missing`; invalid or failing evidence produces
 `authoring_parity_failed`. Consumers recompute landmark verdicts.
 
-Run `node tools/import-loop/authoring-parity.mjs <site-path> [wp-cli]` against a
+Run `node lab/import-loop/authoring-parity.mjs <site-path> [wp-cli]` against a
 disposable import to collect the array. The import loop records it as
 `authoring_parity_evidence`, and matrix intake preserves that field for the
 handoff. Solved-site verification and fixture promotion both require passing

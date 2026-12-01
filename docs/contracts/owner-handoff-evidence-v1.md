@@ -5,10 +5,10 @@ report that answers whether a generated WordPress site is ready for ordinary
 ownership. It composes existing owning-layer receipts instead of reimplementing
 their checks. The contract is implemented by
 `includes/class-static-site-importer-owner-handoff-evidence.php` and
-`lib/fixture-matrix/owner-handoff-evidence.mjs`.
+`lab/fixture-matrix/owner-handoff-evidence.mjs`.
 
 Bindings require `blocks-engine/wordpress-site-plan-identity/v1` and the SHA-256
-of the terminal `static-site-importer/materialization-receipt/v2` (or v1). The
+of the terminal `static-site-importer/materialization-receipt/v2`. The
 producer never fills absent facts from aggregate status.
 
 ## Result statuses

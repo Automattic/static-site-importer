@@ -161,7 +161,7 @@ $unresolved_report->merge_quality( array( 'fallback_count' => 1 ) );
 Static_Site_Importer_Quality_Gates::reconcile_provider_materialized_fallbacks( $unresolved_report );
 $unresolved_resolutions = $unresolved_report['quality_resolutions'];
 $assert( 0 === ( $unresolved_resolutions['resolved_by_provider'] ?? -1 ) && 1 === ( $unresolved_resolutions['unresolved_fallback_count'] ?? 0 ) && 'unresolved' === ( $unresolved_resolutions['resolutions'][0]['state'] ?? '' ), 'unmaterialized-order-lookup-leaves-the-form-fallback-unresolved', (string) wp_json_encode( $unresolved_resolutions ) );
-$waived_entities = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'seed_entities' => false, 'allow_missing_woocommerce' => true ) );
+$waived_entities = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'allow_missing_woocommerce' => true ) );
 $assert( null === ( $waived_entities['error'] ?? null ), 'waived-order-lookup-materialization-fails-on-nothing', (string) wp_json_encode( $waived_entities['error'] ?? null ) );
 $assert( 'waived' === ( $waived_entities['reports'][ $lookup_id ]['status'] ?? '' ), 'shop-waiver-waives-the-order-lookup-declaration', (string) wp_json_encode( $waived_entities['reports'][ $lookup_id ] ?? null ) );
 $assert( array() === Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $waived_entities['reports'] ), 'waived-order-lookup-leaves-the-source-anchor-unreplaced', (string) wp_json_encode( Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $waived_entities['reports'] ) ) );
@@ -224,15 +224,15 @@ $assert( 0 === ( $reconciled_report->quality()['fallback_count'] ?? -1 ), 'quali
 // --- 5. The validator accepts only canonical order_lookup anchors with both fields.
 $wrong_role = $order_lookup;
 $wrong_role['bindings'][0]['role'] = 'form';
-$rejected = Static_Site_Importer_Entity_Materializer_Registry::validate_order_lookups_manifest( array( 'order_lookups' => array( $wrong_role, $order_lookup ) ) );
+$rejected = Static_Site_Importer_Commerce_Manifest_Validator::validate_order_lookups_manifest( array( 'order_lookups' => array( $wrong_role, $order_lookup ) ) );
 $assert( 1 === count( $rejected['order_lookups'] ) && '$.order_lookups[0]' === ( $rejected['errors'][0]['path'] ?? '' ), 'validator-rejects-a-non-order-lookup-anchor-row', (string) wp_json_encode( $rejected ) );
 $missing_fields = $order_lookup;
 unset( $missing_fields['fields']['email'], $missing_fields['submit_label'] );
-$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::validate_order_lookups_manifest( array( 'order_lookups' => array( $missing_fields ) ) )['order_lookups'], 'validator-rejects-an-order-lookup-without-both-fields-and-a-submit-label' );
+$assert( array() === Static_Site_Importer_Commerce_Manifest_Validator::validate_order_lookups_manifest( array( 'order_lookups' => array( $missing_fields ) ) )['order_lookups'], 'validator-rejects-an-order-lookup-without-both-fields-and-a-submit-label' );
 $unanchored = $order_lookup;
 unset( $unanchored['bindings'] );
-$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::validate_order_lookups_manifest( array( 'order_lookups' => array( $unanchored ) ) )['order_lookups'], 'validator-rejects-an-order-lookup-without-an-anchor' );
-$accepted = Static_Site_Importer_Entity_Materializer_Registry::validate_order_lookups_manifest( array( 'order_lookups' => array( $order_lookup ) ) );
+$assert( array() === Static_Site_Importer_Commerce_Manifest_Validator::validate_order_lookups_manifest( array( 'order_lookups' => array( $unanchored ) ) )['order_lookups'], 'validator-rejects-an-order-lookup-without-an-anchor' );
+$accepted = Static_Site_Importer_Commerce_Manifest_Validator::validate_order_lookups_manifest( array( 'order_lookups' => array( $order_lookup ) ) );
 $assert( array() === ( $accepted['errors'] ?? array() ) && 1 === count( $accepted['order_lookups'] ?? array() ), 'validator-accepts-the-canonical-order-lookup-declaration' );
 
 // --- 6. A shop provider with no order-lookup adapter leaves the optional lookup as a warning.

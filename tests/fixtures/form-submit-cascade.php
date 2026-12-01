@@ -20,7 +20,7 @@ $compiled  = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\Artif
 		'files'      => array( 'contact.html' => '<style>' . $css . '</style>' . $html ),
 	)
 )->toArray();
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ) ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ) ) );
 $row       = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 preg_match( '/<!-- wp:jetpack\/contact-form (\{.*?\}) -->/', $row['block_markup'], $form );
 preg_match( '/<div class="wp-block-button[^>]*>.*?<\/div>/s', $row['block_markup'], $submit );

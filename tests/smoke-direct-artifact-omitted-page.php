@@ -41,6 +41,7 @@ function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
 function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000827'; }
 function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_run_storage_root' === $hook ) { return $GLOBALS['test_root'] . '/static-site-importer'; }
 	foreach ( $GLOBALS['ssi_omitted_filters'][ $hook ] ?? array() as $callback ) {
 		$value = $callback( $value, ...$args );
 	}
@@ -321,7 +322,7 @@ $assert( ! empty( $slow['response']['success'] ) && 3 === count( $slow['response
 $use_policy( array(
 	'compile_shard_pages' => 2,
 	'compile_fanout_pages' => 4,
-	'compile_fanout' => 'static_site_importer_cli_compile_artifact_pages_fanout',
+	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
 	'import_deadline_seconds' => 4,
 ) );
@@ -348,7 +349,7 @@ $expired_fanout = static function ( string $import_id, array $shards, ?int $work
 			unset( $shards[ $index ] );
 		}
 	}
-	return static_site_importer_cli_compile_artifact_pages_fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
+	return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
 };
 foreach ( array( true, false ) as $compile_entry ) {
 	$use_policy( array(
