@@ -20,6 +20,7 @@ foreach ( array(
 	'Static_Site_Importer_Site_Identity'                  => 'class-static-site-importer-site-identity.php',
 	'Static_Site_Importer_Compiler_Diagnostic_Normalizer' => 'class-static-site-importer-compiler-diagnostic-normalizer.php',
 	'Static_Site_Importer_Report_Diagnostics'             => 'class-static-site-importer-report-diagnostics.php',
+	'Static_Site_Importer_Interaction_Inventory'          => 'class-static-site-importer-interaction-inventory.php',
 	'Static_Site_Importer_Companion_Plugin'               => 'class-static-site-importer-companion-plugin.php',
 	'Static_Site_Importer_Build_Provenance'               => 'class-static-site-importer-build-provenance.php',
 ) as $class => $file ) {
@@ -220,7 +221,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$args['unsafe_layout_constraint_diagnostics']  = Static_Site_Importer_Diagnostic_Projection::unsafe_layout_constraint_diagnostics( $plan, $artifact );
 		$inventory_plan                                = $plan;
 		$inventory_plan['compiler_diagnostics']        = is_array( $compiled['diagnostics'] ?? null ) ? $compiled['diagnostics'] : array();
-		$interaction_inventory                         = Static_Site_Importer_Diagnostic_Projection::captured_interaction_inventory( $artifact, $inventory_plan );
+		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan );
 		$args['captured_interaction_diagnostics']      = $interaction_inventory['diagnostics'];
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
 		$args['runtime_features']                      = self::declared_runtime_features( $plan );

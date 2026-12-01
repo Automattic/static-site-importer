@@ -50,6 +50,7 @@ if ( ! function_exists( 'serialize_block' ) ) {
 require_once ABSPATH . 'includes/class-static-site-importer-form-fallback-contract.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projection.php';
+require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-field-markup.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-presentation-overlay.php';

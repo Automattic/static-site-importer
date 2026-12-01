@@ -28,6 +28,7 @@ require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-import-report.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-diagnostic-projection.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-interaction-inventory.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-owner-handoff-evidence.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-asset-reporter.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-document-metadata-reporter.php';
