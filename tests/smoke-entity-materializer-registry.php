@@ -397,28 +397,28 @@ namespace {
 	$assert( 1 === $materializer_calls && 2 === ( $bound_result['reports']['forms']['counts']['mapped'] ?? 0 ), 'bound-entities-materialize-without-opt-in-seeding' );
 
 	// Every declared entity materializes, whether a page binds it, it is required, or neither.
+	// A provider failure fails the import only for an entity a page binds or that is required.
 	$declared_cases = array(
-		'unbound-non-required-declared-entity-materializes' => array(
-			'required' => false,
-			'bindings' => array(),
-		),
-		'bound-non-required-declared-entity-materializes'   => array(
-			'required' => false,
-			'bindings' => array( array( 'role' => 'form' ) ),
-		),
-		'unbound-required-declared-entity-materializes'     => array(
-			'required' => true,
-			'bindings' => array(),
-		),
+		'unbound-non-required-declared-entity-materializes' => array( false, array(), 'completed', false ),
+		'bound-non-required-declared-entity-materializes'   => array( false, array( array( 'role' => 'form' ) ), 'completed', false ),
+		'unbound-required-declared-entity-materializes'     => array( true, array(), 'completed', false ),
+		'unbound-non-required-entity-error-is-reported-not-fatal' => array( false, array(), 'error', false ),
+		'unbound-non-required-entity-wp-error-is-reported-not-fatal' => array( false, array(), 'wp_error', false ),
+		'bound-entity-error-fails-the-import'               => array( false, array( array( 'role' => 'form' ) ), 'error', true ),
+		'required-entity-wp-error-fails-the-import'         => array( true, array(), 'wp_error', true ),
 	);
-	foreach ( $declared_cases as $case_name => $case ) {
+	foreach ( $declared_cases as $case_name => list( $case_required, $case_bindings, $case_outcome, $case_fails ) ) {
 		$case_calls                   = 0;
 		$case_adapter                 = $bound_adapter;
-		$case_adapter['materializer'] = static function ( array $manifest ) use ( &$case_calls ): array {
+		$case_adapter['materializer'] = static function ( array $manifest ) use ( &$case_calls, $case_outcome ) {
 			++$case_calls;
+			if ( 'wp_error' === $case_outcome ) {
+				return new WP_Error( 'provider_unavailable', 'Provider unavailable.' );
+			}
+			$count = count( $manifest['forms'] ?? array() );
 			return array(
-				'status' => 'completed',
-				'counts' => array( 'created' => count( $manifest['forms'] ?? array() ) ),
+				'status' => $case_outcome,
+				'counts' => 'completed' === $case_outcome ? array( 'created' => $count ) : array( 'error' => $count ),
 				'forms'  => $manifest['forms'] ?? array(),
 			);
 		};
@@ -426,8 +426,8 @@ namespace {
 			'source_path' => 'catalog.html',
 			'selector'    => 'form.declared',
 		);
-		if ( array() !== $case['bindings'] ) {
-			$case_entity['bindings'] = $case['bindings'];
+		if ( array() !== $case_bindings ) {
+			$case_entity['bindings'] = $case_bindings;
 		}
 		$case_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities(
 			array(
@@ -435,13 +435,14 @@ namespace {
 					'forms' => array(
 						'adapter'  => $case_adapter,
 						'manifest' => array( 'forms' => array( $case_entity ) ),
-						'required' => $case['required'],
+						'required' => $case_required,
 					),
 				),
 			),
 			array()
 		);
-		$assert( 1 === $case_calls && null === $case_result['error'] && 1 === ( $case_result['reports']['forms']['counts']['created'] ?? 0 ), $case_name );
+		$case_status = (string) ( $case_result['reports']['forms']['status'] ?? '' );
+		$assert( 1 === $case_calls && $case_fails === ( null !== $case_result['error'] ) && ( 'wp_error' === $case_outcome ? 'error' : $case_outcome ) === $case_status, $case_name );
 	}
 
 	$event_materializer_calls = 0;

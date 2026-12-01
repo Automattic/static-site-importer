@@ -949,13 +949,18 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$entity_args                                        = $args;
 			$entity_args['declaration_reconciliation_identity'] = (string) $id;
-			$report = self::materialize( $adapter, $prepared['manifest'], $entity_args );
+			// No page binds an optional entity, so its failure is a reported loss, not a failed import.
+			$essential = ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared );
+			$report    = self::materialize( $adapter, $prepared['manifest'], $entity_args );
 			if ( $report instanceof WP_Error ) {
 				$reports[ $id ] = array(
 					'status'     => 'error',
 					'reason'     => $report->get_error_code(),
 					'error_data' => $report->get_error_data(),
 				);
+				if ( ! $essential ) {
+					continue;
+				}
 				return array(
 					'reports' => $reports,
 					'error'   => array(
@@ -974,7 +979,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			// source fallback stays at that binding anchor, so the declaration is
 			// accounted for whether or not the entity carries a page binding.
 			$completed = array_sum( array_map( 'intval', array_intersect_key( $counts, array_flip( array( 'created', 'updated', 'mapped', 'skipped' ) ) ) ) );
-			if ( in_array( $report['status'] ?? '', array( 'failed', 'error' ), true ) || ! empty( $counts['failed'] ) || ! empty( $counts['error'] ) || ( ( ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared ) ) && $completed < $expected ) ) {
+			if ( $essential && ( in_array( $report['status'] ?? '', array( 'failed', 'error' ), true ) || ! empty( $counts['failed'] ) || ! empty( $counts['error'] ) || $completed < $expected ) ) {
 				$code        = isset( $report['code'] ) && is_scalar( $report['code'] ) ? (string) $report['code'] : 'static_site_importer_entity_materialization_failed';
 				$diagnostics = self::failure_diagnostics( (string) $id, $adapter, $prepared['manifest'], $report );
 				$fallback    = isset( $report['error'] ) && is_scalar( $report['error'] ) ? (string) $report['error'] : ( isset( $report['reason'] ) && is_scalar( $report['reason'] ) && '' !== (string) $report['reason'] ? (string) $report['reason'] : 'Runtime entity materialization failed.' );
