@@ -294,14 +294,14 @@ test('matrix evidence requires and summarizes the canonical materialization rece
       },
     },
     materialization_receipt: {
-      schema: 'static-site-importer/materialization-receipt/v1',
+      schema: 'static-site-importer/materialization-receipt/v2',
       status: 'completed',
-      plan_hash: 'plan-hash',
+      plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) },
       completed: { pages: { 'index.html': 1 }, files: [{ target_path: 'style.css' }], operations: [], declaration_ids: ['asset'] },
     },
   });
   assert.equal(evidence.readiness, 'verified');
-  assert.deepEqual(evidence.materialization_receipt, { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed', plan_hash: 'plan-hash', page_count: 1, file_count: 1, operation_count: 0, declaration_count: 1 });
+  assert.deepEqual(evidence.materialization_receipt, { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_hash: 'a'.repeat(64), plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) }, page_count: 1, file_count: 1, operation_count: 0, declaration_count: 1 });
 });
 
 test('matrix evidence fails closed when the materialization receipt is absent', () => {
@@ -320,9 +320,9 @@ test('matrix evidence accepts v2 and v3 site plan schemas', () => {
         },
       },
       materialization_receipt: {
-        schema: 'static-site-importer/materialization-receipt/v1',
+        schema: 'static-site-importer/materialization-receipt/v2',
         status: 'completed',
-        plan_hash: 'plan-hash',
+        plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) },
         completed: { pages: { 'index.html': 1 }, files: [{ target_path: 'style.css' }], operations: [], declaration_ids: ['asset'] },
       },
     });
@@ -341,9 +341,9 @@ test('matrix evidence fails closed on an unknown site plan schema', () => {
       },
     },
     materialization_receipt: {
-      schema: 'static-site-importer/materialization-receipt/v1',
+      schema: 'static-site-importer/materialization-receipt/v2',
       status: 'completed',
-      plan_hash: 'plan-hash',
+      plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) },
       completed: { pages: { 'index.html': 1 }, files: [{ target_path: 'style.css' }], operations: [], declaration_ids: ['asset'] },
     },
   });
@@ -366,7 +366,7 @@ test('fixture matrix reports a v3 site plan import as verified runtime evidence'
           transformer: { package: 'automattic/blocks-engine-php-transformer', version: '1.0.0', reference: 'a'.repeat(40) },
           plan_summary: { schema: 'blocks-engine/wordpress-site-plan/v3' },
         },
-        materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed' },
+        materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) } },
       },
     },
   });
@@ -397,9 +397,9 @@ test('matrix evidence consumes the bounded fixture diagnostic contract', () => {
         plan_summary: { schema: 'blocks-engine/wordpress-site-plan/v2', asset_count: 1, assets: [{ target_path: 'assets/app.js', payload_sha256: 'sha256' }] },
       },
       materialization_receipt: {
-        schema: 'static-site-importer/materialization-receipt/v1',
+        schema: 'static-site-importer/materialization-receipt/v2',
         status: 'completed',
-        plan_hash: 'plan-hash',
+        plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) },
         page_count: 1,
         file_count: 2,
         operation_count: 3,
@@ -412,9 +412,9 @@ test('matrix evidence consumes the bounded fixture diagnostic contract', () => {
   assert.equal(evidence.readiness, 'verified');
   assert.equal(evidence.transformer.package_reference, reference);
   assert.equal(evidence.wordpress_site_plan.asset_count, 1);
-  assert.equal(evidence.materialization_receipt.schema, 'static-site-importer/materialization-receipt/v1');
+  assert.equal(evidence.materialization_receipt.schema, 'static-site-importer/materialization-receipt/v2');
   assert.equal(evidence.materialization_receipt.status, 'completed');
-  assert.equal(evidence.materialization_receipt.plan_hash, 'plan-hash');
+  assert.equal(evidence.materialization_receipt.plan_hash, 'a'.repeat(64));
   assert.deepEqual(evidence.materialization_receipt.block_provenance, [{
     source: { schema: 'static-site-importer/page-provenance/v1', source_path: 'contact.html', reconciliation_identity: 'page-id' },
     stages: [{ stage: 'blocks-engine/wordpress-site-plan-resolver', output: { sha256: 'resolved-hash', bytes: 18 } }, { stage: 'static-site-importer/runtime-entity-bindings', input_sha256: 'resolved-hash', output: { sha256: 'bound-hash', bytes: 21 } }],
@@ -1657,9 +1657,9 @@ test('fixture matrix captures installed transformer provenance and bounded mater
       status: 'passed',
       import_report: {
         materialization_receipt: {
-          schema: 'static-site-importer/materialization-receipt/v1',
+          schema: 'static-site-importer/materialization-receipt/v2',
           status: 'completed',
-          plan_hash: 'plan-hash',
+          plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) },
           completed: { pages: { 'index.html': 1 }, files: [], operations: [], declaration_ids: [] },
         },
         generated_theme: {
@@ -1807,10 +1807,8 @@ test('materialization sidecars preserve v2 plan identity through typed artifact 
   writeFileSync(path.join(directory, 'artifact.json'), JSON.stringify({ fixture: 'simple-site' }));
   const receipt = {
     ...boundedSidecarReceipt(),
-    schema: 'static-site-importer/materialization-receipt/v2',
     plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'c'.repeat(64) },
   };
-  delete receipt.plan_hash;
   const sidecar = writeMaterializationSidecar({ directory, fixtureId: 'simple-site', runId: matrix.id, receipt, schema: 'static-site-importer/materialization-runtime-sidecar/v2' });
   rmSync(path.join(directory, 'materialization-receipt--primary.json'));
 
@@ -1835,7 +1833,7 @@ test('failure sidecars retain the bounded import result and front-page option ob
   writeFileSync(path.join(directory, 'artifact.json'), artifact);
   const sidecar = {
     schema: 'static-site-importer/materialization-runtime-sidecar/v1', fixture_id: 'simple-site', run_id: matrix.id, step_id: 'import', attempt_id: 'primary', artifact_sha256: createHash('sha256').update(artifact).digest('hex'), provenance: { provider: 'static-site-importer/current-runtime', provider_status: 'failed' }, durability: { file_fsync: 'available', directory_fsync: 'attempted' },
-    receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'failed', page_count: 0, file_count: 0, operation_count: 0, loss_count: 1, failure_code: 'artifact_invalid' },
+    receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'failed', page_count: 0, file_count: 0, operation_count: 0, loss_count: 1, failure_code: 'artifact_invalid' },
     command_result: { status: 'failed', success: false, error_code: 'artifact_invalid', error_hash: 'a'.repeat(64) },
     front_page_options: { show_on_front: 'posts', page_on_front: 0 },
   };
@@ -2045,7 +2043,7 @@ test('materialization sidecars accept the optional one-line design system summar
 
 function boundedSidecarReceipt() {
   return {
-    schema: 'static-site-importer/materialization-receipt/v1', status: 'completed', plan_hash: 'a'.repeat(64), page_count: 2, file_count: 4, operation_count: 99, loss_count: 3,
+    schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) }, page_count: 2, file_count: 4, operation_count: 99, loss_count: 3,
     provider_totals: { completed: 1 }, computed_layout_totals: { applied: 7, losses: 2, operations: 9 }, operation_rows: [{ kind: 'computed_layout', status: 'completed', hash: 'a'.repeat(64) }], loss_rows: [{ kind: 'computed_layout_loss', reason_code: 'missing_measurement', hash: 'b'.repeat(64) }], truncated: { operation_rows: true, loss_rows: false },
   };
 }
@@ -2215,7 +2213,7 @@ test('fixture lineage retains the development transformer override identity', ()
         transformer: { package: 'automattic/blocks-engine-php-transformer', version: 'dev-main', reference: 'a'.repeat(40) },
         plan_summary: { schema: 'blocks-engine/wordpress-site-plan/v2' },
       },
-      materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed' },
+      materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) } },
     },
   }, {
     dependencyOverrides: { blocks_engine_php_transformer: { package: 'automattic/blocks-engine-php-transformer', reference: 'b'.repeat(40) } },
@@ -2232,7 +2230,7 @@ test('fixture lineage only claims a transformer candidate declared by the effect
         transformer: { package: 'automattic/blocks-engine-php-transformer', version: 'dev-main', reference },
         plan_summary: { schema: 'blocks-engine/wordpress-site-plan/v2' },
       },
-      materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed' },
+      materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) } },
     },
   };
   const dependencyOverrides = { blocks_engine_php_transformer: { package: 'automattic/blocks-engine-php-transformer', reference } };
@@ -2362,14 +2360,14 @@ function verifiedMatrixEvidence() {
     missing: [],
     transformer: { package: 'automattic/blocks-engine-php-transformer', version: '1.0.0', reference: 'a'.repeat(40) },
     plan_summary: { schema: 'blocks-engine/wordpress-site-plan/v2' },
-    materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed' },
+    materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) } },
     lineage: { artifact: { schema: 'blocks-engine/wordpress-site-plan/v2' } },
   };
 }
 
 function verifiedImportReport() {
   return {
-    materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed' },
+    materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) } },
     blocks_engine: {
       transformer: { package: 'automattic/blocks-engine-php-transformer', version: '1.0.0', reference: 'a'.repeat(40) },
       plan_summary: { schema: 'blocks-engine/wordpress-site-plan/v2' },
@@ -8120,7 +8118,7 @@ test('surface lineage persists reviewer-facing visual refs and explicit absent-a
           artifact_refs: [{ artifact_id: 'editor-state', kind: 'editor-canvas', path: 'files/browser/editor/state.json' }],
       }],
       artifact_refs: [{ artifact_id: 'materialization-receipt--primary', kind: 'materialization-sidecar', path: 'materialization-receipt--primary.json' }],
-      matrix_evidence: { materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v1', status: 'completed' } },
+      matrix_evidence: { materialization_receipt: { schema: 'static-site-importer/materialization-receipt/v2', status: 'completed', plan_identity: { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: 'a'.repeat(64) } } },
       visual_parity_comparisons: [{
         surface_id: 'front-page',
         source_url: 'https://source.test/',
@@ -9788,31 +9786,4 @@ test('solved-candidate registry rejects counts-only editor validation and contra
 
   assert.equal(countsOnly.acceptance_status, 'evidence_gap');
   assert.equal(contradictoryPresentation.acceptance_status, 'evidence_gap');
-});
-
-test('solved-candidate registry rejects legacy stylesheet-only presentation evidence', () => {
-  const identity = 'e'.repeat(64);
-  const fixture = {
-    fixture_id: 'legacy',
-    status: 'passed',
-    artifact_refs: [{ artifact_id: 'editor-open-screenshot', kind: 'screenshot' }],
-    visual_parity_artifacts: { comparison: { mismatch_ratio: 0 } },
-    block_composition: { block_total: 8, native_block_count: 8, core_html_block_count: 0 },
-    editor_validation: completeEditorValidation,
-    editor_presentation: {
-      ...completeEditorPresentation,
-      schema: 'static-site-importer/editor-presentation-evidence/v1',
-      expected_identities: [identity],
-      observed_identities: [identity],
-    },
-    editor_interaction: completeEditorInteraction,
-    import_report: { blocks_engine: { plan_summary: { asset_count: 1, assets: [{ kind: 'css', content_hash: identity, scopes: [{ kind: 'global' }] }] } } },
-  };
-  const complete = buildGutenbergIncompatibilityRegistry({ fixtures: [fixture], findings: [] }).fixture_decisions[0];
-  const ambiguous = buildGutenbergIncompatibilityRegistry({
-    fixtures: [{ ...fixture, import_report: { blocks_engine: { plan_summary: { asset_count: 2, assets: fixture.import_report.blocks_engine.plan_summary.assets } } } }], findings: [],
-  }).fixture_decisions[0];
-
-  assert.equal(complete.acceptance_status, 'evidence_gap');
-  assert.equal(ambiguous.acceptance_status, 'evidence_gap');
 });

@@ -332,7 +332,7 @@ class Static_Site_Importer_Provider_Submission_Evidence {
 		if ( is_string( $identity['hash'] ?? null ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $identity['hash'] ) ) {
 			return $identity['hash'];
 		}
-		return is_string( $receipt['plan_hash'] ?? null ) ? (string) $receipt['plan_hash'] : '';
+		return '';
 	}
 
 	/**

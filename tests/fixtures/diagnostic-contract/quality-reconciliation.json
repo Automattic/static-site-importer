@@ -24,7 +24,7 @@
     "unresolved_fallback_count": 450
   },
   "materialization_receipt_evidence": {
-    "schema": "static-site-importer/materialization-receipt/v1",
+    "schema": "static-site-importer/materialization-receipt/v2",
     "status": "completed"
   },
   "expected_unresolved_quality": {

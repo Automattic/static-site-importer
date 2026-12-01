@@ -6,9 +6,7 @@ import { compactObject, normalizeArray, numberValue, objectValue, pushUnique, sl
 
 export const GUTENBERG_INCOMPATIBILITY_REGISTRY_SCHEMA = 'static-site-importer/gutenberg-incompatibility-registry/v1';
 export const DEFAULT_CUSTOM_BLOCK_CANDIDATE_FIXTURE_THRESHOLD = 2;
-const EDITOR_PRESENTATION_SCHEMA = 'static-site-importer/editor-presentation-evidence/v2';
-const CURRENT_EDITOR_PRESENTATION_SCHEMA = 'static-site-importer/editor-presentation-evidence/v3';
-const LEGACY_EDITOR_PRESENTATION_SCHEMA = 'static-site-importer/editor-presentation-evidence/v1';
+const EDITOR_PRESENTATION_SCHEMA = 'static-site-importer/editor-presentation-evidence/v3';
 const EDITOR_PRESENTATION_PROVIDER_SCHEMA = 'wp-codebox/editor-presentation/v1';
 const EDITOR_VALIDATION_SCHEMA = 'wp-codebox/editor-validate-blocks/v1';
 
@@ -435,9 +433,9 @@ function editorCanvasStatusForFixture(fixture, fixtureFindings, editorRiskPatter
 function editorPresentationStatusForFixture(fixture) {
   const presentation = objectValue(fixture.editor_presentation || fixture.editorPresentation);
   const interaction = objectValue(fixture.editor_interaction || fixture.editorInteraction);
-  if (editorPresentationEvidenceComplete(presentation, fixture) && editorInteractionEvidenceComplete(interaction)) return 'passed';
+  if (editorPresentationEvidenceComplete(presentation) && editorInteractionEvidenceComplete(interaction)) return 'passed';
   if (Object.keys(presentation).length === 0) return 'not_evaluated';
-  if (!stylesheetCoverageComplete(presentation, fixture) || !matchedEditorRenderingEvidencePresent(presentation) || Object.keys(interaction).length === 0) return 'not_evaluated';
+  if (!stylesheetCoverageComplete(presentation) || !matchedEditorRenderingEvidencePresent(presentation) || Object.keys(interaction).length === 0) return 'not_evaluated';
   if (!matchedEditorRenderingComplete(presentation)) return 'rendering_mismatch';
   if (!editorInteractionEvidenceComplete(interaction)) return 'interaction_failed';
   return 'not_evaluated';
@@ -446,13 +444,13 @@ function editorPresentationStatusForFixture(fixture) {
 // Promotion evidence is a derived set relation, not a provider-supplied boolean.
 // Keep the check here so solved-candidate classification and receipt verification
 // use the same fail-closed contract.
-export function editorPresentationEvidenceComplete(value, fixture = {}) {
+export function editorPresentationEvidenceComplete(value) {
   const presentation = objectValue(value);
-  return stylesheetCoverageComplete(presentation, fixture)
+  return stylesheetCoverageComplete(presentation)
     && matchedEditorRenderingComplete(presentation);
 }
 
-function stylesheetCoverageComplete(presentation, fixture) {
+function stylesheetCoverageComplete(presentation) {
   const expected = normalizeArray(presentation.expected_identities);
   const observed = normalizeArray(presentation.observed_identities);
   const missing = normalizeArray(presentation.missing_identities);
@@ -460,11 +458,8 @@ function stylesheetCoverageComplete(presentation, fixture) {
   const canvasDocumentCountValid = canvasDocumentType === 'iframe'
     ? positiveIntegerValue(presentation.iframe_count)
     : canvasDocumentType === 'parent' && presentation.iframe_count === 0;
-  const completeExpectedIdentities = [CURRENT_EDITOR_PRESENTATION_SCHEMA, EDITOR_PRESENTATION_SCHEMA].includes(presentation.schema)
-    ? presentation.expected_identities_complete === true
-    : presentation.schema === LEGACY_EDITOR_PRESENTATION_SCHEMA
-      && legacyExpectedIdentitiesComplete(presentation, fixture);
-  if (!completeExpectedIdentities
+  if (presentation.schema !== EDITOR_PRESENTATION_SCHEMA
+    || presentation.expected_identities_complete !== true
     || presentation.provider_schema !== EDITOR_PRESENTATION_PROVIDER_SCHEMA
     || !canvasDocumentCountValid
     || expected.length === 0
@@ -499,7 +494,7 @@ function matchedEditorRenderingComplete(presentation) {
 }
 
 function matchedEditorRenderingEvidencePresent(presentation) {
-  if (presentation.schema !== CURRENT_EDITOR_PRESENTATION_SCHEMA) return false;
+  if (presentation.schema !== EDITOR_PRESENTATION_SCHEMA) return false;
   const idle = objectValue(presentation.idle_canvas || presentation.idleCanvas);
   const matched = objectValue(presentation.matched_rendering || presentation.matchedRendering);
   return idle.schema === 'wp-codebox/editor-idle-canvas/v1'
@@ -535,29 +530,6 @@ export function editorInteractionEvidenceComplete(value) {
 // v1 did not persist a completeness marker. It remains acceptable only when the
 // retained raw site plan has a matching declared count and reproduces its exact
 // expected CSS identity set; bounded summaries are not sufficient provenance.
-function legacyExpectedIdentitiesComplete(presentation, fixture) {
-  const report = objectValue(fixture.import_report || fixture.importReport || fixture.report);
-  const blocksEngine = objectValue(report.blocks_engine || report.blocksEngine);
-  const plan = objectValue(blocksEngine.plan_summary);
-  const assets = normalizeArray(plan.assets);
-  const declaredCount = Number(plan.asset_count ?? plan.assetCount);
-  if (!Number.isInteger(declaredCount)
-    || declaredCount !== assets.length
-    || plan.assets_truncated === true
-    || plan.assetsTruncated === true) {
-    return false;
-  }
-  const expectedFromPlan = [...new Set(assets.filter((asset) => {
-    if (asset?.kind !== 'css') return false;
-    const scopes = normalizeArray(asset.scopes);
-    return scopes.length === 0 || scopes.some((scope) => scope?.kind === 'global' || scope?.front_page === true);
-  }).map((asset) => String(asset.content_hash || asset.contentHash || asset.payload_sha256 || '').toLowerCase()).filter((identity) => /^[a-f0-9]{64}$/.test(identity)))].sort();
-  const expected = normalizeArray(presentation.expected_identities);
-  return expectedFromPlan.length > 0
-    && expectedFromPlan.length === expected.length
-    && expectedFromPlan.every((identity, index) => identity === expected[index]);
-}
-
 function acceptanceDecision({ frontendVisualStatus, editorCanvasStatus, editorPresentationStatus, editorValidityStatus, nativeEditabilityStatus, visibleRuntimeOrHtmlIslands, gutenbergGapPatterns, transformerGapPatterns, visualOnlyPatterns, runtimeIslandPatterns, editorRiskPatterns }) {
   if (editorCanvasStatus === 'capture_failed') {
     return { solved_candidate: false, status: 'editor_capture_failed', reason: 'editor canvas capture was requested but did not complete' };
