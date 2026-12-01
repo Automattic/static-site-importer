@@ -1041,7 +1041,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$run['work']['lifecycle_preparation_claims']   = 1;
 					$run['work']['lifecycle_preparation_attempts'] = (int) $run['work']['lifecycle_preparation_attempts'] + 1;
-					$args['import_run_id']                         = $run['import_id'];
+					$args['import_run_id']                         = self::run_owner_id( $args, $run );
 
 					$entered = self::enter_phase( $workspace, $run, 'prepare_lifecycle' );
 					if ( is_wp_error( $entered ) ) {
@@ -1107,7 +1107,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						return self::fail( $workspace, $run, 'materialization_claim', $claim );
 					}
 					$run                                     = $claim;
-					$args['import_run_id']                   = $run['import_id'];
+					$args['import_run_id']                   = self::run_owner_id( $args, $run );
 					$run['work']['materialization_attempts'] = (int) $run['work']['materialization_attempts'] + 1;
 					$entered                                 = self::enter_phase( $workspace, $run, 'materialize' );
 					if ( is_wp_error( $entered ) ) {
@@ -2215,6 +2215,18 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			unset( $args['source_metadata'] );
 		}
 		return self::canonical( $args );
+	}
+
+	/**
+	 * The run id that owns the pages and theme this materialization writes.
+	 *
+	 * A multi-batch URL import materializes each batch as its own direct run
+	 * under one URL run id, so later batches adopt what earlier batches wrote.
+	 * Client input cannot supply import_run_id; only internal callers do.
+	 */
+	private static function run_owner_id( array $args, array $run ): string {
+		$owner = $args['import_run_id'] ?? '';
+		return is_string( $owner ) && preg_match( '/^[a-f0-9]{64}$/', $owner ) ? $owner : (string) $run['import_id'];
 	}
 
 	private static function owner(): string {

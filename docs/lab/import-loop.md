@@ -72,6 +72,8 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
 
 `--source` is the parent directory: the capture is read from `<source>/<hostname of --url>`. Pass `--before <previous findings.json>` to compare with a previous pass. Install the pinned DLA release's Playwright Chromium first: parity runs that release through `npx` and requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred.
 
+Template coverage (`theme_template_coverage`, `lab/import-loop/theme.mjs`) maps each captured route to a page type from the import's site plan: the plan page's post type, the taxonomy archives the receipt bound to native terms, and the posts index and WooCommerce shop WordPress serves natively. A route the plan does not name is a page. For each route it asks `/wp/v2/templates/lookup` which template WordPress resolves. A page type served by a generic fallback (`index`, or `single` for products) is reported once, with evidence `{ page_type, routes, expected, resolved }`. The finding is owned by `static-site-importer`, because the site plan decides which templates materialize.
+
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
@@ -544,27 +546,20 @@ node lab/import-loop/gates/accept.mjs --url <source> --capture <capture> \
   --signature <finding-signature> --cells '<route/width cells JSON>' \
   --wp-cli 'php <wp-cli.phar>' --out <artifacts>
 node lab/import-loop/confirm.mjs --triage <triage.json> \
-  --blocks-engine <clone> --work <output> --after <next-live-findings.json>
+  --blocks-engine <clone> --work <output>
 ```
 
 `evaluate` accepts `--before <previous findings>` and automatically finds the
 previous `-pN-eval` directory in the workflow's naming convention. Counts are
 included in the workflow's stop-unchanged progress key.
 
-### Known gaps
+A merged fix is confirmed live by the next pass: `evaluate` compares against
+the previous pass (blockers removed, added, unchanged), and triage reopens a
+closed issue whose finding still reproduces.
 
-This implementation is not yet a completed implementation of issue #2861:
+### Open limits
 
-- The historical runs have not yet established the requested #5104 unchanged
-  captured-dialog and #5174 7→5 end-to-end results.
-- Frozen capture comparison may omit routes; missing route/width cells fail
-  closed, but the CLI cannot synthesize missing frozen references.
-- Theme restyling uses the authenticated Global Styles API, not the Styles UI;
-  shared-header editing and source page-type template coverage need stronger
-  behavioral tests. Asset proportionality still uses report metrics.
-- Canvas parity currently compares rendered semantic text/style samples, not a
-  screenshot. The editor smoke test covers each check once on one known-good
-  and one broken page, not every control.
-- Non-transformer Cook gates still require repository-specific re-import support.
-- `confirm --after` supports live counts, but the workflow does not yet invoke
-  that live comparison automatically after the next import.
+- Canvas parity compares the text, color and font an editor sees with the
+  front end, not a screenshot (editor chrome would dominate one).
+- The editor smoke test covers each check once, on one known-good and one
+  broken page, not every block control.
