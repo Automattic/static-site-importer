@@ -5,15 +5,24 @@
  * Run inside a WordPress site:
  * wp eval-file tests/smoke-rest-import-normalization.php
  *
+ * Or standalone from the repository root, with minimal WordPress stubs:
+ * php tests/smoke-rest-import-normalization.php
+ *
  * @package StaticSiteImporter
  */
 
-if ( ! defined( 'ABSPATH' ) ) {
-	exit( 1 );
-}
-
 $plugin_root = dirname( __DIR__ );
-if ( ! defined( 'STATIC_SITE_IMPORTER_PATH' ) && is_readable( $plugin_root . '/static-site-importer.php' ) ) {
+if ( ! defined( 'ABSPATH' ) ) {
+	define( 'ABSPATH', $plugin_root . '/' );
+	function sanitize_text_field( $value ) {
+		return trim( strip_tags( (string) $value ) );
+	}
+	function sanitize_title( $value ) {
+		return trim( (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( trim( strip_tags( (string) $value ) ) ) ), '-' );
+	}
+	require_once $plugin_root . '/includes/class-static-site-importer-website-artifact-import-input.php';
+	require_once $plugin_root . '/includes/rest.php';
+} elseif ( ! defined( 'STATIC_SITE_IMPORTER_PATH' ) && is_readable( $plugin_root . '/static-site-importer.php' ) ) {
 	require_once $plugin_root . '/static-site-importer.php';
 }
 
@@ -27,24 +36,41 @@ $assert     = static function ( bool $condition, string $label, string $detail =
 };
 
 $options = array(
-	'slug'                         => 'REST Import!!!',
-	'name'                         => '<strong>REST Import</strong>',
-	'site_title'                   => 'REST Site',
-	'stale_page_action'            => 'draft',
-	'activate'                     => true,
-	'overwrite'                    => true,
-	'allow_missing_woocommerce'    => true,
-	'allow_missing_jetpack'        => true,
-	'materialize_dependencies'     => false,
-	'seed_entities'                => true,
-	'products_manifest'            => array( 'products' => array( array( 'sku' => 'rest-product' ) ) ),
-	'commerce_context'             => array( 'currency' => 'USD' ),
-	'write_theme_report_artifacts' => true,
-	'asset_materialization_policy' => 'use_map',
-	'asset_map'                    => array( 'logo.svg' => 'https://example.test/logo.svg' ),
-	'compiler_options'             => array( 'include_conversion_report' => false ),
-	'source_metadata'              => array( 'request_id' => 'rest-normalization-smoke', 'source' => 'caller' ),
-	'validation_artifacts'         => array( 'visual_diff' => array( 'ref' => 'rest-diff' ) ),
+	'destination'                          => 'existing_theme',
+	'pages'                                => array( 'website/index.html' ),
+	'page_routes'                          => array( 'website/index.html' => array( 'slug' => 'home' ) ),
+	'navigation'                           => true,
+	'post_status'                          => 'draft',
+	'slug'                                 => 'REST Import!!!',
+	'name'                                 => '<strong>REST Import</strong>',
+	'site_title'                           => 'REST Site',
+	'site_tagline'                         => 'REST tagline',
+	'stale_page_action'                    => 'draft',
+	'activate'                             => true,
+	'overwrite'                            => true,
+	'disable_smilies'                      => false,
+	'remove_default_content'               => false,
+	'allow_missing_woocommerce'            => true,
+	'allow_missing_jetpack'                => true,
+	'allow_omitted_pages'                  => true,
+	'materialize_dependencies'             => false,
+	'runtime_lifecycle_phase'              => 'prepare',
+	'runtime_lifecycle_request_id'         => 'rest-request',
+	'runtime_lifecycle_checkpoint'         => 'rest-checkpoint',
+	'require_proven_dynamic_client_assets' => false,
+	'products_manifest'                    => array( 'products' => array( array( 'sku' => 'rest-product' ) ) ),
+	'commerce_context'                     => array( 'currency' => 'USD' ),
+	'write_theme_report_artifacts'         => true,
+	'asset_materialization_policy'         => 'use_map',
+	'asset_map'                            => array( 'logo.svg' => 'https://example.test/logo.svg' ),
+	'compiler_options'                     => array( 'include_conversion_report' => false ),
+	'source_metadata'                      => array( 'request_id' => 'rest-normalization-smoke', 'source' => 'caller' ),
+	'validation_artifacts'                 => array( 'visual_diff' => array( 'ref' => 'rest-diff' ) ),
+	'quality_budget'                       => array( 'max_blockers' => 0 ),
+	'client_script_policy'                 => 'isolated_preview',
+	'client_script_provenance'             => array( 'ref' => 'rest-normalization-smoke' ),
+	'client_script_isolated'               => true,
+	'theme_materialization'                => 'classic',
 );
 $artifact = array(
 	'schema'     => 'blocks-engine/php-transformer/site-artifact/v1',

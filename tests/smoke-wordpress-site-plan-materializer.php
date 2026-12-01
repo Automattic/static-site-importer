@@ -1219,7 +1219,6 @@ $block_prepared                 = Static_Site_Importer_Site_Plan_Preparation::pr
 	$plan,
 	array(
 		'slug'                           => 'block-entity-late-failure',
-		'seed_entities'                  => true,
 		'font_materialization'           => array(),
 		'inject_materialization_failure' => 'report_persistence',
 	)
@@ -1279,7 +1278,7 @@ $deferred_quality_lifecycle    = array(
 $posts_before_deferred_quality = $GLOBALS['ssi_plan_posts'];
 $deferred_quality_prepared     = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization(
 	$deferred_quality_plan,
-	array( 'slug' => 'deferred-quality-compensation', 'seed_entities' => true, 'font_materialization' => array(), 'fail_on_quality' => true, '_static_site_importer_deferred_form_quality_admission' => true ),
+	array( 'slug' => 'deferred-quality-compensation', 'font_materialization' => array(), 'fail_on_quality' => true, '_static_site_importer_deferred_form_quality_admission' => true ),
 );
 $assert( 'rejected' === ( $deferred_quality_prepared['status'] ?? '' ) && 'failed' === ( $deferred_quality_prepared['receipt']['editability_report']['status'] ?? '' ) && 'editability_policy_failed' === ( $deferred_quality_prepared['receipt']['editability_report']['diagnostic']['reason_code'] ?? '' ) && array() === $deferred_rollback_order && ! $woo_snapshot_restored && $posts_before_deferred_quality === $GLOBALS['ssi_plan_posts'], 'failed canonical editability policy rejects before provider or WordPress materialization' );
 
@@ -1358,7 +1357,6 @@ foreach ( array(
 	$late_args                                = array_merge(
 			array(
 				'slug'                           => 'woo-late-' . $strategy,
-				'seed_entities'                  => true,
 				'font_materialization'           => array(),
 				'inject_materialization_failure' => 'report_persistence',
 			),
@@ -2877,7 +2875,7 @@ $deferred_form_lifecycle   = array(
 	),
 );
 $materialize_entities      = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'materialize_lifecycle_entities' );
-$deferred_entities         = $materialize_entities->invoke( null, $deferred_form_lifecycle, array( 'seed_entities' => true ) );
+$deferred_entities         = $materialize_entities->invoke( null, $deferred_form_lifecycle, array() );
 $final_quality_gate        = new ReflectionMethod( Static_Site_Importer_Theme_Generator::class, 'public_result_from_wordpress_site_plan_receipt' );
 $final_quality_error       = $final_quality_gate->invoke(
 	null,
@@ -4254,7 +4252,6 @@ foreach ( array( 'success', 'batch', 'stale_cleanup', 'report_persistence', 'ext
 		'slug' => $case_slug,
 		'overwrite' => true,
 		'activate' => true,
-		'seed_entities' => true,
 		'font_materialization' => array(),
 		'import_run_id' => 'projection-equivalence',
 		'write_theme_report_artifacts' => true,

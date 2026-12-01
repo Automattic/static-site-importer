@@ -126,10 +126,9 @@ class StaticSiteImporterRouteSlugReservationTest extends WP_UnitTestCase {
 		$result     = Static_Site_Importer_Theme_Generator::import_website_artifact(
 			$artifact,
 			array(
-				'slug'          => $this->slug,
-				'name'          => 'Route slug fixture',
-				'activate'      => false,
-				'seed_entities' => true,
+				'slug'     => $this->slug,
+				'name'     => 'Route slug fixture',
+				'activate' => false,
 			)
 		);
 

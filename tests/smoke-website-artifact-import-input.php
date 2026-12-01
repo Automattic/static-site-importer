@@ -158,7 +158,6 @@ $input  = array(
 	'runtime_lifecycle_request_id'         => 'prepared-request',
 	'runtime_lifecycle_checkpoint'         => '0123456789abcdef0123456789abcdef',
 	'require_proven_dynamic_client_assets' => false,
-	'seed_entities'                        => true,
 	'products_manifest'                    => array( 'products' => array() ),
 	'commerce_context'                     => array( 'currency' => 'USD' ),
 	'write_theme_report_artifacts'         => true,

@@ -161,7 +161,7 @@ $unresolved_report->merge_quality( array( 'fallback_count' => 1 ) );
 Static_Site_Importer_Quality_Gates::reconcile_provider_materialized_fallbacks( $unresolved_report );
 $unresolved_resolutions = $unresolved_report['quality_resolutions'];
 $assert( 0 === ( $unresolved_resolutions['resolved_by_provider'] ?? -1 ) && 1 === ( $unresolved_resolutions['unresolved_fallback_count'] ?? 0 ) && 'unresolved' === ( $unresolved_resolutions['resolutions'][0]['state'] ?? '' ), 'unmaterialized-order-lookup-leaves-the-form-fallback-unresolved', (string) wp_json_encode( $unresolved_resolutions ) );
-$waived_entities = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'seed_entities' => false, 'allow_missing_woocommerce' => true ) );
+$waived_entities = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'allow_missing_woocommerce' => true ) );
 $assert( null === ( $waived_entities['error'] ?? null ), 'waived-order-lookup-materialization-fails-on-nothing', (string) wp_json_encode( $waived_entities['error'] ?? null ) );
 $assert( 'waived' === ( $waived_entities['reports'][ $lookup_id ]['status'] ?? '' ), 'shop-waiver-waives-the-order-lookup-declaration', (string) wp_json_encode( $waived_entities['reports'][ $lookup_id ] ?? null ) );
 $assert( array() === Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $waived_entities['reports'] ), 'waived-order-lookup-leaves-the-source-anchor-unreplaced', (string) wp_json_encode( Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $waived_entities['reports'] ) ) );
