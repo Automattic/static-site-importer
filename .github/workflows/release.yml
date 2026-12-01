@@ -1,21 +1,20 @@
 name: Refresh dependencies and release
 
-# Pushes release SSI code with the committed lockfile. Blocks Engine refreshes
-# are batched weekly or explicitly requested by a maintainer; upstream does
-# not dispatch this workflow.
+# SSI owns its own dependency freshness; upstream does not dispatch this
+# workflow. Every run (each push, hourly on a schedule, and on demand) resolves
+# the newest released Blocks Engine first, so a newer engine release ships
+# without waiting for an SSI change.
 on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 6 * * 1' # Mondays at 06:17 UTC
+    # Hourly, off the top of the hour. A run with no newer engine release
+    # ends after dependency resolution.
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
-      refresh-dependencies:
-        description: Refresh Blocks Engine dependencies before releasing
-        type: boolean
-        default: false
       dry-run:
-        description: Preview the release and any requested refresh without writes
+        description: Preview the dependency refresh and release without writes
         type: boolean
         default: false
 
@@ -34,8 +33,6 @@ jobs:
     # Never retrigger on this workflow's own release commit.
     if: >-
       ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release:') }}
-    env:
-      REFRESH_DEPENDENCIES: ${{ github.event_name == 'schedule' || inputs.refresh-dependencies == true }}
     runs-on: ubuntu-latest
     outputs:
       source-sha: ${{ steps.source.outputs.sha }}
@@ -59,7 +56,6 @@ jobs:
       # lockfile declaration lives in the shared dependency-adapters asset,
       # outside the wordpress component, so it ships in no component release.
       - uses: Extra-Chill/homeboy-action@cad123d49bc1ef414d0ac802a436643294d3a45c # v2.20.3
-        if: env.REFRESH_DEPENDENCIES == 'true'
         with:
           prepare-only: true
           extension: wordpress
@@ -67,7 +63,6 @@ jobs:
           component: static-site-importer
 
       - name: Run Homeboy dependency refresh action
-        if: env.REFRESH_DEPENDENCIES == 'true'
         env:
           HOMEBOY_DRY_RUN: ${{ inputs.dry-run || 'false' }}
         run: bash scripts/release/refresh-blocks-engine.sh
@@ -80,7 +75,7 @@ jobs:
       # Do not test, commit or release a metadata-only rewrite.
       - name: Check for changed Blocks Engine coordinates
         id: pins
-        if: env.REFRESH_DEPENDENCIES == 'true' && inputs.dry-run != true
+        if: inputs.dry-run != true
         run: |
           set -euo pipefail
           coordinates() {
@@ -167,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          # Also retry a batch already committed to main whose release failed.
+          # Also retry a refresh already committed to main whose release failed.
           if [[ "$(git log -1 --format=%s)" == 'fix(deps): refresh Blocks Engine pins to latest release' ]]; then
             echo 'refresh-pending=true' >> "$GITHUB_OUTPUT"
           fi
@@ -183,7 +178,7 @@ jobs:
   release-import-gate:
     name: Release import gate (html-site-import zip)
     needs: refresh
-    # A scheduled batch with nothing new to ship ends after dependency resolution.
+    # A scheduled run with no newer engine release ends after dependency resolution.
     if: github.event_name != 'schedule' || needs.refresh.outputs.refresh-pending == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
