@@ -77,8 +77,12 @@ export const parityCellReports = (cell) => {
   // A cell whose source side was never frozen (the capture's reference holds
   // no single observation for it) is unmeasured on the source, which the
   // capture owns; the materializer cannot prove a cell against nothing.
-  const unobserved = (cell.pending || []).filter((p) => /\bSource observation missing or ambiguous\b/.test(String(p.reason || '')));
-  if (!classes.size && unobserved.length) return [{ owner_repo: compareClient.owner_repo, subject: 'source_unobserved', evidence: { route: cell.route, reasons: [...new Set(unobserved.map((p) => p.reason))] } }];
+  // A source replay whose images or fonts never became ready is the same:
+  // compare could not prove the reference, so the import is unmeasured there.
+  for (const [subject, pattern] of [['source_unobserved', /\bSource observation missing or ambiguous\b/], ['source_unready', /\bSource evidence unready\b/]]) {
+    const reasons = (cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason));
+    if (!classes.size && reasons.length) return [{ owner_repo: compareClient.owner_repo, subject, evidence: { route: cell.route, reasons: [...new Set(reasons)] } }];
+  }
   if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ owner_repo: 'blocks-engine', subject: 'unverified', evidence: cell }];
   return [...classes.values()].map(({ owner_repo, subject, failures }) => ({ owner_repo, subject, evidence: { count: failures.length, failures } }));
 };
