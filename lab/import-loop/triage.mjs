@@ -26,7 +26,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, rerouteScope, nearMiss, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, withPullRequestNotes, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, rerouteScope, nearMiss, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -88,6 +88,13 @@ const commentsOf = (url) => {
   if (!issueComments.has(url)) issueComments.set(url, JSON.parse(gh('issue', 'view', url, '--json', 'comments')).comments);
   return issueComments.get(url);
 };
+const linked = new Map();
+const linkedOf = (url) => {
+  if (!linked.has(url)) linked.set(url, linkedPullRequests(url));
+  return linked.get(url);
+};
+// An issue's Cook history includes the notes its open fix's Cooks posted there.
+const historyOf = (url) => withPullRequestNotes(commentsOf(url), linkedOf(url).map((pr) => prComments(pr.url)));
 
 // A design round on this site decided the defect is in another repository:
 // file the finding there, scoped to this site, and point the shared issue at it.
@@ -268,7 +275,7 @@ for (const finding of blockers) {
   // the cook item, its verify command, and its acceptance cells follow it.
   if (issue) finding.owner_repo = issue.repository.name;
   let entry;
-  const rerouted = issue?.state === 'open' && cookHistory(commentsOf(issue.url), result.url).rerouted;
+  const rerouted = issue?.state === 'open' && cookHistory(historyOf(issue.url), result.url).rerouted;
   if (rerouted && repos[rerouted.repo] && rerouted.repo !== issue.repository.name) entry = reroute(finding, issue, rerouted);
   else if (issue?.state === 'open') entry = { status: 'tracked', issue_url: issue.url, number: issue.number, filed: false };
   else if (issue) {
@@ -457,7 +464,7 @@ const unreproduced = new Set((() => {
 const cookOrder = [...tracked].sort((a, b) => b.cells.length - a.cells.length);
 const deferred = [];
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: bases[item.repo], transformer: path.join(trunkTransformer, 'php-transformer'), work: args.work, reimport, site: result.site, url: result.url, routes: result.routes, trunk, base_findings: path.resolve(args.findings) });
-const openPrs = new Map(tracked.map((item) => [item, linkedPullRequests(item.issue_url)[0]]));
+const openPrs = new Map(tracked.map((item) => [item, linkedOf(item.issue_url)[0]]));
 await checkHeads(tracked.filter((item) => openPrs.get(item) && repos[item.repo]?.candidate && item.cells.length).map((item) => ({ item, pr: openPrs.get(item), at: headAt(item) })));
 for (const item of cookOrder) {
   const repo = repos[item.repo];
@@ -486,7 +493,7 @@ for (const item of cookOrder) {
   // rounds, is out of scope: the loop stops cooking it and says so once, and a
   // human comment re-arms it.
   const comments = item.filed ? [] : commentsOf(item.issue_url);
-  const history = cookHistory(comments, result.url);
+  const history = cookHistory(item.filed ? [] : historyOf(item.issue_url), result.url);
   if (history.accepted || (history.failed >= COOK_CAP && history.designs >= DESIGN_ROUNDS)) {
     item.excepted = { reason: history.accepted ? 'accepted by design round' : `${history.designs} design rounds failed`, failed_cooks: history.failed, designs: history.designs };
     if (!args['dry-run'] && !comments.at(-1)?.body.startsWith(CAP_NOTICE)) {

@@ -186,14 +186,22 @@ const unrunDesign = (comments, index, site) => {
   const { instance } = designOf(comments[index].body);
   return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (body.startsWith(COOK_NOTE) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && body.match(/ on (\S+) refuted /)?.[1] === site));
 };
+// A Cook whose task is a pull request (a rework of a refuted fix, including a
+// design round's) posts its note there, not on the issue. Its decision still
+// belongs to the issue's history, in time order; triage's rework note on the
+// issue already counts the attempt, so the pull request's note only decides.
+export const withPullRequestNotes = (issueComments, pullRequestComments) => [
+  ...issueComments,
+  ...pullRequestComments.flat().filter(({ body = '' }) => body.startsWith(COOK_NOTE)).map((comment) => ({ ...comment, via: 'pull_request' })),
+].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
 export const cookHistory = (comments, site) => {
   let failed = 0, designs = 0, accepted = false, rerouted = null;
   const scopes = [];
-  for (const [index, { body = '' }] of comments.entries()) {
+  for (const [index, { body = '', via }] of comments.entries()) {
     if (body.startsWith(COOK_NOTE)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
-      if (!designs || !scope || scope.site === site) failed++;
+      if (!via && (!designs || !scope || scope.site === site)) failed++;
       if (designs && scope?.site === site) {
         if (/Decision:\W*accept/i.test(body)) accepted = true;
         const repo = body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].split('/').pop();
