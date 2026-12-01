@@ -23,7 +23,7 @@ foreach ( array( false, true ) as $reverse ) {
 			'files'      => array( 'contact.html' => $html ),
 		)
 	)->toArray();
-	$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ) ) );
+	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ) ) );
 	$row       = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 	$overlay   = $row['provider_layout_overlay_css']['css'];
 	if ( ! $reverse && str_contains( $overlay, 'background-color:transparent' ) ) {

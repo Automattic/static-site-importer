@@ -42,7 +42,7 @@ $checks = array(
 );
 
 $entities  = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $forms['payload']['entities'], $plan );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 $seeded    = Static_Site_Importer_Form_Seeder::seed( $validated );
 $row       = $seeded['forms'][0] ?? array();
 

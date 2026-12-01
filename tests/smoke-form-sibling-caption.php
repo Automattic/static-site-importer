@@ -22,7 +22,7 @@ $cases = array(
 foreach ( $cases as $name => $html ) {
 	$compiled = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
 	$fallback = array_values( array_filter( $compiled['fallbacks'], static fn( $f ) => ! empty( $f['controls'] ) ) )[0];
-	$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
+	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
 	$row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 	$markup = $row['block_markup'];
 	preg_match( '/<!-- wp:jetpack\/label (\{.*?\}) /', $markup, $match );
