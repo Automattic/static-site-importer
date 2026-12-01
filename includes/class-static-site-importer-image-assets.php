@@ -74,9 +74,10 @@ final class Static_Site_Importer_Image_Assets {
 				'records'  => array(),
 			);
 		}
-		$mapped  = array();
-		$aliases = array();
-		$by_hash = array();
+		$mapped    = array();
+		$aliases   = array();
+		$by_hash   = array();
+		$sanitized = array();
 		foreach ( $files as $file ) {
 			$reference = $file['payload_reference'] ?? $file['payload']['reference'] ?? null;
 			$hash      = is_array( $reference ) ? ( $reference['sha256'] ?? '' ) : '';
@@ -85,6 +86,13 @@ final class Static_Site_Importer_Image_Assets {
 				$hash  = is_string( $bytes ) ? hash( 'sha256', $bytes ) : '';
 			}
 			$by_hash[ $hash ][] = $file['path'];
+			// Admission replaced this SVG with its inert sanitization. The capture
+			// record names the source bytes; it now describes the sanitized ones.
+			$source = $file['sanitized_from_sha256'] ?? null;
+			if ( is_string( $source ) && $source !== $hash ) {
+				$by_hash[ $source ][]        = $file['path'];
+				$sanitized[ $file['path'] ] = $hash;
+			}
 		}
 		foreach ( $records as $record ) {
 			if ( ! is_array( $record ) || ! self::record_is_valid( $record, $aliases ) ) {
@@ -106,6 +114,9 @@ final class Static_Site_Importer_Image_Assets {
 					return self::invalid( 'file_claimed_twice', $record );
 				}
 				$mapped[ $path ] = $record;
+				if ( isset( $sanitized[ $path ] ) ) {
+					$mapped[ $path ]['original']['sha256'] = $sanitized[ $path ];
+				}
 			}
 		}
 		$bound = self::box_tree_bindings( $artifact['files'], $reader );

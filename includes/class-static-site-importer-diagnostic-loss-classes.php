@@ -220,6 +220,13 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// Static-content admission: an SVG kept as inert artwork after its
+		// script or other active content was removed.
+		'static_site_importer_svg_active_content_removed' => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'file',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// An archive entry skipped unread at a per-entry size or ratio limit.
 		'static_site_importer_archive_entry_skipped'     => array(
 			'loss_class'   => self::OMITTED_UNIT,

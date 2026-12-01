@@ -55,6 +55,34 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	}
 
 	/**
+	 * The inline SVG markup safe to emit into saved block markup, or null.
+	 *
+	 * The markup must pass the portable admission above (an element allowlist
+	 * with no handlers, links or URLs) and the shared SVG sanitizer. The
+	 * admission reads XML, but saved markup is parsed as HTML, and inside
+	 * `title` or `desc` HTML does not honor CDATA sections, so text the XML
+	 * reader saw as inert can become live HTML. The captured markup is kept
+	 * only when it carries no comment, CDATA or other `<!` construct;
+	 * otherwise its sanitized serialization, which writes that text escaped,
+	 * is emitted.
+	 *
+	 * @param string $markup Captured inline SVG.
+	 */
+	public static function sanitized_inline_svg( string $markup ): ?string {
+		if ( ! self::valid_inline_svg( $markup ) ) {
+			return null;
+		}
+		if ( ! class_exists( 'Static_Site_Importer_Svg_Sanitizer' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-svg-sanitizer.php';
+		}
+		$result = Static_Site_Importer_Svg_Sanitizer::sanitize( $markup );
+		if ( null === $result['svg'] || ! self::valid_inline_svg( $result['svg'] ) ) {
+			return null;
+		}
+		return str_contains( $markup, '<!' ) ? $result['svg'] : $markup;
+	}
+
+	/**
 	 * Admit a bounded list of captured inline SVG parts for a submit button.
 	 *
 	 * Every part must pass the portable inline-SVG admission on its own; the
@@ -70,10 +98,11 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		}
 		$valid = array();
 		foreach ( $parts as $part ) {
-			if ( ! is_string( $part ) || '' === trim( $part ) || strlen( $part ) > 12288 || ! self::valid_inline_svg( $part ) ) {
+			$clean = is_string( $part ) && '' !== trim( $part ) && strlen( $part ) <= 12288 ? self::sanitized_inline_svg( $part ) : null;
+			if ( null === $clean ) {
 				continue;
 			}
-			$valid[] = $part;
+			$valid[] = $clean;
 			if ( 4 === count( $valid ) ) {
 				break;
 			}
