@@ -393,8 +393,56 @@ namespace {
 			),
 		),
 	);
-	$bound_result    = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $bound_lifecycle, array( 'seed_entities' => false ) );
+	$bound_result    = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $bound_lifecycle, array() );
 	$assert( 1 === $materializer_calls && 2 === ( $bound_result['reports']['forms']['counts']['mapped'] ?? 0 ), 'bound-entities-materialize-without-opt-in-seeding' );
+
+	// Every declared entity materializes, whether a page binds it, it is required, or neither.
+	$declared_cases = array(
+		'unbound-non-required-declared-entity-materializes' => array(
+			'required' => false,
+			'bindings' => array(),
+		),
+		'bound-non-required-declared-entity-materializes'   => array(
+			'required' => false,
+			'bindings' => array( array( 'role' => 'form' ) ),
+		),
+		'unbound-required-declared-entity-materializes'     => array(
+			'required' => true,
+			'bindings' => array(),
+		),
+	);
+	foreach ( $declared_cases as $case_name => $case ) {
+		$case_calls                   = 0;
+		$case_adapter                 = $bound_adapter;
+		$case_adapter['materializer'] = static function ( array $manifest ) use ( &$case_calls ): array {
+			++$case_calls;
+			return array(
+				'status' => 'completed',
+				'counts' => array( 'created' => count( $manifest['forms'] ?? array() ) ),
+				'forms'  => $manifest['forms'] ?? array(),
+			);
+		};
+		$case_entity = array(
+			'source_path' => 'catalog.html',
+			'selector'    => 'form.declared',
+		);
+		if ( array() !== $case['bindings'] ) {
+			$case_entity['bindings'] = $case['bindings'];
+		}
+		$case_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities(
+			array(
+				'entities' => array(
+					'forms' => array(
+						'adapter'  => $case_adapter,
+						'manifest' => array( 'forms' => array( $case_entity ) ),
+						'required' => $case['required'],
+					),
+				),
+			),
+			array()
+		);
+		$assert( 1 === $case_calls && null === $case_result['error'] && 1 === ( $case_result['reports']['forms']['counts']['created'] ?? 0 ), $case_name );
+	}
 
 	$event_materializer_calls = 0;
 	$event_adapter            = array(
@@ -454,7 +502,7 @@ namespace {
 			),
 		),
 	);
-	$event_result             = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $event_lifecycle, array( 'seed_entities' => false ) );
+	$event_result             = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $event_lifecycle, array() );
 	$assert( 1 === $event_materializer_calls && 2 === ( $event_result['reports']['events']['counts']['mapped'] ?? 0 ), 'adapter-declared-generic-collection-materializes-bound-entities' );
 	$assert( Static_Site_Importer_Entity_Materializer_Registry::page_ready_requires_final_hydration( $event_lifecycle, array() ), 'adapter-declared-generic-collection-requires-final-hydration-for-bindings' );
 	$event_block_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $event_lifecycle, $event_result['reports'] );

@@ -929,14 +929,8 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 
 	/** Materialize all prepared provider entities and retain their receipts. */
 	public static function materialize_lifecycle_entities( array $lifecycle, array $args ): array {
-		$reports  = array();
-		$required = array_filter( $lifecycle['entities'] ?? array(), static fn( array $prepared ): bool => ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared ) );
-		if ( empty( $args['seed_entities'] ) && empty( $required ) ) {
-			return array(
-				'reports' => $reports,
-				'error'   => null,
-			);
-		}
+		// Every declared entity belongs on the imported site, bound to a page or not.
+		$reports = array();
 		// Grids and listings resolve their cards to seeded products, so the
 		// catalog seeds first whatever order the declarations arrived in.
 		$entities = $lifecycle['entities'] ?? array();

@@ -240,7 +240,6 @@ $failure_args                  = array(
 	'slug'                           => 'tec-acceptance',
 	'activate'                       => true,
 	'overwrite'                      => true,
-	'seed_entities'                  => true,
 	'materialize_dependencies'       => true,
 	'inject_materialization_failure' => 'after_activation',
 );
