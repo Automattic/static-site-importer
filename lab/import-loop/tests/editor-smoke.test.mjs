@@ -70,7 +70,21 @@ function png(file, [r, g, b], size = 64) {
   ]));
 }
 
-const goodPage = (image) => `<!-- wp:heading -->
+// The page opens as many imports do, with content its owner cannot see: a
+// "top of page" anchor paragraph and a mobile-only image inside a group the
+// site's CSS hides (display:none, as an import reproduces the source). The
+// checks probe what the owner sees, so these must not fail them.
+const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","layout":{"type":"constrained"}} -->
+<div class="wp-block-group smoke-hidden"><!-- wp:paragraph -->
+<p>Hidden top of page anchor text.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:image {"id":${hidden.id},"sizeSlug":"full","linkDestination":"none"} -->
+<figure class="wp-block-image size-full"><img src="${hidden.url}" alt="Hidden image" class="wp-image-${hidden.id}"/></figure>
+<!-- /wp:image --></div>
+<!-- /wp:group -->
+
+<!-- wp:heading -->
 <h2 class="wp-block-heading">Editor smoke heading</h2>
 <!-- /wp:heading -->
 
@@ -161,7 +175,13 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
     wp('post', 'create', file, '--post_type=page', '--post_status=publish', `--post_title=${slug}`, `--post_name=${slug}`, `--user=${admin}`, '--porcelain');
     return `/${slug}/`;
   };
-  const good = create('editor-smoke-good', goodPage(images[0]));
+  // Site CSS that hides the good page's leading group, in the editor canvas
+  // and on the front end. Saved as the administrator: global styles keep
+  // custom CSS only for a user who can edit CSS.
+  wp('eval', `$theme = wp_get_theme();
+$post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}' ) ) ) ) );`, `--user=${admin}`);
+  const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   execFileSync('bash', [path.join(loop, 'gates', 'serve.sh'), site, String(port)], { stdio: ['ignore', 'ignore', 'inherit'] });
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
