@@ -31,14 +31,14 @@ test('optional social image losses are reported, including unresolved source-ori
 require_once WP_PLUGIN_DIR . '/static-site-importer/vendor/autoload.php';
 require_once WP_PLUGIN_DIR . '/static-site-importer/static-site-importer.php';
 require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 $artifact = json_decode(base64_decode('${Buffer.from(JSON.stringify(artifact)).toString('base64')}'), true);
 $source = static_site_importer_source_runtime($artifact);
 if (is_wp_error($source)) { throw new RuntimeException($source->get_error_message()); }
 $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact($source['artifact'], array('slug' => '${slug}', 'activate' => true, 'overwrite' => true, 'source_metadata' => $source['source_metadata']));
 if (is_wp_error($compiled)) { throw new RuntimeException($compiled->get_error_message()); }
 $compiled['args']['source_metadata']['source_path'] = 'https://studio.example/';
-$result = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize($compiled['plan'], $compiled['args']);
+$result = Static_Site_Importer_Site_Plan_Persistence::materialize($compiled['plan'], $compiled['args']);
 $page = get_page_by_path('home');
 echo wp_json_encode(array('thumbnail' => $page ? (int) get_post_thumbnail_id($page->ID) : null, 'status' => $result['status'] ?? '', 'error' => $result['errors'][0]['code'] ?? null, 'lost' => array_values(array_filter($result['diagnostics'] ?? array(), static fn($d) => 'route_social_image_not_retained' === ($d['reason_code'] ?? '')))));
 `);

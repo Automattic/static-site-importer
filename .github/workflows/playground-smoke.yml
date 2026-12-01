@@ -38,6 +38,19 @@ jobs:
           PLAYGROUND_FIXTURE_REPO: ${{ github.workspace }}/.playground-fixtures
           PLAYGROUND_EXPECT_RESPONSE_ARTIFACTS: not_retained
         run: npm run test:playground-inputs
+      # Daily run of the import loop's editor checks against a disposable
+      # WordPress (lab/import-loop/tests/editor-smoke.test.mjs): a Gutenberg
+      # release that breaks a check fails here. test.yml runs it on changes.
+      - uses: shivammathur/setup-php@v2
+        if: ${{ !cancelled() }}
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Import loop editor smoke
+        if: ${{ !cancelled() }}
+        env:
+          IMPORT_LOOP_EDITOR_SMOKE: require
+        run: node --test lab/import-loop/tests/editor-smoke.test.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

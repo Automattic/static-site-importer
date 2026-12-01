@@ -32,7 +32,7 @@ if ( 'rollback' === $phase ) {
 		)
 	)->toArray();
 	$plan   = $result['source_reports']['wordpress_site_plan'];
-	$failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+	$failed = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		$plan,
 		array(
 			'slug'                           => $inventory['theme'],

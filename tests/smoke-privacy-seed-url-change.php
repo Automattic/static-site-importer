@@ -38,7 +38,7 @@ foreach ( array( false, true ) as $edited ) {
 	if ( $edited ) {
 		$GLOBALS['ssi_plan_posts'][3]['post_content'] .= ' My own policy.';
 	}
-	$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'privacy-seed-regression', 'overwrite' => false ) );
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-seed-regression', 'overwrite' => false ) );
 	if ( $edited ) {
 		$error = $receipt['errors'][0] ?? array();
 		$assert( 'post_conflict' === ( $error['code'] ?? '' ), 'Edited policy must conflict' );
@@ -69,7 +69,7 @@ $GLOBALS['ssi_plan_posts'] = array( 3 => array_replace( $seed, array( 'post_cont
 $GLOBALS['ssi_plan_meta'] = array( 3 => array( '_wp_page_template' => 'default' ) );
 $GLOBALS['ssi_plan_options']['fresh_site'] = '1';
 $GLOBALS['ssi_plan_options']['wp_page_for_privacy_policy'] = 3;
-$existing_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'privacy-existing-draft', 'overwrite' => true ) );
+$existing_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-existing-draft', 'overwrite' => true ) );
 $assert( 'completed' === $existing_receipt['status'], 'Explicit overwrite of an existing policy must complete' );
 $assert( 3 === ( $existing_receipt['completed']['pages']['privacy-policy/index.html'] ?? null ), 'Existing policy overwrite must reuse its post' );
 $assert( 'draft' === $GLOBALS['ssi_plan_posts'][3]['post_status'], 'Existing owner-authored drafts must retain their status' );
@@ -79,7 +79,7 @@ $GLOBALS['ssi_plan_posts'] = array( 3 => $seed );
 $GLOBALS['ssi_plan_meta'] = array( 3 => array( '_wp_page_template' => 'default' ) );
 $GLOBALS['ssi_plan_options']['fresh_site'] = '1';
 $GLOBALS['ssi_plan_options']['wp_page_for_privacy_policy'] = 3;
-$draft_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'privacy-seed-draft', 'overwrite' => false, 'post_status' => 'draft' ) );
+$draft_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-seed-draft', 'overwrite' => false, 'post_status' => 'draft' ) );
 $assert( 'completed' === $draft_receipt['status'], 'Explicit draft import must complete' );
 $assert( 3 === ( $draft_receipt['completed']['pages']['privacy-policy/index.html'] ?? null ), 'Explicit draft import must reuse the seed' );
 $assert( 'draft' === $GLOBALS['ssi_plan_posts'][3]['post_status'], 'Explicit import status must override the planned publish status' );

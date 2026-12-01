@@ -5,10 +5,9 @@
  * @package StaticSiteImporter
  */
 
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
-use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
-
+require_once __DIR__ . '/class-static-site-importer-compile-workers.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
+require_once __DIR__ . '/class-static-site-importer-request-bundle.php';
 require_once __DIR__ . '/class-static-site-importer-theme-hygiene.php';
 
 if ( ! function_exists( 'static_site_importer_cli_write_validation_output' ) ) {
@@ -74,13 +73,6 @@ if ( ! function_exists( 'static_site_importer_cli_constrained_runtime' ) ) {
 			$constrained = $set;
 		}
 		return $constrained;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_compile_worker_count' ) ) {
-	/** Size compile concurrency from byte budgets, without reading runtime state. */
-	function static_site_importer_cli_compile_worker_count( ?int $available, int $budget, int $reserve ): int {
-		return null === $available ? 4 : min( 4, max( 1, (int) floor( ( $available - $reserve ) / max( 1, $budget ) ) ) );
 	}
 }
 
@@ -154,265 +146,18 @@ if ( ! function_exists( 'static_site_importer_cli_direct_artifact_run_policy' ) 
 				'budget_bytes'    => $budget,
 				'reserve_bytes'   => $reserve,
 			);
-			$policy['compile_workers'] = static_site_importer_cli_compile_worker_count( $available, $budget, $reserve );
+			$policy['compile_workers'] = Static_Site_Importer_Compile_Workers::count( $available, $budget, $reserve );
 			// One page per shard: the fanout keeps compile_workers shards running and
 			// starts the next (largest remaining) page whenever a worker finishes, so
 			// the largest page never queues small pages behind it on one worker.
 			$policy['compile_shard_pages']  = 1;
 			$policy['compile_fanout_pages'] = $policy['compile_workers'] * 4;
-			$policy['compile_fanout']       = 'static_site_importer_cli_compile_artifact_pages_fanout';
+			$policy['compile_fanout']       = array( 'Static_Site_Importer_Compile_Workers', 'fanout' );
 			// Receipt workers are separate processes, so the host step stays small;
 			// keep compiling until the invocation deadline instead of one batch per step.
 			$policy['compile_batches_per_invocation'] = 1000;
 		}
 		return $policy;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_compile_artifact_pages_fanout' ) ) {
-	/**
-	 * Run bounded receipt workers concurrently; return null when process spawning is unavailable.
-	 *
-	 * Success is true, or an array of stalled_workers whose unpublished pages
-	 * must be omitted after adopting receipts. Bounds carry the absolute run
-	 * deadline, the only limit on a running worker; shard sizing and dispatch
-	 * stay unchanged.
-	 *
-	 * At most $workers shards run at once, dispatched in the given order as
-	 * workers free up; null runs every shard at once.
-	 *
-	 * A worker killed by SIGKILL most likely met the out-of-memory killer while
-	 * its siblings held memory too, so its shard is retried on its own, one shard
-	 * at a time. Workers skip receipts they already published, so a retry only
-	 * compiles the pages the killed worker did not finish.
-	 */
-	function static_site_importer_cli_compile_artifact_pages_fanout( string $import_id, array $shards, ?int $workers = null, array $bounds = array() ) {
-		if ( ! function_exists( 'proc_open' ) || empty( $_SERVER['argv'][0] ) ) {
-			return null;
-		}
-		$run = static_site_importer_cli_run_compile_workers( $import_id, $shards, $workers, $bounds );
-		if ( $run['spawn_error'] && empty( $run['results'] ) ) {
-			return null;
-		}
-		$results         = $run['results'];
-		$stalled_workers = $run['stalled_workers'];
-		if ( 1 < count( $results ) ) {
-			foreach ( array_keys( $results ) as $index ) {
-				if ( 9 !== $results[ $index ]['signal'] ) {
-					continue;
-				}
-				WP_CLI::warning( sprintf( 'Compile worker %d was killed by signal 9 (likely out of memory); retrying its shard on its own.', (int) $index + 1 ) );
-				$retry           = static_site_importer_cli_run_compile_workers( $import_id, array( $index => $shards[ $index ] ), null, $bounds );
-				$stalled_workers = array_merge( $stalled_workers, $retry['stalled_workers'] );
-				if ( isset( $retry['results'][ $index ] ) ) {
-					$results[ $index ] = $retry['results'][ $index ];
-				}
-			}
-		}
-
-		$failures      = array();
-		$first_failure = '';
-		foreach ( $results as $index => $result ) {
-			if ( 0 === $result['signal'] && 0 === $result['exitcode'] ) {
-				continue;
-			}
-			$outcome = 0 !== $result['signal']
-				? sprintf( 'was killed by signal %d%s', $result['signal'], static_site_importer_cli_signal_hint( $result['signal'] ) )
-				: sprintf( 'exited with status %d', $result['exitcode'] );
-			if ( empty( $failures ) ) {
-				$first_failure = sprintf( 'Compile worker %d of %d %s', (int) $index + 1, count( $shards ), $outcome );
-				// A signal is the cause; whatever the worker printed before it died is not.
-				$cause = 0 === $result['signal'] ? static_site_importer_cli_worker_failure_cause( $result['error'], $result['output'] ) : '';
-				if ( '' !== $cause ) {
-					$first_failure .= ': ' . $cause;
-				}
-			}
-			$failures[] = substr( trim( $result['error'] . "\n" . $result['output'] ), 0, 1000 );
-			$diagnostic = sprintf( 'Compile worker %d %s.', (int) $index + 1, $outcome );
-			if ( '' !== trim( $result['error'] ) ) {
-				$diagnostic .= "\nStderr:\n" . substr( trim( $result['error'] ), 0, 500 );
-			}
-			if ( '' !== trim( $result['output'] ) ) {
-				$diagnostic .= "\nStdout:\n" . substr( trim( $result['output'] ), 0, 500 );
-			}
-			WP_CLI::warning( $diagnostic );
-		}
-		if ( $run['spawn_error'] || ! empty( $failures ) ) {
-			// The message is the only part of this error that reaches the import's
-			// public failure (redacted and bounded there), so it names the first
-			// failing worker and why, not just that some worker failed.
-			return new WP_Error(
-				'static_site_importer_direct_artifact_worker_process_failed',
-				'' === $first_failure ? 'A compile worker could not be started.' : $first_failure . '.',
-				array( 'worker_errors' => array_slice( $failures, 0, 4 ) )
-			);
-		}
-		return empty( $stalled_workers ) ? true : array( 'stalled_workers' => $stalled_workers );
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_run_compile_workers' ) ) {
-	/**
-	 * Run one receipt worker per shard and collect how each ended.
-	 *
-	 * Shards start in order, at most $concurrency at a time; each finished worker
-	 * frees its slot for the next pending shard.
-	 *
-	 * @param string                 $import_id   Retained run id.
-	 * @param array<int|string,array> $shards      Page id shards keyed by worker index, in dispatch order.
-	 * @param int|null               $concurrency Maximum concurrent workers; null runs every shard at once.
-	 * @param array                  $bounds      Absolute run deadline that stops running workers.
-	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string}>,stalled_workers:array}
-	 */
-	function static_site_importer_cli_run_compile_workers( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
-		// Bundled WP-CLI PHARs are readable PHP entrypoints, not necessarily executables.
-		$base_command = array( PHP_BINARY, '-d', 'memory_limit=' . ini_get( 'memory_limit' ), (string) $_SERVER['argv'][0], '--path=' . ABSPATH );
-		$config       = WP_CLI::get_runner()->config ?? array();
-		foreach ( array( 'url', 'user' ) as $key ) {
-			if ( '' !== (string) ( $config[ $key ] ?? '' ) ) {
-				$base_command[] = '--' . $key . '=' . (string) $config[ $key ];
-			}
-		}
-		$concurrency     = null === $concurrency ? max( 1, count( $shards ) ) : max( 1, $concurrency );
-		$queue           = $shards;
-		$processes       = array();
-		$results         = array();
-		$spawn_error     = false;
-		$stalled_workers = array();
-		while ( ! empty( $processes ) || ( ! $spawn_error && ! empty( $queue ) ) ) {
-			while ( ! $spawn_error && ! empty( $queue ) ) {
-				if ( count( $processes ) >= $concurrency ) {
-					break;
-				}
-				$index    = array_key_first( $queue );
-				$page_ids = $queue[ $index ];
-				unset( $queue[ $index ] );
-				if ( null !== ( $bounds['deadline'] ?? null ) && microtime( true ) >= $bounds['deadline'] ) {
-					// Never started: the deadline was exhausted before dispatch, which is
-					// not a worker that hung.
-					$stalled_workers[] = array(
-						'page_ids'          => $page_ids,
-						'elapsed_seconds'   => 0.0,
-						'stderr'            => '',
-						'peak_memory_bytes' => null,
-						'not_started'       => true,
-					);
-					continue;
-				}
-				$spawned = static_site_importer_cli_spawn_compile_worker( $base_command, $import_id, $page_ids );
-				if ( null === $spawned ) {
-					$spawn_error = true;
-					break;
-				}
-				$spawned['page_ids']   = $page_ids;
-				$spawned['started_at'] = microtime( true );
-				$processes[ $index ]   = $spawned;
-			}
-			foreach ( $processes as $index => &$worker ) {
-				$stdout           = (string) stream_get_contents( $worker['pipes'][1] );
-				$stderr           = (string) stream_get_contents( $worker['pipes'][2] );
-				$worker['output'] = substr( $worker['output'] . $stdout, -16000 );
-				$worker['error']  = substr( $worker['error'] . $stderr, -16000 );
-				$now              = microtime( true );
-				// Only the first status read after exit carries the real exit code
-				// and signal, so this one read is the worker's outcome.
-				$status = proc_get_status( $worker['process'] );
-				// Linux exposes the child's high-water RSS without requiring the
-				// worker to cooperate. Other hosts report memory as unavailable.
-				$memory_path = '/proc/' . (int) $status['pid'] . '/status';
-				if ( is_readable( $memory_path ) ) {
-					$memory_status = (string) file_get_contents( $memory_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local procfs worker memory observation, not an HTTP request.
-					if ( preg_match( '/^VmHWM:\s+(\d+)\s+kB/m', $memory_status, $memory_match ) ) {
-						$worker['peak_memory_bytes'] = max( $worker['peak_memory_bytes'] ?? 0, (int) $memory_match[1] * 1024 );
-					}
-				}
-				if ( $status['running'] ) {
-					// A worker is silent while it compiles a page, and a healthy page
-					// can take minutes on slow runtimes, so only the run deadline
-					// stops a running worker.
-					if ( null === ( $bounds['deadline'] ?? null ) || $now < $bounds['deadline'] ) {
-						continue;
-					}
-					$stalled_workers[] = array(
-						'page_ids'          => $worker['page_ids'],
-						'elapsed_seconds'   => $now - $worker['started_at'],
-						'peak_memory_bytes' => $worker['peak_memory_bytes'] ?? null,
-						'stderr'            => substr( $worker['error'], -4000 ),
-					);
-					// SIGKILL is deliberate here, not an OOM eligible for retry. Never
-					// wait indefinitely for a worker that ignores graceful termination.
-					proc_terminate( $worker['process'], 9 );
-					$status = array(
-						'signaled' => false,
-						'exitcode' => 0,
-						'termsig'  => 0,
-					);
-				}
-				$worker['output'] = substr( $worker['output'] . (string) stream_get_contents( $worker['pipes'][1] ), -16000 );
-				$worker['error']  = substr( $worker['error'] . (string) stream_get_contents( $worker['pipes'][2] ), -16000 );
-				fclose( $worker['pipes'][1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes the worker stdout pipe before process collection.
-				fclose( $worker['pipes'][2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes the worker stderr pipe before process collection.
-				proc_close( $worker['process'] );
-				$signaled          = ! empty( $status['signaled'] );
-				$results[ $index ] = array(
-					'signal'   => $signaled ? max( 1, (int) $status['termsig'] ) : 0,
-					'exitcode' => $signaled ? 0 : (int) $status['exitcode'],
-					'error'    => $worker['error'],
-					'output'   => $worker['output'],
-				);
-				unset( $processes[ $index ] );
-			}
-			unset( $worker );
-			if ( ! empty( $processes ) ) {
-				usleep( 10000 );
-			}
-		}
-		ksort( $results );
-		return array(
-			'spawn_error'     => $spawn_error,
-			'results'         => $results,
-			'stalled_workers' => $stalled_workers,
-		);
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_spawn_compile_worker' ) ) {
-	/**
-	 * Start one receipt worker for a page shard.
-	 *
-	 * @param string[] $base_command WP-CLI command prefix.
-	 * @param string   $import_id    Retained run id.
-	 * @param array    $page_ids     Page ids the worker compiles.
-	 * @return array{process:resource,pipes:array,output:string,error:string}|null Null when the process could not start.
-	 */
-	function static_site_importer_cli_spawn_compile_worker( array $base_command, string $import_id, array $page_ids ): ?array {
-		$encoded = rawurlencode( (string) wp_json_encode( array_values( $page_ids ) ) );
-		$command = array_values( array_merge( $base_command, array( 'static-site-importer', 'compile-artifact-pages', '--import-id=' . $import_id, '--pages=' . $encoded ) ) );
-		$command = apply_filters( 'static_site_importer_cli_compile_worker_command', $command, $import_id, $page_ids );
-		$pipes   = array();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- WP-CLI uses isolated local workers for bounded page compilation.
-		$process = proc_open(
-			$command,
-			array(
-				1 => array( 'pipe', 'w' ),
-				2 => array( 'pipe', 'w' ),
-			),
-			$pipes,
-			null,
-			null,
-			array( 'bypass_shell' => true )
-		);
-		if ( ! is_resource( $process ) ) {
-			return null;
-		}
-		stream_set_blocking( $pipes[1], false );
-		stream_set_blocking( $pipes[2], false );
-		return array(
-			'process' => $process,
-			'pipes'   => $pipes,
-			'output'  => '',
-			'error'   => '',
-		);
 	}
 }
 
@@ -427,51 +172,6 @@ if ( ! function_exists( 'static_site_importer_cli_exit_code_is_sigkill' ) ) {
 	 */
 	function static_site_importer_cli_exit_code_is_sigkill( int $return_code ): bool {
 		return 137 === $return_code || 9 === $return_code;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_signal_hint' ) ) {
-	/**
-	 * Suffix naming the likely reason a process died from a signal. SIGKILL (9)
-	 * is the out-of-memory killer's signature.
-	 *
-	 * @param int $signal Terminating signal.
-	 * @return string Suffix, or '' when the signal has no known likely cause.
-	 */
-	function static_site_importer_cli_signal_hint( int $signal ): string {
-		return 9 === $signal ? ' (likely out of memory)' : '';
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_worker_failure_cause' ) ) {
-	/**
-	 * The line that says why a compile worker died: the last PHP fatal, uncaught
-	 * exception or WP-CLI error it printed, else its last line of stderr, else of
-	 * stdout. One line; the public projection redacts and bounds it further.
-	 *
-	 * @param string $stderr Worker stderr tail.
-	 * @param string $stdout Worker stdout tail.
-	 * @return string Cause, or '' when the worker printed nothing.
-	 */
-	function static_site_importer_cli_worker_failure_cause( string $stderr, string $stdout ): string {
-		foreach ( array( $stderr, $stdout ) as $stream ) {
-			$split = preg_split( '/\R/', $stream );
-			$lines = array_values( array_filter( array_map( 'trim', false === $split ? array() : $split ) ) );
-			// PHP deprecation and notice lines (e.g. from the bundled WP-CLI phar) are noise, never the cause.
-			$lines = array_values( array_filter( $lines, static fn( string $line ): bool => 1 !== preg_match( '/^(?:PHP\s+)?(?:Deprecated|Notice):/i', $line ) ) );
-			if ( empty( $lines ) ) {
-				continue;
-			}
-			$cause = end( $lines );
-			foreach ( array_reverse( $lines ) as $line ) {
-				if ( preg_match( '/(?:Fatal error|Uncaught|Exception|^Error:|exhausted|Killed)/i', $line ) ) {
-					$cause = $line;
-					break;
-				}
-			}
-			return substr( (string) preg_replace( '/^(?:PHP\s+)?(?:Error:\s+)?/i', '', $cause ), 0, 300 );
-		}
-		return '';
 	}
 }
 
@@ -548,6 +248,20 @@ if ( ! function_exists( 'static_site_importer_cli_import_error' ) ) {
 	}
 }
 
+if ( ! function_exists( 'static_site_importer_cli_import_resumable_error' ) ) {
+	/** An import error for a durable run the same import can continue. */
+	function static_site_importer_cli_import_resumable_error( string $code, string $message, string $import_id ): array {
+		$error = static_site_importer_cli_import_error( $code, $message );
+		if ( '' !== $import_id ) {
+			$error['error']['data'] = array(
+				'import_id' => $import_id,
+				'resumable' => true,
+			);
+		}
+		return $error;
+	}
+}
+
 if ( ! function_exists( 'static_site_importer_cli_read_request_json' ) ) {
 	/** Read a canonical import ability request from a local regular file. */
 	function static_site_importer_cli_read_request_json( string $path ) {
@@ -560,488 +274,6 @@ if ( ! function_exists( 'static_site_importer_cli_read_request_json' ) ) {
 			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import request must be a JSON object.' );
 		}
 		return $data;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_request_bundle_path' ) ) {
-	/** Resolve a request-bundled path without trusting a caller-supplied filesystem path. */
-	function static_site_importer_cli_request_bundle_path( string $request_path, string $reference ) {
-		$prefix = 'request-bundle:';
-		if ( ! str_starts_with( $reference, $prefix ) ) {
-			return null;
-		}
-		$relative = substr( $reference, strlen( $prefix ) );
-		$base     = realpath( dirname( $request_path ) );
-		if ( false === $base || '' === $relative || str_starts_with( $relative, '/' ) || str_starts_with( $relative, '\\' ) ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'The request-bundle reference must name a source beneath the request directory.' );
-		}
-
-		$cursor   = $base;
-		$segments = preg_split( '#[\\\\/]#', $relative );
-		foreach ( is_array( $segments ) ? $segments : array() as $segment ) {
-			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
-				return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'The request-bundle reference must not contain empty or traversal segments.' );
-			}
-			$cursor .= DIRECTORY_SEPARATOR . $segment;
-			if ( is_link( $cursor ) ) {
-				return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'The request-bundle source and its parent directories must not be symlinks.' );
-			}
-		}
-
-		$resolved = realpath( $cursor );
-		if ( false === $resolved || ! str_starts_with( $resolved, $base . DIRECTORY_SEPARATOR ) || ! is_readable( $resolved ) ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'The request-bundle source must be readable and beneath the request directory.' );
-		}
-		return $resolved;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_request_bundle_files' ) ) {
-	/**
-	 * Return the bounded compiler contract for verified request-bundle files.
-	 *
-	 * The byte budgets come in pairs, because the compiler treats the two kinds
-	 * of source differently. `max_file_bytes` and `max_total_bytes` bound what
-	 * it reads and rewrites. `max_media_file_bytes` and `max_media_total_bytes`
-	 * bound the opaque binaries it only copies: Blocks Engine keeps those closed
-	 * behind their payload reference and never opens them, so their bytes cannot
-	 * cause the parse cost the first pair exists to bound.
-	 *
-	 * `max_report_file_bytes` and `max_report_total_bytes` bound the capture
-	 * reports the source manifest declares: Blocks Engine hydrates those, so
-	 * they stay bounded, but it converts none of them, so the budget sized for
-	 * page source does not describe what they cost.
-	 *
-	 * Reports receive 4 MiB per captured HTML route document, with a 64 MiB
-	 * baseline and a 128 MiB hard ceiling (also the compiler's hard ceiling).
-	 * Their aggregate is checked separately from the fixed 32 MiB file ceiling;
-	 * media retains a per-file ceiling that shrinks to its remaining budget.
-	 */
-	function static_site_importer_cli_request_bundle_limits( int $route_documents = 0 ): array {
-		$limits = array(
-			'max_files'                => 5000,
-			'max_media_files'          => 20000,
-			'max_file_bytes'           => 10485760,
-			'max_media_file_bytes'     => 104857600,
-			'max_report_file_bytes'    => 33554432,
-			'max_total_bytes'          => 268435456,
-			'max_media_total_bytes'    => 1073741824,
-			'max_report_total_bytes'   => max( 67108864, min( 32, max( 0, $route_documents ) ) * 4194304 ),
-			'generated_bytes_headroom' => 67108864,
-			'compiler_max_total_bytes' => 335544320,
-		);
-		return function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_cli_request_bundle_limits', $limits ) : $limits;
-	}
-
-	/**
-	 * Does the compiler read and rewrite this request-bundle source?
-	 *
-	 * This is the same boundary Blocks Engine draws in
-	 * `ArtifactNormalizer::isReferenceBackedBinary()`, reusing the textual-path
-	 * rule the zip intake already applies in `rest.php`. Every extension Blocks
-	 * Engine parses is textual here too, so the two cannot disagree about which
-	 * budget a file belongs to; `tests/smoke-cli-import-continuation.php`
-	 * asserts that containment against the Blocks Engine constant.
-	 */
-	function static_site_importer_cli_request_bundle_is_read_source( string $relative ): bool {
-		return ! class_exists( 'Static_Site_Importer_Content_Policy' ) || Static_Site_Importer_Content_Policy::is_textual_path( $relative );
-	}
-
-	/**
-	 * Normalize the capture reports a source manifest declares into a lookup set.
-	 *
-	 * `source.metadata.reports` is the declaration this plugin already honours
-	 * in `static_site_importer_rest_source_file_path()`, where it keeps a report
-	 * addressable at the artifact root instead of rehoming it under the website
-	 * tree. Reusing it here means one declaration decides both where a report
-	 * lives and which budget bounds it.
-	 *
-	 * @param array<mixed> $reports Declared report paths.
-	 * @return array<string,true>
-	 */
-	function static_site_importer_cli_request_bundle_declared_reports( array $reports ): array {
-		$declared = array();
-		foreach ( $reports as $report ) {
-			if ( ! is_string( $report ) || '' === $report || str_starts_with( str_replace( '\\', '/', $report ), '/' ) ) {
-				continue;
-			}
-			$segments = array();
-			foreach ( explode( '/', str_replace( '\\', '/', $report ) ) as $segment ) {
-				if ( '' === $segment || '.' === $segment ) {
-					continue;
-				}
-				if ( '..' === $segment ) {
-					// Matches the safe-relative-path rule Blocks Engine applies to
-					// the same declaration, so both sides classify a report alike.
-					$segments = array();
-					break;
-				}
-				$segments[] = $segment;
-			}
-			if ( ! empty( $segments ) ) {
-				$declared[ implode( '/', $segments ) ] = true;
-			}
-		}
-		return $declared;
-	}
-
-	/**
-	 * Is this request-bundle source a capture report the manifest declares?
-	 *
-	 * The declaration, not the extension or the directory, decides: a JSON file
-	 * of the same shape that no manifest declares stays page source.
-	 *
-	 * @param array<string,true> $reports Declared report lookup set.
-	 */
-	function static_site_importer_cli_request_bundle_is_declared_report( string $relative, array $reports ): bool {
-		return isset( $reports[ $relative ] );
-	}
-
-	/**
-	 * The per-file byte ceiling for one request-bundle source file.
-	 *
-	 * `max_file_bytes` protects parse/expansion cost: the compiler reads and
-	 * rewrites textual sources (HTML it converts to blocks, CSS/SVG it may
-	 * inline, JS/JSON/etc. it inspects for server-side code), so that cost
-	 * scales with bytes and stays tightly bounded. An opaque binary the
-	 * compiler only copies — an image, font, or a photo/video site's video or
-	 * audio clip — carries none of that cost, so it gets a much wider ceiling.
-	 * That wider ceiling is still bounded on two sides: a flat cap
-	 * (`max_media_file_bytes`) and whatever remains of the media budget
-	 * (`max_media_total_bytes`) at this point in the walk, so one large file can
-	 * spend a large share of the run's budget but never exceed it.
-	 *
-	 * A declared capture report is read, so it is not media, but it is evidence
-	 * about the capture rather than page source: Blocks Engine hydrates it and
-	 * only ever decodes the few reports a projector names, converting none of
-	 * them. Its fixed per-file ceiling is independent of the route-scaled
-	 * aggregate, checked after counting the captured documents.
-	 *
-	 * @param array<string,true> $reports Declared report lookup set.
-	 */
-	function static_site_importer_cli_request_bundle_file_byte_limit( string $relative, array $limits, int $media_bytes_used, int $report_bytes_used = 0, array $reports = array() ): int {
-		if ( ! static_site_importer_cli_request_bundle_is_read_source( $relative ) ) {
-			return min( $limits['max_media_file_bytes'], max( 0, $limits['max_media_total_bytes'] - $media_bytes_used ) );
-		}
-		if ( static_site_importer_cli_request_bundle_is_declared_report( $relative, $reports ) ) {
-			return $limits['max_report_file_bytes'];
-		}
-		return $limits['max_file_bytes'];
-	}
-
-	/** Report aggregate refusals with the full declared total, never a file remainder. */
-	function static_site_importer_cli_request_bundle_report_total_error( int $bytes, int $maximum ): WP_Error {
-		return new WP_Error(
-			'static_site_importer_cli_request_bundle_report_total_too_large',
-			sprintf( 'Declared capture reports total %1$s (%2$d bytes), exceeding the %3$s aggregate report budget (%4$d bytes).', static_site_importer_cli_request_bundle_mib( $bytes ), $bytes, static_site_importer_cli_request_bundle_mib( $maximum ), $maximum )
-		);
-	}
-
-	/** Format a byte count as whole or one-decimal MiB for an error message. */
-	function static_site_importer_cli_request_bundle_mib( int $bytes ): string {
-		$decimals = 0 === $bytes % 1048576 ? 0 : 1;
-		return number_format( $bytes / 1048576, $decimals ) . ' MiB';
-	}
-
-	/**
-	 * Address the bounded HTML assets Blocks Engine will expand into generated files.
-	 *
-	 * This reserves budget against what Blocks Engine actually emits, so it
-	 * mirrors ArtifactNormalizer: an inline style needs CSS content and a CSS
-	 * `type`, an inline script needs an executable `type` and its own body
-	 * rather than a `src`, and expansions are content-addressed, so a body
-	 * repeated across pages is one generated file. Each key names one file; the
-	 * caller reserves a slot per distinct key.
-	 *
-	 * @return list<string>
-	 */
-	function static_site_importer_cli_inline_expansion_keys( string $path ): array {
-		$content = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a verified, bounded CLI request-bundle file.
-		if ( false === $content ) {
-			// ssi-error-class: operational
-			throw new RuntimeException( 'The request-bundle HTML payload is unavailable.' );
-		}
-		return array_merge(
-			static_site_importer_cli_inline_style_expansion_keys( $content, $path ),
-			static_site_importer_cli_inline_script_expansion_keys( $content )
-		);
-	}
-
-	/** Content address of one generated file, as Blocks Engine addresses it. */
-	function static_site_importer_cli_inline_expansion_key( string $intent, string $type, string $body ): string {
-		return hash( 'sha256', $intent . "\0" . $type . "\0" . str_replace( array( "\r\n", "\r" ), "\n", $body ) );
-	}
-
-	/**
-	 * Address the inline stylesheets Blocks Engine will expand out of an HTML payload.
-	 *
-	 * @return list<string>
-	 */
-	function static_site_importer_cli_inline_style_expansion_keys( string $content, string $path ): array {
-		$keys = array();
-		foreach ( StyleTagScanner::scan( $content ) as $style ) {
-			$css  = trim( (string) $style['content'] );
-			$type = StyleTagScanner::attribute( (string) $style['attributes'], 'type' );
-			if ( '' === $css || ! StyleTagScanner::isCssType( $type ) ) {
-				continue;
-			}
-			$keys[] = static_site_importer_cli_inline_expansion_key( 'style', $type, $css );
-		}
-
-		// Spacing authored inline on <body> is carried as generated CSS: its own
-		// file when the document has no inline stylesheet, otherwise merged into
-		// the last one. Either way that file is specific to this page.
-		if ( static_site_importer_cli_inline_body_spacing_present( $content ) ) {
-			$keys[ max( 0, count( $keys ) - 1 ) ] = 'page-body-style:' . $path;
-		}
-		return array_values( $keys );
-	}
-
-	/** Does inline `<body>` spacing exist that Blocks Engine carries as generated CSS? */
-	function static_site_importer_cli_inline_body_spacing_present( string $content ): bool {
-		if ( 1 !== preg_match( '/<body\b[^>]*\sstyle\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $content, $matches ) ) {
-			return false;
-		}
-		$style = html_entity_decode( '' !== $matches[1] ? $matches[1] : ( $matches[2] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		if ( '' === trim( $style ) || preg_match( '/[{}<>]/', $style ) ) {
-			return false;
-		}
-		foreach ( explode( ';', $style ) as $declaration ) {
-			$parts = explode( ':', $declaration, 2 );
-			if ( 2 !== count( $parts ) ) {
-				continue;
-			}
-			if ( '' !== trim( $parts[1] ) && 1 === preg_match( '/^(?:margin|padding)(?:-(?:top|right|bottom|left))?$/', strtolower( trim( $parts[0] ) ) ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * Address the inline scripts Blocks Engine will expand out of an HTML payload.
-	 *
-	 * @return list<string>
-	 */
-	function static_site_importer_cli_inline_script_expansion_keys( string $content ): array {
-		$keys = array();
-		foreach ( HtmlTagScanner::scan( $content, 'script' ) as $script ) {
-			$attributes = $script['attributes'];
-			$body       = trim( $script['content'] );
-			$type       = StyleTagScanner::attribute( $attributes, 'type' );
-			if ( '' === $body
-				|| '' !== StyleTagScanner::attribute( $attributes, 'src' )
-				|| ! static_site_importer_cli_is_executable_script_type( $type ) ) {
-				continue;
-			}
-			$keys[] = static_site_importer_cli_inline_expansion_key( 'behavior', $type, $body );
-		}
-		return $keys;
-	}
-
-	/** Does a `<script>`'s `type` mark a body Blocks Engine expands into a file? */
-	function static_site_importer_cli_is_executable_script_type( string $type ): bool {
-		$type = strtolower( trim( $type ) );
-		return '' === $type || in_array( $type, array( 'module', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript' ), true );
-	}
-
-	/**
-	 * Project a local source tree as metadata-only payload references.
-	 *
-	 * When `$report_root` is given (a capture directory whose website tree is
-	 * `$directory`), declared reports are read from that root at their
-	 * root-relative paths instead of from the website tree.
-	 *
-	 * @param array<mixed> $declared_reports Capture reports the source manifest declares.
-	 */
-	function static_site_importer_cli_request_bundle_files( string $directory, array $declared_reports = array(), string $report_root = '' ) {
-		if ( ! is_dir( $directory ) ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'A files request-bundle reference must resolve to a directory.' );
-		}
-		$queue_root     = is_file( $directory . '/media-queue.json' ) ? $directory : dirname( $directory );
-		$deferred       = Static_Site_Importer_Deferred_Media_Stage::queue( $queue_root );
-		$limits         = static_site_importer_cli_request_bundle_limits();
-		$reports        = static_site_importer_cli_request_bundle_declared_reports( $declared_reports );
-		$walk           = array( array( $directory, false ) );
-		$website_prefix = '';
-		if ( '' !== $report_root && $report_root !== $directory ) {
-			$walk           = array( array( $directory, true ) );
-			$website_root   = (string) realpath( $directory );
-			$website_prefix = str_starts_with( $website_root, $report_root . DIRECTORY_SEPARATOR ) ? str_replace( DIRECTORY_SEPARATOR, '/', substr( $website_root, strlen( $report_root ) + 1 ) ) . '/' : '';
-			foreach ( array_keys( $reports ) as $report_path ) {
-				$candidate = $report_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $report_path );
-				if ( ! file_exists( $candidate ) && ! is_link( $candidate ) ) {
-					continue;
-				}
-				$real = realpath( $candidate );
-				if ( is_link( $candidate ) || false === $real || ! is_file( $real ) || ! str_starts_with( $real, $report_root . DIRECTORY_SEPARATOR ) ) {
-					return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', sprintf( 'The capture report %s must be a regular file inside the capture.', $report_path ) );
-				}
-				$walk[] = array( $report_root, $report_path );
-			}
-		}
-		$files           = array();
-		$paths           = array();
-		$total_bytes     = 0;
-		$media_bytes     = 0;
-		$report_bytes    = 0;
-		$route_documents = 0;
-		$generated_files = array();
-		$media_files     = 0;
-		try {
-			$items = static function () use ( $walk ): Generator {
-				foreach ( $walk as list( $root, $selection ) ) {
-					if ( is_string( $selection ) ) {
-						// One capture report, read from the capture root.
-						yield array( new SplFileInfo( $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $selection ) ), $root, false );
-						continue;
-					}
-					$iterator = new RecursiveIteratorIterator(
-						new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ),
-						RecursiveIteratorIterator::LEAVES_ONLY
-					);
-					foreach ( $iterator as $item ) {
-						yield array( $item, $root, $selection );
-					}
-				}
-			};
-			foreach ( $items() as list( $item, $root, $reports_elsewhere ) ) {
-				if ( $item->isLink() ) {
-					return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'Request-bundle source trees must not contain symlinks.' );
-				}
-				if ( ! $item->isFile() || ! $item->isReadable() ) {
-					continue;
-				}
-				$absolute = $item->getRealPath();
-				$relative = false !== $absolute ? str_replace( DIRECTORY_SEPARATOR, '/', substr( $absolute, strlen( $root ) + 1 ) ) : '';
-				if ( isset( $deferred[ $relative ] ) || 'media-queue.json' === $relative ) {
-					continue;
-				}
-				// Declared reports come from the capture root, never the website tree,
-				// including a report that lives inside the website tree.
-				if ( $reports_elsewhere && ( static_site_importer_cli_request_bundle_is_declared_report( $relative, $reports ) || static_site_importer_cli_request_bundle_is_declared_report( $website_prefix . $relative, $reports ) ) ) {
-					continue;
-				}
-				if ( '' === $relative || ( function_exists( 'static_site_importer_rest_artifact_path' ) && '' === static_site_importer_rest_artifact_path( $relative ) ) ) {
-					continue;
-				}
-				if ( function_exists( 'static_site_importer_rest_should_include_artifact_file' ) && ! static_site_importer_rest_should_include_artifact_file( $relative ) ) {
-					continue;
-				}
-				// Static-content admission is decided once, where the artifact is
-				// frozen (Static_Site_Importer_Content_Policy::admit_artifact()).
-				$bytes           = $item->getSize();
-				$read_source     = static_site_importer_cli_request_bundle_is_read_source( $relative );
-				$report          = $read_source && static_site_importer_cli_request_bundle_is_declared_report( $relative, $reports );
-				$file_byte_limit = static_site_importer_cli_request_bundle_file_byte_limit( $relative, $limits, $media_bytes, $report_bytes, $reports );
-				if ( ! $read_source && $bytes > max( 0, $limits['max_media_total_bytes'] - $media_bytes ) ) {
-					return new WP_Error(
-						'static_site_importer_cli_request_bundle_media_total_too_large',
-						sprintf( 'The request bundle\'s media passes the %s media budget at %s. Capture large media sets with a media queue and import them with `wp static-site-importer media`.', static_site_importer_cli_request_bundle_mib( $limits['max_media_total_bytes'] ), $relative )
-					);
-				}
-				if ( $bytes > $file_byte_limit ) {
-					if ( $report ) {
-						return new WP_Error(
-							'static_site_importer_cli_request_bundle_report_file_too_large',
-							sprintf( 'The declared capture report %1$s exceeds the %2$s report limit.', $relative, static_site_importer_cli_request_bundle_mib( $file_byte_limit ) )
-						);
-					}
-					// ssi-error-class: operational
-					return new WP_Error(
-						$read_source ? 'static_site_importer_cli_request_bundle_file_too_large' : 'static_site_importer_cli_request_bundle_media_file_too_large',
-						sprintf(
-							$read_source ? 'A request-bundle source file exceeds the %s compiler limit.' : 'A request-bundle media file exceeds the %s media limit.',
-							static_site_importer_cli_request_bundle_mib( $file_byte_limit )
-						)
-					);
-				}
-				if ( $read_source && ! $report && $total_bytes + $bytes > $limits['max_total_bytes'] ) {
-					return new WP_Error( 'static_site_importer_cli_request_bundle_total_too_large', 'Request-bundle source files exceed the 256 MiB aggregate compiler limit.' );
-				}
-				$is_html           = ! $report && (bool) preg_match( '/\.html?$/i', $relative );
-				$inline_expansions = $is_html ? array_diff_key( array_flip( static_site_importer_cli_inline_expansion_keys( $absolute ) ), $generated_files ) : array();
-
-				$route_documents += $is_html ? 1 : 0;
-				// Media the compiler never opens has its own file budget; the
-				// file budget bounds what it parses.
-				$media = ! $read_source && ! $report;
-				if ( $media && $media_files + 1 > $limits['max_media_files'] ) {
-					return new WP_Error( 'static_site_importer_cli_request_bundle_media_file_limit_exceeded', 'Request-bundle media files exceed the 20,000-file compiler media limit.' );
-				}
-				if ( ! $media && count( $files ) - $media_files + 1 + count( $generated_files ) + count( $inline_expansions ) > $limits['max_files'] ) {
-					return new WP_Error( 'static_site_importer_cli_request_bundle_file_limit_exceeded', 'Request-bundle source files and reserved inline expansion files exceed the 5,000-file compiler limit.' );
-				}
-				$digest = hash_file( 'sha256', $absolute );
-				if ( false === $digest ) {
-					return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'A request-bundle source file could not be verified.' );
-				}
-				$id           = 'request-bundle-file:' . rawurlencode( $relative );
-				$paths[ $id ] = $absolute;
-				$files[]      = array(
-					'path'              => $relative,
-					'payload_reference' => array(
-						'schema' => 'blocks-engine/payload-reference/v1',
-						'id'     => $id,
-						'bytes'  => $bytes,
-						'sha256' => $digest,
-					),
-				);
-				if ( $deferred && preg_match( '/\.html?$/i', $relative ) ) {
-					$files[ array_key_last( $files ) ] = array(
-						'path'    => $relative,
-						'content' => Static_Site_Importer_Deferred_Media_Stage::source_references( (string) file_get_contents( $absolute ), $deferred ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded document only; never media bytes.
-					);
-				}
-				if ( $report ) {
-					$report_bytes += $bytes;
-				} elseif ( $read_source ) {
-					$total_bytes += $bytes;
-				} else {
-					$media_bytes += $bytes;
-					++$media_files;
-				}
-				$generated_files += $inline_expansions;
-			}
-		} catch ( UnexpectedValueException | RuntimeException $error ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', $error->getMessage() );
-		}
-		if ( empty( $files ) ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'The request-bundle source tree contains no static files.' );
-		}
-		$limits = static_site_importer_cli_request_bundle_limits( $route_documents );
-		if ( $report_bytes > $limits['max_report_total_bytes'] ) {
-			return static_site_importer_cli_request_bundle_report_total_error( $report_bytes, $limits['max_report_total_bytes'] );
-		}
-		usort( $files, static fn( array $left, array $right ): int => strcmp( $left['path'], $right['path'] ) );
-		return array(
-			'files'           => $files,
-			'compiler_limits' => array(
-				'max_files'              => count( $files ) - $media_files + count( $generated_files ),
-				'max_media_files'        => max( 1, $media_files ),
-				'max_file_bytes'         => $limits['max_file_bytes'],
-				'max_total_bytes'        => min( $limits['compiler_max_total_bytes'], $limits['max_total_bytes'] + min( $limits['generated_bytes_headroom'], $limits['max_total_bytes'] ) ),
-				'max_media_file_bytes'   => $limits['max_media_file_bytes'],
-				'max_media_total_bytes'  => $limits['max_media_total_bytes'],
-				'max_report_file_bytes'  => $limits['max_report_file_bytes'],
-				'max_report_total_bytes' => $limits['max_report_total_bytes'],
-			),
-			'payload_reader'  => new class( $paths ) implements \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader {
-				/** @param array<string,string> $paths */
-				public function __construct( private array $paths ) {}
-				public function read( array $reference ): string {
-					$id   = (string) $reference['id'];
-					$path = $this->paths[ $id ] ?? '';
-					$real = '' !== $path && ! is_link( $path ) ? realpath( $path ) : false;
-					$data = $path === $real ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a verified CLI request-bundle payload on demand.
-					if ( false === $data ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'The request-bundle payload is unavailable.' );
-					}
-					return $data;
-				}
-			},
-		);
 	}
 }
 
@@ -1058,172 +290,6 @@ if ( ! function_exists( 'static_site_importer_cli_capture_receipt' ) ) {
 		}
 		$receipt = json_decode( (string) file_get_contents( $receipt_path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads a bounded operator-staged capture receipt.
 		return is_array( $receipt ) && 'blocks-engine-capture/capture-receipt/v1' === ( $receipt['schema'] ?? null ) ? $receipt : null;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_capture_website_root' ) ) {
-	/**
-	 * Resolve a Blocks Engine capture directory to the website tree its receipt declares.
-	 *
-	 * A capture directory holds the raw capture bundle beside its portable
-	 * `websiteRoot` export; only the export is an importable site. Any other
-	 * directory is returned unchanged.
-	 *
-	 * @return string|WP_Error
-	 */
-	function static_site_importer_cli_capture_website_root( string $directory ) {
-		$receipt = static_site_importer_cli_capture_receipt( $directory );
-		if ( null === $receipt ) {
-			return $directory;
-		}
-		$root     = $receipt['websiteRoot'] ?? 'website';
-		$segments = is_string( $root ) ? explode( '/', $root ) : array( '' );
-		$resolved = realpath( $directory . DIRECTORY_SEPARATOR . ( is_string( $root ) ? $root : '' ) );
-		if ( array_intersect( $segments, array( '', '.', '..' ) ) || false === $resolved || ! str_starts_with( $resolved, $directory . DIRECTORY_SEPARATOR ) || ! is_dir( $resolved ) || is_link( $directory . DIRECTORY_SEPARATOR . $root ) ) {
-			return new WP_Error( 'static_site_importer_cli_capture_website_root_invalid', 'The capture receipt must declare websiteRoot as a website directory inside the capture.' );
-		}
-		return $resolved;
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_capture_receipt_reports' ) ) {
-	/**
-	 * The capture-root-relative report paths a capture receipt declares.
-	 *
-	 * Returns null when the directory is not a capture or its receipt declares
-	 * no `reports`; otherwise the safe-relative paths, normalized by the same
-	 * rules as a caller's `metadata.reports`.
-	 *
-	 * @return array<int,string>|null
-	 */
-	function static_site_importer_cli_capture_receipt_reports( string $directory ): ?array {
-		$receipt = static_site_importer_cli_capture_receipt( $directory );
-		if ( ! is_array( $receipt['reports'] ?? null ) ) {
-			return null;
-		}
-		return array_keys( static_site_importer_cli_request_bundle_declared_reports( $receipt['reports'] ) );
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_capture_receipt_source_url' ) ) {
-	/**
-	 * The http(s) URL a capture receipt records as its source, or ''.
-	 *
-	 * Captured pages keep links to their own site as absolute URLs; the
-	 * compiler resolves those against this origin only when it knows it.
-	 */
-	function static_site_importer_cli_capture_receipt_source_url( string $directory ): string {
-		$url   = static_site_importer_cli_capture_receipt( $directory )['source']['url'] ?? null;
-		$parts = is_string( $url ) ? parse_url( $url ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- CLI helpers run without WordPress URL helpers.
-		return is_array( $parts ) && in_array( strtolower( (string) ( $parts['scheme'] ?? '' ) ), array( 'http', 'https' ), true ) && '' !== (string) ( $parts['host'] ?? '' ) && ! isset( $parts['user'] ) ? $url : '';
-	}
-}
-
-if ( ! function_exists( 'static_site_importer_cli_prepare_request_bundle' ) ) {
-	/** Register the server-owned resolver for a source staged beside the explicit request. */
-	function static_site_importer_cli_prepare_request_bundle( array $input, string $request_path ) {
-		$source    = isset( $input['source'] ) && is_array( $input['source'] ) ? $input['source'] : array();
-		$reference = (string) ( $source['ref'] ?? '' );
-		if ( ! str_starts_with( $reference, 'request-bundle:' ) ) {
-			return $input;
-		}
-		$type = (string) ( $source['type'] ?? '' );
-		if ( ! in_array( $type, array( 'files', 'zip', 'figma' ), true ) ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_type_invalid', 'Request-bundle references support files, zip, and figma sources.' );
-		}
-		$resolved_path = static_site_importer_cli_request_bundle_path( $request_path, $reference );
-		if ( is_wp_error( $resolved_path ) ) {
-			return $resolved_path;
-		}
-		$metadata = isset( $source['metadata'] ) && is_array( $source['metadata'] ) ? $source['metadata'] : array();
-		// A source that declares its capture receipt as a report is already the
-		// staged artifact: the receipt sits beside the website tree, so its
-		// `websiteRoot` describes the original capture, not this directory.
-		$receipt_declared = isset( static_site_importer_cli_request_bundle_declared_reports( isset( $metadata['reports'] ) && is_array( $metadata['reports'] ) ? $metadata['reports'] : array() )['capture-receipt.json'] );
-		$report_root      = '';
-		if ( 'files' === $type && is_dir( $resolved_path ) && ! $receipt_declared ) {
-			$capture_root  = (string) realpath( $resolved_path );
-			$resolved_path = static_site_importer_cli_capture_website_root( $resolved_path );
-			if ( is_wp_error( $resolved_path ) ) {
-				return $resolved_path;
-			}
-			// A raw capture directory names its evidence sidecars in the receipt;
-			// a caller-declared `metadata.reports` always wins over it.
-			$capture_reports = ! isset( $metadata['reports'] ) ? static_site_importer_cli_capture_receipt_reports( $capture_root ) : null;
-			if ( null !== $capture_reports ) {
-				$metadata['reports'] = $capture_reports;
-				$report_root         = $capture_root;
-			}
-			// The capture's source origin travels as artifact provenance; a
-			// caller-declared one always wins over it.
-			$capture_source_url = static_site_importer_cli_capture_receipt_source_url( $capture_root );
-			if ( '' !== $capture_source_url && ! isset( $metadata['provenance']['source_url'] ) ) {
-				$metadata['provenance'] = array( 'source_url' => $capture_source_url ) + ( isset( $metadata['provenance'] ) && is_array( $metadata['provenance'] ) ? $metadata['provenance'] : array() );
-			}
-		}
-		$queue_root = isset( $capture_root ) ? $capture_root : dirname( $resolved_path );
-		if ( 'files' === $type && Static_Site_Importer_Deferred_Media_Stage::queue( $queue_root ) ) {
-			$input['source_metadata']['deferred_media'] = array( 'root' => $queue_root );
-		}
-		$bundle = 'files' === $type ? static_site_importer_cli_request_bundle_files( $resolved_path, isset( $metadata['reports'] ) && is_array( $metadata['reports'] ) ? $metadata['reports'] : array(), $report_root ) : null;
-		if ( '' !== $report_root && is_array( $bundle ) ) {
-			// Declare only the reports the capture actually holds.
-			$metadata['reports'] = array_values( array_intersect( $metadata['reports'], array_column( $bundle['files'], 'path' ) ) );
-		}
-		if ( is_wp_error( $bundle ) ) {
-			return $bundle;
-		}
-		if ( in_array( $type, array( 'zip', 'figma' ), true ) && ! is_file( $resolved_path ) ) {
-			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'A zip or figma request-bundle reference must resolve to a regular file.' );
-		}
-		if ( function_exists( 'add_filter' ) ) {
-			add_filter(
-				'static_site_importer_resolve_source_reference',
-				static function ( $resolved, string $candidate, string $candidate_type ) use ( $reference, $resolved_path, $type, $bundle, $metadata ) {
-					if ( null !== $resolved || $reference !== $candidate || $type !== $candidate_type ) {
-						return $resolved;
-					}
-					if ( 'files' === $type ) {
-						$metadata['compiler_limits'] = $bundle['compiler_limits'];
-						return array(
-							'source'         => array(
-								'type'     => 'files',
-								'files'    => $bundle['files'],
-								'metadata' => $metadata,
-							),
-							'payload_reader' => $bundle['payload_reader'],
-							'provenance'     => array( 'transport' => 'cli-request-bundle' ),
-						);
-					}
-					if ( 'figma' === $type ) {
-						return array(
-							'source'     => array(
-								'type'       => 'figma',
-								'figma_file' => array(
-									'name'        => basename( $resolved_path ),
-									'staged_path' => $resolved_path,
-								),
-							),
-							'provenance' => array( 'transport' => 'cli-request-bundle' ),
-						);
-					}
-					return array(
-						'source'     => array(
-							'type' => 'zip',
-							'zip'  => array(
-								'name'        => basename( $resolved_path ),
-								'staged_path' => $resolved_path,
-							),
-						),
-						'provenance' => array( 'transport' => 'cli-request-bundle' ),
-					);
-				},
-				10,
-				3
-			);
-		}
-		$input['_cli_request_bundle_dir'] = realpath( dirname( $request_path ) );
-		return $input;
 	}
 }
 
@@ -1261,15 +327,185 @@ if ( ! function_exists( 'static_site_importer_cli_apply_import_id' ) ) {
 		if ( '' === $import_id ) {
 			return $input;
 		}
-		$type   = (string) ( $input['source']['type'] ?? '' );
-		$source = array(
+		$original = $input['source'] ?? $input['plan']['source'] ?? array();
+		$type     = (string) ( $original['type'] ?? '' );
+		$source   = array(
 			'type'      => $type,
 			'import_id' => $import_id,
 		);
 		if ( 'url' === $type ) {
-			$source['url'] = (string) ( $input['source']['url'] ?? '' );
+			$source['url'] = (string) ( $original['url'] ?? $original['provenance']['url'] ?? '' );
 		}
 		$input['source'] = $source;
+		return $input;
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_cli_read_site_artifact' ) ) {
+	/**
+	 * Read a site artifact JSON object from an operator-supplied file.
+	 *
+	 * @return array<string,mixed>|WP_Error
+	 */
+	function static_site_importer_cli_read_site_artifact( string $path ) {
+		$raw      = is_file( $path ) && is_readable( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads an operator-supplied site artifact.
+		$artifact = is_string( $raw ) ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $artifact ) || ( array() !== $artifact && array_is_list( $artifact ) ) ) {
+			return new WP_Error( 'static_site_importer_cli_artifact_invalid', sprintf( 'The site artifact must be a readable JSON object: %s', $path ) );
+		}
+		return $artifact;
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_cli_site_artifact_title' ) ) {
+	/**
+	 * The site title a site artifact declares: `site_title`, `title`, `name`, then `provenance.title`.
+	 *
+	 * @param array<string,mixed> $artifact
+	 */
+	function static_site_importer_cli_site_artifact_title( array $artifact ): string {
+		$provenance = isset( $artifact['provenance'] ) && is_array( $artifact['provenance'] ) ? $artifact['provenance'] : array();
+		foreach ( array( $artifact['site_title'] ?? null, $artifact['title'] ?? null, $artifact['name'] ?? null, $provenance['title'] ?? null ) as $candidate ) {
+			if ( is_string( $candidate ) && '' !== trim( $candidate ) ) {
+				return trim( $candidate );
+			}
+		}
+		return '';
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_cli_path_import_input' ) ) {
+	/**
+	 * Build the import request for `wp static-site-importer import <path>`.
+	 *
+	 * SSI classifies the source and applies its own import defaults, so every
+	 * host that passes a path imports the same way. The caller supplies host
+	 * facts only: name, site title, slug, source URL, deadline, overwrite and
+	 * activation. Sources:
+	 * - a Data Liberation capture root (its `capture-receipt.json` carries the
+	 *   capture receipt schema): only the receipt, its `websiteRoot` and the
+	 *   reports it declares are read;
+	 * - a directory holding a `blocks-engine/php-transformer/site-artifact/v1`
+	 *   `artifact.json`, or a bare `.json` site artifact;
+	 * - a `.zip` archive, a single file, or a plain directory.
+	 *
+	 * @param array<string,mixed> $assoc_args
+	 * @return array<string,mixed>|WP_Error
+	 */
+	function static_site_importer_cli_path_import_input( string $path, array $assoc_args ) {
+		if ( preg_match( '#^https?://#i', $path ) ) {
+			return new WP_Error( 'static_site_importer_cli_source_unsupported', 'A remote URL is not a source path. Capture it with Data Liberation and import the capture directory, or use --url=<url>.' );
+		}
+		$real = realpath( $path );
+		if ( false === $real ) {
+			return new WP_Error( 'static_site_importer_cli_source_not_found', sprintf( 'Import source not found: %s', $path ) );
+		}
+
+		$title    = '';
+		$artifact = null;
+		$bundle   = null;
+		$files    = null;
+		if ( is_dir( $real ) ) {
+			$artifact_path = $real . DIRECTORY_SEPARATOR . 'artifact.json';
+			if ( is_file( $artifact_path ) ) {
+				$candidate = static_site_importer_cli_read_site_artifact( $artifact_path );
+				if ( is_wp_error( $candidate ) ) {
+					return $candidate;
+				}
+				if ( 'blocks-engine/php-transformer/site-artifact/v1' === ( $candidate['schema'] ?? null ) ) {
+					$artifact = $candidate;
+				}
+			}
+			if ( null === $artifact ) {
+				$receipt = static_site_importer_cli_capture_receipt( $real );
+				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
+					$title = trim( $receipt['title'] );
+				}
+				if ( null === $receipt && array() === array_diff( (array) scandir( $real ), array( '.', '..' ) ) ) {
+					return new WP_Error( 'static_site_importer_cli_source_empty', sprintf( 'Import source directory is empty: %s', $path ) );
+				}
+				// A capture root resolves to its receipt's websiteRoot and declared
+				// reports when the request bundle is prepared; evidence trees beside
+				// them are never read.
+				$bundle = 'files';
+			}
+		} elseif ( is_file( $real ) ) {
+			$extension = strtolower( pathinfo( $real, PATHINFO_EXTENSION ) );
+			if ( 'json' === $extension ) {
+				$artifact = static_site_importer_cli_read_site_artifact( $real );
+				if ( is_wp_error( $artifact ) ) {
+					return $artifact;
+				}
+			} elseif ( 'zip' === $extension ) {
+				$bundle = 'zip';
+			} elseif ( 'fig' === $extension ) {
+				return new WP_Error( 'static_site_importer_cli_source_unsupported', 'Figma files are imported with --request; see the Figma guide.' );
+			} else {
+				$files = array(
+					array(
+						'path'           => basename( $real ),
+						'content_base64' => base64_encode( (string) file_get_contents( $real ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- CLI reads one operator-supplied source file into the files source contract.
+					),
+				);
+			}
+		} else {
+			return new WP_Error( 'static_site_importer_cli_source_unsupported', sprintf( 'Import source must be a file or directory: %s', $path ) );
+		}
+
+		$input = array( 'operation' => 'apply' );
+		if ( is_array( $artifact ) ) {
+			$title    = static_site_importer_cli_site_artifact_title( $artifact );
+			$metadata = $artifact;
+			// The artifact's own theme_materialization is not honored: SSI's
+			// default theme materialization applies to every host.
+			unset( $metadata['schema'], $metadata['entrypoint'], $metadata['files'], $metadata['theme_materialization'] );
+			$input['source'] = array(
+				'type'       => 'files',
+				'entrypoint' => is_string( $artifact['entrypoint'] ?? null ) ? $artifact['entrypoint'] : '',
+				'files'      => is_array( $artifact['files'] ?? null ) ? $artifact['files'] : array(),
+				'metadata'   => $metadata,
+			);
+		} elseif ( null !== $files ) {
+			$input['source'] = array(
+				'type'  => 'files',
+				'files' => $files,
+			);
+		} else {
+			$input['source'] = array(
+				'type' => $bundle,
+				'ref'  => 'request-bundle:' . basename( $real ),
+			);
+		}
+
+		$name       = isset( $assoc_args['name'] ) ? trim( (string) $assoc_args['name'] ) : '';
+		$site_title = isset( $assoc_args['site-title'] ) ? trim( (string) $assoc_args['site-title'] ) : '';
+		$site_title = '' !== $site_title ? $site_title : ( '' !== $name ? $name : $title );
+		$source_url = isset( $assoc_args['source-url'] ) ? trim( (string) $assoc_args['source-url'] ) : '';
+		$input     += array_filter(
+			array(
+				'name'       => $name,
+				'site_title' => $site_title,
+				'slug'       => isset( $assoc_args['slug'] ) ? (string) $assoc_args['slug'] : '',
+				'report'     => isset( $assoc_args['report'] ) ? (string) $assoc_args['report'] : '',
+			),
+			static fn ( string $value ): bool => '' !== $value
+		);
+
+		$input['activate']        = ! isset( $assoc_args['activate'] ) || false !== $assoc_args['activate'];
+		$input['overwrite']       = isset( $assoc_args['overwrite'] ) && false !== $assoc_args['overwrite'];
+		$input['source_metadata'] = array(
+			'source'      => 'static-site-importer-cli-path',
+			'source_path' => '' !== $source_url ? $source_url : $real,
+		);
+		if ( isset( $assoc_args['deadline-seconds'] ) ) {
+			$input['import_deadline_seconds'] = $assoc_args['deadline-seconds'];
+		}
+
+		if ( null !== $bundle ) {
+			// The request bundle resolves beside the source; nothing is written
+			// at this path, only its directory is used.
+			return Static_Site_Importer_Request_Bundle::prepare( $input, dirname( $real ) . DIRECTORY_SEPARATOR . 'import-request.json' );
+		}
 		return $input;
 	}
 }
@@ -1283,20 +519,26 @@ if ( ! function_exists( 'static_site_importer_cli_import_input' ) ) {
 	 * @return array<string,mixed>|WP_Error
 	 */
 	function static_site_importer_cli_import_input( array $args, array $assoc_args ) {
-		unset( $args );
+		$path        = isset( $args[0] ) ? (string) $args[0] : '';
+		$has_path    = '' !== $path;
 		$has_request = isset( $assoc_args['request'] );
 		$has_url     = isset( $assoc_args['url'] );
 		$has_plan    = isset( $assoc_args['plan'] );
-		if ( (int) $has_request + (int) $has_url + (int) $has_plan > 1 ) {
-			return new WP_Error( 'static_site_importer_cli_request_conflict', 'Provide exactly one of --request, --url, or --plan.' );
+		if ( (int) $has_path + (int) $has_request + (int) $has_url + (int) $has_plan > 1 ) {
+			return new WP_Error( 'static_site_importer_cli_request_conflict', 'Provide exactly one of <path>, --request, --url, or --plan.' );
 		}
-		if ( $has_request ) {
+		if ( $has_path ) {
+			$input = static_site_importer_cli_path_import_input( $path, $assoc_args );
+			if ( is_wp_error( $input ) ) {
+				return $input;
+			}
+		} elseif ( $has_request ) {
 			$request_path = (string) $assoc_args['request'];
 			$input        = static_site_importer_cli_read_request_json( $request_path );
 			if ( is_wp_error( $input ) ) {
 				return $input;
 			}
-			$input = static_site_importer_cli_prepare_request_bundle( $input, $request_path );
+			$input = Static_Site_Importer_Request_Bundle::prepare( $input, $request_path );
 			if ( is_wp_error( $input ) ) {
 				return $input;
 			}
@@ -1321,7 +563,7 @@ if ( ! function_exists( 'static_site_importer_cli_import_input' ) ) {
 				'url'  => $url,
 			);
 		} else {
-			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires --request=<readable JSON request file>.' );
+			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires a source <path> or --request=<readable JSON request file>.' );
 		}
 		$operation = (string) ( $input['operation'] ?? 'apply' );
 		if ( ! in_array( $operation, array( 'plan', 'apply' ), true ) ) {
@@ -1350,17 +592,25 @@ if ( ! function_exists( 'static_site_importer_cli_import_receipt' ) ) {
 	 * @param array<string,mixed> $result
 	 * @return array<string,mixed>
 	 */
-	function static_site_importer_cli_import_receipt( array $result, int $steps ): array {
+	function static_site_importer_cli_import_receipt( array $result, int $steps, string $resume_command = '' ): array {
 		if ( ! empty( $result['continuation'] ) ) {
 			$result = static_site_importer_cli_import_error( 'static_site_importer_cli_nonterminal_receipt', 'A continuation is not a terminal import receipt.' );
 		}
 		$success = ! empty( $result['success'] ) && empty( $result['continuation'] );
-		return array(
+		$receipt = array(
 			'schema'   => 'static-site-importer/import-cli-receipt/v1',
 			'status'   => $success ? 'completed' : 'failed',
 			'steps'    => $steps,
 			'response' => $result,
 		);
+		// A failure that left a durable, resumable run names the exact command
+		// that continues it.
+		$data      = is_array( $result['error']['data'] ?? null ) ? $result['error']['data'] : array();
+		$import_id = (string) ( $data['import_id'] ?? '' );
+		if ( ! $success && '' !== $resume_command && '' !== $import_id && true === ( $data['resumable'] ?? false ) ) {
+			$receipt['resume_command'] = str_replace( '<import-id>', $import_id, $resume_command );
+		}
+		return $receipt;
 	}
 }
 
@@ -1845,7 +1095,7 @@ if ( ! function_exists( 'static_site_importer_cli_run_import_host' ) ) {
 				}
 			}
 			if ( empty( $result['continuation'] ) ) {
-				return static_site_importer_cli_import_receipt( $result, $steps );
+				return static_site_importer_cli_import_receipt( $result, $steps, $resume_command );
 			}
 			$import_id = (string) ( $result['import_id'] ?? '' );
 			if ( '' === $import_id ) {
@@ -1862,31 +1112,37 @@ if ( ! function_exists( 'static_site_importer_cli_run_import_host' ) ) {
 			$fingerprint = $next;
 			if ( $stalled >= static_site_importer_cli_import_stall_limit() ) {
 				return static_site_importer_cli_import_receipt(
-					static_site_importer_cli_import_error( 'static_site_importer_cli_continuation_stalled', 'The import stopped advancing across consecutive continuation steps.' ),
-					$steps
+					static_site_importer_cli_import_resumable_error( 'static_site_importer_cli_continuation_stalled', 'The import stopped advancing across consecutive continuation steps.', $import_id ),
+					$steps,
+					$resume_command
 				);
 			}
 			$input    = static_site_importer_cli_next_import_input( $input, $result );
 			$previous = $result;
 		}
 		return static_site_importer_cli_import_receipt(
-			static_site_importer_cli_import_error( 'static_site_importer_cli_continuation_bound_exceeded', 'The import exceeded its operator step bound.' ),
-			$max_steps
+			static_site_importer_cli_import_resumable_error( 'static_site_importer_cli_continuation_bound_exceeded', 'The import exceeded its operator step bound.', (string) ( $previous['import_id'] ?? '' ) ),
+			$max_steps,
+			$resume_command
 		);
 	}
 }
 
 if ( ! function_exists( 'static_site_importer_cli_import_resume_command' ) ) {
 	/** Build the exact command that resumes a durable CLI import. */
-	function static_site_importer_cli_import_resume_command( array $assoc_args, string $import_id ): string {
+	function static_site_importer_cli_import_resume_command( array $assoc_args, string $import_id, array $args = array() ): string {
 		$parts = array( 'wp', 'static-site-importer', 'import' );
+		foreach ( array_slice( $args, 0, 1 ) as $path ) {
+			$real    = realpath( (string) $path );
+			$parts[] = escapeshellarg( false === $real ? (string) $path : $real );
+		}
 		foreach ( $assoc_args as $key => $value ) {
 			// `state` is the externally driven mode's own bookkeeping; a durable
 			// resume command carries the import id instead.
 			if ( in_array( $key, array( 'import-id', 'max-steps', 'single-step', 'state' ), true ) ) {
 				continue;
 			}
-			$parts[] = is_bool( $value ) ? '--' . $key : '--' . $key . '=' . escapeshellarg( (string) $value );
+			$parts[] = is_bool( $value ) ? ( $value ? '--' : '--no-' ) . $key : '--' . $key . '=' . escapeshellarg( (string) $value );
 		}
 		$parts[] = '--import-id=' . $import_id;
 		return implode( ' ', $parts );
@@ -1895,12 +1151,16 @@ if ( ! function_exists( 'static_site_importer_cli_import_resume_command' ) ) {
 
 if ( ! function_exists( 'static_site_importer_cli_emit_import_receipt' ) ) {
 	/** @param array<string,mixed> $receipt */
-	function static_site_importer_cli_emit_import_receipt( array $receipt ): void {
+	function static_site_importer_cli_emit_import_receipt( array $receipt, string $receipt_path = '' ): void {
 		$json = wp_json_encode( $receipt, JSON_UNESCAPED_SLASHES );
 		if ( false === $json ) {
 			WP_CLI::error( 'Failed to encode import receipt.' );
 		}
 		WP_CLI::line( (string) $json );
+		// --receipt=<file> hands the same receipt to the host without output scraping.
+		if ( '' !== $receipt_path && false === file_put_contents( $receipt_path, $json . "\n" ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Writes the operator-requested CLI receipt file.
+			WP_CLI::error( sprintf( 'Failed to write the import receipt to %s.', $receipt_path ) );
+		}
 		if ( 'completed' !== ( $receipt['status'] ?? '' ) ) {
 			WP_CLI::halt( 1 );
 		}
@@ -1933,15 +1193,17 @@ if ( ! function_exists( 'static_site_importer_cli_emit_import_step' ) ) {
 }
 
 if ( ! function_exists( 'static_site_importer_cli_import_command' ) ) {
-	/** Canonical host command for static-site-importer/import. */
+	/** Canonical host command for static-site-importer/import: `import <path>` with host facts, or `--request`, `--url` or `--plan`. */
 	function static_site_importer_cli_import_command( array $args, array $assoc_args ): void {
-		$input = static_site_importer_cli_import_input( $args, $assoc_args );
+		$receipt_path = isset( $assoc_args['receipt'] ) ? (string) $assoc_args['receipt'] : '';
+		$input        = static_site_importer_cli_import_input( $args, $assoc_args );
 		if ( is_wp_error( $input ) ) {
 			static_site_importer_cli_emit_import_receipt(
 				static_site_importer_cli_import_receipt(
 					static_site_importer_cli_import_error( (string) $input->get_error_code(), $input->get_error_message() ),
 					0
-				)
+				),
+				$receipt_path
 			);
 			return;
 		}
@@ -1966,7 +1228,7 @@ if ( ! function_exists( 'static_site_importer_cli_import_command' ) ) {
 			return;
 		}
 		$max_steps      = isset( $assoc_args['max-steps'] ) ? (int) $assoc_args['max-steps'] : 0;
-		$resume_command = static_site_importer_cli_import_resume_command( $assoc_args, '<import-id>' );
+		$resume_command = static_site_importer_cli_import_resume_command( $assoc_args, '<import-id>', $args );
 		static_site_importer_cli_emit_import_receipt(
 			static_site_importer_cli_run_import_host(
 				$input,
@@ -1974,7 +1236,8 @@ if ( ! function_exists( 'static_site_importer_cli_import_command' ) ) {
 				$max_steps,
 				'static_site_importer_cli_emit_import_progress',
 				$resume_command
-			)
+			),
+			$receipt_path
 		);
 	}
 }

@@ -107,6 +107,15 @@ if ( ! class_exists( 'Static_Site_Importer_Theme_Generator' ) ) {
 	}
 }
 
+class Static_Site_Importer_Direct_Artifact_Import {
+	public static array $last_args = array();
+	public static function find_resumable( ...$unused ): string { return ''; }
+	public static function start( array $artifact, array $args ): array {
+		self::$last_args = $args;
+		return array( 'success' => true );
+	}
+}
+
 require_once dirname( __DIR__ ) . '/includes/rest.php';
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-website-artifact-import-input.php';
@@ -145,11 +154,10 @@ $input  = array(
 	'allow_missing_jetpack'                => true,
 	'allow_omitted_pages'                  => true,
 	'materialize_dependencies'             => false,
-	'runtime_lifecycle_phase'              => 'resume',
+	'runtime_lifecycle_phase'              => 'prepare',
 	'runtime_lifecycle_request_id'         => 'prepared-request',
 	'runtime_lifecycle_checkpoint'         => '0123456789abcdef0123456789abcdef',
 	'require_proven_dynamic_client_assets' => false,
-	'seed_entities'                        => true,
 	'products_manifest'                    => array( 'products' => array() ),
 	'commerce_context'                     => array( 'currency' => 'USD' ),
 	'write_theme_report_artifacts'         => true,
@@ -190,7 +198,7 @@ static_site_importer_ability_import(
 		)
 	)
 );
-$direct_entrypoint = Static_Site_Importer_Theme_Generator::$last_args;
+$direct_entrypoint = Static_Site_Importer_Direct_Artifact_Import::$last_args;
 
 foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES ) as $field ) {
 	$assert( array_key_exists( $field, $direct ), 'normalizer-covers-schema-' . $field );
@@ -223,7 +231,7 @@ $cli_result = static_site_importer_cli_import(
 	)
 );
 $assert( ! empty( $cli_result['success'] ), 'cli-report-output-seam-succeeds' );
-$assert( $cli_report === ( Static_Site_Importer_Theme_Generator::$last_args['report'] ?? '' ), 'cli-report-output-seam-forwards-only-internally' );
+$assert( $cli_report === ( Static_Site_Importer_Direct_Artifact_Import::$last_args['report'] ?? '' ), 'cli-report-output-seam-forwards-only-internally' );
 
 $url_method = new ReflectionMethod( Static_Site_Importer_URL_Import_Runtime::class, 'import_args' );
 $url        = $url_method->invoke(

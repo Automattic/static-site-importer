@@ -283,27 +283,22 @@ if ( ! function_exists( 'static_site_importer_source_runtime' ) ) {
 }
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-exporter.php';
+class Static_Site_Importer_Direct_Artifact_Import {
+	public static array $last_artifact = array();
+	public static array $last_args = array();
+
+	public static function find_resumable( ...$unused ): string { return ''; }
+	public static function start( array $artifact, array $args ): array {
+		self::$last_artifact = $artifact;
+		self::$last_args = $args;
+		return array( 'success' => true );
+	}
+}
+function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000001'; }
 require_once dirname( __DIR__ ) . '/includes/abilities.php';
 
 $theme_generator_source = file_get_contents( dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-generator.php' );
 $theme_exporter_source  = file_get_contents( dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-exporter.php' );
-
-if ( ! class_exists( 'Static_Site_Importer_Theme_Generator' ) ) {
-	class Static_Site_Importer_Theme_Generator {
-		public static array $last_artifact = array();
-		public static array $last_args = array();
-
-		public static function import_website_artifact( array $artifact, array $args = array() ): array {
-			self::$last_artifact = $artifact;
-			self::$last_args = $args;
-
-			return array(
-				'theme_slug' => 'fixture-theme',
-				'report'     => array(),
-			);
-		}
-	}
-}
 
 $result = static_site_importer_ability_export_theme(
 	array(
@@ -410,10 +405,10 @@ $import_result = static_site_importer_ability_import(
 	)
 );
 $assert( true === ( $import_result['success'] ?? false ), 'ability-imports-website-artifact' );
-$assert( 'blocks-engine/php-transformer/site-artifact/v1' === ( Static_Site_Importer_Theme_Generator::$last_artifact['schema'] ?? '' ), 'ability-import-website-artifact-schema' );
-$assert( 'website/index.html' === ( Static_Site_Importer_Theme_Generator::$last_artifact['entrypoint'] ?? '' ), 'ability-import-website-artifact-entrypoint' );
-$assert( 'Fixture Site' === ( Static_Site_Importer_Theme_Generator::$last_args['site_title'] ?? '' ), 'ability-import-website-artifact-forwards-site-title' );
-$assert( 'draft' === ( Static_Site_Importer_Theme_Generator::$last_args['stale_page_action'] ?? '' ), 'ability-import-website-artifact-forwards-stale-page-action' );
+$assert( 'blocks-engine/php-transformer/site-artifact/v1' === ( Static_Site_Importer_Direct_Artifact_Import::$last_artifact['schema'] ?? '' ), 'ability-import-website-artifact-schema' );
+$assert( 'website/index.html' === ( Static_Site_Importer_Direct_Artifact_Import::$last_artifact['entrypoint'] ?? '' ), 'ability-import-website-artifact-entrypoint' );
+$assert( 'Fixture Site' === ( Static_Site_Importer_Direct_Artifact_Import::$last_args['site_title'] ?? '' ), 'ability-import-website-artifact-forwards-site-title' );
+$assert( 'draft' === ( Static_Site_Importer_Direct_Artifact_Import::$last_args['stale_page_action'] ?? '' ), 'ability-import-website-artifact-forwards-stale-page-action' );
 $export_format_conversion_calls = array_filter(
 	$GLOBALS['ssi_export_format_conversion_calls'],
 	static fn ( array $call ): bool => 'blocks' === $call[0] && 'html' === $call[1]

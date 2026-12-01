@@ -3,7 +3,7 @@
  * Theme-independence outcome collector.
  *
  * Execute inside the imported WordPress runtime; return JSON, not rendered
- * output. The caller (see docs/existing-runtime-acceptance.md, "Theme
+ * output. The caller (see docs/lab/existing-runtime-acceptance.md, "Theme
  * independence evidence") owns transport, exactly as for
  * lib/outcome-inventory.php. The snapshot records every fact #2430 assigns to
  * a native WordPress owner — content, routes, redirects, menus, media, site

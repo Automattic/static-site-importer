@@ -47,41 +47,45 @@ final class Static_Site_Importer_Redirects_Manifest {
 			}
 			$aliases = array_merge( $aliases, self::parse( (string) $content ) );
 		}
-		// A served HTML file and its directory default document name the same
-		// page. Collapse before compilation assigns a collision suffix; retain
-		// the other served address through the existing alias contract.
-		$by_path = array();
+		// Served HTML documents whose public routes are one WordPress route
+		// (`x.html` beside `x/index.html`, or `video/index.html` beside
+		// `Video/index.htm`) name the same page. Collapse before compilation
+		// assigns a collision suffix; retain the other served address through
+		// the existing alias contract.
+		$groups = array();
 		foreach ( $kept as $index => $file ) {
-			if ( is_array( $file ) && is_string( $file['path'] ?? null ) ) {
-				$by_path[ $file['path'] ] = $index;
+			$path = is_array( $file ) && is_string( $file['path'] ?? null ) ? $file['path'] : '';
+			// Explicit producer routes are authoritative, not inferred aliases.
+			if ( ! preg_match( '/\.html?$/i', $path ) || ! empty( $file['metadata']['route_path'] ) ) {
+				continue;
 			}
+			$groups[ self::served_route_key( $path ) ][] = $index;
 		}
 		$removed = array();
 		$targets = array();
-		foreach ( $by_path as $path => $index ) {
-			if ( ! preg_match( '#^(.+)/index\.html?$#', $path, $match ) ) {
+		$entry   = $artifact['entry_path'] ?? '';
+		foreach ( $groups as $indexes ) {
+			if ( count( $indexes ) < 2 ) {
 				continue;
 			}
-			foreach ( array( '.html', '.htm' ) as $extension ) {
-				$flat = $match[1] . $extension;
-				if ( ! isset( $by_path[ $flat ] ) ) {
-					continue;
+			usort(
+				$indexes,
+				static function ( int $a, int $b ) use ( $kept, $entry ): int {
+					$rank_a   = self::canonical_rank( $kept[ $a ]['path'], $entry );
+					$rank_b   = self::canonical_rank( $kept[ $b ]['path'], $entry );
+					$rank_a[] = $a;
+					$rank_b[] = $b;
+					return $rank_a <=> $rank_b;
 				}
-				// Explicit producer routes are authoritative, not inferred aliases.
-				if ( ! empty( $kept[ $index ]['metadata']['route_path'] ) || ! empty( $kept[ $by_path[ $flat ] ]['metadata']['route_path'] ) ) {
-					continue;
-				}
-				$target = $path;
-				$source = $flat;
-				if ( ( $artifact['entry_path'] ?? '' ) === $flat ) {
-					$target = $flat;
-					$source = $path;
-				}
-				$targets[ Static_Site_Importer_Source_Route::public_source_route( $source ) ] = Static_Site_Importer_Source_Route::public_source_route( $target );
-				$removed[ $by_path[ $source ] ] = true;
-				$aliases[]                      = array(
-					'from' => Static_Site_Importer_Source_Route::public_source_route( $source ),
-					'to'   => Static_Site_Importer_Source_Route::public_source_route( $target ),
+			);
+			$target = Static_Site_Importer_Source_Route::public_source_route( $kept[ array_shift( $indexes ) ]['path'] );
+			foreach ( $indexes as $index ) {
+				$source             = Static_Site_Importer_Source_Route::public_source_route( $kept[ $index ]['path'] );
+				$targets[ $source ] = $target;
+				$removed[ $index ]  = true;
+				$aliases[]          = array(
+					'from' => $source,
+					'to'   => $target,
 				);
 			}
 		}
@@ -246,6 +250,33 @@ final class Static_Site_Importer_Redirects_Manifest {
 		}
 		$artifact['files'] = $files;
 		return $artifact;
+	}
+
+	/**
+	 * The WordPress route a served HTML document answers, after case folding
+	 * and default-document (`index.html` / `index.htm`) normalization.
+	 */
+	private static function served_route_key( string $path ): string {
+		$route = Static_Site_Importer_Source_Route::public_source_route( $path );
+		$route = (string) preg_replace( '#(^|/)index\.html?$#i', '', $route );
+		$route = (string) preg_replace( '#\.html?$#i', '', $route );
+		return mb_strtolower( trim( rawurldecode( $route ), '/' ) );
+	}
+
+	/**
+	 * Which twin keeps the page: the entry document, then a directory default
+	 * document, then an already lower-case route, then `.html` over `.htm`.
+	 *
+	 * @return array<int,int>
+	 */
+	private static function canonical_rank( string $path, string $entry ): array {
+		$route = Static_Site_Importer_Source_Route::public_source_route( $path );
+		return array(
+			$entry === $path ? 0 : 1,
+			preg_match( '#(^|/)index\.html?$#i', $route ) ? 0 : 1,
+			mb_strtolower( $route ) === $route ? 0 : 1,
+			preg_match( '/\.html$/i', $route ) ? 0 : 1,
+		);
 	}
 
 	private static function is_same_site_path( string $path ): bool {

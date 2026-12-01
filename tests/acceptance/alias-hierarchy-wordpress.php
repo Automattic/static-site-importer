@@ -147,7 +147,7 @@ $before   = array(
 	'theme'         => get_stylesheet(),
 	'front'         => get_option( 'page_on_front' ),
 );
-$failed   = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array(
+$failed   = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array(
 	'slug'                           => 'alias-hierarchy-neutral',
 	'overwrite'                      => true,
 	'activate'                       => true,

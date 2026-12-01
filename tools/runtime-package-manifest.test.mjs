@@ -32,13 +32,13 @@ test("website artifact import profile is complete and capability scoped", async 
   }])
   assert.deepEqual(
     homeboy.scopes?.release?.include,
-    [],
-    "Homeboy release coverage must clear inherited source selectors",
+    ["composer.json", "composer.lock", "includes/", "runtime-package-manifest.json", "static-site-importer.php"],
+    "Homeboy release coverage must include only the shipped plugin package",
   )
   assert.deepEqual(
     homeboy.scopes?.release?.exclude,
-    ["bench/", "demos/", "lib/", "registry/", "rigs/", "test-manifest.json", "tools/"],
-    "Homeboy release coverage must exclude tracked development surfaces outside the runtime profile",
+    [],
+    "Homeboy release coverage is an include list, so it needs no development-surface excludes",
   )
   assert.deepEqual(profile.abilities, [
     "static-site-importer/import",
@@ -77,7 +77,7 @@ test("website artifact import profile is complete and capability scoped", async 
   assert.ok(selected.some((path) => path.startsWith("vendor/automattic/blocks-engine-figma-transformer/")))
   assert.ok(selected.length > profile.required_files.length)
 
-  for (const excluded of ["bench/", "blocks/", "build/", "demos/", "docs/", "lib/", "node_modules/", "tests/", "tools/"]) {
+  for (const excluded of ["blocks/", "build/", "demos/", "docs/", "lab/", "lib/", "node_modules/", "tests/", "tools/"]) {
     assert.equal(selected.some((path) => path.startsWith(excluded)), false, `profile leaked excluded tree: ${excluded}`)
   }
   for (const excluded of ["test-manifest.json"]) assert.equal(selected.includes(excluded), false, `profile leaked test manifest: ${excluded}`)

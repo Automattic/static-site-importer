@@ -1,0 +1,107 @@
+<?php
+/**
+ * Theme properties the import loop used to measure in the browser, now
+ * measured once by the block theme scorecard: template coverage per source
+ * page type, saved navigation menus, literal block style values and page-owned
+ * shell landmarks. Each case runs through the public report path
+ * (Static_Site_Importer_Block_Theme_Scorecard::from_import) on a real theme
+ * directory with WordPress's block parser.
+ */
+define( 'ABSPATH', __DIR__ . '/' );
+function apply_filters( $hook, $value, ...$args ) { return $value; }
+function wp_json_encode( $value, $flags = 0, $depth = 512 ) { return json_encode( $value, $flags, $depth ); }
+require_once __DIR__ . '/fixtures/core-block-parser.php';
+ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
+require_once __DIR__ . '/../includes/class-static-site-importer-block-theme-scorecard.php';
+function get_post( $id ) { return $GLOBALS['scorecard_posts'][ $id ] ?? null; }
+function get_posts( $args ) { return 'wp_navigation' === ( $args['post_type'] ?? '' ) ? $GLOBALS['saved_navigation'] : array(); }
+function theme_checks_assert( $condition, $message ) { if ( ! $condition ) { throw new RuntimeException( $message ); } }
+
+$root = sys_get_temp_dir() . '/ssi-scorecard-theme-checks-' . bin2hex( random_bytes( 6 ) );
+$GLOBALS['saved_navigation'] = array( 7 );
+$shell = '<!-- wp:template-part {"slug":"header","area":"header"} /--><!-- wp:post-content /--><!-- wp:template-part {"slug":"footer","area":"footer"} /-->';
+
+/** Write a theme with the given templates and header part, then score it through from_import. */
+function theme_checks_score( string $dir, array $templates, string $header, array $pages, array $report = array() ): array {
+	if ( ! is_dir( $dir ) ) { mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' ); }
+	foreach ( glob( $dir . '/templates/*.html' ) as $file ) { unlink( $file ); }
+	foreach ( $templates as $slug => $markup ) { file_put_contents( $dir . '/templates/' . $slug . '.html', $markup ); }
+	file_put_contents( $dir . '/parts/header.html', $header );
+	file_put_contents( $dir . '/parts/footer.html', '<!-- wp:paragraph --><p>Footer</p><!-- /wp:paragraph -->' );
+	$wordpress = array();
+	foreach ( $pages as $index => $page ) {
+		$GLOBALS['scorecard_posts'][ $index + 1 ] = (object) array( 'post_type' => $page['post_type'], 'post_content' => $page['content'] );
+		$wordpress[] = array( 'id' => $index + 1, 'source_path' => $page['route'] );
+	}
+	$report['source_of_truth']['desired']['pages'] = array_map( static fn( array $page ): array => array( 'route' => $page['route'], 'post_type' => $page['post_type'], 'slug' => $page['slug'] ), $pages );
+	$report['materialization_receipt']             = array_merge( $report['materialization_receipt'] ?? array(), array( 'theme' => array( 'dir' => $dir ), 'wordpress' => $wordpress ) );
+	return Static_Site_Importer_Block_Theme_Scorecard::from_import( $report )['checks'];
+}
+
+$paragraph = '<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->';
+$nav       = '<!-- wp:navigation {"ref":7} /-->';
+$pages     = array(
+	array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $paragraph ),
+	array( 'route' => '/about/', 'post_type' => 'page', 'slug' => 'about', 'content' => $paragraph ),
+	array( 'route' => '/blog/hello/', 'post_type' => 'post', 'slug' => 'hello', 'content' => $paragraph ),
+);
+$archive = array( 'materialization_receipt' => array( 'completed' => array( 'taxonomy_entities' => array( array( 'taxonomy' => 'category', 'slug' => 'news', 'archive_route' => '/category/news/' ) ) ) ) );
+
+try {
+	$dir = $root . '/theme';
+
+	// Template coverage: a page type served only by a generic fallback fails,
+	// once, naming its routes and what they resolve to.
+	$checks   = theme_checks_score( $dir, array( 'index' => $shell, 'page' => $shell ), $nav, $pages, $archive );
+	$coverage = $checks['template_hierarchy'];
+	theme_checks_assert( 'fail' === $coverage['status'], 'Posts and category archives served by index fail coverage' );
+	theme_checks_assert(
+		array(
+			array( 'page_type' => 'post', 'routes' => array( '/blog/hello/' ), 'expected' => array( 'single-post', 'single' ), 'resolved' => array( '/blog/hello/' => 'index' ) ),
+			array( 'page_type' => 'taxonomy:category', 'routes' => array( '/category/news/' ), 'expected' => array( 'category', 'archive' ), 'resolved' => array( '/category/news/' => 'index' ) ),
+		) === $coverage['measured']['uncovered_page_types'],
+		'Uncovered page types: ' . json_encode( $coverage['measured']['uncovered_page_types'] )
+	);
+	theme_checks_assert( array( 'page' => 2, 'post' => 1, 'taxonomy:category' => 1 ) === $coverage['measured']['page_types'], 'Routes per page type' );
+	$checks = theme_checks_score( $dir, array( 'index' => $shell, 'page' => $shell, 'single' => $shell, 'archive' => $shell ), $nav, $pages, $archive );
+	theme_checks_assert( 'pass' === $checks['template_hierarchy']['status'], 'single and archive templates cover posts and archives' );
+	// A static front page falls through front-page to its page template; a
+	// theme with only home and index serves it from the generic fallback.
+	$checks = theme_checks_score( $dir, array( 'home' => $shell, 'page' => $shell, 'index' => $shell ), $nav, array_slice( $pages, 0, 2 ) );
+	theme_checks_assert( 'pass' === $checks['template_hierarchy']['status'], 'Front page resolves to page' );
+	$checks = theme_checks_score( $dir, array( 'home' => $shell, 'index' => $shell ), $nav, array_slice( $pages, 0, 1 ) );
+	theme_checks_assert( array( '/' => 'index' ) === $checks['template_hierarchy']['measured']['uncovered_page_types'][0]['resolved'], 'Front page served by index fails' );
+
+	// Navigation: a navigation block without a saved menu fails, whether it has
+	// no ref or references a menu that is not saved.
+	$templates = array( 'index' => $shell, 'page' => $shell );
+	$checks    = theme_checks_score( $dir, $templates, $nav, array_slice( $pages, 0, 2 ) );
+	theme_checks_assert( 'not_measured' === $checks['navigation']['status'] && array() === $checks['navigation']['measured']['unsaved_navigation_refs'], 'A saved menu with no plan menu count stays unmeasured' );
+	$checks = theme_checks_score( $dir, $templates, '<!-- wp:navigation /-->', array_slice( $pages, 0, 2 ) );
+	theme_checks_assert( 'fail' === $checks['navigation']['status'] && 1 === $checks['navigation']['measured']['navigation_blocks_without_ref'], 'Inline navigation fails' );
+	$GLOBALS['saved_navigation'] = array();
+	$checks                      = theme_checks_score( $dir, $templates, $nav, array_slice( $pages, 0, 2 ) );
+	theme_checks_assert( 'fail' === $checks['navigation']['status'] && array( 7 ) === $checks['navigation']['measured']['unsaved_navigation_refs'], 'A ref to no saved menu fails' );
+	$GLOBALS['saved_navigation'] = array( 7 );
+
+	// Literal style values: colors and fonts on blocks should be presets.
+	$styled = '<!-- wp:paragraph {"textColor":"contrast","style":{"color":{"background":"#e6a756"},"typography":{"fontSize":"2.5rem"}}} --><p>A</p><!-- /wp:paragraph -->'
+		. '<!-- wp:paragraph {"style":{"color":{"text":"#e6a756","background":"var:preset|color|base"},"border":{"color":"inherit"}}} --><p>B</p><!-- /wp:paragraph -->';
+	$checks = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $styled ) ) );
+	$tokens = $checks['design_tokens']['measured'];
+	theme_checks_assert( 'fail' === $checks['design_tokens']['status'] && 2 === $tokens['preset_style_values'] && 3 === $tokens['literal_style_values'] && 0.6 === $tokens['literal_style_share'], 'Literal style share: ' . json_encode( $tokens ) );
+	theme_checks_assert( array( array( 'value' => '#e6a756', 'count' => 2 ), array( 'value' => '2.5rem', 'count' => 1 ) ) === $tokens['top_literal_values'], 'Most frequent literal values' );
+	theme_checks_assert( 0.1 === $checks['design_tokens']['pass_threshold']['literal_style_share_max'], 'Literal share limit' );
+
+	// Shell landmarks: a page carrying its own site header fails; an article's
+	// or section's own header is content.
+	$landmark = '<!-- wp:group {"tagName":"header"} --><header class="wp-block-group"><!-- wp:paragraph --><p>Site</p><!-- /wp:paragraph --></header><!-- /wp:group -->';
+	$section  = '<!-- wp:group {"tagName":"section"} --><section class="wp-block-group">' . $landmark . '</section><!-- /wp:group -->';
+	foreach ( array( array( $landmark, 'fail', array( '/' => array( 'header' ) ) ), array( $section, 'pass', array() ) ) as list( $content, $status, $landmarks ) ) {
+		$checks = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $content ) ) );
+		theme_checks_assert( $status === $checks['shared_shell']['status'] && $landmarks === $checks['shared_shell']['measured']['page_shell_landmarks'], 'Page shell landmarks: ' . json_encode( $checks['shared_shell']['measured'] ) );
+	}
+	echo "Block theme scorecard theme checks smoke passed\n";
+} finally {
+	if ( is_dir( $root ) ) { $iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ); foreach ( $iterator as $file ) { $file->isDir() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() ); } rmdir( $root ); }
+}

@@ -111,7 +111,7 @@ $transports = array(
 			file_put_contents( $root . '/' . $slug . '/' . $path, $content );
 		}
 		file_put_contents( $root . '/request.json', '{}' );
-		$prepared = static_site_importer_cli_prepare_request_bundle(
+		$prepared = Static_Site_Importer_Request_Bundle::prepare(
 			$request(
 				$slug,
 				array(

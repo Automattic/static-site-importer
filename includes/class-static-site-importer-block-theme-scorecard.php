@@ -40,7 +40,25 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$context['diagnostics']    = $report['diagnostics'] ?? array();
 		$context['distinct_menus'] = $context['distinct_menus'] ?? null;
-		$dir                       = (string) ( $receipt['theme']['dir'] ?? '' );
+		$context['site_plan']      = self::site_plan( $report );
+		if ( class_exists( 'WP_Block_Templates_Registry' ) ) {
+			// Plugin-registered templates (a store's product templates) serve routes too.
+			$context['registered_templates'] = array_values( array_map( static fn( $template ): string => (string) $template->slug, WP_Block_Templates_Registry::get_instance()->get_all_registered() ) );
+		}
+		if ( function_exists( 'get_posts' ) ) {
+			$context['saved_navigation_ids'] = array_map(
+				'intval',
+				get_posts(
+					array(
+						'post_type'   => 'wp_navigation',
+						'post_status' => 'any',
+						'numberposts' => -1,
+						'fields'      => 'ids',
+					)
+				)
+			);
+		}
+		$dir = (string) ( $receipt['theme']['dir'] ?? '' );
 		return function_exists( 'parse_blocks' ) && is_dir( $dir )
 			? self::measure( $dir, $routes, $context )
 			: array(
@@ -50,6 +68,56 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'reason' => 'materialized_theme_or_block_parser_unavailable',
 				'checks' => array(),
 			);
+	}
+
+	/**
+	 * The source's page types as the import's site plan materialized them:
+	 * each plan page's route, post type and slug, the taxonomy archives bound
+	 * to native terms, and the listing routes WordPress serves natively (the
+	 * posts index from Reading settings, WooCommerce's shop page).
+	 *
+	 * @param array<string,mixed> $report Finalized import report.
+	 * @return array<string,mixed>
+	 */
+	private static function site_plan( array $report ): array {
+		$pages = array();
+		foreach ( $report['source_of_truth']['desired']['pages'] ?? array() as $page ) {
+			if ( is_array( $page ) && is_string( $page['route'] ?? null ) ) {
+				$pages[] = array(
+					'route'     => $page['route'],
+					'post_type' => (string) ( $page['post_type'] ?? '' ) !== '' ? (string) $page['post_type'] : 'page',
+					'slug'      => (string) ( $page['slug'] ?? '' ),
+				);
+			}
+		}
+		$receipt  = $report['materialization_receipt'] ?? array();
+		$archives = array();
+		foreach ( array_merge( $receipt['applied']['taxonomy_entities'] ?? array(), $receipt['completed']['taxonomy_entities'] ?? array() ) as $entity ) {
+			$route = $entity['archive_route'] ?? $entity['archive']['source_route'] ?? '';
+			if ( is_string( $route ) && '' !== $route && ! empty( $entity['taxonomy'] ) && ! empty( $entity['slug'] ) ) {
+				$archives[ $route ] = array(
+					'route'    => $route,
+					'taxonomy' => (string) $entity['taxonomy'],
+					'slug'     => (string) $entity['slug'],
+				);
+			}
+		}
+		$plan      = array(
+			'pages'    => $pages,
+			'archives' => array_values( $archives ),
+		);
+		$page_path = static function ( $id ): ?string {
+			$link = (int) $id > 0 && function_exists( 'get_permalink' ) ? get_permalink( (int) $id ) : false;
+			return is_string( $link ) ? (string) wp_parse_url( $link, PHP_URL_PATH ) : null;
+		};
+		$types     = array_column( $pages, 'post_type' );
+		if ( function_exists( 'get_option' ) && in_array( 'post', $types, true ) ) {
+			$plan['posts_index'] = 'posts' === get_option( 'show_on_front' ) ? '/' : $page_path( get_option( 'page_for_posts' ) );
+		}
+		if ( function_exists( 'get_option' ) && in_array( 'product', $types, true ) ) {
+			$plan['shop'] = $page_path( get_option( 'woocommerce_shop_page_id' ) );
+		}
+		return $plan;
 	}
 
 	/**
@@ -120,10 +188,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			'schema' => 'static-site-importer/block-theme-scorecard/v1',
 			'gating' => false,
 			'checks' => array(
-				'template_hierarchy'   => self::template_hierarchy( $templates, $routes ),
+				'template_hierarchy'   => self::template_hierarchy( $templates, $routes, $context ),
 				'shared_shell'         => self::shared_shell( $template_blocks, $parts, $json, $routes, $route_blocks, $context ),
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
-				'design_tokens'        => self::design_tokens( $json, $context ),
+				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
 				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
@@ -134,32 +202,206 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		);
 	}
 
-	/** Measure template hierarchy. */
-	private static function template_hierarchy( array $templates, array $routes ): array {
-		$missing = array();
-		foreach ( $routes as $route ) {
-			$type       = $route['page_type'] ?? 'page';
-			$candidates = array( $type, 'singular', 'index' );
-			if ( 'front-page' === $type ) {
-				$candidates = array( 'front-page', 'home', 'page', 'singular', 'index' );
+	/**
+	 * Measure template coverage: every source page type is served by a
+	 * template of its own (more specific `<slug>-*` templates count too), as
+	 * WordPress's template hierarchy resolves each route against the theme's
+	 * templates. A page type whose routes resolve to a generic fallback
+	 * (`index`, or `single` for products) cannot be edited in one place. A
+	 * route the site plan does not name is a page.
+	 *
+	 * @param array<string,string> $templates Theme templates keyed by slug.
+	 * @param array<array-key,mixed> $routes  Materialized routes.
+	 * @param array<string,mixed>  $context   Scorecard context (`site_plan`, `registered_templates`).
+	 * @return array<string,mixed>
+	 */
+	private static function template_hierarchy( array $templates, array $routes, array $context ): array {
+		$plan = $context['site_plan'] ?? array();
+		if ( empty( $plan['pages'] ) ) {
+			$plan['pages'] = array();
+			foreach ( $routes as $key => $route ) {
+				$plan['pages'][] = array(
+					'route'     => (string) ( $route['route'] ?? $key ),
+					'post_type' => 'single' === ( $route['page_type'] ?? '' ) ? 'post' : 'page',
+					'slug'      => '',
+				);
 			}
-			if ( ! array_intersect( $candidates, array_keys( $templates ) ) ) {
-				$missing[] = $type;
+		}
+		$available = array_values( array_unique( array_merge( array_map( 'strval', array_keys( $templates ) ), $context['registered_templates'] ?? array() ) ) );
+		$paths     = array_merge( array_column( $plan['pages'], 'route' ), array_column( $plan['archives'] ?? array(), 'route' ), array_filter( array( $plan['posts_index'] ?? null, $plan['shop'] ?? null ), 'is_string' ) );
+		$types     = array();
+		$seen      = array();
+		foreach ( $paths as $path ) {
+			$key = self::route_key( (string) $path );
+			if ( isset( $seen[ $key ] ) ) {
+				continue;
+			}
+			$seen[ $key ] = true;
+			$type         = self::route_type( (string) $path, $plan );
+			$resolved     = null;
+			foreach ( $type['lookups'] as $lookup ) {
+				$slug = null;
+				foreach ( get_template_hierarchy( $lookup['slug'], false, $lookup['template_prefix'] ?? '' ) as $candidate ) {
+					if ( in_array( $candidate, $available, true ) ) {
+						$slug = $candidate;
+						break;
+					}
+				}
+				if ( ! empty( $lookup['exact'] ) && $slug !== $lookup['slug'] ) {
+					continue;
+				}
+				$resolved = $slug;
+				break;
+			}
+			$name = $type['page_type'];
+			if ( ! isset( $types[ $name ] ) ) {
+				$types[ $name ] = array(
+					'page_type' => $name,
+					'routes'    => array(),
+					'expected'  => array(),
+					'resolved'  => array(),
+				);
+			}
+			$types[ $name ]['routes'][]   = (string) $path;
+			$types[ $name ]['expected']   = array_values( array_unique( array_merge( $types[ $name ]['expected'], $type['expected'] ) ) );
+			$types[ $name ]['resolved'][] = $resolved;
+		}
+		$uncovered = array();
+		foreach ( $types as $type ) {
+			$failing = array();
+			foreach ( $type['routes'] as $index => $path ) {
+				if ( ! self::serves_type( $type['expected'], $type['resolved'][ $index ] ) ) {
+					$failing[ $path ] = $type['resolved'][ $index ];
+				}
+			}
+			if ( $failing ) {
+				$uncovered[] = array(
+					'page_type' => $type['page_type'],
+					'routes'    => array_keys( $failing ),
+					'expected'  => $type['expected'],
+					'resolved'  => $failing,
+				);
 			}
 		}
 		return self::check(
 			array(
-				'index_exists'       => isset( $templates['index'] ),
-				'template_count'     => count( $templates ),
-				'missing_page_types' => array_values( array_unique( $missing ) ),
+				'index_exists'         => isset( $templates['index'] ),
+				'template_count'       => count( $templates ),
+				'page_types'           => array_map( static fn( array $type ): int => count( $type['routes'] ), $types ),
+				'uncovered_page_types' => $uncovered,
 			),
 			array(
-				'index_exists'       => true,
-				'missing_page_types' => 0,
+				'index_exists'         => true,
+				'uncovered_page_types' => 0,
 			),
-			isset( $templates['index'] ) && ! $missing
+			isset( $templates['index'] ) && ! $uncovered
 		);
 	}
+
+	/** A route as a comparable key: no `index.html`, no trailing slash. */
+	private static function route_key( string $route ): string {
+		return (string) preg_replace( '/(.)\/$/', '$1', (string) preg_replace( '/(^|\/)index\.html$/', '/', $route ) );
+	}
+
+	/**
+	 * One route's page type: the templates that serve it from a template of its
+	 * own and the template lookups WordPress resolves for it, in order. A
+	 * lookup marked `exact` counts only when it resolves to its own slug (a
+	 * static front page falls through to its page).
+	 *
+	 * @param string              $route Route path.
+	 * @param array<string,mixed> $plan  Site plan.
+	 * @return array{page_type:string,expected:list<string>,lookups:list<array<string,mixed>>}
+	 */
+	private static function route_type( string $route, array $plan ): array {
+		$key   = self::route_key( $route );
+		$front = '/' === $key;
+		if ( is_string( $plan['posts_index'] ?? null ) && self::route_key( $plan['posts_index'] ) === $key ) {
+			return array(
+				'page_type' => 'posts_index',
+				'expected'  => $front ? array( 'front-page', 'home' ) : array( 'home' ),
+				'lookups'   => array( array( 'slug' => $front ? 'front-page' : 'home' ) ),
+			);
+		}
+		if ( is_string( $plan['shop'] ?? null ) && self::route_key( $plan['shop'] ) === $key ) {
+			return array(
+				'page_type' => 'shop',
+				'expected'  => array( 'archive-product' ),
+				'lookups'   => array( array( 'slug' => 'archive-product' ) ),
+			);
+		}
+		foreach ( $plan['archives'] ?? array() as $archive ) {
+			if ( self::route_key( (string) $archive['route'] ) === $key ) {
+				$bases = array(
+					'category' => 'category',
+					'post_tag' => 'tag',
+				);
+				$base  = $bases[ $archive['taxonomy'] ] ?? 'taxonomy-' . $archive['taxonomy'];
+				return array(
+					'page_type' => 'taxonomy:' . $archive['taxonomy'],
+					'expected'  => array_merge( array( $base ), str_starts_with( $base, 'taxonomy-' ) ? array( 'taxonomy' ) : array(), array( 'archive' ) ),
+					'lookups'   => array(
+						array(
+							'slug'            => $base . '-' . $archive['slug'],
+							'template_prefix' => $base,
+						),
+					),
+				);
+			}
+		}
+		$page = array(
+			'post_type' => 'page',
+			'slug'      => '',
+		);
+		foreach ( $plan['pages'] ?? array() as $candidate ) {
+			if ( self::route_key( (string) $candidate['route'] ) === $key ) {
+				$page = $candidate;
+				break;
+			}
+		}
+		$segments = explode( '/', $key );
+		$fallback = (string) preg_replace( '/\.html?$/', '', (string) end( $segments ) );
+		$slug     = '' !== (string) ( $page['slug'] ?? '' ) ? (string) $page['slug'] : ( '' !== $fallback ? $fallback : 'home' );
+		if ( 'page' === $page['post_type'] ) {
+			$lookups   = $front ? array(
+				array(
+					'slug'  => 'front-page',
+					'exact' => true,
+				),
+			) : array();
+			$lookups[] = array(
+				'slug'            => 'page-' . $slug,
+				'template_prefix' => 'page',
+			);
+			return array(
+				'page_type' => 'page',
+				'expected'  => array_merge( $front ? array( 'front-page' ) : array(), array( 'page', 'singular' ) ),
+				'lookups'   => $lookups,
+			);
+		}
+		$base = 'single-' . $page['post_type'];
+		return array(
+			'page_type' => (string) $page['post_type'],
+			'expected'  => array_merge( array( $base ), 'post' === $page['post_type'] ? array( 'single' ) : array() ),
+			'lookups'   => array(
+				array(
+					'slug'            => $base . '-' . $slug,
+					'template_prefix' => $base,
+				),
+			),
+		);
+	}
+
+	/** Whether a resolved template serves a page type from a template of its own. */
+	private static function serves_type( array $expected, ?string $slug ): bool {
+		foreach ( $expected as $name ) {
+			if ( null !== $slug && ( $slug === $name || str_starts_with( $slug, $name . '-' ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 
 	/** Measure shared shell. */
 	private static function shared_shell( array $template_blocks, array $parts, array $json, array $routes, array $route_blocks, array $context ): array {
@@ -232,12 +474,23 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				}
 			}
 		}
+		// A page that carries its own site header or footer: a header/footer
+		// landmark block outside sectioning content (an article's or section's
+		// own header is not the site shell).
+		$landmarks = array();
+		foreach ( $route_blocks as $key => $blocks ) {
+			$areas = self::shell_landmarks( $blocks );
+			if ( $areas ) {
+				$landmarks[ (string) ( $routes[ $key ]['route'] ?? $key ) ] = $areas;
+			}
+		}
 		$unreferenced = array_values( array_diff( array_keys( $parts ), array_keys( $references ) ) );
 		return self::check(
 			array(
 				'templates_missing_shell'   => $missing_shell,
 				'unreferenced_parts'        => $unreferenced,
 				'duplicated_parts_by_route' => $duplicates,
+				'page_shell_landmarks'      => $landmarks,
 				'retained_shell_areas'      => count( $retained ),
 				'header_variants'           => count( $variants['header'] ),
 				'footer_variants'           => count( $variants['footer'] ),
@@ -246,10 +499,35 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'templates_missing_shell'   => 0,
 				'unreferenced_parts'        => 0,
 				'duplicated_parts_by_route' => 0,
+				'page_shell_landmarks'      => 0,
 				'retained_shell_areas'      => 0,
 			),
-			! $missing_shell && ! $unreferenced && ! $duplicates && ! $retained
+			! $missing_shell && ! $unreferenced && ! $duplicates && ! $landmarks && ! $retained
 		);
+	}
+
+	/**
+	 * Header and footer landmark blocks (`tagName` header/footer) a page
+	 * carries outside sectioning content and `main`.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @return list<string>
+	 */
+	private static function shell_landmarks( array $blocks ): array {
+		$areas = array();
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				continue;
+			}
+			$tag = $block['attrs']['tagName'] ?? '';
+			if ( in_array( $tag, array( 'header', 'footer' ), true ) ) {
+				$areas[ $tag ] = true;
+			}
+			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main', 'nav' ), true ) ) {
+				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array() ), true );
+			}
+		}
+		return array_keys( $areas );
 	}
 
 	/** Resolve explicit, declared, then conventional part areas. */
@@ -270,34 +548,83 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		return $area;
 	}
 
-	/** Measure navigation. */
+	/**
+	 * Measure navigation: each of the plan's menus is a saved `wp_navigation`
+	 * menu that a navigation block references. A navigation block without a
+	 * `ref` (inline links), or one whose `ref` names no saved menu, is a menu
+	 * the Site Editor cannot manage in one place. Saved menus are known only
+	 * when the caller supplies `saved_navigation_ids`.
+	 */
 	private static function navigation( array $template_blocks, array $part_blocks, array $route_blocks, array $context ): array {
 		$nav     = 0;
+		$inline  = 0;
 		$refs    = array();
 		$buttons = 0;
 		foreach ( array( $template_blocks, $part_blocks, $route_blocks ) as $collection ) {
 			foreach ( $collection as $blocks ) {
-				self::count_navigation( $blocks, $nav, $refs, $buttons );
+				self::count_navigation( $blocks, $nav, $inline, $refs, $buttons );
 			}
 		}
-		$menus = $context['distinct_menus'] ?? null;
+		$menus   = $context['distinct_menus'] ?? null;
+		$saved   = $context['saved_navigation_ids'] ?? null;
+		$unsaved = is_array( $saved ) ? array_values( array_diff( array_map( 'intval', array_keys( $refs ) ), array_map( 'intval', $saved ) ) ) : null;
+		$failed  = $inline > 0 || $buttons > 0 || ( null !== $unsaved && array() !== $unsaved ) || ( null !== $menus && count( $refs ) < $menus );
 		return self::check(
 			array(
 				'navigation_blocks_with_ref'    => $nav,
+				'navigation_blocks_without_ref' => $inline,
 				'distinct_navigation_refs'      => count( $refs ),
+				'unsaved_navigation_refs'       => $unsaved,
 				'distinct_menus'                => $menus,
 				'navigation_shaped_button_rows' => $buttons,
 			),
 			array(
 				'distinct_navigation_refs'      => $menus,
+				'navigation_blocks_without_ref' => 0,
+				'unsaved_navigation_refs'       => 0,
 				'navigation_shaped_button_rows' => 0,
 			),
-			null === $menus ? null : count( $refs ) >= $menus && 0 === $buttons
+			$failed ? false : ( null === $menus ? null : true )
 		);
 	}
 
-	/** Measure design tokens. */
-	private static function design_tokens( array $json, array $context ): array {
+	/**
+	 * Measure design tokens: theme.json defines each preset family, and block
+	 * colors and font settings use those presets rather than literal values.
+	 * A preset slug or `var:preset|` reference follows the theme when Global
+	 * Styles change; a literal value does not. CSS-wide keywords such as
+	 * `inherit` are not design values either way. The 10% limit sits just past
+	 * developer-built block themes (1-6%, lab/import-loop/calibrate.mjs).
+	 *
+	 * @param array<string,mixed>    $json            Parsed theme.json.
+	 * @param array<string,mixed>    $context         Scorecard context.
+	 * @param array<array-key,mixed> ...$block_groups Parsed templates, parts and routes.
+	 * @return array<string,mixed>
+	 */
+	private static function design_tokens( array $json, array $context, array ...$block_groups ): array {
+		$preset_values = 0;
+		$literals      = array();
+		foreach ( $block_groups as $group ) {
+			foreach ( $group as $parsed ) {
+				foreach ( self::flatten( $parsed ) as $block ) {
+					$attrs          = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+					$preset_values += count( array_intersect_key( $attrs, array_flip( array( 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily' ) ) ) );
+					if ( isset( $attrs['style'] ) ) {
+						self::style_values( $attrs['style'], 'style', $preset_values, $literals );
+					}
+				}
+			}
+		}
+		$literal_values = array_sum( $literals );
+		$share          = round( $literal_values / max( 1, $preset_values + $literal_values ), 2 );
+		arsort( $literals );
+		$top = array();
+		foreach ( array_slice( $literals, 0, 10, true ) as $value => $count ) {
+			$top[] = array(
+				'value' => (string) $value,
+				'count' => $count,
+			);
+		}
 		$presets = array();
 		foreach ( array(
 			'palette'       => array( 'color', 'palette' ),
@@ -310,13 +637,47 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		return self::check(
 			array(
 				'preset_counts'         => $presets,
+				'preset_style_values'   => $preset_values,
+				'literal_style_values'  => $literal_values,
+				'literal_style_share'   => $share,
+				'top_literal_values'    => $top,
 				'design_system_metrics' => $context['design_system']['metrics'] ?? null,
 			),
 			array(
-				'each_preset_count_min' => 1,
+				'each_preset_count_min'   => 1,
+				'literal_style_share_max' => 0.1,
 			),
-			min( $presets ) > 0
+			min( $presets ) > 0 && $share <= 0.1
 		);
+	}
+
+	/**
+	 * Count a block style object's color, border color and font values as
+	 * preset references or literals.
+	 *
+	 * @param mixed               $value    Style value.
+	 * @param string              $path     Dotted path from `style`.
+	 * @param int                 $presets  Preset reference count.
+	 * @param array<string,int>   $literals Literal value counts.
+	 */
+	private static function style_values( $value, string $path, int &$presets, array &$literals ): void {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $key => $child ) {
+				self::style_values( $child, $path . '.' . $key, $presets, $literals );
+			}
+			return;
+		}
+		if ( ! is_string( $value ) || ! preg_match( '/^style\.(?:.*\.)?(?:color\.[a-zA-Z]+|border\.color|typography\.font(?:Size|Family))$/', $path ) ) {
+			return;
+		}
+		if ( in_array( strtolower( trim( $value ) ), array( 'inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent' ), true ) ) {
+			return;
+		}
+		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) ) {
+			++$presets;
+		} else {
+			$literals[ $value ] = ( $literals[ $value ] ?? 0 ) + 1;
+		}
 	}
 
 	/** Measure theme json. */
@@ -716,11 +1077,13 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/** Count navigation. */
-	private static function count_navigation( array $blocks, int &$nav, array &$refs, int &$buttons ): void {
+	private static function count_navigation( array $blocks, int &$nav, int &$inline, array &$refs, int &$buttons ): void {
 		foreach ( self::flatten( $blocks ) as $block ) {
 			if ( 'core/navigation' === $block['blockName'] && ! empty( $block['attrs']['ref'] ) ) {
 				++$nav;
 				$refs[ $block['attrs']['ref'] ] = true;
+			} elseif ( 'core/navigation' === $block['blockName'] ) {
+				++$inline;
 			}
 			if ( 'core/buttons' === $block['blockName'] && count( $block['innerBlocks'] ?? array() ) >= 3 ) {
 				++$buttons;

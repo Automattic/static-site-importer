@@ -115,8 +115,7 @@ class Static_Site_Importer_URL_Site_Collector {
 		$resource_storer    = is_callable( $args['_static_site_importer_collection_resource_store'] ?? null ) ? $args['_static_site_importer_collection_resource_store'] : null;
 		$should_yield       = is_callable( $args['_static_site_importer_collection_should_yield'] ?? null ) ? $args['_static_site_importer_collection_should_yield'] : null;
 		$cursor             = null !== $cursor_loader ? call_user_func( $cursor_loader ) : null;
-		$cursor_schemas     = array( 'static-site-importer/url-collection-cursor/v1', 'static-site-importer/url-collection-cursor/v2' );
-		if ( is_array( $cursor ) && in_array( $cursor['schema'] ?? '', $cursor_schemas, true ) && hash_equals( $cursor_contract, (string) ( $cursor['contract'] ?? '' ) ) ) {
+		if ( is_array( $cursor ) && 'static-site-importer/url-collection-cursor/v2' === ( $cursor['schema'] ?? '' ) && hash_equals( $cursor_contract, (string) ( $cursor['contract'] ?? '' ) ) ) {
 			$page_queue         = is_array( $cursor['page_queue'] ?? null ) ? $cursor['page_queue'] : array();
 			$asset_queue        = is_array( $cursor['asset_queue'] ?? null ) ? $cursor['asset_queue'] : array();
 			$queued_pages       = is_array( $cursor['queued_pages'] ?? null ) ? $cursor['queued_pages'] : array();
@@ -430,7 +429,7 @@ class Static_Site_Importer_URL_Site_Collector {
 			}
 			$resource_url = $resource_urls[ $finalization['next_resource'] ];
 			$resource     = $resources[ $resource_url ];
-			$resource     = self::retain_collection_payload( $resource, $resource_storer, $resource_loader );
+			$resource     = self::retain_collection_payload( $resource, $resource_storer );
 			if ( is_wp_error( $resource ) ) {
 				return $resource;
 			}
@@ -482,7 +481,7 @@ class Static_Site_Importer_URL_Site_Collector {
 			$index         = $finalization['assembly_next'];
 			$retained_file = $finalization['files'][ $index ];
 			if ( ! empty( $args['_static_site_importer_collection_return_payload_references'] ) ) {
-				$retained_file = self::retain_collection_payload( $retained_file, $resource_storer, $resource_loader );
+				$retained_file = self::retain_collection_payload( $retained_file, $resource_storer );
 				if ( is_wp_error( $retained_file ) ) {
 					return $retained_file;
 				}
@@ -498,7 +497,7 @@ class Static_Site_Importer_URL_Site_Collector {
 					'sha256' => $retained_file['sha256'],
 				);
 			} else {
-				$retained_file = self::retain_collection_payload( $retained_file, $resource_storer, $resource_loader );
+				$retained_file = self::retain_collection_payload( $retained_file, $resource_storer );
 				if ( is_wp_error( $retained_file ) ) {
 					return $retained_file;
 				}
@@ -666,11 +665,8 @@ class Static_Site_Importer_URL_Site_Collector {
 	}
 
 	/** @return array<string,mixed>|WP_Error */
-	private static function retain_collection_payload( array $record, ?callable $storer, ?callable $loader = null ) {
+	private static function retain_collection_payload( array $record, ?callable $storer ) {
 		$body = $record['body'] ?? null;
-		if ( ! is_string( $body ) && null !== $storer && null !== $loader && isset( $record['body_ref'] ) && 'static-site-importer/retained-payload/v1' !== ( $record['retention_schema'] ?? '' ) ) {
-			$body = call_user_func( $loader, $record );
-		}
 		if ( ! is_string( $body ) || null === $storer ) {
 			return $record;
 		}

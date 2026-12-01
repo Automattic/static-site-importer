@@ -168,21 +168,21 @@ final class Static_Site_Importer_Content_Policy {
 		$admitted = array();
 		$findings = array();
 		require_once __DIR__ . '/class-static-site-importer-compiler-limits.php';
-		require_once __DIR__ . '/cli.php';
-		$reports         = static_site_importer_cli_request_bundle_declared_reports( is_array( $artifact['reports'] ?? null ) ? $artifact['reports'] : array() );
+		require_once __DIR__ . '/class-static-site-importer-request-bundle.php';
+		$reports         = Static_Site_Importer_Request_Bundle::declared_reports( is_array( $artifact['reports'] ?? null ) ? $artifact['reports'] : array() );
 		$route_documents = 0;
 		$report_bytes    = 0;
 		foreach ( $files as $file ) {
 			$path = is_array( $file ) && is_scalar( $file['path'] ?? null ) ? (string) $file['path'] : '';
-			if ( static_site_importer_cli_request_bundle_is_declared_report( $path, $reports ) ) {
+			if ( Static_Site_Importer_Request_Bundle::is_declared_report( $path, $reports ) ) {
 				$report_bytes += max( 0, self::declared_bytes( $file ) ?? 0 );
 			} elseif ( preg_match( '/\.html?$/i', $path ) ) {
 				++$route_documents;
 			}
 		}
-		$report_limits = static_site_importer_cli_request_bundle_limits( $route_documents );
+		$report_limits = Static_Site_Importer_Request_Bundle::limits( $route_documents );
 		if ( $report_bytes > $report_limits['max_report_total_bytes'] ) {
-			return static_site_importer_cli_request_bundle_report_total_error( $report_bytes, $report_limits['max_report_total_bytes'] );
+			return Static_Site_Importer_Request_Bundle::report_total_error( $report_bytes, $report_limits['max_report_total_bytes'] );
 		}
 		// Carry the same report contract into normalization, including REST artifacts
 		// whose caller did not supply CLI compiler limits. Preserve other budgets.
@@ -216,7 +216,7 @@ final class Static_Site_Importer_Content_Policy {
 				continue;
 			}
 			$metrics = array();
-			$reason  = self::exclusion_reason( $file, $path, $payload_reader, $retain_text_payload, static_site_importer_cli_request_bundle_is_declared_report( $path, $reports ), $metrics );
+			$reason  = self::exclusion_reason( $file, $path, $payload_reader, $retain_text_payload, Static_Site_Importer_Request_Bundle::is_declared_report( $path, $reports ), $metrics );
 			if ( $reason instanceof WP_Error ) {
 				return $reason;
 			}
@@ -525,9 +525,9 @@ final class Static_Site_Importer_Content_Policy {
 		require_once __DIR__ . '/class-static-site-importer-site-plan-persistence.php';
 		require_once __DIR__ . '/class-static-site-importer-compiler-limits.php';
 		$reference = Static_Site_Importer_Site_Plan_Persistence::payload_reference( $file );
-		require_once __DIR__ . '/cli.php';
+		require_once __DIR__ . '/class-static-site-importer-request-bundle.php';
 		$maximum = $declared_report
-			? static_site_importer_cli_request_bundle_limits()['max_report_file_bytes']
+			? Static_Site_Importer_Request_Bundle::limits()['max_report_file_bytes']
 			: Static_Site_Importer_Compiler_Limits::resolve()['max_file_bytes'];
 		if ( self::is_redirects_manifest_path( (string) $file['path'] ) ) {
 			$maximum = self::REDIRECTS_MANIFEST_MAX_BYTES;

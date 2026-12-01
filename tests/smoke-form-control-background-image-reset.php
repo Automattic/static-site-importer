@@ -21,7 +21,7 @@ if ( ! is_array( $declaration ) ) {
 	$failures[] = 'the producer must declare the source form';
 } else {
 	$entities  = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-	$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 	if ( array() !== $validated['errors'] || 1 !== count( $validated['forms'] ) ) {
 		$failures[] = 'the form must survive provider validation: ' . json_encode( $validated['errors'] );
 	} else {

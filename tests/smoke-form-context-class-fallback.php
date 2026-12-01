@@ -50,6 +50,7 @@ if ( ! function_exists( 'serialize_block' ) ) {
 require_once ABSPATH . 'includes/class-static-site-importer-form-fallback-contract.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projection.php';
+require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-field-markup.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-presentation-overlay.php';
@@ -249,7 +250,7 @@ $part_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindin
 	array( 'forms' => array( 'forms' => array( array( 'source_path' => 'wordpress-site-plan/shared/footer#footer', 'selector' => 'form.newsletter', 'status' => 'created' ) ) ) )
 );
 $part_binding = $part_bindings[0] ?? array();
-$validated_part = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( $part_entity ) );
+$validated_part = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( $part_entity ) );
 $assert( array( $home_fallback['fallback_identity'], $about_fallback['fallback_identity'] ) === ( $validated_part['forms'][0]['replaced_fallback_identities'] ?? null ), 'forms-manifest-validation-keeps-the-replaced-fallback-identities', wp_json_encode( $validated_part['errors'] ?? null ) );
 $assert( array( $home_fallback['fallback_identity'], $about_fallback['fallback_identity'] ) === ( $part_binding['replaced_fallback_identities'] ?? null ), 'part-binding-record-carries-only-valid-replaced-fallback-identities', wp_json_encode( $part_binding['replaced_fallback_identities'] ?? null ) );
 $part_file_hash = hash( 'sha256', '<!-- wp:fixture/form -->form<!-- /wp:fixture/form -->' );

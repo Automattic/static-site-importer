@@ -32,7 +32,7 @@ foreach ($fixture['forms'] as $name => $form_html) {
     $row = null;
     if ($entities) {
         $entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html($entities, $result['source_reports']['wordpress_site_plan']);
-        $validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest(array('forms' => $entities));
+        $validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest(array('forms' => $entities));
         if (is_wp_error($validated)) throw new RuntimeException($validated->get_error_message());
         $row = Static_Site_Importer_Form_Seeder::seed(array('forms' => $validated['forms']))['forms'][0];
         if (empty($row['runtime_mapped'])) throw new RuntimeException('Provider declined neutral ' . $name . ': ' . wp_json_encode(array('receipt' => $row['computed_layout_receipt']['losses'] ?? array(), 'overlay' => $row['provider_layout_overlay_css'] ?? array(), 'decision' => $row['mapping_decision'] ?? null)));

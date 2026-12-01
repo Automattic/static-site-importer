@@ -30,7 +30,9 @@ defined( 'ABSPATH' ) || exit;
  *
  * Any other control keeps its source block unchanged. The theme serves this
  * archive markup as `archive-product`. Pages query their category, retaining
- * hand-picked source order when populated. Empty grids become no-results
+ * hand-picked source order when populated; a category holding more products
+ * than the source page pages through the whole term with native pagination,
+ * page 1 being the source products in source order. Empty grids become no-results
  * content beside a live product template. Page sort selects use catalog ordering;
  * other page controls retain their source markup.
  */
@@ -53,6 +55,9 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		'rating'     => 'rating',
 	);
 
+	/** Native paging appended after the grid of a paginated page listing. */
+	private const PAGINATION = '<!-- wp:query-pagination {"layout":{"type":"flex","justifyContent":"center"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->';
+
 	/** Script handle that turns a wired source control's change into the archive URL. */
 	private const CONTROL_SCRIPT = 'static-site-importer-listing-controls';
 
@@ -67,7 +72,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'runtime_features'         => array( 'commerce' ),
 			'label'                    => 'WooCommerce product archive',
 			'waiver_arg'               => 'allow_missing_woocommerce',
-			'validator'                => array( 'Static_Site_Importer_Entity_Materializer_Registry', 'validate_product_listings_manifest' ),
+			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_product_listings_manifest' ),
 			'materializer'             => array( self::class, 'materialize' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-listing-rollback/v1',
@@ -160,11 +165,64 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			}
 			$report['product_listings'][] = $row;
 			++$report['counts'][ $status ];
-			if ( 'mapped' === $status && is_array( $listing['grid'] ?? null ) && array() === $report['rollback']['menu_order'] ) {
-				$report['rollback']['menu_order'] = self::apply_source_order( $listing['grid'] );
+			if ( 'mapped' === $status && is_array( $listing['grid'] ?? null ) ) {
+				// A paginated page listing always carries its source order; otherwise
+				// only the first populated listing sets the catalog order.
+				$floor = self::unlisted_menu_order( (int) ( $row['term_id'] ?? 0 ), array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) ) );
+				if ( null !== $floor || array() === $report['rollback']['menu_order'] ) {
+					$report['rollback']['menu_order'] += self::apply_source_order( $listing['grid'], $floor, $report['rollback']['menu_order'] );
+				}
 			}
 		}
 		return $report;
+	}
+
+	/**
+	 * The seeded category this listing shows. The product seeder names it
+	 * after the listing (by name or slug); among same-named categories under
+	 * different parents, the listing's own holds the most of its products.
+	 * A listing named after neither (a page-title name, a de-duplicated `-1`
+	 * slug) shows the one most specific category holding all its products.
+	 *
+	 * @param array<string,mixed> $category    Listing category name and slug.
+	 * @param array<int,int>      $product_ids Products on the listing.
+	 */
+	private static function seeded_category( array $category, array $product_ids ): ?WP_Term {
+		if ( empty( $product_ids ) ) {
+			return null;
+		}
+		$terms  = get_terms(
+			array(
+				'taxonomy'   => 'product_cat',
+				'object_ids' => $product_ids,
+				'hide_empty' => false,
+			)
+		);
+		$best   = null;
+		$share  = 0;
+		$common = array();
+		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+			$held = 0;
+			foreach ( $product_ids as $id ) {
+				$held += has_term( (int) $term->term_id, 'product_cat', $id ) ? 1 : 0;
+			}
+			if ( count( $product_ids ) === $held ) {
+				$common[ (int) $term->term_id ] = $term;
+			}
+			$names = array( $term->name, sanitize_title( $term->name ) );
+			if ( ( in_array( (string) $category['name'], $names, true ) || in_array( (string) $category['slug'], $names, true ) ) && $held > $share ) {
+				$best  = $term;
+				$share = $held;
+			}
+		}
+		if ( null !== $best ) {
+			return $best;
+		}
+		// Products join every category along their path, so the shared
+		// categories form a chain; its one leaf is the listing's category.
+		$parents = array_map( static fn( WP_Term $term ): int => (int) $term->parent, $common );
+		$leaves  = array_diff_key( $common, array_flip( $parents ) );
+		return 1 === count( $leaves ) ? reset( $leaves ) : null;
 	}
 
 	/**
@@ -175,10 +233,10 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 */
 	private static function materialize_category( array $listing ): array {
 		$category = $listing['category'];
-		$term     = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
+		$ids      = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
+		$term     = self::seeded_category( $category, array_keys( $ids ) );
 		if ( ! $term instanceof WP_Term ) {
-			// The product seeder names the same category after the listing.
-			$term = get_term_by( 'name', (string) $category['name'], 'product_cat' );
+			$term = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
 		}
 		$created = false;
 		if ( $term instanceof WP_Term ) {
@@ -197,7 +255,6 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'assigned_product_ids' => array(),
 			'added_product_ids'    => array(),
 		);
-		$ids = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
 		foreach ( array_keys( $ids ) as $id ) {
 			$existing = has_term( $term_id, 'product_cat', $id );
 			$assigned = wp_set_object_terms( $id, $term_id, 'product_cat', true );
@@ -214,19 +271,60 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	}
 
 	/**
-	 * Number the grid's products in source order.
+	 * The lowest menu order among the term's published products outside the
+	 * grid, or null when the term holds only the grid's products.
 	 *
+	 * @param int   $term_id     Listing `product_cat` term.
+	 * @param int[] $product_ids Grid product ids.
+	 */
+	private static function unlisted_menu_order( int $term_id, array $product_ids ): ?int {
+		if ( $term_id <= 0 || array() === $product_ids || ! function_exists( 'get_posts' ) ) {
+			return null;
+		}
+		$unlisted = get_posts(
+			array(
+				'post_type'        => 'product',
+				'post_status'      => 'publish',
+				'posts_per_page'   => 1,
+				'post__not_in'     => array_map( 'intval', $product_ids ), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_post__not_in -- Bounded by one source page of products.
+				'orderby'          => 'menu_order',
+				'order'            => 'ASC',
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'tax_query'        => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- The listing's category membership.
+					array(
+						'taxonomy' => 'product_cat',
+						'field'    => 'term_id',
+						'terms'    => $term_id,
+					),
+				),
+			)
+		);
+		return isset( $unlisted[0] ) ? (int) $unlisted[0]->menu_order : null;
+	}
+
+	/**
+	 * Number the grid's products in source order. With a floor (a paginated
+	 * listing), the positions are negative and below it, so the source page sorts
+	 * ahead of the term's unlisted products, which default to menu order 0.
+	 *
+	 * @param array<string,mixed> $grid   Adopted grid.
+	 * @param int|null            $floor  Lowest menu order among the term's unlisted products.
+	 * @param array<int,int>      $placed Products another listing already ordered in this run.
 	 * @return array<int,int> Each reordered product's previous menu order, by id.
 	 */
-	private static function apply_source_order( array $grid ): array {
-		$previous = array();
-		$position = 0;
+	private static function apply_source_order( array $grid, ?int $floor = null, array $placed = array() ): array {
+		$products = array();
 		foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
 			$slug    = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
 			$product = '' === $slug ? null : get_page_by_path( $slug, OBJECT, 'product' );
-			if ( ! $product instanceof WP_Post || isset( $previous[ $product->ID ] ) ) {
-				continue;
+			if ( $product instanceof WP_Post && ! isset( $products[ $product->ID ] ) && ! isset( $placed[ $product->ID ] ) ) {
+				$products[ $product->ID ] = $product;
 			}
+		}
+		$previous = array();
+		$position = null === $floor ? 0 : min( 0, $floor ) - count( $products ) - 1;
+		foreach ( $products as $product ) {
 			$previous[ $product->ID ] = (int) $product->menu_order;
 			++$position;
 			if ( $position !== (int) $product->menu_order ) {
@@ -314,7 +412,15 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		$grid        = is_array( $entity['grid'] ?? null ) ? $entity['grid'] : array();
 		$product_ids = $page ? array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $grid ) ) : array();
 		$page        = $page && ( array() !== $product_ids || ! empty( $entity['empty_listing'] ) );
-		$region      = '';
+		$term_id     = 0;
+		if ( $page ) {
+			$term    = function_exists( 'get_term_by' ) ? get_term_by( 'slug', (string) ( $entity['category']['slug'] ?? '' ), 'product_cat' ) : null;
+			$term_id = (int) ( $entity['term_id'] ?? 0 );
+			$term_id = $term_id > 0 ? $term_id : ( $term instanceof WP_Term ? (int) $term->term_id : 0 );
+		}
+		// A term holding more products than the source page shows pages through all of them.
+		$paged  = $page && null !== self::unlisted_menu_order( $term_id, $product_ids );
+		$region = '';
 		foreach ( is_array( $entity['bindings'] ?? null ) ? $entity['bindings'] : array() as $binding ) {
 			$region = is_array( $binding ) && 'commerce_listing' === ( $binding['role'] ?? '' ) ? (string) ( $binding['search_block_markup'] ?? '' ) : $region;
 		}
@@ -331,7 +437,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( '' === $region || '' === $grid_markup || 1 !== substr_count( $region, $grid_anchor ) ) {
 			return '';
 		}
-		$region = str_replace( $grid_anchor, $grid_markup, $region );
+		// The archive pages through the whole catalog at the source page's size.
+		$region = str_replace( $grid_anchor, $grid_markup . ( $paged || ! $page ? self::PAGINATION : '' ), $region );
 
 		$controls = array();
 		foreach ( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array() as $control ) {
@@ -379,7 +486,18 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'collection' => 'woocommerce/product-collection/product-catalog',
 			'className'  => Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS,
 		);
-		if ( $page && array() !== $product_ids ) {
+		if ( ! $page && ! empty( $grid['items'] ) ) {
+			$attrs['query']['perPage'] = count( $grid['items'] );
+		}
+		if ( $paged ) {
+			// Page 1 is the source page: its products carry menu orders below the
+			// rest of the term, which follows in catalog order (menu order, then title).
+			$attrs['query']['perPage'] = count( $product_ids );
+			$attrs['query']['pages']   = 0;
+			$attrs['query']['orderBy'] = 'menu_order';
+			$attrs['query']['order']   = 'asc';
+			$attrs['collection']       = 'woocommerce/product-collection/by-category';
+		} elseif ( $page && array() !== $product_ids ) {
 			$attrs['query']['inherit']                       = false;
 			$attrs['query']['woocommerceHandPickedProducts'] = $product_ids;
 			$attrs['query']['orderBy']                       = 'post__in';
@@ -388,11 +506,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$attrs['collection']                             = 'woocommerce/product-collection/hand-picked';
 		}
 		if ( $page ) {
-			$term                       = function_exists( 'get_term_by' ) ? get_term_by( 'slug', (string) ( $entity['category']['slug'] ?? '' ), 'product_cat' ) : null;
-			$attrs['query']['inherit']  = false;
-			$term_id                    = (int) ( $entity['term_id'] ?? 0 );
-			$term_id                    = $term_id > 0 ? $term_id : ( $term instanceof WP_Term ? (int) $term->term_id : 0 );
-			$attrs['query']['taxQuery'] = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
+			$attrs['query']['inherit']                        = false;
+			$attrs['query']['taxQuery']                       = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
 			$attrs['query']['staticSiteImporterListingQuery'] = true;
 		}
 		$json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $attrs ) : json_encode( $attrs ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
@@ -813,8 +928,34 @@ document.addEventListener('click', function (event) {
 JS;
 	}
 
-	/** A source listing shows every product at once, so its archive has one page. */
+	/**
+	 * The designed archive pages at its collection's `perPage`, the source
+	 * listing's page size; WooCommerce reads an inheriting collection's page
+	 * size from the main query.
+	 */
 	public static function archive_per_page( mixed $per_page ): mixed {
-		return self::theme_designs_product_archive() ? -1 : $per_page;
+		$template = self::theme_designs_product_archive() ? (string) file_get_contents( get_theme_file_path( self::ARCHIVE_TEMPLATE ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- The theme's own template.
+		foreach ( '' === $template ? array() : parse_blocks( $template ) as $block ) {
+			$size = self::collection_per_page( $block );
+			if ( $size > 0 ) {
+				return $size;
+			}
+		}
+		return $per_page;
+	}
+
+	/** The first inheriting product collection's `perPage` in a block tree, or 0. */
+	private static function collection_per_page( array $block ): int {
+		$query = $block['attrs']['query'] ?? array();
+		if ( 'woocommerce/product-collection' === ( $block['blockName'] ?? '' ) && is_array( $query ) && ! empty( $query['inherit'] ) ) {
+			return max( 0, (int) ( $query['perPage'] ?? 0 ) );
+		}
+		foreach ( $block['innerBlocks'] ?? array() as $inner ) {
+			$size = is_array( $inner ) ? self::collection_per_page( $inner ) : 0;
+			if ( $size > 0 ) {
+				return $size;
+			}
+		}
+		return 0;
 	}
 }

@@ -52,7 +52,7 @@ $complete = array(
 			'status' => 'passed',
 		),
 		'editor_presentation_persistence' => array(
-			'schema'            => 'static-site-importer/editor-presentation-evidence/v2',
+			'schema'            => 'static-site-importer/editor-presentation-evidence/v3',
 			'coverage_complete' => true,
 			'persistence'       => array(
 				'persisted' => true,

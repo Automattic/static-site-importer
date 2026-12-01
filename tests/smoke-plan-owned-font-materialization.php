@@ -15,7 +15,7 @@ class Static_Site_Importer_Compilation_Preparation {
 	}
 }
 class Static_Site_Importer_Entity_Materializer_Registry { public static function plan_runtime_lifecycle( array $plan, array $args ): array { return array(); } }
-class Static_Site_Importer_WordPress_Site_Plan_Materializer {
+class Static_Site_Importer_Site_Plan_Preparation {
 	public static array $args = array();
 	public static function prepare_for_materialization( array $plan, array $args ): array { self::$args = $args; return array( 'status' => 'failed', 'receipt' => array( 'errors' => array( array( 'code' => 'test-stop', 'message' => 'stop' ) ) ) ); }
 }
@@ -23,7 +23,7 @@ class Static_Site_Importer_WordPress_Site_Plan_Materializer {
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-generator.php';
 
 $result = Static_Site_Importer_Theme_Generator::import_website_artifact( array( 'files' => array() ) );
-if ( ! is_wp_error( $result ) || isset( Static_Site_Importer_WordPress_Site_Plan_Materializer::$args['font_materialization'] ) ) {
+if ( ! is_wp_error( $result ) || isset( Static_Site_Importer_Site_Plan_Preparation::$args['font_materialization'] ) ) {
 	throw new RuntimeException( 'Theme Generator must not copy plan-owned font materialization into mutable args' );
 }
 

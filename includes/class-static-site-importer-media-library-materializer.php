@@ -322,7 +322,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 				}
 			}
 			if ( $id > 0 ) {
-				Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, $option );
+				Static_Site_Importer_Persistence_Journal::journal_option( $state, $option );
 				if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( $option, $id ) ) {
 					// ssi-error-class: operational
 					return new WP_Error( 'native_' . $option . '_not_applied' );
@@ -355,7 +355,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			'source' => $source,
 		);
 		if ( '' !== $tagline && '' === trim( (string) get_option( 'blogdescription', '' ) ) ) {
-			Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, 'blogdescription' );
+			Static_Site_Importer_Persistence_Journal::journal_option( $state, 'blogdescription' );
 			if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( 'blogdescription', sanitize_text_field( $tagline ) ) ) {
 				return new WP_Error( 'site_tagline_not_applied' );
 			}
