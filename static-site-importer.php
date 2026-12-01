@@ -82,6 +82,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-entity-materializer-registry.php',
 	'class-static-site-importer-commerce-manifest-validator.php',
 	'class-static-site-importer-form-manifest-validator.php',
+	'class-static-site-importer-product-fallback-reconciler.php',
 	'class-static-site-importer-public-error-projection.php',
 	'class-static-site-importer-entity-compensation.php',
 	'class-static-site-importer-runtime-entity-binding-validation.php',

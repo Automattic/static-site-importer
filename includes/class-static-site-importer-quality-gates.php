@@ -385,7 +385,7 @@ final class Static_Site_Importer_Quality_Gates {
 	 * The replaced-region kind of a script-owned commerce view finding (cart,
 	 * checkout) that a shop provider's own block replaces whole, or '' for any
 	 * other finding. The kinds match
-	 * Static_Site_Importer_Entity_Materializer_Registry::fallback_region().
+	 * Static_Site_Importer_Product_Fallback_Reconciler::fallback_region().
 	 */
 	public static function commerce_view_fallback_region( array $diagnostic ): string {
 		$regions = array(
@@ -433,7 +433,7 @@ final class Static_Site_Importer_Quality_Gates {
 	 * canonical source page plus the grid's own source selector — the same
 	 * evidence the grid declaration, `entity_lifecycle.product_grids[]` and a
 	 * completed `commerce_product_grid` binding receipt carry (see
-	 * `Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity()`).
+	 * `Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity()`).
 	 * Since Automattic/blocks-engine#3088 a grid finding carries no
 	 * `readable_blocks`, so the preserved region is not derivable from the
 	 * finding; the page-scoped selector is the matching evidence instead. A
@@ -446,7 +446,7 @@ final class Static_Site_Importer_Quality_Gates {
 	 */
 	private static function page_region_fallback_identity( array $diagnostic ): array {
 		$region = self::commerce_view_fallback_region( $diagnostic );
-		return Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity(
+		return Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity(
 			'' === $region ? 'product-grid' : $region,
 			Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) ),
 			Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'selector', 'container_selector' ) )
@@ -710,7 +710,7 @@ final class Static_Site_Importer_Quality_Gates {
 					// A canonical grid receipt, the receipt of the store listing that
 					// adopted the grid, or a cart or checkout receipt joins its finding
 					// page-and-selector-scoped.
-					list( $grid_identity, $grid_hash ) = Static_Site_Importer_Entity_Materializer_Registry::page_region_fallback_identity( Static_Site_Importer_Entity_Materializer_Registry::fallback_region( (string) $binding['role'] ), (string) ( $binding['source_path'] ?? '' ), (string) ( $binding['selector'] ?? '' ) );
+					list( $grid_identity, $grid_hash ) = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( Static_Site_Importer_Product_Fallback_Reconciler::fallback_region( (string) $binding['role'] ), (string) ( $binding['source_path'] ?? '' ), (string) ( $binding['selector'] ?? '' ) );
 					if ( '' === $grid_identity ) {
 						continue;
 					}
