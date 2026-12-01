@@ -370,6 +370,7 @@
     { "path": "lab/import-loop/tests/editor-smoke.test.mjs", "environment": "node", "reason": "Provisions a bare WordPress (gates/bare-wp.sh) and drives the block editor in Chromium; skips with the reason when either is unavailable. CI runs it with IMPORT_LOOP_EDITOR_SMOKE=require." },
     { "path": "lab/import-loop/tests/progress.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/workflow-budget.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus-trend.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/bisect.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/engine-sha.test.mjs", "environment": "node" },
