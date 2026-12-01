@@ -8,6 +8,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-static-site-importer-source-route.php';
+require_once __DIR__ . '/class-static-site-importer-route-link-rewriter.php';
 
 final class Static_Site_Importer_Redirection_Materializer {
 	public const OWNERSHIP_OPTION = 'static_site_importer_redirect_ownership';
@@ -301,8 +302,8 @@ final class Static_Site_Importer_Redirection_Materializer {
 		// A store's declared category and brand listings that no committed
 		// document claims resolve to their seeded archives, so the old store
 		// URLs keep working (BigCommerce `/categories/storage.html`).
-		$listings = empty( $args['product_categories'] ) && empty( $args['product_brands'] ) ? array() : Static_Site_Importer_Site_Plan_Persistence::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
-			+ Static_Site_Importer_Site_Plan_Persistence::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
+		$listings = empty( $args['product_categories'] ) && empty( $args['product_brands'] ) ? array() : Static_Site_Importer_Route_Link_Rewriter::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
+			+ Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
 		foreach ( $listings as $from => $target ) {
 			if ( isset( $routes[ $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' ) ] ) || self::published_route_owner( $from ) ) {
 				continue;

@@ -86,7 +86,7 @@ if ( is_wp_error( $brand ) ) {
 	exit( 1 );
 }
 $brand_unresolved = array();
-$brand_links      = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Site_Plan_Persistence::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
+$brand_links      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
 $brand_archive    = wp_make_link_relative( (string) get_term_link( (int) $brand['term_id'], 'product_brand' ) );
 $brand_redirects  = Static_Site_Importer_Redirection_Materializer::routes( array(), array( 'product_brands' => $index['product_brands'] ) );
 wp_delete_term( (int) $brand['term_id'], 'product_brand' );
@@ -102,9 +102,9 @@ if ( '<a href="' . $brand_archive . '">Smoke</a><a href="https://source.example/
 $cart       = wp_make_link_relative( (string) get_permalink( wc_get_page_id( 'cart' ) ) );
 $account    = wp_make_link_relative( (string) get_permalink( wc_get_page_id( 'myaccount' ) ) );
 $unresolved = array();
-$linked     = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references(
+$linked     = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
 	'<a href="https://source.example/cart.php">Cart</a><a href="https://source.example/login.php?from=header">Sign in</a><a href="/cart">Bag</a><a href="https://source.example/checkout.php">Checkout</a>',
-	Static_Site_Importer_Site_Plan_Persistence::store_page_routes( $index['store_pages'] ),
+	Static_Site_Importer_Route_Link_Rewriter::store_page_routes( $index['store_pages'] ),
 	$unresolved,
 	'https://source.example/'
 );

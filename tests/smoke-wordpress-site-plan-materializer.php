@@ -4015,7 +4015,7 @@ $route_rendered    = $route_content;
 $contact_source_id = (int) ( $route_receipt['completed']['pages']['website/contact/index.html'] ?? 0 );
 $assert( 'completed' === ( $route_receipt['status'] ?? '' ) && str_contains( $route_rendered, 'href="/contact/"' ) && str_contains( $route_rendered, 'href="/2024/03/news/"' ), 'canonical routes resolve to actual WordPress page and dated-post permalinks after materialization' );
 $assert( 'contact/index.html' === get_post_meta( $contact_source_id, Static_Site_Importer_Source_Route::META_KEY, true ), 'source file routes are persisted as plain metadata for export and manifests' );
-$rewrite_route_references = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'rewrite_route_references' );
+$rewrite_route_references = new ReflectionMethod( Static_Site_Importer_Route_Link_Rewriter::class, 'rewrite_route_references' );
 $pin_route_content        = $rewrite_route_references->invoke( null, 'data-pin-url=\\u0022/post/news\\u0022', array( '/post/news' => 'https://example.test/2024/03/news/' ) );
 $assert( 'data-pin-url=\\u0022https://example.test/2024/03/news/\\u0022' === $pin_route_content, 'escaped route-bearing data URL attributes resolve to the materialized WordPress permalink' );
 $index_route_content = $rewrite_route_references->invoke( null, '<a href="/comms-&-use-cases/index.html?study=1#scope">Cases</a>', array( '/comms-&-use-cases' => 'https://example.test/comms-use-cases/' ) );
@@ -4023,7 +4023,7 @@ $assert( '<a href="https://example.test/comms-use-cases/?study=1#scope">Cases</a
 $root_index_route_content = $rewrite_route_references->invoke( null, '<a href="/index.htm">Home</a>', array( '/' => 'https://example.test/' ) );
 $assert( '<a href="https://example.test/">Home</a>' === $root_index_route_content, 'root index-document links resolve to the front-page permalink' );
 $unresolved_routes  = array();
-$dead_route_content = Static_Site_Importer_Site_Plan_Persistence::rewrite_route_references( '<a href="/missing-page">Gone</a><img src="/media/hero.jpg">', array( '/contact' => '/?page_id=5' ), $unresolved_routes );
+$dead_route_content = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/missing-page">Gone</a><img src="/media/hero.jpg">', array( '/contact' => '/?page_id=5' ), $unresolved_routes );
 $assert( '<a href="/missing-page">Gone</a><img src="/media/hero.jpg">' === $dead_route_content && array( '/missing-page' ) === $unresolved_routes, 'unknown document routes are reported without rewriting asset paths' );
 
 $GLOBALS['ssi_plan_posts']               = array();
