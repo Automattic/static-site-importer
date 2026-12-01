@@ -106,6 +106,20 @@ function main() {
     if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${status.state}`, '-f', `context=${CONTEXT}`, '-f', `description=${status.description}`);
     fs.rmSync(head.dir, { recursive: true, force: true });
   }
-  console.log(JSON.stringify({ trunk, release, pending: pending.length, measured: heads.map((h) => ({ pr: h.key, ...corpusStatus(h.verdict, summary.sites || []), structure: h.verdict.structure || [] })), corpus: summary }));
+  const output = { trunk, release, pending: pending.length, measured: heads.map((h) => ({ pr: h.key, ...corpusStatus(h.verdict, summary.sites || []), structure: h.verdict.structure || [] })), corpus: summary };
+  const notify = !args['dry-run'] && baselineDownNotice(summary);
+  fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', `${JSON.stringify(notify ? { ...output, notify } : output)}\n`);
+}
+
+// Without a baseline every measured head posts `error`, so no pull request
+// can pass the corpus gate. Announce that once per baseline (trunk and
+// importer release), through the step's `notify` output, not every run.
+export function baselineDownNotice(summary) {
+  if (summary.status !== 'checked' || !summary.baseline || summary.sites?.length) return null;
+  const marker = `${summary.baseline}.down-reported`;
+  if (fs.existsSync(marker)) return null;
+  fs.writeFileSync(marker, new Date().toISOString());
+  const why = (summary.unbaselined || []).join('; ').slice(0, 1500);
+  return { title: 'Import loop corpus gate is down', body: `No corpus baseline could be recorded at ${path.basename(summary.baseline)}, so every pull request's import-loop/corpus status is \`error\` until one is. Unmeasured: ${why}` };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
