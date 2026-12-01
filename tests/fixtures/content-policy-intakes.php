@@ -22,7 +22,7 @@ function ssi_test_content_policy_intakes( callable $check ): void {
 	try {
 		foreach ( $cases as $label => list( $html, $accepted ) ) {
 			file_put_contents( $root . '/index.html', $html );
-			$directory = static_site_importer_cli_request_bundle_files( $root );
+			$directory = Static_Site_Importer_Request_Bundle::files( $root );
 			if ( is_wp_error( $directory ) ) {
 				throw new RuntimeException( 'Cannot create directory test input: ' . $directory->get_error_code() );
 			}

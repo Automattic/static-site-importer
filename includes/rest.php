@@ -1087,7 +1087,7 @@ function static_site_importer_rest_archive_limits(): array {
  * measured against the second, so that is the one `generated_bytes_headroom`
  * attaches to: static_site_importer_staged_archive_compiler_limits() declares
  * 250 + 64 = 314 MiB as the compiler's budget, the same arithmetic the CLI
- * path does in static_site_importer_cli_request_bundle_limits(). It stays
+ * path does in Static_Site_Importer_Request_Bundle::limits(). It stays
  * under the 320 MiB cap, and resolve() clamps it there regardless.
  *
  * Without that headroom a near-limit archive compiles past the declared budget
