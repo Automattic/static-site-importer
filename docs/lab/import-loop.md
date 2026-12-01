@@ -520,6 +520,24 @@ src, occurrence count, and each copy's visible widths and block path. Copies
 visible at the same widths are repeated structure, not duplication. A route
 that also has a `source_device_documents` finding carries its signature.
 
+Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
+what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site
+Title, Tagline, each imported page's title, slug and content, and every
+attachment's upload files; there is no browser pass. Each check is a blocker
+and a whole-site finding (it has no page predicate), with its expected and
+actual values in the evidence:
+
+| Check | Expected value | Subjects and owner |
+|---|---|---|
+| `site_title` | The capture receipt's `title`, the `site_title` the import is given. | `blogname` (`static-site-importer`); `capture_site_title` (`data-liberation-agent`) when the receipt has no title. |
+| `site_tagline` | SSI's tagline evidence order from the capture's entrypoint ([site identity](../guides/site-identity.md#branding-evidence)): a JSON-LD `slogan`, the front page title's `site <separator> tagline`, the one tagline-classed statement outside `<article>`, then the meta description. A tagline the receipt records as `preserved_owner_value` is not checked. | `blogdescription` (`static-site-importer`). |
+| `page_title`, `page_slug` | For each captured route's page, the site plan's `title` and the report's planned `slug` (SSI writes both verbatim). The front page keeps the plan title only when its document has a `<title>`, else `Home`. The plan is read from the run's kept `composed-result.json` matched by plan identity; without it only an empty title is reported. | `post_title`, `post_name`, `post_missing` (`static-site-importer`); `plan_title`, `plan_slug` (`blocks-engine`) when the plan names no title or slug. |
+| `media_library_image` | Every raster image (`jpg`, `jpeg`, `png`, `gif`, `webp`, `avif`) a materialized page's content renders from the site's own host is an upload file of an attachment (original, scaled or registered size). Template parts, SVG icons and CSS backgrounds stay theme-owned by SSI's contract; images on other hosts are not the site's. | `not_attachment` (`static-site-importer`), counted by image. |
+
+When the WordPress snapshot fails, `owner_metadata_unverified` marks the
+evaluation incomplete (`UNCHECKED` in `progress.mjs`): `evaluate` exits
+nonzero rather than let unseen blockers read as fixed.
+
 `progress.mjs` compares block instance counts (not boolean predicate results).
 Acceptance requires fewer own occurrences in the recorded cells, no growing or
 new unrelated blocker, and no new parity failure or missing evidence. Output
