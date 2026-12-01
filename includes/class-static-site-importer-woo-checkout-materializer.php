@@ -33,7 +33,7 @@ final class Static_Site_Importer_Woo_Checkout_Materializer {
 		'block'                => 'woocommerce/checkout',
 		'shortcode'            => 'woocommerce_checkout',
 		'missing_api'          => 'WC_Checkout',
-		'validator'            => array( 'Static_Site_Importer_Entity_Materializer_Registry', 'validate_checkouts_manifest' ),
+		'validator'            => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_checkouts_manifest' ),
 		'rollback_contract_id' => 'static-site-importer/woocommerce-checkout-rollback/v1',
 	);
 

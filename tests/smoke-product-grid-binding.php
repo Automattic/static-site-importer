@@ -218,7 +218,7 @@ $assert( ! isset( $by_slug['lone-item']['bindings'] ), 'bridge-leaves-an-unancho
 
 // --- 5. validate_woo_products_manifest() accepts the new shared-anchor role
 
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+$validated = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
 	array(
 		'schema_version' => 1,
 		'products'       => array(

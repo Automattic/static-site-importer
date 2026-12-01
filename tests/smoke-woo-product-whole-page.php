@@ -66,7 +66,7 @@ $pages = WholePageCandidates::attach( array( array(
 	'reconciliation_identity' => 'page-mug', 'post_type' => 'page', 'resolved_block_markup' => $markup,
 	'planned_existing_id' => 10,
 ) ), array( array( 'kind' => 'entity_collection', 'reconciliation_identity' => 'declaration-products', 'payload' => array( 'entities' => array( $row ) ) ) ), array() );
-$manifest = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $row ) ) );
+$manifest = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $row ) ) );
 $assert( empty( $manifest['errors'] ), 'Producer product validates.' );
 $GLOBALS['posts'] = array( 10 => new WP_Post( 10, 'publish', $markup, 'page', 'mug' ) );
 $GLOBALS['meta'] = array( 10 => array( '_static_site_importer_reconciliation_identity' => array( 'page-mug' ) ) );

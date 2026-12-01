@@ -114,7 +114,7 @@ $empty_grid = array(
 		),
 	),
 );
-$validated  = Static_Site_Importer_Entity_Materializer_Registry::validate_product_grids_manifest( array( 'product_grids' => array( $empty_grid ) ) );
+$validated  = Static_Site_Importer_Commerce_Manifest_Validator::validate_product_grids_manifest( array( 'product_grids' => array( $empty_grid ) ) );
 $assert( array() === $validated['errors'] && 1 === count( $validated['product_grids'] ), wp_json_encode( $validated['errors'] ) . 'An empty grid declared with no items and no template is valid.' );
 // The resolved plan carries no quality findings; fallbacks come from the source plan.
 $fallbacks = array( $fallback );

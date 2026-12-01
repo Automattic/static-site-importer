@@ -307,7 +307,7 @@ $assert( 1 === count( $neutral_kept['entities'][ $grid_id ]['manifest']['product
 // --- 7. The validator requires an item template and one grid anchor.
 $untemplated = $grid;
 unset( $untemplated['item_template'] );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_product_grids_manifest( array( 'product_grids' => array( $untemplated, $grid ) ) );
+$validated = Static_Site_Importer_Commerce_Manifest_Validator::validate_product_grids_manifest( array( 'product_grids' => array( $untemplated, $grid ) ) );
 $assert( 1 === count( $validated['product_grids'] ) && '$.product_grids[0]' === ( $validated['errors'][0]['path'] ?? '' ), 'validator-rejects-a-grid-without-an-item-template', (string) wp_json_encode( $validated['errors'] ) );
 
 // Source aspect-ratio boxes must survive WooCommerce's inserted image link.
