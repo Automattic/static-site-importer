@@ -10,7 +10,10 @@
 //   2. Otherwise, when predicates/<check>.mjs exists, the source page is
 //      reduced with it, the reduced page is re-checked, and one issue is filed
 //      in the owning repository with the reduced page and the predicate.
-//   3. Otherwise the finding stays untracked: it needs a predicate first.
+//   3. Otherwise (no predicate for the check) one whole-site issue is filed
+//      in the owning repository with the finding's occurrences and no reduced
+//      page (siteFindingBody); its acceptance cells are those occurrences,
+//      judged by the whole-site gate.
 // Tracked open issues become Cook items unless an open pull request's head
 // already clears every acceptance cell; a refuted pull request is re-cooked on
 // its branch with the cells it still fails. Every
