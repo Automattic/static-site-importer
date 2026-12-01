@@ -73,6 +73,8 @@ try {
 	);
 	$travel = $stamped['website/search/label/Travel.html']['metadata'] ?? array();
 	$assert( array( 'term_archive' => array( 'name' => 'Travel' ) ) === ( $travel['declared_content'] ?? null ) && '/search/label/travel' === ( $travel['route_path'] ?? null ) && ! isset( $travel['post_type'] ), 'Label listings declare their term on a canonical route: ' . json_encode( $travel ) );
+	$food = $stamped[ 'website/' . $food_path ]['metadata'] ?? array();
+	$assert( array( 'term_archive' => array( 'name' => 'Food', 'generated' => true ) ) === ( $food['declared_content'] ?? null ), 'A generated label listing declares itself generated: ' . json_encode( $food ) );
 	$aliases = array_column( $extracted['aliases'], 'to', 'from' );
 	$assert( 'search/label/Travel.html' === ( $aliases['search/label/Travel'] ?? null ) && ! isset( $aliases['2025/01/post-0.html'] ), 'Index redirects become aliases; self-redirects drop: ' . json_encode( $aliases ) );
 
