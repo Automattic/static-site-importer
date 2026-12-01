@@ -84,7 +84,7 @@ $assert = static function ( $condition, $message ) {
 	}
 };
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
-$manifest = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+$manifest = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
 	array(
 		'schema_version' => 1,
 		'products'       => array(

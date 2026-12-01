@@ -39,7 +39,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'label'                    => 'WooCommerce simple product',
 			'report_key'               => 'product_seeding',
 			'waiver_arg'               => 'allow_missing_woocommerce',
-			'validator'                => array( 'Static_Site_Importer_Entity_Materializer_Registry', 'validate_woo_products_manifest' ),
+			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_woo_products_manifest' ),
 			'materializer'             => array( self::class, 'seed' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-rollback/v1',

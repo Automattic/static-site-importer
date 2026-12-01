@@ -33,7 +33,7 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 		'block'                => 'woocommerce/cart',
 		'shortcode'            => 'woocommerce_cart',
 		'missing_api'          => 'WC_Cart',
-		'validator'            => array( 'Static_Site_Importer_Entity_Materializer_Registry', 'validate_carts_manifest' ),
+		'validator'            => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_carts_manifest' ),
 		'rollback_contract_id' => 'static-site-importer/woocommerce-cart-rollback/v1',
 	);
 

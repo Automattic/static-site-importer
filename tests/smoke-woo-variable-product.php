@@ -55,7 +55,7 @@ $row = array(
 		array( 'sku' => 'SHIRT-L', 'regular_price' => '25.00', 'stock_status' => 'outofstock', 'image' => '/media/back.jpg', 'attributes' => array( $size( 'l' ) ) ),
 	),
 );
-$validate = static fn( array $product ): array => Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $product ) ) );
+$validate = static fn( array $product ): array => Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $product ) ) );
 $validated = $validate( $row );
 $assert( empty( $validated['errors'] ), 'new fields validate', $validated );
 $resolved = array();

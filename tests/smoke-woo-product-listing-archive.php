@@ -365,7 +365,7 @@ $lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lif
 $assert( ! is_wp_error( $lifecycle ) && 1 === count( $lifecycle['entities'][ $list_id ]['manifest']['product_listings'] ?? array() ), 'listing-declaration-plans-and-validates', is_wp_error( $lifecycle ) ? $lifecycle->get_error_message() . ' ' . json_encode( $lifecycle->get_error_data() ) : '' );
 $unnamed                           = $listing;
 $unnamed['bindings'][1]['control'] = 'facet:missing';
-$validated                         = Static_Site_Importer_Entity_Materializer_Registry::validate_product_listings_manifest( array( 'product_listings' => array( $unnamed, $listing ) ) );
+$validated                         = Static_Site_Importer_Commerce_Manifest_Validator::validate_product_listings_manifest( array( 'product_listings' => array( $unnamed, $listing ) ) );
 $assert( 1 === count( $validated['product_listings'] ) && '$.product_listings[0]' === ( $validated['errors'][0]['path'] ?? '' ), 'validator-rejects-a-control-anchor-naming-no-control', (string) json_encode( $validated['errors'] ) );
 
 // --- 2. The listing adopts its grid; the grid's own anchor is absorbed.
