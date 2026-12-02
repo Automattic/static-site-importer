@@ -179,6 +179,8 @@ foreach ( $static_site_importer_includes as $static_site_importer_include ) {
 	require_once STATIC_SITE_IMPORTER_PATH . 'includes/' . $static_site_importer_include;
 }
 
+require_once STATIC_SITE_IMPORTER_PATH . 'includes/integrations/load.php';
+
 Static_Site_Importer_Direct_Artifact_Import::register_cleanup();
 register_deactivation_hook( __FILE__, array( Static_Site_Importer_Direct_Artifact_Import::class, 'unschedule_cleanup' ) );
 

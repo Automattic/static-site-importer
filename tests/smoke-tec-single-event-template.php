@@ -1,7 +1,7 @@
 <?php
 /** Neutral whole-page event handoffs publish TEC's theme-origin document template. */
 require __DIR__ . '/smoke-tec-whole-page-media.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-tec-event-seeder.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 function post_type_exists( $type ) { return true; }
 function get_posts( $args ) { return array(); }
 function get_option( $key, $default = false ) { return $default; }
