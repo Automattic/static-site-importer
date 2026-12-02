@@ -321,7 +321,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'slug'              => $slug,
 				'dir'               => $theme_dir,
 				'uri'               => $theme_uri,
-				'asset_publication' => Static_Site_Importer_Site_Plan_Persistence::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
+				'asset_publication' => Static_Site_Importer_Asset_Publication::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
 			);
 			require_once __DIR__ . '/class-static-site-importer-existing-theme-styles.php';
 			Static_Site_Importer_Existing_Theme_Styles::diagnose( $state );
@@ -569,7 +569,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'slug'              => $slug,
 				'dir'               => $theme_dir,
 				'uri'               => $theme_uri,
-				'asset_publication' => Static_Site_Importer_Site_Plan_Persistence::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
+				'asset_publication' => Static_Site_Importer_Asset_Publication::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
 			),
 			'args'                              => $args,
 			'payload_reader'                    => $payload_reader,
@@ -826,7 +826,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$state['font_overlay']          = $font_overlay;
 		$state['viewport_metadata']     = Static_Site_Importer_Viewport_Metadata::report( $font_resolved );
 		$state['internal_link_overlay'] = $internal_link_overlay;
-		$state['composed_theme_writes'] = array_merge( $overlay_writes, Static_Site_Importer_Site_Plan_Persistence::font_overlay_writes( $state['theme_dir'], $font_overlay ), Static_Site_Importer_Site_Plan_Persistence::overlay_writes( $state['theme_dir'], $internal_link_overlay ) );
+		$state['composed_theme_writes'] = array_merge( $overlay_writes, Static_Site_Importer_Asset_Publication::font_overlay_writes( $state['theme_dir'], $font_overlay ), Static_Site_Importer_Site_Plan_Persistence::overlay_writes( $state['theme_dir'], $internal_link_overlay ) );
 		// Language ownership: the composed runtime never replays a source
 		// <html lang>; core's language_attributes() emits the site language.
 		Static_Site_Importer_Site_Language::compose_runtime_ownership( $state );
