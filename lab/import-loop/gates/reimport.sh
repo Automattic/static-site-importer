@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Re-materialize a captured source the way `studio create --from` does: the
+# Re-materialize a captured source the way `studio site create --from` does: the
 # Static Site Importer release zip imports the staged capture through
-# `wp static-site-importer import`, with its bundled transformer replaced by a
+# `wp static-site-importer import <capture>`, with its bundled transformer replaced by a
 # candidate checkout. Serves the imported site and prints its URL; the server
 # stops when the caller kills the process group or removes the site.
 # A site left in maintenance mode (<site>/.maintenance, or a home URL answering
@@ -45,23 +45,17 @@ sed -i.bak '/blocks-engine-php-transformer\/src\//d' "$ssi/vendor/composer/autol
 rm -f "$ssi/vendor/composer/autoload_classmap.php.bak" "$ssi/vendor/composer/autoload_static.php.bak"
 $wp plugin activate static-site-importer --quiet
 
-# Stage the capture beside the request, as Studio does.
+# Build with `wp static-site-importer import <capture>` (SSI v1.41.0+), the
+# command Studio and WordPress.com run: SSI classifies the capture and applies
+# its own import defaults; the gate passes host facts only.
 name=$(jq -r '.title // "Imported Site"' "$capture/capture-receipt.json")
 # A gate input is a read-only snapshot: the staged copy stays writable, so
 # the site can be removed.
 mkdir -p "$site/.studio-import"; cp -R "$capture" "$site/.studio-import/source"; chmod -R u+w "$site/.studio-import/source"
-jq -n --arg name "$name" --arg source "$capture" '{
-  operation: "apply", name: $name, site_title: $name, activate: true, overwrite: true,
-  client_script_policy: "isolated_preview", client_script_isolated: true,
-  client_script_provenance: {ref: "import-loop-reimport"},
-  source_metadata: {source: "studio-create-from", source_path: $source},
-  require_proven_dynamic_client_assets: true,
-  materialize_dependencies: true,
-  source: {type: "files", ref: "request-bundle:source"}}' > "$site/.studio-import/request.json"
 # A quality-gate refusal still materializes the site, as Studio keeps its
 # preview (import.sh): serve it, so findings on a site that fails the gate can
 # be checked. Any other failure refuses the head.
-(cd "$site" && $wp static-site-importer import --request=.studio-import/request.json > "$site/.studio-import/receipt.log" 2>&1) \
+(cd "$site" && $wp static-site-importer import .studio-import/source --name="$name" --overwrite > "$site/.studio-import/receipt.log" 2>&1) \
   || grep -q '"code":"static_site_importer_quality_failed"' "$site/.studio-import/receipt.log" \
   || { tail -c 2000 "$site/.studio-import/receipt.log" >&2; exit 1; }
 

@@ -23,6 +23,10 @@ $path = '';
 foreach ( $args as $arg ) { if ( str_starts_with( $arg, '--path=' ) ) { $path = substr( $arg, 7 ); } }
 $command = implode( ' ', array_filter( $args, fn ( $arg ) => ! str_starts_with( $arg, '--' ) ) );
 if ( str_starts_with( $command, 'static-site-importer import' ) ) {
+  // The gate builds with \`import <path>\` and host facts, as Studio does.
+  $source = trim( substr( $command, strlen( 'static-site-importer import' ) ) );
+  if ( '' === $source || ! is_file( $source . '/capture-receipt.json' ) || preg_grep( '/^--request/', $args ) ) { fwrite( STDERR, "expected import <capture path>\n" ); exit( 1 ); }
+  file_put_contents( $path . '/.fake-import-args', json_encode( array_values( array_filter( $args, fn ( $arg ) => ! str_starts_with( $arg, '--path=' ) ) ) ) );
   $mode = getenv( 'FAKE_IMPORT_MODE' );
   if ( 'maintenance' === $mode ) { file_put_contents( $path . '/.maintenance', '<?php $upgrading = ' . time() . '; ?>' ); }
   if ( 'maintenance-screen' === $mode ) { touch( $path . '/.fake-maintenance-screen' ); }
@@ -52,6 +56,8 @@ function reimport(mode) {
   const run = spawnSync('bash', [gate, f.transformer, f.capture, f.site], { encoding: 'utf8', env: { ...process.env, BARE_WP: f.bare, SSI_ZIP: f.zip, SSI_SOURCE: '', FAKE_IMPORT_MODE: mode } });
   const pidFile = path.join(f.site, '.server.pid');
   if (fs.existsSync(pidFile)) try { process.kill(-Number(fs.readFileSync(pidFile, 'utf8'))); } catch {}
+  const argsFile = path.join(f.site, '.fake-import-args');
+  run.importArgs = fs.existsSync(argsFile) ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : null;
   fs.rmSync(f.root, { recursive: true, force: true });
   return run;
 }
@@ -75,4 +81,10 @@ test('reimport.sh serves a healthy import and prints its URL', () => {
   const run = reimport('');
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout.trim(), /^http:\/\/127\.0\.0\.1:\d+$/);
+});
+
+test('reimport.sh builds with `import <capture>` and host facts, not a hand-built request', () => {
+  const run = reimport('');
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.importArgs, ['static-site-importer', 'import', '.studio-import/source', '--name=Fixture', '--overwrite']);
 });

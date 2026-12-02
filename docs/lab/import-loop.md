@@ -1,6 +1,6 @@
 # The import loop
 
-The import loop is how the importer gets better: take a real site, import it, measure what is wrong, find the repository that owns each defect, reduce it to a small reproducible case, fix it with a failing test, and confirm the fix on the whole site. Every step below runs by hand with ordinary tools (PHP, Node, Playwright, `jq` and `gh`); steps 1–3 take you from a URL to a `findings.json`. [Automating the loop with Homeboy](#automating-the-loop-with-homeboy) describes the workflow that runs the same scripts unattended.
+The import loop is how the importer gets better: take a real site, import it, measure what is wrong, find the repository that owns each defect, reduce it to a small reproducible case, fix it with a failing test, and confirm the fix on the whole site. Every step below runs by hand on [WordPress Studio](https://developer.wordpress.com/studio/) with ordinary tools (PHP, Node, Playwright, `jq` and `gh`); steps 1–3 take you from a URL to a `findings.json`. [Automating the loop with Homeboy](#automating-the-loop-with-homeboy) describes the workflow that runs the same scripts unattended.
 
 The loop measures; the importer never fails an import on these findings. Import quality gates are report-only (see [CONTRIBUTING.md](../../CONTRIBUTING.md#fidelity-scope)), so the loop's blockers are its own acceptance policy, not import failures.
 
@@ -16,22 +16,40 @@ A source is accepted when every captured route, at 390, 768 and 1440 px and in t
 
 ## Prerequisites
 
-From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), plus `git`, `jq`, `curl`, `unzip` and an authenticated `gh` (`gh auth login`). To start from what customers get, you need [WordPress Studio](https://developer.wordpress.com/studio/)'s `studio` CLI. To re-import a candidate, you need a local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine): `import.sh` imports with its php-transformer at `trunk` or at a commit you choose, into a SQLite WordPress that `lab/import-loop/gates/bare-wp.sh` provisions. Homeboy is not needed. The loop runs on Linux and macOS: `gates/serve.sh` serves each site in its own process group with `setsid` where it exists and Perl's `POSIX::setsid` otherwise (macOS), and bounds the server's lifetime with `timeout` (or Homebrew's `gtimeout`) when either is installed. The loop's WP-CLI, `php <bare-wp>/wp-cli.phar`, prints a PHP deprecation notice on PHP 8.5; the checks that parse its output run it with `display_errors=stderr`, so the notice never reaches the JSON they read.
+From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), plus `git`, `jq` and an authenticated `gh` (`gh auth login`). The manual loop runs on [WordPress Studio](https://developer.wordpress.com/studio/): you need its `studio` CLI. To test an unreleased importer or Blocks Engine change, you also need a local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine) beside this checkout, so `npm run build:dev-package` can package it. Homeboy is not needed. The automated loop runs on Lab, where Studio can't run yet, so it imports with `lab/import-loop/import.sh` instead (see [the `import` step](#the-import-step-importsh)).
 
 ```sh
-git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine
+git clone https://github.com/Automattic/blocks-engine ../blocks-engine
 ```
 
 Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.42.0 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.42.0, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
 
 ## 1. Import
 
-### First measurement: a Studio import
+The manual loop has three commands: capture the source with the Data Liberation Agent (DLA) CLI, import the capture with `studio site create --from`, and [evaluate](#3-evaluate) the site.
 
-Measure first what customers get: `studio create --from` captures the source with the newest DLA release and imports it with the newest Static Site Importer release. `--keep-source` keeps the capture at `<site>-source/<hostname>/`:
+### Capture
+
+Capture every route with the newest DLA release, freezing reference evidence for each one, so every route is compared. `--producer-package` records the release in the receipt (`producer.package`):
 
 ```sh
-studio create --from https://example.com/ --keep-source --path /tmp/loop/example --skip-browser
+dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
+npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
+  --producer-package "$dla" --reference-sample all --route-limit all
+```
+
+The capture lands at `/tmp/loop/example-source/<hostname>/`, for example `/tmp/loop/example-source/example.com/`. Keep it: it is frozen, and every later import of it is comparable. These are `lab/import-loop/compare-client.json`'s `capture_args`, so the capture matches what the automated loop measures. The capture and visual parity run in the DLA release's own Playwright; if the capture reports `browser-unavailable`, install that release's Chromium and capture again:
+
+```sh
+npx --yes --package="$dla" -c 'playwright install chromium'
+```
+
+### Import with Studio
+
+Import the capture with the newest Static Site Importer release, as customers do:
+
+```sh
+studio site create --from /tmp/loop/example-source/example.com --path /tmp/loop/example --skip-browser
 ```
 
 Studio prints the site's URL (for example `http://localhost:8881`). Feed [step 3](#3-evaluate) the Studio values:
@@ -40,62 +58,24 @@ Studio prints the site's URL (for example `http://localhost:8881`). Feed [step 3
 |---|---|
 | `--site` | the site path, `/tmp/loop/example` |
 | `--wp-url` | the site's URL, `http://localhost:8881` (`studio site status --path /tmp/loop/example`) |
-| `--source` | the kept source directory, `/tmp/loop/example-source` (it holds the capture as `example.com/`) |
+| `--source` | the capture's parent directory, `/tmp/loop/example-source` (it holds the capture as `example.com/`) |
 | `--wp-cli` | `studio wp`: the checks run it as `studio wp --path=<site> <command>` |
-
-What a Studio capture measures: the released capture client and importer exactly as a customer runs them, on the routes Studio captured. What it can't:
-
-- **Routes past the time budget.** Studio captures with DLA's default route budget (`captureOptions.routeLimit: "time-budget"`, about 17 minutes of capture). Routes it left out (`summary.routesOmitted`) were never imported nor measured; evaluation reports them as one `capture_routes_omitted` blocker, so the verdict is never `accepted` on partial coverage.
-- **Parity on unsampled routes.** Studio freezes reference evidence for DLA's default sample, the homepage only (`captureOptions.referenceSample: 1`), and defers even that (`deferReference: true`): the capture declares its reference cells in `reference-stage.json` but observes none. `evaluate.mjs` freezes them once, into the kept capture, with the capture's own release (`data-liberation reference <capture>`, which Studio's own `compare` runs in place too), so every later pass compares with the same frozen evidence; when that fails, compare retries it in its working copy. A deferred reference is observed after export, so it cannot feed image renditions or entrance poses back into the exported site. Every other route has no reference: each of its cells is a `visual_parity_unsampled` blocker, and a cell whose reference could not be frozen is a `visual_parity` blocker with subject `reference_missing`. Missing cells are never inferred from the sampled ones.
-- **Candidates.** Studio imports released versions only. To measure a Blocks Engine commit or an importer change, re-import with `import.sh` (below and [step 2](#2-re-import-a-candidate)); it captures every route with full reference evidence.
-
-### Re-import with `import.sh`
-
-`lab/import-loop/import.sh` captures and re-imports in one command, exactly as the automated loop does:
-
-```sh
-bash lab/import-loop/import.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
-  > /tmp/loop/example-p1.json
-```
-
-Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
-
-1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
-2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all`), so reference evidence is frozen for every route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
-3. downloads the newest Static Site Importer release zip and re-imports the capture into a SQLite WordPress (`<pass>/site`, from the template at `<pass dir's parent>/bare-wp`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`), and serves the site on `127.0.0.1`;
-4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
-
-```json
-{ "url": "https://example.com/", "site": "/tmp/loop/example-p1/site", "site_url": "http://127.0.0.1:<port>",
-  "source": "/tmp/loop/example-p1/source", "wp_cli": "php /tmp/loop/bare-wp/wp-cli.phar",
-  "log": "…", "blocks_engine": "<sha>", "ssi_zip": "…", "ssi_release": "v…" }
-```
-
-The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import.sh` again:
-
-```sh
-npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture-receipt.json)" -c 'playwright install chromium'
-```
-
-Starting a pass stops the servers of the same slug's earlier passes; `evaluate.mjs` serves a pass's site again before measuring it. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). WP-CLI for the imported site is `<wp_cli> --path=<site>`.
 
 ## 2. Re-import a candidate
 
-To measure a change, run `import.sh` again with a new pass directory and the same capture directory:
-
-- a Blocks Engine fix: pass its full commit SHA as the fifth argument (it is fetched from `origin` when the clone lacks it);
-- an importer fix: set `SSI_SOURCE` to a candidate importer checkout; its files are laid over the release's.
+To measure an unreleased importer or Blocks Engine change, build a development package and pass it to Studio with `--static-site-importer-path`, importing the same frozen capture into a new site:
 
 ```sh
-bash lab/import-loop/import.sh https://example.com/ /tmp/loop/example-p2 /tmp/loop/example-capture /tmp/loop/blocks-engine <engine sha> \
-  > /tmp/loop/example-p2.json
+npm run build:dev-package -- --blocks-engine-path ../blocks-engine
+studio site create --from /tmp/loop/example-source/example.com --path /tmp/loop/example-p2 --skip-browser \
+  --static-site-importer-path build/static-site-importer-dev-<…>.zip
 ```
 
-`import.sh` keeps its own capture: to compare a candidate with a Studio import, evaluate both and pass the Studio import's `findings.json` as `--before`. For a bounded single-URL handoff into the fixture matrix, see [URL loop intake](#url-loop-intake).
+The package is this checkout's importer with the Blocks Engine checkout's committed `HEAD` (or `--blocks-engine-ref <ref>`) as its transformer; see [development packages](../../CONTRIBUTING.md#development-packages). Evaluate the new site with `--before` the previous pass's `findings.json`.
 
 ## 3. Evaluate
 
-`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. For a Studio import, pass the Studio values from step 1:
+`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. Pass the Studio values from step 1:
 
 ```sh
 node lab/import-loop/evaluate.mjs --url https://example.com/ \
@@ -104,18 +84,11 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
   --out /tmp/loop/example-studio-eval
 ```
 
-For an `import.sh` pass, feed it `import.sh`'s output:
-
 ```sh
-pass=/tmp/loop/example-p1.json
-node lab/import-loop/evaluate.mjs --url "$(jq -r .url $pass)" \
-  --source "$(jq -r .source $pass)" --site "$(jq -r .site $pass)" \
-  --wp-url "$(jq -r .site_url $pass)" --wp-cli "$(jq -r .wp_cli $pass)" \
-  --out /tmp/loop/example-p1-eval
-jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-p1-eval/findings.json
+jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-studio-eval/findings.json
 ```
 
-`--source` is the directory holding the capture as `<hostname of --url>/` (`import.sh` links it there; Studio keeps it there). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in step 1 with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. `evaluate.mjs` exits 1 (after writing `findings.json`) when a check could not run.
+`--source` is the directory holding the capture as `<hostname of --url>/` (the capture's `--output`). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. `evaluate.mjs` exits 1 (after writing `findings.json`) when a check could not run.
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) and `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads), which are advisory. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
@@ -147,8 +120,8 @@ Reduce the page to the smallest version that still shows the defect. A predicate
 
 ```sh
 PREDICATE_TARGET='{"subject":"…","route":"/","width":1440,"evidence":{}}' \
-WORDPRESS_PATH=/tmp/loop/example-p1/site WP_CLI='php /tmp/loop/bare-wp/wp-cli.phar' \
-node lab/reduce-finding.mjs --input /tmp/loop/example-capture/website/index.html --output /tmp/reduced \
+WORDPRESS_PATH=/tmp/loop/example WP_CLI='studio wp' \
+node lab/reduce-finding.mjs --input /tmp/loop/example-source/example.com/website/index.html --output /tmp/reduced \
   --predicate 'node lab/import-loop/predicates/core_html_block_count.mjs /path/to/blocks-engine/php-transformer {candidate}' \
   --stage materialization --name <signature>
 ```
@@ -169,7 +142,7 @@ In the owning repository, add a test that fails on the bug and passes on the fix
 
 ## 8. Confirm on every route and width
 
-A fix is confirmed only on the whole site, not on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a Blocks Engine commit, or `SSI_SOURCE` for an importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
+A fix is confirmed only on the whole site, not on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a development package with the Blocks Engine or importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
 
 - the finding's occurrence count drops in every route/width cell where it was seen;
 - no unrelated blocker appears or grows, and no parity failure or missing evidence is new;
@@ -179,11 +152,11 @@ A fix is confirmed only on the whole site, not on the reduced page. Re-import th
 `progress.mjs` compares block instance counts (not boolean predicate results) and reports `blockers.removed`, `added` and `unchanged` with before/after counts. `gates/accept.mjs` runs the same checks for one signature on chosen cells:
 
 ```sh
-node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/loop/example-capture \
+node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/loop/example-source/example.com \
   --base-url <base wp url> --candidate-url <candidate wp url> \
   --base-site <base wordpress> --candidate-site <candidate wordpress> \
   --signature <signature> --cells '<route/width cells JSON>' \
-  --wp-cli 'php /tmp/loop/bare-wp/wp-cli.phar' --out /tmp/accept
+  --wp-cli 'studio wp' --out /tmp/accept
 ```
 
 ## 9. Open a pull request
@@ -259,6 +232,36 @@ reroutes it directly, without more Cooks in the original repository.
 
 It starts the next pass until no blocker is left with an issue to work on,
 the blockers are unchanged for 3 passes, or 60 passes have run.
+
+### The `import` step: `import.sh`
+
+`lab/import-loop/import.sh` is the automated loop's `import` step (`loop.json`). It runs on Lab, where Studio can't run yet, and captures and re-imports in one command into a SQLite WordPress that `lab/import-loop/gates/bare-wp.sh` provisions; the manual loop uses [Studio](#1-import) instead. It needs `curl`, `unzip` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`), and runs on Linux and macOS: `gates/serve.sh` serves each site in its own process group with `setsid` where it exists and Perl's `POSIX::setsid` otherwise (macOS), and bounds the server's lifetime with `timeout` (or Homebrew's `gtimeout`) when either is installed. Its WP-CLI, `php <bare-wp>/wp-cli.phar`, prints a PHP deprecation notice on PHP 8.5; the checks that parse its output run it with `display_errors=stderr`, so the notice never reaches the JSON they read. `gates/reimport.sh` builds each site with `wp static-site-importer import <capture>` (SSI v1.41.0+), the command Studio and WordPress.com run, with the release's bundled transformer replaced by the chosen Blocks Engine commit. To run it by hand:
+
+```sh
+bash lab/import-loop/import.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
+  > /tmp/loop/example-p1.json
+```
+
+Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
+
+1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
+2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all`), so reference evidence is frozen for every route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
+3. downloads the newest Static Site Importer release zip and re-imports the capture into a SQLite WordPress (`<pass>/site`, from the template at `<pass dir's parent>/bare-wp`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`), and serves the site on `127.0.0.1`;
+4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
+
+```json
+{ "url": "https://example.com/", "site": "/tmp/loop/example-p1/site", "site_url": "http://127.0.0.1:<port>",
+  "source": "/tmp/loop/example-p1/source", "wp_cli": "php /tmp/loop/bare-wp/wp-cli.phar",
+  "log": "…", "blocks_engine": "<sha>", "ssi_zip": "…", "ssi_release": "v…" }
+```
+
+The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import.sh` again:
+
+```sh
+npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture-receipt.json)" -c 'playwright install chromium'
+```
+
+Starting a pass stops the servers of the same slug's earlier passes; `evaluate.mjs` serves a pass's site again before measuring it. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). WP-CLI for the imported site is `<wp_cli> --path=<site>`. To re-import a candidate, run it again with a new pass directory and the same capture directory: pass a Blocks Engine fix's full commit SHA as the fifth argument (it is fetched from `origin` when the clone lacks it), or set `SSI_SOURCE` to a candidate importer checkout, whose files are laid over the release's.
 
 ### `loop.json` workflow
 
