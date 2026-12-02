@@ -39,8 +39,9 @@ test('tools.sh pins the loop directory the pinned commit has', () => {
 case "$1" in
   ci) mkdir -p node_modules ;;
   view) echo 9.9.9 ;;
-  install) prefix=; while [ $# -gt 0 ]; do [ "$1" = --prefix ] && prefix=$2; shift; done
+  install) prefix=; links=1; while [ $# -gt 0 ]; do [ "$1" = --prefix ] && prefix=$2; [ "$1" = --no-bin-links ] && links=; shift; done
     mkdir -p "$prefix/node_modules/wp-studio/dist/cli"; echo 'console.log("studio 9.9.9")' > "$prefix/node_modules/wp-studio/dist/cli/main.mjs"
+    [ -n "$links" ] && mkdir -p "$prefix/node_modules/.bin" && ln -s ../wp-studio/dist/cli/main.mjs "$prefix/node_modules/.bin/studio"
     echo install >> "${path.join(root, 'installs')}" ;;
 esac
 `, { mode: 0o755 });
@@ -51,8 +52,12 @@ esac
       assert.equal(out.dir, path.join(root, 'runs', 'loops', commit, dir));
       assert.ok(fs.existsSync(path.join(out.dir, 'loop.json')), `${dir}: ${out.dir}`);
       // The pin runs the latest wp-studio release, installed once per version.
-      assert.equal(fs.realpathSync(path.join(root, 'runs', 'loops', commit, '.studio-cli')), path.join(root, 'runs', 'loops', 'studio-9.9.9'));
+      assert.equal(fs.realpathSync(path.join(root, 'runs', 'loops', commit, '.studio-cli')), path.join(root, 'runs', 'loops', 'studio-9.9.9-nb'));
     }
+    // Triage hands the install to Cook as a gate input, which holds only
+    // regular files and directories.
+    const links = fs.readdirSync(path.join(root, 'runs', 'loops', 'studio-9.9.9-nb'), { recursive: true, withFileTypes: true }).filter((e) => !e.isFile() && !e.isDirectory());
+    assert.deepEqual(links.map((e) => e.name), []);
     assert.equal(fs.readFileSync(path.join(root, 'installs'), 'utf8'), 'install\n');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
