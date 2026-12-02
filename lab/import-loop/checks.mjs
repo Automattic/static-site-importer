@@ -37,6 +37,22 @@ for (const check of Object.keys(SCORECARD_ADVISORY)) advisory.add(`theme_scoreca
 export const severityOf = (check) => (advisory.has(check) ? 'advisory' : 'blocker');
 const SCORECARD_OWNERS = { 'static-site-importer': 'static-site-importer', 'blocks-engine/php-transformer': 'blocks-engine' };
 
+// How far a check's measures sit past its thresholds (`<measure>_max` or
+// `<measure>_min` beside a numeric `<measure>`), as the loop's generic
+// `evidence.measure`: a fix that only shrinks the excess (76 opaque classes to
+// 44, still failing) is incremental progress, not an unchanged blocker.
+const scorecardMeasure = (measured, threshold) => {
+  let value = 0, compared = 0;
+  for (const [key, bound] of Object.entries(threshold || {})) {
+    const [, name, side] = key.match(/^(.+)_(max|min)$/) || [];
+    const actual = measured?.[name];
+    if (typeof actual !== 'number' || typeof bound !== 'number') continue;
+    compared++;
+    value += Math.max(0, side === 'max' ? actual - bound : bound - actual);
+  }
+  return compared ? { value, limit: 0 } : null;
+};
+
 // The import report writes one finding packet per failing scorecard check
 // (`finding_packets.packets[]`, type `block_theme_scorecard_check`); the
 // check name is the packet's reason code after `block_theme_scorecard_`.
@@ -44,7 +60,9 @@ export const scorecardFindings = (importReport) => (importReport?.finding_packet
   .filter((packet) => packet?.type === 'block_theme_scorecard_check')
   .map((packet) => {
     const check = String(packet.observed?.reason_code || '').replace(/^block_theme_scorecard_/, '');
-    return { stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured: packet.observed?.measured ?? null, pass_threshold: packet.expected?.pass_threshold ?? null } };
+    const measured = packet.observed?.measured ?? null, pass_threshold = packet.expected?.pass_threshold ?? null;
+    const measure = scorecardMeasure(measured, pass_threshold);
+    return { stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } };
   });
 const findReport = (dir) => {
   for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
