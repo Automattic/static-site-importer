@@ -40,6 +40,7 @@ require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
 require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-published-file-mode.php';
+require_once __DIR__ . '/class-static-site-importer-theme-materialization-strategy.php';
 
 if ( ! class_exists( 'Static_Site_Importer_Public_Error_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-public-error-projection.php';
@@ -1792,6 +1793,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		} elseif ( '' !== $source_css ) {
 			$overlay_theme_name = isset( $state['theme']['name'] ) && is_scalar( $state['theme']['name'] ) && '' !== trim( (string) $state['theme']['name'] ) ? (string) $state['theme']['name'] : (string) $state['theme']['slug'];
 			$writes             = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( $state['theme_dir'], $overlay_theme_name, $source_css, $theme_assets, array(), $overlays, null, isset( $state['args']['artifact_provenance'] ) && is_array( $state['args']['artifact_provenance'] ) ? $state['args']['artifact_provenance'] : array() );
+			if ( Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC === ( $state['args']['theme_materialization'] ?? null ) ) {
+				$style_path             = $state['theme_dir'] . '/style.css';
+				$writes[ $style_path ] .= self::wordpress_body_class_collision_guard_css( $writes[ $style_path ] );
+			}
 		} else {
 			return new WP_Error( 'provider_layout_stylesheet_missing' );
 		}
@@ -1806,6 +1811,97 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
+	}
+
+	/**
+	 * Protect the WordPress shell when the classic overlay fallback carries raw source CSS.
+	 *
+	 * Unlike compiled block stylesheets, classic source stylesheets have not
+	 * had colliding selectors projected onto Blocks Engine source markers.
+	 *
+	 * @param string $css Source CSS.
+	 * @return string CSS guard rules.
+	 */
+	private static function wordpress_body_class_collision_guard_css( string $css ): string {
+		$body_classes = array(
+			'admin-bar',
+			'archive',
+			'attachment',
+			'author',
+			'blog',
+			'category',
+			'customize-support',
+			'date',
+			'error404',
+			'home',
+			'logged-in',
+			'no-customize-support',
+			'page',
+			'page-child',
+			'page-parent',
+			'page-template',
+			'page-template-default',
+			'paged',
+			'post-type-archive',
+			'privacy-policy',
+			'rtl',
+			'search',
+			'search-no-results',
+			'search-results',
+			'single',
+			'tag',
+			'wp-custom-logo',
+			'wp-embed-responsive',
+		);
+		$collisions   = array();
+
+		foreach ( self::layout_class_selectors_from_css( $css ) as $class_name ) {
+			if ( in_array( $class_name, $body_classes, true ) ) {
+				$collisions[] = $class_name;
+			}
+		}
+
+		$collisions = array_values( array_unique( $collisions ) );
+		if ( empty( $collisions ) ) {
+			return '';
+		}
+
+		$rules = array();
+		foreach ( $collisions as $class_name ) {
+			$rules[] = 'body.' . $class_name;
+		}
+
+		return "\n/* Static Site Importer: keep imported wrapper classes from styling WordPress body classes. */\n"
+			. implode( ', ', $rules ) . ' { width: auto; max-width: none; margin: 0; padding: 0; }' . "\n";
+	}
+
+	/**
+	 * Find class selectors carrying layout geometry.
+	 *
+	 * @param string $css Source CSS.
+	 * @return array<int,string> Class selectors whose rule carries layout geometry.
+	 */
+	private static function layout_class_selectors_from_css( string $css ): array {
+		$css     = preg_replace( '/\/\*.*?\*\//s', '', $css ) ?? $css;
+		$classes = array();
+		if ( '' === trim( $css ) || ! preg_match_all( '/([^{}@][^{}]*)\{([^{}]*)\}/', $css, $matches, PREG_SET_ORDER ) ) {
+			return array();
+		}
+
+		foreach ( $matches as $match ) {
+			$body = (string) $match[2];
+			if ( ! preg_match( '/(?:^|;)\s*(?:width|max-width|min-width|margin|margin-[a-z-]+|padding|padding-[a-z-]+)\s*:/i', $body ) ) {
+				continue;
+			}
+
+			foreach ( explode( ',', (string) $match[1] ) as $selector ) {
+				if ( preg_match_all( '/\.([A-Za-z_-][A-Za-z0-9_-]*)/', $selector, $class_matches ) ) {
+					$classes = array_merge( $classes, $class_matches[1] );
+				}
+			}
+		}
+
+		return array_values( array_unique( $classes ) );
 	}
 
 	/** @param array<string,mixed> $overlay */

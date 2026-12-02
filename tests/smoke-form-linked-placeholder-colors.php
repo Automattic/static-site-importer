@@ -68,6 +68,27 @@ unset( $write );
 $resolved_style = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $resolved_state, array( $overlay ) )[ $state['theme_dir'] . '/style.css' ] ?? '';
 $checks['a resolved scaffold header is kept once with its text domain'] = 1 === substr_count( $resolved_style, 'Theme Name:' ) && str_contains( $resolved_style, 'Text Domain: linked-placeholder' );
 $checks['no forms leave assets alone'] = array() === Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, array() );
+
+// The classic fallback can still compose unprojected source CSS into style.css.
+$classic_state = $state;
+$classic_state['args']['theme_materialization'] = Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC;
+$classic_state['resolved']['writes'] = array(
+	array( 'target_path' => 'style.css', 'payload' => array( 'encoding' => 'utf8', 'data' => '.page{max-width:55rem;margin:auto}' ) ),
+	array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => '<?php' ) ),
+);
+$style_path    = $state['theme_dir'] . '/style.css';
+$classic_style = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $classic_state, array( $overlay ) )[ $style_path ] ?? '';
+$guard         = 'body.page { width: auto; max-width: none; margin: 0; padding: 0; }';
+$checks['classic overlay composition still guards unprojected wrapper classes'] = str_contains( $classic_style, '.page{max-width:55rem;margin:auto}' )
+	&& str_contains( $classic_style, $guard );
+
+// A block plan may intentionally style its body. The overlay must not add a
+// blanket reset just because the producer used a WordPress class in that rule.
+$block_state = $state;
+$block_state['resolved']['writes'] = $classic_state['resolved']['writes'];
+$block_state['resolved']['writes'][0]['payload']['data'] = 'body.page{margin:8px}';
+$block_style = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $block_state, array( $overlay ) )[ $style_path ] ?? '';
+$checks['block overlay composition preserves intentional body geometry'] = str_contains( $block_style, 'body.page{margin:8px}' ) && ! str_contains( $block_style, $guard );
 if ( in_array( '--json', $argv, true ) ) {
 	echo json_encode( array( 'assets' => $assets, 'css' => $writes[ $state['theme_dir'] . '/style.css' ] . "\n" . ( $writes[ $form_path ] ?? '' ), 'editor' => $writes[ $state['theme_dir'] . '/assets/css/editor-style.css' ], 'overlay' => $overlay['css'], 'markup' => $row['block_markup'] ) );
 	exit;

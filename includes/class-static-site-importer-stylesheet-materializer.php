@@ -334,11 +334,10 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @return string
 	 */
 	private static function style_css( string $theme_name, string $css, array $visual_repair_styles = array(), array $artifact_provenance = array(), string $header = '' ): string {
-		$theme_name       = Static_Site_Importer_Generated_File::comment_header_value( $theme_name );
-		$body_class_guard = self::wordpress_body_class_collision_guard_css( $css );
-		$repair_css       = self::visual_repair_css_for_target( $visual_repair_styles, 'frontend' );
+		$theme_name = Static_Site_Importer_Generated_File::comment_header_value( $theme_name );
+		$repair_css = self::visual_repair_css_for_target( $visual_repair_styles, 'frontend' );
 
-		return ( '' !== $header ? $header : self::theme_header( $theme_name, '', $theme_name, $artifact_provenance ) ) . "\n" . $css . "\n" . $body_class_guard . $repair_css;
+		return ( '' !== $header ? $header : self::theme_header( $theme_name, '', $theme_name, $artifact_provenance ) ) . "\n" . $css . "\n" . $repair_css;
 	}
 
 	/**
@@ -443,98 +442,6 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	}
 
 	/**
-	 * Prevent source utility/page classes from styling WordPress' generated body classes.
-	 *
-	 * WordPress adds generic classes such as `page` and `home` to <body>. Static
-	 * sites commonly use the same tokens for inner page wrappers, and layout rules
-	 * on those source classes must not shrink or pad the WordPress shell itself.
-	 *
-	 * @param string $css Source CSS.
-	 * @return string CSS guard rules.
-	 */
-	private static function wordpress_body_class_collision_guard_css( string $css ): string {
-		$body_classes = array(
-			'admin-bar',
-			'archive',
-			'attachment',
-			'author',
-			'blog',
-			'category',
-			'customize-support',
-			'date',
-			'error404',
-			'home',
-			'logged-in',
-			'no-customize-support',
-			'page',
-			'page-child',
-			'page-parent',
-			'page-template',
-			'page-template-default',
-			'paged',
-			'post-type-archive',
-			'privacy-policy',
-			'rtl',
-			'search',
-			'search-no-results',
-			'search-results',
-			'single',
-			'tag',
-			'wp-custom-logo',
-			'wp-embed-responsive',
-		);
-		$collisions   = array();
-
-		foreach ( self::layout_class_selectors_from_css( $css ) as $class_name ) {
-			if ( in_array( $class_name, $body_classes, true ) ) {
-				$collisions[] = $class_name;
-			}
-		}
-
-		$collisions = array_values( array_unique( $collisions ) );
-		if ( empty( $collisions ) ) {
-			return '';
-		}
-
-		$rules = array();
-		foreach ( $collisions as $class_name ) {
-			$rules[] = 'body.' . $class_name;
-		}
-
-		return "\n/* Static Site Importer: keep imported wrapper classes from styling WordPress body classes. */\n"
-			. implode( ', ', $rules ) . ' { width: auto; max-width: none; margin: 0; padding: 0; }' . "\n";
-	}
-
-	/**
-	 * Find class selectors carrying layout geometry.
-	 *
-	 * @param string $css Source CSS.
-	 * @return array<int,string> Class selectors whose rule carries layout geometry.
-	 */
-	private static function layout_class_selectors_from_css( string $css ): array {
-		$css     = preg_replace( '/\/\*.*?\*\//s', '', $css ) ?? $css;
-		$classes = array();
-		if ( '' === trim( $css ) || ! preg_match_all( '/([^{}@][^{}]*)\{([^{}]*)\}/', $css, $matches, PREG_SET_ORDER ) ) {
-			return array();
-		}
-
-		foreach ( $matches as $match ) {
-			$body = (string) $match[2];
-			if ( ! preg_match( '/(?:^|;)\s*(?:width|max-width|min-width|margin|margin-[a-z-]+|padding|padding-[a-z-]+)\s*:/i', $body ) ) {
-				continue;
-			}
-
-			foreach ( explode( ',', (string) $match[1] ) as $selector ) {
-				if ( preg_match_all( '/\.([A-Za-z_-][A-Za-z0-9_-]*)/', $selector, $class_matches ) ) {
-					$classes = array_merge( $classes, $class_matches[1] );
-				}
-			}
-		}
-
-		return array_values( array_unique( $classes ) );
-	}
-
-	/**
 	 * Return compiled visual repair CSS for one stylesheet target.
 	 *
 	 * @param array<string,array<int,string>> $visual_repair_styles Repair CSS content by target.
@@ -550,6 +457,9 @@ class Static_Site_Importer_Stylesheet_Materializer {
 
 	/**
 	 * Build frontend admin-bar offsets for imported fixed/sticky top chrome.
+	 *
+	 * The engine offsets rules with both position and top in the same rule.
+	 * Keep this bridge for split utilities, the mobile reset, and raw classic CSS.
 	 *
 	 * @param string $css Source CSS from all delivered frontend stylesheets.
 	 * @param string $markup Imported markup.
