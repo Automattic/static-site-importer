@@ -374,17 +374,18 @@ export async function checkImport(args) {
 
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
+  let authoringStatus = 'unverified';
   try {
-    authoring = await authoringParity(args.site, args['wp-cli']);
-    // The collector rejects missing evidence. An empty array means every
-    // published baseline was observed and excluded from this comparison.
-    for (const row of authoring.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
+    const { status, evidence } = await authoringParity(args.site, args['wp-cli']);
+    for (const row of evidence.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
+    authoring = evidence;
+    authoringStatus = status;
   } catch (error) { report({ stage: 'editability', check: 'authoring_parity_unverified', owner_repo: 'static-site-importer', subject: 'authoring_parity', evidence: error.message }); }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
 
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, visual, parity_command: ['npx', ...command] };
+  const result = { timings_ms: timings, authoring_parity_status: authoringStatus, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, visual, parity_command: ['npx', ...command] };
   const previous = args.before ? JSON.parse(fs.readFileSync(args.before, 'utf8')) : { findings: [], visual: [] };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');

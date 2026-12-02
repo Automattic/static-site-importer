@@ -32,11 +32,12 @@ Clusters are post type × actual served template, plus taxonomy × served archiv
 template. Pages are included. Template identity is observed on the frontend,
 not inferred from an empty `_wp_page_template` assignment. A page served by
 `front-page` is excluded because a freshly published page does not enter that
-lifecycle. If collection succeeds and every observed baseline is excluded, the
-import loop has no applicable comparison. An empty inventory, missing probe
-evidence, or a recorded cluster count that differs from the browser's observed
-count still fails collection. The promotion handoff still requires at least
-one passing cluster.
+lifecycle. The import loop records `authoring_parity_status` as `not_applicable`
+only when the browser observed and excluded every baseline and the recorded
+comparison array is empty. It records `measured` when comparisons are present
+(regardless of whether they pass). An empty inventory, missing probe evidence,
+or a mismatch between the recorded and observed comparison counts is
+`unverified`. The promotion handoff still requires at least one passing cluster.
 
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh

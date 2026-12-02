@@ -44,7 +44,7 @@ test('shared browser probe measures authored pages and cleans up on success and 
         } else if (mode === 'record-failure') {
           await assert.rejects(page.evaluate(authoringParityExpression('http://parity.test/endpoint')), /endpoint failed: 500/);
         } else {
-          assert.equal(await page.evaluate(authoringParityExpression('http://parity.test/endpoint')), 1);
+          assert.deepEqual(await page.evaluate(authoringParityExpression('http://parity.test/endpoint')), { compared: 1, excluded: 0 });
           assert.equal(authoringParityPasses(recorded), mode !== 'different');
           assert.equal(recorded[0].pass, mode !== 'different');
         }
@@ -82,12 +82,12 @@ test('local collector reads evidence from cleanup stdout and still cleans up aft
       evaluate: async expression => {
         assert.match(expression, /rpc\('record'/);
         if (fail) throw new Error('Collection failed');
-        return evidence.length;
+        return { compared: evidence.length, excluded: 0 };
       },
       close: async () => { closed = true; },
     }) };
     if (fail) await assert.rejects(collectAuthoringParity({ wp, browser }), /Collection failed/);
-    else assert.deepEqual(await collectAuthoringParity({ wp, browser }), evidence);
+    else assert.deepEqual(await collectAuthoringParity({ wp, browser }), { status: 'measured', evidence });
     assert.equal(closed, true);
     assert.equal(calls.length, 2);
     assert.ok(calls[1].startsWith('echo wp_json_encode('));
@@ -118,7 +118,7 @@ test('authoring parity distinguishes an excluded static front page from a missin
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     let recorded;
     const created = [];
-    let inventory = 'mixed';
+    let inventory = 'front';
     await context.route('http://parity.test/**', async route => {
       const request = route.request();
       if (request.method() === 'POST') {
@@ -157,22 +157,20 @@ test('authoring parity distinguishes an excluded static front page from a missin
         : { url: 'http://parity.test/endpoint' }),
     });
 
-    const mixedEvidence = await collect();
+    const front = await collect();
+    assert.deepEqual(front, { status: 'not_applicable', evidence: [] });
+    assert.equal(authoringParityPasses(front.evidence), false);
+    assert.deepEqual(created, []);
+    await assert.rejects(collect(() => undefined), /Missing recorded authoring parity evidence/);
+
+    inventory = 'mixed';
+    const { status, evidence: mixedEvidence } = await collect();
+    assert.equal(status, 'measured');
     assert.deepEqual(created, [2, 3]);
     assert.deepEqual(mixedEvidence.map(row => [row.cluster, row.pass]), [['page × theme//page', true], ['page × theme//page-contact', true]]);
     assert.equal(authoringParityPasses(mixedEvidence), true);
     await assert.rejects(collect(() => mixedEvidence.slice(0, 1)), /Inconsistent recorded authoring parity evidence/);
     await assert.rejects(collect(() => []), /Inconsistent recorded authoring parity evidence/);
-
-    inventory = 'front';
-    recorded = undefined;
-    const previousProbes = created.length;
-    const frontEvidence = await collect();
-    assert.deepEqual(frontEvidence, []);
-    assert.equal(authoringParityPasses(frontEvidence), false);
-    assert.equal(created.length, previousProbes);
-    await assert.rejects(collect(() => undefined), /Missing recorded authoring parity evidence/);
-    await assert.rejects(collect(() => mixedEvidence), /Inconsistent recorded authoring parity evidence/);
 
     inventory = 'empty';
     recorded = undefined;
