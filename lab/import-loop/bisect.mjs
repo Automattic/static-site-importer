@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { args } from './lib.mjs';
+import { args, gh } from './lib.mjs';
 import { occurrences } from './progress.mjs';
 import { bisectSearch, bisectSkip } from './bisect-search.mjs';
 
@@ -99,7 +99,7 @@ if (skip) {
       let culprit;
       if (result.status === 'complete') {
         const subject = git('show', '-s', '--format=%s', result.commit);
-        const number = subject.match(/\(#(\d+)\)$/)?.[1] || JSON.parse(execFileSync('gh', ['api', `repos/${repo}/commits/${result.commit}/pulls`], { encoding: 'utf8' }))[0]?.number;
+        const number = subject.match(/\(#(\d+)\)$/)?.[1] || JSON.parse(gh('api', `repos/${repo}/commits/${result.commit}/pulls`))[0]?.number;
         if (!number) throw new Error('culprit PR not found');
         culprit = { commit: result.commit, pr: `https://github.com/${repo}/pull/${number}`, diff_stat: git('show', '--format=', '--stat', result.commit) };
       }

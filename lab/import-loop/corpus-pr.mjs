@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck } from './corpus-check.mjs';
 import { metricSummary } from './corpus-metrics.mjs';
-import { CORPUS_CONTEXT, mergedHead, repoClone } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, repoClone } from './lib.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +37,6 @@ export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, s
 // Whether a pull request's changed files reach the candidate the corpus imports with.
 export const touchesCandidate = (files, paths) => (files || []).some(({ path: file }) => paths.some((p) => file === p || file.startsWith(`${p}/`)));
 
-const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8', maxBuffer: 64 << 20 });
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // Blocks Engine trunk tip, the latest importer release and a bare WordPress,

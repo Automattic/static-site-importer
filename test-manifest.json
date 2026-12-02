@@ -374,6 +374,7 @@
     { "path": "lab/import-loop/tests/progress.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/workflow-budget.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/gh-retry.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus-trend.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/bisect.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/engine-sha.test.mjs", "environment": "node" },
