@@ -8,8 +8,8 @@
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
-require __DIR__ . '/support/site-plan-materializer-harness.php';
-require __DIR__ . '/support/site-plan-materializer-fixtures.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
+require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 
 // Load media APIs only here so earlier non-media smoke contracts stay isolated.
 require __DIR__ . '/fixtures/plan-media-wordpress.php';

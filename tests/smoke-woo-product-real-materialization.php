@@ -1,6 +1,6 @@
 <?php
 /** Run in isolation with the full site-plan WordPress harness. */
-require __DIR__ . '/support/site-plan-materializer-harness.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;

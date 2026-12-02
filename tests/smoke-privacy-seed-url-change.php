@@ -1,6 +1,6 @@
 <?php
 /** Regressions for #2619 and #2986: reuse the moved site's seed with the planned status. */
-require __DIR__ . '/support/site-plan-materializer-harness.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 function __( string $text ): string { return $text; }
 function get_comment( int $id ): mixed { return null; }

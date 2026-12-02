@@ -8,8 +8,8 @@
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
-require __DIR__ . '/support/site-plan-materializer-harness.php';
-require __DIR__ . '/support/site-plan-materializer-fixtures.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
+require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 
 // Section terms have membership evidence without claiming an archive route.
 {

@@ -1,6 +1,6 @@
 <?php
 /** Linked paragraph listing declines through the public import path. */
-require __DIR__ . '/support/site-plan-materializer-harness.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';

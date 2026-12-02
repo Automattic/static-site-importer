@@ -1,6 +1,6 @@
 <?php
 /** Import the unmodified reproduction from issue #2868 through the real build. */
-require __DIR__ . '/support/site-plan-materializer-harness.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';

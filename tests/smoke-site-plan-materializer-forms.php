@@ -7,8 +7,8 @@
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-require __DIR__ . '/support/site-plan-materializer-harness.php';
-require __DIR__ . '/support/site-plan-materializer-fixtures.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
+require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 
 $plan = $compile_basic_plan()[2];
 

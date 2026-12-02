@@ -7,8 +7,8 @@
 
 // phpcs:disable Squiz.Commenting, Generic.Commenting.DocComment, Universal.Files.SeparateFunctionsFromOO, Generic.Files.OneObjectStructurePerFile -- Standalone WordPress stubs.
 
-require __DIR__ . '/support/site-plan-materializer-harness.php';
-require __DIR__ . '/support/site-plan-materializer-fixtures.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
+require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-comment-avatar.php';
 
 class WP_Comment {

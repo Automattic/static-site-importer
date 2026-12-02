@@ -6,7 +6,7 @@
  */
 
 // phpcs:ignoreFile -- Standalone shop smoke harness with in-memory WordPress/Woo APIs.
-require __DIR__ . '/support/site-plan-materializer-harness.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';
 require_once $core . '/wp-includes/utf8.php';

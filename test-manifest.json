@@ -3,8 +3,8 @@
   "exclusions": {
     "tests/acceptance/outcome-interactive-config.mjs": "Shared neutral source capture and candidate bindings for outcome tests.",
     "tests/fixtures/**": "Fixture inputs are data, not executable tests.",
-    "tests/support/site-plan-materializer-harness.php": "Shared WordPress stubs and assertion helper, not a standalone test.",
-    "tests/support/site-plan-materializer-fixtures.php": "Shared compiler and block-registration helpers, not a standalone test.",
+    "tests/support/site-plan-materializer-harness.inc": "Shared WordPress stubs and assertion helper, not a standalone test.",
+    "tests/support/site-plan-materializer-fixtures.inc": "Shared compiler and block-registration helpers, not a standalone test.",
     "tests/smoke-cli-receipt-verdict.mjs": "Driven by tests/smoke-cli-receipt-verdict.php.",
     "tests/smoke-cli-unresolved-links.mjs": "Driven by tests/smoke-cli-unresolved-links.php.",
     "tests/figma-zstd-decoder.php": "CLI diagnostic helper; exercised by tests/smoke-rest-import.php.",
