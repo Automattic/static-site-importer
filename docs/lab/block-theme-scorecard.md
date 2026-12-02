@@ -1,0 +1,47 @@
+# Block theme scorecard — phase 1
+
+Issue: https://github.com/Automattic/static-site-importer/issues/2120 (including the Blackcat and dgti.uerj.br measurements).
+
+Every import report carries `block_theme_scorecard`. After materialization the diagnostic projection measures the generated theme and reads persisted route posts, using WordPress `parse_blocks`. The focused measurement class is read-only; callers supply source CSS, distinct-menu and existing editability/design-system evidence. A missing theme/parser is explicitly `not_measured`, never a synthetic pass.
+
+Ten check groups carry `measured`, `pass_threshold` and `status` (`pass`, `fail`, `not_measured`). The owner-handoff report card includes a table of the signals without changing its acceptance dimensions or quality gate. Thresholds are provisional, intentionally visible and not import admission policy. Gating comes in phase 2 after a fixture baseline.
+
+Example section (one check shown):
+
+```json
+{
+  "block_theme_scorecard": {
+    "schema": "static-site-importer/block-theme-scorecard/v1",
+    "gating": false,
+    "checks": {
+      "template_economy": {
+        "measured": {
+          "custom_template_count": 3,
+          "distinct_template_structures": 2,
+          "distinct_custom_template_structures": 1,
+          "repeated_block_markup_bytes": 208
+        },
+        "pass_threshold": {
+          "custom_templates_max": 1,
+          "repeated_block_markup_bytes_max": 0
+        },
+        "status": "fail"
+      }
+    }
+  }
+}
+```
+
+Template fingerprints retain block names, hierarchy, layout type and tag name, ignoring text, IDs and other attributes. Repeated bytes count surplus copies of identical serialized subtrees across templates (largest repeated subtrees first), excluding template-part/post-content references and whitespace. This avoids nested double counting. Navigation-shaped button rows are a heuristic (three or more children in `core/buttons`). Source CSS bytes reuse Blocks Engine's `unique_source_css_bytes`; unavailable source totals produce `not_measured` asset proportions rather than a zero denominator. Content totals sum metrics except nesting depth, which is the maximum across routes. In `content_quality.measured`, `routes`, `totals` and `worst_routes` expose both `inline_style_attributes` (the count used by `inline_style_attributes_per_route_max`) and `raw_inline_style_attributes` (all quoted style attributes, before exclusions). The gated count excludes inline `mark.has-inline-color` formats and styles on an `img` in a parsed `core/image` block only when every declaration matches that block's explicit `scale`, `width`, `height` or `aspectRatio` settings. Other inline styles, including group borders, still count. These exclusions do not change the raw count or the provisional threshold.
+
+`template_hierarchy` maps each source route to a page type from the site plan: the plan page's post type, the taxonomy archives bound to native terms, and the posts index and WooCommerce shop WordPress serves natively (a route the plan does not name is a page). It resolves each route through WordPress's template hierarchy against the theme's templates (and plugin-registered templates) and reports, per page type served only by a generic fallback (`index`, or `single` for products), `{ page_type, routes, expected, resolved }` in `uncovered_page_types`.
+
+`shared_shell` also fails a page that carries its own header or footer landmark (`page_shell_landmarks`: a `tagName` header/footer block outside `article`, `section`, `aside`, `main` and `nav`). `navigation` also fails a navigation block without a `ref` (`navigation_blocks_without_ref`) and a `ref` that names no saved `wp_navigation` menu (`unsaved_navigation_refs`, measured on import). `design_tokens` also limits literal block color, border color and font values to 10% of block style values (`literal_style_share`; preset slugs and `var:preset|` references are presets, CSS-wide keywords count as neither), the limit `lab/import-loop/calibrate.mjs` sets just past developer themes.
+
+## How the import loop uses it
+
+The scorecard measures; the import loop decides. `lab/import-loop/checks.mjs` reads each failing check's finding packet from the import report and reports it as `theme_scorecard_<check>`. The loop treats every check as a blocker except `content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the loop's editor checks) and `proportionate_assets` (its shipped-CSS ratio is provisional; the loop's `theme_css_weight` measures the CSS each route loads), which are advisory. The loop no longer measures these properties itself; see [import-loop.md](import-loop.md#3-evaluate).
+
+`theme_json` requires `settings.appearanceTools`, which turns on the editor's margin, padding, border, line height, link color and position controls. It reports `settings.layout.contentSize` and `wideSize` without requiring them.
+
+AI disclosure: Claude Opus via Pi orchestrated and reviewed; a Homeboy Cook agent implemented.

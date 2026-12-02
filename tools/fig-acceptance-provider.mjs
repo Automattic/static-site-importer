@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isSupportedMaterializationPlanSchema } from '../lib/fixture-matrix/wordpress-site-plan.mjs';
+import { isSupportedMaterializationPlanSchema } from '../lab/fixture-matrix/wordpress-site-plan.mjs';
 
 export const STAGES = ['decode', 'normalize', 'emit', 'figma_html_desktop_parity', 'figma_html_mobile_parity', 'import', 'editor_validity', 'fallback', 'html_wordpress_desktop_parity', 'html_wordpress_mobile_parity', 'figma_wordpress_desktop_parity', 'figma_wordpress_mobile_parity', 'responsive_selection'];
 const PARITY = { figma_html_desktop_parity: 'figma_html', figma_html_mobile_parity: 'figma_html', html_wordpress_desktop_parity: 'html_wordpress', html_wordpress_mobile_parity: 'html_wordpress', figma_wordpress_desktop_parity: 'figma_wordpress', figma_wordpress_mobile_parity: 'figma_wordpress' };

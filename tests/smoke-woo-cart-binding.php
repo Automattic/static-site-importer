@@ -147,11 +147,11 @@ $assert( 'rolled_back' === ( Static_Site_Importer_Woo_Cart_Materializer::rollbac
 // --- 4. The validator accepts only canonical commerce_cart anchors.
 $wrong_role = $cart;
 $wrong_role['bindings'][0]['role'] = 'commerce_collection';
-$rejected = Static_Site_Importer_Entity_Materializer_Registry::validate_carts_manifest( array( 'carts' => array( $wrong_role, $cart ) ) );
+$rejected = Static_Site_Importer_Commerce_Manifest_Validator::validate_carts_manifest( array( 'carts' => array( $wrong_role, $cart ) ) );
 $assert( 1 === count( $rejected['carts'] ) && '$.carts[0]' === ( $rejected['errors'][0]['path'] ?? '' ), 'validator-rejects-a-non-cart-anchor-row', (string) wp_json_encode( $rejected ) );
 $unanchored = $cart;
 unset( $unanchored['bindings'] );
-$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::validate_carts_manifest( array( 'carts' => array( $unanchored ) ) )['carts'], 'validator-rejects-a-cart-without-an-anchor' );
+$assert( array() === Static_Site_Importer_Commerce_Manifest_Validator::validate_carts_manifest( array( 'carts' => array( $unanchored ) ) )['carts'], 'validator-rejects-a-cart-without-an-anchor' );
 
 // --- 5. A shop provider with no cart adapter leaves the optional cart as a warning.
 $GLOBALS['ssi_test_filters']['static_site_importer_entity_materializers'][] = static function ( array $adapters ): array {

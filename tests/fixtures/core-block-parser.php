@@ -18,7 +18,8 @@ if ( ! function_exists( 'ssi_test_require_core_block_parser' ) ) {
 		if ( is_readable( $includes . 'class-wp-block-processor.php' ) && ! class_exists( 'WP_HTML_Span', false ) ) {
 			require_once $includes . 'html-api/class-wp-html-span.php';
 		}
-		foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php', 'blocks.php' ) as $file ) {
+		// block-template-utils.php: get_template_hierarchy() for the block theme scorecard.
+		foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php', 'blocks.php', 'block-template-utils.php' ) as $file ) {
 			if ( is_readable( $includes . $file ) ) {
 				require_once $includes . $file;
 			}

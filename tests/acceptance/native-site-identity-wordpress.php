@@ -14,7 +14,7 @@ if ( defined( 'SSI_NATIVE_TEMPLATE_ORACLE' ) && SSI_NATIVE_TEMPLATE_ORACLE ) {
 }
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 
 function identity_assert( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -59,7 +59,7 @@ $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifa
 	'activate' => true,
 ) );
 identity_assert( ! is_wp_error( $compiled ), 'Identity artifact must compile: ' . ( is_wp_error( $compiled ) ? $compiled->get_error_code() . ' ' . $compiled->get_error_message() : '' ) );
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 identity_assert( 'completed' === ( $receipt['status'] ?? '' ), 'Identity materialization must complete: ' . wp_json_encode( $receipt['errors'] ?? array() ) );
 $logo = (int) get_option( 'site_logo' );
 $icon = (int) get_option( 'site_icon' );
@@ -124,7 +124,7 @@ if ( defined( 'SSI_NATIVE_TEMPLATE_ORACLE' ) && SSI_NATIVE_TEMPLATE_ORACLE ) {
 		'theme_materialization' => 'classic',
 	) );
 	identity_assert( ! is_wp_error( $classic ), 'Classic artifact must compile' );
-	$classic_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $classic['plan'], $classic['args'] );
+	$classic_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $classic['plan'], $classic['args'] );
 	identity_assert( 'completed' === ( $classic_receipt['status'] ?? '' ), 'Classic lifecycle materialization must complete' );
 	require_once get_stylesheet_directory() . '/functions.php';
 	function identity_render_classic( string $file, array $query ): string {
@@ -156,7 +156,7 @@ $before_ids = get_posts( array(
 	'numberposts' => -1,
 	'fields'      => 'ids',
 ) );
-$retry      = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$retry      = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 identity_assert( 'completed' === ( $retry['status'] ?? '' ), 'Identity retry must reconcile' );
 identity_assert( get_posts( array(
 	'post_type'   => 'attachment',
@@ -171,7 +171,7 @@ $compiled_owner = Static_Site_Importer_Compilation_Preparation::compile_website_
 	'slug'     => 'native-identity-owner',
 	'activate' => true,
 ) );
-$owner_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled_owner['plan'], $compiled_owner['args'] );
+$owner_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled_owner['plan'], $compiled_owner['args'] );
 identity_assert( 'completed' === ( $owner_receipt['status'] ?? '' ), 'Owner-preserving import must complete' );
 identity_assert( (int) get_option( 'site_logo' ) === $logo && (int) get_option( 'site_icon' ) === $icon, 'Existing owner-selected images must remain' );
 identity_assert( 'Owner tagline' === get_option( 'blogdescription' ), 'Existing owner tagline must remain' );
@@ -185,7 +185,7 @@ $compiled_rollback = Static_Site_Importer_Compilation_Preparation::compile_websi
 	'activate'                       => true,
 	'inject_materialization_failure' => 'after_blogname',
 ) );
-$rollback_receipt  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled_rollback['plan'], $compiled_rollback['args'] );
+$rollback_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled_rollback['plan'], $compiled_rollback['args'] );
 identity_assert( 'completed' !== ( $rollback_receipt['status'] ?? '' ), 'Injected failure must reject completion' );
 identity_assert( 0 === (int) get_option( 'site_logo', 0 ) && 0 === (int) get_option( 'site_icon', 0 ) && '' === get_option( 'blogdescription' ), 'Rollback must restore native branding options' );
 identity_assert( get_posts( array(
@@ -228,7 +228,7 @@ $svg_compiled      = Static_Site_Importer_Compilation_Preparation::compile_websi
 	'activate' => true,
 ) );
 identity_assert( ! is_wp_error( $svg_compiled ), 'SVG identity must compile: ' . ( is_wp_error( $svg_compiled ) ? $svg_compiled->get_error_message() : '' ) );
-$svg_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $svg_compiled['plan'], $svg_compiled['args'] );
+$svg_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $svg_compiled['plan'], $svg_compiled['args'] );
 identity_assert( 'completed' === ( $svg_receipt['status'] ?? '' ), 'SVG identity must materialize: ' . wp_json_encode( $svg_receipt['errors'] ?? array() ) );
 $svg_logo = (int) get_option( 'site_logo' );
 identity_assert( $svg_logo > 0 && (int) get_option( 'site_icon' ) === $svg_logo, 'SVG logo and icon must share a real attachment' );
@@ -253,14 +253,14 @@ $svg_query = array(
 $svg_ids   = get_posts( $svg_query );
 delete_option( 'site_logo' );
 delete_option( 'site_icon' );
-$svg_reimport = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $svg_compiled['plan'], $svg_compiled['args'] );
+$svg_reimport = Static_Site_Importer_Site_Plan_Persistence::materialize( $svg_compiled['plan'], $svg_compiled['args'] );
 identity_assert( 'completed' === ( $svg_reimport['status'] ?? '' ) && (int) get_option( 'site_logo' ) === $svg_logo, 'SVG reimport must reuse the attachment after settings are cleared' );
 identity_assert( get_posts( $svg_query ) === $svg_ids, 'SVG reimport must not duplicate attachments' );
 $svg_owner         = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $svg_artifact, array(
 	'slug'     => 'vector-identity-owner',
 	'activate' => true,
 ) );
-$svg_owner_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $svg_owner['plan'], $svg_owner['args'] );
+$svg_owner_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $svg_owner['plan'], $svg_owner['args'] );
 identity_assert( 'completed' === ( $svg_owner_receipt['status'] ?? '' ) && (int) get_option( 'site_logo' ) === $svg_logo, 'SVG import must preserve an owner-selected logo' );
 delete_option( 'site_logo' );
 delete_option( 'site_icon' );
@@ -269,7 +269,7 @@ $svg_failure        = Static_Site_Importer_Compilation_Preparation::compile_webs
 	'activate'                       => true,
 	'inject_materialization_failure' => 'after_blogname',
 ) );
-$svg_failed_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $svg_failure['plan'], $svg_failure['args'] );
+$svg_failed_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $svg_failure['plan'], $svg_failure['args'] );
 identity_assert( 'completed' !== ( $svg_failed_receipt['status'] ?? '' ), 'SVG injected failure must roll back' );
 identity_assert( 0 === (int) get_option( 'site_logo', 0 ) && 0 === (int) get_option( 'site_icon', 0 ), 'SVG rollback must restore native settings' );
 identity_assert( get_posts( $svg_query ) === $svg_ids, 'SVG rollback must remove newly created attachments' );
@@ -352,7 +352,7 @@ $ico_compiled   = Static_Site_Importer_Compilation_Preparation::compile_website_
 	)
 );
 identity_assert( ! is_wp_error( $ico_compiled ), 'ICO identity must compile: ' . ( is_wp_error( $ico_compiled ) ? $ico_compiled->get_error_message() : '' ) );
-$ico_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_compiled['plan'], $ico_compiled['args'] );
+$ico_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_compiled['plan'], $ico_compiled['args'] );
 identity_assert( 'completed' === ( $ico_receipt['status'] ?? '' ), 'ICO identity must materialize: ' . wp_json_encode( $ico_receipt['errors'] ?? array() ) );
 identity_assert( 'ico-identity-oracle' === get_stylesheet(), 'ICO branding must follow generated-theme activation' );
 require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -394,7 +394,7 @@ echo 'Observed core ICO cropping: ' . esc_html( $ico_crop->get_error_code() ) . 
 $ico_ids = get_posts( $svg_query );
 delete_option( 'site_logo' );
 delete_option( 'site_icon' );
-$ico_reimport = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_compiled['plan'], $ico_compiled['args'] );
+$ico_reimport = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_compiled['plan'], $ico_compiled['args'] );
 identity_assert( 'completed' === ( $ico_reimport['status'] ?? '' ) && (int) get_option( 'site_logo' ) === $ico_logo && (int) get_option( 'site_icon' ) === $ico_logo, 'ICO reimport after clearing settings must reuse the shared attachment' );
 identity_assert( get_posts( $svg_query ) === $ico_ids, 'ICO reimport must not duplicate attachments' );
 
@@ -415,7 +415,7 @@ $ico_mixed     = Static_Site_Importer_Compilation_Preparation::compile_website_a
 	'activate' => true,
 ) );
 identity_assert( ! is_wp_error( $ico_mixed ), 'Mixed ICO/PNG icon source must compile' );
-$ico_mixed_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_mixed['plan'], $ico_mixed['args'] );
+$ico_mixed_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_mixed['plan'], $ico_mixed['args'] );
 identity_assert( 'completed' === ( $ico_mixed_receipt['status'] ?? '' ), 'Mixed ICO/PNG icon source must materialize' );
 $ico_mixed_icon = (int) get_option( 'site_icon' );
 identity_assert( $ico_mixed_icon > 0 && (int) get_option( 'site_logo' ) === $ico_mixed_icon && 'image/x-icon' === get_post_mime_type( $ico_mixed_icon ), 'Declared ICO must remain authoritative when a separate PNG touch icon is present' );
@@ -433,7 +433,7 @@ $ico_owner = Static_Site_Importer_Compilation_Preparation::compile_website_artif
 	)
 );
 identity_assert( ! is_wp_error( $ico_owner ), 'Owner-preserving ICO must compile' );
-$ico_owner_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_owner['plan'], $ico_owner['args'] );
+$ico_owner_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_owner['plan'], $ico_owner['args'] );
 identity_assert( 'completed' === ( $ico_owner_receipt['status'] ?? '' ) && (int) get_option( 'site_logo' ) === $logo && (int) get_option( 'site_icon' ) === $svg_logo && 'ICO owner slogan' === get_option( 'blogdescription' ), 'ICO activation must preserve distinct owner images and slogan' );
 foreach ( array( 'site_logo', 'site_icon', 'blogdescription' ) as $setting ) {
 	identity_assert( 'preserved_owner_value' === ( $ico_owner_receipt['completed']['site_identity'][ $setting ]['status'] ?? '' ), 'ICO owner receipt must report preservation: ' . $setting );
@@ -455,7 +455,7 @@ foreach ( array( 'preview', 'existing_theme' ) as $boundary ) {
 		)
 	);
 	identity_assert( ! is_wp_error( $ico_boundary ), 'ICO boundary must compile: ' . $boundary );
-	$ico_boundary_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_boundary['plan'], $ico_boundary['args'] );
+	$ico_boundary_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_boundary['plan'], $ico_boundary['args'] );
 	identity_assert( 'completed' === ( $ico_boundary_receipt['status'] ?? '' ), 'ICO boundary must complete: ' . $boundary . ' ' . wp_json_encode( $ico_boundary_receipt['errors'] ?? array() ) );
 	identity_assert( identity_option_snapshot() === $ico_boundary_options, 'ICO boundary must not activate or change global identity/options: ' . $boundary );
 	identity_assert( identity_file_snapshot( get_stylesheet_directory() ) === $ico_host_files, 'ICO boundary must leave active-theme files byte-identical: ' . $boundary );
@@ -463,7 +463,7 @@ foreach ( array( 'preview', 'existing_theme' ) as $boundary ) {
 
 $ico_forbidden_args             = $ico_boundary['args'];
 $ico_forbidden_args['activate'] = true;
-$ico_forbidden                  = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_boundary['plan'], $ico_forbidden_args );
+$ico_forbidden                  = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_boundary['plan'], $ico_forbidden_args );
 identity_assert( 'completed' !== ( $ico_forbidden['status'] ?? '' ) && str_contains( wp_json_encode( $ico_forbidden['errors'] ?? array() ), 'destination_forbids_theme_activation' ), 'Existing-theme ICO import must reject requested activation' );
 identity_assert( identity_option_snapshot() === $ico_boundary_options && identity_file_snapshot( get_stylesheet_directory() ) === $ico_host_files, 'Forbidden ICO activation must leave identity and active theme unchanged' );
 
@@ -510,7 +510,7 @@ $ico_observe_failure  = static function () use ( &$ico_before_failure, $svg_quer
 	);
 };
 add_action( 'update_option_blogname', $ico_observe_failure );
-$ico_failed = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $ico_rollback['plan'], $ico_rollback['args'] );
+$ico_failed = Static_Site_Importer_Site_Plan_Persistence::materialize( $ico_rollback['plan'], $ico_rollback['args'] );
 remove_action( 'update_option_blogname', $ico_observe_failure );
 identity_assert( 'completed' !== ( $ico_failed['status'] ?? '' ) && str_contains( wp_json_encode( $ico_failed['errors'] ?? array() ), 'injected_after_blogname_failure' ), 'ICO rollback must reach the injected post-identity failure' );
 identity_assert(

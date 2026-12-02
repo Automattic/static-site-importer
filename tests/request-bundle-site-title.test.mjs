@@ -40,6 +40,42 @@ test('route title edges derive site identity only with a majority', async () => 
   }
 });
 
+test('a request-bundle import preserves root and nested index documents', async () => {
+  const workDir = await mkdtemp(join(tmpdir(), 'ssi-index-directory-'));
+  let runtime;
+  try {
+    runtime = await provisionWordPress({ workDir });
+    await symlink(resolve('.'), join(runtime.wpDir, 'wp-content/plugins/static-site-importer'));
+    runtime.wpRun(['plugin', 'activate', 'static-site-importer']);
+    await mkdir(join(workDir, 'bundle/website/index/about'), { recursive: true });
+    for (const [path, title, links] of [
+      ['index.html', 'Home', '<a href="/index">Index</a><a href="/index/about">About</a>'],
+      ['index/index.html', 'Index', ''],
+      ['index/about/index.html', 'About', ''],
+    ]) {
+      await writeFile(join(workDir, 'bundle/website', path), `<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${links}</main></body></html>`);
+    }
+    const request = join(workDir, 'apply.json');
+    await writeFile(request, JSON.stringify({ operation: 'apply', source: { type: 'files', ref: 'request-bundle:bundle' }, slug: 'index-directory', activate: true }));
+    const receipt = JSON.parse(runtime.wpRun(['static-site-importer', 'import', `--request=${request}`]).stdout.trim().split('\n').at(-1));
+    assert.equal(receipt.status, 'completed', JSON.stringify(receipt).slice(0, 500));
+    const pages = JSON.parse(runtime.wpRun(['eval', `
+      $pages = get_posts( array( 'post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1 ) );
+      $routes = array();
+      foreach ( $pages as $page ) {
+        $routes[ $page->post_title ] = wp_parse_url( get_permalink( $page ), PHP_URL_PATH );
+      }
+      echo wp_json_encode( array( 'routes' => $routes, 'front' => get_the_title( get_option( 'page_on_front' ) ), 'show_on_front' => get_option( 'show_on_front' ) ) );
+    `]).stdout.trim());
+    assert.deepEqual(pages.routes, { Home: '/', Index: '/index/', About: '/index/about/' });
+    assert.equal(pages.front, 'Home');
+    assert.equal(pages.show_on_front, 'page');
+  } finally {
+    await runtime?.close();
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
 // A request bundle delivers its files as payload references, so the site title
 // must be read through the bundle's payload reader, not inline file content.
 test('a request-bundle import names the site from the source document title', async () => {

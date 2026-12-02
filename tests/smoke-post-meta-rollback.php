@@ -71,11 +71,11 @@ function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['ssi_rollback_meta'][ $id ][ $key ] );
 }
 
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 
 $receipt = array( 'transaction' => (object) array( 'state' => array( 'rollback' => array( 'posts' => array() ) ) ) );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::journal_receipt_post( $receipt, 1 );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::journal_receipt_post( $receipt, 2 );
+Static_Site_Importer_Persistence_Journal::journal_receipt_post( $receipt, 1 );
+Static_Site_Importer_Persistence_Journal::journal_receipt_post( $receipt, 2 );
 
 $state = $receipt['transaction']->state;
 if ( true === $state['rollback']['posts'][1]['producer_reconciliation_identity_exists'] || true !== $state['rollback']['posts'][2]['producer_reconciliation_identity_exists'] ) {
@@ -85,7 +85,7 @@ if ( true === $state['rollback']['posts'][1]['producer_reconciliation_identity_e
 $GLOBALS['ssi_rollback_meta'][1]['_blocks_engine_reconciliation_identity'] = 'producer-new-1';
 $GLOBALS['ssi_rollback_meta'][2]['_blocks_engine_reconciliation_identity'] = 'producer-new-2';
 $state['applied']['posts'] = array( array( 'id' => 1 ), array( 'id' => 2 ) );
-$rollback = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'rollback' );
+$rollback = new ReflectionMethod( Static_Site_Importer_Persistence_Journal::class, 'rollback' );
 $rollback->invokeArgs( null, array( &$state ) );
 
 if ( array_key_exists( '_blocks_engine_reconciliation_identity', $GLOBALS['ssi_rollback_meta'][1] ) ) {

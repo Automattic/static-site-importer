@@ -39,7 +39,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'label'                    => 'WooCommerce simple product',
 			'report_key'               => 'product_seeding',
 			'waiver_arg'               => 'allow_missing_woocommerce',
-			'validator'                => array( 'Static_Site_Importer_Entity_Materializer_Registry', 'validate_woo_products_manifest' ),
+			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_woo_products_manifest' ),
 			'materializer'             => array( self::class, 'seed' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-rollback/v1',
@@ -270,6 +270,8 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				'terms'      => array(),
 			),
 		);
+
+		$currencies = array();
 		foreach ( $products as $product ) {
 			$existing = get_page_by_path( sanitize_title( self::string_value( $product, 'slug' ) ), OBJECT, 'product' );
 			if ( $existing instanceof WP_Post && 'product' !== $existing->post_type ) {
@@ -307,6 +309,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			}
 
 			$status = $row['status'] ?? 'error';
+			if ( in_array( $status, array( 'created', 'updated' ), true ) && isset( $product['currency'] ) ) {
+				$currencies[] = self::string_value( $product, 'currency' );
+			}
 			if ( isset( $report['counts'][ $status ] ) ) {
 				++$report['counts'][ $status ];
 			} else {
@@ -315,9 +320,41 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		}
 		if ( $report['counts']['created'] + $report['counts']['updated'] > 0 ) {
 			$report['store_visibility'] = self::publish_fresh_store();
+			$report['store_currency']   = self::seed_store_currency( $currencies );
 		}
 
 		return $report;
+	}
+
+	/** Adopt an agreed, Woo-supported currency only while the store uses its USD default. */
+	private static function seed_store_currency( array $currencies ): array {
+		$currencies = array_values( array_unique( $currencies ) );
+		if ( empty( $currencies ) ) {
+			return self::currency_kept( 'no_currency' );
+		}
+		if ( count( $currencies ) > 1 ) {
+			return self::currency_kept( 'conflicting_currencies', array( 'currencies' => $currencies ) );
+		}
+		$currency = $currencies[0];
+		if ( ! function_exists( 'get_woocommerce_currencies' ) || ! isset( get_woocommerce_currencies()[ $currency ] ) ) {
+			return self::currency_kept( 'unknown_currency', array( 'currency' => $currency ) );
+		}
+		if ( 'USD' !== get_option( 'woocommerce_currency', 'USD' ) ) {
+			return self::currency_kept( 'configured_currency' );
+		}
+		update_option( 'woocommerce_currency', $currency );
+		return array(
+			'status'   => 'set',
+			'currency' => $currency,
+		);
+	}
+
+	/** A kept-currency report with its reason. */
+	private static function currency_kept( string $reason, array $extra = array() ): array {
+		return array(
+			'status' => 'kept',
+			'reason' => $reason,
+		) + $extra;
 	}
 
 	/** Only consume a producer-authorized document for this exact product row. */
@@ -463,10 +500,12 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	 * @return array<string, mixed>
 	 */
 	private static function seed_product( array $manifest_product, array &$created_terms = array(), ?array $before = null, array $args = array(), array &$created_attachments = array(), array &$created_attributes = array(), array &$created_variations = array() ): array {
-		$slug = sanitize_title( self::string_value( $manifest_product, 'slug' ) );
-		$name = self::string_value( $manifest_product, 'name' );
+		// Keep the producer identity in results so Unicode evidence still matches.
+		$slug      = self::string_value( $manifest_product, 'slug' );
+		$post_slug = sanitize_title( $slug );
+		$name      = self::string_value( $manifest_product, 'name' );
 
-		if ( '' === $slug || '' === $name ) {
+		if ( '' === $post_slug || '' === $name ) {
 			return array(
 				'slug'   => $slug,
 				'name'   => $name,
@@ -475,7 +514,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			);
 		}
 
-		$existing = get_page_by_path( $slug, OBJECT, 'product' );
+		$existing = get_page_by_path( $post_slug, OBJECT, 'product' );
 		if ( $existing instanceof WP_Post && 'product' !== $existing->post_type ) {
 			$existing = null;
 		}
@@ -506,7 +545,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		try {
 			self::apply_sku( $product, $manifest_product, $losses );
 			$product->set_name( $name );
-			$product->set_slug( $slug );
+			$product->set_slug( $post_slug );
 			$product->set_status( self::post_status( $manifest_product ) );
 			$product->set_description( wp_kses_post( self::string_value( $manifest_product, 'description' ) ) );
 			$product->set_short_description( wp_kses_post( self::string_value( $manifest_product, 'short_description' ) ) );
@@ -594,7 +633,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				);
 			}
 
-			$category_ids = self::ensure_category_ids( self::category_names( $manifest_product ), $created_terms );
+			$category_ids = self::ensure_category_ids( $manifest_product, $created_terms );
 			if ( is_wp_error( $category_ids ) ) {
 				// ssi-error-class: propagated
 				throw new RuntimeException( $category_ids->get_error_message() );
@@ -607,28 +646,54 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				}
 			}
 
-			if ( isset( $manifest_product['tags'] ) ) {
-				$tag_ids = array();
-				foreach ( $manifest_product['tags'] as $tag ) {
-					$term = term_exists( $tag, 'product_tag' );
+			foreach ( array(
+				'tags'   => 'product_tag',
+				'brands' => 'product_brand',
+			) as $field => $taxonomy ) {
+				if ( ! isset( $manifest_product[ $field ] ) ) {
+					continue;
+				}
+				// WooCommerce registers `product_brand` since 9.6; an older store keeps the brand as a reported loss.
+				if ( ! taxonomy_exists( $taxonomy ) ) {
+					$losses[] = array(
+						'dimension'   => 'product',
+						'reason_code' => 'unsupported_product_taxonomy',
+						'taxonomy'    => $taxonomy,
+						'terms'       => array_values( $manifest_product[ $field ] ),
+					);
+					continue;
+				}
+				$term_ids = array();
+				foreach ( $manifest_product[ $field ] as $term_name ) {
+					$term = term_exists( $term_name, $taxonomy );
 					if ( ! $term ) {
-						$term = wp_insert_term( $tag, 'product_tag' );
+						$term = wp_insert_term( $term_name, $taxonomy );
 						if ( is_wp_error( $term ) ) {
 							// ssi-error-class: propagated
 							throw new RuntimeException( $term->get_error_message() );
 						}
 						$created_attributes['terms'][] = array(
-							'taxonomy' => 'product_tag',
+							'taxonomy' => $taxonomy,
 							'term_id'  => (int) $term['term_id'],
 						);
 					}
-					$tag_ids[] = (int) $term['term_id'];
+					$term_ids[] = (int) $term['term_id'];
 				}
-				$assigned = wp_set_object_terms( $product_id, $tag_ids, 'product_tag' );
+				$assigned = wp_set_object_terms( $product_id, $term_ids, $taxonomy );
 				if ( is_wp_error( $assigned ) ) {
 					// ssi-error-class: operational
-					throw new RuntimeException( 'Product tags could not be assigned.' );
+					throw new RuntimeException( 'Product ' . $field . ' could not be assigned.' );
 				}
+			}
+			// Priced options have no core WooCommerce field: the product sells
+			// at its default configuration and the options stay a reported loss.
+			if ( ! empty( $manifest_product['options'] ) ) {
+				$losses[] = array(
+					'dimension'   => 'product',
+					'reason_code' => 'product_options_not_carried',
+					'options'     => array_column( $manifest_product['options'], 'label' ),
+					'choices'     => array_sum( array_map( static fn( array $option ): int => count( $option['choices'] ), $manifest_product['options'] ) ),
+				);
 			}
 			foreach ( $variants as $variant ) {
 				$variation = new WC_Product_Variation();
@@ -753,6 +818,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'terms'           => wp_get_object_terms( $product_id, 'product_cat', array( 'fields' => 'ids' ) ),
 			'attribute_terms' => $attribute_terms,
 			'tags'            => taxonomy_exists( 'product_tag' ) ? wp_get_object_terms( $product_id, 'product_tag', array( 'fields' => 'ids' ) ) : array(),
+			'brands'          => taxonomy_exists( 'product_brand' ) ? wp_get_object_terms( $product_id, 'product_brand', array( 'fields' => 'ids' ) ) : array(),
 			'product_type'    => taxonomy_exists( 'product_type' ) ? wp_get_object_terms( $product_id, 'product_type', array( 'fields' => 'ids' ) ) : array(),
 		);
 	}
@@ -787,8 +853,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( is_wp_error( $terms ) ) {
 			$failures[] = 'product_terms_restore_failed'; }
 		foreach ( array(
-			'product_tag'  => 'tags',
-			'product_type' => 'product_type',
+			'product_tag'   => 'tags',
+			'product_brand' => 'brands',
+			'product_type'  => 'product_type',
 		) as $taxonomy => $key ) {
 			if ( taxonomy_exists( $taxonomy ) && is_wp_error( wp_set_object_terms( $product_id, array_map( 'intval', $before[ $key ] ?? array() ), $taxonomy ) ) ) {
 				$failures[] = 'product_terms_restore_failed';
@@ -1197,15 +1264,36 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	}
 
 	/**
-	 * Ensure product categories exist and return term IDs.
+	 * Ensure the row's product categories exist and return term IDs.
 	 *
-	 * @param array<int, string> $category_names Category names.
-	 * @param array<int, int>    $created_terms Created term IDs, updated by reference.
+	 * A category path nests each name under the one before it, so same-named
+	 * categories under different parents stay distinct terms. The product joins
+	 * every category along the path, as it appears in each ancestor's listing.
+	 * Flat names a path already placed resolve to that path's term.
+	 *
+	 * @param array<string, mixed> $product       Product row.
+	 * @param array<int, int>      $created_terms Created term IDs, updated by reference.
 	 * @return array<int, int>|WP_Error
 	 */
-	private static function ensure_category_ids( array $category_names, array &$created_terms = array() ) {
+	private static function ensure_category_ids( array $product, array &$created_terms = array() ) {
 		$term_ids = array();
-		foreach ( $category_names as $category_name ) {
+		$placed   = array();
+		foreach ( is_array( $product['category_paths'] ?? null ) ? $product['category_paths'] : array() as $trail ) {
+			$parent = 0;
+			foreach ( is_array( $trail ) ? $trail : array() as $category_name ) {
+				$category_name = trim( (string) $category_name );
+				$parent        = self::ensure_category_id( $category_name, $created_terms, $parent );
+				if ( is_wp_error( $parent ) ) {
+					return $parent;
+				}
+				$term_ids[]               = $parent;
+				$placed[ $category_name ] = true;
+			}
+		}
+		foreach ( self::category_names( $product ) as $category_name ) {
+			if ( isset( $placed[ $category_name ] ) ) {
+				continue;
+			}
 			$term_id = self::ensure_category_id( $category_name, $created_terms );
 			if ( is_wp_error( $term_id ) ) {
 				return $term_id;
@@ -1216,13 +1304,36 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		return array_values( array_unique( array_filter( $term_ids ) ) );
 	}
 
-	/** @param array<int,int> $created_terms @return int|WP_Error */
-	private static function ensure_category_id( string $category_name, array &$created_terms ) {
+	/**
+	 * The existing product category a trail of names nests to, or 0.
+	 *
+	 * Matches each name under the one before it, as seeding nests them.
+	 *
+	 * @param array<int,mixed> $path Category names, root first.
+	 */
+	public static function category_term_id( array $path ): int {
+		$term_id = 0;
+		foreach ( $path as $name ) {
+			$term    = function_exists( 'term_exists' ) ? term_exists( trim( (string) $name ), 'product_cat', $term_id ) : null;
+			$term_id = is_array( $term ) ? (int) $term['term_id'] : (int) $term;
+			if ( $term_id <= 0 ) {
+				return 0;
+			}
+		}
+		return $term_id;
+	}
+
+	/**
+	 * @param array<int,int> $created_terms
+	 * @param int|null       $parent_id Parent term ID for a path segment; null matches the name anywhere.
+	 * @return int|WP_Error
+	 */
+	private static function ensure_category_id( string $category_name, array &$created_terms, ?int $parent_id = null ) {
 		/** @var mixed $term */
-		$term    = term_exists( $category_name, 'product_cat' );
+		$term    = null === $parent_id ? term_exists( $category_name, 'product_cat' ) : term_exists( $category_name, 'product_cat', $parent_id );
 		$created = false;
 		if ( ! is_int( $term ) && ! is_array( $term ) ) {
-			$term    = wp_insert_term( $category_name, 'product_cat' );
+			$term    = null === $parent_id ? wp_insert_term( $category_name, 'product_cat' ) : wp_insert_term( $category_name, 'product_cat', array( 'parent' => $parent_id ) );
 			$created = true;
 			if ( is_wp_error( $term ) ) {
 				return $term;

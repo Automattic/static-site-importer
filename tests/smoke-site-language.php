@@ -68,18 +68,21 @@ class Language_Pack_Upgrader {
 function sanitize_text_field( string $value ): string {
 	return trim( preg_replace( '/<[^>]*>/', '', $value ) ?? '' ); }
 
-final class Static_Site_Importer_Site_Plan_Persistence {
+final class Static_Site_Importer_Persistence_Journal {
 	/** @var array<int,bool> */
 	public static array $journaled_options = array();
+
+	public static function journal_option( array &$state, string $option ): void {
+		self::$journaled_options[ $option ] = true; }
+}
+
+final class Static_Site_Importer_Site_Plan_Persistence {
 	/** @var array<int,array{int,string,bool}> */
 	public static array $written_meta = array();
 
 	public static function reset(): void {
-		self::$journaled_options = array();
-		self::$written_meta      = array(); }
-
-	public static function journal_option( array &$state, string $option ): void {
-		self::$journaled_options[ $option ] = true; }
+		Static_Site_Importer_Persistence_Journal::$journaled_options = array();
+		self::$written_meta = array(); }
 
 	public static function write_option( string $option, mixed $value ): bool {
 		return update_option( $option, $value ); }
@@ -163,7 +166,7 @@ $state = array(
 $applied = Static_Site_Importer_Site_Language::materialize_site_language( $state );
 $assert( 'applied' === $applied['status'] && 'nl_NL' === $applied['locale'] && 'nl_NL' === get_option( 'WPLANG' ), 'An installed language pack makes the source language the site language owner.' );
 $assert( array() === $GLOBALS['ssi_pack_calls'], 'An already-installed pack needs no download.' );
-$assert( isset( Static_Site_Importer_Site_Plan_Persistence::$journaled_options['WPLANG'] ), 'The language write is journaled for rollback.' );
+$assert( isset( Static_Site_Importer_Persistence_Journal::$journaled_options['WPLANG'] ), 'The language write is journaled for rollback.' );
 $assert( array() === $applied['translations'], 'No offered packs installs no code translations.' );
 
 // Code installed before the language was set (a store plugin) gets its pack in the new locale.

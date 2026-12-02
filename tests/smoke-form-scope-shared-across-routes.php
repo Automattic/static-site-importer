@@ -12,7 +12,7 @@ $plan = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCo
 ) )->toArray()['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$rows = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'];
+$rows = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'];
 
 $by_page = array();
 foreach ( $rows as $row ) {

@@ -1,0 +1,23 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "title": "Harbor Lantern Co.",
+  "websiteRoot": "website",
+  "source": {
+    "url": "https://harbor-lantern.example/"
+  },
+  "routes": [
+    {
+      "url": "https://harbor-lantern.example/",
+      "path": "website/index.html"
+    },
+    {
+      "url": "https://harbor-lantern.example/about",
+      "path": "website/about.html"
+    }
+  ],
+  "reports": [
+    "capture-receipt.json",
+    "interaction-states.json"
+  ],
+  "assets": []
+}

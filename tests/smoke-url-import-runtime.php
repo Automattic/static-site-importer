@@ -1,6 +1,6 @@
 <?php
 /**
- * Smoke test: URL imports use the provider boundary and return report envelopes.
+ * Smoke test: URL imports run through the resumable batch boundary.
  *
  * Run from the repository root:
  * php tests/smoke-url-import-runtime.php
@@ -110,81 +110,39 @@ if ( ! function_exists( 'doing_action' ) ) {
 	}
 }
 
-if ( ! class_exists( 'Static_Site_Importer_Theme_Generator' ) ) {
-	class Static_Site_Importer_Theme_Generator {
-		public static array $last_artifact = array();
-		public static array $last_args     = array();
-
-		public static function import_website_artifact( array $artifact, array $args = array() ): array {
-			self::$last_artifact = $artifact;
-			self::$last_args     = $args;
-
-			return array(
-				'theme_slug'            => $args['slug'] ?? '',
-				'report_path'           => '/tmp/import-report.json',
-				'import_report_summary' => array(
-					'status'       => 'completed',
-					'quality_pass' => true,
-				),
-			);
-		}
-	}
-}
-
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-url-import-runtime.php';
 require_once dirname( __DIR__ ) . '/includes/abilities.php';
 
-$missing = Static_Site_Importer_URL_Import_Runtime::import_url( array() );
+$missing = Static_Site_Importer_URL_Import_Runtime::run_operation( array() );
 $assert( is_wp_error( $missing ), 'missing-url-errors' );
 $assert( 'static_site_importer_missing_url' === $missing->get_error_code(), 'missing-url-error-code' );
 
-add_filter(
-	'static_site_importer_url_import_provider',
-	static function ( mixed $output, array $request ): array {
-		return array(
-			'provider'        => 'test-private-runtime',
-			'artifact'        => array(
-				'schema' => 'blocks-engine/php-transformer/site-artifact/v1',
-				'files'  => array(
-					array(
-						'path'    => 'website/index.html',
-						'content' => '<main><h1>Imported privately</h1></main>',
-					),
-				),
-			),
-			'source_metadata' => array(
-				'source_url' => $request['url'],
-				'visibility' => 'private',
-			),
-		);
-	}
-);
-
-$result = Static_Site_Importer_URL_Import_Runtime::import_url(
+$import_args = Static_Site_Importer_URL_Import_Runtime::batch_import_args(
 	array(
-		'url'             => 'private.example.test/',
-		'slug'            => 'private-import',
-		'overwrite'       => true,
-		'site_title'      => 'Private Import',
-		'stale_page_action' => 'draft',
+		'url'                                  => 'https://private.example.test/',
+		'slug'                                 => 'private-import',
+		'overwrite'                            => true,
+		'site_title'                           => 'Private Import',
+		'stale_page_action'                    => 'draft',
 		'require_proven_dynamic_client_assets' => false,
-		'source_metadata' => array( 'requested_by' => 'external-caller' ),
+		'source_metadata'                      => array( 'requested_by' => 'external-caller' ),
+	),
+	array(
+		'provider'        => 'test-private-runtime',
+		'source_metadata' => array( 'visibility' => 'private' ),
 	)
 );
+$assert( 'Private Import' === $import_args['site_title'], 'url-import-forwards-site-title' );
+$assert( 'draft' === $import_args['stale_page_action'], 'url-import-forwards-stale-page-action' );
+$assert( 'private-import' === $import_args['slug'], 'url-import-forwards-slug' );
+$assert( true === ( $import_args['overwrite'] ?? null ), 'import-args-preserved' );
+$assert( false === ( $import_args['require_proven_dynamic_client_assets'] ?? null ), 'url-import-forwards-dynamic-client-policy' );
+$assert( 'external-caller' === ( $import_args['source_metadata']['requested_by'] ?? '' ), 'caller-metadata-preserved' );
+$assert( 'private' === ( $import_args['source_metadata']['visibility'] ?? '' ), 'provider-metadata-merged' );
+$assert( 'test-private-runtime' === ( $import_args['source_metadata']['url_import_provider'] ?? '' ), 'provider-recorded' );
 
-$assert( ! is_wp_error( $result ), 'url-import-succeeds' );
-$assert( 'Private Import' === Static_Site_Importer_Theme_Generator::$last_args['site_title'], 'url-import-forwards-site-title' );
-$assert( 'draft' === Static_Site_Importer_Theme_Generator::$last_args['stale_page_action'], 'url-import-forwards-stale-page-action' );
-$assert( 'private-import' === ( $result['theme_slug'] ?? '' ), 'result-passes-through' );
-$assert( 'website/index.html' === ( Static_Site_Importer_Theme_Generator::$last_artifact['files'][0]['path'] ?? '' ), 'provider-artifact-imported' );
-$assert( true === ( Static_Site_Importer_Theme_Generator::$last_args['overwrite'] ?? null ), 'import-args-preserved' );
-$assert( false === ( Static_Site_Importer_Theme_Generator::$last_args['require_proven_dynamic_client_assets'] ?? null ), 'url-import-forwards-dynamic-client-policy' );
-$assert( 'external-caller' === ( Static_Site_Importer_Theme_Generator::$last_args['source_metadata']['requested_by'] ?? '' ), 'caller-metadata-preserved' );
-$assert( 'private' === ( Static_Site_Importer_Theme_Generator::$last_args['source_metadata']['visibility'] ?? '' ), 'provider-metadata-merged' );
-$assert( 'test-private-runtime' === ( Static_Site_Importer_Theme_Generator::$last_args['source_metadata']['url_import_provider'] ?? '' ), 'provider-recorded' );
-
-$provider_result = Static_Site_Importer_URL_Import_Runtime::import_url( array( 'url' => 'private.example.test/', 'slug' => 'private-provider-request' ) );
-$assert( ! is_wp_error( $provider_result ) && 'private-provider-request' === ( $provider_result['theme_slug'] ?? '' ) && empty( $provider_result['url_batch_run'] ), 'external-provider-keeps-normal-artifact-import-contract' );
+// URL sources materialize only through the resumable batch run and its direct artifact import.
+$assert( ! method_exists( 'Static_Site_Importer_URL_Import_Runtime', 'import_url' ), 'provider-shortcut-import-removed' );
 
 $assert( ! method_exists( 'Static_Site_Importer_URL_Import_Runtime', 'website_artifact_from_url' ), 'website-artifact-from-url-removed' );
 

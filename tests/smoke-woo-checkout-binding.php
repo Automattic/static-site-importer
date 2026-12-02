@@ -150,11 +150,11 @@ $assert( 'rolled_back' === ( Static_Site_Importer_Woo_Checkout_Materializer::rol
 // --- 4. The validator accepts only canonical commerce_checkout anchors.
 $wrong_role = $checkout;
 $wrong_role['bindings'][0]['role'] = 'commerce_collection';
-$rejected = Static_Site_Importer_Entity_Materializer_Registry::validate_checkouts_manifest( array( 'checkouts' => array( $wrong_role, $checkout ) ) );
+$rejected = Static_Site_Importer_Commerce_Manifest_Validator::validate_checkouts_manifest( array( 'checkouts' => array( $wrong_role, $checkout ) ) );
 $assert( 1 === count( $rejected['checkouts'] ) && '$.checkouts[0]' === ( $rejected['errors'][0]['path'] ?? '' ), 'validator-rejects-a-non-checkout-anchor-row', (string) wp_json_encode( $rejected ) );
 $unanchored = $checkout;
 unset( $unanchored['bindings'] );
-$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::validate_checkouts_manifest( array( 'checkouts' => array( $unanchored ) ) )['checkouts'], 'validator-rejects-a-checkout-without-an-anchor' );
+$assert( array() === Static_Site_Importer_Commerce_Manifest_Validator::validate_checkouts_manifest( array( 'checkouts' => array( $unanchored ) ) )['checkouts'], 'validator-rejects-a-checkout-without-an-anchor' );
 
 // --- 5. A shop provider with no checkout adapter leaves the optional checkout as a warning.
 $GLOBALS['ssi_test_filters']['static_site_importer_entity_materializers'][] = static function ( array $adapters ): array {

@@ -36,7 +36,8 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @param array<int,array<string,mixed>>    $provider_layout_overlays Validated provider layout overlays.
 	 * @param array<string,string>|null         $existing_stylesheets Existing stylesheet contents by path.
 	 * @param array<string,mixed>               $artifact_provenance Producer artifact provenance, when carried.
-	 * @return array<string,string> Absolute stylesheet write paths mapped to file contents.
+	 * @return array<string,string> Absolute stylesheet write paths mapped to file contents: style.css,
+	 *                              editor-style.css, and one stylesheet per mapped form.
 	 */
 	public static function stylesheet_writes(
 		string $theme_dir,
@@ -48,17 +49,32 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		?array $existing_stylesheets = null,
 		array $artifact_provenance = array()
 	): array {
+		// A form overlay styles one provider form, so it ships in that form's own
+		// stylesheet and loads only where the form renders. Overlays not owned by
+		// a form (product presentation) stay in the shared frontend stylesheet.
+		// The editor stylesheet keeps every overlay wherever a form is edited.
+		$partition = self::partition_overlays( $provider_layout_overlays );
 		// Overlays carry site-root asset paths (a captured button sprite, say);
 		// publish them as asset URLs relative to the stylesheet that serves them.
-		$provider = static fn( string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $provider_layout_overlays, $field ), $assets, $theme_base );
+		$provider = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
+		$shared   = $partition['shared'];
+		$form_css = array();
+		foreach ( $partition['forms'] as $scope => $overlays ) {
+			$content = ltrim( $provider( $overlays, 'context_css', '../../../' ) . $provider( $overlays, 'css', '../../../' ) );
+			if ( '' !== $content ) {
+				$form_css[ $theme_dir . '/' . self::form_stylesheet_target( $scope ) ] = $content;
+			}
+		}
 		if ( null !== $existing_stylesheets ) {
 			$writes = array();
 			foreach ( $existing_stylesheets as $path => $content ) {
 				$is_editor       = str_ends_with( $path, '/assets/css/editor-style.css' );
 				$base            = $is_editor ? '../../' : '';
-				$writes[ $path ] = $provider( $is_editor ? 'editor_context_css' : 'context_css', $base ) . self::preserve_form_placeholders( $content, $provider_layout_overlays ) . $provider( 'css', $base ) . ( $is_editor ? $provider( 'editor_css', $base ) : '' );
+				$writes[ $path ] = $is_editor
+					? $provider( $provider_layout_overlays, 'editor_context_css', $base ) . self::preserve_form_placeholders( $content, $provider_layout_overlays ) . $provider( $provider_layout_overlays, 'css', $base ) . $provider( $provider_layout_overlays, 'editor_css', $base )
+					: $provider( $shared, 'context_css', $base ) . self::preserve_form_placeholders( $content, $provider_layout_overlays ) . $provider( $shared, 'css', $base );
 			}
-			return $writes;
+			return array_merge( $writes, $form_css );
 		}
 		// A source led by a theme header is the plan's style.css scaffold. Its
 		// header is written once: kept when it names this theme, otherwise
@@ -70,13 +86,75 @@ class Static_Site_Importer_Stylesheet_Materializer {
 				$header = trim( $match[0] ) . "\n";
 			}
 		}
-		$css                 = self::preserve_form_placeholders( self::rewrite_css_asset_urls( $css, $assets ), $provider_layout_overlays );
-		$provider_layout_css = $provider( 'css', '' );
+		$css = self::preserve_form_placeholders( self::rewrite_css_asset_urls( $css, $assets ), $provider_layout_overlays );
 
-		return array(
-			$theme_dir . '/style.css'                   => self::style_css( $theme_name, $provider( 'context_css', '' ) . $css . $provider_layout_css, $visual_repair_styles, $artifact_provenance, $header ),
-			$theme_dir . '/assets/css/editor-style.css' => self::editor_style_css( $provider( 'editor_context_css', '../../' ) . $css . $provider( 'css', '../../' ) . $provider( 'editor_css', '../../' ), $visual_repair_styles, '' !== $provider_layout_css ),
+		$style  = self::style_css( $theme_name, $provider( $shared, 'context_css', '' ) . $css . $provider( $shared, 'css', '' ), $visual_repair_styles, $artifact_provenance, $header );
+		$editor = self::editor_style_css( $provider( $provider_layout_overlays, 'editor_context_css', '../../' ) . $css . $provider( $provider_layout_overlays, 'css', '../../' ) . $provider( $provider_layout_overlays, 'editor_css', '../../' ), $visual_repair_styles, '' !== $provider( $provider_layout_overlays, 'css', '' ) );
+
+		return array_merge(
+			array(
+				$theme_dir . '/style.css' => $style,
+				$theme_dir . '/assets/css/editor-style.css' => $editor,
+			),
+			$form_css
 		);
+	}
+
+	/** Theme directory holding one stylesheet per mapped form. */
+	public const FORM_STYLESHEET_DIR = 'assets/css/forms/';
+
+	/**
+	 * Theme-relative stylesheet target for one form's frontend overlay.
+	 *
+	 * @param string $scope Form scope class (`ssi-form-<hash>`).
+	 * @return string
+	 */
+	public static function form_stylesheet_target( string $scope ): string {
+		return self::FORM_STYLESHEET_DIR . $scope . '.css';
+	}
+
+	/**
+	 * The form scope class an overlay styles, or null for an overlay no single
+	 * form owns (product presentation, or rules spanning several forms).
+	 *
+	 * @param array<string,mixed> $validated Validated overlay.
+	 * @return string|null
+	 */
+	private static function form_overlay_scope( array $validated ): ?string {
+		if ( Static_Site_Importer_Form_Presentation_Overlay::OVERLAY_SCHEMA !== ( $validated['schema'] ?? null ) ) {
+			return null;
+		}
+		$frontend = (string) ( $validated['css'] ?? '' ) . (string) ( $validated['context_css'] ?? '' );
+		preg_match_all( '/\.(ssi-form-[a-f0-9]{12})(?![a-f0-9])/', $frontend, $matches );
+		$scopes = array_values( array_unique( $matches[1] ) );
+		return 1 === count( $scopes ) ? $scopes[0] : null;
+	}
+
+	/**
+	 * Split admitted overlays into shared overlays and per-form overlays.
+	 *
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
+	 * @return array{shared:array<int,array<string,mixed>>,forms:array<string,array<int,array<string,mixed>>>}
+	 */
+	private static function partition_overlays( array $overlays ): array {
+		$partition = array(
+			'shared' => array(),
+			'forms'  => array(),
+		);
+		foreach ( $overlays as $overlay ) {
+			$validated = Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay );
+			if ( null === $validated ) {
+				continue;
+			}
+			$scope = self::form_overlay_scope( $validated );
+			if ( null === $scope ) {
+				$partition['shared'][] = $validated;
+			} else {
+				$partition['forms'][ $scope ][] = $validated;
+			}
+		}
+		ksort( $partition['forms'], SORT_STRING );
+		return $partition;
 	}
 
 	/**
@@ -87,6 +165,16 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	private const PLACEHOLDER_PSEUDO = '/(?:::placeholder|::?-(?:webkit-input|moz|ms-input)-placeholder)\s*$/i';
 
 	/**
+	 * Subject scope for authored placeholder rules inside mapped forms.
+	 *
+	 * Five class-weight attribute matches outrank both frontend and editor
+	 * placeholder resets. The scope names no individual form, so its size is
+	 * fixed however many forms the site maps, and the shared stylesheets that
+	 * carry it reference no form overlay selector.
+	 */
+	public const FORM_PLACEHOLDER_SCOPE = ':is([class*="ssi-form-"][class*="ssi-form-"][class*="ssi-form-"][class*="ssi-form-"][class*="ssi-form-"] *)';
+
+	/**
 	 * Keep authored placeholder rules above provider chrome and fallback resets.
 	 *
 	 * `revert` is still useful for controls without authored placeholder styles,
@@ -94,27 +182,16 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * Add scoped alternatives to the source rules instead of capturing a colour:
 	 * variables, state, conditions and subsequent source edits remain live.
 	 * The scope is attached to the subject so source ancestor selectors still work.
-	 * Five scope classes outrank both frontend and editor placeholder resets.
 	 *
 	 * @param string                         $css Source stylesheet.
 	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
 	 * @return string
 	 */
 	public static function preserve_form_placeholders( string $css, array $overlays ): string {
-		if ( false === stripos( $css, 'placeholder' ) ) {
+		if ( false === stripos( $css, 'placeholder' ) || empty( self::partition_overlays( $overlays )['forms'] ) ) {
 			return $css;
 		}
-		$scopes = array();
-		foreach ( $overlays as $overlay ) {
-			$validated = Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay );
-			if ( null !== $validated && preg_match( '/\.ssi-form-[a-f0-9]{12}/', $validated['css'], $match ) ) {
-				$scopes[] = str_repeat( $match[0], 5 ) . ' *';
-			}
-		}
-		if ( empty( $scopes ) ) {
-			return $css;
-		}
-		$scope = ':is(' . implode( ',', array_unique( $scopes ) ) . ')';
+		$scope = self::FORM_PLACEHOLDER_SCOPE;
 		return ( new \Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer() )->transform(
 			$css,
 			static function ( string $prelude ) use ( $scope ): string {

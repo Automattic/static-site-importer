@@ -23,7 +23,7 @@ $seed = static function ( array $options ): array {
 	$plan = $result['source_reports']['wordpress_site_plan'];
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 	$entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-	$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 	return Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 };
 $token = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $options );
@@ -108,7 +108,7 @@ foreach ( $radio_groups as $case => $group ) {
 	$html   = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Radio group</title></head><body><main><form action="/submit" method="post"><div><label for="email">Email</label><input type="email" id="email" name="email"></div>' . sprintf( $group, $radios ) . '<button type="submit">Send</button></form></main></body></html>';
 	$plan   = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['source_reports']['wordpress_site_plan'];
 	$decl   = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-	$radio  = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $decl['payload']['entities'], $plan ) ) ) )['forms'][0];
+	$radio  = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $decl['payload']['entities'], $plan ) ) ) )['forms'][0];
 	$find   = static function ( array $blocks ) use ( &$find ): array {
 		$found = array();
 		foreach ( $blocks as $block ) {
@@ -176,7 +176,7 @@ $donation_plan = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'in
 $donation_fallbacks  = array_values( array_filter( $donation_plan['quality']['fallbacks'] ?? array(), static fn( array $row ): bool => 'html_form_fallback' === ( $row['diagnostic_code'] ?? '' ) ) );
 $donation_decl       = current( array_filter( $donation_plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $donation_entities   = array_map( array( Static_Site_Importer_Entity_Materializer_Registry::class, 'prepare_form_entity' ), Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $donation_decl['payload']['entities'] ?? array(), $donation_plan ) );
-$donation_validated  = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $donation_entities ) );
+$donation_validated  = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $donation_entities ) );
 $donation_report     = Static_Site_Importer_Form_Seeder::seed( $donation_validated );
 $donation_row        = $donation_report['forms'][0] ?? array();
 $donation_markup     = (string) ( $donation_row['block_markup'] ?? '' );

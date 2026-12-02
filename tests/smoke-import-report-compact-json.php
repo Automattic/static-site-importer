@@ -70,6 +70,8 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-document
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-block-document-reporter.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-quality-budget-admission.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-projection.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-interaction-inventory.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-stylesheet-diagnostics.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-receipt-projection.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-journaled-report-writer.php';
 

@@ -13,7 +13,7 @@ if ( in_array( '--center', $argv, true ) ) {
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $source ) ) )->toArray();
 $plan = $compiled['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
 $row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 if ( 'mapped' !== $row['status'] || ! empty( $validated['errors'] ) ) {
 	throw new RuntimeException( 'Fixture did not map.' );
@@ -23,4 +23,4 @@ $writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/the
 $blocks = ssi_role_box_parse_blocks( $row['block_markup'] );
 $form = ssi_role_box_render_form( $blocks[0] );
 $html = str_replace( $compiled['blocks'][ count( $compiled['blocks'] ) - 1 ]['innerHTML'], $form, $compiled['serialized_blocks'] );
-echo json_encode( array( 'source' => $source, 'html' => $html, 'css' => $writes['/theme/style.css'] ), JSON_UNESCAPED_SLASHES );
+echo json_encode( array( 'source' => $source, 'html' => $html, 'css' => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ) ), JSON_UNESCAPED_SLASHES );

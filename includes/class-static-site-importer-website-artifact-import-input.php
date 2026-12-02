@@ -69,7 +69,6 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 		'runtime_lifecycle_request_id'         => array( 'type' => 'string' ),
 		'runtime_lifecycle_checkpoint'         => array( 'type' => 'string' ),
 		'require_proven_dynamic_client_assets' => array( 'type' => 'boolean' ),
-		'seed_entities'                        => array( 'type' => 'boolean' ),
 		'products_manifest'                    => array( 'type' => 'object' ),
 		'commerce_context'                     => array( 'type' => 'object' ),
 		'write_theme_report_artifacts'         => array( 'type' => 'boolean' ),
@@ -123,7 +122,6 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 				'runtime_lifecycle_request_id'         => '',
 				'runtime_lifecycle_checkpoint'         => '',
 				'require_proven_dynamic_client_assets' => true,
-				'seed_entities'                        => false,
 				'products_manifest'                    => array(),
 				'commerce_context'                     => array(),
 				'write_theme_report_artifacts'         => false,
@@ -150,7 +148,7 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 		foreach ( array( 'destination', 'slug', 'name', 'site_title', 'site_tagline', 'stale_page_action', 'runtime_lifecycle_phase', 'runtime_lifecycle_request_id', 'runtime_lifecycle_checkpoint', 'asset_materialization_policy', 'client_script_policy', 'theme_materialization' ) as $field ) {
 			$values[ $field ] = is_scalar( $values[ $field ] ) ? (string) $values[ $field ] : '';
 		}
-		foreach ( array( 'navigation', 'activate', 'overwrite', 'disable_smilies', 'remove_default_content', 'allow_missing_woocommerce', 'allow_missing_jetpack', 'allow_omitted_pages', 'materialize_dependencies', 'require_proven_dynamic_client_assets', 'seed_entities', 'write_theme_report_artifacts', 'client_script_isolated' ) as $field ) {
+		foreach ( array( 'navigation', 'activate', 'overwrite', 'disable_smilies', 'remove_default_content', 'allow_missing_woocommerce', 'allow_missing_jetpack', 'allow_omitted_pages', 'materialize_dependencies', 'require_proven_dynamic_client_assets', 'write_theme_report_artifacts', 'client_script_isolated' ) as $field ) {
 			$values[ $field ] = (bool) $values[ $field ];
 		}
 		foreach ( array( 'products_manifest', 'commerce_context', 'asset_map', 'compiler_options', 'source_metadata', 'validation_artifacts', 'quality_budget', 'client_script_provenance' ) as $field ) {

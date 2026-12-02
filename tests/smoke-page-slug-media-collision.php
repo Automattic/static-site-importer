@@ -37,7 +37,7 @@ $artifact = array(
 $args     = array( 'slug' => 'ssi-slug-' . strtolower( wp_generate_password( 8, false, false ) ), 'name' => 'Slug collision fixture', 'activate' => false, 'defer_materialization_commit' => true );
 $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact( $artifact, $args );
 $assert( ! is_wp_error( $compiled ), 'Compilation failed: ' . ( is_wp_error( $compiled ) ? $compiled->get_error_message() : '' ) );
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 try {
 	$assert( 'completed' === $receipt['status'], 'Import failed: ' . wp_json_encode( $receipt ) );
 	$state       = $receipt['transaction']->state;
@@ -48,6 +48,6 @@ try {
 	$assert( $basename . '-2' === get_post_field( 'post_name', $attachments[0] ), 'The attachment yields the slug as it would to an existing page.' );
 	$assert( str_contains( get_post_field( 'post_content', $page ), 'wp-image-' . $attachments[0] ), 'The page must reference its attachment.' );
 } finally {
-	Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, 'fixture_cleanup' );
+	Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'fixture_cleanup' );
 }
 echo "Page slug media collision passed.\n";

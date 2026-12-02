@@ -29,6 +29,8 @@ require_once ABSPATH . 'includes/class-static-site-importer-form-seeder.php';
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projection.php';
+require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';
+require_once ABSPATH . 'includes/class-static-site-importer-stylesheet-diagnostics.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
 
 $failures = array();

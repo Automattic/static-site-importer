@@ -8,6 +8,8 @@ ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-
 require_once __DIR__ . '/../includes/class-static-site-importer-block-theme-scorecard.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-import-report.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-diagnostic-projection.php';
+require_once __DIR__ . '/../includes/class-static-site-importer-interaction-inventory.php';
+require_once __DIR__ . '/../includes/class-static-site-importer-stylesheet-diagnostics.php';
 foreach ( array( 'report-diagnostics', 'diagnostic-loss-classes', 'visual-parity-oracle' ) as $ssi_class ) { require_once __DIR__ . '/../includes/class-static-site-importer-' . $ssi_class . '.php'; }
 function get_post( $id ) { return $GLOBALS['scorecard_posts'][ $id ] ?? null; }
 function scorecard_assert( $condition, $message ) { if ( ! $condition ) { throw new RuntimeException( $message ); } }
@@ -20,7 +22,7 @@ $routes = array( array( 'route' => '/', 'post_content' => '<!-- wp:paragraph -->
 try {
 	foreach ( array( 'good', 'bad' ) as $name ) {
 		$dir = $root . '/' . $name; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
-		file_put_contents( $dir . '/templates/index.html', $template );
+		file_put_contents( $dir . '/templates/index.html', $template ); file_put_contents( $dir . '/templates/page.html', $template );
 		file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
 		file_put_contents( $dir . '/style.css', "/*\nTheme Name: Good\nDescription: Test\nRequires at least: 6.0\nTested up to: 6.8\nRequires PHP: 8.0\nLicense: GPL-2.0-or-later\n*/\n" );
 		file_put_contents( $dir . '/functions.php', '<?php' ); file_put_contents( $dir . '/screenshot.png', base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' ) );

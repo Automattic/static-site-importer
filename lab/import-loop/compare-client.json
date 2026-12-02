@@ -1,0 +1,16 @@
+{
+  "owner_repo": "data-liberation-agent",
+  "executable": "data-liberation",
+  "asset": ".tgz",
+  "capture_args": [
+    "--reference-sample",
+    "all",
+    "--route-limit",
+    "all"
+  ],
+  "capture_options": {
+    "referenceSample": "all",
+    "routeLimit": "all",
+    "deferReference": false
+  }
+}

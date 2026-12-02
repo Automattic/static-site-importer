@@ -24,7 +24,7 @@ class StaticSiteImporterCliPolicyTest extends PHPUnit\Framework\TestCase {
 			'exact-boundary'  => array( 2412 * $mb, 1024 * $mb, 364 * $mb, 2 ),
 		);
 		foreach ( $cases as $name => [ $available, $budget, $reserve, $expected ] ) {
-			$this->assertSame( $expected, static_site_importer_cli_compile_worker_count( $available, $budget, $reserve ), $name );
+			$this->assertSame( $expected, Static_Site_Importer_Compile_Workers::count( $available, $budget, $reserve ), $name );
 		}
 	}
 }

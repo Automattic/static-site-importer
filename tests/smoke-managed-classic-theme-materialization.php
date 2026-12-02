@@ -34,7 +34,8 @@ function do_shortcode( string $content ): string {
 	return 'rendered:' . $content; }
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-materialization-strategy.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-stylesheet-materializer.php';
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
 $assert = static function ( bool $condition, string $message ): void {
@@ -47,7 +48,7 @@ $invalid = Static_Site_Importer_Theme_Materialization_Strategy::normalize( array
 $assert( is_wp_error( $invalid ) && 'static_site_importer_theme_materialization_invalid' === $invalid->get_error_code(), 'unsupported materialization strategies reject deterministically' );
 $evidence = Static_Site_Importer_Theme_Materialization_Strategy::classic_contract_evidence( array( 'source_reports' => array( 'wordpress_site_plan' => array( 'schema' => 'blocks-engine/wordpress-site-plan/v2' ) ) ) );
 $assert( 'blocked_missing_compiler_contract' === $evidence['status'] && in_array( 'source_reports.classic_theme_projection.pages', $evidence['missing_data_contract'], true ) && in_array( 'source_reports.classic_theme_projection.runtime_binding_slots', $evidence['missing_data_contract'], true ), 'v2 block plan evidence identifies the exact render-neutral compiler gap' );
-$rejected = Static_Site_Importer_WordPress_Site_Plan_Materializer::prepare( array(), array( 'theme_materialization' => 'classic' ) );
+$rejected = Static_Site_Importer_Site_Plan_Preparation::prepare( array(), array( 'theme_materialization' => 'classic' ) );
 $assert( 'rejected' === $rejected['status'] && 'static_site_importer_classic_source_projection_missing' === ( $rejected['receipt']['errors'][0]['code'] ?? '' ) && 'pending_compiler_contract' === ( $rejected['receipt']['theme_materialization']['status'] ?? '' ), 'plan-only materialization rejects classic without SSI-prepared source data before validation or destination mutation' );
 $scaffold = Static_Site_Importer_Theme_Materialization_Strategy::fixed_classic_scaffold( "A\nTheme" );
 $assert( array( 'style.css', 'functions.php', 'header.php', 'footer.php', 'front-page.php', 'page.php', 'single.php', 'index.php', 'archive.php', 'search.php', '404.php' ) === array_keys( $scaffold ), 'classic scaffold has a fixed deterministic reviewed file set' );

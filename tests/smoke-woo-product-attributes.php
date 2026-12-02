@@ -38,7 +38,7 @@ function wp_kses_post( string $value ): string {
 function post_type_exists( string $type ): bool {
 	return 'product' === $type; }
 function taxonomy_exists( string $taxonomy ): bool {
-	return 'product_cat' === $taxonomy || isset( $GLOBALS['taxonomies'][ $taxonomy ] ); }
+	return in_array( $taxonomy, array( 'product_cat', 'product_tag' ), true ) || isset( $GLOBALS['taxonomies'][ $taxonomy ] ); }
 function register_taxonomy( string $taxonomy ): void {
 	$GLOBALS['taxonomies'][ $taxonomy ] = true; }
 function get_page_by_path( string $slug, mixed $output = OBJECT, string $post_type = 'post' ): ?WP_Post {
@@ -110,7 +110,7 @@ function wp_set_object_terms( int $id, array $terms, string $taxonomy = 'product
 	}
 	return $terms; }
 function get_option( string $name, mixed $fallback = false ): mixed {
-	return $fallback; }
+	return $GLOBALS['woo_test_options'][ $name ] ?? $fallback; }
 function add_option(): bool {
 	return true; }
 function delete_option(): bool {

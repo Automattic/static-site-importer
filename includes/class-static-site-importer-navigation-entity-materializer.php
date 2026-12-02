@@ -156,7 +156,7 @@ final class Static_Site_Importer_Navigation_Entity_Materializer {
 		);
 		if ( $existing instanceof WP_Post ) {
 			$postarr['ID'] = (int) $existing->ID;
-			Static_Site_Importer_Site_Plan_Persistence::journal_post(
+			Static_Site_Importer_Persistence_Journal::journal_post(
 				$state,
 				array(
 					'planned_existing_id' => $existing->ID,

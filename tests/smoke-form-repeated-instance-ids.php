@@ -76,7 +76,7 @@ $source     = array(
 		),
 	),
 );
-$validation = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( $source );
+$validation = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( $source );
 $row        = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validation['forms'] ?? array() ) )['forms'][0] ?? array();
 $markup     = (string) ( $row['block_markup'] ?? '' );
 $assert( empty( $validation['errors'] ) && true === ( $row['runtime_mapped'] ?? false ) && str_contains( $markup, '<!-- wp:jetpack/contact-form' ), 'source-form-materializes-as-jetpack-form', wp_json_encode( array( 'validation' => $validation, 'row' => $row ) ) );

@@ -654,8 +654,8 @@ class Static_Site_Importer_Companion_Plugin {
 			$name = is_array( $json ) ? ( $json['name'] ?? null ) : ( is_object( $json ) ? ( $json->name ?? null ) : null );
 			return is_string( $name ) ? $name : '';
 		};
-		$site_slug = self::site_slug( $payload );
-		$namespace = '' === $site_slug ? '' : 'ssi-' . $site_slug;
+		$site_slug     = self::site_slug( $payload );
+		$namespace     = '' === $site_slug ? '' : 'ssi-' . $site_slug;
 		foreach ( self::payload_blocks( $payload ) as $block ) {
 			$declared = $declared_name( $block );
 			if ( 1 === preg_match( '/^([a-z][a-z0-9-]*)\//', $declared, $match ) && 'core' !== $match[1] ) {

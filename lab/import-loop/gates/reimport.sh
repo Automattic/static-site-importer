@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Re-materialize a captured source as a Studio site, the way a user imports
+# one: `studio site create --from <capture> --static-site-importer-path <zip>`
+# (studio.sh), where <zip> is the Static Site Importer release with its bundled
+# transformer replaced by a candidate checkout. Studio serves the site; prints
+# its URL on the last stdout line. `studio.sh site stop --path <site>` stops it,
+# `studio.sh site delete --path <site>` drops it (retain.mjs).
+# A site left in maintenance mode (<site>/.maintenance, or a home URL answering
+# 503 with Retry-After) is refused: exit 1 with the receipt tail and a final
+# `site_not_serving: <reason>` line on stderr.
+#
+# Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
+# Env: SSI_ZIP (Static Site Importer release zip),
+#      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
+#      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME (studio.sh)
+set -euo pipefail
+transformer=$(cd "$1" && pwd); capture=$(cd "$2" && pwd -P); site=$3
+here=$(cd "$(dirname "$0")" && pwd)
+# Run as `bash`: a gate input need not keep the executable bit.
+studio() { bash "$here/../studio.sh" "$@"; }
+mkdir -p "$(dirname "$site")"; site="$(cd "$(dirname "$site")" && pwd)/$(basename "$site")"
+work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+
+# The release, with the candidate transformer in its vendor slot. PSR-4 then
+# resolves every transformer class from the candidate: drop the classmap
+# entries that pin the bundled copy's files.
+unzip -q "${SSI_ZIP:?}" -d "$work/zip"
+ssi="$work/zip/static-site-importer"
+# A candidate importer replaces the release's PHP sources (repos.json
+# `candidate.paths`); its built assets and dependencies stay as released.
+if [ -n "${SSI_SOURCE:-}" ]; then
+  for entry in "$SSI_SOURCE"/*; do rm -rf "${ssi:?}/$(basename "$entry")"; cp -a "$entry" "$ssi/"; done
+fi
+slot="$ssi/vendor/automattic/blocks-engine-php-transformer"
+rm -rf "$slot"; mkdir -p "$slot"
+cp -a "$transformer/php-transformer.php" "$transformer/src" "$transformer/resources" "$transformer/VERSION" "$transformer/composer.json" "$slot/"
+# `-i.bak` is the in-place form both GNU and BSD (macOS) sed accept.
+sed -i.bak '/blocks-engine-php-transformer\/src\//d' "$ssi/vendor/composer/autoload_classmap.php" "$ssi/vendor/composer/autoload_static.php"
+rm -f "$ssi/vendor/composer/autoload_classmap.php.bak" "$ssi/vendor/composer/autoload_static.php.bak"
+(cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
+
+# A gate input is a read-only snapshot: Studio imports a writable copy.
+cp -R "$capture" "$work/capture"; chmod -R u+w "$work/capture"
+
+# A site registered at this path before (an earlier run) is dropped first:
+# Studio creates a site only in a new directory.
+studio site delete --path "$site" --no-files > /dev/null 2>&1 || true
+rm -rf "$site"
+
+# Studio runs `wp static-site-importer import <capture>` on the new site: SSI
+# classifies the capture and applies its own import defaults. A quality-gate
+# refusal still materializes the site, and Studio keeps it as a preview: serve
+# it, so findings on a site that fails the gate can be checked. Any other
+# failure refuses the head.
+log="$work/receipt.log"
+created=0
+studio site create --path "$site" --from "$work/capture" --static-site-importer-path "$work/static-site-importer.zip" --skip-browser > "$log" 2>&1 || created=$?
+if [ -d "$site" ]; then mkdir -p "$site/.studio-import"; cp "$log" "$site/.studio-import/receipt.log"; log="$site/.studio-import/receipt.log"; fi
+stop() { studio site stop --path "$site" > /dev/null 2>&1 || true; }
+if [ "$created" != 0 ] && ! grep -q '"code":"static_site_importer_quality_failed"' "$log"; then
+  tail -c 2000 "$log" >&2; stop; exit 1
+fi
+
+# A site left in maintenance mode imports "successfully" but serves only the
+# Maintenance screen: refuse it, so nothing measures that screen as the import.
+# `wp_maintenance()` answers 503 with Retry-After while <site>/.maintenance exists.
+refuse() {
+  tail -c 2000 "$log" >&2 || true
+  stop
+  echo "site_not_serving: $1 {\"code\":\"site_in_maintenance_mode\"}" >&2
+  exit 1
+}
+[ -e "$site/.maintenance" ] && refuse "$site/.maintenance exists after import; every page would serve the Maintenance screen"
+# A served gate site must not upgrade itself: a background (cron) upgrade
+# writes <site>/.maintenance and leaves it when interrupted, and every page then
+# serves the Maintenance screen.
+studio wp --path="$site" config set AUTOMATIC_UPDATER_DISABLED true --raw --quiet > /dev/null 2>&1 || true
+
+studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
+url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
+url=${url%/}
+[ -n "$url" ] || { tail -c 2000 "$log" >&2; stop; echo "site_not_serving: Studio reports no URL for $site {\"code\":\"site_unreachable\"}" >&2; exit 1; }
+[ -e "$site/.maintenance" ] && refuse "$site/.maintenance appeared once the site was served"
+headers=$(curl -s -m 60 -o /dev/null -D - "$url/" 2>/dev/null | tr -d '\r' || true)
+if [[ ${headers%%$'\n'*} =~ ^HTTP/[0-9.]+\ 503 ]] && grep -qi '^retry-after:' <<< "$headers"; then
+  refuse "$url/ answers 503 with Retry-After (the WordPress Maintenance screen)"
+fi
+echo "$url"
