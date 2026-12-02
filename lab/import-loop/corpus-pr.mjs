@@ -41,7 +41,7 @@ const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8', maxBuffer: 64 << 
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // Blocks Engine trunk tip, the latest importer release and a bare WordPress,
-// as both corpus cadences (this one and corpus-trunk.mjs) measure them.
+// as the corpus measures every head against them.
 export function trunkSetup(runsDir, workName = 'corpus-pr') {
   const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
   const runs = path.resolve(runsDir), work = path.join(runs, workName);

@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { importFailure } from '../corpus.mjs';
-import { trendRow } from '../corpus-metrics.mjs';
 
 const repo = path.resolve(new URL('../../..', import.meta.url).pathname);
 const gate = path.join(repo, 'lab', 'import-loop', 'gates', 'reimport.sh');
@@ -76,11 +75,4 @@ test('reimport.sh serves a healthy import and prints its URL', () => {
   const run = reimport('');
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout.trim(), /^http:\/\/127\.0\.0\.1:\d+$/);
-});
-
-test('a refused site is unmeasured in the trend, not 0 verified cells', () => {
-  const row = trendRow({ date: 'd', trunk: 't', release: 'r' }, { site: 'x', cells: [], unmeasured: [importFailure('site_not_serving: maintenance', 'log')] });
-  assert.equal(row.verified, null);
-  assert.equal(row.passing, null);
-  assert.match(row.unmeasured[0], /site_not_serving/);
 });
