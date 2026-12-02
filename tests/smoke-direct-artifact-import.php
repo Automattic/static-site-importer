@@ -741,16 +741,27 @@ if ( null !== $original_argv_zero ) {
 }
 
 // The host's import deadline ends the import with the pages it compiled.
-$slow_clock = 0.0;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 10.0 );
-$slow_first = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
-$slow_work = $slow_first['artifact_run']['work'] ?? array();
-$assert( ! empty( $slow_first['success'] ) && empty( $slow_first['continuation'] ) && 11.0 === $slow_clock && 1 === ( $slow_work['compile_batches'] ?? 0 ) && 1 === ( $slow_first['artifact_run']['progress']['receipt_count'] ?? 0 ), 'a slow compiler must finalize its compiled front page when the deadline expires' );
+$deadline_cases = array(
+	'during entrypoint compile' => 0.0,
+	'before compile starts'     => 11.0,
+);
+foreach ( $deadline_cases as $expires => $prepare_time ) {
+	$slow_clock = 0.0;
+	$GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'][] = static function ( string $phase ) use ( &$slow_clock, $prepare_time ): void {
+		if ( 'prepare_pages' === $phase ) {
+			$slow_clock = $prepare_time;
+		}
+	};
+	$slow_first = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
+	array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
+	$skipped = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $slow_first['plan']['diagnostics'] ?? array() );
+	$assert( ! empty( $slow_first['success'] ) && empty( $slow_first['continuation'] ) && array( 'website/index.html' ) === array_column( $slow_first['plan']['pages'] ?? array(), 'source_path' ) && 1 === ( $slow_first['artifact_run']['progress']['receipt_count'] ?? 0 ), 'deadline ' . $expires . ': compiles exactly the entrypoint and finishes' );
+	$assert( array( 'website/about.html', 'website/contact.html' ) === array_column( $skipped, 'source_path' ) && array( 'deadline', 'deadline' ) === array_column( $skipped, 'reason_code' ), 'deadline ' . $expires . ': the plan names both skipped pages with the deadline reason' );
+}
 $slow_first_receipt = $slow_first['artifact_run']['receipt_identities'][0] ?? '';
 $slow_terminal = $drive_slow( $slow_first );
 $assert( ! empty( $slow_terminal['success'] ) && empty( $slow_terminal['continuation'] ) && in_array( $slow_first_receipt, $slow_terminal['artifact_run']['receipt_identities'] ?? array(), true ), 'deadline completion preserves its compiled receipt' );
-$skipped = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $slow_terminal['plan']['diagnostics'] ?? array() );
-$assert( 2 === count( $skipped ) && array( 'deadline' ) === array_values( array_unique( array_column( $skipped, 'reason_code' ) ) ), 'the plan names every skipped page with the deadline reason' );
 foreach ( array( 'product-handoff-contract', 'import-report', 'source-findings', 'diagnostic-contract', 'artifact-diagnostics-adapter', 'report-diagnostics', 'asset-reporter', 'document-metadata-reporter', 'block-document-reporter', 'receipt-projection' ) as $report_class ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $report_class . '.php';
 }
@@ -773,16 +784,6 @@ $mutations_before_deadline = $GLOBALS['ssi_direct_mutations'];
 $slow_clock = 0.0;
 $slow_apply = $drive_apply( $input() );
 $assert( ! empty( $slow_apply['success'] ) && empty( $slow_apply['continuation'] ) && 1 === ( $slow_apply['artifact_run']['work']['materializations'] ?? 0 ), 'deadline imports materialize their compiled pages exactly once' );
-$slow_clock = 0.0;
-$deadline_before_compile = static function ( string $phase ) use ( &$slow_clock ): void {
-	if ( 'prepare_pages' === $phase ) {
-		$slow_clock = 11.0;
-	}
-};
-$GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'][] = $deadline_before_compile;
-$missing_front = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
-$assert( empty( $missing_front['success'] ) && 'static_site_importer_omitted_entrypoint' === ( $missing_front['error']['code'] ?? '' ), 'a deadline that prevents building the front page remains fatal' );
-array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
 $GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
