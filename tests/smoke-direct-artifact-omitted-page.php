@@ -333,44 +333,50 @@ $partial_command = static function ( array $command, string $import_id, array $p
 	}
 	return array( PHP_BINARY, '-r', 1 < count( $page_ids ) ? 'fwrite(STDERR, "partial shard stalled"); sleep(60);' : 'exit(0);' );
 };
+$partial_request = $input();
+$partial_request['source']['files'][] = array( 'path' => 'website/contact.html', 'content' => $document( 'Contact', '<p>Contact us.</p>' ) );
 add_filter( 'static_site_importer_cli_compile_worker_command', $partial_command );
 try {
-	$partial = $drive( $input() );
+	$partial = $drive( $partial_request );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $partial_command );
 }
-$assert( ! empty( $partial['success'] ) && 2 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
+$assert( ! empty( $partial['success'] ) && 3 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
 
-// A shard the run deadline left unstarted is deadline exhaustion, not a stalled worker.
-$expired_fanout = static function ( string $import_id, array $shards, ?int $workers, array $bounds, bool $compile_entry ) {
-	foreach ( $compile_entry ? $shards : array() as $index => $page_ids ) {
-		if ( in_array( 'website/index.html', $page_ids, true ) ) {
-			Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
-			unset( $shards[ $index ] );
-		}
+// Expire the deadline before dispatch, then publish the entrypoint receipt from
+// the child to exercise both dispatch and polling with an expired deadline.
+$use_policy( array(
+	'compile_shard_pages'     => 2,
+	'compile_fanout_pages'    => 4,
+	'compile_workers'         => 3,
+	'import_deadline_seconds' => 60,
+	'compile_fanout'          => static function ( string $import_id, array $shards, ?int $workers, array $bounds ) {
+		$bounds['deadline'] = microtime( true ) - 1;
+		return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, $bounds );
+	},
+) );
+$expired_command = static function ( array $command, string $import_id, array $page_ids ) use ( $assert ): array {
+	$assert( array( 'website/index.html' ) === $page_ids, 'expired deadline: only the entrypoint shard starts' );
+	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
+	if ( is_wp_error( $published ) ) {
+		throw new RuntimeException( $published->get_error_message() );
 	}
-	return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
+	$receipt = $GLOBALS['test_root'] . '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' . $import_id . '/receipts/' . hash( 'sha256', 'website/index.html' ) . '.json';
+	rename( $receipt, $receipt . '.compiling' );
+	return array( PHP_BINARY, '-r', 'usleep(100000); rename(' . var_export( $receipt . '.compiling', true ) . ', ' . var_export( $receipt, true ) . ');' );
 };
-foreach ( array( true, false ) as $compile_entry ) {
-	$use_policy( array(
-		'compile_shard_pages'     => 1,
-		'compile_fanout_pages'    => 4,
-		'compile_workers'         => 3,
-		'import_deadline_seconds' => 60,
-		'compile_fanout'          => static fn ( string $import_id, array $shards, ?int $workers = null, array $bounds = array() ) => $expired_fanout( $import_id, $shards, $workers, $bounds, $compile_entry ),
-	) );
-	$expired          = $drive( $input() );
-	$expired_evidence = (string) wp_json_encode( $expired );
-	$assert( ! str_contains( $expired_evidence, 'compile_worker_stalled' ) && ! str_contains( $expired_evidence, 'worker stalled' ), 'expired deadline (' . ( $compile_entry ? 'entry compiled' : 'entry unstarted' ) . '): unstarted shards are not reported as stalled workers' );
-	if ( $compile_entry ) {
-		$assert( ! empty( $expired['success'] ) && 1 === count( $expired['result']['pages'] ?? array() ) && str_contains( $expired_evidence, '"reason_code":"deadline"' ), 'expired deadline: unstarted non-entry pages carry the deadline reason' );
-	} else {
-		$assert( empty( $expired['success'] ) && 'static_site_importer_entrypoint_deadline_exhausted' === ( $expired['error']['code'] ?? '' ), 'expired deadline: an unstarted entrypoint fails with the deadline code' );
-		$assert( str_contains( (string) ( $expired['error']['message'] ?? '' ), 'deadline' ) && str_contains( (string) ( $expired['error']['message'] ?? '' ), '60' ), 'expired deadline: the entrypoint failure names the exhausted deadline budget' );
-		$owners = array_column( $expired['fixture_diagnostics']['diagnostics'] ?? array(), 'parser_owner' );
-		$assert( ! in_array( 'blocks-engine', $owners, true ) && ! in_array( 'native_conversion', array_column( $expired['fixture_diagnostics']['diagnostics'] ?? array(), 'loss_class' ), true ), 'expired deadline: the entrypoint failure is not routed to blocks-engine as a conversion bug' );
-	}
+add_filter( 'static_site_importer_cli_compile_worker_command', $expired_command );
+try {
+	$expired = $drive( $input() );
+} finally {
+	remove_filter( 'static_site_importer_cli_compile_worker_command', $expired_command );
 }
+$assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === array_keys( $expired['result']['pages'] ?? array() ), 'expired deadline: the entrypoint worker finishes and its page is materialized' );
+$expired_import = end( $GLOBALS['ssi_omitted_imports'] );
+$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired_import['plan']['diagnostics'] ?? array() );
+$omitted_paths = array_column( $omitted, 'source_path' );
+sort( $omitted_paths );
+$assert( array( 'website/about.html', 'website/pricing.html' ) === $omitted_paths && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are omitted for deadline, not worker stall' );
 
 // An entrypoint that cannot be represented fails the import before any persistence.
 $imports_before = count( $GLOBALS['ssi_omitted_imports'] );

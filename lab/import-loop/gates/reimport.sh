@@ -26,10 +26,28 @@ work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 # entries that pin the bundled copy's files.
 unzip -q "${SSI_ZIP:?}" -d "$work/zip"
 ssi="$work/zip/static-site-importer"
-# A candidate importer replaces the release's PHP sources (repos.json
-# `candidate.paths`); its built assets and dependencies stay as released.
+# Overlay the candidate sources (repos.json `candidate.paths`). Keep the
+# release vendor unless the candidate supplies different Composer inputs.
 if [ -n "${SSI_SOURCE:-}" ]; then
-  for entry in "$SSI_SOURCE"/*; do rm -rf "${ssi:?}/$(basename "$entry")"; cp -a "$entry" "$ssi/"; done
+  rebuild_vendor=0
+  for entry in "$SSI_SOURCE"/*; do
+    name=$(basename "$entry")
+    case "$name" in
+      composer.json|composer.lock)
+        if cmp -s "$entry" "$ssi/$name"; then continue; fi
+        rebuild_vendor=1 ;;
+    esac
+    rm -rf "${ssi:?}/$name"; cp -a "$entry" "$ssi/"
+  done
+  if [ "$rebuild_vendor" = 1 ]; then
+    if [ ! -f "$SSI_SOURCE/composer.json" ] || [ ! -f "$SSI_SOURCE/composer.lock" ]; then
+      echo 'Candidate dependency changes require both composer.json and composer.lock' >&2
+      exit 1
+    fi
+    rm -rf "$ssi/vendor"
+    # The replay needs the packages, not candidate-supplied Composer hooks.
+    (cd "$ssi" && composer install --no-dev --no-interaction --no-progress --no-plugins --no-scripts) >&2
+  fi
 fi
 slot="$ssi/vendor/automattic/blocks-engine-php-transformer"
 rm -rf "$slot"; mkdir -p "$slot"

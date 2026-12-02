@@ -739,6 +739,9 @@ final class Static_Site_Importer_Media_Library_Materializer {
 				}
 				// Artwork WordPress cannot hold as an attachment (unproven SVG or
 				// ICO, non-image bytes) keeps its unresolved theme destination.
+				// That theme write publishes an SVG only as its inert
+				// sanitization, and refuses one that cannot be sanitized
+				// (Static_Site_Importer_Site_Plan_Persistence::inert_output_bytes()).
 				if ( ! $id ) {
 					if ( isset( $state['staged_resource_records'][ $asset['target_path'] ] ) ) {
 						return new WP_Error( 'image_resource_unresolved', 'The recorded original could not become its declared destination.', array( 'source_path' => $asset['target_path'] ) );
@@ -976,6 +979,15 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		$svg = 'svg' === strtolower( pathinfo( $relative, PATHINFO_EXTENSION ) ) ? self::svg_asset_metadata( $file ) : null;
 		if ( null !== $svg && 'supported' !== $svg['status'] ) {
 			return 0;
+		}
+		if ( null !== $svg ) {
+			// An upload is served from the site origin: only inert artwork becomes one.
+			require_once __DIR__ . '/class-static-site-importer-svg-sanitizer.php';
+			$inert = Static_Site_Importer_Svg_Sanitizer::inert_document( $bytes, false )['svg'];
+			if ( null === $inert ) {
+				return 0;
+			}
+			$bytes = $inert;
 		}
 		if ( 'ico' === strtolower( pathinfo( $relative, PATHINFO_EXTENSION ) ) && 'supported' !== Static_Site_Importer_Ico_Asset::inspect( $bytes )['status'] ) {
 			return 0;

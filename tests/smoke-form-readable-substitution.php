@@ -114,6 +114,15 @@ $checks['hidden bookkeeping dropped without dropping row'] = 'mapped' === $hidde
 $partial = $validated['forms'][0];
 unset( $partial['readable_blocks'][0]['innerBlocks'][2]['innerBlocks'][0]['innerBlocks'][0]['form_control_index'] );
 $checks['partial trees are unsupported'] = ! Static_Site_Importer_Form_Readable_Substitution::supports( $partial );
+// A formless pseudo-form's tree is rooted at its plain container group.
+$pseudo = $validated['forms'][0];
+unset( $pseudo['readable_blocks'][0]['attrs']['tagName'] );
+$checks['pseudo-form container root is supported'] = Static_Site_Importer_Form_Readable_Substitution::supports( $pseudo );
+$pseudo_row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => array( $pseudo ) ) )['forms'][0];
+$checks['pseudo-form container root is mapped'] = 'mapped' === $pseudo_row['status'] && str_contains( (string) $pseudo_row['block_markup'], '<!-- wp:jetpack/contact-form ' );
+$landmark = $validated['forms'][0];
+$landmark['readable_blocks'][0]['attrs']['tagName'] = 'section';
+$checks['other tagged roots are unsupported'] = ! Static_Site_Importer_Form_Readable_Substitution::supports( $landmark );
 $legacy = $validated['forms'][0];
 unset( $legacy['readable_blocks'] );
 $empty = $validated['forms'][0];

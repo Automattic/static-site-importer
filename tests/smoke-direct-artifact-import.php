@@ -780,8 +780,10 @@ $deadline_before_compile = static function ( string $phase ) use ( &$slow_clock 
 	}
 };
 $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'][] = $deadline_before_compile;
-$missing_front = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
-$assert( empty( $missing_front['success'] ) && 'static_site_importer_omitted_entrypoint' === ( $missing_front['error']['code'] ?? '' ), 'a deadline that prevents building the front page remains fatal' );
+$expired = $drive_apply( $input( 'plan' ) );
+$assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === array_column( $expired['plan']['pages'] ?? array(), 'source_path' ), 'an already-expired deadline still compiles the entrypoint' );
+$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired['plan']['diagnostics'] ?? array() );
+$assert( 2 === count( $omitted ) && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'an already-expired deadline omits both optional pages with the deadline reason' );
 array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
 $GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );

@@ -153,6 +153,7 @@
     { "path": "tests/smoke-cli-unresolved-links.php", "environment": "standalone-php" },
     { "path": "tests/smoke-client-script-policy.php", "environment": "standalone-php" },
     { "path": "tests/smoke-content-only-policy.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-inert-active-documents.php", "environment": "standalone-php" },
     { "path": "tests/smoke-companion-plugin-js.php", "environment": "standalone-php" },
     { "path": "tests/smoke-companion-plugin.php", "environment": "standalone-php" },
     { "path": "tests/smoke-companion-text-shadow-real-kses.php", "environment": "standalone-php" },
