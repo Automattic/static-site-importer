@@ -55,7 +55,7 @@ The command resolves the requested ref once, archives `php-transformer/` and `fi
 | `node tools/run-wordpress-runtime-test.mjs <test>` | Runs one `wordpress-runtime` test. |
 | `php tests/<smoke>.php` | Runs one PHP smoke directly. |
 
-Focused scripts in `package.json` cover subsystems, for example `test:runtime-package`, `test:site-plan-materializer`, `test:companion-plugin`, `test:fixture-matrix`, `test:editor-presentation-browser`, `test:playground-launch` and `test:validation`. Disposable-runtime acceptance runners are listed in [Runtime acceptance](docs/lab/runtime-acceptance.md).
+Focused scripts in `package.json` cover subsystems, for example `test:runtime-package`, `test:companion-plugin`, `test:fixture-matrix`, `test:editor-presentation-browser`, `test:playground-launch` and `test:validation`. Run a focused site-plan materializer smoke directly with `php tests/smoke-site-plan-materializer-<area>.php`. Disposable-runtime acceptance runners are listed in [Runtime acceptance](docs/lab/runtime-acceptance.md).
 
 ### Adding a test
 

@@ -72,7 +72,7 @@ Single compiler diagnostics keep `unit`, `owning_layer`, `reason_code`, `source_
 
 The list holds at most 50 rows. When the report has more, rows are kept by tier: imported-output defects, then accepted reported losses, then acceptable conversions and preservations, in report order within each tier. Kept rows are emitted in report order.
 
-`php tests/smoke-wordpress-site-plan-materializer.php` runs outside WordPress and verifies that Blocks Engine's direct `ArtifactCompiler` output is consumed through `source_reports.wordpress_site_plan` and materialized into the stable receipt contract.
+`php tests/smoke-site-plan-materializer-admission.php` runs outside WordPress and verifies that Blocks Engine's direct `ArtifactCompiler` output is consumed through `source_reports.wordpress_site_plan` and materialized into the stable receipt contract.
 
 ## Retained import evidence
 

@@ -81,7 +81,7 @@ final WordPress render or of visual parity.
 Verification:
 
 ```sh
-npm run test:site-plan-materializer
+php tests/smoke-site-plan-materializer-templates.php
 php tests/smoke-export-theme-ability.php
 npm run test:runtime-package
 ```
