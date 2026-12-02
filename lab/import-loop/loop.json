@@ -35,6 +35,9 @@
     "tools_ref": {
       "default": "origin/main"
     },
+    "runs_max_age_days": {
+      "default": "7"
+    },
     "corpus": {
       "default": ""
     },
@@ -358,7 +361,9 @@
           "--slug",
           "{{inputs.slug}}",
           "--iteration",
-          "{{inputs.iteration}}"
+          "{{inputs.iteration}}",
+          "--max-age-days",
+          "{{inputs.runs_max_age_days}}"
         ]
       }
     }
