@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 const tools = path.resolve(import.meta.dirname, '..', 'tools.sh');
 
 test('tools.sh pins the loop directory the pinned commit has', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-pin-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tools-pin-')));
   const repo = path.join(root, 'repo');
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   try {

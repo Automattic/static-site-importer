@@ -46,9 +46,9 @@ if ( file_exists( __DIR__ . '/.fake-maintenance-screen' ) ) { http_response_code
 echo 'home';
 PHP
     port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    setsid php -S "127.0.0.1:$port" -t "$path" > /dev/null 2>&1 < /dev/null &
+    python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' php -S "127.0.0.1:$port" -t "$path" > /dev/null 2>&1 < /dev/null &
     echo $! > "$path/.fake-server.pid"; echo "$port" > "$path/.fake-port"
-    for _ in $(seq 50); do curl -fs -o /dev/null "http://127.0.0.1:$port/" && break; [ -f "$path/.fake-maintenance-screen" ] && break; sleep 0.1; done
+    for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.1; done
     echo '{"status":"imported"}'
     echo "Site URL:  http://localhost:$port"
     exit \${quality:-0} ;;
