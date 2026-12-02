@@ -142,6 +142,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-persistence-journal.php',
 	'class-static-site-importer-editorial-entity-materializer.php',
 	'class-static-site-importer-template-writer.php',
+	'class-static-site-importer-asset-publication.php',
 	'class-static-site-importer-site-plan-persistence.php',
 	'class-static-site-importer-prepared-plan-application.php',
 	'class-static-site-importer-journaled-report-writer.php',
