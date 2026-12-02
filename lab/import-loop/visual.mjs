@@ -3,10 +3,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 export const WIDTHS = [390, 768, 1440];
 const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
+// Compare renders every frozen reference cell (route × device document ×
+// width) twice, frozen source and candidate, in a browser: its wall time grows
+// with the cells, so its budget does too. COMPARE_MS_PER_CELL is twice the
+// measured rate (12.1 s per cell: 504 cells in 101.6 min, data-liberation
+// 0.42.4 on www.eddlaplace.com); a small capture keeps the 30-minute floor,
+// and the cap keeps compare inside loop.json's evaluate step timeout.
+export const COMPARE_MIN_MS = 30 * 60_000;
+export const COMPARE_MAX_MS = 3 * 3600_000;
+export const COMPARE_MS_PER_CELL = 24_000;
+export function compareCells(capture) {
+  const file = path.join(capture, 'fidelity-reference.json');
+  const reference = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+  return reference?.scope?.cells?.length || reference?.entries?.length || 0;
+}
 export function compareInvocation(capture, candidate, packageName) {
   return {
     command: ['--yes', `--package=${packageName}`, client.executable, 'compare', capture, '--candidate', candidate],
     reportPath: path.join(capture, 'compare', 'materialization', 'report.json'),
+    timeoutMs: Math.min(COMPARE_MAX_MS, Math.max(COMPARE_MIN_MS, compareCells(capture) * COMPARE_MS_PER_CELL)),
   };
 }
 export function visualCells(capture, routes, parity, url) {
