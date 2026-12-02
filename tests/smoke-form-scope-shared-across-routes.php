@@ -78,7 +78,14 @@ $child = '<div class="wp-block-jetpack-contact-form ' . $scope . '"><p class="ss
 $rendered = $prefix . $child . '</form></div>';
 $expected = str_replace( 'class="jetpack-contact-form-container"', 'class="jetpack-contact-form-container ' . $scope . '"', $rendered );
 $unmapped = $prefix . str_replace( ' ' . $scope, '', $child ) . '</form></div>';
-if ( $expected !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $rendered ) || $unmapped !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $unmapped ) ) {
+// A following form (for example, after a provider success notice) cannot
+// lend its scope to an earlier container whose form body is absent.
+$adjacent = '<div class="jetpack-contact-form-container"><div>Thanks!</div></div>' . $rendered;
+$nested   = '<div class="jetpack-contact-form-container">' . $rendered . '</div>';
+if ( $expected !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $rendered )
+	|| $unmapped !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $unmapped )
+	|| $adjacent !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $adjacent )
+	|| $nested !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $nested ) ) {
 	fwrite( STDERR, "FAIL: only the mapped form's class can select its container overlay\n" );
 	exit( 1 );
 }

@@ -231,14 +231,33 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 */
 	public static function project_form_container_scope( string $html ): string {
 		$tags = new WP_HTML_Tag_Processor( $html );
-		if ( ! $tags->next_tag( array( 'class_name' => 'jetpack-contact-form-container' ) ) || ! $tags->set_bookmark( 'container' ) || ! $tags->next_tag( array( 'class_name' => 'wp-block-jetpack-contact-form' ) ) ) {
+		if ( ! $tags->next_tag( array( 'tag_name' => 'DIV', 'class_name' => 'jetpack-contact-form-container' ) ) || ! $tags->set_bookmark( 'container' ) ) {
 			return $html;
 		}
-		foreach ( $tags->class_list() as $class ) {
-			if ( preg_match( '/^' . self::SCOPE_PATTERN . '$/D', $class ) && $tags->seek( 'container' ) ) {
-				$tags->add_class( $class );
-				return $tags->get_updated_html();
+		// Jetpack emits a DIV container. A confirmation or fallback without
+		// a form block must not pick up a later or nested form's scope.
+		$depth = 1;
+		while ( $tags->next_tag( array( 'tag_name' => 'DIV', 'tag_closers' => 'visit' ) ) ) {
+			if ( $tags->is_tag_closer() ) {
+				if ( 0 === --$depth ) {
+					break;
+				}
+				continue;
 			}
+			++$depth;
+			if ( $tags->has_class( 'jetpack-contact-form-container' ) ) {
+				break;
+			}
+			if ( ! $tags->has_class( 'wp-block-jetpack-contact-form' ) ) {
+				continue;
+			}
+			foreach ( $tags->class_list() as $class ) {
+				if ( preg_match( '/^' . self::SCOPE_PATTERN . '$/D', $class ) && $tags->seek( 'container' ) ) {
+					$tags->add_class( $class );
+					return $tags->get_updated_html();
+				}
+			}
+			break;
 		}
 		return $html;
 	}
