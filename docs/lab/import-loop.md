@@ -444,7 +444,7 @@ site is replayed a second time, and only cells that fail both replays count.
 ```sh
 BARE_WP=<bare-wp> homeboy workflow run lab/import-loop/corpus-pr.json \
   --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
-  --input sites=agency,bizcasual,bolt-lumen,replit-zach,sdnunca
+  --input sites=agency,bizcasual,bolt-lumen,sdnunca
 ```
 
 Like the loop, each run first pins the tools at `origin/main` of the `tools`
