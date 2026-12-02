@@ -46,10 +46,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT: ${{ github.event_name }}
-        # A manual run, or a base this checkout cannot resolve, runs the smoke.
+        # A manual run, a base this checkout cannot resolve, or a change to this
+        # workflow (which installs the smoke's Studio) runs the smoke.
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2> /dev/null \
-            || git diff --name-only "$BASE" HEAD -- lab/import-loop/ | grep -q .; then
+            || git diff --name-only "$BASE" HEAD -- lab/import-loop/ .github/workflows/test.yml | grep -q .; then
             echo import-loop=true
           else
             echo import-loop=false
