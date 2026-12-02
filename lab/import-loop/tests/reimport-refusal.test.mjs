@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -82,10 +82,19 @@ function fixture() {
   return { root, studio, transformer, capture, zip, site: path.join(root, 'site'), log: path.join(root, 'studio.log') };
 }
 
-function reimport(mode, before) {
+function reimport(mode, before, inspect) {
   const f = fixture();
-  before?.(f);
-  const run = spawnSync('bash', [gate, f.transformer, f.capture, f.site], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_STUDIO: f.studio, IMPORT_LOOP_STUDIO_HOME: path.join(f.root, 'studio-home'), FAKE_STUDIO_LOG: f.log, SSI_ZIP: f.zip, SSI_SOURCE: '', FAKE_IMPORT_MODE: mode } });
+  const env = { ...process.env, IMPORT_LOOP_STUDIO: f.studio, IMPORT_LOOP_STUDIO_HOME: path.join(f.root, 'studio-home'), FAKE_STUDIO_LOG: f.log, SSI_ZIP: f.zip, SSI_SOURCE: '', FAKE_IMPORT_MODE: mode };
+  try {
+    before?.(f, env);
+    return runReimport(f, env, inspect);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+}
+
+function runReimport(f, env, inspect) {
+  const run = spawnSync('bash', [gate, f.transformer, f.capture, f.site], { encoding: 'utf8', env });
   const pidFile = path.join(f.site, '.fake-server.pid');
   if (fs.existsSync(pidFile)) try { process.kill(-Number(fs.readFileSync(pidFile, 'utf8'))); } catch {}
   const read = (file) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
@@ -95,7 +104,7 @@ function reimport(mode, before) {
   run.classmap = read(path.join(f.site, 'plugin', 'static-site-importer', 'vendor', 'composer', 'autoload_classmap.php'));
   run.receipt = read(path.join(f.site, '.studio-import', 'receipt.log'));
   run.f = f;
-  fs.rmSync(f.root, { recursive: true, force: true });
+  inspect?.(path.join(f.site, 'plugin', 'static-site-importer'), run);
   return run;
 }
 
@@ -143,4 +152,72 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.deepEqual(run.createArgs.filter((arg) => arg.startsWith('--')), ['--path', '--from', '--static-site-importer-path', '--skip-browser']);
   assert.equal(run.slot, 'candidate\n', 'the candidate transformer fills the vendor slot');
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
+});
+
+function composerFixture(f, env, changed) {
+  const source = path.join(f.root, 'source');
+  const release = path.join(f.root, 'zip', 'static-site-importer');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'static-site-importer.php'), '<?php // candidate');
+  for (const name of ['fixture/runtime', 'fixture/dev', 'automattic/blocks-engine-php-transformer']) {
+    const dir = path.join(f.root, 'packages', path.basename(name));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'composer.json'), JSON.stringify({ name, version: '1.0.0' }));
+    fs.writeFileSync(path.join(dir, 'marker.php'), '<?php // fixture package');
+  }
+  const writeManifest = (dir, require) => {
+    fs.writeFileSync(path.join(dir, 'composer.json'), JSON.stringify({
+      name: 'fixture/importer',
+      repositories: [{ type: 'path', url: `${f.root}/packages/*`, options: { symlink: false } }, { 'packagist.org': false }],
+      require: { 'automattic/blocks-engine-php-transformer': '1.0.0', ...require },
+      'require-dev': { 'fixture/dev': '1.0.0' },
+    }));
+    execFileSync('composer', ['update', '--no-install', '--no-interaction', '--no-plugins', '--no-scripts', '--quiet'], { cwd: dir, env });
+  };
+  env.COMPOSER_HOME = path.join(f.root, 'composer-home');
+  env.COMPOSER_DISABLE_NETWORK = '1';
+  writeManifest(release, {});
+  fs.writeFileSync(path.join(release, 'vendor', 'release-only.php'), '<?php // bundled');
+  if (changed) writeManifest(source, { 'fixture/runtime': '1.0.0' });
+  else for (const file of ['composer.json', 'composer.lock']) fs.copyFileSync(path.join(release, file), path.join(source, file));
+  fs.rmSync(f.zip);
+  execFileSync('zip', ['-qr', f.zip, 'static-site-importer'], { cwd: path.join(f.root, 'zip') });
+  env.SSI_SOURCE = source;
+}
+
+function fileContents(dir) {
+  return Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const file = path.join(entry.parentPath, entry.name);
+      return [path.relative(dir, file), fs.readFileSync(file)];
+    }));
+}
+
+test('reimport.sh packages newly locked runtime dependencies before swapping the transformer', () => {
+  const run = reimport('', (f, env) => composerFixture(f, env, true), (plugin, run) => {
+    assert.equal(run.status, 0, run.stderr);
+    const vendor = path.join(plugin, 'vendor');
+    assert.equal(fs.readFileSync(path.join(vendor, 'fixture', 'runtime', 'marker.php'), 'utf8'), '<?php // fixture package');
+    assert.ok(!fs.existsSync(path.join(vendor, 'fixture', 'dev')), 'excludes dev dependencies');
+    assert.ok(!fs.existsSync(path.join(vendor, 'release-only.php')), 'replaces release vendor rather than merging it');
+    assert.ok(!fs.existsSync(path.join(vendor, 'automattic', 'blocks-engine-php-transformer', 'marker.php')), 'replaces the locked transformer rather than overlaying it');
+  });
+  assert.equal(run.slot, 'candidate\n');
+});
+
+test('reimport.sh packages the same files when candidate Composer files match the release', () => {
+  let legacy;
+  const run = reimport('', (f, env) => {
+    composerFixture(f, env, false);
+    const source = env.SSI_SOURCE;
+    for (const file of ['composer.json', 'composer.lock']) fs.renameSync(path.join(source, file), path.join(f.root, file));
+    const oldRun = runReimport(f, env, (plugin) => { legacy = fileContents(plugin); });
+    assert.equal(oldRun.status, 0, oldRun.stderr);
+    for (const file of ['composer.json', 'composer.lock']) fs.renameSync(path.join(f.root, file), path.join(source, file));
+  }, (plugin, run) => {
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(fileContents(plugin), legacy);
+  });
+  assert.equal(run.slot, 'candidate\n');
 });

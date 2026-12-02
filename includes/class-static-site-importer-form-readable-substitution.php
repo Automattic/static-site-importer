@@ -55,7 +55,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	/** Older or partial producer trees must retain the projection path. */
 	public static function supports( array $form ): bool {
 		$tree = $form['readable_blocks'] ?? array();
-		if ( ! is_array( $tree ) || 1 !== count( $tree ) || 'core/group' !== ( $tree[0]['blockName'] ?? '' ) || 'form' !== ( $tree[0]['attrs']['tagName'] ?? '' ) ) {
+		if ( ! is_array( $tree ) || 1 !== count( $tree ) || 'core/group' !== ( $tree[0]['blockName'] ?? '' ) ) {
+			return false;
+		}
+		// A real form's tree is rooted at its <form>. A formless pseudo-form's
+		// tree is rooted at its plain container group.
+		if ( ! in_array( $tree[0]['attrs']['tagName'] ?? '', array( 'form', '' ), true ) ) {
 			return false;
 		}
 		$indices = array();
