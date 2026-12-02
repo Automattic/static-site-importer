@@ -2,6 +2,9 @@
 /** The same form captured on several routes shares one generated class and rule set. */
 // phpcs:ignoreFile -- Standalone CLI regression.
 require_once __DIR__ . '/fixtures/core-html-api.php';
+$wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
+require_once $wp_root . '/wp-includes/utf8.php';
+require_once $wp_root . '/wp-includes/kses.php';
 require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
 
 $form = str_replace( '<form ', '<form id="Request-A-Quote" ', file_get_contents( __DIR__ . '/fixtures/form-readable-boxes.html' ) );
@@ -55,5 +58,17 @@ foreach ( $checks as $label => $ok ) {
 		fwrite( STDERR, "FAIL: {$label}\n" );
 		exit( 1 );
 	}
+}
+// The runtime must use the form block's class, not a readable name in an
+// unrelated attribute, label, or child class that happens to look like one.
+$scope = $by_page['index.html'][0][0];
+$prefix = '<div class="jetpack-contact-form-container" title="ssi-form-contact--9"><form>';
+$child = '<div class="wp-block-jetpack-contact-form ' . $scope . '"><p class="ssi-form-contact--8">ssi-form-contact--7</p></div>';
+$rendered = $prefix . $child . '</form></div>';
+$expected = str_replace( 'class="jetpack-contact-form-container"', 'class="jetpack-contact-form-container ' . $scope . '"', $rendered );
+$unmapped = $prefix . str_replace( ' ' . $scope, '', $child ) . '</form></div>';
+if ( $expected !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $rendered ) || $unmapped !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $unmapped ) ) {
+	fwrite( STDERR, "FAIL: only the mapped form's class can select its container overlay\n" );
+	exit( 1 );
 }
 echo "OK\n";

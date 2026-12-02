@@ -230,15 +230,17 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @return string
 	 */
 	public static function project_form_container_scope( string $html ): string {
-		if ( ! preg_match( '/(?<![a-zA-Z0-9_-])' . self::SCOPE_PATTERN . '(?![a-zA-Z0-9_-])/', $html, $match ) ) {
+		$tags = new WP_HTML_Tag_Processor( $html );
+		if ( ! $tags->next_tag( array( 'class_name' => 'jetpack-contact-form-container' ) ) || ! $tags->set_bookmark( 'container' ) || ! $tags->next_tag( array( 'class_name' => 'wp-block-jetpack-contact-form' ) ) ) {
 			return $html;
 		}
-		return (string) ( preg_replace(
-			'/(\bclass=[\'"])jetpack-contact-form-container(?![a-zA-Z0-9_-])/',
-			'$1jetpack-contact-form-container ' . $match[0],
-			$html,
-			1
-		) ?? $html );
+		foreach ( $tags->class_list() as $class ) {
+			if ( preg_match( '/^' . self::SCOPE_PATTERN . '$/D', $class ) && $tags->seek( 'container' ) ) {
+				$tags->add_class( $class );
+				return $tags->get_updated_html();
+			}
+		}
+		return $html;
 	}
 
 	/** Remove only Jetpack's legacy fallback button from explicitly buttonless source forms. */
