@@ -165,6 +165,7 @@ test('authoring parity distinguishes an excluded static front page from a missin
     const previousProbes = created.length;
     assert.deepEqual(await collect(), []);
     assert.equal(created.length, previousProbes);
+    await assert.rejects(collect(() => mixedEvidence), /Inconsistent recorded authoring parity evidence/);
 
     inventory = 'empty';
     recorded = undefined;
