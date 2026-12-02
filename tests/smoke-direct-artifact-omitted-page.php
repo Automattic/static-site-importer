@@ -288,7 +288,7 @@ $started = microtime( true );
 $request = $input();
 $request['import_deadline_seconds'] = 4;
 try {
-	$stalled = static_site_importer_cli_run_import_host( $request, 'static_site_importer_cli_import' );
+	$stalled = Static_Site_Importer_Import_Command::run_host( $request, 'static_site_importer_cli_import' );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 }
@@ -312,7 +312,7 @@ $slow_command = static function ( array $command, string $import_id, array $page
 };
 add_filter( 'static_site_importer_cli_compile_worker_command', $slow_command );
 try {
-	$slow = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+	$slow = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $slow_command );
 }

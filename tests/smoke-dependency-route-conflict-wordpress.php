@@ -11,7 +11,7 @@
  * checkpoint, and preflight adopts exactly those pages.
  *
  * Drives the public CLI import path through every fresh-runtime
- * continuation (`static_site_importer_cli_run_import_host`), the same way
+ * continuation (`Static_Site_Importer_Import_Command::run_host`), the same way
  * `wp static-site-importer import --request=...` runs:
  *
  * - adopt:    a two-page source (index.html + checkout/index.html) whose
@@ -177,7 +177,11 @@ function ssi_e2e_stage_bundle( string $second_route, string $second_title, strin
 
 /** Run the canonical CLI import host through every continuation. */
 function ssi_e2e_run_import( string $request_path ): array {
-	$input = static_site_importer_cli_import_input( array(), array( 'request' => $request_path ) );
+	$flags = array( 'request' => $request_path );
+	$input = Static_Site_Importer_Import_Command::prepare_request(
+		Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+		$flags
+	);
 	if ( ! is_array( $input ) ) {
 		return array(
 			'schema'   => 'static-site-importer/import-cli-receipt/v1',
@@ -186,7 +190,7 @@ function ssi_e2e_run_import( string $request_path ): array {
 			'response' => array( 'error' => array( 'code' => 'ssi_e2e_input_invalid' ) ),
 		);
 	}
-	$receipt = static_site_importer_cli_run_import_host( $input );
+	$receipt = Static_Site_Importer_Import_Command::run_host( $input );
 	// Continuations wrote through fresh processes; drop this process's cached
 	// rows and options before asserting on them.
 	wp_cache_flush();
