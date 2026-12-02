@@ -391,6 +391,7 @@
     { "path": "lab/import-loop/tests/bisect.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/engine-sha.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/capture-provenance.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/compare-timeout.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/wordpress-runner.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/evidence-archive.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/image-subject.test.mjs", "environment": "node" },

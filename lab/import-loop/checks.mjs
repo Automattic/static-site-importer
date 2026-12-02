@@ -239,6 +239,23 @@ export const duplicatedContentFindings = (duplicates, route, findings = []) => {
   return [{ stage: 'editability', check: 'block_duplicated_content', owner_repo: 'blocks-engine', subject: 'duplicated_content', evidence: { count: duplicates.length, duplicates, ...(device.length ? { source_device_documents: device } : {}) } }];
 };
 
+// Compare exits 1 when it has findings, and also when it stops on SIGTERM: a
+// compare spawnSync killed at its budget returns status 1 with an ETIMEDOUT
+// error and no report. The spawn error is the cause, never the missing report.
+export function compareResult(run, reportPath, { timeoutMs, elapsedMs }) {
+  const base = { status: run.status, signal: run.signal ?? null };
+  if (run.error) {
+    const cause = run.error.code === 'ETIMEDOUT' ? 'compare_timeout' : 'compare_spawn_error';
+    return { failure: { ...base, cause, code: run.error.code ?? null, timeout_ms: timeoutMs, elapsed_ms: elapsedMs, error: `${cause}: ${run.error.message} (budget ${Math.round(timeoutMs / 60_000)} min, ran ${Math.round(elapsedMs / 60_000)} min)` } };
+  }
+  if (![0, 1].includes(run.status)) return { failure: { ...base, cause: 'compare_exit', error: `compare_exit_${run.status ?? run.signal}` } };
+  try {
+    return { parity: JSON.parse(fs.readFileSync(reportPath, 'utf8')) };
+  } catch (error) {
+    return { failure: { ...base, cause: 'compare_report_unreadable', error: error.message } };
+  }
+}
+
 export async function checkImport(args) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   fs.mkdirSync(args.out, { recursive: true });
@@ -275,7 +292,7 @@ export async function checkImport(args) {
   fs.rmSync(capture, { recursive: true, force: true });
   fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
   // A client candidate (gates/client-candidate.sh) compares with its own package.
-  const { command, reportPath } = compareInvocation(capture, args['wp-url'], process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith);
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith);
   fs.rmSync(reportPath, { force: true });
   let compareCommand = command;
   let compareEnv = process.env;
@@ -292,15 +309,11 @@ export async function checkImport(args) {
     };
   }
   timings.setup = Date.now() - mark; mark = Date.now();
-  const run = spawnSync('npx', compareCommand, { env: compareEnv, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 30 * 60_000 });
+  const run = spawnSync('npx', compareCommand, { env: compareEnv, encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
   fs.writeFileSync(path.join(args.out, 'compare.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
-  let parity;
-  try {
-    if (![0, 1].includes(run.status)) throw new Error(run.error?.message || `compare_exit_${run.status}`);
-    parity = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
-  } catch (error) {
-    report({ stage: 'materialization', check: 'visual_parity_unverified', owner_repo: compareClient.owner_repo, subject: 'compare', evidence: { command: ['npx', ...command], status: run.status, error: error.message } });
-  }
+  const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
+  const parity = compared.parity;
+  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity_unverified', owner_repo: compareClient.owner_repo, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
   // that, by compare's first run in the copy.
