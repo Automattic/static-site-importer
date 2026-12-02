@@ -43,6 +43,15 @@ if [ ! -d "$pinned" ]; then
   ln -s "$deps/node_modules" "$tmp/node_modules"
   rename "$tmp" "$pinned" && git -C "$repo" worktree repair "$pinned" 2> /dev/null
 fi
+loop=$(git -C "$repo" ls-tree -r --name-only "$commit" | sed -n 's#/tools\.sh$##p' | while read -r d; do git -C "$repo" cat-file -e "$commit:$d/loop.json" 2> /dev/null && echo "$d"; done | head -n1)
+[ -n "$loop" ] || { echo "tools.sh: no import loop (tools.sh with loop.json) in $commit" >&2; exit 1; }
+# Callers run an older tools.sh (a chain's previous pin, a cadence's checkout):
+# the pinned commit's own tools.sh finishes the pin, so what a commit adds to
+# its pin (its Studio CLI) is installed by the first caller that pins it.
+own="$pinned/$loop/tools.sh"
+if [ -z "${IMPORT_LOOP_TOOLS_PINNED:-}" ] && ! cmp -s "$0" "$own"; then
+  IMPORT_LOOP_TOOLS_PINNED=1 exec bash "$own" "$repo" "$commit" "$runs"
+fi
 # The pin's Studio CLI: the newest wp-studio release when the pin is made, kept
 # for the pin's life. Shared per version, installed as dependencies are.
 if [ -z "${IMPORT_LOOP_STUDIO:-}" ] && [ ! -e "$pinned/.studio-cli/node_modules/wp-studio/dist/cli/main.mjs" ]; then
@@ -61,8 +70,6 @@ touch "$pinned"
 find "$runs/loops" -mindepth 1 -maxdepth 1 -type d -name '[0-9a-f]*' ! -name 'deps-*' ! -name '*.tmp.*' -mtime +2 -print | while read -r stale; do
   git -C "$repo" worktree remove --force "$stale" 2> /dev/null || rm -rf "$stale"
 done
-loop=$(git -C "$repo" ls-tree -r --name-only "$commit" | sed -n 's#/tools\.sh$##p' | while read -r d; do git -C "$repo" cat-file -e "$commit:$d/loop.json" 2> /dev/null && echo "$d"; done | head -n1)
-[ -n "$loop" ] || { echo "tools.sh: no import loop (tools.sh with loop.json) in $commit" >&2; exit 1; }
 # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
 jq -n --arg dir "$pinned/$loop" --arg commit "$commit" '{dir:$dir, commit:$commit}' |
   if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi

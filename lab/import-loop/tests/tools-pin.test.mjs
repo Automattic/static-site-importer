@@ -56,3 +56,28 @@ esac
     assert.equal(fs.readFileSync(path.join(root, 'installs'), 'utf8'), 'install\n');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// A chain's tools.sh is its previous pin; a commit that adds a step to its pin
+// (the Studio CLI) needs that step run by the commit's own tools.sh.
+test('tools.sh hands a pin to the pinned commit\'s own tools.sh', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tools-own-')));
+  const repo = path.join(root, 'repo');
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  try {
+    fs.mkdirSync(path.join(repo, 'lab/import-loop'), { recursive: true });
+    execFileSync('git', ['init', '-q', repo]);
+    git('config', 'user.email', 't@localhost'); git('config', 'user.name', 't');
+    fs.writeFileSync(path.join(repo, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}');
+    fs.writeFileSync(path.join(repo, 'lab/import-loop/loop.json'), '{}');
+    fs.writeFileSync(path.join(repo, 'lab/import-loop/tools.sh'), 'echo "{\\"dir\\":\\"newer\\",\\"commit\\":\\"$2\\"}"\n');
+    git('add', '-A'); git('commit', '-qm', 'newer tools.sh');
+    git('remote', 'add', 'origin', repo);
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/bash\n[ "$1" = ci ] && mkdir -p node_modules\n', { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: '' };
+    delete env.IMPORT_LOOP_TOOLS_PINNED;
+    const out = JSON.parse(execFileSync('bash', [tools, repo, 'HEAD', path.join(root, 'runs')], { encoding: 'utf8', env }));
+    assert.deepEqual(out, { dir: 'newer', commit: git('rev-parse', 'HEAD') });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
