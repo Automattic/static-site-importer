@@ -689,6 +689,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					'compile_memory'  => $policy['compile_memory'] ?? null,
 				);
 				$batches                       = 0;
+				$entry_id                      = (string) ( $shared['analysis']['entry_path'] ?? '' );
+				$compile_deadline              = null !== $policy['import_deadline_seconds'] && isset( $run['started_at'] )
+					? (float) $run['started_at'] + $policy['import_deadline_seconds']
+					: null;
 				do {
 					self::$checkpoint_read_cache = array_filter(
 						self::$checkpoint_read_cache,
@@ -697,7 +701,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					);
 					$pending                     = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() ) );
 					// Build the entrypoint first so a short budget still produces a usable site.
-					$entry_id = (string) ( $shared['analysis']['entry_path'] ?? '' );
 					if ( in_array( $entry_id, $pending, true ) ) {
 						$pending = array_merge( array( $entry_id ), array_values( array_diff( $pending, array( $entry_id ) ) ) );
 					}
@@ -707,7 +710,13 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					$batch_limit = 'fanout' === $policy['compile_mode']
 					? $policy['compile_fanout_pages']
 					: $policy['compile_in_process_pages'];
-					$batch_ids   = self::deadline_reached( $deadline, $clock ) ? array() : array_slice( $pending, 0, $batch_limit );
+					$batch_ids   = array_slice( $pending, 0, $batch_limit );
+					if ( self::deadline_reached( $deadline, $clock ) ) {
+						// Keep the step resumable unless the run needs to finalize now.
+						$batch_ids = ( $batch_ids[0] ?? null ) === $entry_id && null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock )
+							? array( $entry_id )
+							: array();
+					}
 					if ( empty( $batch_ids ) ) {
 						break;
 					}
@@ -719,8 +728,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$run = $entered;
 					self::before_phase( 'compile_pages', $run, $batch_ids );
-					$plans  = array();
-					$shards = array_chunk( $batch_ids, $policy['compile_shard_pages'] );
+					$plans = array();
+					// Exempt only the entrypoint, even when optional pages share larger shards.
+					$shards = null !== $compile_deadline && $entry_id === $batch_ids[0]
+						? array_merge( array( array( $entry_id ) ), array_chunk( array_slice( $batch_ids, 1 ), $policy['compile_shard_pages'] ) )
+						: array_chunk( $batch_ids, $policy['compile_shard_pages'] );
 					// Shards are in dispatch order; the fanout runs at most compile_workers at once
 					// and starts the next shard as soon as a worker frees up.
 					$fanout = 'fanout' === $policy['compile_mode'] && 1 < count( $shards ) ? call_user_func(
@@ -729,7 +741,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$shards,
 						$policy['compile_workers'],
 						array(
-							'deadline' => null === $policy['import_deadline_seconds'] ? null : (float) $run['started_at'] + $policy['import_deadline_seconds'],
+							'deadline' => $compile_deadline,
+							'entry_id' => $entry_id,
 						)
 					) : null;
 					if ( is_wp_error( $fanout ) ) {
@@ -740,35 +753,18 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						if ( is_wp_error( $adopted ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', $adopted, $batch_ids );
 						}
-						$stalled_ids     = array();
-						$not_started_ids = array();
+						$stalled_ids = array();
 						foreach ( is_array( $fanout ) ? ( $fanout['stalled_workers'] ?? array() ) : array() as $stalled ) {
 							foreach ( array_diff( $stalled['page_ids'], array_keys( $adopted ) ) as $page_id ) {
 								$stalled_ids[] = $page_id;
 								// A shard the deadline left unstarted is a plain deadline skip.
 								if ( ! empty( $stalled['not_started'] ) ) {
-									$not_started_ids[] = $page_id;
 									continue;
 								}
 								$run['stalled_pages'][ $page_id ] = $stalled;
 							}
 						}
 						$run['deadline_skipped_pages'] = array_values( array_unique( array_merge( $run['deadline_skipped_pages'] ?? array(), $stalled_ids ) ) );
-						if ( in_array( $entry_id, $not_started_ids, true ) ) {
-							return self::fail(
-								$workspace,
-								$run,
-								'compile_pages',
-								new WP_Error(
-									'static_site_importer_entrypoint_deadline_exhausted',
-									sprintf( 'The import deadline of %d seconds was exhausted before the entrypoint page could start compiling.', (int) $policy['import_deadline_seconds'] ),
-									array(
-										'source_path' => $entry_id,
-										'import_deadline_seconds' => $policy['import_deadline_seconds'],
-									)
-								)
-							);
-						}
 						if ( in_array( $entry_id, $stalled_ids, true ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_omitted_entrypoint', 'The entrypoint compile worker stalled.', $run['stalled_pages'] ) );
 						}
@@ -790,6 +786,12 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						}
 						$batch = null;
 					} else {
+						if ( null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock ) ) {
+							if ( $entry_id !== $batch_ids[0] ) {
+								break;
+							}
+							$batch_ids = array( $entry_id );
+						}
 						foreach ( $batch_ids as $page_id ) {
 							$page_state = self::read_checkpoint( $workspace, $run, $run['refs']['pages'][ $page_id ] ?? array(), 'page_plan' );
 							if ( is_wp_error( $page_state ) ) {
@@ -846,19 +848,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					++$batches;
 				} while ( $policy['compile_batches_per_invocation'] > $batches );
 
-				$remaining                = count( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() ) );
-				$compile_deadline_reached = null !== $policy['import_deadline_seconds'] && isset( $run['started_at'] )
-					&& self::deadline_reached( (float) $run['started_at'] + $policy['import_deadline_seconds'], $clock );
-				if ( 0 < $remaining && ! $compile_deadline_reached && empty( $run['deadline_finalized'] ) ) {
+				$remaining                = array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() );
+				$compile_deadline_reached = null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock );
+				if ( ! empty( $remaining ) && ( ! $compile_deadline_reached || in_array( $entry_id, $remaining, true ) ) && empty( $run['deadline_finalized'] ) ) {
 					return self::continuation( $run, self::deadline_reached( $deadline, $clock ) ? 'deadline_exhausted' : 'pages_remaining' );
 				}
 				if ( $compile_deadline_reached && empty( $run['deadline_finalized'] ) ) {
 					$run['deadline_skipped_pages'] = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ) ) );
-					if ( in_array( (string) ( $shared['analysis']['entry_path'] ?? '' ), $run['deadline_skipped_pages'], true ) ) {
-						return self::fail( $workspace, $run, 'compose', new WP_Error( 'static_site_importer_omitted_entrypoint', 'The deadline prevented compilation of the entrypoint page.' ) );
-					}
-					$run['deadline_finalized'] = true;
-					$write                     = self::write_run( $workspace, $run );
+					$run['deadline_finalized']     = true;
+					$write                         = self::write_run( $workspace, $run );
 					if ( is_wp_error( $write ) ) {
 						return $write;
 					}
