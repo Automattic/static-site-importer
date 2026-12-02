@@ -133,25 +133,27 @@ test('authoring parity distinguishes an excluded static front page from a missin
             { id: 2, type: 'page', url: 'http://parity.test/about', title: 'About' },
             { id: 3, type: 'page', url: 'http://parity.test/contact', title: 'Contact' },
             { id: 4, type: 'page', url: 'http://parity.test/landing', title: 'Landing' },
-          ].slice(0, { mixed: 4, front: 1, frontWithPageTemplate: 1, empty: 0 }[inventory]), terms: [] },
+          ].slice(0, { mixed: 4, front: 1, frontWithPageTemplate: 1, misrouted: 2, empty: 0 }[inventory]), terms: [] },
           create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' },
         };
         return route.fulfill({ json: values[operation] ?? true });
       }
       const path = new URL(request.url()).pathname;
+      // Simulate a route that serves the static front page for the wrong item.
+      const servedPath = inventory === 'misrouted' && path === '/about' ? '/' : path;
       const served = {
         '/': ['Home', inventory === 'frontWithPageTemplate' ? 'theme//page' : 'theme//front-page', 'margin:0 auto;width:672px'],
         '/about': ['About', 'theme//page', 'margin-left:120px;width:576px'],
         '/contact': ['Contact', 'theme//page-contact', 'margin-left:120px;width:576px'],
         '/landing': ['Landing', 'theme//front-page', 'margin-left:120px;width:576px'],
         '/probe': ['Authoring parity probe', 'theme//authored-page', 'margin-left:120px;width:576px'],
-      }[path];
+      }[servedPath];
       if (!served) return route.fulfill({ status: 404, body: '' });
       const [title, template, column] = served;
-      const frontPage = path === '/' ? ' data-front-page-id="1"' : '';
+      const frontPage = servedPath === '/' ? ' data-front-page-id="1"' : '';
       // A static front page is out of scope even when its document does not
       // allow the dynamic evaluation used to measure comparable layouts.
-      const headers = frontPage ? { 'Content-Security-Policy': "script-src 'none'" } : {};
+      const headers = path === '/' ? { 'Content-Security-Policy': "script-src 'none'" } : {};
       return route.fulfill({ headers, contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="${template}"${frontPage}><body style="margin:0"><main><h1>${title}</h1><p style="${column}">Body</p></main>` });
     });
     // The route handler stands in for the disposable WordPress endpoint.
@@ -182,8 +184,14 @@ test('authoring parity distinguishes an excluded static front page from a missin
     await assert.rejects(collect(() => mixedEvidence.slice(0, 1)), /Inconsistent recorded authoring parity evidence/);
     await assert.rejects(collect(() => []), /Inconsistent recorded authoring parity evidence/);
 
-    inventory = 'empty';
+    inventory = 'misrouted';
     recorded = undefined;
+    created.length = 0;
+    await assert.rejects(collect(), /Unexpected static front page for http:\/\/parity.test\/about/);
+    assert.equal(recorded, undefined);
+    assert.deepEqual(created, []);
+
+    inventory = 'empty';
     await assert.rejects(collect(), /No published authoring baseline/);
     assert.equal(recorded, undefined);
   } finally { await browser.close(); }
