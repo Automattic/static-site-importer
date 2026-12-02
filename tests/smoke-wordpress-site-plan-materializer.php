@@ -750,8 +750,7 @@ $assert( 'installed_activated' === ( $gap_diagnostics[0]['materialization_status
 			wp_set_object_terms( $id, array( $default_id ), 'category' );
 		}
 		$membership_state['plan']['taxonomy_entities'][] = array( 'kind' => 'taxonomy_term', 'taxonomy' => 'category', 'slug' => 'site-default', 'name' => 'Site default', 'evidence' => array( 'membership' => true, 'name' => true ), 'membership_source_paths' => array( 'explicit-default', 'podcast/post-2.html' ) );
-		$membership_method = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'materialize_taxonomy_entities' );
-		$membership_result = $membership_method->invokeArgs( null, array( &$membership_state ) );
+		$membership_result = Static_Site_Importer_Editorial_Entity_Materializer::materialize_taxonomy_entities( $membership_state );
 		$assert( ! is_wp_error( $membership_result ), 'Default-category membership re-import succeeds.' );
 		foreach ( $section_entities as $entity ) {
 			foreach ( $entity['membership_source_paths'] as $path ) {
@@ -3646,8 +3645,8 @@ $assert( 'home' === ( $GLOBALS['ssi_plan_posts'][ $home_id ]['post_name'] ?? nul
 $assert( 'about' === ( $GLOBALS['ssi_plan_posts'][ $about_id ]['post_name'] ?? null ) && 0 === ( $GLOBALS['ssi_plan_posts'][ $about_id ]['post_parent'] ?? null ), 'nested index page slug matches its top-level canonical route' );
 $assert( 'team' === ( $GLOBALS['ssi_plan_posts'][ $team_id ]['post_name'] ?? null ) && $about_id === ( $GLOBALS['ssi_plan_posts'][ $team_id ]['post_parent'] ?? null ), 'deeper nested index page preserves canonical slug and WordPress parent identity' );
 
-// A synthetic hierarchy parent no source document backs materializes as a
-// draft; reimport keeps it, and never demotes a parent the owner took over.
+// A synthetic hierarchy parent no source document backs is not materialized:
+// its captured child becomes top-level and keeps its exact source route.
 $GLOBALS['ssi_plan_posts'] = array();
 $GLOBALS['ssi_plan_meta']  = array();
 $synthetic_parent_source   = 'wordpress-site-plan/routes/parent.html';
@@ -3661,29 +3660,10 @@ $synthetic_parent_plan     = ( new ArtifactCompiler() )->compile(
 	)
 )->toArray()['source_reports']['wordpress_site_plan'];
 $synthetic_parent_receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
-$synthetic_parent_id       = (int) ( $synthetic_parent_receipt['completed']['pages'][ $synthetic_parent_source ] ?? 0 );
 $synthetic_child_id        = (int) ( $synthetic_parent_receipt['completed']['pages']['website/parent/child/index.html'] ?? 0 );
-$synthetic_parent_rows     = array_values( array_filter( $synthetic_parent_receipt['wordpress'] ?? array(), static fn( $row ) => 'synthetic_hierarchy_parent' === ( $row['route_ownership'] ?? '' ) ) );
-$assert( 'completed' === $synthetic_parent_receipt['status'] && 'draft' === ( $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'] ?? null ), 'a synthetic parent without a source document materializes as a draft' );
-$assert( 'publish' === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_status'] ?? null ) && $synthetic_parent_id === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_parent'] ?? null ), 'the published child keeps the draft synthetic parent as its native parent' );
-$assert( 1 === count( $synthetic_parent_rows ) && 'draft' === $synthetic_parent_rows[0]['post_status'] && ! isset( $synthetic_parent_rows[0]['alias_target_source_path'] ), 'the receipt records the alias-free synthetic hierarchy parent draft' );
-$synthetic_parent_repeat = Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
-$assert( 'completed' === $synthetic_parent_repeat['status'] && $synthetic_parent_id === (int) ( $synthetic_parent_repeat['completed']['pages'][ $synthetic_parent_source ] ?? 0 ) && 'draft' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'] && 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_status'], 'reimport keeps the synthetic parent a draft and the child published' );
-$GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'] = 'publish';
-Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
-$assert( 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'reimport never demotes a synthetic parent the owner published' );
-Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
-$assert( 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'an owner-published synthetic parent stays published across repeated reimports' );
-$synthetic_legacy_provenance = json_decode( (string) $GLOBALS['ssi_plan_meta'][ $synthetic_parent_id ]['_static_site_importer_provenance'], true );
-unset( $synthetic_legacy_provenance['synthetic_parent_status'] );
-$GLOBALS['ssi_plan_meta'][ $synthetic_parent_id ]['_static_site_importer_provenance'] = json_encode( $synthetic_legacy_provenance );
-Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
-$assert( 'draft' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'an unedited parent an earlier import published becomes a draft on reimport' );
-$GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status']  = 'publish';
-$GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_content'] = 'Owner hub content';
-$GLOBALS['ssi_plan_meta'][ $synthetic_parent_id ]['_static_site_importer_provenance'] = json_encode( $synthetic_legacy_provenance );
-Static_Site_Importer_Site_Plan_Persistence::materialize( $synthetic_parent_plan, array( 'slug' => 'synthetic-parent-plan' ) );
-$assert( 'publish' === $GLOBALS['ssi_plan_posts'][ $synthetic_parent_id ]['post_status'], 'reimport never demotes a published synthetic parent the owner edited' );
+$assert( 'completed' === $synthetic_parent_receipt['status'] && ! isset( $synthetic_parent_receipt['completed']['pages'][ $synthetic_parent_source ] ), 'a synthetic parent without a source document is not materialized' );
+$assert( 'publish' === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_status'] ?? null ) && 0 === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_parent'] ?? null ), 'the published child is a top-level page' );
+$assert( '/parent/child' === ( get_option( 'static_site_importer_post_routes' )[ $synthetic_child_id ] ?? null ), 'the flattened child keeps its exact source route' );
 
 $GLOBALS['ssi_plan_posts'] = array();
 $GLOBALS['ssi_plan_meta']  = array();
@@ -4459,7 +4439,7 @@ foreach ( array( 'completed' => $part_bound_write['payload']['data'], 'unresolve
 		'resolved'  => $part_bound_plan,
 		'applied'   => array( 'runtime_declarations' => array( 'entity_bindings' => $part_binding_reports ) ),
 	);
-	Static_Site_Importer_Site_Plan_Persistence::complete_template_part_entity_bindings( $part_state );
+	Static_Site_Importer_Template_Writer::complete_template_part_entity_bindings( $part_state );
 	$part_completed = $part_state['applied']['runtime_declarations']['entity_bindings'][ $part_binding['reconciliation_identity'] ];
 	$assert( $part_expected_status === $part_completed['status'] && ( 'unresolved' === $part_expected_status || 'parts/footer.html' === ( $part_completed['template_part'] ?? null ) ), 'a part binding completes only when the written part file carries the provider fragment (' . $part_expected_status . ')' );
 }
@@ -4865,7 +4845,7 @@ $runtime_plan = array(
 	'templates' => array( array( 'canonical_block_markup' => '<img src="' . $runtime_token . '">' ) ),
 	'reference_tokens' => array( array( 'token' => 'asset-covered', 'target_path' => 'assets/logo.svg' ), array( 'token' => 'asset-stylesheet-only', 'target_path' => 'assets/hero.png' ) ),
 );
-$runtime_covered = Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan );
+$runtime_covered = Static_Site_Importer_Template_Writer::template_asset_tokens( $runtime_plan );
 $assert( array( $runtime_token => true ) === $runtime_covered, 'The runtime map covers only tokens the documents reference.' );
 foreach ( array(
 	'covered-asset' => array( $runtime_token, false, false ),
@@ -4902,9 +4882,9 @@ foreach ( array(
 	}
 }
 $runtime_plan['templates'] = array();
-$assert( array() === Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan ), 'Reference rows alone do not activate the runtime map.' );
+$assert( array() === Static_Site_Importer_Template_Writer::template_asset_tokens( $runtime_plan ), 'Reference rows alone do not activate the runtime map.' );
 $runtime_plan['template_parts'] = array( array( 'canonical_block_markup' => $runtime_token ) );
-$assert( $runtime_covered === Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan ), 'Template parts activate the same runtime map.' );
+$assert( $runtime_covered === Static_Site_Importer_Template_Writer::template_asset_tokens( $runtime_plan ), 'Template parts activate the same runtime map.' );
 
 // #3119: functions.php resolves asset tokens referenced only by quality fallback readable blocks.
 $fallback_token = '{{wordpress-site-plan:asset:asset-fallback-only}}';
@@ -4913,7 +4893,7 @@ $fallback_plan = array(
 	'reference_tokens' => array( array( 'token' => 'asset-fallback-only', 'target_path' => 'assets/fallback.png' ) ),
 	'quality' => array( 'fallbacks' => array( array( 'readable_blocks' => array( array( 'blockName' => 'core/image', 'attrs' => array( 'url' => $fallback_token ), 'innerHTML' => '<img src="' . $fallback_token . '">' ) ) ) ) ),
 );
-$fallback_covered = Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $fallback_plan );
+$fallback_covered = Static_Site_Importer_Template_Writer::template_asset_tokens( $fallback_plan );
 $assert( array( $fallback_token => true ) === $fallback_covered, 'Fallback readable blocks activate the runtime map.' );
 $fallback_content = "<?php\n\$ssi_assets = array( '" . $fallback_token . "' => 'assets/fallback.png' );\n";
 $fallback_write = Static_Site_Importer_Site_Plan_Persistence::write_file( $GLOBALS['ssi_plan_root'] . '/navigation-route', array( 'source_path' => 'functions.php', 'target_path' => 'functions.php', 'payload_hash' => hash( 'sha256', $fallback_content ), 'payload' => array( 'encoding' => 'utf8', 'data' => $fallback_content ) ), null, null, $fallback_covered );

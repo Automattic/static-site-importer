@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Static Site Importer
  * Description: Materialize compiled website artifacts into WordPress block and classic themes.
- * Version: 1.42.0
+ * Version: 1.42.22
  * Author: Chris Huber
  * Requires at least: 7.1
  * Requires PHP: 8.3
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'STATIC_SITE_IMPORTER_PATH', plugin_dir_path( __FILE__ ) );
 define( 'STATIC_SITE_IMPORTER_URL', plugin_dir_url( __FILE__ ) );
-define( 'STATIC_SITE_IMPORTER_VERSION', '1.42.0' );
+define( 'STATIC_SITE_IMPORTER_VERSION', '1.42.22' );
 
 $static_site_importer_autoload = STATIC_SITE_IMPORTER_PATH . 'vendor/autoload.php';
 if ( is_readable( $static_site_importer_autoload ) ) {
@@ -75,6 +75,8 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-runtime-capabilities.php',
 	'class-static-site-importer-content-policy.php',
 	'class-static-site-importer-request-bundle.php',
+	'class-static-site-importer-compile-workers.php',
+	'class-static-site-importer-import-command.php',
 	'class-static-site-importer-url-site-collector.php',
 	'class-static-site-importer-url-import-runtime.php',
 	'class-static-site-importer-companion-plugin.php',
@@ -118,8 +120,11 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-artifact-diagnostics-adapter.php',
 	'class-static-site-importer-validation-runtime.php',
 	'class-static-site-importer-block-theme-scorecard.php',
+	'class-static-site-importer-diagnostic-normalizer.php',
 	'class-static-site-importer-diagnostic-projection.php',
+	'class-static-site-importer-finding-packets.php',
 	'class-static-site-importer-interaction-inventory.php',
+	'class-static-site-importer-stylesheet-diagnostics.php',
 	'class-static-site-importer-quality-gates.php',
 	'class-static-site-importer-visual-parity-oracle.php',
 	'class-static-site-importer-product-finding-materializer.php',
@@ -138,6 +143,9 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-rewrite-base-collision.php',
 	'class-static-site-importer-route-link-rewriter.php',
 	'class-static-site-importer-persistence-journal.php',
+	'class-static-site-importer-editorial-entity-materializer.php',
+	'class-static-site-importer-template-writer.php',
+	'class-static-site-importer-asset-publication.php',
 	'class-static-site-importer-site-plan-persistence.php',
 	'class-static-site-importer-prepared-plan-application.php',
 	'class-static-site-importer-journaled-report-writer.php',

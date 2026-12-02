@@ -1,7 +1,7 @@
 // Which capture client made a capture, and with which options: read from the
 // capture's own receipt. Data Liberation Agent v0.42.0 and later record
 // `producer` ({ name, version, package? }) and `captureOptions` in every
-// `capture-receipt.json`, whoever ran it: lab/import-loop/import.sh, Studio's
+// `capture-receipt.json`, whoever ran it: lab/import-loop/import-step.sh, Studio's
 // `studio create --from … --keep-source`, or the CLI by hand. Evaluate, triage,
 // the corpus and every gate compare with that same client.
 import fs from 'node:fs';

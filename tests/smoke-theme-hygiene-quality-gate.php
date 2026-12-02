@@ -199,7 +199,7 @@ foreach ( $cases as $name => $case ) {
 	$assert( $case['pass'] === $quality['pass'] && $case['pass'] === $summary['quality_pass'], "{$name}: quality_pass is " . var_export( $case['pass'], true ) . '; reasons ' . implode( ', ', $quality['failure_reasons'] ) );
 	$assert( ! in_array( 'engine_class_token_share', $quality['failure_reasons'], true ), "{$name}: engine_class_token_share is never a failure reason" );
 	$response = Static_Site_Importer_Canonical_Import_Service::success( array( 'quality' => $quality, 'import_report_summary' => $summary ), array(), false );
-	$receipt  = static_site_importer_cli_import_receipt( $response, 1 );
+	$receipt  = Static_Site_Importer_Import_Command::receipt( $response, 1 );
 	$assert( true === $receipt['response']['success'] && 'completed' === $receipt['status'], "{$name}: materialized import completes successfully" );
 	$assert( $quality === $receipt['response']['result']['quality'], "{$name}: receipt preserves every quality counter and reason" );
 	if ( ! $case['pass'] ) {

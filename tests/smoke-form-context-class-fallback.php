@@ -51,6 +51,7 @@ require_once ABSPATH . 'includes/class-static-site-importer-form-fallback-contra
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projection.php';
 require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';
+require_once ABSPATH . 'includes/class-static-site-importer-stylesheet-diagnostics.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-field-markup.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-presentation-overlay.php';

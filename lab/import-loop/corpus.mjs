@@ -10,6 +10,7 @@ import { compareInvocation, visualCells } from './visual.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { captureProvenance } from './provenance.mjs';
+import { STUDIO_WP, deleteSite, stopSite } from './studio.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -94,13 +95,10 @@ async function main() {
   fs.mkdirSync(out, { recursive: true });
   const work = fs.mkdtempSync(path.join(out, 'run-'));
   // The release zip: --ssi-zip or SSI_ZIP when given (no gh auth needed),
-  // otherwise downloaded as import.sh does. Its tag is read from the zip.
+  // otherwise downloaded as the import step does. Its tag is read from the zip.
   const zip = path.join(work, 'static-site-importer.zip');
   const given = args['ssi-zip'] || process.env.SSI_ZIP || '';
   const release = await checked('bash', [path.join(here, 'ssi-release.sh'), zip], { ...process.env, SSI_ZIP: given ? path.resolve(given) : '' });
-  // BARE_WP reuses an existing bare-wp.sh install; otherwise one is made per run.
-  const bare = process.env.BARE_WP ? path.resolve(process.env.BARE_WP) : path.join(work, 'bare-wp');
-  await checked('bash', [path.join(here, 'gates/bare-wp.sh'), bare]);
   // A plain php-transformer directory (not a git checkout) is named by its VERSION.
   // Only the transformer's own checkout names it, not an enclosing repository.
   const head = await run('git', ['-C', transformer, 'rev-parse', '--show-prefix', 'HEAD']);
@@ -124,14 +122,14 @@ async function main() {
         removeTrees(input);
       }
       const client = captureProvenance(capture).package;
-      const env = { ...process.env, BARE_WP: bare, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' };
+      const env = { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' };
       const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env);
       fs.writeFileSync(path.join(dir, 'reimport.log'), imported.stdout + imported.stderr);
       if (imported.status !== 0) throw new Error(importFailure(imported.stderr, path.join(dir, 'reimport.log')));
       const url = imported.stdout.trim().split('\n').at(-1);
       // Structure and weight of the import; a failure to measure them never hides the cells.
       try {
-        const { stylesheet, ...structure } = await siteStructure(path.join(bare, 'wp-cli.phar'), wp);
+        const { stylesheet, ...structure } = await siteStructure(STUDIO_WP, wp);
         result.metrics = { ...structure, stylesheet, css: await routeCss(url, captureRoutes(capture)) };
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
@@ -163,11 +161,8 @@ async function main() {
     } catch (error) {
       result.unmeasured.push(error.message);
     } finally {
-      const pidFile = path.join(wp, '.server.pid');
-      if (fs.existsSync(pidFile)) {
-        const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-        if (Number.isInteger(pid) && pid > 1) try { process.kill(-pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-      }
+      // Stop the site's server, and drop the site from Studio unless --out keeps it.
+      if (fs.existsSync(wp)) args.out ? stopSite(wp) : deleteSite(wp);
       result.seconds = (Date.now() - start) / 1000;
       // A site's import and screenshots are gigabytes; only --out keeps them.
       if (!args.out) fs.rmSync(dir, { recursive: true, force: true });

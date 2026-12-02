@@ -22,7 +22,8 @@
     "public": [
       "PATH",
       "HOME",
-      "BARE_WP"
+      "IMPORT_LOOP_STUDIO",
+      "IMPORT_LOOP_STUDIO_HOME"
     ]
   },
   "every": {

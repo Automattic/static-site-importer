@@ -55,42 +55,32 @@ echo static_site_importer_quality_failed
 exit 1
 `, { mode: 0o755 });
     const site = path.join(dir, 'loop-p2');
-    // The earlier pass's server stops; another slug's loop keeps its server.
-    const servers = Object.fromEntries(['loop-p1', 'other-p1'].map((pass) => {
+    // The earlier pass's Studio site stops; another slug's loop keeps its site.
+    for (const pass of ['loop-p1', 'other-p1']) {
       fs.mkdirSync(path.join(dir, pass, 'site'), { recursive: true });
-      const pid = Number(spawnSync('sh', ['-c', 'setsid sleep 300 > /dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout);
-      fs.writeFileSync(path.join(dir, pass, 'site', '.server.pid'), String(pid));
-      return [pass, pid];
-    }));
-    const alive = (pid) => {
-      try {
-        process.kill(pid, 0);
-        // Minimal container init processes may leave terminated children as zombies.
-        const stat = `/proc/${pid}/stat`;
-        return !fs.existsSync(stat) || fs.readFileSync(stat, 'utf8').split(') ')[1]?.[0] !== 'Z';
-      } catch { return false; }
-    };
+      fs.writeFileSync(path.join(dir, pass, 'site', 'wp-config.php'), '<?php');
+    }
+    // The loop's Studio (studio.sh's IMPORT_LOOP_STUDIO seam) logs each call.
+    fs.writeFileSync(path.join(dir, 'studio'), '#!/bin/bash\necho "$*" >> "$STUDIO_LOG"\n', { mode: 0o755 });
     const output = path.join(dir, 'output.json');
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: output, START_LOG: path.join(dir, 'starts'), ENGINE_ROOT: engine, CREATE_CAPTURE: 'yes' };
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: output, START_LOG: path.join(dir, 'starts'), STUDIO_LOG: path.join(dir, 'studio.log'), IMPORT_LOOP_STUDIO: path.join(dir, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'studio-home'), ENGINE_ROOT: engine, CREATE_CAPTURE: 'yes' };
     let attempt = 0;
     const run = () => {
       const capture = path.join(dir, `capture-${attempt++}`);
-      return spawnSync('/bin/bash', ['lab/import-loop/import.sh', 'https://example.org/', site, capture, engine], { cwd: root, env, encoding: 'utf8' });
+      return spawnSync('/bin/bash', ['lab/import-loop/import-step.sh', 'https://example.org/', site, capture, engine], { cwd: root, env, encoding: 'utf8' });
     };
     const preserved = run();
     assert.equal(preserved.status, 0, preserved.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(output)), {
       url: 'https://example.org/', site: `${site}/site`, site_url: 'http://localhost:9000', log: `${site}/reimport.log`, source: `${site}/source`,
-      wp_cli: `php ${dir}/bare-wp/wp-cli.phar`, blocks_engine: 'example-engine-sha', ssi_zip: `${site}/static-site-importer.zip`, ssi_release: 'vexample',
+      wp_cli: `${root}/lab/import-loop/studio.sh wp`, blocks_engine: 'example-engine-sha', ssi_zip: `${site}/static-site-importer.zip`, ssi_release: 'vexample',
     });
     assert.equal(fs.readFileSync(env.START_LOG, 'utf8'), 'reimported\n');
-    assert.equal(alive(servers['loop-p1']), false);
-    assert.equal(alive(servers['other-p1']), true);
-    process.kill(servers['other-p1']);
+    assert.equal(fs.readFileSync(env.STUDIO_LOG, 'utf8'), `site stop --path ${path.join(dir, 'loop-p1', 'site')}\n`);
     // By hand (no HOMEBOY_STEP_OUTPUT), stdout holds evaluate.mjs's inputs
     // alone: the capture client's log goes to stderr.
     const { HOMEBOY_STEP_OUTPUT: _, ...byHand } = env;
-    const manual = spawnSync('/bin/bash', ['lab/import-loop/import.sh', 'https://example.org/', site, path.join(dir, `capture-${attempt++}`), engine], { cwd: root, env: byHand, encoding: 'utf8' });
+    const manual = spawnSync('/bin/bash', ['lab/import-loop/import-step.sh', 'https://example.org/', site, path.join(dir, `capture-${attempt++}`), engine], { cwd: root, env: byHand, encoding: 'utf8' });
     assert.equal(manual.status, 0, manual.stderr);
     assert.equal(JSON.parse(manual.stdout).site_url, 'http://localhost:9000');
     assert.match(manual.stderr, /static_site_importer_quality_failed/);

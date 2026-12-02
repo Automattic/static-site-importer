@@ -21,8 +21,14 @@ function user_trailingslashit( string $path, string $type = '' ): string {
 function wp_parse_url( string $url, int $component = -1 ): mixed {
 	return parse_url( $url, $component );
 }
-function is_singular( string $type ): bool {
-	return 'post' === $type && ! empty( $GLOBALS['route_queried_id'] );
+function get_post( int $id ): ?WP_Post {
+	return $id > 0 ? new WP_Post( $id, in_array( $id, array( 105, 106, 998 ), true ) ? 'page' : 'post' ) : null;
+}
+function get_post_type( int $id ): string|false {
+	return get_post( $id )?->post_type ?? false;
+}
+function is_singular( string|array $type ): bool {
+	return ! empty( $GLOBALS['route_queried_id'] ) && in_array( get_post_type( $GLOBALS['route_queried_id'] ), (array) $type, true );
 }
 function get_queried_object_id(): int {
 	return $GLOBALS['route_queried_id'] ?? 0;
@@ -34,14 +40,17 @@ function route_filter( string $hook, mixed $value, mixed ...$args ): mixed {
 	return $value;
 }
 function get_permalink( int $id ): string {
-	return route_filter( 'post_link', home_url( '/2024/10/23/post-' . $id . '/' ), new WP_Post( $id ) );
+	$post = get_post( $id );
+	return 'page' === $post->post_type
+		? route_filter( 'page_link', home_url( '/page-' . $id . '/' ), $id )
+		: route_filter( 'post_link', home_url( '/2024/10/23/post-' . $id . '/' ), $post );
 }
 $check = static function ( bool $ok, string $message ): void {
 	if ( ! $ok ) {
 		throw new RuntimeException( $message );
 	}
 };
-foreach ( array( 'rewrite_rules_array', 'post_link', 'redirect_canonical' ) as $hook ) {
+foreach ( array( 'rewrite_rules_array', 'post_link', 'page_link', 'redirect_canonical' ) as $hook ) {
 	$check( empty( $GLOBALS['ssi_companion_registered_filters'][ $hook ] ), 'SSI must not register route hooks: ' . $hook );
 }
 $check( ! class_exists( 'Static_Site_Importer_Site_Plan_Persistence', false ), 'SSI persistence must not be loaded' );
@@ -67,11 +76,11 @@ try {
 	// Re-inclusion of the embedded class is safe, and registration is idempotent.
 	include $dir . '/ssi-post-routes/includes/post-source-route-runtime.php';
 	SSI_POST_ROUTES_Post_Source_Route_Runtime::register();
-	foreach ( array( 'rewrite_rules_array', 'post_link', 'redirect_canonical' ) as $hook ) {
+	foreach ( array( 'rewrite_rules_array', 'post_link', 'page_link', 'redirect_canonical' ) as $hook ) {
 		$callbacks = $GLOBALS['ssi_companion_registered_filters'][ $hook ] ?? array();
 		$check( 1 === count( $callbacks ) && SSI_POST_ROUTES_Post_Source_Route_Runtime::class === $callbacks[0][0][0], 'Generated companion must own ' . $hook );
 	}
-	$routes = array( 101 => '/communities/a', 102 => '/communities/a-duplicate', 103 => '/news/c.html', 104 => '/post/caf%C3%A9-notes' );
+	$routes = array( 101 => '/communities/a', 102 => '/communities/a-duplicate', 103 => '/news/c.html', 104 => '/post/caf%C3%A9-notes', 105 => '/111/about', 106 => '/pages/contact.html' );
 	$GLOBALS['ssi_companion_options']['static_site_importer_post_routes'] = $routes;
 	$rules = route_filter( 'rewrite_rules_array', array( '^unrelated/?$' => 'index.php?p=999' ) );
 	foreach ( $routes as $id => $route ) {
@@ -88,17 +97,22 @@ try {
 					break;
 				}
 			}
-			$check( 'index.php?p=' . $id === $target, 'Source route must resolve exactly by post ID: ' . $request );
+			$query = 'page' === get_post_type( $id ) ? 'page_id=' : 'p=';
+			$check( 'index.php?' . $query . $id === $target, 'Source route must resolve exactly by post ID: ' . $request );
 		}
 		$GLOBALS['route_queried_id'] = $id;
 		$check( false === route_filter( 'redirect_canonical', $url . '/', $url . '?ref=source' ), 'Source route must not redirect' );
 		$check( 'core-redirect' === route_filter( 'redirect_canonical', 'core-redirect', home_url( '/wrong/' ) ), 'Other canonical redirects must remain intact' );
 	}
 	$check( home_url( '/2024/10/23/post-999/' ) === get_permalink( 999 ), 'Unimported post permalink must not change' );
-	$check( 'page-url' === route_filter( 'post_link', 'page-url', new WP_Post( 101, 'page' ) ), 'Page permalink must not change' );
+	$check( home_url( '/page-998/' ) === get_permalink( 998 ), 'Unimported page permalink must not change' );
+	$check( 'page-url' === route_filter( 'page_link', 'page-url', 0 ), 'Missing page permalink must not change' );
+	$GLOBALS['route_queried_id'] = 998;
+	$check( 'core-redirect' === route_filter( 'redirect_canonical', 'core-redirect', get_permalink( 998 ) ), 'Unimported page canonical redirects must remain intact' );
 	$check( isset( $rules['^unrelated/?$'] ), 'Unrelated rewrite rules must remain intact' );
 	$GLOBALS['ssi_companion_options']['static_site_importer_post_routes'] = array();
 	$check( home_url( '/2024/10/23/post-101/' ) === get_permalink( 101 ), 'Runtime must reread options after rollback' );
+	$check( home_url( '/page-105/' ) === get_permalink( 105 ), 'Page runtime must reread options after rollback' );
 	$check( array() === route_filter( 'rewrite_rules_array', array() ), 'Removed ownership must remove exact rules' );
 	$theme = Static_Site_Importer_Companion_Plugin::scaffold( $payload, 'theme', 'route-theme' );
 	$check( ! is_wp_error( $theme ) && str_contains( $theme['files']['ssi-post-routes/includes/post-source-route-runtime.php'], 'SSI_THEME_ROUTE_THEME_Post_Source_Route_Runtime' ), 'Theme runtime must have its own class prefix' );
