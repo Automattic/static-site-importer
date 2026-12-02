@@ -13,6 +13,8 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
 
+require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
+
 /**
  * Compiles readable form field presentation into bounded, scoped overlay CSS.
  *
@@ -23,6 +25,9 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
  * @phpstan-type Surface_Pass array<string,mixed>
  */
 class Static_Site_Importer_Form_Presentation_Overlay {
+	private const SCOPE = Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN;
+	private const NODE  = Static_Site_Importer_Provider_Form_Runtime_V1::NODE_PATTERN;
+
 	public const MAP_SCHEMA             = 'generic/provider-layout-target-map/v1';
 	public const OVERLAY_SCHEMA         = 'static-site-importer/provider-layout-overlay/v1';
 	private const BASE_OVERLAY_BYTES    = 16384;
@@ -144,7 +149,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 
 	/** @return array{map?:array<string,mixed>,error?:string} */
 	public static function validate_map( mixed $map, array $graph ): array {
-		if ( ! is_array( $map ) || self::MAP_SCHEMA !== ( $map['schema'] ?? null ) || ! is_string( $map['provider'] ?? null ) || ! preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $map['provider'] ) || ! is_string( $map['scope'] ?? null ) || ! preg_match( '/^\.ssi-form-[a-f0-9]{12}$/D', $map['scope'] ) || ! is_array( $map['targets'] ?? null ) || ! array_is_list( $map['targets'] ) || count( $map['targets'] ) > 128 || ! is_array( $map['presentation_targets'] ?? array() ) || ! array_is_list( $map['presentation_targets'] ?? array() ) || count( $map['presentation_targets'] ?? array() ) > 128 || array_diff( array_keys( $map ), array( 'schema', 'provider', 'scope', 'targets', 'presentation_targets' ) ) ) {
+		if ( ! is_array( $map ) || self::MAP_SCHEMA !== ( $map['schema'] ?? null ) || ! is_string( $map['provider'] ?? null ) || ! preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $map['provider'] ) || ! is_string( $map['scope'] ?? null ) || ! preg_match( '/^\.' . self::SCOPE . '$/D', $map['scope'] ) || ! is_array( $map['targets'] ?? null ) || ! array_is_list( $map['targets'] ) || count( $map['targets'] ) > 128 || ! is_array( $map['presentation_targets'] ?? array() ) || ! array_is_list( $map['presentation_targets'] ?? array() ) || count( $map['presentation_targets'] ?? array() ) > 128 || array_diff( array_keys( $map ), array( 'schema', 'provider', 'scope', 'targets', 'presentation_targets' ) ) ) {
 			return array( 'error' => 'provider layout target map is not a bounded canonical map.' );
 		}
 		$nodes = array();
@@ -678,7 +683,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( '' === $prefix ) {
 			return $selector;
 		}
-		return implode( ', ', array_map( static fn( string $part ): string => 1 === preg_match( '/^\.ssi-form-[a-f0-9]{12}/', $part ) ? $prefix . $part : $part, explode( ', ', $selector ) ) );
+		return implode( ', ', array_map( static fn( string $part ): string => 1 === preg_match( '/^\.' . self::SCOPE . '(?![a-z0-9_-])/', $part ) ? $prefix . $part : $part, explode( ', ', $selector ) ) );
 	}
 
 	/**
@@ -875,7 +880,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		foreach ( array( $left, $right ) as $selectors ) {
 			$group = array();
 			foreach ( explode( ', ', $selectors ) as $selector ) {
-				if ( ! preg_match( '/^(?:\.editor-styles-wrapper )?\.ssi-form-[a-f0-9]{12}(?:\.ssi-form-[a-f0-9]{12})? (?:input)?\.(ssi-node-[a-f0-9]{12})(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31})| > \.wp-block-button__link| > label(?: > \.grunion-label-required)?| > \.grunion-label-required)?(?:::placeholder)?$/D', $selector, $match ) ) {
+				if ( ! preg_match( '/^(?:\.editor-styles-wrapper )?\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? (?:input)?\.(' . self::NODE . ')(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31})| > \.wp-block-button__link| > label(?: > \.grunion-label-required)?| > \.grunion-label-required)?(?:::placeholder)?$/D', $selector, $match ) ) {
 					return false;
 				}
 				$group[] = $match[1];
@@ -975,7 +980,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @return int
 	 */
 	private static function overlay_byte_limit( string $css ): int {
-		preg_match_all( '/\.ssi-node-[a-f0-9]{12}(?![a-f0-9])/', $css, $nodes );
+		preg_match_all( '/\.' . self::NODE . '(?![a-z0-9_])/', $css, $nodes );
 		return min( self::MAX_OVERLAY_BYTES, self::BASE_OVERLAY_BYTES + count( array_unique( $nodes[0] ) ) * self::BYTES_PER_MAPPED_NODE );
 	}
 
@@ -1106,16 +1111,16 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( self::safe_context_fallback_rule( $rule ) ) {
 			return true;
 		}
-		if ( preg_match( '/^(\.ssi-form-[a-f0-9]{12}(?:\.ssi-form-[a-f0-9]{12})? \.ssi-node-[a-f0-9]{12})::placeholder\{color:revert;opacity:revert\}$/D', $rule ) ) {
+		if ( preg_match( '/^(\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? \.' . self::NODE . ')::placeholder\{color:revert;opacity:revert\}$/D', $rule ) ) {
 			return true;
 		}
 		// Admit only the scoped label-weight reset, not arbitrary label styling.
-		if ( preg_match( '/^\.ssi-form-[a-f0-9]{12} label:where\(\[class\*="grunion-"\],\[class\*="jetpack-field"\],:not\(\[class\]\)\)\{font-weight:inherit\}$/D', $rule ) ) {
+		if ( preg_match( '/^\.' . self::SCOPE . ' label:where\(\[class\*="grunion-"\],\[class\*="jetpack-field"\],:not\(\[class\]\)\)\{font-weight:inherit\}$/D', $rule ) ) {
 			return true;
 		}
 		// Provider dropdown chrome may only be suppressed within a generated
 		// select hook. Do not admit arbitrary declarations on provider icons.
-		if ( preg_match( '/^\.ssi-form-([a-f0-9]{12})(?:\.ssi-form-\1)? \.ssi-node-[a-f0-9]{12} \.jetpack-field-dropdown__icon\{display:none\}$/D', $rule ) ) {
+		if ( preg_match( '/^\.(' . self::SCOPE . ')(?:\.\1)? \.' . self::NODE . ' \.jetpack-field-dropdown__icon\{display:none\}$/D', $rule ) ) {
 			return true;
 		}
 		$body = self::unwrap_condition( $rule );
@@ -1124,18 +1129,18 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		}
 		// The provider form target is admitted as both of its rendered spellings,
 		// so a compiled rule may carry that two-part selector list.
-		$scope_selector = '\.ssi-form-[a-f0-9]{12}(?:\.ssi-form-[a-f0-9]{12})?(?:\.jetpack-contact-form-container)?(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.ssi-node-[a-f0-9]{12}(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link(?: > span)?|:has\(> input:checked\)| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > div\.jetpack-field__control > \.wp-block-jetpack-label| select)?| \.ssi-source-choice-label--ssi-node-[a-f0-9]{12}(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?| \.grunion-field-wrap \.contact-form__input-error:not\(\.has-errors\)| \.grunion-field-wrap \.contact-form__field-hints| \.grunion-field-wrap \.contact-form__field-format| \.ssi-field-row > (?:label|\.ssi-node-[a-f0-9]{12})| div\.form-button-submit| \.grunion-field-wrap > \.ssi-field-row| \.grunion-field-wrap \.grunion-field::placeholder|:not\(:has\(> [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?';
+		$scope_selector = '\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')?(?:\.jetpack-contact-form-container)?(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link(?: > span)?|:has\(> input:checked\)| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > div\.jetpack-field__control > \.wp-block-jetpack-label| select)?| \.ssi-source-choice-label--' . self::NODE . '(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?| \.grunion-field-wrap \.contact-form__input-error:not\(\.has-errors\)| \.grunion-field-wrap \.contact-form__field-hints| \.grunion-field-wrap \.contact-form__field-format| \.ssi-field-row > (?:label|\.' . self::NODE . ')| div\.form-button-submit| \.grunion-field-wrap > \.ssi-field-row| \.grunion-field-wrap \.grunion-field::placeholder|:not\(:has\(> [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?';
 		if ( ! preg_match( '/^([^{}]+)\{([^{}]+)\}$/D', $rule, $matches ) ) {
 			return false;
 		}
 		$native_safe = false;
-		if ( preg_match( '/^(\.ssi-form-[a-f0-9]{12})/', $matches[1], $scope_match ) ) {
+		if ( preg_match( '/^(\.' . self::SCOPE . ')/', $matches[1], $scope_match ) ) {
 			$scope       = $scope_match[1];
 			$selector    = str_starts_with( $matches[1], $scope . $scope ) ? substr( $matches[1], strlen( $scope ) ) : $matches[1];
 			$native_safe = ( str_contains( $selector, '.ssi-native-form-topology' ) && self::safe_selector( $selector, $scope ) )
 				|| ( in_array( substr( $selector, strlen( $scope ) ), array( ' .ssi-native-control-shell', ...array_keys( self::NATIVE_PASSTHROUGH ), self::SURFACES[ self::SURFACE_FRONT_END ]['container_passthrough'][0]['suffix'] ), true ) && 'display:contents' === $matches[2] );
 		}
-		$unguarded_selector = preg_replace( '/:not\(:has\(\.ssi-node-[a-f0-9]{12}(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
+		$unguarded_selector = preg_replace( '/:not\(:has\(\.' . self::NODE . '(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
 		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])' ), '', $unguarded_selector );
 		if ( ! preg_match( '/^' . $scope_selector . '$/D', $unguarded_selector ) && ! $native_safe ) {
 			return false;
@@ -1166,10 +1171,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	}
 
 	private static function safe_context_fallback_rule( string $rule ): bool {
-		if ( preg_match( '/^:where\((\.ssi-form-[a-f0-9]{12})\) :where\(\.(ssi-context-[a-f0-9]{12})\)\.([A-Za-z_][A-Za-z0-9_-]{0,79})\{([^{}]+)\}$/D', $rule, $matches ) ) {
+		if ( preg_match( '/^:where\((\.' . self::SCOPE . ')\) :where\(\.(ssi-context-[a-f0-9]{12})\)\.([A-Za-z_][A-Za-z0-9_-]{0,79})\{([^{}]+)\}$/D', $rule, $matches ) ) {
 			$allowed = array( 'color', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform' );
 			$body    = $matches[4];
-		} elseif ( preg_match( '/^\.ssi-form-[a-f0-9]{12} \.ssi-context-[a-f0-9]{12}\{([^{}]+)\}$/D', $rule, $matches ) ) {
+		} elseif ( preg_match( '/^\.' . self::SCOPE . ' \.ssi-context-[a-f0-9]{12}\{([^{}]+)\}$/D', $rule, $matches ) ) {
 			$allowed = array_values( self::context_property_map() );
 			$body    = $matches[1];
 		} else {
@@ -1205,14 +1210,14 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return self::safe_selector( substr( $selector, 0, -strlen( ' select' ) ), $scope );
 		}
 		// A choice option while its own input is checked.
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.ssi-node-[a-f0-9]{12}:has\(> input:checked\)$/D', $selector ) ) {
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . ':has\(> input:checked\)$/D', $selector ) ) {
 			return true;
 		}
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.ssi-node-[a-f0-9]{12}::placeholder$/D', $selector ) ) {
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '::placeholder$/D', $selector ) ) {
 			return true;
 		}
 		// A label node hook inside the field row the front-end runtime rebuilds.
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.ssi-field-row > \.ssi-node-[a-f0-9]{12}$/D', $selector ) ) {
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.ssi-field-row > \.' . self::NODE . '$/D', $selector ) ) {
 			return true;
 		}
 		// The bare scope is the block wrapper the provider renders at the source form's
@@ -1234,7 +1239,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		}
 		$element = '[a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*';
 		foreach ( $parts as $part ) {
-			if ( ! preg_match( '/^' . preg_quote( $scope, '/' ) . '(?:\.jetpack-contact-form-container)?(?: > ' . $element . '(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.ssi-node-[a-f0-9]{12}(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > div\.jetpack-field__control > \.wp-block-jetpack-label)?| \.ssi-source-choice-label--ssi-node-[a-f0-9]{12}(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?|:not\(:has\(> ' . $element . '\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?$/D', $part ) ) {
+			if ( ! preg_match( '/^' . preg_quote( $scope, '/' ) . '(?:\.jetpack-contact-form-container)?(?: > ' . $element . '(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > div\.jetpack-field__control > \.wp-block-jetpack-label)?| \.ssi-source-choice-label--' . self::NODE . '(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?|:not\(:has\(> ' . $element . '\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?$/D', $part ) ) {
 				return false;
 			}
 		}
@@ -1629,7 +1634,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			// slot. Auto width on its non-flex-item child would instead use the
 			// native control's intrinsic width; let that child fill the slot. A
 			// responsive patch restating `width:auto` grows by the base factor.
-			if ( ! $is_submit && 'control' === $role && 'auto' === ( $styles['width'] ?? null ) && $grow > 0 && in_array( 'width', $destination['properties'], true ) && preg_match( '/ \.ssi-node-[a-f0-9]{12}$/D', $destination['selector'] ) ) {
+			if ( ! $is_submit && 'control' === $role && 'auto' === ( $styles['width'] ?? null ) && $grow > 0 && in_array( 'width', $destination['properties'], true ) && preg_match( '/ \.' . self::NODE . '$/D', $destination['selector'] ) ) {
 				$emit_styles['width'] = '100%';
 			}
 			if ( str_ends_with( (string) ( $destination['selector'] ?? '' ), ' > .wp-block-button__link' ) ) {
@@ -1699,7 +1704,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				if ( '' !== $guard && ! str_contains( $destination['selector'], 'wp-block-button__link' ) && ! str_ends_with( $destination['selector'], ' .rich-text' ) ) {
 					// Wrapper resets must yield too. Keep the provider's wrapper
 					// target intact and exclude only its explicitly styled instance.
-					$selector = preg_replace( '/^(\\.ssi-form-[a-f0-9]{12})/', '$1:not(:has(' . substr( $destination['selector'], strpos( $destination['selector'], ' ' ) + 1 ) . ':not(' . $guard . ')))', $selector, 1 );
+					$selector = preg_replace( '/^(\\.' . self::SCOPE . ')/', '$1:not(:has(' . substr( $destination['selector'], strpos( $destination['selector'], ' ' ) + 1 ) . ':not(' . $guard . ')))', $selector, 1 );
 				} else {
 					$selector .= $guard;
 				}
@@ -1770,7 +1775,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	}
 
 	private static function authoritative_presentation_selector( string $selector ): string {
-		return preg_replace( '/^(\.ssi-form-[a-f0-9]{12})/', '$1$1', $selector, 1 ) ?? $selector;
+		return preg_replace( '/^(\.' . self::SCOPE . ')/', '$1$1', $selector, 1 ) ?? $selector;
 	}
 
 	/** A captured CSS value admitted into provider output must stay a plain declaration value. */

@@ -21,14 +21,14 @@ $row         = $rows[0] ?? array();
 $markup      = (string) ( $row['block_markup'] ?? '' );
 $css         = (string) ( $row['provider_layout_overlay_css']['css'] ?? '' );
 $editor_css  = (string) ( $row['provider_layout_overlay_css']['editor_css'] ?? '' );
-preg_match( '/\bssi-form-[a-f0-9]{12}\b/', $markup, $scope );
+preg_match( '/\bssi-form-[a-z][a-z0-9-]*--[0-9]+\b/', $markup, $scope );
 $scope     = $scope[0] ?? '';
 $container = '.' . $scope . '.' . $scope . '.jetpack-contact-form-container{display:none}';
 
 $checks = array(
 	'The hidden source form stays a real Jetpack form' => ! empty( $row['runtime_mapped'] ) && str_contains( $markup, '<!-- wp:jetpack/contact-form' ) && '' !== $scope,
 	'The scoped CSS hides the outermost provider container' => str_contains( $css, $container ),
-	'The editor keeps the form visible and editable' => ! preg_match( '/\.ssi-form-[a-f0-9]{12}(?:\.ssi-form-[a-f0-9]{12})?\{display:none\}/', $editor_css ),
+	'The editor keeps the form visible and editable' => ! preg_match( '/\.ssi-form-[a-z][a-z0-9-]*--[0-9]+(?:\.ssi-form-[a-z][a-z0-9-]*--[0-9]+)?\{display:none\}/', $editor_css ),
 );
 foreach ( $checks as $label => $ok ) {
 	if ( ! $ok ) {

@@ -21,7 +21,7 @@ $row         = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valida
 $overlay     = $row['provider_layout_overlay_css'];
 $state       = array( 'theme_dir' => '/tmp/linked-placeholder-theme', 'theme' => array( 'slug' => 'linked-placeholder' ), 'resolved' => array( 'writes' => $plan['writes'] ) );
 $writes      = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, array( $overlay ) );
-preg_match( '/\.(ssi-form-[a-f0-9]{12})/', $overlay['css'], $match );
+preg_match( '/\.(ssi-form-[a-z][a-z0-9-]*--[0-9]+)/', $overlay['css'], $match );
 $scope       = Static_Site_Importer_Stylesheet_Materializer::FORM_PLACEHOLDER_SCOPE;
 $form_path   = $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::form_stylesheet_target( $match[1] );
 $assets      = array();

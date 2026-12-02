@@ -178,7 +178,7 @@ final class Static_Site_Importer_Form_Presentation {
 	 * @return array<string,mixed>
 	 */
 	public static function collapse_inactive_field_errors( array $overlay, string $scope ): array {
-		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $scope ) ) {
+		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . '$/D', $scope ) ) {
 			return $overlay;
 		}
 		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope ) );
@@ -241,20 +241,25 @@ final class Static_Site_Importer_Form_Presentation {
 		return $graph;
 	}
 
-	/** Stable generated classes are provider hooks, never source presentation hooks. */
+	/** Return the allocated scope, or a provisional scope for fingerprinting. */
 	public static function layout_scope( array $form ): string {
-		if ( is_string( $form['layout_scope'] ?? null ) && 1 === preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $form['layout_scope'] ) ) {
-			return $form['layout_scope'];
-		}
-		$identity = $form['fallback_identity'] ?? '';
-		if ( is_string( $identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $identity ) ) {
-			return 'ssi-form-' . substr( $identity, 0, 12 );
-		}
-		return 'ssi-form-' . substr( hash( 'sha256', (string) ( $form['source_path'] ?? '' ) . "\n" . (string) ( $form['selector'] ?? '' ) ), 0, 12 );
+		$scope = $form['layout_scope'] ?? null;
+		return is_string( $scope ) && preg_match( '/^' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . '$/D', $scope ) ? $scope : 'ssi-form-contact--0';
 	}
 
+	/** Name provider hooks by role and source position within the form scope. */
 	public static function layout_node_class( string $scope, string $node ): string {
-		return 'ssi-node-' . substr( hash( 'sha256', $scope . "\n" . $node ), 0, 12 );
+		// Preserve hooks for callers compiling an existing legacy scope.
+		if ( preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $scope ) ) {
+			return 'ssi-node-' . substr( hash( 'sha256', $scope . "\n" . $node ), 0, 12 );
+		}
+		// Keep the form's identity in the hook as well as in the ancestor selector.
+		// The same field index in a different form is not the same CSS destination.
+		$prefix = 'ssi-form__' . str_replace( '--', '_', substr( $scope, strlen( 'ssi-form-' ) ) ) . '__';
+		if ( preg_match( '/^presentation-([0-9]+)-([a-z]+)(?:-([a-z]+))?$/D', $node, $parts ) ) {
+			return $prefix . $parts[2] . '-' . $parts[1] . ( isset( $parts[3] ) ? '--' . $parts[3] : '' );
+		}
+		return $prefix . ( str_starts_with( $node, 'control-' ) ? 'field-' . substr( $node, 8 ) : $node );
 	}
 
 	/**

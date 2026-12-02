@@ -61,7 +61,7 @@ test( 'centred submit carrier keeps source font, box and paint (#2516)', async (
 test( 'reduced quote form preserves submit colours, hover and palette restyles', async () => {
 	const fixture = JSON.parse( execFileSync( 'php', [ 'tests/smoke-form-submit-colors.php', '--json' ], { encoding: 'utf8' } ) );
 	const source = readFileSync( new URL( './fixtures/quote-form.html', import.meta.url ), 'utf8' );
-	const scope = fixture.overlay.match( /\.ssi-form-[a-f0-9]{12}/ )[ 0 ].slice( 1 );
+	const scope = fixture.overlay.match( /\.ssi-form-[a-z][a-z0-9-]*--[0-9]+/ )[ 0 ].slice( 1 );
 	const browser = await chromium.launch( { headless: true } );
 	try {
 		const page = await browser.newPage();

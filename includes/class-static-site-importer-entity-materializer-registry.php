@@ -938,7 +938,8 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		$reports = array();
 		// Grids and listings resolve their cards to seeded products, so the
 		// catalog seeds first whatever order the declarations arrived in.
-		$entities = $lifecycle['entities'] ?? array();
+		$entities            = $lifecycle['entities'] ?? array();
+		$allocate_form_scope = null;
 		uasort( $entities, static fn( array $a, array $b ): int => (int) ( 'products' !== ( $a['adapter']['entity_collection'] ?? '' ) ) <=> (int) ( 'products' !== ( $b['adapter']['entity_collection'] ?? '' ) ) );
 		foreach ( $entities as $id => $prepared ) {
 			$adapter = $prepared['adapter'];
@@ -954,6 +955,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$entity_args                                        = $args;
 			$entity_args['declaration_reconciliation_identity'] = (string) $id;
+			if ( array( Static_Site_Importer_Form_Seeder::class, 'seed' ) === ( $adapter['materializer'] ?? null ) ) {
+				$allocate_form_scope              ??= Static_Site_Importer_Form_Seeder::scope_allocator();
+				$entity_args['allocate_form_scope'] = $allocate_form_scope;
+			}
 			// No page binds an optional entity, so its failure is a reported loss, not a failed import.
 			$essential = ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared );
 			$report    = self::materialize( $adapter, $prepared['manifest'], $entity_args );

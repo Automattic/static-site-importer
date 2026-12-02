@@ -355,7 +355,7 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 				'role'       => 'control_container',
 				// The source chrome owns the provider field wrapper, not its nested input.
 				// The layout hook is placed on that wrapper for every Jetpack field type.
-				'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ),
+				'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, ( 'submit' === $type ? 'submit-' : 'control-' ) . $index ),
 				'properties' => array( 'background', 'background_color', 'border', 'border_color', 'border_style', 'border_width', 'border_top_color', 'border_right_color', 'border_bottom_color', 'border_left_color', 'border_top_style', 'border_right_style', 'border_bottom_style', 'border_left_style', 'border_top_width', 'border_right_width', 'border_bottom_width', 'border_left_width', 'border_radius', 'border_top_left_radius', 'border_top_right_radius', 'border_bottom_right_radius', 'border_bottom_left_radius' ),
 			);
 		}

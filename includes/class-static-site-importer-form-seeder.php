@@ -139,9 +139,10 @@ class Static_Site_Importer_Form_Seeder {
 	 * Materialize Jetpack contact forms from a validated forms manifest.
 	 *
 	 * @param array<string, mixed> $manifest Validated forms manifest.
+	 * @param array<string, mixed> $args     Internal materialization options.
 	 * @return array<string, mixed>
 	 */
-	public static function seed( array $manifest ): array {
+	public static function seed( array $manifest, array $args = array() ): array {
 		$forms  = self::manifest_forms( $manifest );
 		$report = self::new_report( 'not_run' );
 
@@ -162,8 +163,9 @@ class Static_Site_Importer_Form_Seeder {
 			$report['reason'] = 'provider_unavailable';
 		}
 
+		$allocate_scope = $args['allocate_form_scope'] ?? self::scope_allocator();
 		foreach ( $forms as $form ) {
-			$row               = $available ? self::seed_form( $form, true ) : self::unavailable_form_row( $form );
+			$row               = $available ? self::seed_form( $form, true, $allocate_scope ) : self::unavailable_form_row( $form );
 			$fallback_identity = $form['fallback_identity'] ?? '';
 			if ( is_string( $fallback_identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $fallback_identity ) ) {
 				$row['fallback_identity'] = $fallback_identity;
@@ -248,34 +250,43 @@ class Static_Site_Importer_Form_Seeder {
 	/**
 	 * Map one source form into Jetpack contact-form block markup.
 	 *
-	 * @param array<string, mixed> $form      Validated form row.
-	 * @param bool                 $available Whether the Jetpack runtime is active.
+	 * @param array<string, mixed> $form           Validated form row.
+	 * @param bool                 $available      Whether the Jetpack runtime is active.
+	 * @param Closure              $allocate_scope Import-scoped presentation class allocator.
 	 * @return array<string, mixed>
 	 */
-	private static function seed_form( array $form, bool $available ): array {
+	private static function seed_form( array $form, bool $available, Closure $allocate_scope ): array {
 		if ( 'donation' === Static_Site_Importer_Form_Fallback_Contract::intent( $form ) ) {
 			return Static_Site_Importer_Jetpack_Donations::seed_form( $form, $available );
 		}
 		$report = self::plan_form( $form, $available )->to_report();
-		$scope  = self::presentation_scope( $report, Static_Site_Importer_Form_Presentation::layout_scope( $form ) );
-		if ( null === $scope || isset( $form['layout_scope'] ) ) {
+		if ( empty( $report['runtime_mapped'] ) || ! is_string( $report['block_markup'] ?? null ) ) {
 			return $report;
 		}
-		return self::plan_form( array_merge( $form, array( 'layout_scope' => $scope ) ), $available )->to_report();
+		$identity = self::presentation_identity( $report, Static_Site_Importer_Form_Presentation::layout_scope( $form ) );
+		$authored = $form['form']['id'] ?? '';
+		$slug     = is_string( $authored ) ? (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( $authored ) ) : '';
+		$slug     = rtrim( substr( ltrim( $slug, '-0123456789' ), 0, 40 ), '-' );
+
+		$form['layout_scope'] = $allocate_scope( $identity, '' === $slug ? 'contact' : $slug );
+		return self::plan_form( $form, $available )->to_report();
 	}
 
-	/**
-	 * Name a form's generated classes after its presentation, not its route.
-	 *
-	 * The same form captured on many routes then shares one class and one
-	 * stylesheet rule set, and templates that hold it stay identical. The
-	 * markup and every overlay rule are hashed with the route-derived classes
-	 * relabeled in first-use order, so equal names imply equal output.
-	 */
-	private static function presentation_scope( array $report, string $scope ): ?string {
-		if ( empty( $report['runtime_mapped'] ) || ! is_string( $report['block_markup'] ?? null ) ) {
-			return null;
-		}
+	/** Allocate readable, collision-free scopes across all form declarations in one import. */
+	public static function scope_allocator(): Closure {
+		$scopes = array();
+		$counts = array();
+		return static function ( string $identity, string $slug ) use ( &$scopes, &$counts ): string {
+			if ( ! isset( $scopes[ $identity ] ) ) {
+				$counts[ $slug ]     = ( $counts[ $slug ] ?? 0 ) + 1;
+				$scopes[ $identity ] = 'ssi-form-' . $slug . '--' . $counts[ $slug ];
+			}
+			return $scopes[ $identity ];
+		};
+	}
+
+	/** Fingerprint the rendered presentation for deduplication, never for a CSS class. */
+	private static function presentation_identity( array $report, string $scope ): string {
 		// Digests and labels are derived from the scoped rules; leave them out.
 		$without_digests = static function ( $value ) use ( &$without_digests ) {
 			if ( ! is_array( $value ) ) {
@@ -292,19 +303,11 @@ class Static_Site_Importer_Form_Seeder {
 		};
 
 		$presentation = $without_digests( array( $report['provider_layout_overlay_css'] ?? null, $report['provider_layout_target_map'] ?? null ) );
-		$output       = str_replace( $scope, 'ssi-form', $report['block_markup'] . "\n" . json_encode( $presentation, JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic standalone contract.
-		$output       = (string) preg_replace( '#/\*.*?\*/#s', '', $output );
+		// Block comment JSON escapes the double hyphen in the scope class.
+		$output = str_replace( array( $scope, str_replace( '--', '\u002d\u002d', $scope ) ), 'ssi-form', $report['block_markup'] . "\n" . json_encode( $presentation, JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic standalone contract.
+		$output = (string) preg_replace( '#/\*.*?\*/#s', '', $output );
 
-		$nodes  = array();
-		$output = (string) preg_replace_callback(
-			'/ssi-node-[a-f0-9]{12}/',
-			static function ( array $node ) use ( &$nodes ): string {
-				$nodes[ $node[0] ] ??= 'ssi-node-' . count( $nodes );
-				return $nodes[ $node[0] ];
-			},
-			$output
-		);
-		return 'ssi-form-' . substr( hash( 'sha256', $output ), 0, 12 );
+		return hash( 'sha256', $output );
 	}
 
 	/** Prepare readable fields, presentation destinations and the support decision. */
@@ -681,7 +684,7 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 		$presentation_class                    = $presentation_descriptor['control_class'];
-		$state->field_blocks[ $control_index ] = Static_Site_Importer_Form_Field_Markup::submit_button_block( $state->submit_text, trim( Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $control_index ) . ' ' . $presentation_class ), $state->submit_presentation );
+		$state->field_blocks[ $control_index ] = Static_Site_Importer_Form_Field_Markup::submit_button_block( $state->submit_text, trim( Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'submit-' . $control_index ) . ' ' . $presentation_class ), $state->submit_presentation );
 	}
 
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */

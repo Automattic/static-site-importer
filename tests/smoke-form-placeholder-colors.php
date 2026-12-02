@@ -19,7 +19,7 @@ $css         = implode( "\n", array_map( static fn( array $write ): string => st
 $overlay     = $row['provider_layout_overlay_css'];
 $writes      = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', $css, array(), array(), array( $overlay ) );
 $stylesheet  = $writes['/tmp/placeholder-theme/style.css'];
-preg_match( '/\.(ssi-form-[a-f0-9]{12})/', $overlay['css'], $match );
+preg_match( '/\.(ssi-form-[a-z][a-z0-9-]*--[0-9]+)/', $overlay['css'], $match );
 $form_path   = '/tmp/placeholder-theme/' . Static_Site_Importer_Stylesheet_Materializer::form_stylesheet_target( $match[1] );
 $existing    = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', '', array(), array(), array( $overlay ), array( '/tmp/placeholder-theme/style.css' => $css ) );
 $scope       = Static_Site_Importer_Stylesheet_Materializer::FORM_PLACEHOLDER_SCOPE;

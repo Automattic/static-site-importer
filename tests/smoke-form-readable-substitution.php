@@ -152,7 +152,7 @@ $checks['box fixture uses readable substitution'] = empty( $boxes_validated['err
 $boxes_css = $boxes_row['provider_layout_overlay_css']['css'] ?? '';
 $checks['readable checkbox wrap has source gap'] = 1 === preg_match( '/[^{}]*-wrap \\.contact-form__checkbox-wrap\\{[^{}]*gap:8px/', $boxes_css );
 $checks['readable editor checkbox option has source gap'] = 1 === preg_match( '/[^{}]* > \\.wp-block-jetpack-option\\{[^{}]*gap:8px/', $boxes_row['provider_layout_overlay_css']['editor_css'] ?? '' );
-$checks['readable submit wrapper has no padding'] = 1 === preg_match( '/[^{}]* \\.ssi-node-[a-f0-9]{12}\\{[^{}]*padding:0!important(?:;|\\})/', $boxes_css ) && ! preg_match( '/[^{}]* \\.ssi-node-[a-f0-9]{12}\\{[^{}]*padding:5px 10px/', $boxes_css );
+$checks['readable submit wrapper has no padding'] = 1 === preg_match( '/[^{}]* \\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\\{[^{}]*padding:0!important(?:;|\\})/', $boxes_css ) && ! preg_match( '/[^{}]* \\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\\{[^{}]*padding:5px 10px/', $boxes_css );
 // A form with no captured presentation still gets the provider base rules; the
 // overlay it contributes must be admitted, or the whole import is rejected.
 $plain_result = ( new ArtifactCompiler() )->compile( array(
