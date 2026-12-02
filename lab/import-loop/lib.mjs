@@ -109,7 +109,10 @@ export const routeDocument = (website, route = '/') => {
 // on other sites' refutations landing meanwhile.
 //
 // A design round can also decide the defect is not in the owning repository:
-// `Decision: reroute <repo>`. That holds for its site only too. Triage files
+// `Decision: reroute <repo>`. That holds for its site only too. Guidance can
+// decide the same: a comment naming the site's URL with `Decision: reroute
+// <repo>` reroutes that site without spending more Cooks on the original
+// repository. Triage files
 // the finding in that repository with a reroute scope naming the site, and
 // that site's passes track the finding there from then on (ownIssue); every
 // other site keeps the original issue.
@@ -194,6 +197,7 @@ export const withPullRequestNotes = (issueComments, pullRequestComments) => [
   ...issueComments,
   ...pullRequestComments.flat().filter(({ body = '' }) => body.startsWith(COOK_NOTE)).map((comment) => ({ ...comment, via: 'pull_request' })),
 ].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+const rerouteOf = (body) => body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].split('/').pop();
 export const cookHistory = (comments, site) => {
   let failed = 0, designs = 0, accepted = false, rerouted = null;
   const scopes = [];
@@ -204,7 +208,7 @@ export const cookHistory = (comments, site) => {
       if (!via && (!designs || !scope || scope.site === site)) failed++;
       if (designs && scope?.site === site) {
         if (/Decision:\W*accept/i.test(body)) accepted = true;
-        const repo = body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].split('/').pop();
+        const repo = rerouteOf(body);
         if (repo) rerouted = { repo, note: body };
       }
     }
@@ -215,7 +219,12 @@ export const cookHistory = (comments, site) => {
       scopes.push(scope);
       if (scopes.at(-1).site === site) { failed = 0; designs++; }
     }
-    else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE)) { failed = 0; designs = 0; accepted = false; rerouted = null; }
+    else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE)) {
+      failed = 0; designs = 0; accepted = false; rerouted = null;
+      // Guidance that names this site and decides a reroute is that decision.
+      const repo = body.includes(site) && rerouteOf(body);
+      if (repo) rerouted = { repo, note: body };
+    }
   }
   return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}) };
 };

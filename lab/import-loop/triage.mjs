@@ -104,7 +104,7 @@ function reroute(finding, issue, { repo: name, note }) {
     rerouteScope({ site: result.url, from: issue.url }),
     '## Rerouted',
     '',
-    `A design round on ${issue.url} decided that, on ${result.url}, this finding's defect originates in this repository. Its decision:`,
+    `A decision on ${issue.url} placed this finding's defect, on ${result.url}, in this repository:`,
     '',
     ...decision.split('\n').map((line) => `> ${line}`),
     '',
