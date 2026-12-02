@@ -36,7 +36,7 @@ foreach ( $rows as $row ) {
 		fwrite( STDERR, 'FAIL: every form maps with a generated class (' . $row['source_path'] . ")\n" );
 		exit( 1 );
 	}
-	if ( ! preg_match( '/\bssi-form__field-[0-9]+\b/', $row['block_markup'] ) || ! preg_match( '/\bssi-form__submit-[0-9]+\b/', $row['block_markup'] ) || str_contains( $row['block_markup'], 'ssi-node-' ) ) {
+	if ( ! preg_match( '/\bssi-form__(?:[a-z][a-z0-9-]*_[0-9]+__)?field-[0-9]+\b/', $row['block_markup'] ) || ! preg_match( '/\bssi-form__(?:[a-z][a-z0-9-]*_[0-9]+__)?submit-[0-9]+\b/', $row['block_markup'] ) || str_contains( $row['block_markup'], 'ssi-node-' ) ) {
 		fwrite( STDERR, "FAIL: mapped fields must carry readable role hooks\n" );
 		exit( 1 );
 	}
@@ -59,6 +59,17 @@ foreach ( $checks as $label => $ok ) {
 		exit( 1 );
 	}
 }
+// Different forms may have the same control roles and indices. Their CSS hooks
+// must still be distinct, including when both forms render in one document.
+$field_hooks = static function ( string $markup ): array {
+	preg_match_all( '/\bssi-form__(?:[a-z][a-z0-9-]*_[0-9]+__)?field-[0-9]+(?=["\s])/', $markup, $matches );
+	return $matches[0];
+};
+if ( array_intersect( $field_hooks( $by_page['index.html'][0][1] ), $field_hooks( $by_page['contact.html'][0][1] ) ) ) {
+	fwrite( STDERR, "FAIL: different forms must not reuse generated field hooks\n" );
+	exit( 1 );
+}
+
 // The runtime must use the form block's class, not a readable name in an
 // unrelated attribute, label, or child class that happens to look like one.
 $scope = $by_page['index.html'][0][0];

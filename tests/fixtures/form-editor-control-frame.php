@@ -41,8 +41,8 @@ $render = static function ( array $block ) use ( &$render ): string {
 	}
 	if ( 'jetpack/phone-input' === $name ) {
 		// Jetpack's composite uses separate shell and primary input destinations.
-		preg_match( '/ssi-form__control-[0-9]+--shell-destination-shell/', $class, $shell );
-		preg_match( '/ssi-form__control-[0-9]+--primary-destination-primary/', $class, $primary );
+		preg_match( '/ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--shell-destination-shell/', $class, $shell );
+		preg_match( '/ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--primary-destination-primary/', $class, $primary );
 		return '<div data-control="phone" class="' . ( $shell[0] ?? '' ) . '"><button>+1</button><input type="tel" class="' . ( $primary[0] ?? '' ) . '" /></div>';
 	}
 	if ( 'jetpack/label' === $name ) {

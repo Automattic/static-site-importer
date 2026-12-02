@@ -49,7 +49,7 @@ $find = static function ( array $blocks, string $name ) use ( &$find ): ?array {
 $parsed   = parse_blocks( $markup );
 $checkbox = $find( $parsed, 'jetpack/field-checkbox' ) ?? array();
 $option   = $find( $checkbox['innerBlocks'] ?? array(), 'jetpack/option' ) ?? array();
-preg_match( '/(?:^|\s)ssi-source-choice-label--(ssi-form__(?:field|submit|control|label)-[0-9]+)(?:\s|$)/', (string) ( $option['attrs']['className'] ?? '' ), $choice );
+preg_match( '/(?:^|\s)ssi-source-choice-label--(ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+)(?:\s|$)/', (string) ( $option['attrs']['className'] ?? '' ), $choice );
 $label_class = $choice[1] ?? '';
 
 // Jetpack's render of the field, through the provider runtime filters.

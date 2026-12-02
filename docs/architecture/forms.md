@@ -80,9 +80,10 @@ map; provider markup knowledge stays in the adapter.
 Jetpack form scopes use the source form ID as a slug when available, or
 `contact` otherwise. A per-slug ordinal keeps different presentations
 separate across the import, while identical markup and styles share a scope
-across routes. Within that scope, form hooks use roles and source control
-positions, such as `ssi-form__field-0`, `ssi-form__label-0`, and
-`ssi-form__submit-2`.
+across routes. Node hooks include the same slug and ordinal, then the role
+and source control position, such as `ssi-form__contact_1__field-0` and
+`ssi-form__contact_1__submit-2`. Two different forms do not share a node
+hook merely because their controls have the same role and position.
 
 Each `presentation_targets` entry has a control `index` and `destinations`:
 
@@ -92,7 +93,7 @@ Each `presentation_targets` entry has a control `index` and `destinations`:
   "destinations": [
     {
       "role": "control",
-      "selector": ".ssi-form-contact--1 .ssi-form__control-0",
+      "selector": ".ssi-form-contact--1 .ssi-form__contact_1__control-0",
       "properties": ["background_color", "padding_block_start"],
       "aliases": {"background_color": "--provider-input-background"}
     }

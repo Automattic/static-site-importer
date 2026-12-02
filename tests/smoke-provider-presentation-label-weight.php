@@ -43,7 +43,7 @@ foreach ( array( 'inherited 400' => 'body{font-weight:400}', 'authored 600' => '
 	if ( array( true, true, true, false ) !== $matched ) {
 		throw new RuntimeException( 'The label reset must reach provider and classless labels only: ' . wp_json_encode( $matched ) );
 	}
-	if ( 'authored 600' === $name && 1 !== preg_match( '/\.ssi-form-[a-z][a-z0-9-]*--[0-9]+(?:\.ssi-form-[a-z][a-z0-9-]*--[0-9]+)? \.ssi-form__(?:field|submit|control|label)-[0-9]+\{[^}]*font-weight:600(?:[;}])/', $overlay ) ) {
+	if ( 'authored 600' === $name && 1 !== preg_match( '/\.ssi-form-[a-z][a-z0-9-]*--[0-9]+(?:\.ssi-form-[a-z][a-z0-9-]*--[0-9]+)? \.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\{[^}]*font-weight:600(?:[;}])/', $overlay ) ) {
 		throw new RuntimeException( 'An authored label weight must retain its higher-specificity node carriage.' );
 	}
 }

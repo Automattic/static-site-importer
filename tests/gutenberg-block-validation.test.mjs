@@ -45,7 +45,7 @@ test( 'generated form button parents match core save with their destination slot
 	assert.equal( result.results.filter( ( block ) => block.name === 'core/buttons' && block.isValid ).length, 2 );
 	const { parse, validateBlock } = ensureRuntime();
 	const [ parent ] = parse( buttons[ 0 ] );
-	assert.match( parent.attributes.className, /\bssi-form__(?:field|submit|control|label)-[0-9]+-destination-slot\b/ );
+	assert.match( parent.attributes.className, /\bssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+-destination-slot\b/ );
 	const missingSavedClass = {
 		...parent,
 		originalContent: parent.originalContent.replace( /class="wp-block-buttons [^"]*"/, 'class="wp-block-buttons"' ),

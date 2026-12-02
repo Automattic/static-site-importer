@@ -80,11 +80,11 @@ $checks = array(
 // --- A text field: the frame paints once, on the box. ----------------------
 $first_input    = preg_match( "/<input type='text'[^>]*name='g1-field-0'[^>]*>/", $rendered, $m ) ? $m[0] : '';
 $first_tokens   = preg_match( "/class='([^']*)'/", $first_input, $m ) ? preg_split( '/\s+/', trim( $m[1] ) ) : array();
-$first_box      = preg_match( '/<div class="(ssi-form__control-[0-9]+--box-destination-box)[^"]*">' . preg_quote( substr( $first_input, 0, 30 ), '/' ) . '/', $rendered, $m ) ? $m[1] : '';
+$first_box      = preg_match( '/<div class="(ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--box-destination-box)[^"]*">' . preg_quote( substr( $first_input, 0, 30 ), '/' ) . '/', $rendered, $m ) ? $m[1] : '';
 $checks['text control sits inside its box'] = '' !== $first_box;
 $first_painted = array();
 foreach ( $first_tokens as $token ) {
-	if ( 1 === preg_match( '/^ssi-form__(?:field|submit|control|label)-[0-9]+$/D', $token ) ) {
+	if ( 1 === preg_match( '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+$/D', $token ) ) {
 		foreach ( $rules( $css, $token ) as $rule ) {
 			if ( $frame_paint( $rule['declarations'] ) ) {
 				$first_painted[] = $token . ( '' === $rule['media'] ? '' : ' @' . $rule['media'] );
@@ -101,7 +101,7 @@ $checks['text box paints the frame']                    = (bool) array_filter( $
 $checks['text box keeps the media frame restatement']   = (bool) array_filter( $box_rules, static fn( array $rule ): bool => str_contains( $rule['media'], 'max-width:1023px' ) && str_contains( $rule['declarations'], 'border:1px solid rgb(234,234,158)' ) );
 $first_hook = '';
 foreach ( $first_tokens as $token ) {
-	if ( 1 === preg_match( '/^ssi-form__(?:field|submit|control|label)-[0-9]+$/D', $token ) && str_contains( $joined( $rules( $editor_css, $token ) ), 'border:1px solid rgb(234,234,158)' ) ) {
+	if ( 1 === preg_match( '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+$/D', $token ) && str_contains( $joined( $rules( $editor_css, $token ) ), 'border:1px solid rgb(234,234,158)' ) ) {
 		$first_hook = $token;
 	}
 }
@@ -110,25 +110,25 @@ $checks['editor keeps the frame on the control'] = '' !== $first_hook;
 
 // --- The textarea: its frame's border and height reach the box. -------------
 $area_input = preg_match( '/<textarea[^>]*>/', $rendered, $m ) ? $m[0] : '';
-$area_box   = preg_match( '/<div class="(ssi-form__control-[0-9]+--box-destination-box)[^"]*"><textarea/', $rendered, $m ) ? $m[1] : '';
+$area_box   = preg_match( '/<div class="(ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--box-destination-box)[^"]*"><textarea/', $rendered, $m ) ? $m[1] : '';
 $area_rules = '' === $area_box ? '' : $joined( $rules( $css, $area_box ) );
 $checks['textarea box carries the frame border'] = str_contains( $area_rules, 'border:1px solid rgb(234,234,158)' ) && str_contains( $area_rules, 'border-radius:21px' );
 $checks['textarea box carries the frame height'] = str_contains( $area_rules, 'height:92px' );
 $area_tokens  = preg_match( "/class='([^']*)'/", $area_input, $m ) ? preg_split( '/\s+/', trim( $m[1] ) ) : array();
-$area_painted = array_filter( $area_tokens, static fn( string $token ): bool => 1 === preg_match( '/^ssi-form__(?:field|submit|control|label)-[0-9]+$/D', $token ) && $frame_paint( $joined( $rules( $css, $token ) ) ) );
+$area_painted = array_filter( $area_tokens, static fn( string $token ): bool => 1 === preg_match( '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+$/D', $token ) && $frame_paint( $joined( $rules( $css, $token ) ) ) );
 $checks['textarea paints no frame'] = array() === $area_painted;
 
 // --- The phone: the frame holding the trigger and the input is its box. ----
 $checks['phone frame shell is not kept around the field'] = ! preg_match( '/<div class="root"><div class="err"><div class="frame"><!-- wp:jetpack\/field-tele/', $markup );
 $phone_at   = strpos( $rendered, 'grunion-field-telephone-wrap' );
 $phone_html = false === $phone_at ? '' : (string) substr( $rendered, $phone_at, (int) strpos( $rendered, 'grunion-field-textarea-wrap', $phone_at ) - $phone_at );
-$box_at     = preg_match( '/<div class="(ssi-form__control-[0-9]+--box-destination-box) root err frame">/', $phone_html, $m, PREG_OFFSET_CAPTURE ) ? $m[0][1] : -1;
+$box_at     = preg_match( '/<div class="(ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--box-destination-box) root err frame">/', $phone_html, $m, PREG_OFFSET_CAPTURE ) ? $m[0][1] : -1;
 $label_at   = strpos( $phone_html, 'grunion-field-label' );
 $checks['phone caption sits above, outside the box'] = 0 <= $box_at && false !== $label_at && $label_at < $box_at;
 $inside = 0 <= $box_at ? (string) substr( $phone_html, $box_at ) : '';
 $checks['phone box holds the trigger and the input'] = str_contains( $inside, 'jetpack-field__input-phone-wrapper' ) && str_contains( $inside, 'jetpack-combobox-trigger' ) && 1 === preg_match( '/type="tel"/', $inside );
 $checks['phone shell carries no frame classes']      = 1 !== preg_match( '/jetpack-field__input-phone-wrapper[^"]*\b(?:frame|ssi-source-box--)/', $phone_html );
-$shell_class = $hook_in( $classes( $phone_html, 'jetpack-field__input-phone-wrapper' ), '/^ssi-form__control-[0-9]+--shell-destination-shell$/D' );
+$shell_class = $hook_in( $classes( $phone_html, 'jetpack-field__input-phone-wrapper' ), '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--shell-destination-shell$/D' );
 $shell_rules = '' === $shell_class ? '' : $joined( $rules( $css, $shell_class ) );
 $checks['phone shell fills the box']               = str_contains( $shell_rules, 'flex:1 1 auto!important' );
 $checks['country trigger inherits the field text'] = str_contains( $shell_rules, 'color:#eaea9e!important' ) && str_contains( $shell_rules, 'font-size:16px!important' );
@@ -137,7 +137,7 @@ $checks['rendered keeps no marker copies']         = ! str_contains( $rendered, 
 // the frame edge is class-owned) is the provider prefix's place.
 $prefix_classes = $classes( $inside, 'jetpack-field__input-prefix' );
 $checks['prefix carries the source trigger element class'] = in_array( 'prefix', $prefix_classes, true ) && ! in_array( 'prefix', $classes( $inside, 'jetpack-custom-combobox' ), true );
-$prefix_class = $hook_in( $prefix_classes, '/^ssi-form__control-[0-9]+--prefix-destination-prefix$/D' );
+$prefix_class = $hook_in( $prefix_classes, '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--prefix-destination-prefix$/D' );
 $checks['prefix keeps the field text colour'] = '' !== $prefix_class && str_contains( $joined( $rules( $css, $prefix_class ) ), 'color:inherit!important' );
 
 // --- A country trigger known only by its label is the same box. -----------
@@ -148,7 +148,7 @@ $labelled_row      = $seed( $labelled );
 $labelled_rendered = ssi_role_box_render_form( ssi_role_box_parse_blocks( (string) $labelled_row['block_markup'] )[0] ?? array() );
 $labelled_at       = strpos( $labelled_rendered, 'grunion-field-telephone-wrap' );
 $labelled_phone    = false === $labelled_at ? '' : (string) substr( $labelled_rendered, $labelled_at, (int) strpos( $labelled_rendered, 'grunion-field-textarea-wrap', $labelled_at ) - $labelled_at );
-$labelled_box      = preg_match( '/<div class="ssi-form__control-[0-9]+--box-destination-box root err frame">/', $labelled_phone, $m, PREG_OFFSET_CAPTURE ) ? $m[0][1] : -1;
+$labelled_box      = preg_match( '/<div class="ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--box-destination-box root err frame">/', $labelled_phone, $m, PREG_OFFSET_CAPTURE ) ? $m[0][1] : -1;
 $labelled_label    = strpos( $labelled_phone, 'grunion-field-label' );
 $checks['labelled trigger variant differs from the fixture'] = $labelled !== $fixture && 'mapped' === $labelled_row['status'];
 $checks['labelled trigger: caption above the phone box']     = 0 <= $labelled_box && false !== $labelled_label && $labelled_label < $labelled_box

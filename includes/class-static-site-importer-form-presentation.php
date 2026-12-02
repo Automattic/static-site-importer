@@ -253,10 +253,13 @@ final class Static_Site_Importer_Form_Presentation {
 		if ( preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $scope ) ) {
 			return 'ssi-node-' . substr( hash( 'sha256', $scope . "\n" . $node ), 0, 12 );
 		}
+		// Keep the form's identity in the hook as well as in the ancestor selector.
+		// The same field index in a different form is not the same CSS destination.
+		$prefix = 'ssi-form__' . str_replace( '--', '_', substr( $scope, strlen( 'ssi-form-' ) ) ) . '__';
 		if ( preg_match( '/^presentation-([0-9]+)-([a-z]+)(?:-([a-z]+))?$/D', $node, $parts ) ) {
-			return 'ssi-form__' . $parts[2] . '-' . $parts[1] . ( isset( $parts[3] ) ? '--' . $parts[3] : '' );
+			return $prefix . $parts[2] . '-' . $parts[1] . ( isset( $parts[3] ) ? '--' . $parts[3] : '' );
 		}
-		return 'ssi-form__' . ( str_starts_with( $node, 'control-' ) ? 'field-' . substr( $node, 8 ) : $node );
+		return $prefix . ( str_starts_with( $node, 'control-' ) ? 'field-' . substr( $node, 8 ) : $node );
 	}
 
 	/**

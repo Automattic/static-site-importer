@@ -23,7 +23,7 @@ $walk = static function( array $blocks, string $parent = '' ) use ( &$walk, &$er
  foreach ( $blocks as $block ) {
   if ( str_ends_with( $parent, '/layout-shell' ) && 'core/buttons' === $block['blockName'] ) $shell = true;
   if ( 'core/buttons' === $block['blockName'] ) {
-   preg_match( '/\bssi-form__(?:field|submit|control|label)-[0-9]+-destination-slot\b/', $block['attrs']['className'] ?? '', $slots );
+   preg_match( '/\bssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+-destination-slot\b/', $block['attrs']['className'] ?? '', $slots );
    $slot = $slots[0] ?? '';
    if ( '' === $slot ) $errors[] = 'core/buttons must declare a destination slot';
    $saved = new WP_HTML_Tag_Processor( $block['innerHTML'] );
