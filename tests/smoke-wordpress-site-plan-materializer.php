@@ -750,8 +750,7 @@ $assert( 'installed_activated' === ( $gap_diagnostics[0]['materialization_status
 			wp_set_object_terms( $id, array( $default_id ), 'category' );
 		}
 		$membership_state['plan']['taxonomy_entities'][] = array( 'kind' => 'taxonomy_term', 'taxonomy' => 'category', 'slug' => 'site-default', 'name' => 'Site default', 'evidence' => array( 'membership' => true, 'name' => true ), 'membership_source_paths' => array( 'explicit-default', 'podcast/post-2.html' ) );
-		$membership_method = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'materialize_taxonomy_entities' );
-		$membership_result = $membership_method->invokeArgs( null, array( &$membership_state ) );
+		$membership_result = Static_Site_Importer_Editorial_Entity_Materializer::materialize_taxonomy_entities( $membership_state );
 		$assert( ! is_wp_error( $membership_result ), 'Default-category membership re-import succeeds.' );
 		foreach ( $section_entities as $entity ) {
 			foreach ( $entity['membership_source_paths'] as $path ) {
