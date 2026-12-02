@@ -111,13 +111,14 @@ for (const [name, changes, missing, presence = [], base = {}] of [
   });
 }
 
-test('static front page served through front-page does not set the column authored pages must match', async () => {
+test('authoring parity distinguishes an excluded static front page from a missing baseline', async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     let recorded;
     const created = [];
-    await page.route('http://parity.test/**', async route => {
+    let inventory = 'mixed';
+    await context.route('http://parity.test/**', async route => {
       const request = route.request();
       if (request.method() === 'POST') {
         const { operation, evidence, sibling } = JSON.parse(request.postData());
@@ -129,7 +130,7 @@ test('static front page served through front-page does not set the column author
           list: { posts: [
             { id: 1, type: 'page', url: 'http://parity.test/', title: 'Home' },
             { id: 2, type: 'page', url: 'http://parity.test/about', title: 'About' },
-          ], terms: [] },
+          ].slice(0, { mixed: 2, front: 1, empty: 0 }[inventory]), terms: [] },
           create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' },
         };
         return route.fulfill({ json: values[operation] ?? true });
@@ -144,11 +145,30 @@ test('static front page served through front-page does not set the column author
       const [title, template, column] = served;
       return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="${template}"><body style="margin:0"><main><h1>${title}</h1><p style="${column}">Body</p></main>` });
     });
-    await page.goto('http://parity.test/endpoint');
-    await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+    // The route handler stands in for the disposable WordPress endpoint.
+    // Read its recorded evidence through the same collector used by the loop.
+    const collect = (readEvidence = () => recorded) => collectAuthoringParity({
+      browser: context,
+      wp: (_command, code) => JSON.stringify(code.startsWith('echo ')
+        ? { authoring_parity_evidence: readEvidence() }
+        : { url: 'http://parity.test/endpoint' }),
+    });
+
+    const mixedEvidence = await collect();
     assert.deepEqual(created, [2]);
-    assert.deepEqual(recorded.map(row => [row.cluster, row.pass]), [['page × theme//page', true]]);
-    assert.equal(authoringParityPasses(recorded), true);
-    await page.close();
+    assert.deepEqual(mixedEvidence.map(row => [row.cluster, row.pass]), [['page × theme//page', true]]);
+    assert.equal(authoringParityPasses(mixedEvidence), true);
+    await assert.rejects(collect(() => []), /Missing recorded authoring parity evidence/);
+
+    inventory = 'front';
+    recorded = undefined;
+    const previousProbes = created.length;
+    assert.deepEqual(await collect(), []);
+    assert.equal(created.length, previousProbes);
+
+    inventory = 'empty';
+    recorded = undefined;
+    await assert.rejects(collect(), /No published authoring baseline/);
+    assert.equal(recorded, undefined);
   } finally { await browser.close(); }
 });

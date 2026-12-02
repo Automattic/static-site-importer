@@ -376,7 +376,8 @@ export async function checkImport(args) {
   let authoring = [];
   try {
     authoring = await authoringParity(args.site, args['wp-cli']);
-    if (!authoring.length) throw new Error('No imported layout clusters');
+    // The collector rejects missing evidence. An empty array means every
+    // published baseline was observed and excluded from this comparison.
     for (const row of authoring.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
   } catch (error) { report({ stage: 'editability', check: 'authoring_parity_unverified', owner_repo: 'static-site-importer', subject: 'authoring_parity', evidence: error.message }); }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();

@@ -30,7 +30,12 @@ new_post}, pass}` (optional `differences` names failing landmarks). The adjacent
 schema defines `authoringCluster` and `authoringLandmarks` for this artifact.
 Clusters are post type × actual served template, plus taxonomy × served archive
 template. Pages are included. Template identity is observed on the frontend,
-not inferred from an empty `_wp_page_template` assignment.
+not inferred from an empty `_wp_page_template` assignment. A page served by
+`front-page` is excluded because a freshly published page does not enter that
+lifecycle. If collection succeeds and every observed baseline is excluded, the
+import loop has no applicable comparison. An empty inventory or missing probe
+evidence still fails collection. The promotion handoff still requires at least
+one passing cluster.
 
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh

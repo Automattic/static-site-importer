@@ -15,5 +15,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!site) throw new Error('Usage: node lab/import-loop/authoring-parity.mjs <site-path> [wp-cli]');
   const evidence = await authoringParity(site, wpCli);
   console.log(JSON.stringify(evidence, null, 2));
-  process.exitCode = evidence.length && evidence.every(row => row.pass) ? 0 : 1;
+  process.exitCode = evidence.every(row => row.pass) ? 0 : 1;
 }
