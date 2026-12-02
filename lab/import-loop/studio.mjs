@@ -34,6 +34,17 @@ export function deleteSite(site) {
   fs.rmSync(site, { recursive: true, force: true });
 }
 
+// Every site registered in the loop's Studio, as { path, running }
+// (`studio site list --format json`, one JSON array line among its progress
+// output); null when Studio cannot be asked.
+export function listSites() {
+  const run = studio('site', 'list', '--format', 'json');
+  if (run.status !== 0) return null;
+  const line = String(run.stdout).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('[')).at(-1);
+  if (!line) return null;
+  try { return JSON.parse(line).filter((s) => s && s.path).map((s) => ({ path: s.path, running: Boolean(s.running) })); } catch { return null; }
+}
+
 // Studio's server error logs for a site (php -S request lines, `[5xx]` among
 // them), found through the shared registry; [] when none.
 export function siteErrorLogs(site) {
