@@ -167,15 +167,13 @@ foreach ( array(
 	$assert( $ok, 'Materialized whole-page product: ' . $case );
 }
 $assert( ! str_contains( $completed_binding['replacement_block_markup'], 'productId' ) && ! is_file( $state['theme_dir'] . '/templates/single-product-mug.html' ), 'Proof survives removal of captured product context and route-specific template.' );
-$write_template = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'write_whole_page_template' );
 foreach ( array( null, '<!-- wp:paragraph --><p>No slot</p><!-- /wp:paragraph -->', $route_template ) as $shell ) {
 	$probe = $state;
 	$probe['resolved']['writes'] = null === $shell ? array() : array( array( 'kind' => 'theme_template', 'target_path' => 'templates/page.html', 'payload' => array( 'encoding' => 'utf8', 'data' => $shell ) ) );
 	$probe_page = $media_pages[0];
 	$probe_page['product_data'] = $row;
-	$probe_args = array( &$probe, $id, $row['source_path'], &$probe_page );
 	$expected = $route_template === $shell ? $expected_template : $bound_markup;
-	$assert( $expected === $write_template->invokeArgs( null, $probe_args ), 'Generic route composes its slot; missing route or slot preserves body-only fallback.' );
+	$assert( $expected === Static_Site_Importer_Template_Writer::write_whole_page_template( $probe, $id, $row['source_path'], $probe_page ), 'Generic route composes its slot; missing route or slot preserves body-only fallback.' );
 	$assert( null === $shell || 1 === count( $probe['resolved']['writes'] ), 'Shared generic route remains planned.' );
 }
 $assert( false === $state['rollback']['files'][ $template ]['exists'], 'Template participates in transactional rollback.' );
