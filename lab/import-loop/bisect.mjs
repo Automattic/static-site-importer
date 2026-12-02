@@ -62,7 +62,7 @@ if (skip) {
           const dir = path.join(work, commit);
           fs.mkdirSync(dir, { recursive: true });
           const config = path.join(dir, 'probe.json');
-          fs.writeFileSync(config, JSON.stringify({ commit, dir, clone: path.resolve(args['blocks-engine']), paths: repos['blocks-engine'].candidate.paths, reimport: { capture: fs.realpathSync(path.join(args.source, new URL(current.url).hostname)), ssi_zip: path.resolve(args['ssi-zip']), bare_wp: path.join(path.dirname(work), 'bare-wp') }, source: path.resolve(args.source), url: current.url, signatures }));
+          fs.writeFileSync(config, JSON.stringify({ commit, dir, clone: path.resolve(args['blocks-engine']), paths: repos['blocks-engine'].candidate.paths, reimport: { capture: fs.realpathSync(path.join(args.source, new URL(current.url).hostname)), ssi_zip: path.resolve(args['ssi-zip']) }, source: path.resolve(args.source), url: current.url, signatures }));
           await new Promise((resolve, reject) => {
             const log = fs.openSync(path.join(dir, 'probe.log'), 'w');
             const child = spawn(process.execPath, [new URL('./bisect-probe.mjs', import.meta.url).pathname, '--config', config], { stdio: ['ignore', log, log], timeout: 45 * 60_000 });

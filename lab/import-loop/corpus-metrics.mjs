@@ -14,10 +14,12 @@ import { themeSheets } from './quality.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const STRUCTURE_PHP = path.join(here, 'structure.php');
 
-// structure.php through wp eval-file on an imported site.
-export function siteStructure(wpCliPhar, site) {
+// structure.php through wp eval-file on an imported site, with `wpCli` (the
+// loop's `studio.sh wp`).
+export function siteStructure(wpCli, site) {
+  const [command, ...prefix] = wpCli.split(/\s+/);
   return new Promise((resolve, reject) => {
-    execFile('php', [wpCliPhar, `--path=${site}`, 'eval-file', STRUCTURE_PHP], { maxBuffer: 64 << 20, timeout: 10 * 60_000 }, (error, stdout, stderr) => {
+    execFile(command, [...prefix, `--path=${site}`, 'eval-file', STRUCTURE_PHP], { maxBuffer: 64 << 20, timeout: 10 * 60_000 }, (error, stdout, stderr) => {
       if (error) return reject(new Error(`structure.php: ${(stderr || error.message).trim().slice(-500)}`));
       try { resolve(JSON.parse(stdout.trim().split('\n').at(-1))); } catch { reject(new Error(`structure.php printed no JSON: ${stdout.trim().slice(-300)}`)); }
     });

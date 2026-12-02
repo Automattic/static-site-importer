@@ -13,13 +13,14 @@
 # receipt's `producer.package` is not the latest release, or its
 # `captureOptions` differ from compare-client.json's `capture_options`. Every pass, including the first,
 # re-imports the frozen capture through the latest Static Site Importer release
-# with the transformer from the selected Blocks Engine commit (gates/reimport.sh).
-# In trunk mode, a merged engine fix is measured on the very next pass, without
-# waiting for a release to carry it into Studio.
+# with the transformer from the selected Blocks Engine commit, as a Studio site
+# (gates/reimport.sh). In trunk mode, a merged engine fix is measured on the
+# very next pass, without waiting for a release to carry it into Studio.
 #
-# Usage: import.sh <url> <pass dir> <capture dir> <blocks-engine clone> [engine SHA]
+# Usage: import-step.sh <url> <pass dir> <capture dir> <blocks-engine clone> [engine SHA]
 # Prints evaluate.mjs's inputs as JSON (source, site, site_url, wp_cli, ...) to
 # $HOMEBOY_STEP_OUTPUT when set, otherwise to stdout; progress goes to stderr.
+# wp_cli is the loop's Studio (`<loop dir>/studio.sh wp`).
 set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,13 +28,10 @@ host=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$url")
 GITHUB_TOKEN=$(gh auth token)
 export GITHUB_TOKEN
 mkdir -p "$(dirname "$pass")"
-runs=$(cd "$(dirname "$pass")" && pwd)
-bare="$runs/bare-wp"
 
-# This slug's earlier passes served their sites from `php -S` (reimport.sh
-# records the server in <pass>/site); stop them. Other slugs share $runs and
-# their loops still use their servers.
-for pid in "${pass%-p*}"-p[0-9]*/site/.server.pid; do [ -f "$pid" ] && kill -- "-$(cat "$pid")" 2> /dev/null || true; done
+# This slug's earlier passes left their Studio sites running; stop them. Other
+# slugs share the runs directory and their loops still use their sites.
+for old in "${pass%-p*}"-p[0-9]*/site; do [ -f "$old/wp-config.php" ] && { bash "$here/studio.sh" site stop --path "$old" > /dev/null 2>&1 || true; }; done
 
 # Resolve the measurement commit independently of the SSI zip. Do not read
 # FETCH_HEAD: other loops share this clone and may be fetching other refs.
@@ -89,6 +87,8 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
 fi
 
 # Archive the selected transformer without changing the shared clone's checkout.
+# A retried step drops the site its earlier attempt left in Studio.
+[ -f "$pass/site/wp-config.php" ] && { bash "$here/studio.sh" site delete --path "$pass/site" --no-files > /dev/null 2>&1 || true; }
 rm -rf "$pass"; mkdir -p "$pass/source"
 git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 # The newest release whose zip is uploaded: auto-release publishes the tag a
@@ -96,11 +96,11 @@ git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 tag=$(bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
 ln -s "$capture" "$pass/source/$host"
 
-site_url=$(SSI_ZIP="$pass/static-site-importer.zip" BARE_WP="$bare" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) ||
+site_url=$(SSI_ZIP="$pass/static-site-importer.zip" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) ||
   { tail -c 2000 "$pass/reimport.log" >&2; exit 1; }
 [ -n "$site_url" ] || { echo "re-import produced no site URL" >&2; exit 1; }
 jq -n --arg url "$url" --arg site "$pass/site" --arg site_url "$site_url" --arg log "$pass/reimport.log" --arg source "$pass/source" \
-  --arg wp_cli "php $bare/wp-cli.phar" --arg blocks_engine "$engine" --arg ssi_zip "$pass/static-site-importer.zip" --arg ssi_release "$tag" \
+  --arg wp_cli "$here/studio.sh wp" --arg blocks_engine "$engine" --arg ssi_zip "$pass/static-site-importer.zip" --arg ssi_release "$tag" \
   '{url:$url, site:$site, site_url:$site_url, log:$log, source:$source, wp_cli:$wp_cli, blocks_engine:$blocks_engine, ssi_zip:$ssi_zip, ssi_release:$ssi_release}' |
   # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
   if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi

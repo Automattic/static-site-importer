@@ -3,7 +3,7 @@
 // (one WP-CLI snapshot, no browser):
 //
 // - site identity: Settings > General's Site Title is the capture's site
-//   identity (its receipt `title`, the `site_title` the import is given) and
+//   title SSI's documented evidence order yields from the capture and
 //   the Tagline is what SSI's documented evidence order yields from the
 //   capture's entrypoint (docs/guides/site-identity.md);
 // - page identity: each captured route's page carries the title and slug the
@@ -112,15 +112,53 @@ const entrypointHtml = (captureRoot, receipt) => {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 };
 
+// The capture's HTML documents, as SSI reads the website artifact's files.
+const htmlFiles = (dir) => !fs.existsSync(dir) ? [] : fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const full = path.join(dir, entry.name);
+  return entry.isDirectory() ? htmlFiles(full) : /\.html?$/i.test(entry.name) ? [full] : [];
+});
+const titleSeparator = new RegExp(`\\s+(?:${TITLE_SEPARATORS.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s+`, 'u');
+const titleEdges = (title) => {
+  const parts = title.split(titleSeparator);
+  return parts.length >= 2 ? [parts[0].trim(), parts.at(-1).trim()] : [];
+};
+
+// The Site Title SSI's evidence order yields (Static_Site_Importer_Site_Identity::
+// site_title_from_website_artifact): the entrypoint's og:site_name, its JSON-LD
+// Organization or WebSite name, then the one title edge segment a majority of
+// routes share, else a lone route's leading segment, else the entry title.
+export const expectedSiteTitle = (captureRoot, receipt) => {
+  const html = entrypointHtml(captureRoot, receipt);
+  const doc = documentOf(html);
+  const siteName = elements(doc, 'meta').map(([m]) => m).find((m) => String(attr(m, 'property') || attr(m, 'name') || '').toLowerCase() === 'og:site_name' && normalizeText(attr(m, 'content')));
+  if (siteName) return { title: normalizeText(attr(siteName, 'content')), source: 'og_site_name' };
+  const name = jsonLdNodes(doc).map((n) => n.name).find((n) => typeof n === 'string' && n.trim());
+  if (name) return { title: normalizeText(name), source: 'json_ld_name' };
+  const title = documentTitle(html);
+  if (!title) return { title: '', source: null };
+  const counts = new Map();
+  let routes = 0;
+  for (const file of htmlFiles(path.join(captureRoot, receipt.websiteRoot || 'website'))) {
+    const edges = titleEdges(documentTitle(fs.readFileSync(file, 'utf8')));
+    if (!edges.length) continue;
+    routes++;
+    for (const segment of new Set(edges)) counts.set(segment, (counts.get(segment) || 0) + 1);
+  }
+  const majority = [...counts].filter(([segment, count]) => segment && count >= 2 && count * 2 > routes);
+  if (majority.length === 1) return { title: majority[0][0], source: 'majority_title_segment' };
+  const edges = titleEdges(title);
+  return routes === 1 && edges.length ? { title: edges[0], source: 'front_page_title' } : { title, source: 'front_page_title' };
+};
+
 // Site Title and Tagline against the capture. `identity` is the
 // materialization receipt's `completed.site_identity`: a tagline it preserved
 // as the owner's value is the owner's, not the source's.
 export function siteIdentityFindings(captureRoot, snapshot, identity = {}) {
   const receipt = readJson(path.join(captureRoot, 'capture-receipt.json'));
   const found = [];
-  const title = normalizeText(receipt.title);
-  if (!title) found.push({ check: 'site_title', owner_repo: 'data-liberation-agent', subject: 'capture_site_title', evidence: { blogname: snapshot.blogname, receipt_title: receipt.title ?? null } });
-  else if (normalizeText(snapshot.blogname) !== title) found.push({ check: 'site_title', owner_repo: SSI, subject: 'blogname', evidence: { expected: title, actual: snapshot.blogname, source: 'capture-receipt.json title' } });
+  const { title, source: titleSource } = expectedSiteTitle(captureRoot, receipt);
+  if (!title) found.push({ check: 'site_title', owner_repo: 'data-liberation-agent', subject: 'capture_site_title', evidence: { blogname: snapshot.blogname, entrypoint: receipt.entrypoint ?? null } });
+  else if (normalizeText(snapshot.blogname) !== title) found.push({ check: 'site_title', owner_repo: SSI, subject: 'blogname', evidence: { expected: title, actual: snapshot.blogname, source: titleSource } });
   if (identity?.blogdescription?.status === 'preserved_owner_value') return found;
   const html = entrypointHtml(captureRoot, receipt);
   const { tagline, source } = expectedTagline(html, title || snapshot.blogname);

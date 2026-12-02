@@ -66,7 +66,7 @@ async function fixtureCheck(replays) {
   const { corpusCheck } = await import('../corpus-check.mjs');
   const { corpusStatus } = await import('../corpus-pr.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-check-'));
-  const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '', bare_wp: '' } };
+  const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '' } };
   const baseline = path.join(root, '.baselines', `${'t'.repeat(12)}-v1.0.0`);
   fs.mkdirSync(baseline, { recursive: true });
   for (const site of ['agency', 'sdnunca']) fs.writeFileSync(path.join(baseline, `${site}.json`), '{}');
@@ -105,7 +105,7 @@ test('a baseline that measures no site errors every head and is announced once, 
   const { corpusCheck } = await import('../corpus-check.mjs');
   const { corpusStatus, baselineDownNotice } = await import('../corpus-pr.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-down-'));
-  const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '', bare_wp: '' } };
+  const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '' } };
   const why = 'agency: capture_producer_missing: agency/capture/capture-receipt.json records no producer';
   const verdict = { failing: [], reasons: [] };
   try {

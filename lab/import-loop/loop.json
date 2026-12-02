@@ -20,9 +20,6 @@
     "slug": {
       "required": true
     },
-    "wp_cli": {
-      "default": "studio wp"
-    },
     "cook_model": {
       "required": true
     },
@@ -48,7 +45,9 @@
   "env": {
     "public": [
       "PATH",
-      "HOME"
+      "HOME",
+      "IMPORT_LOOP_STUDIO",
+      "IMPORT_LOOP_STUDIO_HOME"
     ]
   },
   "budget": {
@@ -93,7 +92,7 @@
         "program": "bash",
         "cwd": "{{steps.tools.output/dir}}",
         "args": [
-          "import.sh",
+          "import-step.sh",
           "{{inputs.url}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-capture",
@@ -192,7 +191,7 @@
           "--iteration",
           "{{inputs.iteration}}",
           "--wp-cli",
-          "{{inputs.wp_cli}}",
+          "{{steps.import.output/wp_cli}}",
           "--scoreboard",
           "{{inputs.runs_dir}}/{{inputs.slug}}-scoreboard.jsonl"
         ]
@@ -268,7 +267,7 @@
           "--work",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-confirm/uncooked",
           "--wp-cli",
-          "{{inputs.wp_cli}}",
+          "{{steps.import.output/wp_cli}}",
           "--uncooked",
           "1",
           "--merge",
@@ -317,7 +316,7 @@
           "--work",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-confirm/{{item.item.signature}}",
           "--wp-cli",
-          "{{inputs.wp_cli}}",
+          "{{steps.import.output/wp_cli}}",
           "--issue",
           "{{item.item.issue_url}}",
           "--merge",

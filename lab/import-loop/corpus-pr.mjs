@@ -53,9 +53,7 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
   if (!fs.existsSync(trunkDir)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), clone('blocks-engine'), trunk, trunk, trunkDir, ...be.candidate.paths]);
   const zip = path.join(work, 'static-site-importer.zip');
   const release = execFileSync('bash', [path.join(here, 'ssi-release.sh'), zip], { encoding: 'utf8', env: { ...process.env, SSI_ZIP: '' } }).trim().split('\n').pop();
-  const bare = process.env.BARE_WP ? path.resolve(process.env.BARE_WP) : path.join(work, 'bare-wp');
-  execFileSync('bash', [path.join(here, 'gates', 'bare-wp.sh'), bare], { stdio: ['ignore', 'ignore', 'inherit'] });
-  const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip, bare_wp: bare } };
+  const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip } };
   return { repos, work, clone, tip, trunk, release, triage };
 }
 

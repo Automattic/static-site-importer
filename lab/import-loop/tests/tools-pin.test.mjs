@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 const tools = path.resolve(import.meta.dirname, '..', 'tools.sh');
 
 test('tools.sh pins the loop directory the pinned commit has', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-pin-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tools-pin-')));
   const repo = path.join(root, 'repo');
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   try {
@@ -32,10 +32,27 @@ test('tools.sh pins the loop directory the pinned commit has', () => {
     }
     // origin is the repository itself, so tools.sh's fetch succeeds offline.
     git('remote', 'add', 'origin', repo);
+    // npm stands in for the registry: the latest wp-studio is 9.9.9.
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'npm'), `#!/bin/bash
+case "$1" in
+  ci) mkdir -p node_modules ;;
+  view) echo 9.9.9 ;;
+  install) prefix=; while [ $# -gt 0 ]; do [ "$1" = --prefix ] && prefix=$2; shift; done
+    mkdir -p "$prefix/node_modules/wp-studio/dist/cli"; echo 'console.log("studio 9.9.9")' > "$prefix/node_modules/wp-studio/dist/cli/main.mjs"
+    echo install >> "${path.join(root, 'installs')}" ;;
+esac
+`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: '' };
+    delete env.IMPORT_LOOP_STUDIO;
     for (const [dir, commit] of Object.entries(commits)) {
-      const out = JSON.parse(execFileSync('bash', [tools, repo, commit, path.join(root, 'runs')], { encoding: 'utf8', env: { ...process.env, HOMEBOY_STEP_OUTPUT: '' } }));
+      const out = JSON.parse(execFileSync('bash', [tools, repo, commit, path.join(root, 'runs')], { encoding: 'utf8', env }));
       assert.equal(out.dir, path.join(root, 'runs', 'loops', commit, dir));
       assert.ok(fs.existsSync(path.join(out.dir, 'loop.json')), `${dir}: ${out.dir}`);
+      // The pin runs the latest wp-studio release, installed once per version.
+      assert.equal(fs.realpathSync(path.join(root, 'runs', 'loops', commit, '.studio-cli')), path.join(root, 'runs', 'loops', 'studio-9.9.9'));
     }
+    assert.equal(fs.readFileSync(path.join(root, 'installs'), 'utf8'), 'install\n');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

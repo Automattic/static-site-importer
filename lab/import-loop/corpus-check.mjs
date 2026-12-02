@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { metricChanges } from './corpus-metrics.mjs';
+import { useStudio } from './studio.mjs';
 
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
 
@@ -98,7 +99,7 @@ function withLock(lock, fn) {
 export function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus }) {
   if (!corpus) return { summary: { status: 'not_configured' } };
   const root = path.resolve(corpus);
-  const env = { ...process.env, SSI_ZIP: triage.reimport.ssi_zip, BARE_WP: triage.reimport.bare_wp };
+  const env = { ...process.env, SSI_ZIP: triage.reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(triage.reimport.studio) };
   const corpusRun = (mode, extra) => (runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', [path.join(here, 'corpus.mjs'), mode, '--corpus', root, ...extra], { env, encoding: 'utf8', maxBuffer: 256 << 20 })));
   const measured = heads.filter((h) => !h.skip);
   const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
