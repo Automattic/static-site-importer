@@ -89,7 +89,7 @@ Use a disposable test WordPress installation; these setup commands change its in
 
 ### Error classification
 
-Every `new WP_Error(` and `throw new` in `includes/*.php` is classified in `tests/fixtures/error-classification.json`, and `php tests/smoke-error-classification.php` fails on any site that is not. Classes are `integrity` (paths, containment, permissions, digests, identity, producer contracts), `operational` (size, time, memory, runtime availability), `representability` (source content this layer cannot express, with a `unit` of `item`, `block`, `page`, `route` or `asset`), `propagated` (an error from another layer passed through) and `programmer`.
+Every `new WP_Error(` and `throw new` in `includes/*.php` and `includes/integrations/*/*.php` is classified in `tests/fixtures/error-classification.json`, and `php tests/smoke-error-classification.php` fails on any site that is not. Classes are `integrity` (paths, containment, permissions, digests, identity, producer contracts), `operational` (size, time, memory, runtime availability), `representability` (source content this layer cannot express, with a `unit` of `item`, `block`, `page`, `route` or `asset`), `propagated` (an error from another layer passed through) and `programmer`.
 
 - A `WP_Error` with a literal code is registered by its code.
 - A computed code, or any `throw new`, is registered as `<file>#<normalized expression>` and needs a comment on its line or the line above:

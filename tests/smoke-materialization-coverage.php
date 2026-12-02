@@ -26,6 +26,7 @@ function wp_json_encode( $data, int $flags = 0 ) { // phpcs:ignore WordPress.Nam
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-materialization-coverage.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
 // The adapters name their availability callbacks; satisfy them from the shim.
 if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
@@ -84,30 +85,20 @@ if ( ! class_exists( 'Static_Site_Importer_Woo_Product_Seeder' ) ) {
 		}
 	}
 }
-if ( ! class_exists( 'Static_Site_Importer_TEC_Event_Seeder' ) ) {
-	class Static_Site_Importer_TEC_Event_Seeder {
-		public static function adapter(): array {
-			return array(
-				'id'                   => 'tec_event',
-				'entity_type'          => 'event',
-				'entity_collection'    => 'events',
-				'capability'           => 'events',
-				'provider'             => 'the-events-calendar',
-				'rollback_contract_id' => 'static-site-importer/tec-event-rollback/v1',
-				'dependencies'         => array(
-					array(
-						'type'                  => 'wp_org_plugin',
-						'slug'                  => 'the-events-calendar',
-						'plugin_file'           => 'the-events-calendar/the-events-calendar.php',
-						'availability_callback' => array( self::class, 'available' ),
-					),
-				),
-			);
-		}
-		public static function available(): bool {
-			return in_array( 'the-events-calendar', $GLOBALS['ssi_available_plugins'], true );
-		}
-	}
+/** Stub the TEC event repository API. */
+function tribe_events(): void {} // phpcs:ignore WordPress.NamingConventions -- TEC API stub.
+
+/** Stub the TEC venue repository API. */
+function tribe_venues(): void {} // phpcs:ignore WordPress.NamingConventions -- TEC API stub.
+
+/**
+ * Report TEC post types only when the fixture enables the provider.
+ *
+ * @param string $post_type Post type to check.
+ * @return bool Whether the post type is registered.
+ */
+function post_type_exists( string $post_type ): bool { // phpcs:ignore WordPress.NamingConventions -- WordPress API stub.
+	return in_array( $post_type, array( 'tribe_events', 'tribe_venue' ), true ) && in_array( 'the-events-calendar', $GLOBALS['ssi_available_plugins'], true );
 }
 
 $assert = static function ( bool $condition, string $message ): void {

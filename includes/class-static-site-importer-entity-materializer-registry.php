@@ -48,7 +48,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 * @return array<string,array<string,string>>
 	 */
 	public static function capabilities(): array {
-		return array(
+		$capabilities = array(
 			'consent_banner'   => array(
 				'default_provider' => 'jetpack',
 				'option'           => '',
@@ -69,11 +69,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'option'           => 'static_site_importer_shop_plugin',
 				'filter'           => 'ssi_shop_plugin',
 			),
-			'events'           => array(
-				'default_provider' => 'the-events-calendar',
-				'option'           => 'static_site_importer_events_plugin',
-				'filter'           => 'ssi_events_plugin',
-			),
 			'multilingual'     => array(
 				'default_provider' => 'translatepress-multilingual',
 				'option'           => 'static_site_importer_multilingual_plugin',
@@ -85,6 +80,15 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'filter'           => 'ssi_redirects_plugin',
 			),
 		);
+
+		/**
+		 * Filters entity provider selection contracts, keyed by capability.
+		 *
+		 * @param array<string,array<string,string>> $capabilities Default provider, option and filter for each capability.
+		 */
+		/** @var mixed $filtered */
+		$filtered = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_entity_capabilities', $capabilities ) : $capabilities;
+		return is_array( $filtered ) ? $filtered : $capabilities;
 	}
 
 	/**
@@ -674,7 +678,8 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 
 	private static function runtime_declaration_capability( string $kind, string $name ): string {
 		$name = strtolower( $name );
-		if ( 'dependency' === $kind && array_key_exists( $name, self::capabilities() ) ) {
+		// Recognize the portable events capability even without a registered provider.
+		if ( 'dependency' === $kind && ( 'events' === $name || array_key_exists( $name, self::capabilities() ) ) ) {
 			return $name;
 		}
 		if ( 'entity_collection' === $kind && 'multilingual' === $name ) {
@@ -1426,9 +1431,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 */
 	private static function adapters(): array {
 		$adapters = array();
-		if ( ! class_exists( 'Static_Site_Importer_TEC_Event_Seeder' ) ) {
-			require_once __DIR__ . '/class-static-site-importer-tec-event-seeder.php';
-		}
 		require_once __DIR__ . '/class-static-site-importer-translatepress-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-redirection-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
@@ -1438,7 +1440,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-links-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php';
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_TEC_Event_Seeder', 'Static_Site_Importer_External_Metric_Runtime', 'Static_Site_Importer_TranslatePress_Materializer', 'Static_Site_Importer_Redirection_Materializer' ) as $owner ) {
+		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_External_Metric_Runtime', 'Static_Site_Importer_TranslatePress_Materializer', 'Static_Site_Importer_Redirection_Materializer' ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {

@@ -16,6 +16,25 @@ $assert  = static function ( bool $condition, string $message ): void {
 		throw new RuntimeException( $message );
 	}
 };
+$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( 'events' ), 'An unloaded module supplies no event adapter.' );
+$declaration_keys = array(
+	'entity_collection' => 'type',
+	'dependency'        => 'capability',
+);
+foreach ( $declaration_keys as $kind => $key ) {
+	$declaration = array(
+		'kind' => $kind,
+		$key   => 'events',
+	);
+	$unavailable = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(
+		array( 'runtime_declarations' => array( $declaration ) ),
+		array( 'runtime_lifecycle_phase' => 'prepare' )
+	);
+	$assert( is_wp_error( $unavailable ) && 'static_site_importer_runtime_provider_unavailable' === $unavailable->get_error_code(), 'Event declarations report an unloaded provider as unavailable.' );
+}
+
+require_once __DIR__ . '/fixtures/integration-modules.php';
+
 $rows    = array(
 	array(
 		'id'           => 'future',

@@ -2,7 +2,7 @@
 /**
  * Error classification guard.
  *
- * Every `new WP_Error(` and `throw new` site in includes/*.php must be
+ * Every `new WP_Error(` and `throw new` site in core and integration PHP must be
  * classified in tests/fixtures/error-classification.json, so that no new
  * limit can fail an import by accident. See Automattic/static-site-importer#2054.
  *
@@ -140,18 +140,19 @@ function ssi_error_classification_file_sites( string $relative, string $source )
 }
 
 /**
- * Scan includes/*.php.
+ * Scan core and integration PHP files.
  *
  * @param string $root Repository root.
  * @return array<int,array<string,mixed>>
  */
 function ssi_error_classification_sites( string $root ): array {
-	$files = glob( $root . '/includes/*.php' );
-	sort( $files );
 	$sites = array();
-	foreach ( $files as $file ) {
-		$relative = substr( $file, strlen( $root ) + 1 );
-		$sites    = array_merge( $sites, ssi_error_classification_file_sites( $relative, (string) file_get_contents( $file ) ) );
+	foreach ( array( '/includes/*.php', '/includes/integrations/*/*.php' ) as $pattern ) {
+		$files = glob( $root . $pattern );
+		foreach ( is_array( $files ) ? $files : array() as $file ) {
+			$relative = substr( $file, strlen( $root ) + 1 );
+			$sites    = array_merge( $sites, ssi_error_classification_file_sites( $relative, (string) file_get_contents( $file ) ) );
+		}
 	}
 
 	return $sites;
