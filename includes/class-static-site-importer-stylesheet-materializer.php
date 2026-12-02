@@ -106,7 +106,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	/**
 	 * Theme-relative stylesheet target for one form's frontend overlay.
 	 *
-	 * @param string $scope Form scope class (`ssi-form-<hash>`).
+	 * @param string $scope Form scope class.
 	 * @return string
 	 */
 	public static function form_stylesheet_target( string $scope ): string {
@@ -125,7 +125,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 			return null;
 		}
 		$frontend = (string) ( $validated['css'] ?? '' ) . (string) ( $validated['context_css'] ?? '' );
-		preg_match_all( '/\.(ssi-form-[a-f0-9]{12})(?![a-f0-9])/', $frontend, $matches );
+		preg_match_all( '/\.(' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . ')(?![a-zA-Z0-9_-])/', $frontend, $matches );
 		$scopes = array_values( array_unique( $matches[1] ) );
 		return 1 === count( $scopes ) ? $scopes[0] : null;
 	}

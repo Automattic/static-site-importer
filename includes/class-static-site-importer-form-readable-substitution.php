@@ -1224,7 +1224,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 
 	/** The required buttons parent is not another source layout box. */
 	private static function button_slot_class( array $field ): string {
-		preg_match_all( '/\bssi-node-[a-f0-9]{12}\b/', (string) ( $field['attrs']['className'] ?? '' ), $matches );
+		preg_match_all( '/(?<![a-zA-Z0-9_-])' . Static_Site_Importer_Provider_Form_Runtime_V1::NODE_PATTERN . '(?![a-zA-Z0-9_-])/', (string) ( $field['attrs']['className'] ?? '' ), $matches );
 		return implode( ' ', array_map( static fn( string $token ): string => $token . '-destination-slot', $matches[0] ) );
 	}
 

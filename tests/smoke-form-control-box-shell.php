@@ -63,8 +63,8 @@ $checks      = array(
 );
 $input        = $field['innerBlocks'][1] ?? array();
 $classes      = preg_split( '/\s+/', trim( (string) ( $input['attrs']['className'] ?? '' ) ) ) ?: array();
-$control_hook = $token_of( $input, '/^ssi-node-[a-f0-9]{12}$/D' );
-$box_hook     = $token_of( $input, '/^ssi-node-[a-f0-9]{12}-destination-box$/D' );
+$control_hook = $token_of( $input, '/^ssi-form__(?:field|submit|control|label)-[0-9]+$/D' );
+$box_hook     = $token_of( $input, '/^ssi-form__control-[0-9]+--box-destination-box$/D' );
 $markers      = preg_grep( '/^ssi-source-box--/', $classes );
 $checks['control carries the frame classes as markers'] = array( 'ssi-source-box--framer-form-input-wrapper', 'ssi-source-box--framer-io8vii' ) === array_values( $markers )
 	&& '' !== $box_hook && '' !== $control_hook && ! in_array( 'framer-io8vii', $classes, true );
@@ -74,7 +74,7 @@ $box_declarations = $rule( (string) ( $overlay['css'] ?? '' ), $box_hook );
 $checks['box takes the frame size']            = str_contains( $box_declarations, 'height:40px' ) && str_contains( $box_declarations, 'flex:0 0 auto' );
 $checks['frame width beats the stretch reset'] = str_contains( $box_declarations, 'width:100%' ) && ! str_contains( $box_declarations, 'width:auto' );
 $checks['editor control takes the frame size'] = str_contains( $rule( (string) ( $overlay['editor_css'] ?? '' ), $control_hook ), 'height:40px' );
-$field_hook  = $token_of( $field, '/^ssi-node-[a-f0-9]{12}$/D' );
+$field_hook  = $token_of( $field, '/^ssi-form__(?:field|submit|control|label)-[0-9]+$/D' );
 $wrap        = $rule( (string) ( $overlay['css'] ?? '' ), $field_hook . '-wrap' );
 $checks['caption keeps the field box arrangement'] = str_contains( $wrap, 'flex-direction:column' ) && str_contains( $wrap, 'gap:10px' );
 $checks['overlay is admitted']                     = null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay );
@@ -105,7 +105,7 @@ $today_tree   = parse_blocks( $today['block_markup'] )[0]['innerBlocks'][0];
 $today_shell  = $today_tree['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $today_field  = $today_shell['innerBlocks'][0] ?? array();
 $today_input  = $today_field['innerBlocks'][1] ?? array();
-$today_hook   = $token_of( $today_input, '/^ssi-node-[a-f0-9]{12}$/D' );
+$today_hook   = $token_of( $today_input, '/^ssi-form__(?:field|submit|control|label)-[0-9]+$/D' );
 $today_rule   = $rule( (string) ( $today['provider_layout_overlay_css']['css'] ?? '' ), $today_hook );
 $checks['unmarked tree maps']                       = 'mapped' === $today['status'];
 $checks['unmarked field sits inside the shell']     = 'framer-form-input-wrapper framer-io8vii' === ( $today_shell['attrs']['wrappers'][0]['attributes']['class'] ?? '' )

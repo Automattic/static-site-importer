@@ -14,6 +14,10 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	/** Block metadata key carrying a button's accessible name apart from its caption. */
 	public const ACCESSIBLE_NAME_METADATA = 'staticSiteImporterAccessibleName';
 
+	/** CSS class grammars shared by materialization and the packaged runtime. */
+	public const SCOPE_PATTERN = 'ssi-form-(?:[a-z][a-z0-9-]{0,39}--[0-9]+|[a-f0-9]{12})';
+	public const NODE_PATTERN  = '(?:ssi-node-[a-f0-9]{12}|ssi-form__(?:field|submit|wrapper|context|spacer|label|control)-[0-9]+(?:--(?:box|shell|carrier|prefix|primary))?)';
+
 	/** Whether hooks have already been registered in this request. */
 	private static bool $registered = false;
 
@@ -226,7 +230,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @return string
 	 */
 	public static function project_form_container_scope( string $html ): string {
-		if ( ! preg_match( '/\bssi-form-[a-f0-9]{12}\b/', $html, $match ) ) {
+		if ( ! preg_match( '/(?<![a-zA-Z0-9_-])' . self::SCOPE_PATTERN . '(?![a-zA-Z0-9_-])/', $html, $match ) ) {
 			return $html;
 		}
 		return (string) ( preg_replace(
@@ -531,16 +535,16 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 						$textarea_rows = $marker[1];
 						continue;
 					}
-					if ( $is_plain_tel && 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
+					if ( $is_plain_tel && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
 						// Their resets (`height:100%`, zero padding and border) would
 						// land on the input itself and override its captured box.
 						continue;
 					}
-					if ( $is_phone_shell && 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-(?:primary|carrier|prefix)$/D', $class_name ) ) {
+					if ( $is_phone_shell && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:primary|carrier|prefix)$/D', $class_name ) ) {
 						$phone_destination_classes[] = $class_name;
 						continue;
 					}
-					if ( $is_wrapper && 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-wrap$/D', $class_name ) ) {
+					if ( $is_wrapper && 1 === preg_match( '/^' . self::NODE_PATTERN . '-wrap$/D', $class_name ) ) {
 						$output[] = $class_name;
 						continue;
 					}
@@ -627,7 +631,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 				$tokens = preg_split( '/\s+/', trim( $matches[2] ) );
 				$keep   = array();
 				foreach ( false === $tokens ? array() : $tokens as $token ) {
-					if ( preg_match( '/^(?:ssi-source-(?:box|prefix)--[A-Za-z_][A-Za-z0-9_-]{0,79}|ssi-node-[a-f0-9]{12}-destination-box)-wrap$/D', $token ) ) {
+					if ( preg_match( '/^(?:ssi-source-(?:box|prefix)--[A-Za-z_][A-Za-z0-9_-]{0,79}|' . self::NODE_PATTERN . '-destination-box)-wrap$/D', $token ) ) {
 						continue;
 					}
 					$keep[] = $token;
@@ -659,7 +663,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 								$classes[ $marker[1] ] = true;
 								continue;
 							}
-							if ( 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-box$/D', $token ) ) {
+							if ( 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-box$/D', $token ) ) {
 								$hook = $token;
 								continue;
 							}
@@ -757,7 +761,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 				$prefix[ $marker[1] ] = true;
 				continue;
 			}
-			if ( 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-box$/D', $token ) ) {
+			if ( 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-box$/D', $token ) ) {
 				$hook = array( $token );
 				continue;
 			}

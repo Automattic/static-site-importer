@@ -68,7 +68,7 @@ $checks['overlay compiles'] = '' !== $overlay;
  */
 $field_rules = static function ( string $class ) use ( $overlay ): array {
 	$rules = array();
-	if ( 1 !== preg_match( '/ssi-node-[0-9a-f]{12}/', $class, $match ) ) {
+	if ( 1 !== preg_match( '/ssi-form__control-[0-9]+/', $class, $match ) ) {
 		return $rules;
 	}
 	foreach ( explode( "\n", $overlay ) as $line ) {
