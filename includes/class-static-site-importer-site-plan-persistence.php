@@ -124,7 +124,41 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 
 	/** @param array<string,mixed> $prepared @return array<string,mixed> */
 	private static function materialize_prepared_state( array $prepared ): array {
-		if ( 'prepared' !== ( $prepared['status'] ?? '' ) || ! isset( $prepared['plan'] ) || ! is_array( $prepared['plan'] ) || ! Static_Site_Importer_Site_Plan_Receipt::valid_receipt_instance_id( $prepared['receipt_instance_id'] ?? null ) ) {
+		$state   = $prepared;
+		$package = array();
+		$receipt = self::bootstrap_materialization( $state, $package );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$receipt = self::materialize_entities_and_pages( $state );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$receipt = self::reconcile_materialized_routes( $state );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$destination = array();
+		$receipt     = self::write_files_and_overlays( $state, $package, $destination );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$receipt = self::activate_materialized_theme( $state, $destination );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		return self::finalize_materialization( $state );
+	}
+
+	/**
+	 * Admit and bind the plan, then install any runtime package needed for editor admission.
+	 *
+	 * @param array<array-key,mixed> $state Prepared state, updated in place for later phases.
+	 * @param array<string,mixed>    $package Runtime package output for the theme file phase.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function bootstrap_materialization( array &$state, array &$package ): ?array {
+		if ( 'prepared' !== ( $state['status'] ?? '' ) || ! isset( $state['plan'] ) || ! is_array( $state['plan'] ) || ! Static_Site_Importer_Site_Plan_Receipt::valid_receipt_instance_id( $state['receipt_instance_id'] ?? null ) ) {
 			return Static_Site_Importer_Site_Plan_Receipt::receipt(
 				'rejected',
 				array(
@@ -146,7 +180,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				)
 			);
 		}
-		$state = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $prepared );
+		$state = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $state );
 		if ( 'prepared' !== ( $state['status'] ?? '' ) ) {
 			return $state['receipt'];
 		}
@@ -267,10 +301,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$state['failure_reason'] = $error->getMessage();
 			return is_array( $runtime_payload ) || ! empty( $resolutions ) ? self::failed_receipt( $state, $error->getMessage() ) : Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state );
 		}
-		$args                  = $state['args'];
-		$font_overlay          = $state['font_overlay'];
-		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
+		return null;
+	}
 
+	/**
+	 * Resolve handoffs and authors before persisting the pages they affect.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function materialize_entities_and_pages( array &$state ): ?array {
+		$args                          = $state['args'];
 		$state['source_route_aliases'] = Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths(
 			isset( $args['source_route_aliases'] ) && is_array( $args['source_route_aliases'] ) ? $args['source_route_aliases'] : array(),
 			array_values(
@@ -401,6 +442,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$persisted_content = function_exists( 'get_post_field' ) ? get_post_field( 'post_content', $post ) : null;
 			self::complete_entity_bindings( $state, (string) $page['source_path'], is_string( $persisted_content ) ? $persisted_content : '', array( 'post_id' => $post ) );
 		}
+		return null;
+	}
+
+	/**
+	 * Apply post-dependent entities and reconcile front-page settings and route links.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function reconcile_materialized_routes( array &$state ): ?array {
+		$args     = $state['args'];
 		$comments = Static_Site_Importer_Editorial_Entity_Materializer::materialize_comment_entities( $state );
 		if ( is_wp_error( $comments ) ) {
 			return self::failed_receipt_from_error( $state, $comments );
@@ -442,7 +494,21 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( ! self::keep_page_routes_reachable( $state ) ) {
 			return self::failed_receipt( $state, 'rewrite_base_not_applied' );
 		}
+		return null;
+	}
 
+	/**
+	 * Write the final theme projection, apply overlays, and publish media and route metadata.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<string,mixed>    $package Runtime package, if installed during bootstrap.
+	 * @param array<array-key,mixed> $destination Effective destination output for activation.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function write_files_and_overlays( array &$state, array $package, array &$destination ): ?array {
+		$args                  = $state['args'];
+		$font_overlay          = $state['font_overlay'];
+		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
 		self::prune_replaced_product_photos( $state );
 		Static_Site_Importer_Template_Writer::append_handoff_template_aliases( $state );
 		$short_write_attempt = 0;
@@ -546,7 +612,18 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt( $state, $publications->get_error_code() );
 			}
 		}
+		return null;
+	}
 
+	/**
+	 * Apply activation and site-wide settings only for a destination that permits it.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<array-key,mixed> $destination Effective destination used for theme writes.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function activate_materialized_theme( array &$state, array $destination ): ?array {
+		$args = $state['args'];
 		// Activation is a destination right, not a caller preference: an import
 		// into a theme the site already runs must never switch the active theme.
 		if ( ! empty( $args['activate'] ) && ! Static_Site_Importer_Import_Destination::permits_activation( $destination ) ) {
@@ -628,7 +705,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
+		return null;
+	}
 
+	/**
+	 * Finish runtime policy and output checks before issuing the completed receipt.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return array<string,mixed> Terminal receipt.
+	 */
+	private static function finalize_materialization( array &$state ): array {
+		$args = $state['args'];
 		$state['applied']['runtime_policy']['remove_default_content'] = ! empty( $args['remove_default_content'] )
 			? Static_Site_Importer_Default_Content::remove( $state['default_content'] )
 			: array(
