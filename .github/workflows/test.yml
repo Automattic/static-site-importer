@@ -92,8 +92,12 @@ jobs:
           WP_CLI_ALLOW_ROOT: 1
         run: |
           # Every loop site is a Studio site, made with the loop's Studio CLI (studio.sh).
-          npm install --prefix .studio-cli --no-save --no-audit --no-fund wp-studio@latest
-          node --test lab/import-loop/tests/editor-smoke.test.mjs
+          # Studio's trunk nightly (the standalone CLI every trunk build publishes), so a
+          # Studio change that breaks the loop fails here before it ships in a release.
+          # The Lab loop pins a released wp-studio (tools.sh).
+          mkdir -p .studio-cli/nightly
+          curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
+          IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/editor-smoke.test.mjs
 
   homeboy-lint:
     name: Homeboy Lint
