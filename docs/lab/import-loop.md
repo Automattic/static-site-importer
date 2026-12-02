@@ -246,7 +246,14 @@ Each pass:
 6. **merges** it once it is green, at that head. Each Cook's fix is confirmed
    and merged as soon as that Cook settles (a `per_item` step), and open fixes
    no Cook works this pass are confirmed alongside the Cooks;
-7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`.
+7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`, then applies
+   retention (`retain.mjs`): it stops the slug's servers, removes its sites
+   except the scored pass's own, and prunes each check's `source` and every
+   `parity-capture` (keeping `compare/materialization/report.json`, which
+   triage reads). Verdicts, findings, compare logs, prompts and logs stay. Any
+   top-level entry of `<runs>` untouched for `runs_max_age_days` (default 7,
+   or `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
+   `clones/`, scoreboards, status pages and entries a live server still serves.
 
 A refuted fix goes back to a Cook on its own branch. Each rework is recorded
 on the issue and counts toward its Cook cap like a failed Cook, so a fix that
@@ -274,6 +281,7 @@ Inputs:
 | `tools_repo` | required | Checkout whose `tools_ref` each pass pins (`tools.sh`). |
 | `tools_ref` | `origin/main` | Commit-ish the loop's scripts are pinned to each pass. |
 | `runs_dir` | required | Where passes, clones and scoreboards are kept. |
+| `runs_max_age_days` | `7` | Age after which an untouched run entry is removed at scoring. |
 | `blocks_engine` | required | A Blocks Engine clone the loop owns; it is fetched and reset each pass. |
 | `blocks_engine_sha` | `""` (trunk) | Full commit SHA to pin the transformer. |
 | `cook_model` | required | Model route Cook uses (see `homeboy agent-task providers`). |

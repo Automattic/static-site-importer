@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
 import { excess, UNCHECKED } from './progress.mjs';
-import { retain, sweep } from './retain.mjs';
+import { maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
 
@@ -163,5 +163,6 @@ const findings = read(`${pass}-eval/findings.json`);
 const progress = findings ? [...findings.findings.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${occurrences(f)}:${excess(f)}`).sort(), ...merged.map((m) => `merged:${m}`)] : null;
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify({ blocker_count: line.blocker_count, occurrences: line.occurrences, merged: merged.length, minutes: line.minutes, board, progress }));
 const removed = retain(args.runs, args.slug, args.iteration);
-const swept = sweep(args.runs).filter((s) => s.removed);
-console.error(`[score] retention: ${removed} sites removed for ${args.slug}${swept.length ? `; swept ${swept.map((s) => `${s.slug}:${s.removed}`).join(' ')}` : ''}`);
+const { stale, expired } = sweep(args.runs, 2, maxAgeDays(args['max-age-days'] || undefined));
+const swept = stale.filter((s) => s.removed);
+console.error(`[score] retention: ${removed} sites removed for ${args.slug}${swept.length ? `; swept ${swept.map((s) => `${s.slug}:${s.removed}`).join(' ')}` : ''}${expired.length ? `; expired ${expired.join(' ')}` : ''}`);
