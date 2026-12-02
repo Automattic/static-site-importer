@@ -15,8 +15,8 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Projection' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-diagnostic-projection.php';
+if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Normalizer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-diagnostic-normalizer.php';
 }
 
 /** Seeds provider products from report findings and grafts cart shortcodes. */
@@ -284,7 +284,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 	 * @return array{grafted:bool,finding:array<string,mixed>,diagnostic:?array<string,mixed>}
 	 */
 	public static function graft_product_add_to_cart_shortcodes_into_page_contents( array $adapter, array $finding, array $seeded_products_by_slug, array &$page_contents ): array {
-		$source_path = Static_Site_Importer_Diagnostic_Projection::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
+		$source_path = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
 		$selector    = isset( $finding['selector'] ) && is_scalar( $finding['selector'] ) ? (string) $finding['selector'] : '';
 
 		$unanchorable = static function ( string $reason ) use ( &$finding, $source_path, $selector ): array {
@@ -527,7 +527,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 			if ( '' === $region ) {
 				continue;
 			}
-			$source_path = Static_Site_Importer_Diagnostic_Projection::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
+			$source_path = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
 			if ( '' === $source_path ) {
 				continue;
 			}

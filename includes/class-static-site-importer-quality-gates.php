@@ -18,8 +18,8 @@ if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Projection' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-diagnostic-projection.php';
+if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Normalizer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-diagnostic-normalizer.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Visual_Parity_Oracle' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-visual-parity-oracle.php';
@@ -49,10 +49,10 @@ final class Static_Site_Importer_Quality_Gates {
 	public static function finalize_quality_report( Static_Site_Importer_Import_Report $report, array $args ): array {
 		self::normalize_quality_report( $report );
 		// Restore producer binding evidence before receipt predicates inspect it.
-		Static_Site_Importer_Diagnostic_Projection::normalize_import_diagnostics( $report );
+		Static_Site_Importer_Diagnostic_Normalizer::normalize_import_diagnostics( $report );
 		self::reconcile_provider_materialized_fallbacks( $report );
 		self::mark_active_companion_script_fallbacks_materialized( $report );
-		Static_Site_Importer_Diagnostic_Projection::normalize_import_diagnostics( $report );
+		Static_Site_Importer_Diagnostic_Normalizer::normalize_import_diagnostics( $report );
 
 		$quality            = $report['quality'];
 		$fallbacks          = is_array( $report['quality']['fallbacks'] ?? null ) ? $report['quality']['fallbacks'] : array();
@@ -448,8 +448,8 @@ final class Static_Site_Importer_Quality_Gates {
 		$region = self::commerce_view_fallback_region( $diagnostic );
 		return Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity(
 			'' === $region ? 'product-grid' : $region,
-			Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) ),
-			Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'selector', 'container_selector' ) )
+			Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) ),
+			Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'selector', 'container_selector' ) )
 		);
 	}
 
@@ -464,7 +464,7 @@ final class Static_Site_Importer_Quality_Gates {
 	public static function mark_companion_script_fallbacks_materialized( Static_Site_Importer_Import_Report $report, array $runtime_scripts, string $slug, string $owner = 'companion_plugin' ): void {
 		$selectors = array();
 		foreach ( $runtime_scripts as $script ) {
-			$selector = Static_Site_Importer_Diagnostic_Projection::first_scalar( $script, array( 'selector' ) );
+			$selector = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $script, array( 'selector' ) );
 			if ( '' !== $selector ) {
 				$selectors[ $selector ] = true;
 			}
@@ -479,12 +479,12 @@ final class Static_Site_Importer_Quality_Gates {
 			if ( ! is_array( $diagnostic ) || ! self::is_script_runtime_fallback_diagnostic( $diagnostic ) ) {
 				continue;
 			}
-			$selector = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'selector' ) );
+			$selector = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'selector' ) );
 			if ( '' === $selector || ! isset( $selectors[ $selector ] ) ) {
 				continue;
 			}
 
-			$diagnostic['original_code']                 = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'code', 'diagnostic_code', 'kind', 'type' ) );
+			$diagnostic['original_code']                 = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'code', 'diagnostic_code', 'kind', 'type' ) );
 			$diagnostic['code']                          = 'runtime_script_materialized';
 			$diagnostic['diagnostic_code']               = 'runtime_script_materialized';
 			$diagnostic['kind']                          = 'runtime_script_materialized';
@@ -511,8 +511,8 @@ final class Static_Site_Importer_Quality_Gates {
 
 	/** Identify diagnostics that represent a source script awaiting runtime carriage. */
 	public static function is_script_runtime_fallback_diagnostic( array $diagnostic ): bool {
-		$code   = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'code', 'diagnostic_code', 'kind', 'type', 'reason' ) );
-		$tag    = strtolower( Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'tag' ) ) );
+		$code   = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'code', 'diagnostic_code', 'kind', 'type', 'reason' ) );
+		$tag    = strtolower( Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'tag' ) ) );
 		$reason = strtolower( $code );
 		return 'script' === $tag || str_contains( $reason, 'script' ) || str_contains( $reason, 'runtime' );
 	}
@@ -779,7 +779,7 @@ final class Static_Site_Importer_Quality_Gates {
 				continue;
 			}
 
-			$source_path   = Static_Site_Importer_Diagnostic_Projection::first_scalar( $receipt, array( 'source_path', 'source' ) );
+			$source_path   = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $receipt, array( 'source_path', 'source' ) );
 			$fallback_hash = $receipt['fallback_hash'] ?? '';
 			if ( '' === $source_path || ! is_string( $fallback_hash ) || 1 !== preg_match( '/^[a-f0-9]{64}$/', $fallback_hash ) ) {
 				continue;
@@ -815,7 +815,7 @@ final class Static_Site_Importer_Quality_Gates {
 				continue;
 			}
 			$fallback_hash = Static_Site_Importer_Form_Fallback_Contract::reconciliation_hash( $diagnostic );
-			$source_path   = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) );
+			$source_path   = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) );
 			$identity      = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $diagnostic );
 			/*
 			 * Unknown runtime forms remain accounted for, but contact-provider
@@ -914,7 +914,7 @@ final class Static_Site_Importer_Quality_Gates {
 				continue;
 			}
 			list( $identity, $fallback_hash ) = self::page_region_fallback_identity( $diagnostic );
-			$source_path                      = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) );
+			$source_path                      = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) );
 			$candidate_receipt                = '' === $identity ? array() : ( $receipts_by_fallback[ $identity ] ?? array() );
 			$receipt                          = is_array( $candidate_receipt ) ? $candidate_receipt : array();
 			$resolved_by_provider             = '' !== $identity && self::receipt_resolves_product_grid( $receipt, $identity, $source_path, $report, $shared_hashes );
@@ -930,7 +930,7 @@ final class Static_Site_Importer_Quality_Gates {
 			// whole region of a resolved grid around it (the registry drops its
 			// own binding, see with_collection_subsumed_bindings()), so that
 			// grid's receipt proves it.
-			$view_selector = $resolved_by_provider || self::is_product_grid_fallback_diagnostic( $diagnostic ) ? '' : Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'selector', 'container_selector' ) );
+			$view_selector = $resolved_by_provider || self::is_product_grid_fallback_diagnostic( $diagnostic ) ? '' : Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'selector', 'container_selector' ) );
 			foreach ( '' === $view_selector ? array() : ( $resolved_grid_receipts[ $source_path ] ?? array() ) as $grid_selector => $grid_receipt ) {
 				if ( ! $resolved_by_provider && '' !== $grid_selector && str_starts_with( $view_selector, $grid_selector . ' > ' ) && ! in_array( $grid_receipt['role'] ?? '', array( 'commerce_cart', 'commerce_checkout' ), true ) ) {
 					$receipt              = $grid_receipt;
@@ -983,7 +983,7 @@ final class Static_Site_Importer_Quality_Gates {
 			$report->replace_diagnostic( $index, $diagnostic );
 			if ( $resolved_by_provider ) {
 				++$resolved;
-				$view_placement = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'selector', 'source_selector' ) );
+				$view_placement = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'selector', 'source_selector' ) );
 				if ( '' !== self::commerce_view_fallback_region( $diagnostic ) && '' !== $view_placement ) {
 					$resolved_views[ $source_path . "\n" . $view_placement ] = array( $diagnostic, $resolution );
 				}
@@ -1001,7 +1001,7 @@ final class Static_Site_Importer_Quality_Gates {
 			if ( ! is_array( $diagnostic ) || ! in_array( 'html_unsupported_element', array( $diagnostic['diagnostic_code'] ?? '', $diagnostic['code'] ?? '', $diagnostic['reason_code'] ?? '' ), true ) ) {
 				continue;
 			}
-			$placement = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) ) . "\n" . Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'selector', 'source_selector' ) );
+			$placement = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) ) . "\n" . Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'selector', 'source_selector' ) );
 			if ( ! isset( $resolved_views[ $placement ] ) ) {
 				// Re-reconciling a report recomputes the verdict; a view that no
 				// longer resolves takes its element finding's resolution with it.
@@ -1032,11 +1032,11 @@ final class Static_Site_Importer_Quality_Gates {
 			if ( ! is_array( $diagnostic ) || ! self::is_commerce_controls_fallback_diagnostic( $diagnostic ) || self::is_form_fallback_diagnostic( $diagnostic ) ) {
 				continue;
 			}
-			$source_path = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) );
+			$source_path = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) );
 			$grids       = $resolved_grid_receipts[ $source_path ] ?? array();
 			$receipt     = array();
 			foreach ( is_array( $diagnostic['controls'] ?? null ) ? $diagnostic['controls'] : array() as $control ) {
-				$control_selector = is_array( $control ) ? Static_Site_Importer_Diagnostic_Projection::first_scalar( $control, array( 'source_selector', 'selector' ) ) : '';
+				$control_selector = is_array( $control ) ? Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $control, array( 'source_selector', 'selector' ) ) : '';
 				$control_receipt  = array();
 				foreach ( $grids as $grid_selector => $grid_receipt ) {
 					if ( '' !== $grid_selector && ( $control_selector === $grid_selector || str_starts_with( $control_selector, $grid_selector . ' > ' ) ) ) {
@@ -1108,7 +1108,7 @@ final class Static_Site_Importer_Quality_Gates {
 			} elseif ( 'provider_entity_declined' === ( $diagnostic['code'] ?? '' ) && in_array( $diagnostic['entity_type'] ?? 'form', array( '', 'form' ), true ) ) {
 				$family = 'provider';
 			}
-			$key = Static_Site_Importer_Diagnostic_Projection::first_scalar( $diagnostic, array( 'source_path', 'source' ) ) . "\n" . (string) ( $diagnostic['selector'] ?? '' );
+			$key = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) ) . "\n" . (string) ( $diagnostic['selector'] ?? '' );
 			if ( '' !== $family && ! isset( $index[ $key ][ $family ] ) ) {
 				$index[ $key ][ $family ] = $diagnostic;
 			}
@@ -1126,7 +1126,7 @@ final class Static_Site_Importer_Quality_Gates {
 		$placements = array();
 		foreach ( $fallbacks as $fallback ) {
 			if ( is_array( $fallback ) && self::is_accepted_preserved_runtime_island( $fallback ) ) {
-				$placements[ Static_Site_Importer_Diagnostic_Projection::first_scalar( $fallback, array( 'source_path', 'source' ) ) . "\n" . (string) ( $fallback['selector'] ?? '' ) ] = true;
+				$placements[ Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $fallback, array( 'source_path', 'source' ) ) . "\n" . (string) ( $fallback['selector'] ?? '' ) ] = true;
 			}
 		}
 		return $placements;
