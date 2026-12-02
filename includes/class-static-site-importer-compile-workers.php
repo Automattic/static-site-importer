@@ -21,8 +21,8 @@ final class Static_Site_Importer_Compile_Workers {
 	 *
 	 * Success is true, or an array of stalled_workers whose unpublished pages
 	 * must be omitted after adopting receipts. Bounds carry the absolute run
-	 * deadline, the only limit on a running worker; shard sizing and dispatch
-	 * stay unchanged.
+	 * deadline and the entrypoint page id. The deadline applies only to shards
+	 * that do not contain the entrypoint.
 	 *
 	 * At most $workers shards run at once, dispatched in the given order as
 	 * workers free up; null runs every shard at once.
@@ -105,7 +105,7 @@ final class Static_Site_Importer_Compile_Workers {
 	 * @param string                 $import_id   Retained run id.
 	 * @param array<int|string,array> $shards      Page id shards keyed by worker index, in dispatch order.
 	 * @param int|null               $concurrency Maximum concurrent workers; null runs every shard at once.
-	 * @param array                  $bounds      Absolute run deadline that stops running workers.
+	 * @param array                  $bounds      Absolute run deadline and exempt entrypoint page id.
 	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string}>,stalled_workers:array}
 	 */
 	public static function run( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
@@ -131,7 +131,8 @@ final class Static_Site_Importer_Compile_Workers {
 				$index    = array_key_first( $queue );
 				$page_ids = $queue[ $index ];
 				unset( $queue[ $index ] );
-				if ( null !== ( $bounds['deadline'] ?? null ) && microtime( true ) >= $bounds['deadline'] ) {
+				$worker_deadline = in_array( $bounds['entry_id'] ?? null, $page_ids, true ) ? null : ( $bounds['deadline'] ?? null );
+				if ( null !== $worker_deadline && microtime( true ) >= $worker_deadline ) {
 					// Never started: the deadline was exhausted before dispatch, which is
 					// not a worker that hung.
 					$stalled_workers[] = array(
@@ -150,6 +151,7 @@ final class Static_Site_Importer_Compile_Workers {
 				}
 				$spawned['page_ids']   = $page_ids;
 				$spawned['started_at'] = microtime( true );
+				$spawned['deadline']   = $worker_deadline;
 				$processes[ $index ]   = $spawned;
 			}
 			foreach ( $processes as $index => &$worker ) {
@@ -174,7 +176,7 @@ final class Static_Site_Importer_Compile_Workers {
 					// A worker is silent while it compiles a page, and a healthy page
 					// can take minutes on slow runtimes, so only the run deadline
 					// stops a running worker.
-					if ( null === ( $bounds['deadline'] ?? null ) || $now < $bounds['deadline'] ) {
+					if ( null === $worker['deadline'] || $now < $worker['deadline'] ) {
 						continue;
 					}
 					$stalled_workers[] = array(
