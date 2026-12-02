@@ -121,6 +121,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-block-theme-scorecard.php',
 	'class-static-site-importer-diagnostic-projection.php',
 	'class-static-site-importer-interaction-inventory.php',
+	'class-static-site-importer-stylesheet-diagnostics.php',
 	'class-static-site-importer-quality-gates.php',
 	'class-static-site-importer-visual-parity-oracle.php',
 	'class-static-site-importer-product-finding-materializer.php',
