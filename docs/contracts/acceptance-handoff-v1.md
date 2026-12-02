@@ -33,7 +33,8 @@ template. Pages are included. Template identity is observed on the frontend,
 not inferred from an empty `_wp_page_template` assignment. The static front
 page is excluded only when WordPress identifies the served request as that
 page. A freshly published page cannot enter that lifecycle, but another page
-using the same template remains a baseline. The import loop records
+using the same template remains a baseline. The probe checks the served identity
+before measuring layout landmarks. The import loop records
 `authoring_parity_status` as `not_applicable` only when the browser observed
 and excluded every baseline and the recorded comparison array is empty. It
 records `measured` when comparisons are present (regardless of whether they

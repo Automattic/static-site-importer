@@ -149,7 +149,10 @@ test('authoring parity distinguishes an excluded static front page from a missin
       if (!served) return route.fulfill({ status: 404, body: '' });
       const [title, template, column] = served;
       const frontPage = path === '/' ? ' data-front-page-id="1"' : '';
-      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="${template}"${frontPage}><body style="margin:0"><main><h1>${title}</h1><p style="${column}">Body</p></main>` });
+      // A static front page is out of scope even when its document does not
+      // allow the dynamic evaluation used to measure comparable layouts.
+      const headers = frontPage ? { 'Content-Security-Policy': "script-src 'none'" } : {};
+      return route.fulfill({ headers, contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="${template}"${frontPage}><body style="margin:0"><main><h1>${title}</h1><p style="${column}">Body</p></main>` });
     });
     // The route handler stands in for the disposable WordPress endpoint.
     // Read its recorded evidence through the same collector used by the loop.
