@@ -745,7 +745,7 @@ final class Static_Site_Importer_Import_Command {
 	}
 
 	/**
-	 * Project bounded operator progress from the durable artifact-run evidence.
+	 * Project bounded operator progress from artifact-run evidence.
 	 *
 	 * @param array<string,mixed> $result         Import step result.
 	 * @param int                 $step           Current step number.
@@ -757,8 +757,8 @@ final class Static_Site_Importer_Import_Command {
 	public static function progress( array $result, int $step, float $started_at, string $event, string $resume_command = '' ): array {
 		$evidence       = is_array( $result['artifact_run'] ?? null ) ? $result['artifact_run'] : array();
 		$progress       = is_array( $evidence['progress'] ?? null ) ? $evidence['progress'] : array();
-		$total          = max( 0, (int) ( $progress['page_count'] ?? 0 ) );
-		$complete       = min( $total, max( 0, (int) ( $progress['receipt_count'] ?? 0 ) ) );
+		$total          = max( 0, (int) ( $progress['total_units'] ?? $progress['page_count'] ?? 0 ) );
+		$complete       = min( $total, max( 0, (int) ( $progress['completed_units'] ?? $progress['receipt_count'] ?? 0 ) ) );
 		$event          = 'heartbeat' === $event ? 'heartbeat' : 'continuation';
 		$resume_command = str_replace( '<import-id>', (string) ( $result['import_id'] ?? '' ), $resume_command );
 		return array_filter(
@@ -767,6 +767,7 @@ final class Static_Site_Importer_Import_Command {
 				'event'               => $event,
 				'import_id'           => (string) ( $result['import_id'] ?? '' ),
 				'phase'               => (string) ( $evidence['phase'] ?? 'unknown' ),
+				'stage'               => (string) ( $progress['stage'] ?? '' ),
 				'completed_units'     => $complete,
 				'total_units'         => $total,
 				'elapsed_seconds'     => max( 0.0, microtime( true ) - $started_at ),
