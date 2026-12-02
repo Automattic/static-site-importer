@@ -18,7 +18,9 @@
       "slot": "importer",
       "paths": [
         "static-site-importer.php",
-        "includes"
+        "includes",
+        "composer.json",
+        "composer.lock"
       ]
     },
     "branch": "main",

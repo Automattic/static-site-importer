@@ -250,7 +250,7 @@ the blockers are unchanged for 3 passes, or 60 passes have run.
 
 Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the `wp-studio` release `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, `studio-<version>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
 
-`gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into the release's vendor slot and adds its classes to the classmap, then runs `studio site create --path <site> --from <capture> --static-site-importer-path <zip> --skip-browser`. Studio's create log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
+`gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into its vendor slot and removes classmap entries for the bundled copy, then runs `studio site create --path <site> --from <capture> --static-site-importer-path <zip> --skip-browser`. Studio's create log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
 
 ```sh
 bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
@@ -410,13 +410,17 @@ SSI_ZIP=/tmp/static-site-importer.zip SSI3249_CORPUS=/data/corpus SSI3249_BE=/sr
 
 `--blocks-engine` also accepts its `php-transformer` directory;
 `--importer-source` overlays candidate importer sources on the latest SSI release.
+If the candidate's `composer.json` or `composer.lock` differs from the release's,
+replay replaces `vendor/` with the candidate's locked runtime dependencies
+(`composer install --no-dev`); otherwise it keeps the release's `vendor/`.
+In both cases, the chosen Blocks Engine transformer replaces the bundled copy after that step.
 The release zip comes from `--ssi-zip <zip>` or `SSI_ZIP` when given, so a gate
 needs no `gh` auth; otherwise `ssi-release.sh` downloads the newest uploaded
 release, as the import step does. The recorded release tag is read from the zip's
 plugin header. Each site is a Studio site (`gates/reimport.sh`, through
-`studio.sh`), dropped after it is measured unless `--out` keeps it. The only
-network access a replay needs is `npx` fetching the capture's client package
-(and Studio's own WordPress download on its first site).
+`studio.sh`), dropped after it is measured unless `--out` keeps it. Replay may
+fetch the capture's client package via `npx`, WordPress on Studio's first site,
+and locked Composer packages when rebuilding `vendor/`.
 Record writes each site's `expected.json`, including the transformer SHA, SSI
 release, client package and per-state scores. Replay uses the capture's own client
 package and the loop's compare/report contract, in parallel (default half the
