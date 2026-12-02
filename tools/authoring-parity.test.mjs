@@ -44,7 +44,7 @@ test('shared browser probe measures authored pages and cleans up on success and 
         } else if (mode === 'record-failure') {
           await assert.rejects(page.evaluate(authoringParityExpression('http://parity.test/endpoint')), /endpoint failed: 500/);
         } else {
-          assert.equal(await page.evaluate(authoringParityExpression('http://parity.test/endpoint')), undefined);
+          assert.equal(await page.evaluate(authoringParityExpression('http://parity.test/endpoint')), 1);
           assert.equal(authoringParityPasses(recorded), mode !== 'different');
           assert.equal(recorded[0].pass, mode !== 'different');
         }
@@ -82,6 +82,7 @@ test('local collector reads evidence from cleanup stdout and still cleans up aft
       evaluate: async expression => {
         assert.match(expression, /rpc\('record'/);
         if (fail) throw new Error('Collection failed');
+        return evidence.length;
       },
       close: async () => { closed = true; },
     }) };
@@ -130,7 +131,8 @@ test('authoring parity distinguishes an excluded static front page from a missin
           list: { posts: [
             { id: 1, type: 'page', url: 'http://parity.test/', title: 'Home' },
             { id: 2, type: 'page', url: 'http://parity.test/about', title: 'About' },
-          ].slice(0, { mixed: 2, front: 1, empty: 0 }[inventory]), terms: [] },
+            { id: 3, type: 'page', url: 'http://parity.test/contact', title: 'Contact' },
+          ].slice(0, { mixed: 3, front: 1, empty: 0 }[inventory]), terms: [] },
           create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' },
         };
         return route.fulfill({ json: values[operation] ?? true });
@@ -139,6 +141,7 @@ test('authoring parity distinguishes an excluded static front page from a missin
       const served = {
         '/': ['Home', 'theme//front-page', 'margin:0 auto;width:672px'],
         '/about': ['About', 'theme//page', 'margin-left:120px;width:576px'],
+        '/contact': ['Contact', 'theme//page-contact', 'margin-left:120px;width:576px'],
         '/probe': ['Authoring parity probe', 'theme//authored-page', 'margin-left:120px;width:576px'],
       }[path];
       if (!served) return route.fulfill({ status: 404, body: '' });
@@ -155,16 +158,20 @@ test('authoring parity distinguishes an excluded static front page from a missin
     });
 
     const mixedEvidence = await collect();
-    assert.deepEqual(created, [2]);
-    assert.deepEqual(mixedEvidence.map(row => [row.cluster, row.pass]), [['page × theme//page', true]]);
+    assert.deepEqual(created, [2, 3]);
+    assert.deepEqual(mixedEvidence.map(row => [row.cluster, row.pass]), [['page × theme//page', true], ['page × theme//page-contact', true]]);
     assert.equal(authoringParityPasses(mixedEvidence), true);
-    await assert.rejects(collect(() => []), /Missing recorded authoring parity evidence/);
+    await assert.rejects(collect(() => mixedEvidence.slice(0, 1)), /Inconsistent recorded authoring parity evidence/);
+    await assert.rejects(collect(() => []), /Inconsistent recorded authoring parity evidence/);
 
     inventory = 'front';
     recorded = undefined;
     const previousProbes = created.length;
-    assert.deepEqual(await collect(), []);
+    const frontEvidence = await collect();
+    assert.deepEqual(frontEvidence, []);
+    assert.equal(authoringParityPasses(frontEvidence), false);
     assert.equal(created.length, previousProbes);
+    await assert.rejects(collect(() => undefined), /Missing recorded authoring parity evidence/);
     await assert.rejects(collect(() => mixedEvidence), /Inconsistent recorded authoring parity evidence/);
 
     inventory = 'empty';

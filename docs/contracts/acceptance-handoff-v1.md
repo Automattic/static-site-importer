@@ -33,8 +33,9 @@ template. Pages are included. Template identity is observed on the frontend,
 not inferred from an empty `_wp_page_template` assignment. A page served by
 `front-page` is excluded because a freshly published page does not enter that
 lifecycle. If collection succeeds and every observed baseline is excluded, the
-import loop has no applicable comparison. An empty inventory or missing probe
-evidence still fails collection. The promotion handoff still requires at least
+import loop has no applicable comparison. An empty inventory, missing probe
+evidence, or a recorded cluster count that differs from the browser's observed
+count still fails collection. The promotion handoff still requires at least
 one passing cluster.
 
 The import-loop collector publishes a fresh item with its sibling's taxonomy
