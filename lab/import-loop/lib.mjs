@@ -331,9 +331,9 @@ function served(dir, at) {
 }
 
 // The acceptance cells of a tracked finding on a pull request merged onto its
-// base, re-imported once per merge. The re-import loads only the candidate's
-// sources (gates/reimport.sh); its runtime libraries come with the release, so
-// no install runs here. Returns [{route, width, exit}]: exit 'imported' on every
+// base, re-imported once per merge. The re-import overlays the candidate's
+// sources and rebuilds vendor only when its Composer files differ from the release
+// (gates/reimport.sh). Returns [{route, width, exit}]: exit 'imported' on every
 // cell, or 'import_failed' (with a reason) when the importer refuses the site.
 export function cellsAtHead(item, pr, at) {
   const dir = mergedHead(item, pr, at);
