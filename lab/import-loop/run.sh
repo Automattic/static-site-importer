@@ -42,6 +42,9 @@ optional=()
 [ -n "${LOOP_COOK_PLACEMENT:-}" ] && optional+=(--input "cook_placement=$LOOP_COOK_PLACEMENT")
 [ -n "${LOOP_CORPUS:-}" ] && optional+=(--input "corpus=$LOOP_CORPUS")
 [ -n "${LOOP_CORPUS_SITES:-}" ] && optional+=(--input "corpus_sites=$LOOP_CORPUS_SITES")
+# loop.json admits these, and Homeboy refuses a declared name that is unset.
+# Empty means the default (studio.sh): the pin's Studio CLI and the shared home.
+export IMPORT_LOOP_STUDIO=${IMPORT_LOOP_STUDIO-} IMPORT_LOOP_STUDIO_HOME=${IMPORT_LOOP_STUDIO_HOME-}
 echo "import loop: $url as $slug in $runs, tools following $ref" >&2
 exec homeboy workflow run "$here/loop.json" \
   --input "url=$url" --input "slug=$slug" --input "loop_dir=$here" --input "tools_repo=$repo" --input "tools_ref=$ref" --input "runs_dir=$runs" \
