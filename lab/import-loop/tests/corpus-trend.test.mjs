@@ -5,8 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendTrend, deltaTable, latestRows, mergeRuns, metricChanges, pageSheets, readTrend, routeCss, trendRow } from '../corpus-metrics.mjs';
-import { scoreboard } from '../corpus-trunk.mjs';
+import { mergeRuns, metricChanges, pageSheets, routeCss } from '../corpus-metrics.mjs';
 import { corpusStatus } from '../corpus-pr.mjs';
 import { corpusOutcome } from '../corpus-check.mjs';
 
@@ -49,38 +48,6 @@ test('the noise floor passes a cell only when both replays agree, and counts dis
 });
 
 const metrics = (groups, scg, depth, max, total) => ({ groups, single_child_groups: scg, max_depth: depth, css: { max_route: '/', max_route_bytes: max, total_bytes: total } });
-
-test('the trend ledger appends one row per site and the delta table marks what changed', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-trend-'));
-  const file = path.join(dir, '.trend.jsonl');
-  const day1 = scoreboard([], { sites: [{ site: 'squarespace-bedford', cells: [cell('/', true), cell('/a/', false)], flaky_cells: 0, unmeasured: [], metrics: metrics(906, 576, 16, 9000, 30000) }] }, { date: '2026-01-01', trunk: '87654ca2deadbeef', release: 'v1.38.29', sites: ['squarespace-bedford', 'agency'] });
-  assert.deepEqual(day1.rows[0], { date: '2026-01-01', trunk: '87654ca2deadbeef', release: 'v1.38.29', site: 'squarespace-bedford', passing: 1, verified: 2, flaky_cells: 0, groups: 906, single_child_groups: 576, max_depth: 16, css_max_route: '/', css_max_route_bytes: 9000, css_total_bytes: 30000, unmeasured: [] });
-  // A site the replay never reached still has its row, with the reason.
-  assert.deepEqual(day1.rows[1].unmeasured, ['not replayed']);
-  assert.equal(day1.rows[1].groups, null);
-  appendTrend(file, day1.rows);
-  const day2 = scoreboard(readTrend(file), { sites: [
-    { site: 'squarespace-bedford', cells: [cell('/', true), cell('/a/', false)], flaky_cells: 1, unmeasured: [], metrics: metrics(900, 540, 16, 9000, 29000) },
-    { site: 'agency', cells: [cell('/', true)], flaky_cells: 0, unmeasured: [], metrics: metrics(10, 2, 5, 100, 300) },
-  ] }, { date: '2026-01-02', trunk: '11112222', release: 'v1.38.30', sites: ['squarespace-bedford', 'agency'] });
-  appendTrend(file, day2.rows);
-  assert.equal(readTrend(file).length, 4);
-  const lines = day2.table.split('\n');
-  assert.match(lines[0], /^corpus 2026-01-02 trunk 11112222 v1\.38\.30: \d+ changed/);
-  assert.match(lines[1], /^site\s+cells\s+flaky\s+groups\s+1-child\s+depth\s+css max\s+css total$/);
-  const bedford = lines.find((l) => l.startsWith('squarespace-bedford'));
-  assert.match(bedford, /1\/2 /);
-  assert.match(bedford, /0→1\*/);
-  assert.match(bedford, /906→900\*/);
-  assert.match(bedford, /576→540\*/);
-  assert.match(bedford, / 16 /);
-  assert.match(bedford, /30000→29000\*/);
-  assert.match(lines.find((l) => l.startsWith('agency')), /-\/-→1\/1\*/);
-  assert.equal(latestRows(readTrend(file)).get('agency').groups, 10);
-  // No previous row: nothing is marked.
-  assert.doesNotMatch(deltaTable(new Map(), day2.rows), /\*/);
-  assert.equal(trendRow({ date: 'd', trunk: 't', release: 'r' }, { site: 'x', cells: [], metrics_error: 'metrics: boom' }).unmeasured[0], 'metrics: boom');
-});
 
 test('a pull request head reports its structure against the trunk baseline next to its cell verdict', () => {
   const replay = { sites: [

@@ -1,5 +1,5 @@
-// Structure and weight of an imported corpus site, the noise floor over
-// repeated replays, and the trend ledger the daily trunk cadence keeps.
+// Structure and weight of an imported corpus site, and the noise floor over
+// repeated replays.
 //
 // Structure is WordPress's own count (structure.php: parse_blocks over
 // published pages, templates and template parts). Weight is the theme CSS
@@ -97,59 +97,6 @@ export function mergeRuns(runs) {
     replays: runs.length,
     flaky_cells: flaky,
   };
-}
-
-export const TREND_FIELDS = ['passing', 'verified', 'flaky_cells', 'groups', 'single_child_groups', 'max_depth', 'css_max_route_bytes', 'css_total_bytes'];
-
-// One ledger row for a site's measurement.
-// A site the replay refused (its import failed, or it served the Maintenance
-// screen) measured no cell: its counts are unmeasured, not 0 verified.
-export function trendRow({ date, trunk, release }, site) {
-  const m = site.metrics || {};
-  const cells = site.cells?.length ? site.cells : null;
-  return {
-    date, trunk, release, site: site.site,
-    passing: cells?.filter((c) => c.pass).length ?? null,
-    verified: cells?.filter((c) => c.verified).length ?? null,
-    flaky_cells: site.flaky_cells ?? null,
-    groups: m.groups ?? null,
-    single_child_groups: m.single_child_groups ?? null,
-    max_depth: m.max_depth ?? null,
-    css_max_route: m.css?.max_route ?? null,
-    css_max_route_bytes: m.css?.max_route_bytes ?? null,
-    css_total_bytes: m.css?.total_bytes ?? null,
-    unmeasured: [...(site.unmeasured || []), ...(site.metrics_error ? [site.metrics_error] : [])],
-  };
-}
-
-export const readTrend = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
-export const appendTrend = (file, rows) => fs.appendFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''));
-
-// Each site's latest row in the ledger.
-export const latestRows = (trend) => new Map(trend.map((r) => [r.site, r]));
-
-const show = (v) => (v == null ? '-' : String(v));
-const cellText = (r) => (r ? `${show(r.passing)}/${show(r.verified)}` : '-');
-
-// Today against each site's previous row; a changed value shows `was→now*`.
-export function deltaTable(previous, rows) {
-  const columns = [['site', (r) => r.site], ['cells', cellText], ['flaky', (r) => show(r.flaky_cells)], ['groups', (r) => show(r.groups)], ['1-child', (r) => show(r.single_child_groups)], ['depth', (r) => show(r.max_depth)], ['css max', (r) => show(r.css_max_route_bytes)], ['css total', (r) => show(r.css_total_bytes)]];
-  let changed = 0;
-  const body = rows.map((row) => {
-    const was = previous.get(row.site);
-    return columns.map(([, text], i) => {
-      if (i === 0) return text(row);
-      const now = text(row), before = was ? text(was) : null;
-      if (before == null || before === now) return now;
-      changed++;
-      return `${before}→${now}*`;
-    });
-  });
-  const table = [columns.map(([name]) => name), ...body];
-  const widths = table[0].map((_, i) => Math.max(...table.map((r) => r[i].length)));
-  const lines = table.map((r) => r.map((v, i) => v.padEnd(widths[i])).join('  ').trimEnd());
-  const head = rows[0] ? `corpus ${rows[0].date} trunk ${String(rows[0].trunk).slice(0, 8)} ${rows[0].release}: ${changed ? `${changed} changed (*)` : 'no change'}` : 'corpus: no rows';
-  return [head, lines[0], ...lines.slice(1)].join('\n');
 }
 
 // A head's structure and weight against its baseline, per changed site:

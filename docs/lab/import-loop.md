@@ -458,23 +458,6 @@ Each head's structure and weight that moved against the trunk baseline follow
 its cell verdict in the status (`squarespace-bedford 1-child 576→540`), and the
 step output lists every site's `metrics` before and after.
 
-#### Daily trunk scoreboard
-
-`corpus-trunk.mjs` replays all 8 sites (`sites.json`) at Blocks Engine trunk tip
-with the latest importer release, twice (`--repeat 2`, the noise floor), and
-appends one row per site to the append-only `<corpus>/.trend.jsonl`: `date`,
-`trunk`, `release`, `passing`, `verified`, `flaky_cells`, `groups`,
-`single_child_groups`, `max_depth`, `css_max_route(_bytes)`, `css_total_bytes`,
-and anything `unmeasured`. It prints today against each site's previous row,
-with changed values as `was→now*`; that table is the step output the
-notification carries. Run it daily on the corpus machine:
-
-```sh
-BARE_WP=<bare-wp> homeboy workflow run lab/import-loop/corpus-trunk.json \
-  --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
-  --notification-transport discord.run-completion
-```
-
 ### Regression attribution
 
 After evaluation, `bisect.mjs` runs alongside triage when `progress.added` is
