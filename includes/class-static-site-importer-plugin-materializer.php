@@ -557,8 +557,14 @@ class Static_Site_Importer_Plugin_Materializer {
 				}
 			}
 
+			// Companion assets are served from the site origin like theme assets.
+			require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+			$content = Static_Site_Importer_Inert_Asset_Policy::published_bytes( (string) $content, (string) $path );
+			if ( is_wp_error( $content ) ) {
+				return $content;
+			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Writes the generated companion plugin into the plugins directory.
-			if ( false === file_put_contents( (string) $path, (string) $content ) ) {
+			if ( false === file_put_contents( (string) $path, $content ) ) {
 				return new WP_Error(
 					'static_site_importer_companion_plugin_write_failed',
 					sprintf( 'Failed to write companion-plugin file: %s', $path )

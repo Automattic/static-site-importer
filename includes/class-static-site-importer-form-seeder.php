@@ -609,7 +609,7 @@ class Static_Site_Importer_Form_Seeder {
 			$state->field_blocks[ $control_index ] = Static_Site_Importer_Form_Field_Markup::button_block(
 				Static_Site_Importer_Form_Field_Markup::control_caption( $control ),
 				trim( (string) ( $control['class'] ?? '' ) . ' ' . Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $control_index ) . ' ' . $presentation_descriptor['control_class'] ),
-				self::control_icons( $state->form, $control_index ),
+				self::control_icons( $state, $control_index ),
 				Static_Site_Importer_Form_Field_Markup::control_label( $control ),
 				Static_Site_Importer_Form_Field_Markup::control_accessible_name( $control )
 			);
@@ -675,7 +675,7 @@ class Static_Site_Importer_Form_Seeder {
 		// carries the marker the projected stylesheet excludes with its tag.
 		$state->submit_presentation['source_tag']        = strtolower( trim( (string) ( $control['tag'] ?? '' ) ) );
 		$state->submit_presentation['source_tag_marker'] = isset( $control['source_tag_marker'] ) && is_string( $control['source_tag_marker'] ) ? trim( $control['source_tag_marker'] ) : '';
-		foreach ( self::control_icons( $state->form, $control_index ) as $key => $parts ) {
+		foreach ( self::control_icons( $state, $control_index ) as $key => $parts ) {
 			if ( ! isset( $state->submit_presentation[ $key ] ) && ! empty( $parts ) ) {
 				$state->submit_presentation[ $key ] = $parts;
 			}
@@ -1008,11 +1008,16 @@ class Static_Site_Importer_Form_Seeder {
 	 * Only parts that pass the portable inline-SVG admission and the same
 	 * bounded sizes the producer enforced are carried, in source order.
 	 *
-	 * @param array<string,mixed> $form Validated form row.
-	 * @param int                 $control_index Button control index.
+	 * Each part is emitted as inert markup (see
+	 * Static_Site_Importer_Provider_Form_Runtime_V1::sanitized_inline_svg());
+	 * a part that is sanitized or dropped is recorded as a control loss.
+	 *
+	 * @param Static_Site_Importer_Form_Plan_State $state         Form plan state.
+	 * @param int                                  $control_index Button control index.
 	 * @return array<string,array<int,string>> Validated SVGs per side, source order.
 	 */
-	private static function control_icons( array $form, int $control_index ): array {
+	private static function control_icons( Static_Site_Importer_Form_Plan_State $state, int $control_index ): array {
+		$form  = $state->form;
 		$parts = is_array( $form['presentation_graph']['visual_parts'] ?? null ) ? $form['presentation_graph']['visual_parts'] : array();
 		$owned = array();
 		foreach ( $parts as $part ) {
@@ -1024,10 +1029,29 @@ class Static_Site_Importer_Form_Seeder {
 				continue;
 			}
 			$markup = is_string( $part['markup'] ?? null ) ? trim( $part['markup'] ) : '';
-			if ( '' === $markup || strlen( $markup ) > 12288 || ! Static_Site_Importer_Provider_Form_Runtime_V1::valid_inline_svg( $markup ) ) {
+			$clean  = '' !== $markup && strlen( $markup ) <= 12288 ? Static_Site_Importer_Provider_Form_Runtime_V1::sanitized_inline_svg( $markup ) : null;
+			if ( null === $clean ) {
+				if ( '' !== $markup ) {
+					// Saved markup carries only inert, portable SVG; the icon is a reported loss.
+					$state->control_attribute_losses[] = array(
+						'dimension'     => 'control',
+						'reason_code'   => 'inline_svg_icon_dropped',
+						'attribute'     => 'icon',
+						'control_index' => $control_index,
+					);
+				}
 				continue;
 			}
-			$side = $part['label_side'] ?? null;
+			if ( $clean !== $markup ) {
+				$state->control_attribute_losses[] = array(
+					'dimension'     => 'control',
+					'reason_code'   => 'inline_svg_icon_sanitized',
+					'attribute'     => 'icon',
+					'control_index' => $control_index,
+				);
+			}
+			$markup = $clean;
+			$side   = $part['label_side'] ?? null;
 			if ( ! in_array( $side, array( 'before', 'after' ), true ) ) {
 				continue;
 			}

@@ -1429,8 +1429,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	public static function write_file( string $theme_dir, array $write, ?object $payload_reader = null, ?Closure $chunk_writer = null, array $runtime_asset_tokens = array() ) {
 		$path          = $theme_dir . '/' . $write['target_path'];
 		$declared_hash = self::payload_hash( $write );
-		if ( is_file( $path ) && '' !== $declared_hash && self::file_hash( $path ) === $declared_hash ) {
-			$error = self::validate_output_content( (string) file_get_contents( $path ), $write['target_path'], $runtime_asset_tokens ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Validate the reconciled output without fetching payload bytes.
+		$existing      = is_file( $path ) && '' !== $declared_hash && self::file_hash( $path ) === $declared_hash ? (string) file_get_contents( $path ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Validate the reconciled output without fetching payload bytes.
+		// Reconciled bytes are reused only when they are already inert.
+		if ( null !== $existing && self::inert_output_bytes( $existing, (string) $write['target_path'] ) === $existing ) {
+			$error = self::validate_output_content( $existing, $write['target_path'], $runtime_asset_tokens );
 			if ( $error ) {
 				return $error;
 			}
@@ -1446,7 +1448,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( is_wp_error( $data ) ) {
 			return $data;
 		}
-		$error = self::validate_output_content( $data, $write['target_path'], $runtime_asset_tokens );
+		$data = is_string( $data ) ? self::inert_output_bytes( $data, (string) $write['target_path'] ) : $data;
+		if ( is_wp_error( $data ) ) {
+			return $data;
+		}
+		$error = self::validate_output_content( (string) $data, $write['target_path'], $runtime_asset_tokens );
 		if ( $error ) {
 			return $error;
 		}
@@ -1470,6 +1476,18 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			'payload_hash'            => $write['payload_hash'] ?? hash( 'sha256', $data ),
 			'reconciliation_identity' => $write['reconciliation_identity'] ?? hash( 'sha256', $write['source_path'] . "\n" . $write['target_path'] ),
 		);
+	}
+
+	/**
+	 * Bytes safe to publish on the site origin at a target path.
+	 *
+	 * @param string $data   Bytes about to be written.
+	 * @param string $target Target path relative to the destination directory.
+	 * @return string|WP_Error
+	 */
+	public static function inert_output_bytes( string $data, string $target ) {
+		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+		return Static_Site_Importer_Inert_Asset_Policy::published_bytes( $data, $target );
 	}
 
 	/** Reject references with no runtime resolver; posts never receive a covered set. */

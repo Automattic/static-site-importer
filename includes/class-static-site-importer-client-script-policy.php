@@ -24,19 +24,28 @@ class Static_Site_Importer_Client_Script_Policy {
 	/**
 	 * Make executable client code inert unless an isolated preview explicitly opts in.
 	 *
+	 * Reference-backed HTML is read through the payload reader and filtered like
+	 * inline HTML; its filtered bytes replace the reference. Under `inert`, a
+	 * reference-backed document that cannot be read is dropped and reported, so
+	 * unfiltered bytes never reach compilation.
+	 *
+	 * @param array<string,mixed> $artifact       Website artifact.
+	 * @param array<string,mixed> $args           Import args.
+	 * @param object|null         $payload_reader Reader for reference-backed files; defaults to the args' reader.
 	 * @return array{artifact:array<string,mixed>,report:array<string,mixed>}
 	 */
-	public static function apply( array $artifact, array $args ): array {
-		$policy     = self::policy_name( $args );
-		$provenance = self::provenance( $args );
-		$preserve   = 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && '' !== $provenance;
-		$report     = new Static_Site_Importer_Client_Script_Policy_Report(
+	public static function apply( array $artifact, array $args, ?object $payload_reader = null ): array {
+		$payload_reader = $payload_reader ?? ( is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null );
+		$policy         = self::policy_name( $args );
+		$provenance     = self::provenance( $args );
+		$preserve       = 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && '' !== $provenance;
+		$report         = new Static_Site_Importer_Client_Script_Policy_Report(
 			$preserve ? 'isolated_preview' : 'inert',
 			'untrusted_imported_code',
 			$preserve ? $provenance : ''
 		);
-		$files      = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
-		$filtered   = array();
+		$files          = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
+		$filtered       = array();
 
 		foreach ( $files as $file ) {
 			if ( ! is_array( $file ) ) {
@@ -50,14 +59,32 @@ class Static_Site_Importer_Client_Script_Policy {
 				}
 			}
 			if ( self::is_html_file( $file ) ) {
-				$structured_data = self::structured_data( self::file_content( $file ) );
+				$referenced = self::is_reference_backed( $file );
+				$source     = $referenced ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file );
+				if ( null === $source ) {
+					if ( $preserve ) {
+						$filtered[] = $file;
+						continue;
+					}
+					self::record(
+						$report,
+						'dropped',
+						array(
+							'path'  => $path,
+							'class' => 'unreadable_document',
+							'type'  => 'document',
+						)
+					);
+					continue;
+				}
+				$structured_data = self::structured_data( $source );
 				if ( ! empty( $structured_data ) ) {
 					$file['metadata']                    = is_array( $file['metadata'] ?? null ) ? $file['metadata'] : array();
 					$file['metadata']['structured_data'] = $structured_data;
 				}
-				$content = self::filter_html( self::file_content( $file ), $path, $preserve, $report );
-				if ( ! $preserve ) {
-					$file = self::with_file_content( $file, $content );
+				$content = self::filter_html( $source, $path, $preserve, $report );
+				if ( ! $preserve && ( ! $referenced || $content !== $source ) ) {
+					$file = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
 				}
 			}
 			$filtered[] = $file;
@@ -667,6 +694,52 @@ class Static_Site_Importer_Client_Script_Policy {
 			'type'   => 'asset',
 			'sha256' => hash( 'sha256', self::file_content( $file ) ),
 		);
+	}
+
+	/** @param array<string,mixed> $file */
+	private static function is_reference_backed( array $file ): bool {
+		return array_key_exists( 'payload_reference', $file ) || ( is_array( $file['payload'] ?? null ) && array_key_exists( 'reference', $file['payload'] ) );
+	}
+
+	/**
+	 * Verified bytes behind a payload reference, or null when they cannot be read.
+	 *
+	 * @param array<string,mixed> $file           Artifact file.
+	 * @param object|null         $payload_reader Payload reader.
+	 */
+	private static function referenced_content( array $file, ?object $payload_reader ): ?string {
+		$reference = $file['payload_reference'] ?? ( is_array( $file['payload'] ?? null ) ? ( $file['payload']['reference'] ?? null ) : null );
+		if ( ! is_array( $reference ) || ! is_string( $reference['sha256'] ?? null ) || 1 !== preg_match( '/^[a-f0-9]{64}$/', $reference['sha256'] ) || ! is_object( $payload_reader ) || ! is_callable( array( $payload_reader, 'read' ) ) ) {
+			return null;
+		}
+		try {
+			$bytes = $payload_reader->read( $reference );
+		} catch ( Throwable ) {
+			return null;
+		}
+		if ( ! is_string( $bytes ) || ( isset( $reference['bytes'] ) && strlen( $bytes ) !== $reference['bytes'] ) || ! hash_equals( $reference['sha256'], hash( 'sha256', $bytes ) ) ) {
+			return null;
+		}
+		return $bytes;
+	}
+
+	/**
+	 * Publish filtered text as the file's only payload, replacing its reference.
+	 *
+	 * @param array<string,mixed> $file    Artifact file.
+	 * @param string              $content Filtered bytes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_text_payload( array $file, string $content ): array {
+		unset( $file['payload_reference'], $file['content_base64'], $file['encoding'], $file['binary'] );
+		if ( is_array( $file['payload'] ?? null ) && array_key_exists( 'reference', $file['payload'] ) ) {
+			unset( $file['payload'] );
+		}
+		$file['content'] = $content;
+		if ( array_key_exists( 'bytes', $file ) ) {
+			$file['bytes'] = strlen( $content );
+		}
+		return $file;
 	}
 
 	private static function file_content( array $file ): string {

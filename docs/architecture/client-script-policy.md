@@ -8,6 +8,19 @@ Every artifact is passed through `client_script_policy` before Blocks Engine com
 
 `isolated_preview` is the sole preservation opt-in. It requires an explicit `client_script_provenance` object with a non-empty `ref` and a runtime isolation assertion. It is intended only for an isolated disposable preview runtime. Preserved scripts remain `untrusted_imported_code`; artifact carriage, local paths, and source type never establish trust. Current-site REST imports forcibly use `inert`. Existing `include_scripts` URL collection callers no longer preserve scripts; callers must request `script_policy: isolated_preview`, supply provenance, and run only in an isolated preview environment.
 
+Reference-backed HTML (a file carrying a `payload_reference` instead of inline content) is read through the run's payload reader and filtered like inline HTML; the filtered text replaces the reference. Under `inert`, a reference-backed document that cannot be read and verified is dropped with an `unreadable_document` row instead of reaching compilation unfiltered.
+
+## Active documents other than HTML
+
+Theme assets, companion assets and Media Library uploads are static files the web server serves from the site's origin, so a browser opening one runs whatever active document it is. Content admission (`Static_Site_Importer_Content_Policy::admit_artifact()`) therefore publishes no active document, for inline, base64, reference-backed and URL-collected files alike:
+
+- SVG is sanitized with [enshrined/svg-sanitize](https://github.com/darylldoyle/svg-sanitizer), not dropped: shapes, paints, gradients, masks, `currentColor` and internal `#id` references stay; `script`, `foreignObject` and other non-SVG elements, `on*` attributes, script-scheme and remote references, DTDs and processing instructions go. An SVG the sanitizer leaves unchanged keeps its exact bytes. A changed SVG replaces the source inline and is reported as `static_site_importer_svg_active_content_removed` (`degraded_unit`); capture records that named the source bytes follow the sanitized file. An SVG that cannot be parsed is skipped with `static_site_importer_non_static_file_skipped` and reason `svg_unsanitizable` (or `svg_sanitizer_unavailable` when the library is missing).
+- XML documents (`.xml`, and `.xsl`, `.xslt`, `.xhtml`, `.xht`, which are not admitted at all) are skipped with reason `active_markup_document`. Nothing in an import consumes them.
+
+Every write onto the site origin checks again (`Static_Site_Importer_Inert_Asset_Policy::published_bytes()`): theme and companion writes publish an SVG only as its inert sanitization and refuse an XML document, and Media Library uploads carry only sanitized SVG. Captured inline SVG icons on form buttons pass the portable inline-SVG admission and the same sanitizer; markup with comments or CDATA is emitted as its sanitized serialization, and a sanitized or dropped icon is recorded as a form control loss (`inline_svg_icon_sanitized`, `inline_svg_icon_dropped`).
+
+These files are served by the web server, not by PHP, so SSI has no response on which to add a `Content-Security-Policy: sandbox` header; the protection is in the bytes it publishes.
+
 ## Unproven dynamic client asset references
 
 Blocks Engine marks a plan `reference_semantics.dynamic_client_assets.status = not_proven` when a preserved local script builds asset URLs at runtime (dynamic imports, script injection, runtime URL construction), because those references cannot be proven against the theme's asset surface. By default SSI fails closed: destination preparation rejects the unproven plan with the canonical reason code.

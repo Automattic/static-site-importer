@@ -1117,6 +1117,12 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( '' === $filename ) {
 			return 0;
 		}
+		// Uploads are served from the site origin: only inert bytes become one.
+		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+		$bytes = Static_Site_Importer_Inert_Asset_Policy::published_bytes( $bytes, $filename );
+		if ( is_wp_error( $bytes ) ) {
+			return 0;
+		}
 
 		$upload = wp_upload_bits( $filename, null, $bytes );
 		if ( ! empty( $upload['error'] ) ) {

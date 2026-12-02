@@ -139,7 +139,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy                                = null !== $composed ? array(
 			'artifact' => $artifact,
 			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
-		) : Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args );
+		) : Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args, self::payload_reader( $workspace ) );
 		$artifact                              = $policy['artifact'];
 		$args['client_script_policy_report']   = $policy['report'];
 		$args['source_metadata']['collection'] = is_array( $args['source_metadata']['collection'] ?? null ) ? $args['source_metadata']['collection'] : array();
