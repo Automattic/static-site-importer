@@ -365,7 +365,8 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 - relaunches it as `<site>-s<N+1>` when something its last pass depended on
   changed since that pass scored: one of its triage issues closed or got
   guidance (any comment that is not one of the loop's own notes), the loop's
-  tools changed on `origin/main`, or the capture client was released;
+  tools changed on `origin/main`, the capture client was released, or Homeboy
+  was upgraded (its binary is newer than the pass);
 - retries once a chain whose pass failed or ran out of budget;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
