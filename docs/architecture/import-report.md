@@ -48,7 +48,7 @@ A website artifact may carry `website/source-findings.json` (schema `static-site
 
 ### Canonical finding fields
 
-`Static_Site_Importer_Diagnostic_Projection::normalize_import_diagnostics()` gives every report row the same canonical fields. The mapping is additive: each producer field also stays on the row under its own name.
+`Static_Site_Importer_Diagnostic_Normalizer::normalize_import_diagnostics()` gives every report row the same canonical fields. The mapping is additive: each producer field also stays on the row under its own name.
 
 | Canonical field | Filled from, first non-empty |
 |---|---|

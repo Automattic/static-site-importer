@@ -220,7 +220,7 @@ $assert( 1 === count( $rows ) && 1 === ( $rows[0]['context']['source_inline_styl
 $assert( microtime( true ) - $started < 2.0, 'multi-megabyte-scan-is-linear-time' );
 
 // The warning routes into finding packets for repair-loop consumers.
-$packets = Static_Site_Importer_Diagnostic_Projection::finding_packets(
+$packets = Static_Site_Importer_Finding_Packets::finding_packets(
 	array(
 		'diagnostics' => array( $front ),
 	)

@@ -93,7 +93,7 @@ $summary = $with['summary'];
 $source  = $stage( $stored['diagnostics'] ?? array() );
 $assert( 3 === count( $source ), 'with-findings: the stored report carries one row per finding' );
 foreach ( $source as $row ) {
-	$missing = array_diff( Static_Site_Importer_Diagnostic_Projection::CANONICAL_FINDING_FIELDS, array_keys( $row ) );
+	$missing = array_diff( Static_Site_Importer_Diagnostic_Normalizer::CANONICAL_FINDING_FIELDS, array_keys( $row ) );
 	$assert( array() === $missing, 'with-findings: ' . ( $row['code'] ?? '?' ) . ' carries every canonical finding field' );
 }
 $degraded = $rows( $source, 'code', 'route_capture_degraded' )[0] ?? array();
