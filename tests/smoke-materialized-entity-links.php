@@ -174,6 +174,45 @@ $relative   = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references
 $nested     = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '{"html":"\\u005cu003ca href=\\u005cu0022https://source.example/products/field-kit\\u005cu0022\\u005cu003e"}', array(), $unresolved, 'https://source.example/', array( '/products/field-kit' => '/?p=42' ) );
 $assert( str_contains( $nested, 'href=\\u005cu0022/?p=42\\u005cu0022' ), 'HTML escaped twice inside block attributes is rewritten.' );
 $assert( str_contains( $relative, '/?p=42&ref=nav#details' ), 'Document-relative routes preserve query and fragment.' );
+// A resolved link's query and fragment are decoded to resolve the route; written
+// back, they stay one attribute value in every quoting form the patterns read.
+$quoted_routes = array( '/products/field-kit' => '/?p=42' );
+$one_attribute = static function ( string $html, string $name ) use ( $assert ): string {
+	$processor = new WP_HTML_Tag_Processor( $html );
+	$assert( $processor->next_tag(), 'Rewritten link markup parses: ' . $html );
+	$names = $processor->get_attribute_names_with_prefix( '' ) ?? array();
+	$assert( array( $name ) === $names, 'A rewritten link keeps exactly one attribute: ' . $html );
+	return (string) $processor->get_attribute( $name );
+};
+foreach ( array( 'href', 'action', 'data-next-url' ) as $name ) {
+	foreach ( array( '"', "'" ) as $quote ) {
+		$unresolved = array();
+		$html       = '<a ' . $name . '=' . $quote . '/products/field-kit?q=&quot;x onmouseover=&quot;y&#039;z&lt;b&gt;#frag' . $quote . '>Kit</a>';
+		$rewritten  = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $html, $quoted_routes, $unresolved, 'https://source.example/', array(), '/index.html' );
+		$value      = $one_attribute( $rewritten, $name );
+		$assert( '/?p=42&q="x onmouseover="y\'z<b>#frag' === $value, "Decoded query text stays inside the $name value ($quote)." );
+	}
+	$unresolved = array();
+	$plain      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a ' . $name . '="/products/field-kit?q=1#x">Kit</a>', $quoted_routes, $unresolved, 'https://source.example/', array(), '/index.html' );
+	$assert( '/?p=42&q=1#x' === $one_attribute( $plain, $name ), "Ordinary query and fragment still resolve ($name)." );
+}
+foreach ( array( '\\"', '\\u0022', '\\u005cu0022' ) as $quote ) {
+	$unresolved = array();
+	$encoded    = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '{"html":"<a href=' . $quote . '/products/field-kit?q=&quot;x onmouseover=&quot;y#frag' . $quote . '>Kit</a>"}', $quoted_routes, $unresolved, 'https://source.example/', array(), '/index.html' );
+	$decoded    = json_decode( $encoded, true );
+	$html       = is_array( $decoded ) ? (string) $decoded['html'] : '';
+	if ( '\\u005cu0022' === $quote ) {
+		$html = (string) json_decode( '"' . $html . '"' );
+	}
+	$value = $one_attribute( $html, 'href' );
+	$assert( '/?p=42&q="x onmouseover="y#frag' === $value, 'Decoded query text stays inside an escaped href value.' );
+}
+$unresolved = array();
+$json_value = json_decode( Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '{"url":"/products/field-kit?q=&quot;x#frag"}', $quoted_routes, $unresolved, 'https://source.example/', array(), '/index.html' ), true );
+$assert( is_array( $json_value ) && '/?p=42&q="x#frag' === $json_value['url'], 'Decoded query text stays inside a JSON url value.' );
+$unresolved = array();
+$search     = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/search?q=&quot;kit onmouseover=&quot;y">Search</a>', array(), $unresolved, 'https://source.example/', array(), '/index.html' );
+$assert( '/?s=%22kit%20onmouseover%3D%22y&post_type=product' === $one_attribute( $search, 'href' ), 'The search shortcut encodes its query.' );
 const EXAMPLE_PANEL_BLOCKS = array( 'example/authored-button', 'example/layout-shell', 'example/accessible-link' );
 // A captured dialog keeps HTML snapshots as JSON in data attributes, both in the
 // block comment and in the saved markup. Both copies must decode to the same panel.
@@ -368,8 +407,8 @@ $labelled       = $shape_case( 'A title with quotes', $labelled_input, array( $p
 $labelled_blocks = new WP_Block_Processor( $labelled );
 $labelled_blocks->next_delimiter();
 $assert( 'Menu "label"' === ( $labelled_blocks->allocate_and_return_parsed_attributes()['text'] ?? null ) && str_contains( $labelled, '>Menu "label"</button>' ), 'Block text survives verbatim.' );
-// A resolved query with a quote is written as main writes it.
-$assert( '<a href="/second-page/?label="quote"">Q</a>' === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/second/index.html?label=&quot;quote&quot;">Q</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A quote in a resolved query is written as main writes it.' );
+// A resolved query with a quote stays inside the attribute value.
+$assert( '<a href="/second-page/?label=&quot;quote&quot;">Q</a>' === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="/second/index.html?label=&quot;quote&quot;">Q</a>', $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A quote in a resolved query stays inside the attribute value.' );
 // A comment that only looks like a delimiter changes nothing; a delimiter only the
 // block editor reads keeps the route patterns without affecting the panels after it.
 $menu_block = $panel_block( 'authored-button', array( 'sourceAttributes' => array( array( 'name' => $panel_key, 'value' => $panel_state ) ) ), '<button ' . $panel_attr( $panel_state ) . '>Menu</button>' );
@@ -491,7 +530,7 @@ $field_block = $panel_block( 'accessible-link', array( 'href' => '/second/index.
 $assert( $route_patterns( $field_block, $panel_routes ) === Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $field_block, $panel_routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS ), 'A snapshot inside an HTML field keeps the route patterns.' );
 // Outside snapshot values, output is exactly main's, quotes in raw text and resolved queries included.
 $rewrite_panels = static fn( string $content, array $routes ): string => Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $content, $routes, $unresolved, 'https://source.example/', array(), '/index.html', panel_blocks: EXAMPLE_PANEL_BLOCKS );
-$assert( '<xmp>href="/second-page/?x="y""</xmp>' === $rewrite_panels( '<xmp>href="/second/index.html?x=&quot;y&quot;"</xmp>', $panel_routes ), 'Raw text that reads like a link is written as main writes it.' );
+$assert( '<xmp>href="/second-page/?x=&quot;y&quot;"</xmp>' === $rewrite_panels( '<xmp>href="/second/index.html?x=&quot;y&quot;"</xmp>', $panel_routes ), 'Raw text that reads like a link keeps its query escaped.' );
 $oreilly_input = $shell_block( 'not-json', array( 'data-config' => "{'url':'/second/index.html'}" ) );
 $oreilly       = $rewrite_panels( $oreilly_input, array( '/second' => "/second-page/?name=O'Reilly" ) );
 $assert( $route_patterns( $oreilly_input, array( '/second' => "/second-page/?name=O'Reilly" ) ) === $oreilly && array( "{'url':'/second-page/?name=O'Reilly'}", "{'url':'/second-page/?name=O'Reilly'}" ) === ( $shell_copies( $oreilly )['data-config'] ?? null ), 'A resolved query with an apostrophe is written as main writes it, in both copies.' );

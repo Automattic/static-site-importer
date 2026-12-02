@@ -101,6 +101,22 @@ final class Static_Site_Importer_Route_Link_Rewriter {
 			if ( null === $reference ) {
 				return $matches[0];
 			}
+			if ( ! preg_match( '/^"(?:url|href|action)"/i', $matches[1] ) ) {
+				// Every form but a plain JSON value is written into markup, possibly
+				// JSON-escaped. The value was entity-decoded to resolve it, so a
+				// quote or angle bracket must not end the attribute or tag it is
+				// written back into. An apostrophe only ends a single-quoted
+				// attribute; inside a `'url':'…'` script value it stays as written.
+				$escape = array(
+					'"' => '&quot;',
+					'<' => '&lt;',
+					'>' => '&gt;',
+				);
+				if ( "'" === $matches[3] && preg_match( '/^(?:href|action|data-)/i', $matches[1] ) ) {
+					$escape["'"] = '&#039;';
+				}
+				$reference = strtr( $reference, $escape );
+			}
 			if ( $is_json ) {
 				// Match serialize_block_attributes(), including comment-delimiter protection.
 				$json      = (string) wp_json_encode( $reference, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
