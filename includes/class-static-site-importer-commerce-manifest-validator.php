@@ -20,9 +20,11 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
  */
 class Static_Site_Importer_Commerce_Manifest_Validator {
 	/**
-	 * Product slug grammar; underscores are valid WordPress post slugs.
+	 * Product slug grammar: lowercase letters from any script, digits and
+	 * underscores, joined by single hyphens. WordPress stores the slug through
+	 * sanitize_title(), so Unicode producer slugs seed as native product slugs.
 	 */
-	public const PRODUCT_SLUG_PATTERN = '/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/';
+	public const PRODUCT_SLUG_PATTERN = '/^[\p{Ll}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}_]+(?:-[\p{Ll}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}_]+)*$/u';
 
 	/**
 	 * Validate a `generic/carts/v1` manifest: each cart view names its source

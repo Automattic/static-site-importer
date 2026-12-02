@@ -503,7 +503,7 @@ $assert( false === $strict_quality['fail_import'], 'omitted-files-remain-report-
 
 // Item 6: every row carries the canonical finding fields; producer fields survive.
 foreach ( $stored['diagnostics'] ?? array() as $row ) {
-	foreach ( Static_Site_Importer_Diagnostic_Projection::CANONICAL_FINDING_FIELDS as $field ) {
+	foreach ( Static_Site_Importer_Diagnostic_Normalizer::CANONICAL_FINDING_FIELDS as $field ) {
 		$assert( array_key_exists( $field, $row ), 'canonical-field-' . $field . '-' . ( $row['code'] ?? '?' ) );
 	}
 	$assert( is_array( $row['metrics'] ?? null ), 'canonical-metrics-is-map-' . ( $row['code'] ?? '?' ) );
@@ -523,7 +523,7 @@ $omitted = $rows['page_compile_omitted'] ?? array();
 $assert( 'page_compile_representability_limit' === ( $omitted['reason_code'] ?? '' ) && 'warning' === ( $omitted['severity'] ?? '' ) && 'Form layout graph exceeds its node limit.' === ( $omitted['message'] ?? '' ), 'page-omission-row-canonical' );
 
 // A row naming its text `reason` and its location `url` maps onto the canonical fields.
-$reason_row = Static_Site_Importer_Diagnostic_Projection::with_canonical_finding_fields(
+$reason_row = Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields(
 	array(
 		'code'       => 'route_capture_degraded',
 		'severity'   => 'warning',
@@ -592,7 +592,7 @@ $losses   = array(
 );
 $capped   = Static_Site_Importer_Diagnostic_Projection::compact_import_report_diagnostics(
 	array_map(
-		static fn( array $row ): array => Static_Site_Importer_Diagnostic_Projection::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::reown_reported_loss( $row ) ),
+		static fn( array $row ): array => Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::reown_reported_loss( $row ) ),
 		array_merge( $noise, $losses )
 	)
 );
@@ -636,7 +636,7 @@ if ( class_exists( $contract_class ) ) {
 		$assert( $class === $provenance['class'] && Static_Site_Importer_Diagnostic_Loss_Classes::SOURCE_CONTRACT === $provenance['source'] && $lane === $provenance['repair_bucket'], 'repair-lane-mapped-' . $lane, 'got: ' . $provenance['class'] . ' via ' . $provenance['source'] );
 	}
 	$assert( array() === Static_Site_Importer_Diagnostic_Loss_Classes::unmapped_repair_buckets(), 'repair-lanes-not-drift', wp_json_encode_fallback( Static_Site_Importer_Diagnostic_Loss_Classes::unmapped_repair_buckets() ) );
-	$selector = Static_Site_Importer_Diagnostic_Projection::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::apply( $lanes['restore_projected_selector_binding'][0] ) );
+	$selector = Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::apply( $lanes['restore_projected_selector_binding'][0] ) );
 	$assert( 'website/styles.css' === $selector['location'] && 'Author selector projection bound to no element in the emitted document scope(s).' === $selector['message'], 'be-summary-and-path-map-to-canonical-fields' );
 } else {
 	$failures[] = 'FAIL [contract-unavailable]: run composer install first';

@@ -288,7 +288,7 @@ $started = microtime( true );
 $request = $input();
 $request['import_deadline_seconds'] = 4;
 try {
-	$stalled = static_site_importer_cli_run_import_host( $request, 'static_site_importer_cli_import' );
+	$stalled = Static_Site_Importer_Import_Command::run_host( $request, 'static_site_importer_cli_import' );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 }
@@ -312,7 +312,7 @@ $slow_command = static function ( array $command, string $import_id, array $page
 };
 add_filter( 'static_site_importer_cli_compile_worker_command', $slow_command );
 try {
-	$slow = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+	$slow = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $slow_command );
 }
@@ -322,7 +322,7 @@ $assert( ! empty( $slow['response']['success'] ) && 3 === count( $slow['response
 $use_policy( array(
 	'compile_shard_pages' => 2,
 	'compile_fanout_pages' => 4,
-	'compile_fanout' => 'static_site_importer_cli_compile_artifact_pages_fanout',
+	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
 	'import_deadline_seconds' => 4,
 ) );
@@ -349,7 +349,7 @@ $expired_fanout = static function ( string $import_id, array $shards, ?int $work
 			unset( $shards[ $index ] );
 		}
 	}
-	return static_site_importer_cli_compile_artifact_pages_fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
+	return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, array( 'deadline' => microtime( true ) - 1 ) );
 };
 foreach ( array( true, false ) as $compile_entry ) {
 	$use_policy( array(

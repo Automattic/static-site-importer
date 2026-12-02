@@ -34,7 +34,7 @@ for (const [name, change, expected] of [
   ['the imported site as written', undefined, []],
   // Site identity.
   ['a Site Title left at the install default', (s) => { s.wordpress.blogname = 'bare'; }, [{ check: 'site_title', owner_repo: ssi, subject: 'blogname', route: null }]],
-  ['a capture without a site title', (s) => { delete s.receipt.title; }, [{ check: 'site_title', owner_repo: 'data-liberation-agent', subject: 'capture_site_title', route: null }]],
+  ['a capture whose entrypoint names no site', (s) => { s.receipt.entrypoint = 'website/missing.html'; }, [{ check: 'site_title', owner_repo: 'data-liberation-agent', subject: 'capture_site_title', route: null }, { check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/' }]],
   ['an empty Tagline where the front page title states one', (s) => { s.wordpress.blogdescription = ''; }, [{ check: 'site_tagline', owner_repo: ssi, subject: 'blogdescription', route: null }]],
   ['an owner Tagline the import preserved', (s) => { s.wordpress.blogdescription = 'Owner words'; s.import.site_identity.blogdescription = { status: 'preserved_owner_value', source: 'front_page_title' }; }, []],
   // Page identity.

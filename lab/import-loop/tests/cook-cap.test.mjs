@@ -34,6 +34,9 @@ test('Cook history counts failures and design rounds since guidance', () => {
     // A reroute holds for its site, and the loop's own notice re-arms nothing.
     [[note, note, design, reroute, { body: `${REROUTE_NOTICE}\nRerouted.` }], { failed: 1, designs: 1, accepted: false, rerouted: { repo: 'capture-repo', note: reroute.body } }],
     [[note, note, elsewhere, reroute], { failed: 3, designs: 0, accepted: false }],
+    // Guidance that names the site and decides a reroute reroutes it; guidance for another site only re-arms.
+    [[note, cap, { body: 'On https://a.test/ the classes are the importer\'s. Decision: reroute static-site-importer' }], { failed: 0, designs: 0, accepted: false, rerouted: { repo: 'static-site-importer', note: 'On https://a.test/ the classes are the importer\'s. Decision: reroute static-site-importer' } }],
+    [[note, cap, { body: 'On https://b.test/: Decision: reroute static-site-importer' }], { failed: 0, designs: 0, accepted: false }],
     // Inside a site's design round, other sites' refutations do not spend it.
     [[rework, rework, design, reworkElsewhere, elsewhere, { body: `${COOK_NOTE}wf-b-cook-i1-n0-a1 -->\nstopped` }, reworkElsewhere, ran], { failed: 1, designs: 1, accepted: false }],
     [[reworkElsewhere, reworkElsewhere, design, rework, reworkElsewhere], { failed: 1, designs: 1, accepted: false }],

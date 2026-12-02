@@ -6,7 +6,7 @@ import path from 'node:path';
 import { wordpressRunner } from '../wordpress.mjs';
 
 // The editor, authoring-parity and owner-metadata checks parse WP-CLI's stdout
-// as JSON. The loop's WP-CLI is `php <bare-wp>/wp-cli.phar`, and WP-CLI 2.12
+// as JSON. A WP-CLI given as `php <wp-cli.phar>` (--wp-cli), on WP-CLI 2.12
 // on PHP 8.5 displays a deprecation notice; when PHP displays errors on stdout,
 // every one of those checks reports a false blocker ("Unexpected token 'D'").
 test('wordpressRunner keeps PHP notices out of a php WP-CLI command\'s stdout', (t) => {

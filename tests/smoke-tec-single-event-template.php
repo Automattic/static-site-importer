@@ -44,8 +44,8 @@ try {
 		$arguments = array( &$fixture );
 		$assert( true === $apply->invokeArgs( null, $arguments ), 'Handoff must be admitted.' );
 		// Exercise the same alias expansion, journal and writer used by materialization.
-		if ( method_exists( Static_Site_Importer_Site_Plan_Persistence::class, 'append_handoff_template_aliases' ) ) {
-			Static_Site_Importer_Site_Plan_Persistence::append_handoff_template_aliases( $fixture );
+		if ( method_exists( Static_Site_Importer_Template_Writer::class, 'append_handoff_template_aliases' ) ) {
+			Static_Site_Importer_Template_Writer::append_handoff_template_aliases( $fixture );
 		}
 		foreach ( $fixture['resolved']['writes'] as $file ) {
 			Static_Site_Importer_Persistence_Journal::journal_file( $fixture, $directory . '/' . $file['target_path'] );

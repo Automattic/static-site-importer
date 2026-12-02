@@ -321,7 +321,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'slug'              => $slug,
 				'dir'               => $theme_dir,
 				'uri'               => $theme_uri,
-				'asset_publication' => Static_Site_Importer_Site_Plan_Persistence::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
+				'asset_publication' => Static_Site_Importer_Asset_Publication::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
 			);
 			require_once __DIR__ . '/class-static-site-importer-existing-theme-styles.php';
 			Static_Site_Importer_Existing_Theme_Styles::diagnose( $state );
@@ -569,7 +569,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'slug'              => $slug,
 				'dir'               => $theme_dir,
 				'uri'               => $theme_uri,
-				'asset_publication' => Static_Site_Importer_Site_Plan_Persistence::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
+				'asset_publication' => Static_Site_Importer_Asset_Publication::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
 			),
 			'args'                              => $args,
 			'payload_reader'                    => $payload_reader,
@@ -826,7 +826,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$state['font_overlay']          = $font_overlay;
 		$state['viewport_metadata']     = Static_Site_Importer_Viewport_Metadata::report( $font_resolved );
 		$state['internal_link_overlay'] = $internal_link_overlay;
-		$state['composed_theme_writes'] = array_merge( $overlay_writes, Static_Site_Importer_Site_Plan_Persistence::font_overlay_writes( $state['theme_dir'], $font_overlay ), Static_Site_Importer_Site_Plan_Persistence::overlay_writes( $state['theme_dir'], $internal_link_overlay ) );
+		$state['composed_theme_writes'] = array_merge( $overlay_writes, Static_Site_Importer_Asset_Publication::font_overlay_writes( $state['theme_dir'], $font_overlay ), Static_Site_Importer_Site_Plan_Persistence::overlay_writes( $state['theme_dir'], $internal_link_overlay ) );
 		// Language ownership: the composed runtime never replays a source
 		// <html lang>; core's language_attributes() emits the site language.
 		Static_Site_Importer_Site_Language::compose_runtime_ownership( $state );
@@ -1213,6 +1213,10 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				// No source document backs this parent: the source serves nothing at
 				// its URL, so it stays an editable draft unless the owner took it over.
 				$page['materialized_post_status'] = self::synthetic_parent_status( $page, $path );
+				// A draft would only be a placeholder: serve descendants by source route.
+				if ( 'draft' === $page['materialized_post_status'] ) {
+					$page['skip_materialization'] = true;
+				}
 				continue;
 			}
 			$occupied = Static_Site_Importer_Redirection_Materializer::published_route_owner( $path );
@@ -1225,6 +1229,28 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			// published descendants, but the exact parent URL belongs to the alias.
 			$page['materialized_post_status'] = 'draft';
 			$page['alias_target_source_path'] = $targets[ $path ];
+		}
+		unset( $page );
+		self::flatten_skipped_synthetic_descendants( $state['resolved']['pages'] );
+	}
+
+	/** Detach captured descendants from skipped parents; their exact source routes serve them. */
+	private static function flatten_skipped_synthetic_descendants( array &$pages ): void {
+		$parents = array_column( $pages, 'parent_source_path', 'source_path' );
+		$skipped = array();
+		foreach ( $pages as $page ) {
+			if ( ! empty( $page['synthetic'] ) && ! empty( $page['skip_materialization'] ) ) {
+				$skipped[ $page['source_path'] ] = true;
+			}
+		}
+		foreach ( $pages as &$page ) {
+			for ( $parent = $page['parent_source_path']; '' !== $parent; $parent = $parents[ $parent ] ?? '' ) {
+				if ( isset( $skipped[ $parent ] ) ) {
+					$page['parent_source_path'] = '';
+					$page['serve_source_route'] = true;
+					break;
+				}
+			}
 		}
 		unset( $page );
 	}

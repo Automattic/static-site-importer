@@ -13,12 +13,12 @@
 # shows in the next pass's own capture instead. The packed client stays as
 # <capture>/.client.tgz so the compare uses the same build
 # (IMPORT_LOOP_CLIENT_PACKAGE in checks.mjs), and the re-export records it as
-# the receipt's `producer.package` (`--producer-package`), as import.sh does
+# the receipt's `producer.package` (`--producer-package`), as the import step does
 # for a release capture. The merged tree is no git checkout, so pack skips the
 # release's provenance stamp (prepack).
 #
 # Usage: client-candidate.sh <client source> <url> <base capture> <capture> <php-transformer dir> <site dir>
-# Env: BARE_WP, SSI_ZIP (as gates/reimport.sh)
+# Env: SSI_ZIP, IMPORT_LOOP_STUDIO (as gates/reimport.sh)
 set -euo pipefail
 src=$(cd "$1" && pwd); url=$2; base=$3; capture=$4; transformer=$5; site=$6
 here=$(cd "$(dirname "$0")" && pwd)

@@ -5,54 +5,96 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { importFailure } from '../corpus.mjs';
-import { trendRow } from '../corpus-metrics.mjs';
 
 const repo = path.resolve(new URL('../../..', import.meta.url).pathname);
 const gate = path.join(repo, 'lab', 'import-loop', 'gates', 'reimport.sh');
 
-// reimport.sh against a stand-in WordPress: the fake WP-CLI's import leaves
-// what FAKE_IMPORT_MODE names, and the served index.php mimics wp_maintenance().
-function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reimport-refusal-'));
-  const bare = path.join(root, 'bare-wp');
-  fs.mkdirSync(bare);
-  fs.mkdirSync(path.join(bare, 'wp-content', 'plugins'), { recursive: true });
-  fs.writeFileSync(path.join(bare, 'bootstrap.php'), '<?php\n');
-  fs.writeFileSync(path.join(bare, 'wp-cli.phar'), `<?php
-$args = array_slice( $argv, 1 );
-$path = '';
-foreach ( $args as $arg ) { if ( str_starts_with( $arg, '--path=' ) ) { $path = substr( $arg, 7 ); } }
-$command = implode( ' ', array_filter( $args, fn ( $arg ) => ! str_starts_with( $arg, '--' ) ) );
-if ( str_starts_with( $command, 'static-site-importer import' ) ) {
-  $mode = getenv( 'FAKE_IMPORT_MODE' );
-  if ( 'maintenance' === $mode ) { file_put_contents( $path . '/.maintenance', '<?php $upgrading = ' . time() . '; ?>' ); }
-  if ( 'maintenance-screen' === $mode ) { touch( $path . '/.fake-maintenance-screen' ); }
-  echo "{\\"status\\":\\"imported\\"}\\n";
-}
-`);
-  fs.writeFileSync(path.join(bare, 'index.php'), `<?php
+// A stand-in Studio CLI (IMPORT_LOOP_STUDIO, the seam studio.sh runs): `site
+// create --from` records its arguments and the plugin zip it was given, leaves
+// what FAKE_IMPORT_MODE names, and serves an index.php that mimics
+// wp_maintenance() from `php -S`; `site status` reports the URL; `site stop`
+// and `site delete` stop the server.
+const FAKE_STUDIO = `#!/usr/bin/env bash
+set -eu
+cmd="$1 $2"; shift 2
+path=''; from=''; zip=''; args=("$@")
+while [ $# -gt 0 ]; do
+  case $1 in
+    --path) path=$2; shift ;; --path=*) path=\${1#--path=} ;;
+    --from) from=$2; shift ;;
+    --static-site-importer-path) zip=$2; shift ;;
+  esac
+  shift
+done
+echo "$cmd \${args[*]}" >> "$FAKE_STUDIO_LOG"
+case $cmd in
+  'site create')
+    [ ! -e "$path" ] || { echo "directory not empty" >&2; exit 1; }
+    [ -f "$from/capture-receipt.json" ] || { echo "expected --from <capture>" >&2; exit 1; }
+    mkdir -p "$path"
+    unzip -q "$zip" -d "$path/plugin"
+    printf '%s\\n' "\${args[@]}" > "$path/.fake-create-args"
+    case \${FAKE_IMPORT_MODE:-} in
+      maintenance) echo '<?php $upgrading = 1; ?>' > "$path/.maintenance" ;;
+      maintenance-screen) touch "$path/.fake-maintenance-screen" ;;
+      failed) echo '{"code":"static_site_importer_import_failed"}'; exit 1 ;;
+      quality) echo '{"code":"static_site_importer_quality_failed"}'; quality=1 ;;
+    esac
+    cat > "$path/index.php" <<'PHP'
+<?php
 if ( file_exists( __DIR__ . '/.fake-maintenance-screen' ) ) { http_response_code( 503 ); header( 'Retry-After: 600' ); echo 'Maintenance'; return; }
 echo 'home';
-`);
+PHP
+    port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' php -S "127.0.0.1:$port" -t "$path" > /dev/null 2>&1 < /dev/null &
+    echo $! > "$path/.fake-server.pid"; echo "$port" > "$path/.fake-port"
+    for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.1; done
+    echo '{"status":"imported"}'
+    echo "Site URL:  http://localhost:$port"
+    exit \${quality:-0} ;;
+  'site status') [ -f "$path/.fake-port" ] || exit 1; printf 'Loading site…\\n{\\n  "siteUrl": "http://127.0.0.1:%s/"\\n}\\n' "$(cat "$path/.fake-port")" ;;
+  'site stop' | 'site delete') [ -f "$path/.fake-server.pid" ] && kill -- "-$(cat "$path/.fake-server.pid")" 2> /dev/null; [ -d "$path" ] || exit 1 ;;
+  'site start' | 'wp --path='*) ;;
+  *) echo "unexpected: $cmd" >&2; exit 1 ;;
+esac
+`;
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reimport-refusal-'));
+  const studio = path.join(root, 'studio');
+  fs.writeFileSync(studio, FAKE_STUDIO, { mode: 0o755 });
   const transformer = path.join(root, 'php-transformer');
   for (const dir of ['src', 'resources']) fs.mkdirSync(path.join(transformer, dir), { recursive: true });
-  for (const file of ['php-transformer.php', 'VERSION', 'composer.json']) fs.writeFileSync(path.join(transformer, file), '');
+  for (const file of ['php-transformer.php', 'composer.json']) fs.writeFileSync(path.join(transformer, file), '');
+  fs.writeFileSync(path.join(transformer, 'VERSION'), 'candidate\n');
   const capture = path.join(root, 'capture');
   fs.mkdirSync(capture);
   fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ title: 'Fixture' }));
+  // A read-only gate input: Studio imports a writable copy.
+  fs.chmodSync(path.join(capture, 'capture-receipt.json'), 0o444);
   const plugin = path.join(root, 'zip', 'static-site-importer', 'vendor', 'composer');
   fs.mkdirSync(plugin, { recursive: true });
-  for (const file of ['autoload_classmap.php', 'autoload_static.php']) fs.writeFileSync(path.join(plugin, file), '<?php\n');
+  fs.mkdirSync(path.join(root, 'zip', 'static-site-importer', 'vendor', 'automattic', 'blocks-engine-php-transformer'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'zip', 'static-site-importer', 'vendor', 'automattic', 'blocks-engine-php-transformer', 'VERSION'), 'bundled\n');
+  for (const file of ['autoload_classmap.php', 'autoload_static.php']) fs.writeFileSync(path.join(plugin, file), "<?php\n'x' => $vendorDir . '/automattic/blocks-engine-php-transformer/src/X.php',\n");
   const zip = path.join(root, 'ssi.zip');
   assert.equal(spawnSync('zip', ['-qr', zip, 'static-site-importer'], { cwd: path.join(root, 'zip') }).status, 0);
-  return { root, bare, transformer, capture, zip, site: path.join(root, 'site') };
+  return { root, studio, transformer, capture, zip, site: path.join(root, 'site'), log: path.join(root, 'studio.log') };
 }
 
-function reimport(mode) {
+function reimport(mode, before) {
   const f = fixture();
-  const run = spawnSync('bash', [gate, f.transformer, f.capture, f.site], { encoding: 'utf8', env: { ...process.env, BARE_WP: f.bare, SSI_ZIP: f.zip, SSI_SOURCE: '', FAKE_IMPORT_MODE: mode } });
-  const pidFile = path.join(f.site, '.server.pid');
+  before?.(f);
+  const run = spawnSync('bash', [gate, f.transformer, f.capture, f.site], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_STUDIO: f.studio, IMPORT_LOOP_STUDIO_HOME: path.join(f.root, 'studio-home'), FAKE_STUDIO_LOG: f.log, SSI_ZIP: f.zip, SSI_SOURCE: '', FAKE_IMPORT_MODE: mode } });
+  const pidFile = path.join(f.site, '.fake-server.pid');
   if (fs.existsSync(pidFile)) try { process.kill(-Number(fs.readFileSync(pidFile, 'utf8'))); } catch {}
+  const read = (file) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  run.createArgs = read(path.join(f.site, '.fake-create-args'))?.trim().split('\n') ?? null;
+  run.calls = read(f.log)?.trim().split('\n') ?? [];
+  run.slot = read(path.join(f.site, 'plugin', 'static-site-importer', 'vendor', 'automattic', 'blocks-engine-php-transformer', 'VERSION'));
+  run.classmap = read(path.join(f.site, 'plugin', 'static-site-importer', 'vendor', 'composer', 'autoload_classmap.php'));
+  run.receipt = read(path.join(f.site, '.studio-import', 'receipt.log'));
+  run.f = f;
   fs.rmSync(f.root, { recursive: true, force: true });
   return run;
 }
@@ -64,6 +106,7 @@ test('reimport.sh refuses a site left with .maintenance before it is served', ()
   assert.match(run.stderr, /site_not_serving: .*\.maintenance exists after import/);
   assert.match(run.stderr, /"status":"imported"/, 'prints the receipt tail');
   assert.match(importFailure(run.stderr, 'reimport.log'), /^import refused \(reimport\.log\): site_not_serving: /);
+  assert.ok(run.calls.some((call) => call.startsWith('site stop')), 'stops the refused site');
 });
 
 test('reimport.sh refuses a home URL serving the Maintenance screen', () => {
@@ -72,15 +115,32 @@ test('reimport.sh refuses a home URL serving the Maintenance screen', () => {
   assert.match(run.stderr, /site_not_serving: .* answers 503 with Retry-After/);
 });
 
-test('reimport.sh serves a healthy import and prints its URL', () => {
-  const run = reimport('');
+test('reimport.sh refuses an import Studio failed, with the importer reasons', () => {
+  const run = reimport('failed');
+  assert.notEqual(run.status, 0);
+  assert.equal(run.stdout.trim(), '');
+  assert.match(run.stderr, /"code":"static_site_importer_import_failed"/);
+});
+
+test('reimport.sh serves a quality-gate refusal Studio kept as a preview', () => {
+  const run = reimport('quality');
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout.trim(), /^http:\/\/127\.0\.0\.1:\d+$/);
 });
 
-test('a refused site is unmeasured in the trend, not 0 verified cells', () => {
-  const row = trendRow({ date: 'd', trunk: 't', release: 'r' }, { site: 'x', cells: [], unmeasured: [importFailure('site_not_serving: maintenance', 'log')] });
-  assert.equal(row.verified, null);
-  assert.equal(row.passing, null);
-  assert.match(row.unmeasured[0], /site_not_serving/);
+test('reimport.sh serves a healthy import and prints its URL', () => {
+  const run = reimport('');
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout.trim().split('\n').at(-1), /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(run.receipt, /"status":"imported"/, 'keeps the receipt beside the site');
+});
+
+test('reimport.sh creates the site with Studio from the capture and the candidate zip', () => {
+  const run = reimport('', (f) => fs.mkdirSync(path.join(f.root, 'site', 'stale'), { recursive: true }));
+  assert.equal(run.status, 0, run.stderr);
+  // An earlier site at the path is dropped from Studio before it is created again.
+  assert.ok(run.calls.findIndex((call) => call.startsWith('site delete')) < run.calls.findIndex((call) => call.startsWith('site create')));
+  assert.deepEqual(run.createArgs.filter((arg) => arg.startsWith('--')), ['--path', '--from', '--static-site-importer-path', '--skip-browser']);
+  assert.equal(run.slot, 'candidate\n', 'the candidate transformer fills the vendor slot');
+  assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
 });

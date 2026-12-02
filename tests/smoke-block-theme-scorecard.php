@@ -9,6 +9,7 @@ require_once __DIR__ . '/../includes/class-static-site-importer-block-theme-scor
 require_once __DIR__ . '/../includes/class-static-site-importer-import-report.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-diagnostic-projection.php';
 require_once __DIR__ . '/../includes/class-static-site-importer-interaction-inventory.php';
+require_once __DIR__ . '/../includes/class-static-site-importer-stylesheet-diagnostics.php';
 foreach ( array( 'report-diagnostics', 'diagnostic-loss-classes', 'visual-parity-oracle' ) as $ssi_class ) { require_once __DIR__ . '/../includes/class-static-site-importer-' . $ssi_class . '.php'; }
 function get_post( $id ) { return $GLOBALS['scorecard_posts'][ $id ] ?? null; }
 function scorecard_assert( $condition, $message ) { if ( ! $condition ) { throw new RuntimeException( $message ); } }

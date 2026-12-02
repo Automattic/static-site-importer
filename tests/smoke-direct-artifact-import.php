@@ -358,7 +358,11 @@ file_put_contents( $report_request_path, wp_json_encode( array(
 	'slug' => 'report-budget-regression',
 	'source' => array( 'type' => 'files', 'ref' => 'request-bundle:report-capture' ),
 ) ) );
-$report_request = static_site_importer_cli_import_input( array(), array( 'request' => $report_request_path ) );
+$flags          = array( 'request' => $report_request_path );
+$report_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $report_result = $drive_apply( $report_request );
 $assert( ! empty( $report_result['success'] ) && empty( $report_result['continuation'] ), 'declared 11 MiB interaction-states.json must import through the public request-bundle path: ' . wp_json_encode( $report_result ) );
 echo "PASS: declared 11 MiB interaction-states.json imports\n";
@@ -389,7 +393,11 @@ file_put_contents( $asset_request_path, wp_json_encode( array(
 	'slug' => 'asset-report-budget-regression',
 	'source' => array( 'type' => 'files', 'ref' => 'request-bundle:asset-capture' ),
 ) ) );
-$asset_request = static_site_importer_cli_import_input( array(), array( 'request' => $asset_request_path ) );
+$flags         = array( 'request' => $asset_request_path );
+$asset_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_array( $asset_request ), 'asset receipt request must resolve: ' . wp_json_encode( $asset_request ) );
 $asset_result = $drive_apply( $asset_request );
 $assert( ! empty( $asset_result['success'] ) && empty( $asset_result['continuation'] ), 'declared 11 MiB capture-receipt.json with a valid asset record must import: ' . wp_json_encode( $asset_result ) );
@@ -413,7 +421,11 @@ file_put_contents( $report_root . '/capture-receipt.json', wp_json_encode( array
 	'reports' => array(),
 ) ) );
 copy( $report_root . '/interaction-states.json', $report_root . '/website/interaction-states.json' );
-$undeclared_result = static_site_importer_cli_import_input( array(), array( 'request' => $report_request_path ) );
+$flags             = array( 'request' => $report_request_path );
+$undeclared_result = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_wp_error( $undeclared_result ) && 'static_site_importer_cli_request_bundle_file_too_large' === $undeclared_result->get_error_code(), 'undeclared textual payload of the same size must still be refused: ' . wp_json_encode( $undeclared_result ) );
 echo "PASS: undeclared 11 MiB textual payload is refused\n";
 $GLOBALS['ssi_direct_mutations'] = 0;
@@ -576,7 +588,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 // Keep this run in-process; the fake WP-CLI worker below covers process fanout.
 $original_argv_zero = $_SERVER['argv'][0] ?? null;
 unset( $_SERVER['argv'][0] );
-$clean_receipt = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+$clean_receipt = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 if ( null !== $original_argv_zero ) {
 	$_SERVER['argv'][0] = $original_argv_zero;
 }
@@ -607,7 +619,7 @@ $assert( $canonical_compiled( $GLOBALS['ssi_direct_compiled_results'][0] ) === $
 
 $original_argv_zero = $_SERVER['argv'][0] ?? null;
 unset( $_SERVER['argv'][0] );
-$no_worker_receipt = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+$no_worker_receipt = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 if ( null === $original_argv_zero ) {
 	unset( $_SERVER['argv'][0] );
 } else {
@@ -693,7 +705,11 @@ foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1
 		$request['import_deadline_seconds'] = $deadline;
 	}
 	$path = static_site_importer_cli_write_step_request( $request );
-	$request = static_site_importer_cli_import_input( array(), array( 'request' => $path ) );
+	$flags   = array( 'request' => $path );
+	$request = Static_Site_Importer_Import_Command::prepare_request(
+		Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+		$flags
+	);
 	unlink( $path );
 	if ( 'absent' !== $deadline && ( ! is_numeric( $deadline ) || ! is_finite( (float) $deadline ) || $deadline <= 0 ) ) {
 		$assert( is_wp_error( $request ) && 'static_site_importer_invalid_import_deadline' === $request->get_error_code(), 'CLI rejects invalid request deadline: ' . wp_json_encode( $deadline ) );
@@ -705,9 +721,13 @@ foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1
 		if ( empty( $result['continuation'] ) ) {
 			break;
 		}
-		$request = static_site_importer_cli_next_import_input( $request, $result );
+		$request = Static_Site_Importer_Import_Command::next_input( $request, $result );
 		$path = static_site_importer_cli_write_step_request( $request );
-		$request = static_site_importer_cli_import_input( array(), array( 'request' => $path ) );
+		$flags   = array( 'request' => $path );
+		$request = Static_Site_Importer_Import_Command::prepare_request(
+			Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+			$flags
+		);
 		unlink( $path );
 	} while ( ++$steps < 10 );
 	$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $result['plan']['diagnostics'] ?? array() );
@@ -1338,18 +1358,18 @@ $original_argv_zero = $_SERVER['argv'][0] ?? null;
 $original_memory_limit = ini_get( 'memory_limit' );
 ini_set( 'memory_limit', '384M' );
 $_SERVER['argv'][0] = $worker_script;
-$process_fanout = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'a', 64 ), array( array( $worker_events, 'one' ), array( $worker_events, 'two' ), array( $worker_events, 'three' ) ) );
+$process_fanout = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'a', 64 ), array( array( $worker_events, 'one' ), array( $worker_events, 'two' ), array( $worker_events, 'three' ) ) );
 $events = file( $worker_events, FILE_IGNORE_NEW_LINES );
 $starts = array_slice( is_array( $events ) ? $events : array(), 0, 3 );
 sort( $starts, SORT_STRING );
 $assert( true === $process_fanout && array( 'start:one', 'start:three', 'start:two' ) === $starts, 'the CLI fan-out adapter must start every bounded worker before waiting for completion' );
 $bounded_events = $test_root . '/worker-events-bounded.log';
-$bounded_fanout = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'e', 64 ), array( array( $bounded_events, 'one' ), array( $bounded_events, 'two' ), array( $bounded_events, 'three' ) ), 2 );
+$bounded_fanout = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'e', 64 ), array( array( $bounded_events, 'one' ), array( $bounded_events, 'two' ), array( $bounded_events, 'three' ) ), 2 );
 $bounded_log    = (array) file( $bounded_events, FILE_IGNORE_NEW_LINES );
 $third_start    = array_search( 'start:three', $bounded_log, true );
 $first_end      = min( array_keys( array_filter( $bounded_log, static fn ( string $event ): bool => str_starts_with( $event, 'end:' ) ) ) ?: array( PHP_INT_MAX ) );
 $assert( true === $bounded_fanout && array( 'start:one', 'start:two' ) === ( static function ( array $first ): array { sort( $first, SORT_STRING ); return $first; } )( array_slice( $bounded_log, 0, 2 ) ) && false !== $third_start && $third_start > $first_end, 'a bounded CLI fan-out starts the first shards together and dispatches the next shard only when a worker frees up: ' . implode( ' ', $bounded_log ) );
-$process_failure = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'b', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'fail' ) ) );
+$process_failure = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'b', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'fail' ) ) );
 $assert( is_wp_error( $process_failure ) && 'static_site_importer_direct_artifact_worker_process_failed' === $process_failure->get_error_code(), 'the CLI fan-out adapter must surface a nonzero worker exit as a structured compile failure' );
 $assert( is_wp_error( $process_failure ) && 'Compile worker 2 of 2 exited with status 2: Fatal error:  Allowed memory size of 402653184 bytes exhausted in /srv/wp/blocks.php on line 12.' === $process_failure->get_error_message(), 'a failed CLI worker must name itself, its status and its fatal in the error message, not only that some worker failed' );
 $worker_public = Static_Site_Importer_Public_Error_Projection::project_public_error_message(
@@ -1367,20 +1387,20 @@ $worker_public = Static_Site_Importer_Public_Error_Projection::project_public_er
 	)
 );
 $assert( 'Materialization failed (static_site_importer_direct_artifact_worker_process_failed): Compile worker 2 of 2 exited with status 2: Fatal error: Allowed memory size of 402653184 bytes exhausted in [path] on line 12.' === $worker_public, 'the worker failure must reach the public failure message with its path redacted: ' . $worker_public );
-$assert( 'Fatal error:  Uncaught TypeError: bad block' === static_site_importer_cli_worker_failure_cause( "notice one\nPHP Fatal error:  Uncaught TypeError: bad block\nStack trace:\n#0 {main}", '' ), 'the cause is the fatal line, not the stack trace after it' );
-$assert( 'last words' === static_site_importer_cli_worker_failure_cause( '', "noise\nlast words\n" ), 'without stderr the cause falls back to the last stdout line' );
-$assert( '' === static_site_importer_cli_worker_failure_cause( '', '' ), 'a silent worker has no cause to report' );
+$assert( 'Fatal error:  Uncaught TypeError: bad block' === Static_Site_Importer_Compile_Workers::failure_cause( "notice one\nPHP Fatal error:  Uncaught TypeError: bad block\nStack trace:\n#0 {main}", '' ), 'the cause is the fatal line, not the stack trace after it' );
+$assert( 'last words' === Static_Site_Importer_Compile_Workers::failure_cause( '', "noise\nlast words\n" ), 'without stderr the cause falls back to the last stdout line' );
+$assert( '' === Static_Site_Importer_Compile_Workers::failure_cause( '', '' ), 'a silent worker has no cause to report' );
 $worker_warning = WP_CLI::$warnings[0] ?? '';
 $assert( 1 === count( WP_CLI::$warnings ) && str_contains( $worker_warning, 'Compile worker 2 exited with status 2.' ) && str_contains( $worker_warning, "Stderr:\nworker failure" ) && str_contains( $worker_warning, "Stdout:\nworker output" ) && strlen( $worker_warning ) <= 1100, 'a failed CLI worker must emit one bounded operator diagnostic with its exit status, stderr, and stdout' );
-$killed_failure = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'c', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'kill' ) ) );
+$killed_failure = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'c', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'kill' ) ) );
 $assert( is_wp_error( $killed_failure ) && 'Compile worker 2 of 2 was killed by signal 9 (likely out of memory).' === $killed_failure->get_error_message(), 'a SIGKILLed CLI worker must report the signal, not status -1 or a deprecation line: ' . ( is_wp_error( $killed_failure ) ? $killed_failure->get_error_message() : '' ) );
 $kill_starts = array_values( array_filter( (array) file( $worker_events, FILE_IGNORE_NEW_LINES ), static fn ( string $event ): bool => 'start:kill' === $event ) );
 $assert( 2 === count( $kill_starts ) && str_contains( implode( "\n", WP_CLI::$warnings ), 'Compile worker 2 was killed by signal 9 (likely out of memory); retrying its shard on its own.' ), 'a SIGKILLed CLI worker shard must be retried on its own before the import fails with the out-of-memory cause' );
 WP_CLI::$warnings = array();
-$oom_recovered    = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'd', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'oom-once' ) ) );
+$oom_recovered    = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'd', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'oom-once' ) ) );
 $assert( true === $oom_recovered && 1 === count( WP_CLI::$warnings ) && str_contains( WP_CLI::$warnings[0], 'retrying its shard on its own' ), 'a shard whose worker was killed for memory alongside its siblings must complete when retried on its own' );
-$assert( 'Fatal error: boom' === static_site_importer_cli_worker_failure_cause( "Fatal error: boom\nDeprecated: noise on line 369\nPHP Notice:  more noise", '' ), 'deprecation and notice lines never win as the failure cause' );
-$assert( 'last words' === static_site_importer_cli_worker_failure_cause( "Deprecated: noise", "last words" ), 'a stream holding only deprecations falls through to the next stream' );
+$assert( 'Fatal error: boom' === Static_Site_Importer_Compile_Workers::failure_cause( "Fatal error: boom\nDeprecated: noise on line 369\nPHP Notice:  more noise", '' ), 'deprecation and notice lines never win as the failure cause' );
+$assert( 'last words' === Static_Site_Importer_Compile_Workers::failure_cause( "Deprecated: noise", "last words" ), 'a stream holding only deprecations falls through to the next stream' );
 $assert( str_contains( static_site_importer_cli_invalid_step_message( (object) array( 'return_code' => 137, 'stderr' => "Deprecated: noise\nKilled" ) ), 'code 137 (killed by signal 9, likely out of memory) without a JSON response. Killed' ), 'a 137 fresh runtime must name the likely out-of-memory kill and drop deprecation noise' );
 ini_set( 'memory_limit', $original_memory_limit );
 if ( null === $original_argv_zero ) {
@@ -1445,7 +1465,7 @@ echo json_encode(array("success" => file_exists($argv[1]))) . "\\n";
 $_SERVER['argv'][0] = $progress_child;
 $child_progress = array();
 $acknowledge = static function ( array $result ) use ( &$child_progress, $progress_ack ): void {
-	$child_progress[] = static_site_importer_cli_import_progress( $result, 1, microtime( true ), 'heartbeat' );
+	$child_progress[] = Static_Site_Importer_Import_Command::progress( $result, 1, microtime( true ), 'heartbeat' );
 	touch( $progress_ack );
 };
 add_action( 'static_site_importer_direct_artifact_progress', $acknowledge );
@@ -1488,7 +1508,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 		) );
 	},
 );
-static_site_importer_cli_run_import_host(
+Static_Site_Importer_Import_Command::run_host(
 	$progress_input,
 	static function ( array $request ) use ( &$step_returned ): array {
 		$result = Static_Site_Importer_Canonical_Import_Service::import( $request );
@@ -1547,7 +1567,7 @@ $assert( array( 1, 1, 1, 1, 1, 1 ) === array_values( $sized['artifact_run']['wor
 // A single inline page used to skip preparation and propagate the dependency
 // manager's pending_fresh_runtime WP_Error as a terminal canonical failure.
 $pending_results = array();
-$pending_receipt = static_site_importer_cli_run_import_host(
+$pending_receipt = Static_Site_Importer_Import_Command::run_host(
 	array(
 		'operation' => 'apply',
 		'slug' => 'pending-fresh-runtime',
@@ -1603,7 +1623,11 @@ file_put_contents( $capture_request_path, wp_json_encode( array(
 		'metadata' => array( 'reports' => $capture_receipt['reports'] ),
 	),
 ) ) );
-$capture_request = static_site_importer_cli_import_input( array(), array( 'request' => $capture_request_path ) );
+$flags           = array( 'request' => $capture_request_path );
+$capture_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_array( $capture_request ), 'capture request-bundle must resolve' );
 $capture_result = $drive_apply( $capture_request );
 $assert( empty( $capture_result['continuation'] ) && ! empty( $capture_result['success'] ), 'capture request-bundle must compile and materialize' );

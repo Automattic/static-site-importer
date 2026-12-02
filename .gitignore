@@ -8,3 +8,6 @@ assets/host-acceptance/
 # Patch-tool leftovers
 *.orig
 *.rej
+
+# The import loop's Studio CLI (lab/import-loop/tools.sh, studio.sh)
+.studio-cli

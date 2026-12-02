@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck } from './corpus-check.mjs';
 import { metricSummary } from './corpus-metrics.mjs';
-import { CORPUS_CONTEXT, mergedHead, repoClone } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, repoClone } from './lib.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,11 +37,10 @@ export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, s
 // Whether a pull request's changed files reach the candidate the corpus imports with.
 export const touchesCandidate = (files, paths) => (files || []).some(({ path: file }) => paths.some((p) => file === p || file.startsWith(`${p}/`)));
 
-const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8', maxBuffer: 64 << 20 });
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // Blocks Engine trunk tip, the latest importer release and a bare WordPress,
-// as both corpus cadences (this one and corpus-trunk.mjs) measure them.
+// as the corpus measures every head against them.
 export function trunkSetup(runsDir, workName = 'corpus-pr') {
   const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
   const runs = path.resolve(runsDir), work = path.join(runs, workName);
@@ -54,9 +53,7 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
   if (!fs.existsSync(trunkDir)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), clone('blocks-engine'), trunk, trunk, trunkDir, ...be.candidate.paths]);
   const zip = path.join(work, 'static-site-importer.zip');
   const release = execFileSync('bash', [path.join(here, 'ssi-release.sh'), zip], { encoding: 'utf8', env: { ...process.env, SSI_ZIP: '' } }).trim().split('\n').pop();
-  const bare = process.env.BARE_WP ? path.resolve(process.env.BARE_WP) : path.join(work, 'bare-wp');
-  execFileSync('bash', [path.join(here, 'gates', 'bare-wp.sh'), bare], { stdio: ['ignore', 'ignore', 'inherit'] });
-  const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip, bare_wp: bare } };
+  const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip } };
   return { repos, work, clone, tip, trunk, release, triage };
 }
 

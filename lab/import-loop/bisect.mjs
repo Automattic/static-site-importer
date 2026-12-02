@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { args } from './lib.mjs';
+import { args, gh } from './lib.mjs';
 import { occurrences } from './progress.mjs';
 import { bisectSearch, bisectSkip } from './bisect-search.mjs';
 
@@ -62,7 +62,7 @@ if (skip) {
           const dir = path.join(work, commit);
           fs.mkdirSync(dir, { recursive: true });
           const config = path.join(dir, 'probe.json');
-          fs.writeFileSync(config, JSON.stringify({ commit, dir, clone: path.resolve(args['blocks-engine']), paths: repos['blocks-engine'].candidate.paths, reimport: { capture: fs.realpathSync(path.join(args.source, new URL(current.url).hostname)), ssi_zip: path.resolve(args['ssi-zip']), bare_wp: path.join(path.dirname(work), 'bare-wp') }, source: path.resolve(args.source), url: current.url, signatures }));
+          fs.writeFileSync(config, JSON.stringify({ commit, dir, clone: path.resolve(args['blocks-engine']), paths: repos['blocks-engine'].candidate.paths, reimport: { capture: fs.realpathSync(path.join(args.source, new URL(current.url).hostname)), ssi_zip: path.resolve(args['ssi-zip']) }, source: path.resolve(args.source), url: current.url, signatures }));
           await new Promise((resolve, reject) => {
             const log = fs.openSync(path.join(dir, 'probe.log'), 'w');
             const child = spawn(process.execPath, [new URL('./bisect-probe.mjs', import.meta.url).pathname, '--config', config], { stdio: ['ignore', log, log], timeout: 45 * 60_000 });
@@ -99,7 +99,7 @@ if (skip) {
       let culprit;
       if (result.status === 'complete') {
         const subject = git('show', '-s', '--format=%s', result.commit);
-        const number = subject.match(/\(#(\d+)\)$/)?.[1] || JSON.parse(execFileSync('gh', ['api', `repos/${repo}/commits/${result.commit}/pulls`], { encoding: 'utf8' }))[0]?.number;
+        const number = subject.match(/\(#(\d+)\)$/)?.[1] || JSON.parse(gh('api', `repos/${repo}/commits/${result.commit}/pulls`))[0]?.number;
         if (!number) throw new Error('culprit PR not found');
         culprit = { commit: result.commit, pr: `https://github.com/${repo}/pull/${number}`, diff_stat: git('show', '--format=', '--stat', result.commit) };
       }
