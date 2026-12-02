@@ -465,7 +465,7 @@ site is replayed a second time, and only cells that fail both replays count.
   machine on the `corpus-pr.json` cadence:
 
 ```sh
-homeboy workflow run lab/import-loop/corpus-pr.json \
+IMPORT_LOOP_STUDIO= IMPORT_LOOP_STUDIO_HOME= homeboy workflow run lab/import-loop/corpus-pr.json \
   --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
   --input sites=agency,bizcasual,bolt-lumen,sdnunca
 ```
@@ -474,6 +474,8 @@ Like the loop, each run first pins the tools at `origin/main` of the `tools`
 checkout (`tools.sh`), so merged tool changes apply on the next run without
 updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
+Homeboy refuses a declared environment name that is unset where the workflow
+is admitted; empty selects the default Studio CLI and home (`studio.sh`).
 Each head is measured once, most recently updated first, up to `max` per run.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
