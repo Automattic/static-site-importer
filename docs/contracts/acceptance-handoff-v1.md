@@ -30,14 +30,16 @@ new_post}, pass}` (optional `differences` names failing landmarks). The adjacent
 schema defines `authoringCluster` and `authoringLandmarks` for this artifact.
 Clusters are post type × actual served template, plus taxonomy × served archive
 template. Pages are included. Template identity is observed on the frontend,
-not inferred from an empty `_wp_page_template` assignment. A page served by
-`front-page` is excluded because a freshly published page does not enter that
-lifecycle. The import loop records `authoring_parity_status` as `not_applicable`
-only when the browser observed and excluded every baseline and the recorded
-comparison array is empty. It records `measured` when comparisons are present
-(regardless of whether they pass). An empty inventory, missing probe evidence,
-or a mismatch between the recorded and observed comparison counts is
-`unverified`. The promotion handoff still requires at least one passing cluster.
+not inferred from an empty `_wp_page_template` assignment. The static front
+page is excluded only when WordPress identifies the served request as that
+page. A freshly published page cannot enter that lifecycle, but another page
+using the same template remains a baseline. The import loop records
+`authoring_parity_status` as `not_applicable` only when the browser observed
+and excluded every baseline and the recorded comparison array is empty. It
+records `measured` when comparisons are present (regardless of whether they
+pass). An empty inventory, missing probe evidence, or a mismatch between the
+recorded and observed comparison counts is `unverified`. The promotion handoff
+still requires at least one passing cluster.
 
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh

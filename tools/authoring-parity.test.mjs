@@ -126,27 +126,30 @@ test('authoring parity distinguishes an excluded static front page from a missin
         if (operation === 'record') recorded = evidence;
         if (operation === 'create') created.push(sibling.id);
         const values = {
-          // The served template is authoritative; older endpoints do not
-          // expose page_on_front. Do not create a normal-page probe for Home.
+          // Home is excluded by the served front-page identity, not by the
+          // template slug or by its position in the inventory.
           list: { posts: [
             { id: 1, type: 'page', url: 'http://parity.test/', title: 'Home' },
             { id: 2, type: 'page', url: 'http://parity.test/about', title: 'About' },
             { id: 3, type: 'page', url: 'http://parity.test/contact', title: 'Contact' },
-          ].slice(0, { mixed: 3, front: 1, empty: 0 }[inventory]), terms: [] },
+            { id: 4, type: 'page', url: 'http://parity.test/landing', title: 'Landing' },
+          ].slice(0, { mixed: 4, front: 1, frontWithPageTemplate: 1, empty: 0 }[inventory]), terms: [] },
           create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' },
         };
         return route.fulfill({ json: values[operation] ?? true });
       }
       const path = new URL(request.url()).pathname;
       const served = {
-        '/': ['Home', 'theme//front-page', 'margin:0 auto;width:672px'],
+        '/': ['Home', inventory === 'frontWithPageTemplate' ? 'theme//page' : 'theme//front-page', 'margin:0 auto;width:672px'],
         '/about': ['About', 'theme//page', 'margin-left:120px;width:576px'],
         '/contact': ['Contact', 'theme//page-contact', 'margin-left:120px;width:576px'],
+        '/landing': ['Landing', 'theme//front-page', 'margin-left:120px;width:576px'],
         '/probe': ['Authoring parity probe', 'theme//authored-page', 'margin-left:120px;width:576px'],
       }[path];
       if (!served) return route.fulfill({ status: 404, body: '' });
       const [title, template, column] = served;
-      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="${template}"><body style="margin:0"><main><h1>${title}</h1><p style="${column}">Body</p></main>` });
+      const frontPage = path === '/' ? ' data-front-page-id="1"' : '';
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="${template}"${frontPage}><body style="margin:0"><main><h1>${title}</h1><p style="${column}">Body</p></main>` });
     });
     // The route handler stands in for the disposable WordPress endpoint.
     // Read its recorded evidence through the same collector used by the loop.
@@ -163,11 +166,15 @@ test('authoring parity distinguishes an excluded static front page from a missin
     assert.deepEqual(created, []);
     await assert.rejects(collect(() => undefined), /Missing recorded authoring parity evidence/);
 
+    inventory = 'frontWithPageTemplate';
+    assert.deepEqual(await collect(), { status: 'not_applicable', evidence: [] });
+    assert.deepEqual(created, []);
+
     inventory = 'mixed';
     const { status, evidence: mixedEvidence } = await collect();
     assert.equal(status, 'measured');
-    assert.deepEqual(created, [2, 3]);
-    assert.deepEqual(mixedEvidence.map(row => [row.cluster, row.pass]), [['page × theme//page', true], ['page × theme//page-contact', true]]);
+    assert.deepEqual(created, [2, 3, 4]);
+    assert.deepEqual(mixedEvidence.map(row => [row.cluster, row.pass]), [['page × theme//page', true], ['page × theme//page-contact', true], ['page × theme//front-page', true]]);
     assert.equal(authoringParityPasses(mixedEvidence), true);
     await assert.rejects(collect(() => mixedEvidence.slice(0, 1)), /Inconsistent recorded authoring parity evidence/);
     await assert.rejects(collect(() => []), /Inconsistent recorded authoring parity evidence/);
