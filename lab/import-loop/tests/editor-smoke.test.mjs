@@ -149,7 +149,9 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
   const images = [[38, 92, 160], [196, 84, 52]].map((rgb, i) => {
     const file = path.join(root, `smoke-${i + 1}.png`);
     png(file, rgb);
-    const id = Number(wp('media', 'import', file, '--porcelain'));
+    const imported = wp('media', 'import', file, '--porcelain');
+    const id = Number(imported);
+    assert.ok(Number.isInteger(id) && id > 0, `media import printed an attachment id: ${JSON.stringify(imported)}`);
     return { id, url: wp('eval', `echo wp_get_attachment_url( ${id} );`) };
   });
   // Created as the administrator, as an import is: the broken page's <style> needs unfiltered_html.
