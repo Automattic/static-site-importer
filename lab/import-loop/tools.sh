@@ -54,12 +54,16 @@ if [ -z "${IMPORT_LOOP_TOOLS_PINNED:-}" ] && ! cmp -s "$0" "$own"; then
 fi
 # The pin's Studio CLI: the newest wp-studio release when the pin is made, kept
 # for the pin's life. Shared per version, installed as dependencies are.
+# Triage hands the install to Cook as a gate input, which must hold only regular
+# files and directories: --no-bin-links leaves out node_modules/.bin symlinks
+# (studio.sh runs main.mjs directly). The -nb directory name keeps an earlier
+# install that has them from being reused.
 if [ -z "${IMPORT_LOOP_STUDIO:-}" ] && [ ! -e "$pinned/.studio-cli/node_modules/wp-studio/dist/cli/main.mjs" ]; then
   version=$(npm view wp-studio version)
-  studio="$runs/loops/studio-$version"
+  studio="$runs/loops/studio-$version-nb"
   if [ ! -e "$studio/node_modules/wp-studio/dist/cli/main.mjs" ]; then
     staged="$studio.tmp.$$"
-    npm install --silent --no-audit --no-fund --prefix "$staged" "wp-studio@$version" || { rm -rf "$staged"; exit 1; }
+    npm install --silent --no-audit --no-fund --no-bin-links --prefix "$staged" "wp-studio@$version" || { rm -rf "$staged"; exit 1; }
     rename "$staged" "$studio" || rm -rf "$staged"
   fi
   ln -sfn "$studio" "$pinned/.studio-cli"
