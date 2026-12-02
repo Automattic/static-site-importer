@@ -50,7 +50,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           IMPORT_LOOP_EDITOR_SMOKE: require
-        run: node --test lab/import-loop/tests/editor-smoke.test.mjs
+        # Every loop site is a Studio site, made with the loop's Studio CLI (studio.sh).
+        run: |
+          npm install --prefix .studio-cli --no-save --no-audit --no-fund wp-studio@latest
+          node --test lab/import-loop/tests/editor-smoke.test.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

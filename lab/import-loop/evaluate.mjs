@@ -6,6 +6,7 @@ import { args } from './lib.mjs';
 import { checkImport } from './checks.mjs';
 import { UNCHECKED } from './progress.mjs';
 import { captureProvenance } from './provenance.mjs';
+import { studio } from './studio.mjs';
 // Workflow pass directories are <slug>-pN-eval. Persist real progress
 // automatically between live imports, including unchanged blocker counts.
 if (!args.before && args.out) {
@@ -15,9 +16,9 @@ if (!args.before && args.out) {
     if (fs.existsSync(prior)) args.before = prior;
   }
 }
-// The import's server does not outlive a runner restart: serve the site again
-// at the same URL before measuring it (a no-op while it answers).
-if (args.site && fs.existsSync(path.join(args.site, '.serve.sh'))) execFileSync('bash', [path.join(args.site, '.serve.sh')], { stdio: 'inherit', timeout: 120_000 });
+// The import's server does not outlive a runner restart: start the Studio site
+// again, at the same URL, before measuring it (a no-op while it runs).
+if (args.site && fs.existsSync(path.join(args.site, 'wp-config.php'))) studio('site', 'start', '--path', args.site, '--skip-browser', '--skip-log-details');
 // A capture that deferred its compare reference (`captureOptions.deferReference`,
 // as Studio captures with `studio create --from … --keep-source`) declares its
 // reference cells but froze none. Freeze them once, into the kept capture, with

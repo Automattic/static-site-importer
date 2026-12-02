@@ -1,21 +1,19 @@
 // End-to-end smoke test for the editor checks themselves (editor.mjs): a
-// disposable WordPress, provisioned and served as every gate site is
-// (gates/bare-wp.sh, gates/serve.sh), with a block theme whose header and
+// disposable Studio site, created and served as every loop site is
+// (studio.sh), with a block theme whose header and
 // footer are shared template parts. A known-good page must pass every
 // `editor_*` check; a deliberately broken page must fail the checks that
 // cover its defects. A Gutenberg change that breaks a check (an accessible
 // name, a dialog, load timing) then fails here instead of filing a false
 // blocker against every imported site.
 //
-// Skips, with the reason, when PHP with SQLite, the WordPress download or
-// Chromium is unavailable. IMPORT_LOOP_EDITOR_SMOKE=require turns a skip into
-// a failure (CI). IMPORT_LOOP_BARE_WP reuses an existing bare-wp.sh install;
-// otherwise one is provisioned once under the OS temp directory.
+// Skips, with the reason, when the loop's Studio CLI (studio.sh: tools.sh's
+// install or IMPORT_LOOP_STUDIO), its site or Chromium is unavailable.
+// IMPORT_LOOP_EDITOR_SMOKE=require turns a skip into a failure (CI).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -23,31 +21,24 @@ import { chromium } from 'playwright';
 import { editorPages } from '../editor.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 
-const loop = path.resolve(new URL('..', import.meta.url).pathname);
+const studio = path.resolve(new URL('../studio.sh', import.meta.url).pathname);
 const REQUIRED = process.env.IMPORT_LOOP_EDITOR_SMOKE === 'require';
 
-// What the environment lacks to run the smoke, or null when it can.
-async function unavailable(bare) {
-  const php = spawnSync('php', ['-r', 'exit(extension_loaded("pdo_sqlite") ? 0 : 1);']);
-  if (php.error || php.status !== 0) return 'PHP CLI with pdo_sqlite is unavailable';
+const studioRun = (...argv) => spawnSync(studio, argv, { encoding: 'utf8', timeout: 10 * 60_000 });
+const lastLine = (run) => (run.stderr || run.stdout || run.error?.message || '').trim().split('\n').pop();
+
+// What the environment lacks to run the smoke, or null when it can: creates
+// and starts the Studio site at `site`.
+async function unavailable(site) {
   try { await (await chromium.launch()).close(); } catch (error) {
     return `Chromium cannot launch (npx playwright install chromium): ${String(error.message || error).split('\n')[0]}`;
   }
-  const provision = spawnSync('bash', [path.join(loop, 'gates', 'bare-wp.sh'), bare], { encoding: 'utf8' });
-  if (provision.status !== 0) {
-    // A half-made install would block the next attempt's download.
-    if (!fs.existsSync(path.join(bare, 'bootstrap.php'))) fs.rmSync(bare, { recursive: true, force: true });
-    return `bare-wp.sh could not provision WordPress: ${(provision.stderr || provision.error?.message || '').trim().split('\n').pop()}`;
-  }
+  const version = studioRun('--version');
+  if (version.status !== 0) return `the loop's Studio CLI is unavailable: ${lastLine(version)}`;
+  const create = studioRun('site', 'create', '--path', site, '--skip-browser', '--skip-log-details');
+  if (create.status !== 0) return `Studio could not create a site: ${lastLine(create)}`;
   return null;
 }
-
-const freePort = () => new Promise((resolve, reject) => {
-  const server = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => {
-    const { port } = server.address();
-    server.close(() => resolve(port));
-  });
-});
 
 // A solid-color RGB PNG: two distinct Media Library attachments, so Replace
 // has an unselected one to choose.
@@ -125,38 +116,32 @@ const brokenPage = `<!-- wp:html -->
 `;
 
 test('editor checks pass a known-good page and catch a broken one', { timeout: 15 * 60_000 }, async (t) => {
-  const bare = path.resolve(process.env.IMPORT_LOOP_BARE_WP || path.join(os.tmpdir(), 'ssi-editor-smoke-bare-wp'));
-  const reason = await unavailable(bare);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-editor-smoke-'));
+  const site = path.join(root, 'site');
+  t.after(() => {
+    studioRun('site', 'delete', '--path', site, '--no-files');
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const reason = await unavailable(site);
   if (reason) {
     if (REQUIRED) assert.fail(`IMPORT_LOOP_EDITOR_SMOKE=require, but ${reason}`);
     t.skip(reason);
     return;
   }
 
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-editor-smoke-'));
-  const site = path.join(root, 'site');
-  const wpCli = `php ${bare}/wp-cli.phar`;
-  const port = await freePort();
-  const url = `http://127.0.0.1:${port}`;
-  // As gates/reimport.sh makes a gate site from the bare install.
-  execFileSync('cp', ['-a', bare, site]);
+  const wpCli = `${studio} wp`;
   const wp = wordpressRunner(site, wpCli);
-  wp('option', 'update', 'home', url);
-  wp('option', 'update', 'siteurl', url);
+  const url = JSON.parse(studioRun('site', 'status', '--path', site, '--format', 'json').stdout.replace(/^[^{]*/, '')).siteUrl.replace(/\/$/, '');
+  // As gates/reimport.sh leaves a loop site.
   wp('rewrite', 'structure', '/%postname%/');
   wp('config', 'set', 'AUTOMATIC_UPDATER_DISABLED', 'true', '--raw');
-  t.after(() => {
-    const pid = path.join(site, '.server.pid');
-    if (fs.existsSync(pid)) try { process.kill(-Number(fs.readFileSync(pid, 'utf8'))); } catch {}
-    fs.rmSync(root, { recursive: true, force: true });
-  });
 
   // The active block theme, or the first installed one, with shared header and footer parts.
   const theme = wp('eval', `$fit = fn ( $t ) => $t->is_block_theme() && is_file( $t->get_stylesheet_directory() . '/parts/header.html' ) && is_file( $t->get_stylesheet_directory() . '/parts/footer.html' );
 $active = wp_get_theme();
 if ( $fit( $active ) ) { echo $active->get_stylesheet(); return; }
 foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) { switch_theme( $slug ); echo $slug; return; } }`);
-  assert.ok(theme, 'the bare WordPress ships a block theme with header and footer template parts');
+  assert.ok(theme, 'the Studio site ships a block theme with header and footer template parts');
 
   // Only this test's pages: editorPages checks every published page.
   const existing = wp('post', 'list', '--post_type=page,post', '--post_status=any', '--format=ids');
@@ -182,7 +167,6 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
 wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}' ) ) ) ) );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
-  execFileSync('bash', [path.join(loop, 'gates', 'serve.sh'), site, String(port)], { stdio: ['ignore', 'ignore', 'inherit'] });
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
   const run = async (cells) => {

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { STUDIO_WP, stopSite, useStudio } from './studio.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
@@ -233,9 +234,8 @@ export const predicateEnv = (subject, cell, site) => ({
   ...process.env,
   PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', width: cell.width || 1440, evidence: cell.evidence }),
   WORDPRESS_PATH: site,
-  // Gates run under a private HOME, where `studio wp` cannot find its sites:
-  // the loop passes a WP-CLI that reads the site from its path alone.
-  WP_CLI: args['wp-cli'] || process.env.WP_CLI || 'studio wp',
+  // The loop's Studio (studio.sh), which finds its sites under any HOME.
+  WP_CLI: args['wp-cli'] || process.env.WP_CLI || STUDIO_WP,
 });
 
 // A clone of `github` kept beside the passes (`runs`/clones), fetched by the
@@ -248,11 +248,12 @@ export function repoClone(github, runs) {
 }
 
 // Materialize `capture` through the release importer with the transformer at
-// `transformer` (gates/reimport.sh) and serve it; predicates given its URL as
-// PREDICATE_SITE_URL check the route the whole import produced. `importer`
-// names a candidate importer's sources to lay over the release's. The server
-// stops when this process exits.
-const reimportRun = (transformer, { capture, ssi_zip, bare_wp }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: { ...process.env, SSI_ZIP: ssi_zip, BARE_WP: bare_wp, SSI_SOURCE: importer } }];
+// `transformer` as a Studio site (gates/reimport.sh); predicates given its URL
+// as PREDICATE_SITE_URL check the route the whole import produced. `importer`
+// names a candidate importer's sources to lay over the release's; `studio` is
+// the Studio CLI the pass pinned. The site stops when this process exits.
+const reimportRun = (transformer, { capture, ssi_zip, studio }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: { ...process.env, SSI_ZIP: ssi_zip, SSI_SOURCE: importer, IMPORT_LOOP_STUDIO: useStudio(studio) } }];
+const serving = new Set();
 function reimportUrl({ status, stdout, stderr }, dir) {
   if (status !== 0) {
     // The importer refused the site: name its reasons, keep its output in the log.
@@ -260,11 +261,13 @@ function reimportUrl({ status, stdout, stderr }, dir) {
     const reasons = [...new Set([...stderr.matchAll(/"(?:reason_code|code)":"([a-z0-9_]+)"/g)].map((m) => m[1]))];
     throw Object.assign(new Error(`import_failed: ${reasons.join(', ') || stderr.trim().split('\n').pop()?.slice(0, 200) || `exit ${status}`}`), { import_failed: true });
   }
-  const pid = Number(fs.readFileSync(`${dir}/.server.pid`, 'utf8'));
-  // Stop the server's whole process group when this step ends, including when
-  // Homeboy terminates it.
-  process.on('exit', () => { try { process.kill(-pid); } catch {} });
-  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => process.exit(128 + (signal === 'SIGTERM' ? 15 : 2)));
+  // Stop every site this step served when it ends, including when Homeboy
+  // terminates it: a Studio site's server outlives the process that started it.
+  if (!serving.size) {
+    process.on('exit', () => { for (const site of serving) stopSite(site); });
+    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => process.exit(128 + (signal === 'SIGTERM' ? 15 : 2)));
+  }
+  serving.add(dir);
   return stdout.trim().split('\n').pop();
 }
 export function reimportSite(transformer, reimport, dir, importer = '') {
@@ -296,7 +299,7 @@ export function mergedHead(item, pr, { clone, candidate, base, work }) {
 // capture with itself and imports it on the trunk transformer
 // (gates/client-candidate.sh); it compares with itself too (`compareRun`).
 const servedRun = (dir, { candidate, transformer, reimport, url }) => candidate.slot === 'client'
-  ? [new URL('./gates/client-candidate.sh', import.meta.url).pathname, dir, url, reimport.capture, `${dir}-capture`, transformer, `${dir}-site`, { env: { ...process.env, SSI_ZIP: reimport.ssi_zip, BARE_WP: reimport.bare_wp } }]
+  ? [new URL('./gates/client-candidate.sh', import.meta.url).pathname, dir, url, reimport.capture, `${dir}-capture`, transformer, `${dir}-site`, { env: { ...process.env, SSI_ZIP: reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) } }]
   : candidate.slot === 'transformer'
     ? reimportRun(`${dir}/${candidate.paths[0]}`, reimport, `${dir}-site`, '')
     : reimportRun(transformer, reimport, `${dir}-site`, dir);
@@ -353,7 +356,7 @@ export const collateralResult = (run) => ({ exit: run.status === 1 && !verdictLi
 // A client candidate is compared on its own capture with its own package.
 function compareRun(item, head, { reimport, base_findings, candidate, url }) {
   const client = candidate.slot === 'client';
-  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(item.cells), '--wp-cli', `php ${reimport.bare_wp}/wp-cli.phar`, '--out', `${head}-checks-${item.signature}`];
+  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(item.cells), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
   return [argv, { ...process.env, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) }];
 }
 
