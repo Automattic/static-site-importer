@@ -59,7 +59,7 @@ foreach ( $cases as [ $candidate, $code ] ) {
 	}
 	// The materialization/compilation error is wrapped by the canonical service before CLI receipt emission.
 	$response = Static_Site_Importer_Canonical_Import_Service::error( $error->get_error_code(), $error->get_error_message(), $error->get_error_data() );
-	$receipt = json_decode( json_encode( static_site_importer_cli_import_receipt( $response, 1 ) ), true );
+	$receipt  = json_decode( json_encode( Static_Site_Importer_Import_Command::receipt( $response, 1 ) ), true );
 	foreach ( array( $receipt['response']['error'], $receipt['response']['diagnostics'][0], $receipt['response']['errors'][0] ) as $row ) {
 		if ( $code !== $row['code'] || $expected !== $row['data'] ) {
 			throw new RuntimeException( 'CLI receipt lost payload reference evidence.' );

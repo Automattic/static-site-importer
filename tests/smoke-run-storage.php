@@ -181,7 +181,7 @@ $figma_response = Static_Site_Importer_Canonical_Import_Service::success(
 	),
 	array( 'source_metadata' => array( 'figma_transform_report' => $figma_report ) )
 );
-$cli_receipt = static_site_importer_cli_import_receipt( $figma_response, 1 );
+$cli_receipt    = Static_Site_Importer_Import_Command::receipt( $figma_response, 1 );
 $serialized   = wp_json_encode( $cli_receipt, JSON_UNESCAPED_SLASHES );
 $studio_tail  = is_string( $serialized ) ? substr( $serialized, -1048576 ) : '';
 $parsed_tail  = json_decode( $studio_tail, true );

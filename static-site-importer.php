@@ -76,6 +76,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-content-policy.php',
 	'class-static-site-importer-request-bundle.php',
 	'class-static-site-importer-compile-workers.php',
+	'class-static-site-importer-import-command.php',
 	'class-static-site-importer-url-site-collector.php',
 	'class-static-site-importer-url-import-runtime.php',
 	'class-static-site-importer-companion-plugin.php',

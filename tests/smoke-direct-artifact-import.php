@@ -358,7 +358,11 @@ file_put_contents( $report_request_path, wp_json_encode( array(
 	'slug' => 'report-budget-regression',
 	'source' => array( 'type' => 'files', 'ref' => 'request-bundle:report-capture' ),
 ) ) );
-$report_request = static_site_importer_cli_import_input( array(), array( 'request' => $report_request_path ) );
+$flags          = array( 'request' => $report_request_path );
+$report_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $report_result = $drive_apply( $report_request );
 $assert( ! empty( $report_result['success'] ) && empty( $report_result['continuation'] ), 'declared 11 MiB interaction-states.json must import through the public request-bundle path: ' . wp_json_encode( $report_result ) );
 echo "PASS: declared 11 MiB interaction-states.json imports\n";
@@ -389,7 +393,11 @@ file_put_contents( $asset_request_path, wp_json_encode( array(
 	'slug' => 'asset-report-budget-regression',
 	'source' => array( 'type' => 'files', 'ref' => 'request-bundle:asset-capture' ),
 ) ) );
-$asset_request = static_site_importer_cli_import_input( array(), array( 'request' => $asset_request_path ) );
+$flags         = array( 'request' => $asset_request_path );
+$asset_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_array( $asset_request ), 'asset receipt request must resolve: ' . wp_json_encode( $asset_request ) );
 $asset_result = $drive_apply( $asset_request );
 $assert( ! empty( $asset_result['success'] ) && empty( $asset_result['continuation'] ), 'declared 11 MiB capture-receipt.json with a valid asset record must import: ' . wp_json_encode( $asset_result ) );
@@ -413,7 +421,11 @@ file_put_contents( $report_root . '/capture-receipt.json', wp_json_encode( array
 	'reports' => array(),
 ) ) );
 copy( $report_root . '/interaction-states.json', $report_root . '/website/interaction-states.json' );
-$undeclared_result = static_site_importer_cli_import_input( array(), array( 'request' => $report_request_path ) );
+$flags             = array( 'request' => $report_request_path );
+$undeclared_result = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_wp_error( $undeclared_result ) && 'static_site_importer_cli_request_bundle_file_too_large' === $undeclared_result->get_error_code(), 'undeclared textual payload of the same size must still be refused: ' . wp_json_encode( $undeclared_result ) );
 echo "PASS: undeclared 11 MiB textual payload is refused\n";
 $GLOBALS['ssi_direct_mutations'] = 0;
@@ -576,7 +588,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 // Keep this run in-process; the fake WP-CLI worker below covers process fanout.
 $original_argv_zero = $_SERVER['argv'][0] ?? null;
 unset( $_SERVER['argv'][0] );
-$clean_receipt = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+$clean_receipt = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 if ( null !== $original_argv_zero ) {
 	$_SERVER['argv'][0] = $original_argv_zero;
 }
@@ -607,7 +619,7 @@ $assert( $canonical_compiled( $GLOBALS['ssi_direct_compiled_results'][0] ) === $
 
 $original_argv_zero = $_SERVER['argv'][0] ?? null;
 unset( $_SERVER['argv'][0] );
-$no_worker_receipt = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+$no_worker_receipt = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 if ( null === $original_argv_zero ) {
 	unset( $_SERVER['argv'][0] );
 } else {
@@ -693,7 +705,11 @@ foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1
 		$request['import_deadline_seconds'] = $deadline;
 	}
 	$path = static_site_importer_cli_write_step_request( $request );
-	$request = static_site_importer_cli_import_input( array(), array( 'request' => $path ) );
+	$flags   = array( 'request' => $path );
+	$request = Static_Site_Importer_Import_Command::prepare_request(
+		Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+		$flags
+	);
 	unlink( $path );
 	if ( 'absent' !== $deadline && ( ! is_numeric( $deadline ) || ! is_finite( (float) $deadline ) || $deadline <= 0 ) ) {
 		$assert( is_wp_error( $request ) && 'static_site_importer_invalid_import_deadline' === $request->get_error_code(), 'CLI rejects invalid request deadline: ' . wp_json_encode( $deadline ) );
@@ -705,9 +721,13 @@ foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1
 		if ( empty( $result['continuation'] ) ) {
 			break;
 		}
-		$request = static_site_importer_cli_next_import_input( $request, $result );
+		$request = Static_Site_Importer_Import_Command::next_input( $request, $result );
 		$path = static_site_importer_cli_write_step_request( $request );
-		$request = static_site_importer_cli_import_input( array(), array( 'request' => $path ) );
+		$flags   = array( 'request' => $path );
+		$request = Static_Site_Importer_Import_Command::prepare_request(
+			Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+			$flags
+		);
 		unlink( $path );
 	} while ( ++$steps < 10 );
 	$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $result['plan']['diagnostics'] ?? array() );
@@ -1445,7 +1465,7 @@ echo json_encode(array("success" => file_exists($argv[1]))) . "\\n";
 $_SERVER['argv'][0] = $progress_child;
 $child_progress = array();
 $acknowledge = static function ( array $result ) use ( &$child_progress, $progress_ack ): void {
-	$child_progress[] = static_site_importer_cli_import_progress( $result, 1, microtime( true ), 'heartbeat' );
+	$child_progress[] = Static_Site_Importer_Import_Command::progress( $result, 1, microtime( true ), 'heartbeat' );
 	touch( $progress_ack );
 };
 add_action( 'static_site_importer_direct_artifact_progress', $acknowledge );
@@ -1488,7 +1508,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 		) );
 	},
 );
-static_site_importer_cli_run_import_host(
+Static_Site_Importer_Import_Command::run_host(
 	$progress_input,
 	static function ( array $request ) use ( &$step_returned ): array {
 		$result = Static_Site_Importer_Canonical_Import_Service::import( $request );
@@ -1547,7 +1567,7 @@ $assert( array( 1, 1, 1, 1, 1, 1 ) === array_values( $sized['artifact_run']['wor
 // A single inline page used to skip preparation and propagate the dependency
 // manager's pending_fresh_runtime WP_Error as a terminal canonical failure.
 $pending_results = array();
-$pending_receipt = static_site_importer_cli_run_import_host(
+$pending_receipt = Static_Site_Importer_Import_Command::run_host(
 	array(
 		'operation' => 'apply',
 		'slug' => 'pending-fresh-runtime',
@@ -1603,7 +1623,11 @@ file_put_contents( $capture_request_path, wp_json_encode( array(
 		'metadata' => array( 'reports' => $capture_receipt['reports'] ),
 	),
 ) ) );
-$capture_request = static_site_importer_cli_import_input( array(), array( 'request' => $capture_request_path ) );
+$flags           = array( 'request' => $capture_request_path );
+$capture_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_array( $capture_request ), 'capture request-bundle must resolve' );
 $capture_result = $drive_apply( $capture_request );
 $assert( empty( $capture_result['continuation'] ) && ! empty( $capture_result['success'] ), 'capture request-bundle must compile and materialize' );

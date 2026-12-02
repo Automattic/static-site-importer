@@ -100,7 +100,7 @@ $quality_failed_response = array(
 	),
 	'diagnostics' => array(),
 );
-$failed_receipt = static_site_importer_cli_import_receipt( $quality_failed_response, 1 );
+$failed_receipt          = Static_Site_Importer_Import_Command::receipt( $quality_failed_response, 1 );
 $message        = (string) ( $failed_receipt['response']['error']['message'] ?? '' );
 $assert( 'static-site-importer/import-cli-receipt/v1' === ( $failed_receipt['schema'] ?? '' ), 'quality-failed-receipt-keeps-schema' );
 $assert( 'completed' === $failed_receipt['status'] && true === $failed_receipt['response']['success'] && ! isset( $failed_receipt['response']['error'] ), 'findings-do-not-override-materialization' );
@@ -124,12 +124,12 @@ $choice_result = array(
 	'quality'                  => $choice_quality,
 );
 foreach ( array( array_merge( array( 'success' => true ), $choice_result ), array( 'success' => true, 'result' => $choice_result ) ) as $choice_response ) {
-	$choice_receipt = static_site_importer_cli_import_receipt( $choice_response, 1 );
+	$choice_receipt = Static_Site_Importer_Import_Command::receipt( $choice_response, 1 );
 	$assert( 'completed' === $choice_receipt['status'] && true === $choice_receipt['response']['success'], 'editable-choice-form-completes-with-setup-finding' );
 }
 
 // No failure reasons: the message falls back to the fallback-block count.
-$fallback_only = static_site_importer_cli_import_receipt(
+$fallback_only = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success' => true,
 		'result'  => array(
@@ -144,7 +144,7 @@ $fallback_only = static_site_importer_cli_import_receipt(
 $assert( 'completed' === $fallback_only['status'] && ! isset( $fallback_only['response']['error'] ), 'fallback-count-does-not-reject-import' );
 
 // A top-level summary (direct artifact responses) is read the same way.
-$top_level = static_site_importer_cli_import_receipt(
+$top_level = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success'               => true,
 		'import_report_summary' => array(
@@ -158,7 +158,7 @@ $top_level = static_site_importer_cli_import_receipt(
 $assert( 'completed' === $top_level['status'] && ! isset( $top_level['response']['error'] ), 'top-level-findings-do-not-reject-import' );
 
 // A passing import completes and never carries fail_import: true.
-$completed = static_site_importer_cli_import_receipt(
+$completed = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success' => true,
 		'result'  => array(
@@ -173,7 +173,7 @@ $assert( 'completed' === ( $completed['status'] ?? '' ) && ! isset( $completed['
 $assert( ! str_contains( (string) wp_json_encode( $completed ), '"fail_import":true' ), 'completed-receipt-never-carries-fail-import' );
 
 // An import that already failed keeps its own error.
-$already_failed = static_site_importer_cli_import_receipt(
+$already_failed = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success'               => false,
 		'error'                 => array( 'code' => 'static_site_importer_quality_gate_failed', 'message' => 'Policy rejected.' ),
@@ -213,7 +213,11 @@ $stage      = static function ( string $name, array $receipt, ?array $metadata =
 	return $request;
 };
 $resolve = static function ( string $name, string $request ) {
-	$input = static_site_importer_cli_import_input( array(), array( 'request' => $request ) );
+	$flags = array( 'request' => $request );
+	$input = Static_Site_Importer_Import_Command::prepare_request(
+		Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+		$flags
+	);
 	if ( is_wp_error( $input ) ) {
 		return $input;
 	}
@@ -270,7 +274,11 @@ $assert( ! isset( $plain['source']['metadata']['provenance'] ), 'receipt-without
 // A declared report that is a symlink is refused.
 $linked_request = $stage( 'linked', array( 'reports' => array( 'linked.json' ) ) );
 symlink( $bundle_dir . '/linked/scroll-states.json', $bundle_dir . '/linked/linked.json' );
-$linked = static_site_importer_cli_import_input( array(), array( 'request' => $linked_request ) );
+$flags  = array( 'request' => $linked_request );
+$linked = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_wp_error( $linked ) && 'static_site_importer_cli_request_bundle_invalid' === $linked->get_error_code(), 'capture-receipt-symlinked-report-is-refused' );
 
 $remove_tree( $bundle_dir );
