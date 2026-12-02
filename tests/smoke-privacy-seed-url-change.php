@@ -1,7 +1,6 @@
 <?php
 /** Regressions for #2619 and #2986: reuse the moved site's seed with the planned status. */
-define( 'SSI_PLAN_HARNESS_ONLY', true );
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.php';
 
 function __( string $text ): string { return $text; }
 function get_comment( int $id ): mixed { return null; }
