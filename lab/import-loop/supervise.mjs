@@ -134,7 +134,10 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
       if (decision.state) state.sites[site] = decision.state;
       if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message); state.reported.push(decision.key); }
       if (decision.action === 'launch') {
-        const run = spawnSync(args.launcher, [site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000 });
+        // studio.mjs exports this process's Studio CLI (the supervisor's pin) on
+        // load. A chain runs the one its own tools pin, so it is not passed on.
+        const { IMPORT_LOOP_STUDIO: _, ...env } = process.env;
+        const run = spawnSync(args.launcher, [site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
         const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
         if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
         else state.sites[site] = memory; // nothing launched: the same decision comes due next tick
