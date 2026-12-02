@@ -116,7 +116,7 @@ $shadow    = wp_insert_post( array(
 	'post_name'   => 'protected',
 	'post_title'  => 'Draft same slug',
 ), true );
-$assert( (int) Static_Site_Importer_Redirection_Materializer::published_route_owner( '/protected' )->ID === (int) $protected, 'Draft same-slug content never conceals a genuine published route owner.' );
+$assert( (int) Static_Site_Importer_Route_Occupant::published_route_owner( '/protected' )->ID === (int) $protected, 'Draft same-slug content never conceals a genuine published route owner.' );
 $blocked                                  = $request;
 $blocked['slug']                          = 'alias-protected-neutral';
 $blocked['overwrite']                     = true;
@@ -182,8 +182,8 @@ $tilde['source']['files'] = $tilde_files;
 $tilde_result             = $import( $tilde );
 $about                    = get_page_by_path( 'about', OBJECT, 'page' );
 $assert( ! empty( $tilde_result['success'] ), 'A tilde route beside its sanitized twin imports: ' . wp_json_encode( $tilde_result['error'] ?? array() ) );
-$assert( $about instanceof WP_Post && (int) Static_Site_Importer_Redirection_Materializer::published_route_owner( '/about' )->ID === (int) $about->ID, 'The page whose URI is /about still owns /about.' );
-$assert( null === Static_Site_Importer_Redirection_Materializer::published_route_owner( '/~about' ), 'No page owns /~about merely by sanitizing to it.' );
+$assert( $about instanceof WP_Post && (int) Static_Site_Importer_Route_Occupant::published_route_owner( '/about' )->ID === (int) $about->ID, 'The page whose URI is /about still owns /about.' );
+$assert( null === Static_Site_Importer_Route_Occupant::published_route_owner( '/~about' ), 'No page owns /~about merely by sanitizing to it.' );
 echo wp_json_encode( array(
 	'status'            => 'passed',
 	'parent_id'         => $parent->ID,

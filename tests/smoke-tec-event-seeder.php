@@ -16,24 +16,43 @@ $assert  = static function ( bool $condition, string $message ): void {
 		throw new RuntimeException( $message );
 	}
 };
-$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( 'events' ), 'An unloaded module supplies no event adapter.' );
-$declaration_keys = array(
-	'entity_collection' => 'type',
-	'dependency'        => 'capability',
+$declaration_names = array(
+	'dependency'        => array( 'events', 'multilingual', 'redirects' ),
+	'entity_collection' => array( 'event', 'events', 'multilingual' ),
 );
-foreach ( $declaration_keys as $kind => $key ) {
-	$declaration = array(
-		'kind' => $kind,
-		$key   => 'events',
-	);
-	$unavailable = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(
-		array( 'runtime_declarations' => array( $declaration ) ),
-		array( 'runtime_lifecycle_phase' => 'prepare' )
-	);
-	$assert( is_wp_error( $unavailable ) && 'static_site_importer_runtime_provider_unavailable' === $unavailable->get_error_code(), 'Event declarations report an unloaded provider as unavailable.' );
+foreach ( $declaration_names as $kind => $runtime_names ) {
+	foreach ( $runtime_names as $name ) {
+		$declaration = array(
+			'kind' => $kind,
+			( 'dependency' === $kind ? 'capability' : 'type' ) => $name,
+		);
+		$unavailable = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(
+			array( 'runtime_declarations' => array( $declaration ) ),
+			array( 'runtime_lifecycle_phase' => 'prepare' )
+		);
+		$assert( is_wp_error( $unavailable ) && 'static_site_importer_runtime_provider_unavailable' === $unavailable->get_error_code(), "$name declarations report an unloaded provider as unavailable." );
+	}
+}
+foreach ( $declaration_names['dependency'] as $capability ) {
+	$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( $capability ), "An unloaded module supplies no $capability adapter." );
 }
 
 require_once __DIR__ . '/fixtures/integration-modules.php';
+
+$redirect_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(
+	array(
+		'runtime_declarations' => array(
+			array(
+				'kind'                    => 'dependency',
+				'capability'              => 'redirects',
+				'reconciliation_identity' => 'redirects',
+			),
+		),
+	),
+	array()
+);
+$assert( is_array( $redirect_lifecycle ) && 'redirection_routes' === ( $redirect_lifecycle['entities']['redirects']['adapter']['id'] ?? '' ), 'A loaded redirect module schedules its late-stage adapter.' );
+$assert( true === ( $redirect_lifecycle['dependencies']['redirects']['required'] ?? false ), 'A portable redirect dependency stays required without bindings.' );
 
 $rows    = array(
 	array(

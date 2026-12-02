@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-static-site-importer-runtime-declaration-capabilities.php';
+
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
@@ -68,16 +70,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'default_provider' => 'woocommerce',
 				'option'           => 'static_site_importer_shop_plugin',
 				'filter'           => 'ssi_shop_plugin',
-			),
-			'multilingual'     => array(
-				'default_provider' => 'translatepress-multilingual',
-				'option'           => 'static_site_importer_multilingual_plugin',
-				'filter'           => 'ssi_multilingual_plugin',
-			),
-			'redirects'        => array(
-				'default_provider' => 'redirection',
-				'option'           => 'static_site_importer_redirects_plugin',
-				'filter'           => 'ssi_redirects_plugin',
 			),
 		);
 
@@ -371,10 +363,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$name       = (string) ( $declaration[ 'entity_collection' === $kind ? 'type' : 'capability' ] ?? '' );
 			$capability = self::runtime_declaration_capability( $kind, $name );
-			$required   = self::runtime_declaration_is_required( $declaration, $declarations );
-			// Reference-backed event manifests have no inline rows during prepare.
-			// Their declared capability still requires native provider hydration.
-			$required = $required || in_array( $capability, array( 'multilingual', 'redirects' ), true ) || ( 'entity_collection' === $kind && 'events' === $capability );
+			$required   = self::runtime_declaration_is_required( $declaration, $declarations ) || Static_Site_Importer_Runtime_Declaration_Capabilities::requires_provider( $kind, $capability );
 			if ( '' === $capability ) {
 				if ( $required ) {
 					return new WP_Error(
@@ -516,17 +505,14 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'adapter'     => $adapter,
 				'manifest'    => $normalized_manifest,
 				'declaration' => $declaration,
-				'required'    => $required || ( 'events' === $capability && ! empty( $entities ) ),
+				'required'    => $required,
 			);
 			if ( ! isset( $lifecycle['dependencies'][ $key ] ) ) {
 				$lifecycle['dependencies'][ $key ] = array(
 					'adapter'     => $adapter,
 					'declaration' => $declaration,
-					'required'    => $required || ( 'events' === $capability && ! empty( $entities ) ),
+					'required'    => $required,
 				);
-			}
-			if ( 'events' === $capability && ! empty( $entities ) ) {
-				$lifecycle['dependencies'][ $key ]['required'] = true;
 			}
 		}
 		// Providers may declare intent from canonical facts or their owned state.
@@ -677,24 +663,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	private static function runtime_declaration_capability( string $kind, string $name ): string {
-		$name = strtolower( $name );
-		// Recognize the portable events capability even without a registered provider.
-		if ( 'dependency' === $kind && ( 'events' === $name || array_key_exists( $name, self::capabilities() ) ) ) {
+		$name       = strtolower( $name );
+		$capability = Static_Site_Importer_Runtime_Declaration_Capabilities::resolve( $kind, $name );
+		if ( '' === $capability && 'dependency' === $kind && array_key_exists( $name, self::capabilities() ) ) {
+			// Consumer-registered capabilities are also valid dependency names.
 			return $name;
 		}
-		if ( 'entity_collection' === $kind && 'multilingual' === $name ) {
-			return 'multilingual';
-		}
-		if ( 'entity_collection' === $kind && in_array( $name, array( 'event', 'events' ), true ) ) {
-			return 'events';
-		}
-		if ( 'entity_collection' === $kind && in_array( $name, array( 'product', 'products', 'cart', 'carts', 'checkout', 'checkouts', 'product_grids', 'product_listings', 'cart_links', 'order_lookup', 'order_lookups' ), true ) ) {
-			return 'shop';
-		}
-		if ( 'entity_collection' === $kind && 'external_metrics' === $name ) {
-			return 'external_metrics';
-		}
-		return 'entity_collection' === $kind && in_array( $name, array( 'form', 'forms' ), true ) ? 'form' : '';
+		return $capability;
 	}
 
 	/**
@@ -1431,8 +1406,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 */
 	private static function adapters(): array {
 		$adapters = array();
-		require_once __DIR__ . '/class-static-site-importer-translatepress-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-redirection-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-checkout-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-order-lookup-materializer.php';
@@ -1440,7 +1413,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-links-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php';
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_External_Metric_Runtime', 'Static_Site_Importer_TranslatePress_Materializer', 'Static_Site_Importer_Redirection_Materializer' ) as $owner ) {
+		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_External_Metric_Runtime' ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {

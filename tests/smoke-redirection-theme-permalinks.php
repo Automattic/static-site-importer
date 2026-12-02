@@ -7,7 +7,6 @@ $root = dirname( __DIR__ );
 require_once $root . '/static-site-importer.php';
 require_once $root . '/vendor/autoload.php';
 require_once $root . '/includes/class-static-site-importer-site-plan-persistence.php';
-require_once $root . '/includes/class-static-site-importer-redirection-materializer.php';
 require_once $root . '/includes/class-static-site-importer-redirects-manifest.php';
 
 $assert = static function ( bool $ok, string $message ): void {

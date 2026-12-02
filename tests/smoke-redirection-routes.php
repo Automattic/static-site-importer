@@ -41,7 +41,7 @@ class Static_Site_Importer_Plugin_Materializer {
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-source-route.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-redirects-manifest.php';
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
+require dirname( __DIR__ ) . '/includes/integrations/redirection/class-static-site-importer-redirection-materializer.php';
 $assert = static function ( bool $ok, string $message ): void {
 	if ( ! $ok ) { throw new RuntimeException( $message ); }
 };
@@ -73,8 +73,8 @@ $GLOBALS['route_owners'] = array( (object) array( 'ID' => 2, 'post_status' => 'p
 $tilde_routes  = Static_Site_Importer_Redirection_Materializer::routes( array( 'plan' => array( 'pages' => $tilde_pages ), 'completed' => array( 'pages' => array( 'website/about/index.html' => 2, 'website/~about/index.html' => 3 ) ) ), array() );
 $assert( array( '/~about' => 'https://native.test/about-2/', '/~about/' => 'https://native.test/about-2/' ) === $tilde_routes, 'A tilde route redirects to its own page instead of colliding with the page it sanitizes to.' );
 $GLOBALS['route_owners'] = array( (object) array( 'ID' => 4, 'post_status' => 'publish', 'path' => 'caf%c3%a9' ) );
-$assert( 4 === ( Static_Site_Importer_Redirection_Materializer::published_route_owner( '/Caf%C3%A9/' )->ID ?? 0 ), 'Non-ASCII routes still match their encoded page URI.' );
-$assert( null === Static_Site_Importer_Redirection_Materializer::published_route_owner( '/caf é' ), 'Paths changed beyond case and encoding are not owned.' );
+$assert( 4 === ( Static_Site_Importer_Route_Occupant::published_route_owner( '/Caf%C3%A9/' )->ID ?? 0 ), 'Non-ASCII routes still match their encoded page URI.' );
+$assert( null === Static_Site_Importer_Route_Occupant::published_route_owner( '/caf é' ), 'Paths changed beyond case and encoding are not owned.' );
 $GLOBALS['permalinks'] = array();
 $GLOBALS['route_owners'] = array();
 $receipt['plan']['pages'][2]['route']['path'] = '/about';
