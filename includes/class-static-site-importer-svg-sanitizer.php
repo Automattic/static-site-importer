@@ -52,7 +52,7 @@ final class Static_Site_Importer_Svg_Sanitizer {
 		if ( ! class_exists( 'DOMDocument' ) || ! function_exists( 'libxml_use_internal_errors' ) ) {
 			return false;
 		}
-		if ( class_exists( self::SANITIZER_CLASS ) ) {
+		if ( self::sanitizer_loaded() ) {
 			return true;
 		}
 		$root     = dirname( __DIR__ );
@@ -60,7 +60,7 @@ final class Static_Site_Importer_Svg_Sanitizer {
 		if ( is_readable( $autoload ) ) {
 			require_once $autoload;
 		}
-		if ( class_exists( self::SANITIZER_CLASS ) ) {
+		if ( self::sanitizer_loaded() ) {
 			return true;
 		}
 		// Runtime packages that ship the library without Composer's autoloader.
@@ -69,18 +69,18 @@ final class Static_Site_Importer_Svg_Sanitizer {
 			return false;
 		}
 		spl_autoload_register(
-			static function ( string $class ) use ( $source ): void {
+			static function ( string $class_name ) use ( $source ): void {
 				$prefix = 'enshrined\\svgSanitize\\';
-				if ( ! str_starts_with( $class, $prefix ) ) {
+				if ( ! str_starts_with( $class_name, $prefix ) ) {
 					return;
 				}
-				$file = $source . str_replace( '\\', '/', substr( $class, strlen( $prefix ) ) ) . '.php';
+				$file = $source . str_replace( '\\', '/', substr( $class_name, strlen( $prefix ) ) ) . '.php';
 				if ( is_readable( $file ) ) {
 					require_once $file;
 				}
 			}
 		);
-		return class_exists( self::SANITIZER_CLASS );
+		return self::sanitizer_loaded();
 	}
 
 	/**
@@ -216,6 +216,34 @@ final class Static_Site_Importer_Svg_Sanitizer {
 	}
 
 	/**
+	 * Whether the sanitizer library class is loaded.
+	 *
+	 * @phpstan-impure Loading the autoloader changes the answer.
+	 */
+	private static function sanitizer_loaded(): bool {
+		return class_exists( self::SANITIZER_CLASS );
+	}
+
+	/**
+	 * Nodes matching an XPath query, or none when the query is invalid.
+	 *
+	 * @return list<DOMNode>
+	 */
+	private static function query_nodes( DOMXPath $xpath, string $query ): array {
+		$nodes = $xpath->query( $query );
+		if ( false === $nodes ) {
+			return array();
+		}
+		$list = array();
+		foreach ( $nodes as $node ) {
+			if ( $node instanceof DOMNode ) {
+				$list[] = $node;
+			}
+		}
+		return $list;
+	}
+
+	/**
 	 * Remove what the library keeps but published artwork never needs.
 	 *
 	 * Comments and processing instructions carry no artwork, and CDATA is
@@ -228,15 +256,15 @@ final class Static_Site_Importer_Svg_Sanitizer {
 	private static function strip_residue( DOMElement $root ): bool {
 		$removed = false;
 		$xpath   = new DOMXPath( $root->ownerDocument );
-		foreach ( iterator_to_array( $xpath->query( '//comment() | //processing-instruction()' ) ) as $node ) {
+		foreach ( self::query_nodes( $xpath, '//comment() | //processing-instruction()' ) as $node ) {
 			$node->parentNode?->removeChild( $node );
 		}
-		foreach ( iterator_to_array( $xpath->query( '//text()' ) ) as $node ) {
+		foreach ( self::query_nodes( $xpath, '//text()' ) as $node ) {
 			if ( $node instanceof DOMCdataSection ) {
 				$node->parentNode?->replaceChild( $root->ownerDocument->createTextNode( $node->data ), $node );
 			}
 		}
-		foreach ( iterator_to_array( $xpath->query( '//*' ) ) as $element ) {
+		foreach ( self::query_nodes( $xpath, '//*' ) as $element ) {
 			if ( ! $element instanceof DOMElement ) {
 				continue;
 			}

@@ -412,11 +412,11 @@ final class Static_Site_Importer_Content_Policy {
 	private static function exclusion_finding( string $path, string $reason, array $metrics = array() ): array {
 		$page    = self::is_page_path( $path );
 		$details = array(
-			'server_side_code'                                => 'its source contains server-side code',
-			self::APP_SHELL                                   => 'it only mounts a JavaScript app and has no page content until a browser runs its scripts',
-			self::ACTIVE_MARKUP                               => 'a browser would open it as an active document',
+			'server_side_code'  => 'its source contains server-side code',
+			self::APP_SHELL     => 'it only mounts a JavaScript app and has no page content until a browser runs its scripts',
+			self::ACTIVE_MARKUP => 'a browser would open it as an active document',
 			Static_Site_Importer_Svg_Sanitizer::UNSANITIZABLE => 'it could not be read as SVG artwork, so it could not be made inert',
-			Static_Site_Importer_Svg_Sanitizer::UNAVAILABLE   => 'the SVG sanitizer is not available in this runtime',
+			Static_Site_Importer_Svg_Sanitizer::UNAVAILABLE => 'the SVG sanitizer is not available in this runtime',
 		);
 		$detail  = $details[ $reason ] ?? 'it is not static content';
 		$finding = array(

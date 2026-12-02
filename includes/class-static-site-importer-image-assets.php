@@ -90,7 +90,7 @@ final class Static_Site_Importer_Image_Assets {
 			// record names the source bytes; it now describes the sanitized ones.
 			$source = $file['sanitized_from_sha256'] ?? null;
 			if ( is_string( $source ) && $source !== $hash ) {
-				$by_hash[ $source ][]        = $file['path'];
+				$by_hash[ $source ][]       = $file['path'];
 				$sanitized[ $file['path'] ] = $hash;
 			}
 		}

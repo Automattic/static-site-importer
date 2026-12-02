@@ -1051,7 +1051,7 @@ class Static_Site_Importer_Form_Seeder {
 				);
 			}
 			$markup = $clean;
-			$side = $part['label_side'] ?? null;
+			$side   = $part['label_side'] ?? null;
 			if ( ! in_array( $side, array( 'before', 'after' ), true ) ) {
 				continue;
 			}
