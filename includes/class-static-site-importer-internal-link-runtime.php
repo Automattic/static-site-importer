@@ -98,7 +98,7 @@ final class Static_Site_Importer_Internal_Link_Runtime {
 		$attribute = Static_Site_Importer_Capture_Evidence::MEMBER_LOGIN;
 		$prefix    = Static_Site_Importer_Capture_Evidence::MEMBER_LOGIN_CLASS_PREFIX;
 		// The class prefix extends the attribute name, so one check finds either marker.
-		if ( ! str_contains( $content, $attribute ) || ! function_exists( 'wp_login_url' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) || ! method_exists( 'WP_HTML_Tag_Processor', 'next_token' ) ) {
+		if ( ! str_contains( $content, $attribute ) || ! function_exists( 'wp_login_url' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
 			return $content;
 		}
 		$login = esc_url( wp_login_url( self::current_url() ) );
@@ -114,6 +114,20 @@ final class Static_Site_Importer_Internal_Link_Runtime {
 				$span = $this->bookmarks['ssi-member-login'] ?? null;
 				$this->release_bookmark( 'ssi-member-login' );
 				return $span ? array( (int) $span->start, (int) $span->length ) : null;
+			}
+
+			/**
+			 * Advances to the next button closer and returns its byte span.
+			 *
+			 * @return array{int,int}|null
+			 */
+			public function next_button_closer_span(): ?array {
+				while ( $this->next_token() ) {
+					if ( '#tag' === $this->get_token_type() && 'BUTTON' === $this->get_tag() && $this->is_tag_closer() ) {
+						return $this->token_span();
+					}
+				}
+				return null;
 			}
 		};
 
@@ -141,13 +155,7 @@ final class Static_Site_Importer_Internal_Link_Runtime {
 				// closer is its own.
 				$opener   = $processor->token_span();
 				$tag_html = self::member_login_opener( $processor, $login );
-				$closer   = null;
-				while ( null !== $opener && $processor->next_token() ) {
-					if ( '#tag' === $processor->get_token_type() && 'BUTTON' === $processor->get_tag() && $processor->is_tag_closer() ) {
-						$closer = $processor->token_span();
-						break;
-					}
-				}
+				$closer   = null === $opener ? null : $processor->next_button_closer_span();
 				if ( null !== $opener && null !== $closer ) {
 					$edits[] = array( $opener[0], $opener[1], $tag_html );
 					$edits[] = array( $closer[0], $closer[1], '</a>' );
@@ -179,7 +187,8 @@ final class Static_Site_Importer_Internal_Link_Runtime {
 		if ( ! is_string( $class ) ) {
 			return false;
 		}
-		foreach ( preg_split( '/[ \t\n\f\r]+/', strtolower( $class ) ) ?: array() as $name ) {
+		$names = preg_split( '/[ \t\n\f\r]+/', strtolower( $class ) );
+		foreach ( false === $names ? array() : $names as $name ) {
 			if ( strlen( $name ) > strlen( $prefix ) && str_starts_with( $name, $prefix ) && 1 === preg_match( '/^[a-z0-9_-]+$/', substr( $name, strlen( $prefix ) ) ) ) {
 				return true;
 			}
