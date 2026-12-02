@@ -370,7 +370,14 @@ function acceptanceGate(item, repo) {
     '#!/usr/bin/env bash',
     'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; failed=0; scratch=$(mktemp -d); site="$scratch/site"',
     // The gate's sites are Studio sites, made with the Studio CLI the pass pinned.
-    ...(checked || contracts ? ['export IMPORT_LOOP_STUDIO="${IMPORT_LOOP_STUDIO_CLI:?}/node_modules/wp-studio/dist/cli/main.mjs"'] : []),
+    // Cook hands it over sealed read-only, and Studio copies its bundled SQLite
+    // plugin into each site with the source's modes, then replaces that copy on
+    // the next start or import: from a sealed install the replacement fails with
+    // EACCES. The gate runs a writable copy of the install instead.
+    ...(checked || contracts ? [
+      'cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli" && chmod -R u+w "$scratch/studio-cli" || exit 1',
+      'export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"',
+    ] : []),
     // Hydrated inputs arrive read-only and the site copies them with their modes:
     // cleanup makes the scratch writable first, so its errors never bury the
     // acceptance verdict at the end of the gate output (or leak the scratch).
