@@ -252,6 +252,10 @@ A refuted fix goes back to a Cook on its own branch. Each rework is recorded
 on the issue and counts toward its Cook cap like a failed Cook, so a fix that
 keeps failing reaches a design round and then an exception; an excepted
 finding's refuted PR is closed.
+A design round can decide `Decision: reroute <repo>`: the finding is filed in
+that repository for its site, and the site tracks it there. A comment on the
+issue that names the site's URL and the same `Decision: reroute <repo>` line
+reroutes it directly, without more Cooks in the original repository.
 
 It starts the next pass until no blocker is left with an issue to work on,
 the blockers are unchanged for 3 passes, or 60 passes have run.
