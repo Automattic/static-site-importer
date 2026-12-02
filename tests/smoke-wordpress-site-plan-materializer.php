@@ -4439,7 +4439,7 @@ foreach ( array( 'completed' => $part_bound_write['payload']['data'], 'unresolve
 		'resolved'  => $part_bound_plan,
 		'applied'   => array( 'runtime_declarations' => array( 'entity_bindings' => $part_binding_reports ) ),
 	);
-	Static_Site_Importer_Site_Plan_Persistence::complete_template_part_entity_bindings( $part_state );
+	Static_Site_Importer_Template_Writer::complete_template_part_entity_bindings( $part_state );
 	$part_completed = $part_state['applied']['runtime_declarations']['entity_bindings'][ $part_binding['reconciliation_identity'] ];
 	$assert( $part_expected_status === $part_completed['status'] && ( 'unresolved' === $part_expected_status || 'parts/footer.html' === ( $part_completed['template_part'] ?? null ) ), 'a part binding completes only when the written part file carries the provider fragment (' . $part_expected_status . ')' );
 }
@@ -4845,7 +4845,7 @@ $runtime_plan = array(
 	'templates' => array( array( 'canonical_block_markup' => '<img src="' . $runtime_token . '">' ) ),
 	'reference_tokens' => array( array( 'token' => 'asset-covered', 'target_path' => 'assets/logo.svg' ), array( 'token' => 'asset-stylesheet-only', 'target_path' => 'assets/hero.png' ) ),
 );
-$runtime_covered = Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan );
+$runtime_covered = Static_Site_Importer_Template_Writer::template_asset_tokens( $runtime_plan );
 $assert( array( $runtime_token => true ) === $runtime_covered, 'The runtime map covers only tokens the documents reference.' );
 foreach ( array(
 	'covered-asset' => array( $runtime_token, false, false ),
@@ -4882,9 +4882,9 @@ foreach ( array(
 	}
 }
 $runtime_plan['templates'] = array();
-$assert( array() === Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan ), 'Reference rows alone do not activate the runtime map.' );
+$assert( array() === Static_Site_Importer_Template_Writer::template_asset_tokens( $runtime_plan ), 'Reference rows alone do not activate the runtime map.' );
 $runtime_plan['template_parts'] = array( array( 'canonical_block_markup' => $runtime_token ) );
-$assert( $runtime_covered === Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $runtime_plan ), 'Template parts activate the same runtime map.' );
+$assert( $runtime_covered === Static_Site_Importer_Template_Writer::template_asset_tokens( $runtime_plan ), 'Template parts activate the same runtime map.' );
 
 // #3119: functions.php resolves asset tokens referenced only by quality fallback readable blocks.
 $fallback_token = '{{wordpress-site-plan:asset:asset-fallback-only}}';
@@ -4893,7 +4893,7 @@ $fallback_plan = array(
 	'reference_tokens' => array( array( 'token' => 'asset-fallback-only', 'target_path' => 'assets/fallback.png' ) ),
 	'quality' => array( 'fallbacks' => array( array( 'readable_blocks' => array( array( 'blockName' => 'core/image', 'attrs' => array( 'url' => $fallback_token ), 'innerHTML' => '<img src="' . $fallback_token . '">' ) ) ) ) ),
 );
-$fallback_covered = Static_Site_Importer_Site_Plan_Persistence::template_asset_tokens( $fallback_plan );
+$fallback_covered = Static_Site_Importer_Template_Writer::template_asset_tokens( $fallback_plan );
 $assert( array( $fallback_token => true ) === $fallback_covered, 'Fallback readable blocks activate the runtime map.' );
 $fallback_content = "<?php\n\$ssi_assets = array( '" . $fallback_token . "' => 'assets/fallback.png' );\n";
 $fallback_write = Static_Site_Importer_Site_Plan_Persistence::write_file( $GLOBALS['ssi_plan_root'] . '/navigation-route', array( 'source_path' => 'functions.php', 'target_path' => 'functions.php', 'payload_hash' => hash( 'sha256', $fallback_content ), 'payload' => array( 'encoding' => 'utf8', 'data' => $fallback_content ) ), null, null, $fallback_covered );
