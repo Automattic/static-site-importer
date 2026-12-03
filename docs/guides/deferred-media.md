@@ -15,7 +15,9 @@ Request-bundle intake reads the queue from the capture root:
   limits.
 - Each document reference to a queued file becomes the file's source URL
   (`originalUrl`, else `url`). The imported content works before any media
-  is imported.
+  is imported. Entries without a well-formed HTTP(S) source URL, or whose URL
+  contains whitespace or HTML delimiters, are skipped with a WordPress debug
+  notice.
 - The completed import receipt carries a `media` block with the stage `ref`
   and the `pending` count.
 
@@ -31,8 +33,9 @@ The matching `static-site-importer/media` ability takes `ref` and `batch`
 (at most 500). Each run handles the following:
 
 - It imports one batch of queue entries into the Media Library.
-- It rewrites the batch's source URLs to attachment URLs in the posts that
-  import created.
+- It rewrites exact source URLs in `src`, `href`, `poster`, `data-src`,
+  `srcset` candidates, and decoded block attribute values to attachment URLs.
+  It does not replace text or partial URL matches in posts.
 - On image blocks, it sets the attachment `id` and the `wp-image-<id>` class.
 
 Repeat the run until `pending` is 0. Each receipt reports `pending`,
