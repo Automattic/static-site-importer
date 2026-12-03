@@ -338,14 +338,14 @@ if ( ! function_exists( 'static_site_importer_ability_permission_callback' ) ) {
 }
 
 if ( ! function_exists( 'static_site_importer_ability_import_permission_callback' ) ) {
-	/** Permission callback that distinguishes read-only compilation from apply. */
+	/** Require theme-switching access by default, with separate plan and apply filters. */
 	function static_site_importer_ability_import_permission_callback( array $input = array() ): bool {
 		if ( defined( 'WP_CLI' ) ) {
 			return true;
 		}
 
 		$planning = 'plan' === (string) ( $input['operation'] ?? 'apply' );
-		$allowed  = ! function_exists( 'current_user_can' ) || current_user_can( $planning ? 'edit_posts' : 'switch_themes' );
+		$allowed  = ! function_exists( 'current_user_can' ) || current_user_can( 'switch_themes' );
 
 		return (bool) apply_filters(
 			$planning ? 'static_site_importer_can_plan_imports' : 'static_site_importer_can_manage_imports',

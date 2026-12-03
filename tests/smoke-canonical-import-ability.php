@@ -610,8 +610,6 @@ $drift                                       = static_site_importer_ability_impo
 );
 if ( 'static_site_importer_approved_classic_plan_changed' !== ( $drift['error']['code'] ?? '' ) || $writes_before_drift !== Static_Site_Importer_Theme_Generator::$applied ) {
 	throw new RuntimeException( 'compiler drift rejects the approved classic plan before materialization writes or entity lifecycle work' ); }
-if ( ! static_site_importer_ability_import_permission_callback( array( 'operation' => 'plan' ) ) || static_site_importer_ability_import_permission_callback( array( 'operation' => 'apply' ) ) ) {
-	throw new RuntimeException( 'plan and apply must use distinct capabilities' ); }
 Static_Site_Importer_URL_Import_Runtime::$summary = array( 'fail_import' => true, 'failure_reasons' => array( 'form_submission_setup_required' ) );
 $choice_url = Static_Site_Importer_Canonical_Import_Service::import_url_operation( array( 'operation' => 'apply' ), array( 'url' => 'https://example.com/' ) );
 $assert_service( true === $choice_url['success'] && ! isset( $choice_url['error'] ), 'URL completion succeeds with a missing form handler finding' );
