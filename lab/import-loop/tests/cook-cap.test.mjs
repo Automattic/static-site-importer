@@ -63,7 +63,7 @@ test('a design round reworking a refuted fix decides through the note its Cook p
 });
 
 test('A site tracks a finding on its own rerouted issue, else the shared one', () => {
-  const hit = (repo, state, body = '') => ({ url: `${repo}#${state}`, state, repository: { name: repo }, body: `${body}\nLoop signature: \`abc\`` });
+  const hit = (repo, state, body = '') => ({ url: `${repo}#${state}`, state, author: { login: 'operator' }, repository: { name: repo }, body: `${body}\nLoop signature: \`abc\`` });
   const shared = hit('engine', 'open');
   const mine = (state) => hit('capture', state, rerouteScope({ site: 'https://a.test/', from: shared.url }));
   const theirs = hit('capture', 'open', rerouteScope({ site: 'https://b.test/', from: shared.url }));
@@ -75,7 +75,7 @@ test('A site tracks a finding on its own rerouted issue, else the shared one', (
     [[theirs, shared], shared],
     [[theirs], null],
     [[hit('elsewhere', 'open')], null],
-  ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture']), picked);
+  ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture'], ['operator']), picked);
 });
 
 test('Only a printed verdict refutes a head; a crashed comparison leaves it unconfirmed', () => {

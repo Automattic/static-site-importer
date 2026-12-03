@@ -31,9 +31,8 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot) {
   const entity = { id: href && decodeURIComponent(href).match(/global-styles\/(\d+)/)?.[1] };
   if (!entity.id) { fail('theme_live_restyle', 'No editable Global Styles entity'); return; }
   const original = await api(`/wp/v2/global-styles/${entity.id}?context=edit`);
-  // The editor page owns a browser.newPage() context, which cannot open more
-  // pages: observe the front end in a sibling context with the same session.
-  const frontContext = await page.context().browser().newContext({ storageState: await page.context().storageState() });
+  // Imported routes share the editor's origin, not its authenticated session.
+  const frontContext = await page.context().browser().newContext();
   const front = await frontContext.newPage();
   const observe = async () => {
     const snapshots = [];

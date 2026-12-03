@@ -198,7 +198,7 @@ The resulting `url-loop-handoff.json` records derived SHA256 provenance for the 
 
 ## Automating the loop with Homeboy
 
-`lab/import-loop/loop.json` is a [Homeboy](https://github.com/Extra-Chill/homeboy) workflow (`homeboy/workflow/v1`) that runs the cycle above unattended for one source URL. One pass is one workflow instance. Homeboy runs the steps, Cook fan-out, approval and the chain of passes; the scripts in `lab/import-loop/` hold the import-specific logic. `lab/import-loop/README.md` points here.
+`lab/import-loop/loop.json` is a [Homeboy](https://github.com/Extra-Chill/homeboy) workflow (`homeboy/workflow/v1`) that runs the cycle above unattended for one source URL. One pass is one workflow instance. Homeboy runs the steps, Cook fan-out and the chain of passes; the scripts in `lab/import-loop/` hold the import-specific logic. See the [loop trust settings](../../lab/import-loop/README.md#trust-settings) for the GitHub allowlist and merge approval requirement.
 
 Each pass:
 
@@ -216,9 +216,10 @@ Each pass:
    Importer head as the importer, and a Data Liberation Agent head as the
    capture client, which re-exports the pass's frozen capture and compares with
    itself (`gates/client-candidate.sh`), and
-6. **merges** it once it is green, at that head. Each Cook's fix is confirmed
-   and merged as soon as that Cook settles (a `per_item` step), and open fixes
-   no Cook works this pass are confirmed alongside the Cooks;
+6. **marks confirmed drafts ready for review** and merges a confirmed head only
+   with member or owner approval of that SHA and green checks. Each Cook's fix
+   is confirmed when that Cook settles (a `per_item` step), and open fixes no
+   Cook works this pass are confirmed alongside the Cooks;
 7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`, then applies
    retention (`retain.mjs`): it stops the slug's Studio sites, drops every
    one except the scored pass's own from Studio and the disk, and prunes each
@@ -237,8 +238,8 @@ on the issue and counts toward its Cook cap like a failed Cook, so a fix that
 keeps failing reaches a design round and then an exception; an excepted
 finding's refuted PR is closed.
 A design round can decide `Decision: reroute <repo>`: the finding is filed in
-that repository for its site, and the site tracks it there. A comment on the
-issue that names the site's URL and the same `Decision: reroute <repo>` line
+that repository for its site, and the site tracks it there. A comment from an allowlisted
+account, repository organization member or owner that names the site's URL and the same `Decision: reroute <repo>` line
 reroutes it directly, without more Cooks in the original repository.
 
 It starts the next pass until no blocker is left with an issue to work on,
@@ -250,7 +251,7 @@ the blockers are unchanged for 3 passes, or 60 passes have run.
 
 Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the `wp-studio` release `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, `studio-<version>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
 
-`gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into its vendor slot and removes classmap entries for the bundled copy, then runs `studio site create --path <site> --from <capture> --static-site-importer-path <zip> --skip-browser`. Studio's create log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
+`gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into its vendor slot and removes classmap entries for the bundled copy, then creates a blank Studio site, installs that zip, and imports the capture through WP-CLI with inert scripts. The setup and import log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
 
 ```sh
 bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
@@ -312,7 +313,7 @@ homeboy workflow run "$PWD/lab/import-loop/loop.json" \
 homeboy runs show <instance>
 ```
 
-`confirm.mjs` merges with [`homeboy git pr merge-when-green`](https://github.com/Extra-Chill/homeboy/blob/main/docs/commands/git.md#exact-head-green-merge): each PR confirm did not refute merges at the head confirm checked, once its checks are green.
+`confirm.mjs` merges with [`homeboy git pr merge-when-green`](https://github.com/Extra-Chill/homeboy/blob/main/docs/commands/git.md#exact-head-green-merge): only confirmed PRs with member or owner approval of the checked head are eligible to merge once their checks are green.
 
 ### Run the loop
 
@@ -364,7 +365,7 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 
 - relaunches it as `<site>-s<N+1>` when something its last pass depended on
   changed since that pass scored: one of its triage issues closed or got
-  guidance (any comment that is not one of the loop's own notes), the loop's
+  guidance (a trusted comment that is not one of the loop's own notes), the loop's
   tools changed on `origin/main`, the capture client was released, or Homeboy
   was upgraded (its binary is newer than the pass);
 - retries once a chain whose pass failed or ran out of budget;
@@ -394,8 +395,8 @@ that made it, and frozen reference evidence) for names in `sites.json`. A
 capture made before DLA v0.42.0 names no client: replay reports it
 `unmeasured` with `capture_producer_missing` until it is captured again (its
 receipt is part of the frozen reference's digest, so it cannot be amended).
-While no corpus site can be measured, no baseline records and every pull
-request's `import-loop/corpus` status is `error`: `corpus-pr.mjs` announces
+While no corpus site can be measured, no baseline records and each eligible
+pull request's `import-loop/corpus` status is `error`: `corpus-pr.mjs` announces
 that once per baseline through its step's `notify` output. From the worktree
 root:
 
@@ -465,8 +466,9 @@ site is replayed a second time, and only cells that fail both replays count.
 - **The loop's confirm step** (`LOOP_CORPUS`, `LOOP_CORPUS_SITES` in `run.sh`)
   refutes its own fix when it regresses another site. It records the regressed
   cells on the pull request, and the next triage reworks the head.
-- **Every other open pull request** in Blocks Engine and the importer gets the
-  commit status `import-loop/corpus` from `corpus-pr.mjs`. Run it on the corpus
+- **Open same-repository pull requests from allowlisted authors** in Blocks
+  Engine and the importer get the commit status `import-loop/corpus` from
+  `corpus-pr.mjs`. Forks and other authors are not replayed or given a status. Run it on the corpus
   machine on the `corpus-pr.json` cadence:
 
 ```sh

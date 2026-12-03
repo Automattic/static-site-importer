@@ -1,10 +1,8 @@
 #!/usr/bin/env node
-// Frozen-corpus check for every open pull request, outside the import loop.
+// Frozen-corpus check for trusted open pull requests, outside the import loop.
 //
-// The loop's confirm step refuses its own fixes that regress another corpus
-// site (corpus-check.mjs). A pull request opened by anyone else merges without
-// that check, so this script gives each open transformer or importer pull
-// request's head the same replay and posts the verdict as the commit status
+// This script replays allowlisted same-repository transformer and importer
+// pull requests and posts the verdict as the commit status
 // `import-loop/corpus`. Run it on a cadence (corpus-pr.json) on the machine
 // that holds the corpus; each head is measured once, and a regressed cell is
 // rechecked on the head and its trunk baseline so flicker is reported as flaky.
@@ -17,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck } from './corpus-check.mjs';
 import { metricSummary } from './corpus-metrics.mjs';
-import { CORPUS_CONTEXT, gh, mergedHead, repoClone } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest } from './lib.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +34,8 @@ export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, s
 
 // Whether a pull request's changed files reach the candidate the corpus imports with.
 export const touchesCandidate = (files, paths) => (files || []).some(({ path: file }) => paths.some((p) => file === p || file.startsWith(`${p}/`)));
+
+export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) => trustedPullRequest(pr, github, allowlist));
 
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
@@ -64,9 +64,11 @@ function main() {
 
   // Heads not yet measured, most recently updated first, at most --max per run.
   const pending = [];
+  const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
-    for (const pr of JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', 'number,headRefOid,url,updatedAt,files'))) {
+    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,updatedAt,files,${PR_TRUST_FIELDS}`));
+    for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
       // A verdict stands; a replay that could not measure (`error`) runs again.
       // GitHub lists a commit's statuses newest first.
