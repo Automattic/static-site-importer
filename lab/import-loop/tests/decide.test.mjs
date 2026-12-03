@@ -18,7 +18,6 @@ const facts = { repos: [engine, importer, client], bases, issue, history: { fail
 
 test('triage precedence and what re-arms a Cook', async (t) => {
   for (const [name, patch, expected, finding = {}] of [
-    ['archive replay uses the recorded destination without changing measured ownership', { recordedRepo: engine, measuredOwner: importer, stopped: { ...stopped, measuredOwner: importer } }, { type: 'design', repo: engine }],
     ['measured owner outranks bisect and design', { measuredOwner: importer, bisect: { repo: client }, history: { rerouted: { repo: client } } }, { type: 'cook', repo: importer }],
     ['bisect outranks an existing record', { bisect: { repo: client, note: 'culprit' } }, { type: 'cook', repo: client, record: 'reroute', reroute: { repo: client, note: 'culprit', measured: undefined } }],
     ['a matched record in the stronger owner avoids duplicate filing', { measuredOwner: importer, byRepo: { [importer]: { ...issue, repository: { name: importer } } } }, { type: 'cook', repo: importer, record: 'track', reroute: null }],

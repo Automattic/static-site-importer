@@ -27,7 +27,6 @@ const predicateGap = (_, facts) => facts.predicateGap;
 const table = {
   destination: [
     [toolsFinding, () => ({ repo: 'static-site-importer', path: 'lab/import-loop' })],
-    [(_, f) => f.recordedRepo, (_, f) => ({ repo: f.recordedRepo })],
     [(_, f) => f.repos.includes(f.measuredOwner), (_, f) => ({ repo: f.measuredOwner, measured: true, note: `The route's stylesheet provenance assigns this finding to ${f.measuredOwner}.` })],
     [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
     // The existing issue owns the default. A site-scoped design decision can

@@ -100,7 +100,6 @@ const { reroute, reduceAndFile, siteFinding, acceptanceCells } = issueEffects({ 
 // Triage does not wait for bisect: use a complete result from this pass or
 // the previous one, before choosing the issue and destination for each Cook.
 const bisect = [args.bisect, args.bisect?.replace(`-p${args.iteration}-bisect`, `-p${Number(args.iteration) - 1}-bisect`)].map(readJson).find((b) => b?.status === 'complete');
-const culpritRepo = bisect?.repo || 'blocks-engine';
 const regressed = new Set(regressedSignatures(bisect).map((s) => s.signature));
 const { stageTools, acceptanceGate } = cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer });
 
@@ -295,9 +294,9 @@ const readHistory = (issue, prs) => {
 function prepare(finding) {
   const saved = archived.get(finding.signature);
   const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened ? 'closed' : 'open', number: saved.number } : null;
-  const candidates = replay ? { issue: archiveIssue, recordedRepo: saved?.repo } : issueCandidates(finding);
+  const candidates = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
-  const attribution = regressed.has(finding.signature) ? { repo: culpritRepo, commit: bisect.culprit.commit, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` } : null;
+  const attribution = bisect?.repo && regressed.has(finding.signature) ? { repo: bisect.repo, commit: bisect.culprit.commit, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` } : null;
   const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, repairTools, cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS };
   const selected = destination(finding, facts);
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
