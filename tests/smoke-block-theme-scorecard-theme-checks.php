@@ -101,6 +101,27 @@ try {
 		$checks = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $content ) ) );
 		theme_checks_assert( $status === $checks['shared_shell']['status'] && $landmarks === $checks['shared_shell']['measured']['page_shell_landmarks'], 'Page shell landmarks: ' . json_encode( $checks['shared_shell']['measured'] ) );
 	}
+	// A bundle without a preview still has measurable style.css headers.
+	$report = array(
+		'theme_preview'            => array( 'status' => 'absent' ),
+		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ) ),
+	);
+	$style = "/*\nTheme Name: Fixture\nDescription: Test theme\nRequires at least: 7.1\nTested up to: 7.2\nRequires PHP: 8.3\nLicense: GPL-2.0-or-later\n*/\n";
+	file_put_contents( $dir . '/style.css', $style );
+	$metadata = Static_Site_Importer_Block_Theme_Scorecard::from_import( $report )['checks']['theme_metadata'];
+	theme_checks_assert( 'not_measured' === $metadata['status'] && 'Test theme' === $metadata['measured']['headers']['Description'], 'Complete headers are measured without failing for an absent preview' );
+	theme_checks_assert( array_key_exists( 'screenshot_exists', $metadata['measured'] ) && null === $metadata['measured']['screenshot_exists'], 'Screenshot existence is not measured without an artifact preview' );
+
+	$report['theme_preview']['status'] = 'materialized';
+	$metadata                          = Static_Site_Importer_Block_Theme_Scorecard::from_import( $report )['checks']['theme_metadata'];
+	theme_checks_assert( 'fail' === $metadata['status'] && false === $metadata['measured']['screenshot_exists'], 'A preview still requires the generated screenshot' );
+
+	$report['theme_preview']['status'] = 'absent';
+	foreach ( array( '', "Description: \n" ) as $description ) {
+		file_put_contents( $dir . '/style.css', str_replace( "Description: Test theme\n", $description, $style ) );
+		$metadata = Static_Site_Importer_Block_Theme_Scorecard::from_import( $report )['checks']['theme_metadata'];
+		theme_checks_assert( 'fail' === $metadata['status'] && '' === $metadata['measured']['headers']['Description'], 'Missing or empty headers fail even without an artifact preview' );
+	}
 	echo "Block theme scorecard theme checks smoke passed\n";
 } finally {
 	if ( is_dir( $root ) ) { $iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ); foreach ( $iterator as $file ) { $file->isDir() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() ); } rmdir( $root ); }

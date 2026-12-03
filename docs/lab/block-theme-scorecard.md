@@ -38,6 +38,8 @@ Template fingerprints retain block names, hierarchy, layout type and tag name, i
 
 `shared_shell` also fails a page that carries its own header or footer landmark (`page_shell_landmarks`: a `tagName` header/footer block outside `article`, `section`, `aside`, `main` and `nav`). `navigation` also fails a navigation block without a `ref` (`navigation_blocks_without_ref`) and a `ref` that names no saved `wp_navigation` menu (`unsaved_navigation_refs`, measured on import). `design_tokens` also limits literal block color, border color and font values to 10% of block style values (`literal_style_share`; preset slugs and `var:preset|` references are presets, CSS-wide keywords count as neither), the limit `lab/import-loop/calibrate.mjs` sets just past developer themes.
 
+`theme_metadata` always measures the required `style.css` headers and fails if any are missing or empty; otherwise, when the artifact has no `site-preview.png`, it reports `not_measured` for the missing screenshot evidence.
+
 ## How the import loop uses it
 
 The scorecard measures; the import loop decides. `lab/import-loop/checks.mjs` reads each failing check's finding packet from the import report and reports it as `theme_scorecard_<check>`. The loop treats every check as a blocker except `content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the loop's editor checks) and `proportionate_assets` (its shipped-CSS ratio is provisional; the loop's `theme_css_weight` measures the CSS each route loads), which are advisory. The loop no longer measures these properties itself; see [import-loop.md](import-loop.md#3-evaluate).
