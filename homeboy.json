@@ -314,6 +314,7 @@
           "tests/smoke-import-diagnostic-contract.php",
           "tests/smoke-provider-resolved-fallback-gate-refs.php",
           "tests/smoke-import-permission-filter.php",
+          "tests/smoke-import-plan-permission.php",
           "tests/smoke-import-report-loss-ledger.php",
           "tests/smoke-import-report-size.php",
           "tests/smoke-import-report-compact-json.php",

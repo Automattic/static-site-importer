@@ -188,6 +188,7 @@
     { "path": "tests/smoke-missing-author-stylesheet-diagnostics.php", "environment": "standalone-php" },
     { "path": "tests/smoke-captured-interaction-diagnostics.php", "environment": "standalone-php" },
     { "path": "tests/smoke-import-permission-filter.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-import-plan-permission.php", "environment": "standalone-php" },
     { "path": "tests/smoke-current-site-capabilities.php", "environment": "standalone-php" },
     { "path": "tests/smoke-html-runtime-capabilities.php", "environment": "standalone-php" },
     { "path": "tests/smoke-markdown-html-entrypoint.php", "environment": "standalone-php" },
