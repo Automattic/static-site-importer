@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureRoutes, foldedRoutes, referenceDrift, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
+import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
 
 test('routes come from the capture receipt for directory and file sites', () => {
@@ -17,6 +17,37 @@ test('routes come from the capture receipt for directory and file sites', () => 
     // Each route reads back the document it was captured from.
     assert.deepEqual(captureRoutes(root).map((route) => path.relative(root, routeDocument(path.join(root, 'website'), route))).sort(), [...paths].sort());
   }
+});
+
+test('only sampled-out members of a represented template group are advisory', () => {
+  const receipt = JSON.parse(fs.readFileSync(new URL('./fixtures/template-sampled-receipt.json', import.meta.url), 'utf8'));
+  const [home, first, second] = receipt.routes.map(({ url }) => url);
+  const third = receipt.discoveryDiagnostics[1].url;
+  const report = { groups: [{ id: 't1', members: [home] }, { id: 't2', members: [first, second, third] }] };
+  const [advisory, ...blockers] = captureCoverageFindings(receipt, report);
+  assert.deepEqual(blockers, []);
+  assert.equal(advisory.check, 'capture_routes_uncompared');
+  assert.equal(advisory.severity, 'advisory');
+  assert.deepEqual(advisory.evidence, {
+    routes_derived: 1, routes_omitted: 1,
+    routes: [{ url: second, template_group: 't2', status: 'derived' }, { url: third, template_group: 't2', status: 'omitted' }],
+  });
+
+  // A derived export alone does not cover its group.
+  const uncovered = { ...receipt, routes: receipt.routes.filter(({ url }) => url !== first) };
+  const [omitted] = captureCoverageFindings(uncovered, report);
+  assert.equal(omitted.check, 'capture_routes_omitted');
+  assert.equal(omitted.severity, 'blocker');
+  assert.deepEqual(omitted.evidence.unrepresented_groups, ['t2']);
+
+  // Group membership does not excuse a failed render or a route absent at source.
+  for (const code of ['route_capture_failed', 'route_not_found']) {
+    const missing = { ...receipt, discoveryDiagnostics: [...receipt.discoveryDiagnostics, { code, url: third }] };
+    const findings = captureCoverageFindings(missing, report);
+    assert.deepEqual(findings.find(({ severity, check }) => severity === 'blocker' && check === 'capture_routes_missing')?.evidence.routes, [{ code, url: third }]);
+    assert.equal(findings.find(({ check }) => check === 'capture_routes_uncompared').evidence.routes_omitted, 0);
+  }
+  assert.ok(captureCoverageFindings(receipt).some(({ check, severity }) => check === 'capture_routes_omitted' && severity === 'blocker'));
 });
 
 test('a WordPress route reads its capture document however the capture saved it', () => {

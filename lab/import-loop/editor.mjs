@@ -1,4 +1,4 @@
-// What an editor gets: every imported page opened in the block editor, as the
+// What an editor gets: each measured page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
 // className and anchor, and whether the editor validated it, plus the wrapper
 // tags and attribute names a generated block keeps (see shape.mjs). An invalid
@@ -33,7 +33,7 @@ const SAVED_IMAGE_PROBES = 5;
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, sampledPaths, derivedPaths = []) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -47,7 +47,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
   wp('user', 'meta', 'update', user, 'locale', 'en_US');
-  const pages = JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json'));
+  const pathKey = (route) => route.replace(/\/$/, '');
+  const sampled = new Set(sampledPaths?.map(pathKey));
+  const derived = new Set(derivedPaths.map(pathKey));
+  const pages = JSON.parse(wp('post', 'list', `--post_type=${sampledPaths ? 'page,post' : 'page'}`, '--post_status=publish', '--fields=ID,url,post_type', '--format=json'));
 
   const browser = await chromium.launch();
   try {
@@ -62,7 +65,12 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
-    const todo = pages.filter(({ url }) => !cells || cells.some((c) => c.route == null || (c.route === new URL(url).pathname && (c.width == null || c.width === 1440))));
+    const todo = pages.filter(({ url, post_type: type }) => {
+      const route = new URL(url).pathname;
+      const key = pathKey(route);
+      // Blog representatives can materialize as posts, not WordPress pages.
+      return !derived.has(key) && (type !== 'post' || sampled.has(key)) && (!cells || cells.some((c) => c.route == null || (c.route === route && (c.width == null || c.width === 1440))));
+    });
     const result = new Array(todo.length);
     const checkPage = async (page, { ID, url }) => {
       await page.goto(new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href, { waitUntil: 'load', timeout: 120_000 });

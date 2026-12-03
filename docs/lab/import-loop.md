@@ -1,18 +1,18 @@
 # The import loop
 
-The import loop is how the importer gets better: take a real site, import it, measure what is wrong, find the repository that owns each defect, reduce it to a small reproducible case, fix it with a failing test, and confirm the fix on the whole site. Every step below runs by hand on [WordPress Studio](https://developer.wordpress.com/studio/) with ordinary tools (PHP, Node, Playwright, `jq` and `gh`); steps 1–3 take you from a URL to a `findings.json`. [Automating the loop with Homeboy](#automating-the-loop-with-homeboy) describes the workflow that runs the same scripts unattended.
+The import loop is how the importer gets better: take a real site, import it, measure what is wrong, find the repository that owns each defect, reduce it to a small reproducible case, fix it with a failing test, and confirm the fix across the site's captured template sample. Every step below runs by hand on [WordPress Studio](https://developer.wordpress.com/studio/) with ordinary tools (PHP, Node, Playwright, `jq` and `gh`); steps 1–3 take you from a URL to a `findings.json`. [Automating the loop with Homeboy](#automating-the-loop-with-homeboy) describes the workflow that runs the same scripts unattended.
 
 The loop measures; the importer never fails an import on these findings. Import quality gates are report-only (see [CONTRIBUTING.md](../../CONTRIBUTING.md#fidelity-scope)), so the loop's blockers are its own acceptance policy, not import failures.
 
 ## Acceptance bar
 
-A source is accepted when every captured route, at 390, 768 and 1440 px and in the block editor, has:
+A source is accepted when the homepage and each independently captured route (template representatives and any verification or fallback routes), at 390, 768 and 1440 px and in the block editor, have:
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
 - **visual parity** with the capture at each width;
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`), and selection, List View, saved text and Media Library image replacement work in the editor.
 
-`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`.
+Derived or intentionally omitted members of represented template groups are not compared. One advisory `capture_routes_uncompared` lists their counts, URLs and group IDs. An unrepresented group or unexplained omission still blocks (`capture_routes_omitted`), as do failed renders and routes absent at the source (`capture_routes_missing`). `evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`.
 
 ## Prerequisites
 
@@ -28,12 +28,13 @@ To measure a pass by hand, capture the source with the Data Liberation Agent (DL
 
 ### Capture
 
-Capture every route with the newest DLA release, freezing reference evidence for each one, so every route is compared. `--producer-package` records the release in the receipt (`producer.package`):
+Use the newest DLA release to capture the homepage and prioritize one representative per template group. `--template-clusters` lets DLA derive other members when it can verify the template. `--reference-sample all` freezes evidence for every independently captured route, and `--route-limit all` disables the default browser capture time window without setting a numeric route cap. DLA may render a verification member or fall back to rendering more members; an exact one-per-template mode is tracked in [DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419). The receipt's `templateGroups` points to `template-groups.json` for membership, and `--producer-package` records the release (`producer.package`):
 
 ```sh
 dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
 npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
-  --producer-package "$dla" --reference-sample all --route-limit all
+  --producer-package "$dla" --reference-sample all --route-limit all \
+  --route-selection template-coverage --template-clusters
 ```
 
 The capture lands at `/tmp/loop/example-source/<hostname>/`, for example `/tmp/loop/example-source/example.com/`. Keep it: it is frozen, and every later import of it is comparable. These are `lab/import-loop/compare-client.json`'s `capture_args`, so the capture matches what the automated loop measures. The capture and visual parity run in the DLA release's own Playwright; if the capture reports `browser-unavailable`, install that release's Chromium and capture again:
@@ -73,7 +74,7 @@ The package is this checkout's importer with the Blocks Engine checkout's commit
 
 ## 3. Evaluate
 
-`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. Pass the Studio values from step 1:
+`evaluate.mjs` compares each independently captured route with its imported counterpart at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens the corresponding content in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. Pass the Studio values from step 1:
 
 ```sh
 node lab/import-loop/evaluate.mjs --url https://example.com/ \
@@ -86,7 +87,7 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
 jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-studio-eval/findings.json
 ```
 
-`--source` is the directory holding the capture as `<hostname of --url>/` (the capture's `--output`). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
+`--source` is the directory holding the capture as `<hostname of --url>/` (the capture's `--output`). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence at all three widths for each independently captured route. Missing cells on those routes stay blockers; they are never inferred from other routes. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
@@ -138,9 +139,9 @@ File one issue in the owning repository. Include the reduced page, the exact pre
 
 In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json`. Then make the smallest fix that turns it green.
 
-## 8. Confirm on every route and width
+## 8. Confirm across the template sample at every width
 
-A fix is confirmed only on the whole site, not on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a development package with the Blocks Engine or importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
+A fix is confirmed across the full capture sample, not just on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a development package with the Blocks Engine or importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
 
 - the finding's occurrence count drops in every route/width cell where it was seen;
 - no unrelated blocker appears or grows, and no parity failure or missing evidence is new;
@@ -159,7 +160,7 @@ node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/
 
 ## 9. Open a pull request
 
-Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
+Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts across the capture sample and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
 
 ## 10. Clean up Studio sites
 
@@ -204,9 +205,9 @@ The resulting `url-loop-handoff.json` records derived SHA256 provenance for the 
 
 Each pass:
 
-1. **imports** the site: the first pass captures every route with the latest released
-   capture client (`compare-client.json`), freezing reference evidence for each
-   one so every route is compared, and every pass re-imports that frozen capture through the latest Static Site
+1. **imports** the site: the first pass uses the latest released capture client
+   (`compare-client.json`) to capture the homepage and sample template groups,
+   freezing reference evidence for every independently captured route. Every pass re-imports that frozen capture through the latest Static Site
    Importer release with the Blocks Engine transformer at trunk (or a pinned SHA),
    replacing the copy shipped in the release zip;
 2. **evaluates** the import (the checks below) into `findings.json`;
@@ -292,7 +293,7 @@ bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /t
 Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
 
 1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
-2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all`), so reference evidence is frozen for every route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
+2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (see [Capture](#capture)), so reference evidence is frozen for every independently captured route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
 3. downloads the newest Static Site Importer release zip and re-imports the capture into a Studio site (`<pass>/site`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`);
 4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
 
@@ -590,7 +591,7 @@ the preceding artifact paths from `--slug` and `--iteration`.
 `evaluate.mjs` and `gates/accept.mjs` call `checks.mjs`. Parity runs the pinned
 Data Liberation release through `npx --yes --package=<release tgz>` (as Studio
 does), records the exact command and log, and requires evidence for every
-captured route at 390/768/1440. Missing cells remain blockers; they are never
+independently captured route at 390/768/1440. Missing cells remain blockers; they are never
 inferred from a sampled pass. Install that release's Playwright Chromium before
 running. Capture evidence is copied into the output directory and never edited
 in place.

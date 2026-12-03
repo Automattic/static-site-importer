@@ -34,7 +34,6 @@ test('the capture client and options come from the receipt producer', async (t) 
     assert.equal(provenance.package, `https://github.com/Automattic/data-liberation-agent/releases/download/v${receipt.producer.version}/data-liberation-${receipt.producer.version}.tgz`);
     assert.deepEqual(provenance.captureOptions, receipt.captureOptions);
     assert.equal(provenance.captureOptions.deferReference, true);
-    assert.equal(provenance.routesOmitted, 0);
   });
 
   await t.test('a receipt without a producer stops evaluation with a named error', async () => {

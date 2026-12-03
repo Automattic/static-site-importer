@@ -32,6 +32,5 @@ export function captureProvenance(captureRoot) {
     tag: `v${producer.version}`,
     producer,
     captureOptions: receipt.captureOptions ?? null,
-    routesOmitted: Number(receipt.summary?.routesOmitted) || 0,
   };
 }

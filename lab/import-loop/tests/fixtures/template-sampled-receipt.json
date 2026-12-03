@@ -1,0 +1,15 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "summary": { "routesCaptured": 3, "routesDerived": 1, "routesOmitted": 1, "routesFailed": 0 },
+  "captureOptions": { "routeSelection": "template-coverage", "templateClusters": true, "routeLimit": "all" },
+  "templateGroups": { "report": "template-groups.json", "groups": 2, "selection": { "groupsRepresented": 2, "groupsOmitted": 0 } },
+  "routes": [
+    { "url": "https://example.com/", "path": "website/index.html" },
+    { "url": "https://example.com/first/", "path": "website/first/index.html" },
+    { "url": "https://example.com/second/", "path": "website/second/index.html" }
+  ],
+  "discoveryDiagnostics": [
+    { "code": "route_template_derived", "url": "https://example.com/second/" },
+    { "code": "route_omitted_by_budget", "url": "https://example.com/third/" }
+  ]
+}
