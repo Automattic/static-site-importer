@@ -13,6 +13,10 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Theme_Screenshot' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
+}
+
 /** Read-only measurements of theme structure and content. */
 final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Diagnostic type of a failing scorecard check. */
@@ -42,9 +46,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'editability_report' => $documents[ $row['source_path'] ?? '' ] ?? array(),
 			);
 		}
-		$context['diagnostics']    = $report['diagnostics'] ?? array();
-		$context['distinct_menus'] = $context['distinct_menus'] ?? null;
-		$context['site_plan']      = self::site_plan( $report );
+		$context['diagnostics']          = $report['diagnostics'] ?? array();
+		$context['distinct_menus']       = $context['distinct_menus'] ?? null;
+		$context['site_plan']            = self::site_plan( $report );
+		$context['theme_preview_status'] = $report['theme_preview']['status'] ?? null;
 		if ( class_exists( 'WP_Block_Templates_Registry' ) ) {
 			// Plugin-registered templates (a store's product templates) serve routes too.
 			$context['registered_templates'] = array_values( array_map( static fn( $template ): string => (string) $template->slug, WP_Block_Templates_Registry::get_instance()->get_all_registered() ) );
@@ -196,7 +201,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
-				'theme_metadata'       => self::theme_metadata( $theme_dir ),
+				'theme_metadata'       => self::theme_metadata( $theme_dir, $context ),
 				'template_economy'     => self::template_economy( $template_blocks ),
 				'class_naming'         => self::class_naming( basename( $theme_dir ), $template_blocks, $part_blocks, $route_blocks ),
 			),
@@ -893,14 +898,16 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/** Measure theme metadata. */
-	private static function theme_metadata( string $theme_dir ): array {
+	private static function theme_metadata( string $theme_dir, array $context ): array {
 		$headers = array();
 		$style   = self::contents( $theme_dir . '/style.css' );
 		foreach ( array( 'Theme Name', 'Description', 'Requires at least', 'Tested up to', 'Requires PHP', 'License' ) as $header ) {
-			preg_match( '/^[ \t\/*#@]*' . preg_quote( $header, '/' ) . ':\s*(.+)$/mi', $style, $match );
-			$headers[ $header ] = trim( $match[1] ?? '' );
+			preg_match( '/^[ \t\/*#@]*' . preg_quote( $header, '/' ) . ':([^\r\n]*)/mi', $style, $match );
+			$headers[ $header ] = trim( explode( '*/', $match[1] ?? '', 2 )[0] );
 		}
-		$screenshot = is_file( $theme_dir . '/screenshot.png' );
+		// Only explicit absence makes the screenshot threshold inapplicable.
+		$measure_screenshot = Static_Site_Importer_Theme_Screenshot::STATUS_ABSENT !== ( $context['theme_preview_status'] ?? null );
+		$screenshot         = $measure_screenshot ? is_file( $theme_dir . '/screenshot.png' ) : null;
 		return self::check(
 			array(
 				'headers'           => $headers,
@@ -910,7 +917,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'all_headers_populated' => true,
 				'screenshot_exists'     => true,
 			),
-			! in_array( '', $headers, true ) && $screenshot
+			in_array( '', $headers, true ) ? false : $screenshot
 		);
 	}
 
