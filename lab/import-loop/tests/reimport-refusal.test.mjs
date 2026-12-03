@@ -165,6 +165,42 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
 });
 
+test('evaluate stops the measured Studio site when a check fails', () => {
+  const f = fixture();
+  try {
+    const source = path.join(f.root, 'source');
+    const capture = path.join(source, 'example.com');
+    const out = path.join(f.root, 'eval');
+    fs.mkdirSync(capture, { recursive: true });
+    fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({
+      producer: { name: 'data-liberation', version: '1.0.0' },
+      routes: [{ path: 'website/index.html' }],
+    }));
+    fs.mkdirSync(f.site);
+    fs.writeFileSync(path.join(f.site, 'wp-config.php'), '');
+    // Fail the external compare without downloading a client or needing a browser.
+    fs.writeFileSync(path.join(f.root, 'npx'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const env = {
+      ...process.env, IMPORT_LOOP_STUDIO: f.studio, IMPORT_LOOP_STUDIO_HOME: path.join(f.root, 'studio-home'),
+      FAKE_STUDIO_LOG: f.log, HOMEBOY_STEP_OUTPUT: path.join(f.root, 'output.json'),
+      PATH: `${f.root}${path.delimiter}${process.env.PATH}`, PLAYWRIGHT_BROWSERS_PATH: path.join(f.root, 'browsers'),
+    };
+    const run = spawnSync(process.execPath, [path.join(repo, 'lab/import-loop/evaluate.mjs'),
+      '--url', 'https://example.com/', '--wp-url', 'http://127.0.0.1:1/', '--site', f.site,
+      '--source', source, '--out', out, '--wp-cli', 'false',
+    ], { encoding: 'utf8', env, timeout: 15_000 });
+    assert.equal(run.status, 1, run.error?.message || run.stderr);
+    assert.match(run.stderr, /evaluate_incomplete: .*visual_parity_unverified/);
+    assert.ok(fs.existsSync(path.join(out, 'findings.json')));
+    assert.deepEqual(fs.readFileSync(f.log, 'utf8').trim().split('\n'), [
+      `site start --path ${f.site} --skip-browser --skip-log-details`,
+      `site stop --path ${f.site}`,
+    ]);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 function composerFixture(f, env, changed) {
   const source = path.join(f.root, 'source');
   const release = path.join(f.root, 'zip', 'static-site-importer');

@@ -26,7 +26,7 @@ Every capture records the Data Liberation Agent (DLA) release that made it, whoe
 
 ## 1. Import
 
-The manual loop has three commands: capture the source with the Data Liberation Agent (DLA) CLI, import the capture with `studio site create --from`, and [evaluate](#3-evaluate) the site.
+To measure a pass by hand, capture the source with the Data Liberation Agent (DLA) CLI, import the capture with `studio site create --from`, and [evaluate](#3-evaluate) the site. [Clean up old sites](#10-clean-up-studio-sites) as you go.
 
 ### Capture
 
@@ -163,6 +163,10 @@ node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/
 
 Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
 
+## 10. Clean up Studio sites
+
+`evaluate.mjs` stops the measured site when it exits, even if a check fails. Delete superseded pass sites and scratch sites with `studio site delete --path <site>`. Keep only the baseline and latest pass sites until you are done with the source, then delete those too.
+
 ## URL loop intake
 
 `lab/corpus/url-loop-intake.mjs` retains one fresh capture from a caller-configured capture command, then passes that exact generated-artifact tree through SSI's existing fixture intake. It never interprets fallback counts as solved-site acceptance and does not run a matrix unless explicitly requested:
@@ -277,7 +281,7 @@ The capture and visual parity run in the DLA release's own Playwright. If the ca
 npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture-receipt.json)" -c 'playwright install chromium'
 ```
 
-Starting a pass stops the Studio sites of the same slug's earlier passes; `evaluate.mjs` starts a pass's site again before measuring it. Retention (`retain.mjs`) drops every other site of a scored slug from Studio and the disk, keeping the scored pass's site stopped. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). To re-import a candidate, run it again with a new pass directory and the same capture directory: pass a Blocks Engine fix's full commit SHA as the fifth argument (it is fetched from `origin` when the clone lacks it), or set `SSI_SOURCE` to a candidate importer checkout, whose files are laid over the release's.
+`evaluate.mjs` starts the pass's Studio site before measuring it and stops it on exit, including on failure, SIGTERM, or SIGINT. Starting a pass also stops any still-running sites from the same slug's earlier passes. Retention (`retain.mjs`) drops every other site of a scored slug from Studio and the disk, keeping the scored pass's site stopped. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). To re-import a candidate, run it again with a new pass directory and the same capture directory: pass a Blocks Engine fix's full commit SHA as the fifth argument (it is fetched from `origin` when the clone lacks it), or set `SSI_SOURCE` to a candidate importer checkout, whose files are laid over the release's.
 
 ### `loop.json` workflow
 
