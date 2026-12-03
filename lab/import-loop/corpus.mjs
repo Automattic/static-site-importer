@@ -46,14 +46,16 @@ export function compareCells(before, after) {
   for (const cell of after) if (!cell.verified && !unmeasured.includes(key(cell))) unmeasured.push(key(cell));
   return { regressions, improvements, unmeasured };
 }
-function run(command, args, env = process.env) {
+function run(command, args, env = process.env, timeout = 30 * 60_000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30 * 60_000 });
+    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout });
     let stdout = '', stderr = '';
     child.stdout.on('data', b => { stdout += b; });
     child.stderr.on('data', b => { stderr += b; });
     child.on('error', reject);
-    child.on('close', status => resolve({ status, stdout, stderr }));
+    // A child that exits on its own SIGTERM handler (compare exits 1) still
+    // timed out: `killed` records that the timeout sent the signal.
+    child.on('close', status => resolve({ status, stdout, stderr, timedOut: child.killed }));
   });
 }
 async function checked(command, args, env) {
@@ -134,10 +136,11 @@ async function main() {
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
-      const { command, reportPath } = compareInvocation(capture, url, client);
+      const { command, reportPath, timeoutMs } = compareInvocation(capture, url, client);
       fs.rmSync(reportPath, { force: true });
-      const compared = await run('npx', command);
+      const compared = await run('npx', command, process.env, timeoutMs);
       fs.writeFileSync(path.join(dir, 'compare.log'), compared.stdout + compared.stderr);
+      if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${path.join(dir, 'compare.log')})`);
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${path.join(dir, 'compare.log')}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
       result.cells = visualCells(capture, captureRoutes(capture), json(reportPath), known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
       if (!result.cells.some(c => c.verified)) throw new Error('no measured cells');

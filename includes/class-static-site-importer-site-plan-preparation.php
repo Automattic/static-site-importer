@@ -1196,7 +1196,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$targets = array();
 		if ( ! empty( $rules ) ) {
 			require_once __DIR__ . '/class-static-site-importer-redirects-manifest.php';
-			require_once __DIR__ . '/class-static-site-importer-redirection-materializer.php';
 			$aliases = Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths( $rules, array_column( $state['resolved']['pages'], 'source_path' ) );
 			foreach ( $aliases as $source => $paths ) {
 				foreach ( $paths as $path ) {
@@ -1219,7 +1218,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				}
 				continue;
 			}
-			$occupied = Static_Site_Importer_Redirection_Materializer::published_route_owner( $path );
+			$occupied = Static_Site_Importer_Route_Occupant::published_route_owner( $path );
 			$owned    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'] );
 			if ( $occupied && ( ! $owned || (int) $occupied->ID !== (int) $owned->ID ) ) {
 				// ssi-error-class: integrity

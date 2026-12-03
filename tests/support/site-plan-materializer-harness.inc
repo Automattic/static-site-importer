@@ -90,12 +90,8 @@ class WP_Post {
 		$this->post_content = stripslashes( (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['post_content'] ?? '' ) ); }
 }
 function apply_filters( string $hook, $value, ...$args ) {
-	// This filesystem/post-store fixture has no native Redirection database.
-	// Provider reconciliation is exercised by redirection-wordpress acceptance.
-	if ( 'static_site_importer_entity_materializers' === $hook ) {
-		unset( $value['redirection_routes'] );
-	}
-	unset( $args );
+	// This filesystem/post-store fixture does not load integration modules.
+	unset( $hook, $args );
 	return $value; }
 function get_page_uri( WP_Post|int $post ): string {
 	$id = $post instanceof WP_Post ? $post->ID : $post;

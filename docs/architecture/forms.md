@@ -77,6 +77,14 @@ destination provider. A provider adapter maps each source role to one or more
 rendered destinations. The shared overlay compiler validates and projects that
 map; provider markup knowledge stays in the adapter.
 
+Jetpack form scopes use the source form ID as a slug when available, or
+`contact` otherwise. A per-slug ordinal keeps different presentations
+separate across the import, while identical markup and styles share a scope
+across routes. Node hooks include the same slug and ordinal, then the role
+and source control position, such as `ssi-form__contact_1__field-0` and
+`ssi-form__contact_1__submit-2`. Two different forms do not share a node
+hook merely because their controls have the same role and position.
+
 Each `presentation_targets` entry has a control `index` and `destinations`:
 
 ```json
@@ -85,7 +93,7 @@ Each `presentation_targets` entry has a control `index` and `destinations`:
   "destinations": [
     {
       "role": "control",
-      "selector": ".ssi-form-123456789abc .ssi-node-123456789abc",
+      "selector": ".ssi-form-contact--1 .ssi-form__contact_1__control-0",
       "properties": ["background_color", "padding_block_start"],
       "aliases": {"background_color": "--provider-input-background"}
     }

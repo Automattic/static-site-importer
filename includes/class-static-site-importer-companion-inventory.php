@@ -218,7 +218,7 @@ final class Static_Site_Importer_Companion_Inventory {
 		foreach ( $blocks as $block ) {
 			$lines[] = '- `' . (string) ( $block['name'] ?? '' ) . '` — ' . (string) ( $block['title'] ?? '' ) . ' is registered as a native WordPress block. Owned files: ' . implode( ', ', array_map( static fn ( string $path ): string => '`' . $path . '`', is_array( $block['assets'] ?? null ) ? $block['assets'] : array() ) ) . '.';
 		}
-		$lines[] = '- Internal-link rewriting: imported internal links resolve to native WordPress permalinks. Old-source redirects are managed separately by Redirection, not this package.';
+		$lines[] = '- Internal-link rewriting: imported internal links resolve to native WordPress permalinks. Old-source redirects are managed separately by the redirect provider, not this package.';
 		$lines[] = '- Imported product cards: a WooCommerce product loop that repeats an imported card fills that card for each product and keeps the source grid layout.';
 		$lines[] = '';
 

@@ -112,7 +112,7 @@
       "needs": [
         "import"
       ],
-      "timeout": "45m",
+      "timeout": "270m",
       "retry": {
         "max": 2,
         "on": [

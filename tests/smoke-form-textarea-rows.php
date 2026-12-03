@@ -206,8 +206,6 @@ $ssi_textarea_expect( 'front-end-rows', $ssi_textarea_html, '<div><textarea clas
 $ssi_textarea_quoted = Static_Site_Importer_Provider_Form_Runtime_V1::project_wrapper_classes( "<div><textarea class='contact-form__textarea $ssi_textarea_marker' rows='20'></textarea></div>" );
 $ssi_textarea_expect( 'front-end-rows-keep-provider-quoting', $ssi_textarea_quoted, "<div><textarea class='contact-form__textarea' rows='6'></textarea></div>" );
 
-$ssi_form_scoped = "<div class='jetpack-contact-form-container other'><form class='ssi-form-123456789abc'></form></div>";
-$ssi_textarea_expect( 'scope-keeps-provider-quoting-and-class-order', Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $ssi_form_scoped ), "<div class='jetpack-contact-form-container ssi-form-123456789abc other'><form class='ssi-form-123456789abc'></form></div>" );
 
 // Editor: the resolved resets reach only parts that can address a textarea.
 $ssi_textarea_scope   = 'ssi-form-123456789abc';

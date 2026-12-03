@@ -14,6 +14,10 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	/** Block metadata key carrying a button's accessible name apart from its caption. */
 	public const ACCESSIBLE_NAME_METADATA = 'staticSiteImporterAccessibleName';
 
+	/** CSS class grammars shared by materialization and the packaged runtime. */
+	public const SCOPE_PATTERN = 'ssi-form-(?:[a-z][a-z0-9-]{0,39}--[0-9]+|[a-f0-9]{12})';
+	public const NODE_PATTERN  = '(?:ssi-node-[a-f0-9]{12}|ssi-form__[a-z][a-z0-9-]{0,39}_[0-9]+__(?:field|submit|wrapper|context|spacer|label|control)-[0-9]+(?:--(?:box|shell|carrier|prefix|primary))?)';
+
 	/** Whether hooks have already been registered in this request. */
 	private static bool $registered = false;
 
@@ -255,24 +259,34 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @return string
 	 */
 	public static function project_form_container_scope( string $html ): string {
-		$scope     = null;
-		$tags      = self::editable_tags( $html );
-		$found     = false;
-		$container = 'jetpack-contact-form-container';
-		while ( $tags->next_tag() ) {
-			if ( ! $found && $tags->has_class( $container ) && str_starts_with( (string) $tags->get_attribute( 'class' ), $container ) ) {
-				$found = $tags->set_bookmark( 'form-container' );
+		$tags = new WP_HTML_Tag_Processor( $html );
+		if ( ! $tags->next_tag( array( 'tag_name' => 'DIV', 'class_name' => 'jetpack-contact-form-container' ) ) || ! $tags->set_bookmark( 'container' ) ) {
+			return $html;
+		}
+		// Jetpack emits a DIV container. A confirmation or fallback without
+		// a form block must not pick up a later or nested form's scope.
+		$depth = 1;
+		while ( $tags->next_tag( array( 'tag_name' => 'DIV', 'tag_closers' => 'visit' ) ) ) {
+			if ( $tags->is_tag_closer() ) {
+				if ( 0 === --$depth ) {
+					break;
+				}
+				continue;
+			}
+			++$depth;
+			if ( $tags->has_class( 'jetpack-contact-form-container' ) ) {
+				break;
+			}
+			if ( ! $tags->has_class( 'wp-block-jetpack-contact-form' ) ) {
+				continue;
 			}
 			foreach ( $tags->class_list() as $class ) {
-				if ( null === $scope && preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $class ) ) {
-					$scope = $class;
+				if ( preg_match( '/^' . self::SCOPE_PATTERN . '$/D', $class ) && $tags->seek( 'container' ) ) {
+					$tags->add_class( $class );
+					return $tags->get_updated_html();
 				}
 			}
-			if ( $found && null !== $scope && $tags->seek( 'form-container' ) ) {
-				$classes = (string) $tags->get_attribute( 'class' );
-				$tags->set_preserving_quote( 'class', substr_replace( $classes, ' ' . $scope, strlen( $container ), 0 ) );
-				return $tags->get_updated_html();
-			}
+			break;
 		}
 		return $html;
 	}
@@ -586,16 +600,16 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 						$textarea_rows = $marker[1];
 						continue;
 					}
-					if ( $is_plain_tel && 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
+					if ( $is_plain_tel && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
 						// Their resets (`height:100%`, zero padding and border) would
 						// land on the input itself and override its captured box.
 						continue;
 					}
-					if ( $is_phone_shell && 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-(?:primary|carrier|prefix)$/D', $class_name ) ) {
+					if ( $is_phone_shell && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:primary|carrier|prefix)$/D', $class_name ) ) {
 						$phone_destination_classes[] = $class_name;
 						continue;
 					}
-					if ( $is_wrapper && 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-wrap$/D', $class_name ) ) {
+					if ( $is_wrapper && 1 === preg_match( '/^' . self::NODE_PATTERN . '-wrap$/D', $class_name ) ) {
 						$output[] = $class_name;
 						continue;
 					}
@@ -682,7 +696,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 				$tokens = preg_split( '/\s+/', trim( $matches[2] ) );
 				$keep   = array();
 				foreach ( false === $tokens ? array() : $tokens as $token ) {
-					if ( preg_match( '/^(?:ssi-source-(?:box|prefix)--[A-Za-z_][A-Za-z0-9_-]{0,79}|ssi-node-[a-f0-9]{12}-destination-box)-wrap$/D', $token ) ) {
+					if ( preg_match( '/^(?:ssi-source-(?:box|prefix)--[A-Za-z_][A-Za-z0-9_-]{0,79}|' . self::NODE_PATTERN . '-destination-box)-wrap$/D', $token ) ) {
 						continue;
 					}
 					$keep[] = $token;
@@ -714,7 +728,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 								$classes[ $marker[1] ] = true;
 								continue;
 							}
-							if ( 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-box$/D', $token ) ) {
+							if ( 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-box$/D', $token ) ) {
 								$hook = $token;
 								continue;
 							}
@@ -812,7 +826,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 				$prefix[ $marker[1] ] = true;
 				continue;
 			}
-			if ( 1 === preg_match( '/^ssi-node-[a-f0-9]{12}-destination-box$/D', $token ) ) {
+			if ( 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-box$/D', $token ) ) {
 				$hook = array( $token );
 				continue;
 			}
