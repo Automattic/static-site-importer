@@ -26,7 +26,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, withPullRequestNotes, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, rerouteScope, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, withPullRequestNotes, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, findingIssueRoute, findingSignature, rerouteScope, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -80,8 +80,17 @@ function existingIssue(finding, preferredRepo) {
   // The finding's record is the issue the loop filed for it, which states its
   // signature on its own line. An issue that only mentions the signature (a
   // checker issue, a closing note, quoted evidence) is not the record.
-  const hits = JSON.parse(gh('search', 'issues', finding.signature, '--owner', 'Automattic', '--json', 'url,state,number,repository,body,author', '-L', '20'));
-  return (preferredRepo && ownIssue(hits, finding.signature, result.url, [preferredRepo], allowlist)) || ownIssue(hits, finding.signature, result.url, Object.keys(repos), allowlist);
+  const names = Object.keys(repos);
+  const search = (signature) => JSON.parse(gh('search', 'issues', signature, '--owner', 'Automattic', '--json', 'url,state,number,repository,body,author', '-L', '20'));
+  const hits = search(finding.signature);
+  const measured = finding.evidence?.measured_owner;
+  const preferred = names.includes(measured) ? measured : preferredRepo;
+  const issue = (preferred && ownIssue(hits, finding.signature, result.url, [preferred], allowlist))
+    || ownIssue(hits, finding.signature, result.url, names, allowlist);
+  if (issue || finding.check !== 'theme_css_weight' || measured !== 'static-site-importer') return issue;
+  // Before provenance, every CSS weight issue was filed with the engine signature.
+  const legacy = findingSignature(finding.stage, finding.check, 'blocks-engine', finding.subject);
+  return ownIssue(search(legacy), legacy, result.url, names.filter((name) => name !== measured), allowlist);
 }
 const issueComments = new Map();
 const trustedComments = ({ comments }) => comments.filter((comment) => trustedComment(comment, allowlist));
@@ -98,16 +107,17 @@ const linkedOf = (url) => {
 // An issue's Cook history includes the notes its open fix's Cooks posted there.
 const historyOf = (url) => withPullRequestNotes(commentsOf(url), linkedOf(url).map((pr) => prComments(pr.url)));
 
-// A design round or bisect placed the defect in another repository on this
-// site: file it there, scoped to this site, and point the old issue at it.
-function reroute(finding, issue, { repo: name, note }) {
+// A measurement, bisect or design round placed the defect in another
+// repository on this site: file it there, scoped to this site.
+function reroute(finding, issue, { repo: name, note, measured = false }) {
   const start = note.search(/Decision:/i);
-  const decision = note.slice(Math.max(0, start)).slice(0, 4000);
+  const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
+  const basis = measured ? 'the measured stylesheet provenance' : 'an attribution';
   const body = [
     rerouteScope({ site: result.url, from: issue.url }),
     '## Rerouted',
     '',
-    `A decision on ${issue.url} placed this finding's defect, on ${result.url}, in this repository:`,
+    `Rerouted from ${issue.url} for ${result.url} based on ${basis}:`,
     '',
     ...decision.split('\n').map((line) => `> ${line}`),
     '',
@@ -118,7 +128,7 @@ function reroute(finding, issue, { repo: name, note }) {
   const entry = fileIssue(finding, repos[name], body, { rerouted_from: issue.url });
   if (entry.status === 'tracked') {
     finding.owner_repo = name;
-    gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: the defect was attributed to ${repos[name].github}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
+    gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
     log(`rerouted ${issue.url} -> ${entry.issue_url} for ${result.url}`);
   }
   return entry;
@@ -278,14 +288,16 @@ const untracked = [];
 for (const finding of blockers) {
   const attributed = regressed.has(finding.signature) && repos[culpritRepo] ? culpritRepo : null;
   const issue = existingIssue(finding, attributed);
-  // An existing issue's repository owns the fix, wherever the finding pointed:
-  // the cook item, its verify command, and its acceptance cells follow it.
-  finding.owner_repo = issue?.repository.name || attributed || finding.owner_repo;
+  const repoNames = Object.keys(repos);
+  // Priority: a measured owner, then a bisect culprit's repository, then an
+  // existing issue's repository, which a design round may reroute.
+  const design = repoNames.includes(finding.evidence?.measured_owner) ? null
+    : attributed ? { repo: attributed, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` }
+    : issue?.state === 'open' ? cookHistory(historyOf(issue.url), result.url).rerouted : null;
+  const route = findingIssueRoute(finding, issue, repoNames, design);
+  finding.owner_repo = route.owner;
   let entry;
-  const rerouted = attributed
-    ? { repo: attributed, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` }
-    : issue?.state === 'open' && cookHistory(historyOf(issue.url), result.url).rerouted;
-  if (issue && rerouted && repos[rerouted.repo] && rerouted.repo !== issue.repository.name) entry = reroute(finding, issue, rerouted);
+  if (route.reroute) entry = reroute(finding, issue, route.reroute);
   else if (issue?.state === 'open') entry = { status: 'tracked', issue_url: issue.url, number: issue.number, filed: false };
   else if (issue) {
     // The finding still reproduces on the measured inputs: reopen its record

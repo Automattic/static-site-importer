@@ -39,6 +39,17 @@ $overlay_functions   = (string) file_get_contents( $overlay_root . '/functions.p
 $assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), '.ssi-form-123456789abc > form.jetpack-contact-form__form{display:flex;gap:1rem}' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ), 'the plan delivers the deduplicated form rule in its own overlay stylesheet and in the editor stylesheet' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixtures.
 $assert( str_contains( $overlay_functions, $overlay_form_target ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays" ), 'the plan references the external overlay without a block render filter or inline injection' );
 $assert( in_array( $overlay_form_target, array_column( $overlay_receipt['completed']['files'] ?? array(), 'target_path' ), true ), 'the form stylesheet is recorded in the file receipt' );
+$overlay_manifest = Static_Site_Importer_Receipt_Projection::compose( $overlay_receipt, array(), array(), array(), array(), 'provider-overlay-plan', array(), array() )['manifest'];
+$manifest_files   = array_column( $overlay_manifest['desired']['files'], null, 'path' );
+$assert(
+	'static-site-importer' === ( $manifest_files[ $overlay_form_target ]['producer'] ?? '' )
+	&& 'generated' === ( $manifest_files[ $overlay_form_target ]['origin'] ?? '' )
+	&& 'static-site-importer' === ( $manifest_files['style.css']['producer'] ?? '' )
+	&& 'generated' === ( $manifest_files['style.css']['origin'] ?? '' )
+	&& count( $manifest_files ) === count( array_column( $manifest_files, 'producer' ) )
+	&& count( $manifest_files ) === count( array_column( $manifest_files, 'origin' ) ),
+	'the theme manifest records producer and origin for every file, including the generated form stylesheet and scaffold'
+);
 $resumed_overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(

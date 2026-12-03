@@ -229,6 +229,8 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 		$binary = 1 !== preg_match( '//u', $bytes );
 		return array(
 			'kind'                    => $kind,
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'source_path'             => '',
 			'target_path'             => $path,
 			'payload'                 => array(

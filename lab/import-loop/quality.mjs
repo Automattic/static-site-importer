@@ -20,9 +20,16 @@ export const QUALITY = { min_blocks: 25, groups_per_leaf: 1.1, depth: 10, litera
 // Global Styles (theme.json), core block CSS and plugin stylesheets do not.
 const CORE_STYLE = /^(global-styles|core-|wp-|classic-theme|block-style-variation|admin-bar|dashicons)/;
 export const themeSheets = (sheets) => sheets.filter(({ href, id }) => (href ? href.includes('/wp-content/themes/') : !CORE_STYLE.test(id || '')));
-export function themeCss(sheets) {
+export function themeCss(sheets, provenance) {
   const theme = themeSheets(sheets);
-  return { kb: +(theme.reduce((n, s) => n + s.bytes, 0) / 1024).toFixed(1), largest: theme.sort((a, b) => b.bytes - a.bytes).slice(0, 5).map(({ href, id, bytes }) => ({ source: href ? new URL(href).pathname : `<style id="${id || ''}">`, kb: +(bytes / 1024).toFixed(1) })) };
+  const label = ({ href, id }) => href ? new URL(href).pathname : `<style id="${id || ''}">`;
+  const evidence = { kb: +(theme.reduce((n, s) => n + s.bytes, 0) / 1024).toFixed(1), largest: theme.sort((a, b) => b.bytes - a.bytes).slice(0, 5).map((s) => ({ source: label(s), kb: +(s.bytes / 1024).toFixed(1) })) };
+  if (!provenance) return evidence;
+  const counted = new Set(theme);
+  return { ...evidence, sheets: sheets.map((s) => ({
+    source: label(s), bytes: s.bytes, counted: counted.has(s),
+    ...(s.href && provenance(s.href) || { producer: 'unknown', origin: null }),
+  })) };
 }
 //
 // `blocks` is the flat list editor.mjs's walk records: document order, depth

@@ -91,6 +91,29 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		);
 	}
 
+	/** Record provenance at the Blocks Engine write boundary, before importer overlays. */
+	private static function with_engine_write_provenance( array $resolved ): array {
+		$origins = array();
+		foreach ( $resolved['assets'] as $asset ) {
+			// Author CSS stays source, including the chrome rules Blocks Engine
+			// projects into shared sheets; engine support and compat sheets are added.
+			$generated                        = in_array( $asset['source'] ?? '', array( 'engine-support', 'editor-static-state', 'wordpress-compat' ), true );
+			$origins[ $asset['target_path'] ] = $generated ? 'generated' : 'source';
+		}
+		foreach ( $resolved['assets'] as $asset ) {
+			// A route delivery keeps the origin of the sheet it replaces.
+			foreach ( $asset['stylesheet_deliveries'] ?? array() as $target ) {
+				$origins[ $target ] = $origins[ $asset['target_path'] ];
+			}
+		}
+		foreach ( $resolved['writes'] as &$write ) {
+			$write['producer'] = 'blocks-engine';
+			$write['origin']   = $origins[ $write['target_path'] ] ?? 'generated';
+		}
+		unset( $write );
+		return $resolved;
+	}
+
 	/**
 	 * Replace the producer's generic scaffold header with the resolved identity.
 	 *
@@ -126,6 +149,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'data'     => $composed,
 			);
 			$write['payload_hash'] = hash( 'sha256', $composed );
+			$write['producer']     = 'static-site-importer';
+			$write['origin']       = 'generated';
 			break;
 		}
 		unset( $write );
@@ -282,6 +307,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					'runtime_capabilities'                 => array( 'asset_materialization' ),
 				)
 			);
+			$resolved = self::with_engine_write_provenance( $resolved );
 			if ( Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC === $strategy['strategy'] ) {
 				$projection = Static_Site_Importer_Classic_Theme_Projection::prepare_for_materialization( $args['classic_theme_projection'], $resolved );
 				if ( is_wp_error( $projection ) ) {
