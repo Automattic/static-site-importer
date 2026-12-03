@@ -68,9 +68,10 @@ class Static_Site_Importer_Validation_Runtime {
 	 *
 	 * @param array<string,mixed> $input         Validation input.
 	 * @param string              $invocation_id Server-owned identity for this invocation.
+	 * @param string              $cli_artifact_dir Operator-owned WP-CLI output directory.
 	 * @return array<string,mixed>|WP_Error
 	 */
-	public static function validate_artifact( array $input, string $invocation_id = '' ) {
+	public static function validate_artifact( array $input, string $invocation_id = '', string $cli_artifact_dir = '' ) {
 		$artifact = isset( $input['artifact'] ) && is_array( $input['artifact'] ) ? $input['artifact'] : array();
 		if ( empty( $artifact ) ) {
 			return new WP_Error( 'static_site_importer_validation_artifact_missing', 'Validation requires an artifact JSON object.' );
@@ -81,7 +82,7 @@ class Static_Site_Importer_Validation_Runtime {
 			$slug = 'static-site-importer-validation';
 		}
 
-		$artifact_dir = self::artifact_dir( $input, $slug );
+		$artifact_dir = self::artifact_dir( $cli_artifact_dir, $slug );
 		if ( is_wp_error( $artifact_dir ) ) {
 			return $artifact_dir;
 		}
@@ -375,13 +376,13 @@ class Static_Site_Importer_Validation_Runtime {
 	/**
 	 * Resolve or create validation artifact directory.
 	 *
-	 * @param array<string,mixed> $input Input.
-	 * @param string              $slug  Fixture slug.
+	 * @param string $cli_artifact_dir Operator-owned WP-CLI output directory.
+	 * @param string $slug Fixture slug.
 	 * @return string|WP_Error
 	 */
-	private static function artifact_dir( array $input, string $slug ) {
-		if ( isset( $input['artifact_dir'] ) && is_string( $input['artifact_dir'] ) && '' !== $input['artifact_dir'] ) {
-			$directory = $input['artifact_dir'];
+	private static function artifact_dir( string $cli_artifact_dir, string $slug ) {
+		if ( '' !== $cli_artifact_dir ) {
+			$directory = $cli_artifact_dir;
 		} else {
 			$directory = Static_Site_Importer_Run_Storage::path( 'validation-' . sanitize_title( $slug ) . '-' . sanitize_key( uniqid( '', true ) ) );
 		}

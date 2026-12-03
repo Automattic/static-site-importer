@@ -137,6 +137,7 @@
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('post_conflict')": { "class": "integrity", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('prepared_destination_changed')": { "class": "integrity", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('provider_layout_overlay_rejected')": { "class": "integrity", "owning_layer": "blocks-engine" },
+    "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('static_site_importer_plan_write_target_invalid')": { "class": "integrity", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('report_destination_not_ready')": { "class": "operational", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('runtime_entity_binding_cardinality_mismatch')": { "class": "representability", "unit": "block", "owning_layer": "blocks-engine", "tracker": "Automattic/static-site-importer#2054" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('runtime_entity_binding_invalid')": { "class": "representability", "unit": "block", "owning_layer": "blocks-engine", "tracker": "Automattic/static-site-importer#2054" },

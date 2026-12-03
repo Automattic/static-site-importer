@@ -47,7 +47,7 @@ final class Static_Site_Importer_Import_Command {
 				return $plan;
 			}
 			$input         = self::import_options( $assoc_args );
-			$input['plan'] = $plan;
+			$input['plan'] = Static_Site_Importer_Canonical_Import_Service::bind_cli_plan( $plan );
 		} elseif ( $has_url ) {
 			$url = trim( (string) $assoc_args['url'] );
 			if ( '' === $url ) {

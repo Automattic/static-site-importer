@@ -22,9 +22,13 @@ Owner readiness after materialization uses `static-site-importer/owner-handoff-e
 
 Blocks Engine does not know about Codebox. Products that need sandbox validation request it after SSI materializes WordPress.
 
+## Approved plan apply
+
+For `static-site-importer/import`, pass the complete, unchanged `operation=plan` response as the `plan` input to `operation=apply`. A signature binds the response to the WordPress site that produced it. Applying an import or calling `static-site-importer/materialize-wordpress-site-plan` through Abilities or REST requires `install_themes` in addition to the import permission.
+
 ## Current-runtime validation
 
-`static-site-importer/validate-artifact` validates a Blocks Engine website artifact in the current WordPress runtime and returns `static-site-importer/import-validation-result/v1` importer diagnostics. The ability accepts `artifact` plus normal import options; it is exposed through the Abilities REST API when that API is available.
+`static-site-importer/validate-artifact` validates a Blocks Engine website artifact in the current WordPress runtime and returns `static-site-importer/import-validation-result/v1` importer diagnostics. The ability accepts `artifact` plus normal import options, requires `install_themes` in addition to the import permission, and writes diagnostic artifacts to importer-owned run storage. It does not accept an output directory over Abilities or REST; the CLI can set one with `--artifact-dir`.
 
 The matching CLI command reads an artifact JSON object, imports it with activation, overwrite, and dependency materialization enabled by default, and writes the result to stdout or `--output`:
 

@@ -6,6 +6,8 @@ function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
 function sanitize_file_name( string $name ): string { return trim( (string) preg_replace( '/[^A-Za-z0-9._-]+/', '-', $name ), '-' ); }
 function trailingslashit( string $path ): string { return rtrim( $path, '/' ) . '/'; }
 function wp_mkdir_p( string $path ): bool { return is_dir( $path ) || mkdir( $path, 0777, true ); }
+function wp_salt( $scheme = 'auth' ): string { return 'plan-test-salt-' . $scheme; }
+function get_current_blog_id(): int { return 1; }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function wp_delete_file( string $path ): bool { return false; }
 function wp_generate_uuid4(): string { return bin2hex( random_bytes( 16 ) ); }

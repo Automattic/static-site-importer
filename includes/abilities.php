@@ -167,7 +167,7 @@ if ( ! function_exists( 'static_site_importer_register_abilities' ) ) {
 				),
 				'output_schema'       => array( 'type' => 'object' ),
 				'execute_callback'    => 'static_site_importer_ability_materialize_wordpress_site_plan',
-				'permission_callback' => 'static_site_importer_ability_permission_callback',
+				'permission_callback' => 'static_site_importer_ability_theme_install_permission_callback',
 				'meta'                => array( 'show_in_rest' => true ),
 			)
 		);
@@ -237,8 +237,9 @@ if ( ! function_exists( 'static_site_importer_register_abilities' ) ) {
 				'description'         => __( 'Validate a website artifact in the current WordPress runtime and return importer-owned diagnostics.', 'static-site-importer' ),
 				'category'            => STATIC_SITE_IMPORTER_ABILITY_CATEGORY,
 				'input_schema'        => array(
-					'type'       => 'object',
-					'properties' => array_merge(
+					'type'                 => 'object',
+					'additionalProperties' => false,
+					'properties'           => array_merge(
 						array(
 							'artifact'            => array( 'type' => 'object' ),
 							'generated_theme_ref' => array( 'type' => 'object' ),
@@ -249,7 +250,7 @@ if ( ! function_exists( 'static_site_importer_register_abilities' ) ) {
 				),
 				'output_schema'       => array( 'type' => 'object' ),
 				'execute_callback'    => 'static_site_importer_ability_validate_artifact',
-				'permission_callback' => 'static_site_importer_ability_permission_callback',
+				'permission_callback' => 'static_site_importer_ability_theme_install_permission_callback',
 				'meta'                => array( 'show_in_rest' => true ),
 			)
 		);
@@ -311,7 +312,7 @@ if ( ! function_exists( 'static_site_importer_ability_get_runtime_package_manife
 if ( ! function_exists( 'static_site_importer_ability_materialize_wordpress_site_plan' ) ) {
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	function static_site_importer_ability_materialize_wordpress_site_plan( array $input ): array {
-		return Static_Site_Importer_Canonical_Import_Service::materialize_wordpress_site_plan( $input );
+		return Static_Site_Importer_Canonical_Import_Service::materialize_wordpress_site_plan( array_intersect_key( $input, array_flip( array( 'plan', 'slug', 'activate', 'site_title', 'overwrite', 'disable_smilies', 'remove_default_content' ) ) ) );
 	}
 }
 
@@ -337,15 +338,35 @@ if ( ! function_exists( 'static_site_importer_ability_permission_callback' ) ) {
 	}
 }
 
+if ( ! function_exists( 'static_site_importer_ability_theme_install_permission_callback' ) ) {
+	/** Require theme installation rights in addition to import permissions. */
+	function static_site_importer_ability_theme_install_permission_callback(): bool {
+		return static_site_importer_ability_permission_callback() && ( ( defined( 'WP_CLI' ) && WP_CLI ) || current_user_can( 'install_themes' ) );
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_ability_import_file_permission' ) ) {
+	/** Keep the file modification check outside the import permission filter. */
+	function static_site_importer_ability_import_file_permission( array $input ): bool {
+		if ( ( defined( 'WP_CLI' ) && WP_CLI ) || ! function_exists( 'current_user_can' ) || current_user_can( 'install_themes' ) ) {
+			return true;
+		}
+		return 'plan' === ( $input['operation'] ?? 'apply' ) && empty( $input['validation'] );
+	}
+}
+
 if ( ! function_exists( 'static_site_importer_ability_import_permission_callback' ) ) {
 	/** Require theme-switching access by default, with separate plan and apply filters. */
 	function static_site_importer_ability_import_permission_callback( array $input = array() ): bool {
-		if ( defined( 'WP_CLI' ) ) {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			return true;
 		}
 
 		$planning = 'plan' === (string) ( $input['operation'] ?? 'apply' );
-		$allowed  = ! function_exists( 'current_user_can' ) || current_user_can( 'switch_themes' );
+		if ( ! static_site_importer_ability_import_file_permission( $input ) ) {
+			return false;
+		}
+		$allowed = ! function_exists( 'current_user_can' ) || current_user_can( 'switch_themes' );
 
 		return (bool) apply_filters(
 			$planning ? 'static_site_importer_can_plan_imports' : 'static_site_importer_can_manage_imports',
@@ -363,6 +384,8 @@ if ( ! function_exists( 'static_site_importer_ability_validate_artifact' ) ) {
 	 * @return array<string, mixed>
 	 */
 	function static_site_importer_ability_validate_artifact( array $input ): array {
+		// Validation runtime only accepts an output directory via the separate CLI argument.
+		unset( $input['artifact_dir'] );
 		$result = Static_Site_Importer_Validation_Runtime::validate_artifact( $input );
 		if ( is_wp_error( $result ) ) {
 			/** @var WP_Error $result */

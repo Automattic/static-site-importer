@@ -824,9 +824,6 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 				$input['materialize_dependencies'] = false;
 			}
 			$output = isset( $assoc_args['output'] ) ? (string) $assoc_args['output'] : '';
-			if ( isset( $assoc_args['artifact-dir'] ) ) {
-				$input['artifact_dir'] = (string) $assoc_args['artifact-dir'];
-			}
 
 			if ( isset( $assoc_args['artifact'] ) ) {
 				$artifact_json = file_get_contents( (string) $assoc_args['artifact'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads an operator-provided artifact file.
@@ -861,7 +858,7 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 				WP_CLI::error( $sidecar_contract->get_error_message(), 1 );
 			}
 
-			$result = Static_Site_Importer_Validation_Runtime::validate_artifact( $input );
+			$result = Static_Site_Importer_Validation_Runtime::validate_artifact( $input, '', (string) ( $assoc_args['artifact-dir'] ?? '' ) );
 			if ( is_wp_error( $result ) ) {
 				$error_result = Static_Site_Importer_Validation_Runtime::error_result_from_wp_error( $result, $input );
 				if ( 'fixture-matrix' === $format ) {

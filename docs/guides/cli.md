@@ -107,7 +107,9 @@ wp static-site-importer import --request=/absolute/path/to/store-request.json --
 
 Provider waiver flags come from registered adapters: an adapter's boolean `waiver_arg` uses underscores in PHP or request JSON and hyphens on the CLI. A supplied CLI waiver takes precedence over the corresponding request JSON value.
 
-A classic plan response includes a versioned, hashed normalized artifact, projection and complete normalized arguments bundle. Applying it verifies every digest and requires the immutable `theme_materialization=classic` strategy before running the full classic lifecycle.
+Keep the complete plan response for apply. The response is signed for the site that produced it; signed plans must be applied unchanged. Only an explicit WP-CLI `--plan=<file>` accepts an unsigned plan, and the same write-target restrictions still apply.
+
+A classic plan response includes a versioned, hashed normalized artifact, projection and complete normalized arguments bundle. Applying it verifies the signed envelope and every digest, and requires the immutable `theme_materialization=classic` strategy before running the full classic lifecycle.
 
 ### Continuation and receipts
 
