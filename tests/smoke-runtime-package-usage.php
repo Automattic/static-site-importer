@@ -24,8 +24,9 @@ define( 'SSI_COMPANION_DOUBLES_ONLY', true );
 require __DIR__ . '/smoke-companion-plugin.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-generated-runtime-package.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 
 $failures = array();
 $assert   = static function ( bool $condition, string $message ) use ( &$failures ): void {

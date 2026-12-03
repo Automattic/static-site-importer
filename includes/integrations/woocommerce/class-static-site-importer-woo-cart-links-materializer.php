@@ -14,19 +14,22 @@ final class Static_Site_Importer_Woo_Cart_Links_Materializer {
 	/** Provider lifecycle contract. */
 	public static function adapter(): array {
 		return array(
-			'id'                   => 'woocommerce_cart_links',
-			'entity_type'          => 'cart_link',
-			'entity_collection'    => 'cart_links',
-			'capability'           => 'shop',
-			'provider'             => 'woocommerce',
-			'runtime_features'     => array( 'commerce' ),
-			'label'                => 'WooCommerce cart links',
-			'validator'            => array( self::class, 'validate' ),
-			'materializer'         => array( self::class, 'materialize' ),
-			'binding_callback'     => array( self::class, 'binding_block_markup' ),
-			'rollback_callback'    => array( self::class, 'rollback' ),
-			'rollback_contract_id' => 'static-site-importer/woocommerce-cart-links-rollback/v1',
-			'dependencies'         => array(),
+			'id'                             => 'woocommerce_cart_links',
+			'entity_type'                    => 'cart_link',
+			'entity_collection'              => 'cart_links',
+			'capability'                     => 'shop',
+			'provider'                       => 'woocommerce',
+			'runtime_features'               => array( 'commerce' ),
+			'label'                          => 'WooCommerce cart links',
+			'validator'                      => array( self::class, 'validate' ),
+			'materializer'                   => array( self::class, 'materialize' ),
+			'optional_availability_callback' => array( self::class, 'available' ),
+			'binding_entity_callback'        => array( self::class, 'prepare_binding_entity' ),
+			'unavailable_label'              => 'WooCommerce',
+			'binding_callback'               => array( self::class, 'binding_block_markup' ),
+			'rollback_callback'              => array( self::class, 'rollback' ),
+			'rollback_contract_id'           => 'static-site-importer/woocommerce-cart-links-rollback/v1',
+			'dependencies'                   => array(),
 		);
 	}
 
@@ -120,5 +123,11 @@ final class Static_Site_Importer_Woo_Cart_Links_Materializer {
 			'badge_selector' => (string) ( $entity['count_badge']['selector'] ?? '' ),
 		);
 		return serialize_block( $block );
+	}
+
+	/** Bind only the current cart link occurrence. */
+	public static function prepare_binding_entity( array $entity, array $binding ): array {
+		$entity['bindings'] = array( $binding );
+		return $entity;
 	}
 }

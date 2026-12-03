@@ -17,7 +17,7 @@ $payload = array(
 	'external_metrics'   => array( require __DIR__ . '/fixtures/adapter-runtime-metric.php' ),
 );
 // Only snapshot runtime hooks, not the filters used to discover adapters.
-$snapshot = array( 'hooks' => array_values( array_filter( $GLOBALS['ssi_runtime_hooks'], static fn ( array $hook ): bool => ! in_array( $hook[0], array( 'static_site_importer_entity_materializers', 'static_site_importer_entity_capabilities' ), true ) ) ) );
+$snapshot = array( 'hooks' => array_values( array_filter( $GLOBALS['ssi_runtime_hooks'], static fn ( array $hook ): bool => ! in_array( $hook[0], array( 'static_site_importer_entity_materializers', 'static_site_importer_entity_capabilities', 'static_site_importer_provider_operations', 'static_site_importer_presentation_validators' ), true ) ) ) );
 foreach ( array( 'plugin', 'theme' ) as $owner ) {
 	$package = Static_Site_Importer_Companion_Plugin::scaffold( $payload, $owner );
 	if ( is_wp_error( $package ) ) {

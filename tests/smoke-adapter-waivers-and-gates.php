@@ -9,7 +9,7 @@ define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 $wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
 require_once $wp_root . '/wp-includes/plugin.php';
 
-foreach ( array( 'woo-product-seeder', 'form-seeder', 'consent-banner', 'external-metric-runtime', 'report-diagnostics', 'quality-gates', 'website-artifact-import-input', 'import-command' ) as $component ) {
+foreach ( array( 'form-seeder', 'consent-banner', 'external-metric-runtime', 'report-diagnostics', 'quality-gates', 'website-artifact-import-input', 'import-command' ) as $component ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $component . '.php';
 }
 require_once dirname( __DIR__ ) . '/includes/integrations/load.php';

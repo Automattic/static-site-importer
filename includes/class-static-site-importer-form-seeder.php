@@ -32,7 +32,7 @@ require_once __DIR__ . '/class-static-site-importer-jetpack-donations.php';
 /**
  * Turns preserved <form> fallback metadata into working Jetpack Form blocks.
  *
- * Mirrors Static_Site_Importer_Woo_Product_Seeder: the registry owns the manifest
+ * The registry owns the manifest
  * contract; this provider seeder only consumes the normalized shape after the
  * adapter validator has succeeded and emits real form-provider block markup so a
  * detected form gains submission handling, email notifications, and spam control

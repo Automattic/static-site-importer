@@ -18,6 +18,8 @@ spl_autoload_register(
 	}
 );
 
+require_once __DIR__ . '/fixtures/integration-modules.php';
+
 function sanitize_key( $key ) { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.keyFound
 	return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
 }

@@ -125,7 +125,7 @@ add_filter( 'pre_render_block', static fn( mixed $content, array $block ): strin
 if ( ! defined( 'OBJECT' ) ) {
 	define( 'OBJECT', 'OBJECT' );
 }
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-grid-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-grid-materializer.php';
 
 $content = '<article class="card"><a href="/products/alpha/" title="Alpha &amp; Item"><span>Alpha &amp; Item</span></a><img src="/images/alpha.jpg" srcset="/images/alpha.jpg 320w" sizes="320px" alt="Alpha image" width="320" height="240"><img src="/images/alpha-gallery.jpg" alt="Alpha gallery"></article>';
 $markup  = '<!-- wp:html -->' . $content . '<!-- /wp:html -->';
@@ -254,7 +254,7 @@ $assert( Static_Site_Importer_Product_Grid_Runtime::render_slot( $dynamic_alpha,
 $price_method = method_exists( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) ? new ReflectionMethod( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) : null;
 $assert( null !== $price_method && '2.345,75 €' === $price_method->invoke( null, '1.234,50 €', '1234.50', '2345.75' ), 'decimal comma and trailing currency preserved' );
 // Exercise the public collection binding, not just the field mapper.
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$image_attrs = 'native' === $crop_source ? ' {"className":"card-photo","aspectRatio":"1.3/1","scale":"cover"}' : ' {"className":"card-photo"}';
 	$ratio_style = 'image' === $crop_source ? 'aspect-ratio:1.3/1;' : '';

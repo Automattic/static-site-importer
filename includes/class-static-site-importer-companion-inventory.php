@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
 if ( ! class_exists( 'Static_Site_Importer_Build_Provenance' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-build-provenance.php';
 }
@@ -219,7 +223,7 @@ final class Static_Site_Importer_Companion_Inventory {
 			$lines[] = '- `' . (string) ( $block['name'] ?? '' ) . '` — ' . (string) ( $block['title'] ?? '' ) . ' is registered as a native WordPress block. Owned files: ' . implode( ', ', array_map( static fn ( string $path ): string => '`' . $path . '`', is_array( $block['assets'] ?? null ) ? $block['assets'] : array() ) ) . '.';
 		}
 		$lines[] = '- Internal-link rewriting: imported internal links resolve to native WordPress permalinks. Old-source redirects are managed separately by the redirect provider, not this package.';
-		$lines[] = '- Imported product cards: a WooCommerce product loop that repeats an imported card fills that card for each product and keeps the source grid layout.';
+		$lines   = Static_Site_Importer_Entity_Materializer_Registry::filter( 'companion_inventory_lines', $lines );
 		$lines[] = '';
 
 		$lines[] = '### Preserved runtime assets';

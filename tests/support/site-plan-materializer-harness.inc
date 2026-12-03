@@ -90,9 +90,15 @@ class WP_Post {
 		$this->post_content = stripslashes( (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['post_content'] ?? '' ) ); }
 }
 function apply_filters( string $hook, $value, ...$args ) {
-	// This filesystem/post-store fixture does not load integration modules.
-	unset( $hook, $args );
-	return $value; }
+	$filters = $GLOBALS['ssi_plan_filters'][ $hook ] ?? array();
+	ksort( $filters );
+	foreach ( $filters as $callbacks ) {
+		foreach ( $callbacks as $row ) {
+			$value = $row['callback']( ...array_slice( array( $value, ...$args ), 0, $row['accepted_args'] ) );
+		}
+	}
+	return $value;
+}
 function get_page_uri( WP_Post|int $post ): string {
 	$id = $post instanceof WP_Post ? $post->ID : $post;
 	return (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['post_name'] ?? '' ); }
@@ -456,11 +462,12 @@ require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-document-t
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-artifact-diagnostics-adapter.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-persistence.php';
-require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require dirname( __DIR__, 2 ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-form-seeder.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-dependency-manager.php';
-require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__, 2 ) . '/includes/integrations/woocommerce/module.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-form-fallback-contract.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-build-provenance.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-theme-generator.php';

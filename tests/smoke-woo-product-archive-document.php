@@ -7,7 +7,7 @@
 
 // Reuse the source-only Core bootstrap and real adopted-listing fixture.
 require __DIR__ . '/smoke-woo-product-listing-archive.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 
 /**
  * Imported page records, not the WooCommerce shop page setting.

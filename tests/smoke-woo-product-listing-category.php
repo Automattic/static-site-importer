@@ -113,9 +113,10 @@ function wp_delete_term( int $id, string $taxonomy ): bool {
 }
 add_filter( 'sanitize_title', 'sanitize_title_with_dashes', 10, 3 );
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-grid-materializer.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-listing-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-grid-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-listing-materializer.php';
 
 $assert   = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {

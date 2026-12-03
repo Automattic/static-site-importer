@@ -90,7 +90,7 @@ if ( is_wp_error( $brand ) ) {
 	exit( 1 );
 }
 $brand_unresolved = array();
-$brand_links      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
+$brand_links      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Woo_Routes::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
 $brand_archive    = wp_make_link_relative( (string) get_term_link( (int) $brand['term_id'], 'product_brand' ) );
 $brand_redirects  = Static_Site_Importer_Redirection_Materializer::routes( array(), array( 'product_brands' => $index['product_brands'] ) );
 wp_delete_term( (int) $brand['term_id'], 'product_brand' );
@@ -108,7 +108,7 @@ $account    = wp_make_link_relative( (string) get_permalink( wc_get_page_id( 'my
 $unresolved = array();
 $linked     = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
 	'<a href="https://source.example/cart.php">Cart</a><a href="https://source.example/login.php?from=header">Sign in</a><a href="/cart">Bag</a><a href="https://source.example/checkout.php">Checkout</a>',
-	Static_Site_Importer_Route_Link_Rewriter::store_page_routes( $index['store_pages'] ),
+	Static_Site_Importer_Woo_Routes::store_page_routes( $index['store_pages'] ),
 	$unresolved,
 	'https://source.example/'
 );
@@ -119,10 +119,14 @@ if ( $expected !== $linked ) {
 }
 // An add-to-cart link naming a seeded product by its source id adds that
 // product; one naming an unseeded product still reaches the cart.
-$add_routes = Static_Site_Importer_Route_Link_Rewriter::add_to_cart_routes( $index['store_pages'], array( array( 'products' => array( array( 'id' => 4242, 'source_id' => '77' ) ) ) ) );
-$added      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
+$seeded_product = array(
+	'id'        => 4242,
+	'source_id' => '77',
+);
+$add_routes     = Static_Site_Importer_Woo_Routes::add_to_cart_routes( $index['store_pages'], array( array( 'products' => array( $seeded_product ) ) ) );
+$added          = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
 	'<a href="https://source.example/cart.php?action=add&amp;product_id=77">Add</a><a href="/cart.php?action=add&amp;product_id=78">Add other</a>',
-	$add_routes + Static_Site_Importer_Route_Link_Rewriter::store_page_routes( $index['store_pages'] ),
+	$add_routes + Static_Site_Importer_Woo_Routes::store_page_routes( $index['store_pages'] ),
 	$unresolved,
 	'https://source.example/'
 );

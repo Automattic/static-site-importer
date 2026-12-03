@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
 if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
 }
@@ -37,7 +41,6 @@ if ( ! class_exists( 'Static_Site_Importer_Media_Library_Materializer' ) ) {
 
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
 require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
-require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-published-file-mode.php';
 
@@ -509,7 +512,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$args                  = $state['args'];
 		$font_overlay          = $state['font_overlay'];
 		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
-		self::prune_replaced_product_photos( $state );
+		$prune                 = Static_Site_Importer_Entity_Materializer_Registry::operation( 'prune_replaced_assets' );
+		if ( null !== $prune ) {
+			$prune( $state );
+		}
 		Static_Site_Importer_Template_Writer::append_handoff_template_aliases( $state );
 		$short_write_attempt = 0;
 		// A prepared state from before this boundary existed described a
@@ -874,7 +880,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			unset( $ordered );
 		}
 		self::skip_orphaned_synthetic_parents( $state );
-		return Static_Site_Importer_Template_Writer::share_product_templates( $state );
+		$share = Static_Site_Importer_Entity_Materializer_Registry::operation( 'share_page_templates' );
+		return null === $share ? true : $share( $state );
 	}
 
 	/** Skip synthetic hierarchy pages that no longer have a live descendant. */
@@ -891,59 +898,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$parent = (string) ( $page['parent_source_path'] ?? '' );
 				if ( '' !== $parent ) {
 					$live_descendants[ $parent ] = true;
-				}
-			}
-		}
-	}
-
-	/** Withhold replaced photos only when an attachment owns them and no served document needs the theme copy. */
-	public static function prune_replaced_product_photos( array &$state ): void {
-		$aliases = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
-		foreach ( $state['plan']['assets'] ?? array() as $asset ) {
-			$target = $asset['target_path'];
-			if ( empty( $state['replaced_product_photo_targets'][ $target ] ) ) {
-				continue;
-			}
-			$attachment = $state['resolved']['resolution']['attachment_resolutions'][ $asset['token'] ]['id'] ?? 0;
-			$identity   = $aliases[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
-			$references = array_keys( array_filter( $aliases, static fn( string $value ): bool => $identity === $value ) );
-			foreach ( $references as $url ) {
-				if ( function_exists( 'get_posts' ) && ! $attachment ) {
-					$ids        = get_posts(
-						array(
-							'post_type'      => 'attachment',
-							'post_status'    => 'inherit',
-							'fields'         => 'ids',
-							'posts_per_page' => 1,
-							'meta_key'       => '_static_site_importer_source_image',
-							'meta_value'     => $url,
-						)
-					);
-					$attachment = (int) ( $ids[0] ?? 0 );
-				}
-			}
-			if ( ! $attachment ) {
-				continue;
-			}
-			$documents = array();
-			foreach ( $state['ordered_pages'] ?? array() as $page ) {
-				$documents[] = self::served_document( $state, $page ) ?? '';
-			}
-			foreach ( $state['resolved']['writes'] ?? array() as $write ) {
-				if ( 'utf8' === ( $write['payload']['encoding'] ?? '' ) ) {
-					$documents[] = $write['payload']['data'];
-				}
-			}
-			foreach ( $documents as $document ) {
-				foreach ( $references as $url ) {
-					if ( str_contains( $document, $url ) ) {
-						continue 3;
-					}
-				}
-			}
-			foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-				if ( $target === $write['target_path'] && 'theme_asset' === ( $write['kind'] ?? '' ) ) {
-					unset( $state['resolved']['writes'][ $index ] );
 				}
 			}
 		}
@@ -1229,14 +1183,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
-		// Category routes without a captured page resolve to the seeded category archive.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::product_category_routes( is_array( $state['args']['product_categories'] ?? null ) ? $state['args']['product_categories'] : array() );
-		// Brand routes without a captured page resolve to the seeded brand archive.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( is_array( $state['args']['product_brands'] ?? null ) ? $state['args']['product_brands'] : array() );
-		// Store page routes without a captured page resolve to the store's own cart and account pages.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::store_page_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array() );
-		// Add-to-cart links naming a product by its source id add the seeded product.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::add_to_cart_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array(), $state['args']['materialized_entity_reports'] ?? array() );
+		$routes += Static_Site_Importer_Entity_Materializer_Registry::filter( 'provider_listing_routes', array(), $state['args'] );
+		$routes += Static_Site_Importer_Entity_Materializer_Registry::filter( 'provider_action_routes', array(), $state['args'] );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
@@ -1552,13 +1500,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( ( $binding_report['source_path'] ?? '' ) !== $source_path ) {
 				continue;
 			}
-			$fragment = (string) ( $binding_report['replacement_block_markup'] ?? '' );
-			// A page that owns its product persists the fragment as written. The
-			// product's own document binds it to the current product instead.
-			if ( '' !== $fragment && ! str_contains( $content, $fragment ) && str_contains( $fragment, 'wp:woocommerce/single-product' ) && str_contains( $content, 'wp:woocommerce/single-product' ) ) {
-				$fragment                                   = Static_Site_Importer_Product_Field_Blocks::bind_document( $fragment, array() );
-				$binding_report['replacement_block_markup'] = $fragment;
-			}
+			$fragment                                   = (string) ( $binding_report['replacement_block_markup'] ?? '' );
+			$fragment                                   = Static_Site_Importer_Entity_Materializer_Registry::filter( 'persisted_binding_fragment', $fragment, $content );
+			$binding_report['replacement_block_markup'] = $fragment;
 			if ( '' === $content || '' === $fragment || ! str_contains( $content, $fragment ) ) {
 				$binding_report['status'] = 'unresolved';
 				continue;

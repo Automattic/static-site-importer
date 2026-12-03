@@ -5,7 +5,7 @@
  * @package StaticSiteImporter
  */
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
-require_once ABSPATH . 'includes/class-static-site-importer-product-presentation.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-presentation.php';
 
 $overlay = Static_Site_Importer_Product_Presentation::capture( array(
 	'gallery' => array( 'main' => array( 'aspectRatio' => '3/4' ) ),

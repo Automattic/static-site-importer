@@ -38,7 +38,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( is_wp_error( $lifecycle ) ) {
 			return $lifecycle;
 		}
-		$lifecycle = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array(), $prepared['plan']['quality']['fallbacks'] ?? array() );
+		$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::filter( 'adopt_provider_regions', $lifecycle, is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array(), $prepared['plan']['quality']['fallbacks'] ?? array() );
 		$classic   = Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC === ( $args['theme_materialization'] ?? null );
 		$preflight = $classic ? Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_classic_runtime_entity_bindings( $prepared['args']['classic_theme_projection'], $lifecycle, $args ) : Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $prepared['resolved'] ?? array(), $lifecycle, $args );
 		if ( is_wp_error( $preflight ) ) {
@@ -154,7 +154,10 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			return self::lifecycle_failure( $entity_result['error'], $lifecycle, $dependencies, $entities, 'entity_materialization' );
 		}
 		if ( ! $page_ready ) {
-			$lifecycle = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
+			$bind = Static_Site_Importer_Entity_Materializer_Registry::operation( 'bind_provider_fallbacks' );
+			if ( null !== $bind ) {
+				$lifecycle = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
+			}
 		}
 		$bindings = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities );
 		if ( is_wp_error( $bindings ) ) {
