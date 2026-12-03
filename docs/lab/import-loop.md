@@ -88,14 +88,14 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
 jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-studio-eval/findings.json
 ```
 
-`--source` is the directory holding the capture as `<hostname of --url>/` (the capture's `--output`). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. `evaluate.mjs` exits 1 (after writing `findings.json`) when a check could not run.
+`--source` is the directory holding the capture as `<hostname of --url>/` (the capture's `--output`). `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation reads the capture's client from `<source>/<hostname>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `block_duplicated_content_unverified`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets` and `theme_scorecard_class_naming` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets` and `theme_scorecard_class_naming` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen).
 
 ## 4. Find the owning repository
@@ -460,9 +460,36 @@ replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
 
+#### Tools self-repair
+
+A check that cannot measure records its reason as a finding with `measured: false`,
+`owner_repo: static-site-importer` and `owner_path: lab/import-loop`. Triage
+routes these findings to local tools Cooks scoped to `lab/import-loop/`, with
+no product design rounds or accepted exceptions. Product Cooks wait because
+their gate cannot prove a fix against incomplete measurements. The loop still
+stops after unchanged passes, but confirmed tools heads, merges and newly
+measured findings count as progress. A check that does not apply emits no finding; it records
+`{ check, status: "not_applicable", reason: { pages: 1 } }` (or another
+structural fact with its value). An empty authoring-parity result earns that
+record only when WordPress confirms the sole published page is its static front
+page. An applicable check with no findings can record `status: "measured"`.
+
+Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
+existing served import. They do not re-import the site under repair. They also
+replay each selected frozen capture once through the pinned transformer and
+importer, then evaluate the same served corpus import with base and candidate
+tools. The target must become measured or structurally inapplicable. Existing
+measured corpus findings must stay identical; new findings are allowed only
+where the base could not measure. A candidate cannot replace a base measurement
+with not-applicable coverage. Tools Cooks require a configured corpus and run
+on the machine that holds the pass and serves it.
+
+Tools-only importer PRs use the corpus half of this gate for
+`import-loop/corpus`, even though they change no importer paths.
+
 #### Corpus no-regression checks
 
-Two consumers hold every change to the corpus (`corpus-check.mjs`). Each records
+For product changes both consumers use `corpus-check.mjs`. Each records
 one baseline per Blocks Engine trunk and importer release under
 `<corpus>/.baselines/`, and replays a candidate head against it. A regressed
 site is replayed a second time, and only cells that fail both replays count.
@@ -614,9 +641,8 @@ actual values in the evidence:
 | `page_title`, `page_slug` | For each captured route's page, the site plan's `title` and the report's planned `slug` (SSI writes both verbatim). The front page keeps the plan title only when its document has a `<title>`, else `Home`. The plan is read from the run's kept `composed-result.json` matched by plan identity; without it only an empty title is reported. | `post_title`, `post_name`, `post_missing` (`static-site-importer`); `plan_title`, `plan_slug` (`blocks-engine`) when the plan names no title or slug. |
 | `media_library_image` | Every raster image (`jpg`, `jpeg`, `png`, `gif`, `webp`, `avif`) a materialized page's content renders from the site's own host is an upload file of an attachment (original, scaled or registered size). Template parts, SVG icons and CSS backgrounds stay theme-owned by SSI's contract; images on other hosts are not the site's. | `not_attachment` (`static-site-importer`), counted by image. |
 
-When the WordPress snapshot fails, `owner_metadata_unverified` marks the
-evaluation incomplete (`UNCHECKED` in `progress.mjs`): `evaluate` exits
-nonzero rather than let unseen blockers read as fixed.
+When the WordPress snapshot fails, the `owner_metadata` finding sets
+`measured: false` so unseen blockers cannot read as fixed.
 
 `progress.mjs` compares block instance counts (not boolean predicate results).
 Acceptance requires fewer own occurrences in the recorded cells, no growing or

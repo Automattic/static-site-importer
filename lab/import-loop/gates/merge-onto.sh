@@ -11,4 +11,16 @@ if ! merged=$(git -C "$repo" merge-tree --write-tree --name-only --no-messages "
   echo "import_failed: head conflicts with ${onto:0:8} in ${files}: merge ${onto} into the branch and resolve them" >&2; exit 3
 fi
 tree=${merged%%$'\n'*}
-mkdir -p "$out"; git -C "$repo" archive "$tree" "$@" | tar -x -C "$out"
+mkdir -p "$out"
+if [[ $# == 1 && $1 == lab/import-loop ]]; then
+  # The release archive deliberately export-ignores lab/. Read its merged
+  # files through a private index instead, without touching either checkout.
+  prefix=$(cd "$out" && pwd)/
+  index=$(mktemp -d)
+  trap 'rm -rf "$index"' EXIT
+  export GIT_INDEX_FILE="$index/index"
+  git -C "$repo" read-tree "$tree"
+  git -C "$repo" ls-files -z -- "$1/" | git -C "$repo" checkout-index --prefix="$prefix" --stdin -z
+else
+  git -C "$repo" archive "$tree" "$@" | tar -x -C "$out"
+fi

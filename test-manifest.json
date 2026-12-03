@@ -422,6 +422,7 @@
     { "path": "lab/import-loop/tests/retention.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/reimport-refusal.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/gate-tools.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/tools-gate.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/tools-pin.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/supervisor-launch-env.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/supervisor-homeboy-upgrade.test.mjs", "environment": "node" },

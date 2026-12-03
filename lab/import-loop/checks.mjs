@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { editorPages } from './editor.mjs';
-import { authoringParity } from './authoring-parity.mjs';
+import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
-import { compareImports, excess, parityFailureClass, UNCHECKED } from './progress.mjs';
+import { compareImports, excess, parityFailureClass, unmeasuredFindings } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { findingSignature, routeDocument } from './lib.mjs';
 import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
@@ -18,7 +18,7 @@ import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'block_duplicated_content_unverified']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -94,23 +94,23 @@ export const parityCellReports = (cell) => {
     }
   }
   // A cell with no frozen reference at all (the capture deferred it and
-  // freezing it failed) measured nothing: the capture owns the missing evidence.
-  if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ owner_repo: compareClient.owner_repo, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
+  // freezing it failed) measured nothing.
+  if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
   // A route the imported site answers with 404 was never published: which
   // pages exist is the importer's plan, so it is SSI's finding, not an
   // unmeasured parity cell for the materializer.
   const missing = (cell.pending || []).filter((p) => /\bHTTP 404\b/.test(String(p.reason || '')));
   if (!classes.size && missing.length) return [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: cell.route, reasons: [...new Set(missing.map((p) => p.reason))] } }];
   // A cell whose source side was never frozen (the capture's reference holds
-  // no single observation for it) is unmeasured on the source, which the
-  // capture owns; the materializer cannot prove a cell against nothing.
+  // no single observation for it) is unmeasured on the source; the
+  // materializer cannot prove a cell against nothing.
   // A source replay whose images or fonts never became ready is the same:
   // compare could not prove the reference, so the import is unmeasured there.
   for (const [subject, pattern] of [['source_unobserved', /\bSource observation missing or ambiguous\b/], ['source_unready', /\bSource evidence unready\b/]]) {
     const reasons = (cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason));
-    if (!classes.size && reasons.length) return [{ owner_repo: compareClient.owner_repo, subject, evidence: { route: cell.route, reasons: [...new Set(reasons)] } }];
+    if (!classes.size && reasons.length) return [{ measured: false, subject, evidence: { route: cell.route, reasons: [...new Set(reasons)] } }];
   }
-  if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ owner_repo: 'blocks-engine', subject: 'unverified', evidence: cell }];
+  if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
   return [...classes.values()].map(({ owner_repo, subject, failures }) => ({ owner_repo, subject, evidence: { count: failures.length, failures } }));
 };
 
@@ -233,7 +233,7 @@ export const foldedRoutes = (captureRoot) => {
 // separate device documents carries that finding's signature, so triage can
 // route the duplicate to capture.
 export const duplicatedContentFindings = (duplicates, route, findings = []) => {
-  if (duplicates?.error) return [{ stage: 'editability', check: 'block_duplicated_content_unverified', owner_repo: 'static-site-importer', subject: 'duplicated_content', evidence: duplicates.error }];
+  if (duplicates?.error) return [{ stage: 'editability', check: 'block_duplicated_content', measured: false, subject: 'duplicated_content', evidence: duplicates.error }];
   if (!duplicates?.length) return [];
   const device = findings.filter((f) => f.check === 'source_device_documents' && f.occurrences.some((o) => o.route == null || o.route === route)).map((f) => f.signature);
   return [{ stage: 'editability', check: 'block_duplicated_content', owner_repo: 'blocks-engine', subject: 'duplicated_content', evidence: { count: duplicates.length, duplicates, ...(device.length ? { source_device_documents: device } : {}) } }];
@@ -272,14 +272,19 @@ export async function checkImport(args) {
   const routes = captureRoutes(captureRoot).filter((route) => !scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route)));
   if (!routes.length) throw new Error('capture_has_no_routes');
   const findings = new Map();
+  const coverage = [];
+  const measuredCheck = (check) => coverage.push({ check, status: 'measured' });
   // Wall time per stage, so a slow evaluation names its stage.
   const timings = {};
   let mark = Date.now();
-  const report = ({ stage, check, owner_repo, subject, evidence, route = null, width = null, severity = null }) => {
+  const report = ({ stage, check, owner_repo, subject, evidence, route = null, width = null, severity = null, measured = true, measurement = check }) => {
+    if (!measured) owner_repo = 'static-site-importer';
     const signature = findingSignature(stage, check, owner_repo, subject);
-    if (scope && !UNCHECKED.has(check) && !scope.some((s) => s.signature === signature)) return;
+    if (scope && measured && !scope.some((s) => s.signature === signature)) return;
     if (scope && route != null && !scopedCell(route, width)) return;
-    const finding = findings.get(signature) || { signature, severity: severity || severityOf(check), stage, check, owner_repo, subject, evidence, occurrences: [] };
+    const finding = findings.get(signature) || { signature, severity: measured ? severity || severityOf(check) : 'blocker', stage, check, owner_repo, subject, evidence, occurrences: [] };
+    if (measurement !== check) finding.measurement = measurement;
+    if (!measured) Object.assign(finding, { measured: false, owner_path: 'lab/import-loop' });
     finding.occurrences.push({ route, width, evidence });
     findings.set(signature, finding);
   };
@@ -317,7 +322,7 @@ export async function checkImport(args) {
   fs.writeFileSync(path.join(args.out, 'compare.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
   const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
   const parity = compared.parity;
-  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity_unverified', owner_repo: compareClient.owner_repo, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
+  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
   // that, by compare's first run in the copy.
@@ -328,7 +333,8 @@ export async function checkImport(args) {
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
   const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url);
-  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', owner_repo: compareClient.owner_repo, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
+  if (parity && !unexported.length) measuredCheck('capture_route_unexported');
+  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
   // A capture freezes reference evidence for a sample of its routes (the
   // capture's --reference-sample; default 1, the homepage, as Studio
   // captures). An unsampled route has no reference, so its cells are never
@@ -337,18 +343,22 @@ export async function checkImport(args) {
   const measured = visualCells(capture, routes, parity, args.url);
   const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
   for (const { route, width } of measured.unsampled) {
-    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity_unsampled', owner_repo: compareClient.owner_repo, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
+    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
   }
   for (const cell of visual) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;
-    for (const partial of parityCellReports(cell)) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: cell.route, width: cell.width });
+    const reports = parityCellReports(cell);
+    for (const partial of reports) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: cell.route, width: cell.width });
+    if (!cell.verified && reports.length && reports.every((r) => r.measured !== false && r.subject !== 'route_missing')) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'pending_scores', evidence: cell.pending, route: cell.route, width: cell.width });
   }
 
+  if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
-  if (!reportFile) report({ stage: 'import', check: 'import_report_missing', owner_repo: 'static-site-importer', subject: 'import-report.json', evidence: args.site });
+  if (!reportFile) report({ stage: 'import', check: 'import_report', measured: false, subject: 'import-report.json', evidence: 'No import-report.json in the imported site' });
   else {
     const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+    measuredCheck('import_report');
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
     const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
     // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
@@ -359,48 +369,59 @@ export async function checkImport(args) {
       const snapshot = wordpressSnapshot(wordpressRunner(args.site, args['wp-cli']), desired.map((p) => p.materialized_post_id).filter(Boolean));
       const identity = receipt?.completed?.site_identity || imported.materialization_receipt?.completed?.site_identity;
       const planPages = sitePlanPages(args.site, imported.materialization_receipt?.plan_identity || receipt?.plan_identity);
-      for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, owner_repo, subject, evidence, route });
-    } catch (error) { report({ stage: 'owner_metadata', check: 'owner_metadata_unverified', owner_repo: 'static-site-importer', subject: 'wordpress_snapshot', evidence: error.message }); }
-    for (const finding of scorecardFindings(imported)) report(finding);
-    for (const finding of coreHtmlFindings(imported, routes)) report(finding);
+      for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, measurement: 'owner_metadata', owner_repo, subject, evidence, route });
+      measuredCheck('owner_metadata');
+    } catch (error) { report({ stage: 'owner_metadata', check: 'owner_metadata', measured: false, subject: 'wordpress_snapshot', evidence: error.message }); }
+    for (const finding of scorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
+    for (const finding of coreHtmlFindings(imported, routes)) report({ ...finding, measurement: 'import_report' });
     const metrics = imported.design_system?.metrics || {};
-    if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
+    if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', measurement: 'import_report', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
     // Each diagnostic is one actual occurrence; do not multiply a site-wide
     // count by every route when the report has no route attribution.
-    for (const d of imported.diagnostics || []) if (d.type === 'raw_html_companion_block') report({ stage: 'editability', check: 'raw_html_companion_block_count', owner_repo: 'blocks-engine', subject: slugStem(String(d.context?.block_name || '').split('/').pop() || 'unknown'), evidence: { document: d.source_path, selector: d.selector } });
+    for (const d of imported.diagnostics || []) if (d.type === 'raw_html_companion_block') report({ stage: 'editability', check: 'raw_html_companion_block_count', measurement: 'import_report', owner_repo: 'blocks-engine', subject: slugStem(String(d.context?.block_name || '').split('/').pop() || 'unknown'), evidence: { document: d.source_path, selector: d.selector } });
   }
 
   timings.import_report = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
-    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], report, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot);
+    const reportEditor = (finding) => report({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding });
+    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], reportEditor, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot);
+    if (pages.length) measuredCheck('editor');
+    else if (!scope) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
+    if (!unmeasuredFindings([...findings.values()]).some((f) => f.check === 'theme_checks')) measuredCheck('theme_checks');
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates } of pages) {
       const cell = { route, width: 1440 };
-      for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
-      for (const [subject, count] of tally(blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name) && !rawSlugs.has(slugStem(b.name.split('/').pop()))), (b) => blockSubject(slugStem(b.name.split('/').pop()), blockShape(b)))) report({ stage: 'editability', check: 'non_core_block', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length }, ...cell });
+      for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
+      for (const [subject, count] of tally(blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name) && !rawSlugs.has(slugStem(b.name.split('/').pop()))), (b) => blockSubject(slugStem(b.name.split('/').pop()), blockShape(b)))) report({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length }, ...cell });
       const depth = Math.max(0, ...blocks.map((b) => b.depth));
-      if (depth > QUALITY.depth) report({ stage: 'editability', check: 'block_nesting_deep', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } }, ...cell });
+      if (depth > QUALITY.depth) report({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } }, ...cell });
       const weight = wrapperWeight(blocks);
-      if (weight.heavy) report({ stage: 'editability', check: 'block_wrapper_heavy', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } }, ...cell });
+      if (weight.heavy) report({ stage: 'editability', check: 'block_wrapper_heavy', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } }, ...cell });
       const repeated = repeatedStructures(blocks);
-      if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
+      if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
       for (const finding of duplicatedContentFindings(duplicates, route, [...findings.values()])) report({ ...finding, ...cell });
     }
-  } catch (error) { report({ stage: 'editability', check: 'editor_unreachable', owner_repo: 'static-site-importer', subject: 'block_editor', evidence: error.message }); }
+    if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) measuredCheck('block_duplicated_content');
+  } catch (error) { report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message }); }
 
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
   try {
     authoring = await authoringParity(args.site, args['wp-cli']);
-    if (!authoring.length) throw new Error('No imported layout clusters');
+    if (!Array.isArray(authoring)) throw new Error('No authoring parity evidence');
+    if (!authoring.length) {
+      const reason = frontPageOnly(args.site, args['wp-cli']);
+      if (!reason) throw new Error('No imported layout clusters');
+      coverage.push({ check: 'authoring_parity', status: 'not_applicable', reason });
+    } else measuredCheck('authoring_parity');
     for (const row of authoring.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
-  } catch (error) { report({ stage: 'editability', check: 'authoring_parity_unverified', owner_repo: 'static-site-importer', subject: 'authoring_parity', evidence: error.message }); }
+  } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
 
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, visual, parity_command: ['npx', ...command] };
+  const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
   const previous = args.before ? JSON.parse(fs.readFileSync(args.before, 'utf8')) : { findings: [], visual: [] };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
