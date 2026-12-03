@@ -46,6 +46,9 @@ $GLOBALS['ssi_filters']['static_site_importer_run_storage_root'] = static fn () 
 
 try {
 	$check( wp_mkdir_p( $root ), 'The test workspace must be writable.' );
+	// Validation resolves its output directory; the test temp root may be a symlink.
+	$physical_root = realpath( $root );
+	$check( false !== $physical_root, 'The test workspace must resolve to a physical directory.' );
 	$request = array(
 		'operation' => 'plan',
 		'source'    => array( 'type' => 'html', 'html' => '<h1>Plan binding</h1>' ),
@@ -88,7 +91,7 @@ try {
 	$check( 'invalid_input' === ( $refused['error']['code'] ?? '' ) && ! file_exists( $root . '/unowned' ), 'Validation must refuse a caller-supplied directory.' );
 	$validation = $execute( 'validate-artifact', $validation_input );
 	$report     = Static_Site_Importer_Theme_Generator::$last_args['report'] ?? '';
-	$check( ! empty( $validation['success'] ) && ! file_exists( $root . '/unowned' ) && str_starts_with( $report, $root . '/runs/validation-' ) && is_file( $report ), 'Validation reports must stay in run storage.' );
+	$check( ! empty( $validation['success'] ) && ! file_exists( $root . '/unowned' ) && str_starts_with( $report, $physical_root . '/runs/validation-' ) && is_file( $report ), 'Validation reports must stay in run storage.' );
 
 	// Test target admission separately: a signature failure must not mask a missing write guard.
 	require_once dirname( __DIR__ ) . '/vendor/autoload.php';
