@@ -1,6 +1,6 @@
 # Redirection and source URL continuity
 
-Imported documents and internal links use native WordPress permalinks. Redirection is the sole owner of old-source URL continuity: imports with source documents prepare the plugin and create owner-manageable exact-path 301 rules wherever source paths differ, including `.html`, `index.html`, and nested directory aliases. Switching themes does not remove these rules. Generated themes and companion plugins contain no source-route resolver or permalink override; keep Redirection active to retain old URLs. Portable exports carry active rules through `_redirects` for reimport.
+Imported documents and internal links use WordPress permalinks. When an eligible old source URL differs from its destination, Redirection can preserve it with an owner-manageable 301 rule. Switching themes does not remove these rules; keep Redirection active to retain those redirects. Portable exports carry active rules through `_redirects` for reimport.
 
 ## Provider
 
@@ -13,8 +13,9 @@ Authorization follows the import. Web requests call the provider as their authen
 ## Ownership and reconciliation
 
 - Rules live in a source-scope group and remain editable in **Tools → Redirection**.
-- Exact source paths redirect permanently to final native destinations with query passthrough. Every served document gets its rule, and collision inspection reads the provider's complete rule inventory.
-- Reimport preserves IDs and rejects owner-created or owner-edited collisions, occupied published routes, ambiguous destinations, and redirect chains.
+- Eligible source paths redirect permanently to final native destinations with query passthrough. Collision inspection reads the provider's complete rule inventory.
+- Reserved WordPress paths and existing routes that WordPress resolves outside imported pages and posts are skipped and reported. The same check applies to stored post and date archive source routes; a skipped post keeps its normal permalink.
+- Reimport preserves IDs and rejects owner-created or owner-edited redirect collisions, ambiguous destinations, and redirect chains.
 - Removed aliases disable owned rules while retaining IDs and history. Mutation journals restore prior rule configuration and enabled state, remove newly created rules/groups, and verify native readback and ownership restoration.
 - SSI's fallback route resolver defers to native-owned paths, including rules that an owner disables or removes.
 

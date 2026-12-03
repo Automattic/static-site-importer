@@ -171,7 +171,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 	}
 
 	/** Bind typed source paths to the actual destination, never to guessed slugs. */
-	public static function routes( array $receipt, array $args ) {
+	public static function routes( array $receipt, array $args, array &$diagnostics = array() ) {
 		// switch_theme() changes the active theme but does not load its PHP in
 		// this request. Resolve URLs with the same theme filters as the next
 		// public request, not core's pre-activation permalink defaults.
@@ -223,7 +223,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 				if ( '' === (string) $from ) {
 					continue;
 				}
-				$result = self::add_route( $routes, (string) $from, $target, $home_path, $id );
+				$result = self::add_route( $routes, $diagnostics, (string) $from, $target, $home_path, $id );
 				if ( is_wp_error( $result ) ) {
 					return $result;
 				}
@@ -267,14 +267,14 @@ final class Static_Site_Importer_Redirection_Materializer {
 				if ( ! is_string( $target ) || '' === $target ) {
 					return new WP_Error( 'static_site_importer_redirect_destination_missing', 'A committed archive has no native destination URL.' );
 				}
-				$result = self::add_route( $routes, $from, $target, $home_path );
+				$result = self::add_route( $routes, $diagnostics, $from, $target, $home_path );
 				if ( is_wp_error( $result ) ) {
 					return $result;
 				}
 				if ( 'taxonomy_entities' === $collection ) {
 					$archive_source = $archive_sources[ ( $entity['taxonomy'] ?? '' ) . ':' . ( $entity['slug'] ?? '' ) ] ?? '';
 					foreach ( $archive_aliases[ $archive_source ] ?? array() as $alias ) {
-						$result = self::add_route( $routes, (string) $alias, $target, $home_path );
+						$result = self::add_route( $routes, $diagnostics, (string) $alias, $target, $home_path );
 						if ( is_wp_error( $result ) ) {
 							return $result;
 						}
@@ -282,7 +282,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 				}
 				$request_path = $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' );
 				$target_path  = rawurldecode( (string) wp_parse_url( $target, PHP_URL_PATH ) );
-				if ( trim( $request_path, '/' ) !== trim( $target_path, '/' ) ) {
+				if ( ( $routes[ $request_path ] ?? null ) === $target && trim( $request_path, '/' ) !== trim( $target_path, '/' ) ) {
 					// Redirection owns the entire paged family, not a theme or WP rewrite.
 					$pattern = '^' . preg_quote( rtrim( $request_path, '/' ), '~' ) . '/page/([1-9][0-9]*)/?$';
 					global $wp_rewrite;
@@ -308,7 +308,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 			if ( isset( $routes[ $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' ) ] ) || Static_Site_Importer_Route_Occupant::published_route_owner( $from ) ) {
 				continue;
 			}
-			$result = self::add_route( $routes, $from, self::resolved_target( $target ), $home_path );
+			$result = self::add_route( $routes, $diagnostics, $from, self::resolved_target( $target ), $home_path );
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
@@ -377,73 +377,27 @@ final class Static_Site_Importer_Redirection_Materializer {
 	}
 
 	/** Apply the same canonical source and collision checks to every native entity. */
-	private static function add_route( array &$routes, string $from, string $target, string $home_path, int $post_id = 0 ) {
+	private static function add_route( array &$routes, array &$diagnostics, string $from, string $target, string $home_path, int $post_id = 0 ) {
 		$from         = '/' . ltrim( self::canonical_source_route( $from ), '/' );
 		$request_path = $home_path . $from;
 		$target_path  = rawurldecode( (string) wp_parse_url( $target, PHP_URL_PATH ) );
-		if ( trim( $request_path, '/' ) === trim( $target_path, '/' ) || ( $post_id > 0 && self::core_route_id( $from ) === $post_id ) ) {
+		if ( trim( $request_path, '/' ) === trim( $target_path, '/' ) ) {
+			return true;
+		}
+		$claim = Static_Site_Importer_Route_Occupant::source_claim( $from, $post_id );
+		if ( isset( $claim['diagnostic'] ) ) {
+			$diagnostics[ $from ] = $claim['diagnostic'];
+			return true;
+		}
+		if ( $claim['native'] ) {
 			return true;
 		}
 		if ( isset( $routes[ $request_path ] ) && $routes[ $request_path ] !== $target ) {
 			return new WP_Error( 'static_site_importer_redirect_ambiguous', 'More than one destination claims a source route.', array( 'source_route' => $request_path ) );
 		}
-		$occupied = Static_Site_Importer_Route_Occupant::published_route_owner( $from );
-		if ( $occupied && 'publish' === $occupied->post_status && (int) $occupied->ID !== $post_id ) {
-			return new WP_Error( 'static_site_importer_redirect_route_occupied', 'Unrelated published content owns a requested source route.' );
-		}
 		$routes[ $request_path ] = $target;
 		return true;
 	}
-
-	/** Resolve a real core request without leaking its query or server state. */
-	private static function core_route_id( string $path ): int {
-		// phpcs:disable WordPress.Security.NonceVerification, WordPress.WP.GlobalVariablesOverride.Prohibited -- Internal request simulation, restored in finally; no user mutation.
-		$names = array( 'wp', 'wp_query', 'wp_the_query', 'post', 'posts', 'request', 'query_string', 'more', 'single', 'authordata', 'currentday', 'currentmonth', 'page', 'pages', 'multipage', 'numpages' );
-		$saved = array();
-		foreach ( $names as $name ) {
-			$saved[ $name ] = array( array_key_exists( $name, $GLOBALS ), $GLOBALS[ $name ] ?? null );
-		}
-		$server    = $_SERVER;
-		$get       = $_GET;
-		$post_data = $_POST;
-		try {
-			$url                       = home_url( $path );
-			$_GET                      = array();
-			$_POST                     = array();
-			$_SERVER['REQUEST_URI']    = (string) wp_parse_url( $url, PHP_URL_PATH );
-			$_SERVER['HTTP_HOST']      = (string) wp_parse_url( $url, PHP_URL_HOST ) . ( wp_parse_url( $url, PHP_URL_PORT ) ? ':' . wp_parse_url( $url, PHP_URL_PORT ) : '' );
-			$_SERVER['REQUEST_METHOD'] = 'GET';
-			unset( $_SERVER['PATH_INFO'] );
-			$GLOBALS['wp']           = new WP();
-			$GLOBALS['wp_query']     = new WP_Query();
-			$GLOBALS['wp_the_query'] = $GLOBALS['wp_query'];
-			$GLOBALS['wp']->parse_request();
-			$GLOBALS['wp']->query_posts();
-			$GLOBALS['wp']->handle_404();
-			$query    = $GLOBALS['wp_query'];
-			$redirect = redirect_canonical( $url, false );
-			if ( ! $redirect && $query->is_404() ) {
-				$redirect = redirect_guess_404_permalink();
-			}
-			if ( $redirect ) {
-				return (int) url_to_postid( $redirect );
-			}
-			return $query->is_singular() ? (int) $query->get_queried_object_id() : (int) url_to_postid( $url );
-		} finally {
-			$_SERVER = $server;
-			$_GET    = $get;
-			$_POST   = $post_data;
-			foreach ( $saved as $name => $state ) {
-				if ( $state[0] ) {
-					$GLOBALS[ $name ] = $state[1];
-				} else {
-					unset( $GLOBALS[ $name ] );
-				}
-			}
-		}
-	}
-
-	// phpcs:enable WordPress.Security.NonceVerification, WordPress.WP.GlobalVariablesOverride.Prohibited
 
 	private static function find( array $filter ) {
 		$result = self::api(
@@ -507,8 +461,9 @@ final class Static_Site_Importer_Redirection_Materializer {
 	}
 
 	public static function materialize( array $manifest, array $args ) {
-		$receipt = $args['materialized_receipt'] ?? array();
-		$routes  = self::routes( $receipt, $args );
+		$receipt     = $args['materialized_receipt'] ?? array();
+		$diagnostics = array();
+		$routes      = self::routes( $receipt, $args, $diagnostics );
 		if ( is_wp_error( $routes ) ) {
 			return $routes; }
 		$scope = (string) ( $receipt['theme']['slug'] ?? $args['slug'] ?? '' );
@@ -526,15 +481,16 @@ final class Static_Site_Importer_Redirection_Materializer {
 			'created_group'     => 0,
 		);
 		$report            = array(
-			'status'    => 'completed',
-			'provider'  => 'redirection',
-			'counts'    => array(
+			'status'      => 'completed',
+			'provider'    => 'redirection',
+			'counts'      => array(
 				'mapped'  => 0,
 				'created' => 0,
 				'updated' => 0,
 			),
-			'mutations' => array(),
-			'rollback'  => $journal,
+			'mutations'   => array(),
+			'diagnostics' => array_values( $diagnostics ),
+			'rollback'    => $journal,
 		);
 		if ( array() === $routes && empty( $owned ) ) {
 			return $report;

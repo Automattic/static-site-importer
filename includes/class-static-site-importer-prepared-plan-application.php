@@ -248,6 +248,11 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			$late                               = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, $late_args );
 			$entities                           = array_replace( $entities, $late['reports'] );
 			$receipt['completed']['runtime_declarations']['entities'] = $entities;
+			foreach ( $late['reports'] as $report ) {
+				if ( ! empty( $report['diagnostics'] ) && is_array( $report['diagnostics'] ) ) {
+					$receipt['diagnostics'] = array_merge( $receipt['diagnostics'] ?? array(), $report['diagnostics'] );
+				}
+			}
 			if ( null !== $late['error'] ) {
 				$receipt['diagnostics'] = array_merge( $receipt['diagnostics'] ?? array(), $late['error']['diagnostics'] ?? array() );
 				$receipt                = Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, (string) $late['error']['code'] );

@@ -24,6 +24,7 @@ require_once __DIR__ . '/fixtures/direct-import-harness.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-index.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/redirection/class-static-site-importer-redirection-materializer.php';
 class WP {
+	public string $matched_rule = '';
 	public function parse_request() {}
 	public function query_posts() {}
 	public function handle_404() {}
@@ -281,8 +282,7 @@ try {
 		'Travel' => 'travel',
 		'Food'   => 'food',
 	) as $label => $slug ) {
-		$link = 'https://native.test/tag/' . $slug . '/';
-		$assert( $link === ( $routes[ '/search/label/' . $label ] ?? null ) && $link === ( $routes[ '/search/label/' . $slug ] ?? null ), 'Label URL redirects to its term: ' . $label . ' ' . json_encode( $routes ) );
+		$assert( ! isset( $routes[ '/search/label/' . $label ] ) && ! isset( $routes[ '/search/label/' . $slug ] ), 'Labels keep their native term archives without claiming WordPress search URLs: ' . $label );
 	}
 	// Non-Latin archive segments must fall back to distinct derived page routes.
 	$archive_files = array( $files[0] );

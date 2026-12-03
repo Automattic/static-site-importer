@@ -12,6 +12,7 @@ function is_wp_error( $value ) { return $value instanceof WP_Error; }
 // This pure inventory test deliberately resolves nothing; real query behavior
 // and restoration are covered by the disposable WordPress acceptance suite.
 class WP {
+	public string $matched_rule = '';
 	public function parse_request() {}
 	public function query_posts() {}
 	public function handle_404() {}
@@ -21,6 +22,8 @@ class WP_Query {
 	public function is_404() { return true; }
 }
 function get_post_status( $id ) { return 'publish'; }
+function get_post_type( $id ) { return 'page'; }
+function get_post_meta( $id, $key, $single ) { return 99 === $id ? '' : '{"source_path":"website/about/index.html"}'; }
 function get_term_link( $id, $taxonomy ) { return $GLOBALS['archive_links'][ $id ]; }
 function get_author_posts_url( $id ) { return $GLOBALS['archive_links'][ $id ]; }
 function get_permalink( $id ) { return $GLOBALS['permalinks'][ $id ] ?? 'https://native.test/' . ( 1 === $id ? '' : 'native-' . $id . '/' ); }
@@ -54,15 +57,16 @@ $receipt = array( 'plan' => array( 'pages' => $pages ), 'completed' => array( 'p
 $assert( Static_Site_Importer_Redirection_Materializer::has_intent( $receipt['plan'], array() ), 'Differing source routes require Redirection.' );
 $assert( ! Static_Site_Importer_Redirection_Materializer::has_intent( array( 'pages' => array() ), array() ), 'Empty imports have no route intent.' );
 $routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
-$assert( is_array( $routes ) && array_keys( $routes ) === array( '/about', '/about.html', '/notes/deep', '/tag/topic/page/1' ), 'Served file, directory and declared routes bind without capture index aliases.' );
-$assert( 'https://native.test/native-3/' === $routes['/tag/topic/page/1'], 'Native taxonomy/pagination-shaped source routes redirect rather than override permalinks.' );
+$assert( is_array( $routes ) && array_keys( $routes ) === array( '/about', '/about.html', '/notes/deep' ), 'Served file, directory and declared routes bind without capture index aliases.' );
+$assert( ! isset( $routes['/tag/topic/page/1'] ), 'Redirects do not override the reserved tag base.' );
 $receipt['completed']['pages']['website/about.html'] = 0;
 $routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
 $assert( ! isset( $routes['/about.html'] ), 'Uncommitted documents cannot claim routes.' );
 $receipt['completed']['pages']['website/about.html'] = 2;
 $GLOBALS['route_owners'] = array( (object) array( 'ID' => 99, 'post_status' => 'publish', 'path' => 'about' ) );
-$error = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
-$assert( $error instanceof WP_Error && 'static_site_importer_redirect_route_occupied' === $error->code, 'Published content cannot be shadowed.' );
+$diagnostics = array();
+$routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array(), $diagnostics );
+$assert( is_array( $routes ) && ! isset( $routes['/about'] ) && 'source_route_occupied' === ( $diagnostics['/about']['reason_code'] ?? null ), 'Published content cannot be shadowed.' );
 // A route that only sanitizes to an unrelated page's URI is not owned by it (#3097).
 $tilde_pages   = array(
 	array( 'source_path' => 'website/about/index.html', 'route' => array( 'path' => '/about/' ) ),
@@ -145,7 +149,7 @@ unset( $GLOBALS['home'] );
 foreach ( array(
 	array( 'taxonomy_entities', '/topics/news', '/category/news/', true ),
 	array( 'taxonomy_entities', '/category/news/', '/category/news/', false ),
-	array( 'author_entities', '/author/news', '/writers/news/', true ),
+	array( 'author_entities', '/old-authors/news', '/writers/news/', true ),
 	array( 'author_entities', '/author/news/', '/author/news/', false ),
 ) as [ $collection, $source, $native, $redirect ] ) {
 	$entity = array( 'slug' => 'news', 'archive' => array( 'source_route' => $source ) );

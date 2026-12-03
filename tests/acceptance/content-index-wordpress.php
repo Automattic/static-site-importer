@@ -98,7 +98,7 @@ foreach ( array(
 	'Travel' => 'travel',
 	'Food'   => 'food',
 ) as $label => $slug ) {
-	$ssi_link = get_term_link( $slug, 'post_tag' );
-	$ssi_assert( ( $redirects[ '/search/label/' . $label ] ?? null ) === $ssi_link, 'Label URL redirects to its term: ' . $label . ' ' . wp_json_encode( $redirects ) );
+	$ssi_assert( ! is_wp_error( get_term_link( $slug, 'post_tag' ) ), 'The native label archive remains available: ' . $label );
+	$ssi_assert( ! isset( $redirects[ '/search/label/' . $label ] ), 'Label URLs cannot claim the WordPress search base: ' . $label );
 }
 echo 'Content index WordPress store acceptance passed.' . "\n";
