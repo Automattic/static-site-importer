@@ -321,6 +321,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( $report['counts']['created'] + $report['counts']['updated'] > 0 ) {
 			$report['store_visibility'] = self::publish_fresh_store();
 			$report['store_currency']   = self::seed_store_currency( $currencies );
+			$report['store_address']    = self::seed_store_address( is_array( $args['store_address'] ?? null ) ? $args['store_address'] : array() );
 		}
 
 		return $report;
@@ -330,17 +331,17 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	private static function seed_store_currency( array $currencies ): array {
 		$currencies = array_values( array_unique( $currencies ) );
 		if ( empty( $currencies ) ) {
-			return self::currency_kept( 'no_currency' );
+			return self::setting_kept( 'no_currency' );
 		}
 		if ( count( $currencies ) > 1 ) {
-			return self::currency_kept( 'conflicting_currencies', array( 'currencies' => $currencies ) );
+			return self::setting_kept( 'conflicting_currencies', array( 'currencies' => $currencies ) );
 		}
 		$currency = $currencies[0];
 		if ( ! function_exists( 'get_woocommerce_currencies' ) || ! isset( get_woocommerce_currencies()[ $currency ] ) ) {
-			return self::currency_kept( 'unknown_currency', array( 'currency' => $currency ) );
+			return self::setting_kept( 'unknown_currency', array( 'currency' => $currency ) );
 		}
 		if ( 'USD' !== get_option( 'woocommerce_currency', 'USD' ) ) {
-			return self::currency_kept( 'configured_currency' );
+			return self::setting_kept( 'configured_currency' );
 		}
 		update_option( 'woocommerce_currency', $currency );
 		return array(
@@ -349,8 +350,48 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		);
 	}
 
-	/** A kept-currency report with its reason. */
-	private static function currency_kept( string $reason, array $extra = array() ): array {
+	/**
+	 * Adopt the source store's declared address while the store has none. The
+	 * region becomes the store's state only when WooCommerce knows it for that
+	 * country, by code or by name.
+	 *
+	 * @param array<string,string> $address `store_address` from the content index.
+	 */
+	private static function seed_store_address( array $address ): array {
+		if ( ! isset( $address['country'] ) ) {
+			return self::setting_kept( 'no_address' );
+		}
+		if ( '' !== (string) get_option( 'woocommerce_store_address', '' ) || '' !== (string) get_option( 'woocommerce_store_city', '' ) ) {
+			return self::setting_kept( 'configured_address' );
+		}
+		$country  = $address['country'];
+		$states   = function_exists( 'WC' ) ? WC()->countries->get_states( $country ) : array();
+		$states   = is_array( $states ) ? $states : array();
+		$region   = $address['region'] ?? '';
+		$state    = isset( $states[ strtoupper( $region ) ] ) ? strtoupper( $region ) : (string) array_search( strtolower( $region ), array_map( 'strtolower', $states ), true );
+		$options  = array_filter(
+			array(
+				'woocommerce_store_address'   => $address['street_address'] ?? '',
+				'woocommerce_store_city'      => $address['locality'] ?? '',
+				'woocommerce_store_postcode'  => $address['postal_code'] ?? '',
+				'woocommerce_default_country' => '' === $state ? $country : $country . ':' . $state,
+			),
+			static fn( string $value ): bool => '' !== $value
+		);
+		$previous = array();
+		foreach ( $options as $name => $value ) {
+			$previous[ $name ] = get_option( $name, '' );
+			update_option( $name, $value );
+		}
+		return array(
+			'status'   => 'set',
+			'options'  => $options,
+			'previous' => $previous,
+		);
+	}
+
+	/** A kept-setting report with its reason. */
+	private static function setting_kept( string $reason, array $extra = array() ): array {
 		return array(
 			'status' => 'kept',
 			'reason' => $reason,
@@ -428,6 +469,11 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		}
 		if ( 'published' === ( $report['store_visibility']['status'] ?? '' ) ) {
 			delete_option( self::COMING_SOON_OPTION );
+		}
+		if ( 'set' === ( $report['store_address']['status'] ?? '' ) ) {
+			foreach ( $report['store_address']['previous'] ?? array() as $name => $value ) {
+				update_option( (string) $name, $value );
+			}
 		}
 		$term_failures       = array_merge( self::cleanup_terms( $report['rollback']['created_terms'] ?? array() ), self::cleanup_product_attributes( $report['rollback']['created_product_attributes'] ?? array() ) );
 		$attachment_failures = self::cleanup_attachments( $report['rollback']['created_attachments'] ?? array() );
