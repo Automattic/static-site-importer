@@ -885,7 +885,32 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				}
 				$run = $entered;
 				self::before_phase( 'compose', $run, $run['page_ids'] );
-				$result = call_user_func( $compose, $shared, array_values( $receipts ), $payload_reader );
+				$last_published = 0.0;
+				$on_progress    = static function ( string $stage, int $done, int $total ) use ( &$run, &$last_published ): void {
+					$previous_stage                     = $run['progress']['stage'] ?? null;
+					$run['progress']['stage']           = $stage;
+					$run['progress']['completed_units'] = $done;
+					$run['progress']['total_units']     = $total;
+					$run['progress']['updated_at']      = gmdate( 'c' );
+
+					// Stage boundaries bypass the throttle so even short stages are visible.
+					$now = microtime( true );
+					if ( $previous_stage !== $stage || $done >= $total || $now - $last_published >= 5.0 ) {
+						$last_published = $now;
+						try {
+							self::publish_progress( $run, 'compose_in_progress' );
+						} catch ( Throwable $e ) {
+							// Like Blocks Engine's callback, compose progress is advisory.
+							return;
+						}
+					}
+				};
+				try {
+					$on_progress( 'compose', 0, 1 );
+					$result = call_user_func( $compose, $shared, array_values( $receipts ), $payload_reader, $on_progress );
+				} finally {
+					unset( $run['progress']['stage'], $run['progress']['completed_units'], $run['progress']['total_units'] );
+				}
 				if ( ! is_object( $result ) || ! is_callable( array( $result, 'toCompactWordPressSitePlanView' ) ) ) {
 					// ssi-error-class: integrity
 					throw new RuntimeException( 'Blocks Engine returned an invalid composed result.' );
@@ -1493,11 +1518,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return is_wp_error( $write ) ? $write : $run;
 	}
 
-	/** Publish bounded coordinator progress through the ordinary continuation seam. */
 	private static function publish_compile_progress( array $run ): void {
 		$run['phase'] = 'compile_pages';
+		self::publish_progress( $run, 'pages_remaining' );
+	}
+
+	/** Publish bounded coordinator progress through the ordinary continuation seam. */
+	private static function publish_progress( array $run, string $reason ): void {
 		if ( function_exists( 'do_action' ) ) {
-			do_action( 'static_site_importer_direct_artifact_progress', self::continuation( $run, 'pages_remaining' ) );
+			$event = self::continuation( $run, $reason );
+			if ( 'compose' === $run['phase'] ) {
+				$event['artifact_run']['progress'] += array_intersect_key( $run['progress'], array_flip( array( 'phase', 'stage', 'completed_units', 'total_units', 'updated_at' ) ) );
+			}
+			do_action( 'static_site_importer_direct_artifact_progress', $event );
 		}
 	}
 

@@ -488,8 +488,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $compose_step_timings ) {
 		public function __construct( private object $compiler, private array $timings ) {}
 		public function __call( string $method, array $args ) { return $this->compiler->$method( ...$args ); }
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			return new class( $result, $this->timings ) {
 				public array $metrics;
 				public function __construct( private object $result, array $timings ) {
@@ -500,7 +500,17 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 		}
 	};
 };
+$compose_progress = array();
+$observe_compose  = static function ( array $event ) use ( &$compose_progress, $frozen_workspace ): void {
+	if ( 'compose' === ( $event['artifact_run']['phase'] ?? '' ) && null === $frozen_workspace->read_raw( 'composed-result.json' ) ) {
+		$progress           = Static_Site_Importer_Import_Command::progress( $event, 1, microtime( true ), 'heartbeat' );
+		$compose_progress[] = array( $progress['stage'] ?? null, $progress['completed_units'], $progress['total_units'] );
+	}
+};
+add_action( 'static_site_importer_direct_artifact_progress', $observe_compose );
 $composed = Static_Site_Importer_Canonical_Import_Service::import( $resume( $import_id ) );
+remove_action( 'static_site_importer_direct_artifact_progress', $observe_compose );
+$assert( array( 'compose', 0, 1 ) === ( $compose_progress[0] ?? null ) && in_array( array( 'compose_pages', 3, 3 ), $compose_progress, true ), 'compose must publish its start and Blocks Engine stage progress before the composed checkpoint exists' );
 array_pop( $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'] );
 $timed_run = json_decode( (string) $frozen_workspace->read_raw( 'run.json' ), true );
 $expected_compile_timings = array();
@@ -962,10 +972,10 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
 		}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
 			$GLOBALS['ssi_direct_compose_payload_reader'] = $payload_reader;
 			$GLOBALS['ssi_direct_compose_reused_compile_reader'] = null !== $payload_reader && $payload_reader === $this->compile_reader;
-			return $this->compiler->compose( $shared, $receipts, $payload_reader );
+			return $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 		}
 
 		public function __call( string $method, array $arguments ) {
@@ -1084,8 +1094,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $fail_compose ) {
 		public function __construct( private object $compiler, private bool &$fail ) {}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			if ( ! $this->fail ) {
 				return $result;
 			}
@@ -1135,8 +1145,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $unreadable_compose ) {
 		public function __construct( private object $compiler, private ?array &$diagnostic ) {}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			if ( null === $this->diagnostic ) {
 				return $result;
 			}
@@ -1519,8 +1529,10 @@ Static_Site_Importer_Import_Command::run_host(
 	},
 	1,
 	static function ( array $progress ) use ( &$published_progress, &$step_returned, $assert ): void {
-		$assert( ! $step_returned, 'compile progress must publish before the step returns' );
-		$published_progress[] = $progress;
+		if ( 'compile_pages' === $progress['phase'] ) {
+			$assert( ! $step_returned, 'compile progress must publish before the step returns' );
+			$published_progress[] = $progress;
+		}
 	}
 );
 $assert( 3 === $fanout_calls && array( 0, 2, 4, 6 ) === array_column( $published_progress, 'completed_units' ) && array( 6 ) === array_values( array_unique( array_column( $published_progress, 'total_units' ) ) ) && array( 'compile_pages' ) === array_values( array_unique( array_column( $published_progress, 'phase' ) ) ), 'the existing CLI progress record must announce planned pages after preparation and advancing receipts once per fanout batch' );

@@ -366,6 +366,9 @@ function static_site_importer_cli_run_import_process( array $spec ) {
 							'page_count'    => $record['total_units'] ?? 0,
 							'receipt_count' => $record['completed_units'] ?? 0,
 						);
+						if ( isset( $record['stage'] ) ) {
+							$progress = array_intersect_key( $record, array_flip( array( 'stage', 'completed_units', 'total_units' ) ) );
+						}
 						do_action(
 							'static_site_importer_direct_artifact_progress',
 							array(
