@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>,store_address:array<string,string>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -80,6 +80,7 @@ final class Static_Site_Importer_Content_Index {
 				'findings'           => array(),
 				'product_categories' => array(),
 				'store_pages'        => array(),
+				'store_address'      => array(),
 				'product_brands'     => array(),
 			);
 		}
@@ -230,8 +231,32 @@ final class Static_Site_Importer_Content_Index {
 			'findings'           => $findings,
 			'product_categories' => self::product_categories( $index['product_categories'] ?? null ),
 			'store_pages'        => self::store_pages( $index['store_pages'] ?? null ),
+			'store_address'      => self::store_address( $index['store_address'] ?? null ),
 			'product_brands'     => self::product_brands( $index['product_brands'] ?? null ),
 		);
+	}
+
+	/**
+	 * The store's postal address the producer read from the source, in
+	 * schema.org's property names. It names one country by its ISO 3166-1
+	 * alpha-2 code, and carries each other part only when declared.
+	 *
+	 * @param mixed $address `store_address` from the content index.
+	 * @return array<string,string>
+	 */
+	private static function store_address( mixed $address ): array {
+		$country = is_array( $address ) && is_string( $address['country'] ?? null ) ? $address['country'] : '';
+		if ( 1 !== preg_match( '/^[A-Z]{2}$/', $country ) ) {
+			return array();
+		}
+		$valid = array();
+		foreach ( array( 'street_address', 'locality', 'region', 'postal_code' ) as $part ) {
+			$value = is_string( $address[ $part ] ?? null ) ? trim( $address[ $part ] ) : '';
+			if ( '' !== $value ) {
+				$valid[ $part ] = $value;
+			}
+		}
+		return $valid + array( 'country' => $country );
 	}
 
 	/**

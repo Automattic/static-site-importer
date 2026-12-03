@@ -321,6 +321,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( $report['counts']['created'] + $report['counts']['updated'] > 0 ) {
 			$report['store_visibility'] = self::publish_fresh_store();
 			$report['store_currency']   = self::seed_store_currency( $currencies );
+			$report['store_address']    = self::seed_store_address( is_array( $args['store_address'] ?? null ) ? $args['store_address'] : array() );
 		}
 
 		return $report;
@@ -346,6 +347,46 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		return array(
 			'status'   => 'set',
 			'currency' => $currency,
+		);
+	}
+
+	/**
+	 * Adopt the source store's declared address while the store has none. The
+	 * region becomes the store's state only when WooCommerce knows it for that
+	 * country, by code or by name.
+	 *
+	 * @param array<string,string> $address `store_address` from the content index.
+	 */
+	private static function seed_store_address( array $address ): array {
+		if ( ! isset( $address['country'] ) ) {
+			return self::currency_kept( 'no_address' );
+		}
+		if ( '' !== (string) get_option( 'woocommerce_store_address', '' ) || '' !== (string) get_option( 'woocommerce_store_city', '' ) ) {
+			return self::currency_kept( 'configured_address' );
+		}
+		$country = $address['country'];
+		$states  = function_exists( 'WC' ) && isset( WC()->countries ) ? WC()->countries->get_states( $country ) : array();
+		$states  = is_array( $states ) ? $states : array();
+		$region  = $address['region'] ?? '';
+		$state   = isset( $states[ strtoupper( $region ) ] ) ? strtoupper( $region ) : (string) array_search( strtolower( $region ), array_map( 'strtolower', $states ), true );
+		$options = array_filter(
+			array(
+				'woocommerce_store_address'  => $address['street_address'] ?? '',
+				'woocommerce_store_city'     => $address['locality'] ?? '',
+				'woocommerce_store_postcode' => $address['postal_code'] ?? '',
+				'woocommerce_default_country' => '' === $state ? $country : $country . ':' . $state,
+			),
+			'strlen'
+		);
+		$previous = array();
+		foreach ( $options as $name => $value ) {
+			$previous[ $name ] = get_option( $name, '' );
+			update_option( $name, $value );
+		}
+		return array(
+			'status'   => 'set',
+			'options'  => $options,
+			'previous' => $previous,
 		);
 	}
 
@@ -428,6 +469,11 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		}
 		if ( 'published' === ( $report['store_visibility']['status'] ?? '' ) ) {
 			delete_option( self::COMING_SOON_OPTION );
+		}
+		if ( 'set' === ( $report['store_address']['status'] ?? '' ) ) {
+			foreach ( $report['store_address']['previous'] ?? array() as $name => $value ) {
+				update_option( (string) $name, $value );
+			}
 		}
 		$term_failures       = array_merge( self::cleanup_terms( $report['rollback']['created_terms'] ?? array() ), self::cleanup_product_attributes( $report['rollback']['created_product_attributes'] ?? array() ) );
 		$attachment_failures = self::cleanup_attachments( $report['rollback']['created_attachments'] ?? array() );
