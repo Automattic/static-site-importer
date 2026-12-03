@@ -231,6 +231,7 @@
           "tests/form-materializer-smoke.php",
           "tests/smoke-form-readable-substitution.php",
           "tests/smoke-form-icon-post-content.php",
+          "tests/smoke-fieldset-radio-legend-wrapper.php",
           "tests/smoke-fieldset-radio-option-wrappers.php",
           "tests/smoke-form-caption-presentation.php",
           "tests/smoke-shared-part-form.php",
