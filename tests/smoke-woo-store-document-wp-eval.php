@@ -1,10 +1,11 @@
 <?php
 /**
- * WordPress + WooCommerce regression: a product without its own captured
- * document is served in a captured product's document context.
+ * WordPress + WooCommerce regression: a store view (product, cart, checkout,
+ * account) without its own captured document is served in a captured product's
+ * document context.
  *
  * Run in a disposable WordPress site with WooCommerce active:
- * wp eval-file /path/to/static-site-importer/tests/smoke-woo-product-document-wp-eval.php
+ * wp eval-file /path/to/static-site-importer/tests/smoke-woo-store-document-wp-eval.php
  *
  * @package StaticSiteImporter
  */
@@ -32,7 +33,7 @@ $later    = $product( 'Later captured product', str_repeat( 'b', 64 ) );
 $page     = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Plain page' ) );
 
 $document = static function ( int $queried ): int {
-	$GLOBALS['wp_query']     = new WP_Query( array( 'p' => $queried, 'post_type' => get_post_type( $queried ) ) );
+	$GLOBALS['wp_query']     = new WP_Query( 'page' === get_post_type( $queried ) ? array( 'page_id' => $queried ) : array( 'p' => $queried, 'post_type' => get_post_type( $queried ) ) );
 	$GLOBALS['wp_the_query'] = $GLOBALS['wp_query'];
 	return (int) apply_filters( 'blocks_engine_document_id', is_singular() ? get_queried_object_id() : 0 );
 };
@@ -40,6 +41,7 @@ $failures = array();
 foreach ( array(
 	'uncaptured-product-uses-first-captured-product' => array( $plain, $captured ),
 	'captured-product-keeps-its-own-document'        => array( $later, $later ),
+	'cart-uses-first-captured-product'               => array( wc_get_page_id( 'cart' ), $captured ),
 	'page-keeps-its-own-document'                    => array( $page, $page ),
 ) as $label => list( $queried, $expected ) ) {
 	if ( $expected !== $document( $queried ) ) {
@@ -53,4 +55,4 @@ wp_delete_post( $page, true );
 if ( $failures ) {
 	throw new RuntimeException( 'FAIL: ' . implode( ', ', $failures ) );
 }
-echo "PASS: product document context\n";
+echo "PASS: store document context\n";
