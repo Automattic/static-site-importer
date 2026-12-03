@@ -120,7 +120,7 @@ foreach ( $roots as $label => $root ) {
 
 
 // Hosts can relocate every working directory with one filter.
-$relocated = sys_get_temp_dir() . '/ssi-run-storage-relocated-' . getmypid();
+$relocated = $GLOBALS['ssi_run_storage_site'] . '/relocated';
 add_filter( 'static_site_importer_run_storage_root', static fn ( string $root ): string => $relocated );
 $assert( $relocated . '/direct-artifact-imports' === Static_Site_Importer_Direct_Artifact_Import::root(), 'run-storage-filter-relocates-direct-artifacts' );
 $assert( $relocated . '/lifecycle-checkpoints' === Static_Site_Importer_Lifecycle_Compile_Checkpoint::root(), 'run-storage-filter-relocates-lifecycle-checkpoints' );

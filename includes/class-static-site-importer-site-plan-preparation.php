@@ -1781,7 +1781,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			return false; }
 		$manifest = $theme_dir . '/static-site-importer-manifest.json';
 		$data     = is_file( $manifest ) ? json_decode( (string) file_get_contents( $manifest ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads importer-owned run manifest for batch reconciliation.
-		return is_array( $data ) && ( $data['import_run_id'] ?? '' ) === $import_run_id;
+		return is_array( $data ) && ( $data['import_run_hash'] ?? '' ) === hash( 'sha256', $import_run_id );
 	}
 
 	/**

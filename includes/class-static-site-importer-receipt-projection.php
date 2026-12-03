@@ -346,7 +346,7 @@ class Static_Site_Importer_Receipt_Projection {
 		$manifest = array(
 			'schema'          => 'static-site-importer/source-of-truth-manifest/v1',
 			'version'         => 1,
-			'import_run_id'   => $report['import_run_id'],
+			'import_run_hash' => hash( 'sha256', $import_run_id ),
 			'build'           => $build,
 			'artifact'        => array_merge( $artifact, array( 'provenance' => $plan['source']['provenance'] ) ),
 			'manifest_path'   => 'static-site-importer-manifest.json',
