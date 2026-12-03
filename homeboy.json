@@ -274,6 +274,7 @@
           "tests/smoke-compiler-file-limits.php",
           "tests/smoke-contact-layout-transformer.php",
           "tests/smoke-content-only-policy.php",
+          "tests/smoke-content-policy-double-extension.php",
           "tests/smoke-inert-active-documents.php",
           "tests/smoke-current-site-capabilities.php",
           "tests/smoke-default-content.php",

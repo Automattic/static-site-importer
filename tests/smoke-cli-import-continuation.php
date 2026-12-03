@@ -142,7 +142,7 @@ mkdir( $bundle_source . '/_files/ugd', 0777, true );
 // CWCTU-style portable download: the link, manifest hash, and referenced
 // binary must survive intake and the paired compiler as one asset.
 $word_path   = '_files/ugd/guide.docx';
-$word_bytes  = "PK\x03\x04\x00\x00\x00\x00word/document.xml\x00<?php\x00\xFF";
+$word_bytes  = "PK\x03\x04\x00\x00\x00\x00word/document.xml\x00\xFF";
 $bundle_html = '<h1>Bundle</h1><a href="_files/ugd/guide.docx">Download guide</a>';
 file_put_contents( $bundle_source . '/index.html', $bundle_html );
 file_put_contents( $bundle_source . '/' . $word_path, $word_bytes );

@@ -64,7 +64,7 @@ final class Static_Site_Importer_Content_Policy {
 		'rtf',
 	);
 
-	/** Static formats whose source bytes are inspected for server-side code. */
+	/** Static formats treated as text during import. */
 	private const TEXTUAL_EXTENSIONS = array( 'html', 'htm', 'css', 'js', 'mjs', 'json', 'webmanifest', 'map', 'xml', 'txt', 'md', 'markdown', 'svg' );
 
 	/** Assets that a compiler may carry into a generated companion plugin. */
@@ -116,7 +116,7 @@ final class Static_Site_Importer_Content_Policy {
 	);
 
 	/** Server-rendered page formats: a file with one of these extensions is a page, not an asset. */
-	private const SERVER_PAGE_EXTENSIONS = array( 'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'asp', 'aspx', 'jsp', 'jspx', 'cfm', 'cgi', 'shtml' );
+	private const SERVER_PAGE_EXTENSIONS = array( 'php', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phtml', 'phar', 'pht', 'phps', 'asp', 'aspx', 'jsp', 'jspx', 'cfm', 'cgi', 'shtml' );
 
 	/** Document names a server answers a directory request with; at the site root they are the entrypoint. */
 	private const ENTRY_DOCUMENT_NAMES = array( 'index', 'default', 'home' );
@@ -214,7 +214,7 @@ final class Static_Site_Importer_Content_Policy {
 			}
 			$path   = (string) $file['path'];
 			$format = self::source_format( $path );
-			if ( null !== $format && ! Static_Site_Importer_Runtime_Capabilities::supports_source_format( $format ) ) {
+			if ( null !== $format && ! self::has_server_page_extension( $path ) && ! Static_Site_Importer_Runtime_Capabilities::supports_source_format( $format ) ) {
 				// Unsupported source twins are optional when HTML supplies the entry
 				// document. An explicitly declared unsupported entry still fails.
 				if ( self::fails_closed( $path, $entrypoint ) && ( ! $has_html_entry || ( '' !== $entrypoint && self::site_path( $entrypoint ) === self::site_path( $path ) ) ) ) {
@@ -320,7 +320,7 @@ final class Static_Site_Importer_Content_Policy {
 	/**
 	 * Why a file is left out of the import, or '' when it is admitted.
 	 *
-	 * Textual sources are read once here; admitted referenced bytes go to the
+	 * Static file bytes are checked here; admitted referenced text goes to the
 	 * freeze-boundary consumer in the same read.
 	 *
 	 * @param array<string,mixed> $file                Artifact file.
@@ -352,9 +352,6 @@ final class Static_Site_Importer_Content_Policy {
 				);
 			}
 		}
-		if ( ! self::is_textual_path( $path ) ) {
-			return '';
-		}
 		$content = self::file_bytes( $file, $payload_reader, $declared_report );
 		if ( $content instanceof WP_Error ) {
 			return $content;
@@ -364,6 +361,9 @@ final class Static_Site_Importer_Content_Policy {
 		}
 		if ( self::path_contains_server_code( $path, $content ) ) {
 			return 'server_side_code';
+		}
+		if ( ! self::is_textual_path( $path ) ) {
+			return '';
 		}
 		if ( self::is_active_markup_path( $path ) ) {
 			return self::ACTIVE_MARKUP;
@@ -536,7 +536,18 @@ final class Static_Site_Importer_Content_Policy {
 			return true;
 		}
 		$extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
-		return '' !== $extension && in_array( $extension, self::STATIC_EXTENSIONS, true );
+		return in_array( $extension, self::STATIC_EXTENSIONS, true ) && ! self::has_server_page_extension( $path );
+	}
+
+	/**
+	 * Whether any extension segment in a basename names a server page.
+	 *
+	 * @param string $path Artifact or companion asset path.
+	 */
+	private static function has_server_page_extension( string $path ): bool {
+		$basename = basename( str_replace( '\\', '/', $path ) );
+		$segments = explode( '.', strtolower( $basename ) );
+		return array() !== array_intersect( array_slice( $segments, 1 ), self::SERVER_PAGE_EXTENSIONS );
 	}
 
 	public static function is_redirects_manifest_path( string $path ): bool {
@@ -568,7 +579,7 @@ final class Static_Site_Importer_Content_Policy {
 
 	public static function is_companion_asset_path( string $path ): bool {
 		$extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
-		return '' !== $extension && in_array( $extension, self::COMPANION_ASSET_EXTENSIONS, true );
+		return in_array( $extension, self::COMPANION_ASSET_EXTENSIONS, true ) && ! self::has_server_page_extension( $path );
 	}
 
 	public static function contains_server_code( string $content ): bool {
@@ -619,7 +630,7 @@ final class Static_Site_Importer_Content_Policy {
 	}
 
 	/**
-	 * Read a textual file's bytes, verifying a payload reference against its bounded size and digest.
+	 * Read a file's bytes, verifying a payload reference against its bounded size and digest.
 	 *
 	 * @param array<string,mixed> $file           Artifact file.
 	 * @param object|null         $payload_reader Canonical source payload reader.
@@ -646,10 +657,10 @@ final class Static_Site_Importer_Content_Policy {
 			'max_bytes' => $maximum,
 		);
 		if ( ! Static_Site_Importer_Site_Plan_Persistence::valid_payload_reference( $reference ) || ! is_int( $reference['bytes'] ?? null ) ) {
-			return new WP_Error( 'static_site_importer_payload_reference_invalid', 'Textual source references require a bounded byte count and SHA-256 digest.', $data );
+			return new WP_Error( 'static_site_importer_payload_reference_invalid', 'Source payload references require a bounded byte count and SHA-256 digest.', $data );
 		}
 		if ( $reference['bytes'] > $maximum ) {
-			return new WP_Error( 'static_site_importer_payload_file_too_large', sprintf( 'Textual source %1$s declares %2$d bytes, exceeding the maximum of %3$d bytes.', $file['path'], $reference['bytes'], $maximum ), $data );
+			return new WP_Error( 'static_site_importer_payload_file_too_large', sprintf( 'Source payload %1$s declares %2$d bytes, exceeding the maximum of %3$d bytes.', $file['path'], $reference['bytes'], $maximum ), $data );
 		}
 		return Static_Site_Importer_Site_Plan_Persistence::write_payload_bytes( $file, $payload_reader );
 	}
