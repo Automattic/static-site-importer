@@ -1135,22 +1135,26 @@ class Static_Site_Importer_Canonical_Import_Service {
 		}
 		foreach ( $inline_keys as $key ) {
 			if ( array_key_exists( $key, $result ) ) {
-				$value   = $result[ $key ];
-				$verdict = array();
+				$value           = $result[ $key ];
+				$verdict         = array();
+				$quality_verdict = array();
 				if ( 'import_validation_result' === $key && is_array( $value ) ) {
 					// Verdict fields are fixed-size evidence, not site-sized detail lists.
 					foreach ( $value as $field => $item ) {
-						if ( is_scalar( $item ) || null === $item || in_array( $field, array( 'failure_reasons', 'counts', 'diagnostic_summary' ), true ) ) {
+						if ( is_scalar( $item ) || null === $item || in_array( $field, array( 'failure_reasons', 'quality_errors', 'counts', 'diagnostic_summary' ), true ) ) {
 							$verdict[ $field ] = $item;
 							unset( $value[ $field ] );
 						}
 					}
 				}
-				if ( 'import_report_summary' === $key && is_array( $value['block_theme_scorecard'] ?? null ) ) {
-					// The scorecard summary is a fixed-size verdict, appended last,
-					// so the shared budget would otherwise run out before it.
-					$verdict['block_theme_scorecard'] = $value['block_theme_scorecard'];
-					unset( $value['block_theme_scorecard'] );
+				if ( is_array( $value ) && in_array( $key, array( 'import_report_summary', 'quality' ), true ) ) {
+					// Keep the quality verdict together even when other detail exhausts the shared budget.
+					$quality_verdict = array_intersect_key( $value, array_flip( array( 'quality_pass', 'pass', 'fail_import', 'failure_reasons', 'quality_errors' ) ) );
+					unset( $value['quality_errors'] );
+					if ( 'import_report_summary' === $key && is_array( $value['block_theme_scorecard'] ?? null ) ) {
+						$verdict['block_theme_scorecard'] = $value['block_theme_scorecard'];
+						unset( $value['block_theme_scorecard'] );
+					}
 				}
 				// Paths are executable handles for CLI callers, not display snippets.
 				$bounded[ $key ] = self::bounded_inline_value( $value, $remaining );
@@ -1159,6 +1163,9 @@ class Static_Site_Importer_Canonical_Import_Service {
 				}
 				if ( array() !== $verdict ) {
 					$bounded[ $key ] = array_merge( $verdict, is_array( $bounded[ $key ] ) ? $bounded[ $key ] : array() );
+				}
+				if ( array() !== $quality_verdict ) {
+					$bounded[ $key ] = array_replace( is_array( $bounded[ $key ] ) ? $bounded[ $key ] : array(), $quality_verdict );
 				}
 			}
 		}

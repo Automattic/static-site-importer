@@ -142,6 +142,7 @@ final class Static_Site_Importer_Quality_Gates {
 
 		$quality['pass']            = empty( $reasons );
 		$quality['failure_reasons'] = $reasons;
+		$quality['quality_errors']  = self::error_reasons( $reasons );
 		$quality['fail_import']     = false;
 
 		$quality['diagnostic_refs'] = self::quality_diagnostic_refs( $report['diagnostics'] ?? array(), $fallbacks );
@@ -157,6 +158,21 @@ final class Static_Site_Importer_Quality_Gates {
 		$report['artifact_diagnostics'] = $artifact_diagnostics;
 
 		return $quality;
+	}
+
+	/**
+	 * Keep the error-severity subset of the reason list in gate order.
+	 *
+	 * @param array<mixed> $reasons Quality gate reason codes.
+	 * @return list<string>
+	 */
+	public static function error_reasons( array $reasons ): array {
+		return array_values(
+			array_filter(
+				$reasons,
+				static fn( $reason ): bool => is_string( $reason ) && 'error' === Static_Site_Importer_Diagnostic_Normalizer::diagnostic_severity( $reason )
+			)
+		);
 	}
 
 	/**
@@ -232,6 +248,7 @@ final class Static_Site_Importer_Quality_Gates {
 			'omitted_page_count'                      => 0,
 			'visual_parity_failure_count'             => 0,
 			'failure_reasons'                         => array(),
+			'quality_errors'                          => array(),
 		) + Static_Site_Importer_Theme_Hygiene::defaults();
 	}
 

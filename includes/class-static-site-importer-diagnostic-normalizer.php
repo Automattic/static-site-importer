@@ -19,6 +19,49 @@ if ( ! class_exists( 'Static_Site_Importer_Visual_Parity_Oracle' ) ) {
 /** Normalizes import diagnostics for machine consumers. */
 final class Static_Site_Importer_Diagnostic_Normalizer {
 	/**
+	 * Severity of SSI-owned quality reasons and their diagnostic aliases.
+	 * Producer or extension codes not listed here default to warning.
+	 */
+	private const QUALITY_REASON_SEVERITIES = array(
+		'content_loss_abort'                  => 'error',
+		'empty_conversion'                    => 'error',
+		'invalid_block_document'              => 'error',
+		'invalid_block'                       => 'error',
+		'commerce_dependency_failure'         => 'error',
+		'woocommerce_missing'                 => 'error',
+		'unsupported_html_fallback'           => 'error',
+		'core_html_block'                     => 'error',
+		'freeform_block'                      => 'error',
+		'page_compile_omitted'                => 'error',
+		'dropped_artifact_files'              => 'error',
+		'empty_asset'                         => 'error',
+		'unsafe_inline_svg'                   => 'error',
+		'image_missing_source'                => 'error',
+		'svg_materialization_failure'         => 'error',
+		'svg_sprite_reference_failure'        => 'error',
+		'form_submission_setup_required'      => 'error',
+		'companion_plugin_missing'            => 'error',
+		'runtime_dependency_parity'           => 'error',
+		'semantic_parity_failure'             => 'error',
+		'visual_parity_mismatch'              => 'error',
+		'editability_policy_failed'           => 'error',
+		'canonical_plan_quality_gate_failed'  => 'error',
+		'unsafe_layout_constraint'            => 'error',
+		'jetpack_missing'                     => 'warning',
+		'redirection_missing'                 => 'warning',
+		'the-events-calendar_missing'         => 'warning',
+		'translatepress-multilingual_missing' => 'warning',
+		'external_source_missing'             => 'warning',
+		'non_public_theme_file'               => 'warning',
+		'literal_preset_color'                => 'warning',
+		'unreferenced_engine_class'           => 'warning',
+		'unnamed_preset'                      => 'warning',
+		'duplicate_preset_name'               => 'warning',
+		'unused_runtime_file'                 => 'warning',
+		'bootstrap_unit_without_feature'      => 'warning',
+	);
+
+	/**
 	 * Return the first non-empty scalar from a row.
 	 *
 	 * @param array<string,mixed> $row  Source row.
@@ -132,6 +175,10 @@ final class Static_Site_Importer_Diagnostic_Normalizer {
 				$machine['context'] = $context;
 			}
 
+			// For SSI-owned types the gate and the normalized diagnostic share one severity.
+			if ( isset( self::QUALITY_REASON_SEVERITIES[ $type ] ) ) {
+				$diagnostic['severity'] = $machine['severity'];
+			}
 			$row = Static_Site_Importer_Diagnostic_Loss_Classes::apply( array_merge( $machine, $diagnostic ) );
 			if ( Static_Site_Importer_Diagnostic_Loss_Classes::PRESERVED_RUNTIME_ISLAND === $row['loss_class'] ) {
 				$repair_bucket = isset( $row['repair_bucket'] ) && is_scalar( $row['repair_bucket'] ) ? (string) $row['repair_bucket'] : '';
@@ -398,11 +445,7 @@ final class Static_Site_Importer_Diagnostic_Normalizer {
 	 * @return string Severity.
 	 */
 	public static function diagnostic_severity( string $type ): string {
-		if ( in_array( $type, array( 'content_loss_abort', 'empty_conversion', 'invalid_block_document', 'commerce_dependency_failure' ), true ) ) {
-			return 'error';
-		}
-
-		return 'warning';
+		return self::QUALITY_REASON_SEVERITIES[ $type ] ?? 'warning';
 	}
 
 	/**
