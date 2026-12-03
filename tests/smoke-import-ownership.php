@@ -7,8 +7,8 @@
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
 require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-grid-materializer.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-listing-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-grid-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-listing-materializer.php';
 
 class SSI_Ownership_Test_Product {}
 class_alias( SSI_Ownership_Test_Product::class, 'WC_Product' );
