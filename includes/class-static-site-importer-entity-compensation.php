@@ -5,6 +5,10 @@
  * @package StaticSiteImporter
  */
 
+if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Receipt' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-site-plan-receipt.php';
+}
+
 final class Static_Site_Importer_Entity_Compensation {
 	/** Compensate completed entities in reverse order and retain bounded residual evidence. */
 	private static function rollback_materialized_entities( array $lifecycle, array $reports ): array {
@@ -28,8 +32,9 @@ final class Static_Site_Importer_Entity_Compensation {
 				$result = new WP_Error( 'static_site_importer_entity_rollback_exception', $error->getMessage() );
 			}
 			$entry = array(
-				'entity_id' => (string) $id,
-				'adapter'   => (string) ( $adapter['provider'] ?? '' ),
+				'entity_id'  => (string) $id,
+				'adapter'    => (string) ( $adapter['provider'] ?? '' ),
+				'adapter_id' => (string) ( $adapter['id'] ?? '' ),
 			);
 			if ( is_wp_error( $result ) ) {
 				$entry['status'] = 'failed';
@@ -55,9 +60,10 @@ final class Static_Site_Importer_Entity_Compensation {
 			if ( ! in_array( $entry['status'], array( 'rolled_back', 'skipped', 'not_requested' ), true ) ) {
 				$compensation['status']   = 'partial';
 				$compensation['errors'][] = array(
-					'entity_id' => $entry['entity_id'],
-					'adapter'   => $entry['adapter'],
-					'status'    => $entry['status'],
+					'entity_id'  => $entry['entity_id'],
+					'adapter'    => $entry['adapter'],
+					'adapter_id' => $entry['adapter_id'],
+					'status'     => $entry['status'],
 				);
 			}
 			if ( count( $compensation['entities'] ) < 32 ) {
@@ -93,8 +99,9 @@ final class Static_Site_Importer_Entity_Compensation {
 			}
 			return;
 		}
-		$compensation            = self::rollback_materialized_entities( $lifecycle, $reports );
-		$compensation['binding'] = self::compensation_binding( $result, $lifecycle, $reports );
+		$result['rollback_contract'] = Static_Site_Importer_Site_Plan_Receipt::ENTITY_ROLLBACK_CONTRACT;
+		$compensation                = self::rollback_materialized_entities( $lifecycle, $reports );
+		$compensation['binding']     = self::compensation_binding( $result, $lifecycle, $reports );
 		if ( ! empty( $existing_compensation ) || ! empty( $result['previous_entity_compensation_binding_mismatch'] ) ) {
 			$compensation['superseded_binding_mismatch'] = true;
 		}
@@ -116,6 +123,7 @@ final class Static_Site_Importer_Entity_Compensation {
 					'stage'       => $stage,
 					'entity_id'   => $entry['entity_id'],
 					'adapter'     => $entry['adapter'],
+					'adapter_id'  => $entry['adapter_id'],
 				);
 			}
 		}
@@ -128,8 +136,8 @@ final class Static_Site_Importer_Entity_Compensation {
 
 	/** Bind idempotent compensation to the exact receipt, lifecycle declarations, and provider reports. */
 	private static function compensation_binding( array $result, array $lifecycle, array $reports ): array {
-		$transaction_state        = isset( $result['transaction'] ) && is_object( $result['transaction'] ) && is_array( $result['transaction']->state ?? null ) ? $result['transaction']->state : array();
-		$transaction              = array(
+		$transaction_state  = isset( $result['transaction'] ) && is_object( $result['transaction'] ) && is_array( $result['transaction']->state ?? null ) ? $result['transaction']->state : array();
+		$transaction        = array(
 			'plan_identity'                     => $result['plan_identity'] ?? array(),
 			'theme'                             => $result['theme'] ?? array(),
 			'import_run_id'                     => $transaction_state['args']['import_run_id'] ?? '',
@@ -138,28 +146,23 @@ final class Static_Site_Importer_Entity_Compensation {
 			'page_ids'                          => $transaction_state['page_ids'] ?? array(),
 			'source_ids'                        => $transaction_state['source_ids'] ?? array(),
 		);
-		$lifecycle_entities       = array();
-		$rollback_contracts_valid = true;
+		$lifecycle_entities = array();
 		foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
 			if ( ! is_array( $prepared ) ) {
 				continue;
 			}
-			$adapter              = is_array( $prepared['adapter'] ?? null ) ? $prepared['adapter'] : array();
-			$rollback_contract_id = Static_Site_Importer_Entity_Materializer_Registry::rollback_contract_id( $adapter );
-			if ( '' === $rollback_contract_id ) {
-				$rollback_contracts_valid = false;
-			}
+			$adapter                            = is_array( $prepared['adapter'] ?? null ) ? $prepared['adapter'] : array();
 			$lifecycle_entities[ (string) $id ] = array(
-				'adapter'              => array_intersect_key( $adapter, array_flip( array( 'id', 'capability', 'provider', 'waiver_arg' ) ) ),
-				'declaration'          => is_array( $prepared['declaration'] ?? null ) ? $prepared['declaration'] : array(),
-				'manifest'             => is_array( $prepared['manifest'] ?? null ) ? $prepared['manifest'] : array(),
-				'required'             => true === ( $prepared['required'] ?? false ),
-				'rollback_contract_id' => $rollback_contract_id,
+				'adapter'     => array_intersect_key( $adapter, array_flip( array( 'id', 'capability', 'provider', 'waiver_arg' ) ) ),
+				'declaration' => is_array( $prepared['declaration'] ?? null ) ? $prepared['declaration'] : array(),
+				'manifest'    => is_array( $prepared['manifest'] ?? null ) ? $prepared['manifest'] : array(),
+				'required'    => true === ( $prepared['required'] ?? false ),
 			);
 		}
 		ksort( $lifecycle_entities, SORT_STRING );
 		$receipt = array(
 			'schema'                    => $result['schema'] ?? '',
+			'rollback_contract'         => $result['rollback_contract'],
 			'receipt_instance_id'       => $result['receipt_instance_id'] ?? '',
 			'plan_identity'             => $result['plan_identity'] ?? array(),
 			'theme'                     => $result['theme'] ?? array(),
@@ -174,7 +177,6 @@ final class Static_Site_Importer_Entity_Compensation {
 			'receipt_instance_id'     => $receipt['receipt_instance_id'],
 			'transaction_identity'    => $receipt['transaction_identity'],
 			'lifecycle_entities_hash' => self::compensation_hash( $lifecycle_entities ),
-			'rollback_contracts_hash' => $rollback_contracts_valid ? self::compensation_hash( array_column( $lifecycle_entities, 'rollback_contract_id' ) ) : '',
 			'provider_reports_hash'   => self::compensation_hash( $reports ),
 		);
 	}
@@ -188,7 +190,7 @@ final class Static_Site_Importer_Entity_Compensation {
 			&& self::valid_compensation_receipt_instance_id( $binding['receipt_instance_id'] ?? null )
 			&& '' !== ( $binding['transaction_identity'] ?? '' )
 			&& '' !== ( $binding['lifecycle_entities_hash'] ?? '' )
-			&& '' !== ( $binding['rollback_contracts_hash'] ?? '' )
+			&& Static_Site_Importer_Site_Plan_Receipt::ENTITY_ROLLBACK_CONTRACT === ( $result['rollback_contract'] ?? null )
 			&& '' !== ( $binding['provider_reports_hash'] ?? '' )
 			&& self::compensation_binding( $result, $lifecycle, $reports ) === $binding;
 	}

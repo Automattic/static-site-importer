@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { collateralResult, cookHistory, withPullRequestNotes, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+test('triage reroutes an existing issue to the measured owner for this site', () => {
+  const engine = 'blocks-engine', importer = 'static-site-importer';
+  const issue = { state: 'open', repository: { name: engine } };
+  const finding = { owner_repo: importer, evidence: { measured_owner: importer } };
+  const route = findingIssueRoute(finding, issue, [engine, importer]);
+  assert.equal(route.owner, importer);
+  assert.equal(route.reroute.repo, importer);
+  assert.equal(route.reroute.measured, true);
+  assert.deepEqual(findingIssueRoute({ owner_repo: importer }, issue, [engine, importer]), { owner: engine, reroute: null });
+  assert.deepEqual(findingIssueRoute(finding, { repository: { name: importer } }, [engine, importer], { repo: engine }), { owner: importer, reroute: null });
+});
+
+import { collateralResult, cookHistory, withPullRequestNotes, nearMiss, fixesIssue, designScope, ownIssue, findingIssueRoute, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };
@@ -63,7 +75,7 @@ test('a design round reworking a refuted fix decides through the note its Cook p
 });
 
 test('A site tracks a finding on its own rerouted issue, else the shared one', () => {
-  const hit = (repo, state, body = '') => ({ url: `${repo}#${state}`, state, repository: { name: repo }, body: `${body}\nLoop signature: \`abc\`` });
+  const hit = (repo, state, body = '') => ({ url: `${repo}#${state}`, state, author: { login: 'operator' }, repository: { name: repo }, body: `${body}\nLoop signature: \`abc\`` });
   const shared = hit('engine', 'open');
   const mine = (state) => hit('capture', state, rerouteScope({ site: 'https://a.test/', from: shared.url }));
   const theirs = hit('capture', 'open', rerouteScope({ site: 'https://b.test/', from: shared.url }));
@@ -75,7 +87,7 @@ test('A site tracks a finding on its own rerouted issue, else the shared one', (
     [[theirs, shared], shared],
     [[theirs], null],
     [[hit('elsewhere', 'open')], null],
-  ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture']), picked);
+  ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture'], ['operator']), picked);
 });
 
 test('Only a printed verdict refutes a head; a crashed comparison leaves it unconfirmed', () => {

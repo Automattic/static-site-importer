@@ -43,11 +43,12 @@ function wp_slash( $value ) { return $value; }
 function wp_mkdir_p( $path ) { return mkdir( $path, 0777, true ); }
 function wp_normalize_path( $path ) { return $path; }
 
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
-function apply_filters( $tag, $value, ...$args ) { return $value; }
-foreach ( array( 'woo-product-seeder', 'entity-materializer-registry', 'whole-page-handoff', 'source-route', 'site-plan-persistence', 'form-fallback-contract', 'import-report', 'diagnostic-projection', 'report-diagnostics', 'quality-gates' ) as $file ) {
+require_once __DIR__ . '/fixtures/integration-modules.php';
+foreach ( array( 'entity-materializer-registry', 'whole-page-handoff', 'source-route', 'site-plan-persistence', 'form-fallback-contract', 'import-report', 'diagnostic-projection', 'report-diagnostics', 'quality-gates' ) as $file ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $file . '.php';
 }
 $assert = static function ( bool $ok, string $message ): void {
@@ -60,13 +61,18 @@ $row = array(
 );
 // Exercise the real producer attachment code, not a fabricated page candidate.
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WholePageCandidates;
-$markup = '<!-- wp:group --><div class="wp-block-group original-layout"><!-- wp:paragraph --><p>Original mug layout</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+$markup   = '<!-- wp:group --><div class="wp-block-group original-layout"><!-- wp:paragraph --><p>Original mug layout</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 $pages = WholePageCandidates::attach( array( array(
 	'source_path' => $row['source_path'], 'route' => array( 'path' => $row['source_route'] ),
 	'reconciliation_identity' => 'page-mug', 'post_type' => 'page', 'resolved_block_markup' => $markup,
 	'planned_existing_id' => 10,
 ) ), array( array( 'kind' => 'entity_collection', 'reconciliation_identity' => 'declaration-products', 'payload' => array( 'entities' => array( $row ) ) ) ), array() );
-$manifest = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $row ) ) );
+$manifest = Static_Site_Importer_Product_Manifest_Validator::validate(
+	array(
+		'schema_version' => 1,
+		'products'       => array( $row ),
+	)
+);
 $assert( empty( $manifest['errors'] ), 'Producer product validates.' );
 $GLOBALS['posts'] = array( 10 => new WP_Post( 10, 'publish', $markup, 'page', 'mug' ) );
 $GLOBALS['meta'] = array( 10 => array( '_static_site_importer_reconciliation_identity' => array( 'page-mug' ) ) );
@@ -258,10 +264,10 @@ foreach ( array(
 // Exercise preflight with token-stage markup too. The capture has no fixed
 // pixel geometry, so no overlay is appropriate; a sized variant proves capture.
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
-$capture_presentations = new ReflectionMethod( Static_Site_Importer_Site_Plan_Preparation::class, 'capture_product_presentations' );
-$real_preflight = $real_state;
-$real_page = $pages[0];
-$real_page['resolved_block_markup'] = $real_markup;
+$capture_presentations                  = new ReflectionMethod( Static_Site_Importer_Woo_Plan::class, 'capture_product_presentations' );
+$real_preflight                         = $real_state;
+$real_page                              = $pages[0];
+$real_page['resolved_block_markup']     = $real_markup;
 $real_page['materialized_block_markup'] = str_replace( 'width:100%;height:100%', 'width:600px;height:400px', $real_markup );
 $real_claim = $report['whole_page_results'][0];
 $real_claim['product_data'] = $real['product'];
@@ -289,7 +295,7 @@ foreach ( array( 'gallery only' => false, 'shared design reference' => true ) as
 	if ( $shared ) {
 		$photo_state['resolved']['writes'][] = array( 'kind' => 'theme_template', 'target_path' => 'parts/header.html', 'payload' => array( 'encoding' => 'utf8', 'data' => '{{wordpress-site-plan:asset:front}}' ) );
 	}
-	Static_Site_Importer_Site_Plan_Persistence::prune_replaced_product_photos( $photo_state );
+	Static_Site_Importer_Woo_Plan::prune_replaced_product_photos( $photo_state );
 	$assert( $shared === isset( $photo_state['resolved']['writes'][0] ), $case . ': theme photo packaging follows remaining consumers' );
 }
 $unknown = '<!-- wp:paragraph --><p>Unbacked promotion</p><!-- /wp:paragraph -->';

@@ -25,7 +25,6 @@ if ( is_dir( $ssi_candidate . '/src' ) ) {
 require_once $ssi_plugin . '/static-site-importer.php';
 require_once $ssi_plugin . '/includes/class-static-site-importer-compilation-preparation.php';
 require_once $ssi_plugin . '/includes/class-static-site-importer-site-plan-persistence.php';
-require_once $ssi_plugin . '/includes/class-static-site-importer-redirection-materializer.php';
 
 $ssi_assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -99,7 +98,7 @@ foreach ( array(
 	'Travel' => 'travel',
 	'Food'   => 'food',
 ) as $label => $slug ) {
-	$ssi_link = get_term_link( $slug, 'post_tag' );
-	$ssi_assert( ( $redirects[ '/search/label/' . $label ] ?? null ) === $ssi_link, 'Label URL redirects to its term: ' . $label . ' ' . wp_json_encode( $redirects ) );
+	$ssi_assert( ! is_wp_error( get_term_link( $slug, 'post_tag' ) ), 'The native label archive remains available: ' . $label );
+	$ssi_assert( ! isset( $redirects[ '/search/label/' . $label ] ), 'Label URLs cannot claim the WordPress search base: ' . $label );
 }
 echo 'Content index WordPress store acceptance passed.' . "\n";

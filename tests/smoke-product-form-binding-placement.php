@@ -20,10 +20,9 @@ define( 'ABSPATH', dirname( __DIR__ ) . '/' );
  * @param mixed  $value Filter value.
  * @param mixed  ...$args Additional filter arguments.
  */
-function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Match the WordPress filter API.
-	return $value; }
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
 require_once ABSPATH . 'includes/class-static-site-importer-site-plan-preparation.php';

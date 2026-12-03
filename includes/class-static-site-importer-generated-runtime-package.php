@@ -39,7 +39,7 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 				$adapters = array_merge( $adapters, is_array( $features ) ? $features : array() );
 			}
 		}
-		$adapters                    = array_intersect( Static_Site_Importer_Companion_Plugin::RUNTIME_FEATURES, $adapters );
+		$adapters                    = array_intersect( Static_Site_Importer_Companion_Plugin::runtime_features(), $adapters );
 		$payload['runtime_features'] = array_values( array_unique( array_merge( $payload['runtime_features'], $adapters ), SORT_REGULAR ) );
 		return $payload;
 	}
@@ -128,18 +128,6 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 	}
 
 	/**
-	 * Optional runtime files by the runtime feature that uses them, relative to
-	 * the runtime directory.
-	 */
-	public const FEATURE_FILES = array(
-		'forms'              => array( 'includes/provider-form-runtime-v1.php' ),
-		'interactions'       => array( 'includes/internal-link-runtime.php' ),
-		'commerce'           => array( 'includes/product-grid-runtime.php', 'includes/product-listing-runtime.php' ),
-		'external_metrics'   => array( 'includes/external-metric-runtime.php', 'includes/ip-classifier.php', 'editor/external-metric-controls.js' ),
-		'post_source_routes' => array( 'includes/post-source-route-runtime.php' ),
-	);
-
-	/**
 	 * Runtime features a scoped payload declares the site uses: its declared
 	 * `runtime_features` plus the payload-data features it carries.
 	 *
@@ -147,7 +135,7 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 	 * @return array<int,string>
 	 */
 	public static function used_features( array $payload ): array {
-		return array_values( array_filter( array_keys( self::FEATURE_FILES ), static fn( string $feature ): bool => Static_Site_Importer_Companion_Plugin::ships_runtime_feature( $payload, $feature ) ) );
+		return array_values( array_unique( array_column( array_filter( Static_Site_Importer_Companion_Runtimes::declarations(), static fn ( array $runtime ): bool => Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ), 'feature' ) ) );
 	}
 
 	/**
@@ -163,9 +151,9 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 	public static function unused_files( array $shipped, array $features, array $block_names ): array {
 		$prefix = self::DIRECTORY . '/';
 		$owners = array();
-		foreach ( self::FEATURE_FILES as $feature => $files ) {
-			foreach ( $files as $file ) {
-				$owners[ $prefix . $file ] = $feature;
+		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
+			foreach ( array_keys( $runtime['files'] ) as $file ) {
+				$owners[ $prefix . $file ] = $runtime['feature'];
 			}
 		}
 		$blocks = array_flip( array_map( static fn( $name ): string => substr( (string) strrchr( '/' . $name, '/' ), 1 ), $block_names ) );
@@ -241,6 +229,8 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 		$binary = 1 !== preg_match( '//u', $bytes );
 		return array(
 			'kind'                    => $kind,
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'source_path'             => '',
 			'target_path'             => $path,
 			'payload'                 => array(

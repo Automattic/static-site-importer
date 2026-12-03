@@ -55,7 +55,7 @@ class Static_Site_Importer_Provider_Submission_Evidence {
 	public static function verify_requirement( array $requirement, string $fixture_id, string $plan_hash, string $receipt_hash, string $artifact_path ): array {
 		$form    = array(
 			'form_id'    => (string) ( $requirement['form_identity'] ?? 'form' ),
-			'provider'   => (string) ( $requirement['provider_id'] ?? 'jetpack' ),
+			'provider'   => (string) ( $requirement['provider_id'] ?? ( class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ? Static_Site_Importer_Entity_Materializer_Registry::provider_for( 'form' ) : '' ) ),
 			'page_route' => (string) ( $requirement['page_route'] ?? '' ),
 			'controls'   => array(
 				array(
@@ -94,7 +94,7 @@ class Static_Site_Importer_Provider_Submission_Evidence {
 					'status'     => (string) ( $adapter['status'] ?? 'unsupported' ),
 					'diagnostic' => (string) ( $adapter['diagnostic'] ?? 'selected_provider_unsupported' ),
 				),
-				'version'             => self::provider_version( (string) ( $adapter['provider'] ?? '' ) ),
+				'version'             => $adapter['version'] ?? self::provider_version( (string) ( $adapter['provider'] ?? '' ) ),
 				'ownership'           => 'wordpress',
 				'submission_endpoint' => array(
 					'scope'                     => 'wordpress-local',
@@ -179,85 +179,8 @@ class Static_Site_Importer_Provider_Submission_Evidence {
 			'can_accept' => $available,
 			'submit'     => $evidence['submit'],
 			'cleanup'    => $evidence['cleanup'] ?? null,
+			'version'    => is_callable( $evidence['version'] ?? null ) ? $evidence['version']() : null,
 		);
-	}
-
-	public static function jetpack_can_accept(): bool {
-		$class = 'Automattic\\Jetpack\\Forms\\ContactForm\\Contact_Form';
-		return class_exists( $class ) && method_exists( $class, 'process_submission' );
-	}
-
-	/**
-	 * @param array<string,mixed> $form Form.
-	 * @param string              $mode Mode.
-	 * @return array<string,mixed>
-	 */
-	public static function submit_jetpack( array $form, string $mode ): array {
-		$class = 'Automattic\\Jetpack\\Forms\\ContactForm\\Contact_Form';
-		if ( ! class_exists( $class ) || ! method_exists( $class, 'process_submission' ) ) {
-			return array(
-				'ok'                  => false,
-				'ui'                  => '',
-				'local_receipt_count' => 0,
-			);
-		}
-		if ( 'provider_failure' === $mode ) {
-			return array(
-				'ok'                  => false,
-				'ui'                  => 'provider_error',
-				'local_receipt_count' => 0,
-			);
-		}
-		$previous = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Evidence posts into the provider runtime.
-		$_POST    = array(
-			'action'          => 'grunion-contact-form',
-			'contact-form-id' => (string) ( $form['form_id'] ?? 'ssi-evidence' ),
-			'email'           => 'required_field_failure' === $mode ? '' : 'owner@example.com',
-		);
-		try {
-			$instance = new $class();
-			$ui       = $instance->process_submission();
-		} catch ( Throwable $error ) {
-			$_POST = $previous;
-			return array(
-				'ok'                  => false,
-				'ui'                  => $error->getMessage(),
-				'local_receipt_count' => 0,
-			);
-		}
-		$_POST = $previous;
-		$id    = self::latest_feedback_id();
-		$hash  = '' !== $id ? hash( 'sha256', $id ) : '';
-		if ( 'required_field_failure' === $mode ) {
-			return array(
-				'ok'                  => false,
-				'ui'                  => 'validation_error',
-				'local_receipt_count' => '' === $id ? 0 : 1,
-			);
-		}
-		if ( 'duplicate' === $mode ) {
-			return array(
-				'ok'                  => false,
-				'ui'                  => 'success',
-				'local_receipt_count' => '' === $id ? 0 : 1,
-				'receipt_sha256'      => $hash,
-				'receipt_id'          => $id,
-			);
-		}
-		return array(
-			'ok'                  => '' !== $id,
-			'ui'                  => '' !== $id ? 'success' : '',
-			'receipt_id'          => $id,
-			'receipt_sha256'      => $hash,
-			'local_receipt_count' => '' === $id ? 0 : 1,
-		);
-	}
-
-	public static function cleanup_feedback( string $receipt_id ): void {
-		$id = (int) $receipt_id;
-		if ( $id > 0 && function_exists( 'wp_delete_post' ) ) {
-			wp_delete_post( $id, true );
-		}
 	}
 
 	/**
@@ -305,9 +228,6 @@ class Static_Site_Importer_Provider_Submission_Evidence {
 	}
 
 	private static function provider_version( string $provider_id ): string {
-		if ( str_contains( $provider_id, 'jetpack' ) && defined( 'JETPACK__VERSION' ) ) {
-			return (string) JETPACK__VERSION;
-		}
 		$filtered = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_provider_submission_provider_version', defined( 'STATIC_SITE_IMPORTER_VERSION' ) ? STATIC_SITE_IMPORTER_VERSION : '1.0.0', $provider_id ) : ( defined( 'STATIC_SITE_IMPORTER_VERSION' ) ? STATIC_SITE_IMPORTER_VERSION : '1.0.0' );
 		return is_string( $filtered ) && '' !== $filtered ? $filtered : '1.0.0';
 	}
@@ -366,25 +286,6 @@ class Static_Site_Importer_Provider_Submission_Evidence {
 		return $passed ? 'passed' : 'failed';
 	}
 
-	private static function latest_feedback_id(): string {
-		if ( function_exists( 'get_posts' ) ) {
-			$posts = get_posts(
-				array(
-					'post_type'      => 'feedback',
-					'post_status'    => 'any',
-					'posts_per_page' => 1,
-					'orderby'        => 'ID',
-					'order'          => 'DESC',
-					'fields'         => 'ids',
-				)
-			);
-			if ( isset( $posts[0] ) ) {
-				return (string) $posts[0];
-			}
-		}
-		$filtered = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_provider_submission_receipt_id', '' ) : '';
-		return is_string( $filtered ) ? $filtered : '';
-	}
 
 	private static function begin_mail_intercept(): void {
 		self::$mail_attempts = array();

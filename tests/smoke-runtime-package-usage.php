@@ -24,8 +24,9 @@ define( 'SSI_COMPANION_DOUBLES_ONLY', true );
 require __DIR__ . '/smoke-companion-plugin.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-generated-runtime-package.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 
 $failures = array();
 $assert   = static function ( bool $condition, string $message ) use ( &$failures ): void {
@@ -68,6 +69,8 @@ $optional = array(
 	'ssi-runtime/includes/internal-link-runtime.php',
 	'ssi-runtime/includes/external-metric-runtime.php',
 	'ssi-runtime/includes/ip-classifier.php',
+	'ssi-runtime/includes/class-static-site-importer-url-fetcher.php',
+	'ssi-runtime/includes/class-static-site-importer-url-fetcher-native-handle.php',
 	'ssi-runtime/includes/product-grid-runtime.php',
 	'ssi-runtime/includes/product-listing-runtime.php',
 	'ssi-runtime/includes/post-source-route-runtime.php',

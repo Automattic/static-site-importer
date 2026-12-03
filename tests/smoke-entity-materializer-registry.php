@@ -50,11 +50,12 @@ namespace {
 			return $value instanceof WP_Error; }
 	}
 
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+	require_once __DIR__ . '/fixtures/integration-modules.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-finding-materializer.php';
 
 	$failures   = array();
@@ -137,7 +138,7 @@ namespace {
 			),
 			$slugs
 		);
-		$validated = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+		$validated = Static_Site_Importer_Product_Manifest_Validator::validate(
 			array(
 				'schema_version' => 1,
 				'products'       => $products,
@@ -150,7 +151,7 @@ namespace {
 		}
 	}
 
-	$duplicate_products = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+	$duplicate_products = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -169,7 +170,7 @@ namespace {
 	);
 	$assert( ! empty( $duplicate_products['errors'] ), 'duplicate-product-slugs-reject-provider-result-ambiguity' );
 	// A price-on-request product declares its captured label instead of a price.
-	$unpriced = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+	$unpriced = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -197,7 +198,7 @@ namespace {
 	);
 	$assert( is_array( $row ) && 'Price on request' === ( $row['price_label'] ?? null ) && ! isset( $row['regular_price'] ), 'price-on-request-finding-becomes-a-manifest-row', wp_json_encode( $row ) );
 	// A producer's shopper-facing category and attribute values reach the seeder.
-	$described = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+	$described = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -243,7 +244,7 @@ namespace {
 		'product-attributes-survive-validation-with-a-value-label',
 		wp_json_encode( $described )
 	);
-	$malformed = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+	$malformed = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -265,7 +266,7 @@ namespace {
 		'https://example.com'          => '/products/plan',
 		'/shop/plan/'                  => '/shop/plan',
 	) as $url => $route ) {
-		$routed = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+		$routed = Static_Site_Importer_Product_Manifest_Validator::validate(
 			array(
 				'schema_version' => 1,
 				'products'       => array(

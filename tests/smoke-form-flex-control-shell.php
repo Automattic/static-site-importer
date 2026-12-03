@@ -22,7 +22,7 @@ $validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manife
 $row = Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 $rendered = ssi_role_box_render_form( ssi_role_box_parse_blocks( $row['block_markup'] )[0] ?? array() );
 preg_match( '/<input[^>]*class=[\'"]([^\'"]*\bfield\b[^\'"]*)[\'"]/', $rendered, $match );
-preg_match_all( '/\bssi-node-[a-f0-9]{12}\b/', $match[1] ?? '', $hooks );
+preg_match_all( '/\bssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+(?=\s|$)/', $match[1] ?? '', $hooks );
 $hook = end( $hooks[0] ) ?: '';
 $rule = static fn( string $selector ): string => implode( ';', preg_match_all( '/(?:(?<=\})|^)[^{}]*\.' . preg_quote( $selector, '/' ) . '(?=[,{])[^{}]*\{([^}]*)\}/', $row['provider_layout_overlay_css']['css'] ?? '', $found ) ? $found[1] : array() );
 $control = $rule( $hook );

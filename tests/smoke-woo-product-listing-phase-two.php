@@ -9,7 +9,7 @@
 // phpcs:disable Universal.Files.SeparateFunctionsFromOO.Mixed, Generic.Files.OneObjectStructurePerFile.MultipleFound
 require __DIR__ . '/smoke-woo-product-listing-category.php';
 add_filter( 'pre_option', static fn( mixed $value, string $name ): mixed => 'blog_charset' === $name ? 'UTF-8' : array(), 10, 2 );
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-fallback-contract.php';
 
 $semantic_orders = Static_Site_Importer_Woo_Product_Listing_Materializer::sort_parameter(
@@ -151,7 +151,7 @@ $assert( empty( $not_empty['entities'][0]['manifest']['product_listings'][0]['bi
 $report = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $entity ) ) );
 $assert( 'mapped' === $report['product_listings'][0]['status'], 'Empty listing materializes.' );
 $markup     = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $entity, array( 'status' => 'mapped' ) );
-$collection = parse_blocks( $markup )[0];
+$collection = parse_blocks( $markup )[0]['innerBlocks'][0];
 $query      = $collection['attrs']['query'];
 $assert( false === $query['inherit'] && array( $report['product_listings'][0]['term_id'] ) === $query['taxQuery']['product_cat'] && ! isset( $query['woocommerceHandPickedProducts'] ), 'Empty collection queries the category without hand-picked IDs.' );
 $assert( str_contains( $markup, '<!-- wp:woocommerce/product-template' ) && str_contains( $markup, '<!-- wp:woocommerce/product-collection-no-results -->' . $empty ), 'Source empty state is no-results content, alongside a live product template.' );
@@ -161,7 +161,7 @@ $rendered = Static_Site_Importer_Woo_Product_Listing_Materializer::render_contro
 $assert( str_contains( $rendered, 'name="orderby"' ) && str_contains( $rendered, 'value="price"' ) && str_contains( $rendered, 'disabled' ), 'Select uses orderby; unknown options are disabled, not guessed.' );
 $record_method = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'block_binding_record' );
 $receipt       = $record_method->invoke( null, 'listing', $region_binding, $markup, $entity, array( 'provider' => 'woocommerce' ) );
-$expected      = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', $source, '#items' );
+$expected      = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', $source, '#items' );
 $assert( $expected[0] === $receipt['fallback_reconciliation_identity'] && hash( 'sha256', $markup ) === $receipt['materialized_block_hash'], 'Empty grid has the standard adopted-region receipt.' );
 $assert( in_array( Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback ), $receipt['replaced_fallback_identities'], true ), 'Sort form fallback is reconciled by the listing receipt.' );
 foreach ( array( 'import-report', 'diagnostic-projection', 'quality-gates' ) as $file ) {
@@ -218,7 +218,7 @@ $populated['grid']          = array(
 );
 $populated['bindings'][0]['search_block_markup'] = str_replace( $empty, $populated_grid, $region );
 $populated_markup                                = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $populated, $report['product_listings'][0] );
-$populated_query                                 = parse_blocks( $populated_markup )[0]['attrs']['query'];
+$populated_query                                 = parse_blocks( $populated_markup )[0]['innerBlocks'][0]['attrs']['query'];
 $assert( array( 12, 11 ) === $populated_query['woocommerceHandPickedProducts'] && 'post__in' === $populated_query['orderBy'] && $query['taxQuery'] === $populated_query['taxQuery'], 'Populated listing keeps hand-picked source order and adds category scope.' );
 
 // A select-level producer binding inside the form must reconcile the form too.

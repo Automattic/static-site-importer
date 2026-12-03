@@ -199,9 +199,11 @@ namespace {
 		}
 	}
 
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+	require_once __DIR__ . '/support/plain-text-sanitizer.inc';
+	require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-loss-classes.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-handoff-contract.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-report-diagnostics.php';
@@ -448,7 +450,6 @@ namespace {
 			'id'                   => 'alternate_shop',
 			'capability'           => 'shop',
 			'provider'             => 'alternate-shop',
-			'rollback_contract_id' => 'test/alternate-shop-rollback/v1',
 			'validator'            => static fn( array $manifest ): array => array( 'products' => $manifest['products'] ?? array(), 'errors' => array() ),
 			'materializer'         => static function ( array $manifest ) use ( &$alternate_shop_calls ): array {
 				++$alternate_shop_calls;

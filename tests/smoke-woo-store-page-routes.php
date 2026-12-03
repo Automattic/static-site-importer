@@ -32,7 +32,6 @@ if ( ! function_exists( 'wc_get_page_id' ) || wc_get_page_id( 'cart' ) <= 0 || w
 	exit( 1 );
 }
 require_once dirname( __DIR__ ) . '/static-site-importer.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
 
 $index = Static_Site_Importer_Content_Index::extract(
 	array(
@@ -68,6 +67,11 @@ $index = Static_Site_Importer_Content_Index::extract(
 								'role'  => 'checkout',
 								'route' => '/checkout.php',
 							),
+							array(
+								'role'              => 'add_to_cart',
+								'route'             => '/cart.php',
+								'product_parameter' => 'product_id',
+							),
 						),
 					)
 				),
@@ -86,7 +90,7 @@ if ( is_wp_error( $brand ) ) {
 	exit( 1 );
 }
 $brand_unresolved = array();
-$brand_links      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
+$brand_links      = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( '<a href="https://source.example/brands/SSI-Smoke.html">Smoke</a><a href="https://source.example/brands/SSI-Unseeded.html">Unseeded</a>', Static_Site_Importer_Woo_Routes::product_brand_routes( $index['product_brands'] ), $brand_unresolved, 'https://source.example/' );
 $brand_archive    = wp_make_link_relative( (string) get_term_link( (int) $brand['term_id'], 'product_brand' ) );
 $brand_redirects  = Static_Site_Importer_Redirection_Materializer::routes( array(), array( 'product_brands' => $index['product_brands'] ) );
 wp_delete_term( (int) $brand['term_id'], 'product_brand' );
@@ -104,13 +108,31 @@ $account    = wp_make_link_relative( (string) get_permalink( wc_get_page_id( 'my
 $unresolved = array();
 $linked     = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
 	'<a href="https://source.example/cart.php">Cart</a><a href="https://source.example/login.php?from=header">Sign in</a><a href="/cart">Bag</a><a href="https://source.example/checkout.php">Checkout</a>',
-	Static_Site_Importer_Route_Link_Rewriter::store_page_routes( $index['store_pages'] ),
+	Static_Site_Importer_Woo_Routes::store_page_routes( $index['store_pages'] ),
 	$unresolved,
 	'https://source.example/'
 );
 $expected   = '<a href="' . $cart . '">Cart</a><a href="' . $account . '?from=header">Sign in</a><a href="' . $cart . '">Bag</a><a href="https://source.example/checkout.php">Checkout</a>';
 if ( $expected !== $linked ) {
 	fwrite( STDERR, "FAIL: store page links must reach the store's own pages; undeclared roles stay as written.\n" . $linked . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+	exit( 1 );
+}
+// An add-to-cart link naming a seeded product by its source id adds that
+// product; one naming an unseeded product still reaches the cart.
+$seeded_product = array(
+	'id'        => 4242,
+	'source_id' => '77',
+);
+$add_routes     = Static_Site_Importer_Woo_Routes::add_to_cart_routes( $index['store_pages'], array( array( 'products' => array( $seeded_product ) ) ) );
+$added          = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references(
+	'<a href="https://source.example/cart.php?action=add&amp;product_id=77">Add</a><a href="/cart.php?action=add&amp;product_id=78">Add other</a>',
+	$add_routes + Static_Site_Importer_Woo_Routes::store_page_routes( $index['store_pages'] ),
+	$unresolved,
+	'https://source.example/'
+);
+$expected   = '<a href="' . wp_make_link_relative( add_query_arg( 'add-to-cart', 4242, (string) get_permalink( wc_get_page_id( 'cart' ) ) ) ) . '">Add</a><a href="' . $cart . '?action=add&product_id=78">Add other</a>';
+if ( $expected !== $added ) {
+	fwrite( STDERR, "FAIL: add-to-cart links must add the seeded product named by its source id.\n" . $added . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
 	exit( 1 );
 }
 echo "PASS: store page and brand routes\n";

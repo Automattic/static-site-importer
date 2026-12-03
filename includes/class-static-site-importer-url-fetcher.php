@@ -72,19 +72,14 @@ class Static_Site_Importer_URL_Fetcher {
 	 * Fetch one public resource using the URL intake safety policy.
 	 *
 	 * @param string $url  Public resource URL.
-	 * @param array  $args Fetch args. `content_types` optionally limits accepted MIME types.
+	 * @param array  $args Fetch args. `content_types` limits accepted MIME types;
+	 *                     `headers` is supported when `follow_redirects` is false.
 	 * @return array{body:string,metadata:array<string,mixed>}|WP_Error
 	 */
 	public static function fetch( string $url, array $args = array() ) {
-		if ( isset( $args['deadline'] ) ) {
-			$many_args = array( 'deadline' => (float) $args['deadline'] );
-			if ( isset( $args['clock'] ) && is_callable( $args['clock'] ) ) {
-				$many_args['clock'] = $args['clock'];
-			}
-			if ( isset( $args['transport'] ) && is_array( $args['transport'] ) ) {
-				$many_args['transport'] = $args['transport'];
-			}
-			$results = self::fetch_many(
+		if ( isset( $args['deadline'] ) || isset( $args['transport'] ) || isset( $args['follow_redirects'] ) || isset( $args['headers'] ) ) {
+			$many_args = array_intersect_key( $args, array_flip( array( 'deadline', 'clock', 'transport' ) ) );
+			$results   = self::fetch_many(
 				array(
 					'fetch' => array(
 						'url'  => $url,
@@ -188,7 +183,7 @@ class Static_Site_Importer_URL_Fetcher {
 	 * without ever bypassing URL validation or response policy.
 	 *
 	 * @param array<string,string|array{url:string,args?:array}> $requests Requests keyed by identity.
-	 * @param array $args Transport arguments: concurrency, per_origin_concurrency, deadline, clock, transport.
+	 * @param array                                              $args     Transport arguments: concurrency, per_origin_concurrency, deadline, clock, transport.
 	 * @return array<string,array{body:string,metadata:array<string,mixed>}|WP_Error>
 	 */
 	public static function fetch_many( array $requests, array $args = array() ): array {
@@ -196,7 +191,8 @@ class Static_Site_Importer_URL_Fetcher {
 		$origin_limit = max( 1, (int) ( $args['per_origin_concurrency'] ?? self::DEFAULT_ORIGIN_CONCURRENCY ) );
 		$clock        = isset( $args['clock'] ) && is_callable( $args['clock'] ) ? $args['clock'] : static fn(): float => microtime( true );
 		$deadline     = isset( $args['deadline'] ) ? (float) $args['deadline'] : null;
-		$driver       = isset( $args['transport'] ) && is_array( $args['transport'] ) ? $args['transport'] : null;
+		$transport    = $args['transport'] ?? ( function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_url_transport', null ) : null );
+		$driver       = is_array( $transport ) ? $transport : null;
 		$pending      = array();
 		$active       = array();
 		$origins      = array();
@@ -254,6 +250,9 @@ class Static_Site_Importer_URL_Fetcher {
 				if ( null === $response ) {
 					continue;
 				}
+				if ( null !== $deadline && $clock() >= $deadline ) {
+					$response = new WP_Error( 'static_site_importer_url_deadline_exhausted', 'The URL request deadline was exhausted.' );
+				}
 				unset( $active[ $index ] );
 				$origin = self::origin_key( $state['target'] );
 				--$origins[ $origin ];
@@ -283,7 +282,14 @@ class Static_Site_Importer_URL_Fetcher {
 		return $ordered;
 	}
 
-	/** @return array{timeout:float,max_bytes:int,has_content_types_arg:bool,content_types:array<int,string>,deadline:?float,clock:?callable,deadline_limited:bool} */
+	/**
+	 * Normalize request options and clamp the timeout to the remaining budget.
+	 *
+	 * @param array         $args     Fetch options.
+	 * @param float|null    $deadline Absolute deadline.
+	 * @param callable|null $clock    Clock used for deadline checks.
+	 * @return array{timeout:float,max_bytes:int,has_content_types_arg:bool,content_types:array<int,string>,headers:array,deadline:?float,clock:?callable,deadline_limited:bool}
+	 */
 	private static function request_options( array $args, ?float $deadline = null, ?callable $clock = null ): array {
 		$has_content_types_arg = isset( $args['content_types'] ) && is_array( $args['content_types'] );
 		$requested_timeout     = max( self::CONNECT_TIMEOUT_FLOOR, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) );
@@ -298,6 +304,7 @@ class Static_Site_Importer_URL_Fetcher {
 			'timeout'               => $timeout,
 			'max_bytes'             => min( self::MAX_RESPONSE_BYTES, max( 1, (int) ( $args['max_bytes'] ?? self::DEFAULT_MAX_BYTES ) ) ),
 			'has_content_types_arg' => $has_content_types_arg,
+			'headers'               => false === ( $args['follow_redirects'] ?? true ) ? (array) ( $args['headers'] ?? array() ) : array(),
 			'content_types'         => $has_content_types_arg ? array_values( array_filter( array_map( static fn( $value ): string => strtolower( (string) $value ), $args['content_types'] ) ) ) : self::HTML_CONTENT_TYPES,
 			'deadline'              => $deadline,
 			'clock'                 => $clock,
@@ -312,9 +319,9 @@ class Static_Site_Importer_URL_Fetcher {
 		$body    = (string) ( $response['body'] ?? '' );
 		$options = self::request_options( $state['args'] );
 		if ( strlen( $body ) > $options['max_bytes'] ) {
-			return array( 'result' => new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.' ) );
+			return array( 'result' => new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.', array( 'limit' => 'body' ) ) );
 		}
-		if ( in_array( $status, self::REDIRECT_STATUSES, true ) ) {
+		if ( ( $state['args']['follow_redirects'] ?? true ) && in_array( $status, self::REDIRECT_STATUSES, true ) ) {
 			$location = self::first_header( $headers, 'location' );
 			if ( '' === $location ) {
 				return array( 'result' => new WP_Error( 'static_site_importer_url_redirect_missing_location', 'The URL returned a redirect without a Location header.' ) );
@@ -435,14 +442,19 @@ class Static_Site_Importer_URL_Fetcher {
 			return $handle;
 		}
 		stream_set_blocking( $socket, false );
-		$host             = $target['host'] . ( ( 'https' === $target['scheme'] ? 443 : 80 ) === $target['port'] ? '' : ':' . $target['port'] );
-		$handle->outbound = 'GET ' . $target['path'] . " HTTP/1.1\r\nHost: " . $host . "\r\nUser-Agent: StaticSiteImporter/1.0\r\nAccept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1\r\nConnection: close\r\n\r\n";
+		$headers          = self::request_headers( $target, $options['headers'] ?? array() );
+		$handle->outbound = 'GET ' . $target['path'] . " HTTP/1.1\r\n" . implode( "\r\n", $headers ) . "\r\n\r\n";
 		return $handle;
 	}
 
 	/** Start a curl request pinned to one already validated IP without changing Host or SNI. */
-	private static function native_curl_start( array $target, array $options ): Static_Site_Importer_URL_Fetcher_Native_Handle {
-		$handle           = new Static_Site_Importer_URL_Fetcher_Native_Handle();
+	private static function native_curl_start( array $target, array $options, ?Static_Site_Importer_URL_Fetcher_Native_Handle $handle = null ): Static_Site_Importer_URL_Fetcher_Native_Handle {
+		$handle                 ??= new Static_Site_Importer_URL_Fetcher_Native_Handle();
+		$handle->response_headers = '';
+		$handle->peer_checked     = false;
+		$handle->body             = '';
+		$handle->limit_error      = '';
+
 		$handle->target   = $target;
 		$handle->options  = $options;
 		$handle->started  = microtime( true );
@@ -451,7 +463,6 @@ class Static_Site_Importer_URL_Fetcher {
 		$handle->curl     = curl_init(); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_init -- wp_remote_get() cannot pin a connection to the pre-validated IP, which is the control that keeps this transport inside the public-address boundary.
 		$ip               = $target['ips'][0];
 		$host             = $target['host'];
-		$host_header      = $host . ( ( 'https' === $target['scheme'] ? 443 : 80 ) === $target['port'] ? '' : ':' . $target['port'] );
 		$resolved_ip      = str_contains( $ip, ':' ) ? '[' . $ip . ']' : $ip;
 		$timeout_ms       = max( 1, (int) ceil( $options['timeout'] * 1000 ) );
 		$url_host         = str_contains( $host, ':' ) ? '[' . $host . ']' : $host;
@@ -469,7 +480,7 @@ class Static_Site_Importer_URL_Fetcher {
 			CURLOPT_TIMEOUT_MS             => $timeout_ms,
 			CURLOPT_SSL_VERIFYPEER         => true,
 			CURLOPT_SSL_VERIFYHOST         => 2,
-			CURLOPT_HTTPHEADER             => array( 'Host: ' . $host_header, 'User-Agent: StaticSiteImporter/1.0', 'Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Connection: close' ),
+			CURLOPT_HTTPHEADER             => self::request_headers( $target, $options['headers'] ?? array() ),
 			CURLOPT_HEADERFUNCTION         => static function( $curl, string $data ) use ( $handle ): int {
 				if ( strlen( $handle->response_headers ) + strlen( $data ) > self::HEADER_MAX_BYTES ) {
 					$handle->limit_error = 'headers';
@@ -494,9 +505,42 @@ class Static_Site_Importer_URL_Fetcher {
 		if ( is_readable( $ca_bundle ) ) {
 			$curl_options[ CURLOPT_CAINFO ] = $ca_bundle;
 		}
-		curl_setopt_array( $handle->curl, $curl_options ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt_array -- wp_remote_get() cannot pin a connection to the pre-validated IP, which is the control that keeps this transport inside the public-address boundary.
+		if ( ! curl_setopt_array( $handle->curl, $curl_options ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt_array -- Require all IP-pinning options to be installed before connecting.
+			$handle->curl  = null;
+			$handle->multi = null;
+			$handle->error = 'Could not configure the pinned URL request.';
+			return $handle;
+		}
 		curl_multi_add_handle( $handle->multi, $handle->curl ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_multi_add_handle -- wp_remote_get() cannot pin a connection to the pre-validated IP, which is the control that keeps this transport inside the public-address boundary.
 		return $handle;
+	}
+
+	/**
+	 * Build request headers without letting caller headers override the target or framing.
+	 *
+	 * @param array $target Validated target.
+	 * @param array $extra  Caller headers.
+	 * @return string[]
+	 */
+	private static function request_headers( array $target, array $extra ): array {
+		$host    = str_contains( $target['host'], ':' ) ? '[' . $target['host'] . ']' : $target['host'];
+		$headers = array(
+			'host'       => $host . ( ( 'https' === $target['scheme'] ? 443 : 80 ) === $target['port'] ? '' : ':' . $target['port'] ),
+			'user-agent' => 'StaticSiteImporter/1.0',
+			'accept'     => 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+			'connection' => 'close',
+		);
+		foreach ( $extra as $name => $value ) {
+			$name = strtolower( (string) $name );
+			if ( preg_match( '/\A[a-z0-9-]+\z/', $name ) && is_string( $value ) && ! preg_match( '/[\x00-\x1f\x7f]/', $value ) && ! in_array( $name, array( 'host', 'connection', 'content-length', 'transfer-encoding' ), true ) ) {
+				$headers[ $name ] = $value;
+			}
+		}
+		$lines = array();
+		foreach ( $headers as $name => $value ) {
+			$lines[] = $name . ': ' . $value;
+		}
+		return $lines;
 	}
 
 	/** Build the verified TLS context used by IP-pinned connections. */
@@ -573,12 +617,16 @@ class Static_Site_Importer_URL_Fetcher {
 			$handle->raw .= $chunk;
 			if ( strlen( $handle->raw ) > $handle->options['max_bytes'] + self::HEADER_MAX_BYTES ) {
 				self::cancel_transport( null, $handle, 'too_large' );
-				return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.' );
+				return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.', array( 'limit' => 'body' ) );
 			}
 			$separator = strpos( $handle->raw, "\r\n\r\n" );
+			if ( false !== $separator && strlen( $handle->raw ) - $separator - 4 > $handle->options['max_bytes'] ) {
+				self::cancel_transport( null, $handle, 'too_large' );
+				return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.', array( 'limit' => 'body' ) );
+			}
 			if ( ( false === $separator && strlen( $handle->raw ) > self::HEADER_MAX_BYTES ) || ( false !== $separator && $separator + 4 > self::HEADER_MAX_BYTES ) ) {
 				self::cancel_transport( null, $handle, 'too_large' );
-				return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.' );
+				return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.', array( 'limit' => 'headers' ) );
 			}
 		}
 		if ( ! feof( $handle->socket ) ) {
@@ -591,7 +639,7 @@ class Static_Site_Importer_URL_Fetcher {
 		}
 		$body = substr( $handle->raw, $separator + 4 );
 		if ( strlen( $body ) > $handle->options['max_bytes'] ) {
-			return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.' );
+			return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.', array( 'limit' => 'body' ) );
 		}
 		return self::parse_response( substr( $handle->raw, 0, $separator ), $body );
 	}
@@ -609,6 +657,14 @@ class Static_Site_Importer_URL_Fetcher {
 			self::cancel_transport( null, $handle, 'curl_multi_failed' );
 			return new WP_Error( 'static_site_importer_url_connect_failed', 'Could not progress the URL request.' );
 		}
+		if ( ! $handle->peer_checked && '' !== $handle->response_headers ) {
+			$primary_ip = curl_getinfo( $handle->curl, CURLINFO_PRIMARY_IP ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_getinfo -- Verify the connected peer matches an approved address.
+			if ( ! self::primary_ip_matches( (string) $primary_ip, $handle->target['ips'] ) ) {
+				self::cancel_transport( null, $handle, 'peer_mismatch' );
+				return new WP_Error( 'static_site_importer_url_peer_mismatch', 'The URL connection did not use a validated IP address.' );
+			}
+			$handle->peer_checked = true;
+		}
 		$info = curl_multi_info_read( $handle->multi ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_multi_info_read -- wp_remote_get() cannot pin a connection to the pre-validated IP, which is the control that keeps this transport inside the public-address boundary.
 		if ( false === $info ) {
 			return null;
@@ -616,7 +672,7 @@ class Static_Site_Importer_URL_Fetcher {
 		$result = (int) $info['result'];
 		if ( '' !== $handle->limit_error ) {
 			self::cancel_transport( null, $handle, 'too_large' );
-			return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.' );
+			return new WP_Error( 'static_site_importer_url_too_large', 'The URL response exceeded the maximum allowed size.', array( 'limit' => $handle->limit_error ) );
 		}
 		if ( CURLE_OK !== $result ) {
 			$error              = curl_error( $handle->curl ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_error -- wp_remote_get() cannot pin a connection to the pre-validated IP, which is the control that keeps this transport inside the public-address boundary.
@@ -635,6 +691,18 @@ class Static_Site_Importer_URL_Fetcher {
 		$headers = preg_split( "/\r\n\r\n|\n\n|\r\r/", trim( $handle->response_headers ) );
 		$header  = is_array( $headers ) ? (string) end( $headers ) : '';
 		return self::parse_response( $header, $handle->body );
+	}
+
+	/**
+	 * Compare the connected address with the canonical validated addresses.
+	 *
+	 * @param string   $primary_ip Connected peer address.
+	 * @param string[] $ips        Validated addresses.
+	 * @return bool
+	 */
+	private static function primary_ip_matches( string $primary_ip, array $ips ): bool {
+		$canonical = Static_Site_Importer_IP_Classifier::normalize( $primary_ip );
+		return null !== $canonical && in_array( $canonical, $ips, true );
 	}
 
 	private static function native_deadline_exhausted( Static_Site_Importer_URL_Fetcher_Native_Handle $handle ): bool {
@@ -658,9 +726,13 @@ class Static_Site_Importer_URL_Fetcher {
 		if ( null !== $options['deadline'] && is_callable( $options['clock'] ) ) {
 			$options['timeout'] = max( 0.001, min( $options['timeout'], $options['deadline'] - call_user_func( $options['clock'] ) ) );
 		}
-		$next = self::native_start( $connect_target, $options );
-		foreach ( get_object_vars( $next ) as $name => $value ) {
-			$handle->$name = $value;
+		if ( function_exists( 'curl_multi_init' ) ) {
+			self::native_curl_start( $connect_target, $options, $handle );
+		} else {
+			$next = self::native_stream_start( $connect_target, $options );
+			foreach ( get_object_vars( $next ) as $name => $value ) {
+				$handle->$name = $value;
+			}
 		}
 		$handle->target   = $target;
 		$handle->ip_index = $next_ip;
@@ -765,12 +837,19 @@ class Static_Site_Importer_URL_Fetcher {
 			return new WP_Error( 'static_site_importer_url_credentials', 'URLs with embedded credentials are not supported.' );
 		}
 
-		$host = strtolower( trim( (string) ( $parts['host'] ?? '' ), "[] \t\n\r\0\x0B" ) );
-		if ( '' === $host || 'localhost' === $host || str_ends_with( $host, '.localhost' ) ) {
+		$host = self::canonical_host( (string) ( $parts['host'] ?? '' ) );
+		if ( null === $host ) {
+			return new WP_Error( 'static_site_importer_url_host', 'Enter a valid hostname or IP address.' );
+		}
+		if ( 'localhost' === $host || str_ends_with( $host, '.localhost' ) ) {
 			return new WP_Error( 'static_site_importer_url_host', 'Localhost URLs are not supported.' );
 		}
 
 		$port = isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 );
+		// The URL parser rejects out-of-range ports but accepts zero.
+		if ( 0 === $port ) {
+			return new WP_Error( 'static_site_importer_url_invalid', 'Enter a valid URL port.' );
+		}
 
 		$ips = self::resolve_host_ips( $host );
 		if ( is_wp_error( $ips ) ) {
@@ -800,9 +879,45 @@ class Static_Site_Importer_URL_Fetcher {
 			'scheme' => $scheme,
 			'host'   => $host,
 			'port'   => $port,
-			'path'   => $path,
+			'path'   => str_replace( ' ', '%20', $path ),
 			'ips'    => array_values( array_unique( $targets ) ),
 		);
+	}
+
+	/**
+	 * Normalize the exact host used by DNS, TLS and the HTTP transport.
+	 *
+	 * @param string $host Parsed host.
+	 * @return string|null
+	 */
+	private static function canonical_host( string $host ): ?string {
+		if ( str_starts_with( $host, '[' ) && str_ends_with( $host, ']' ) ) {
+			$literal = substr( $host, 1, -1 );
+			return filter_var( $literal, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ? strtolower( $literal ) : null;
+		}
+		if ( filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+			return $host;
+		}
+		if ( preg_match( '/[^a-z0-9.\x80-\xff-]/i', $host ) ) {
+			return null;
+		}
+		if ( preg_match( '/[\x80-\xff]/', $host ) ) {
+			$host = function_exists( 'idn_to_ascii' ) ? idn_to_ascii( $host, IDNA_USE_STD3_RULES | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46 ) : false;
+			if ( false === $host ) {
+				return null;
+			}
+		}
+		$host = strtolower( str_ends_with( $host, '.' ) ? substr( $host, 0, -1 ) : $host );
+		// Reject noncanonical numeric addresses that URL parsers may treat as IP literals.
+		if ( strlen( $host ) > 253 || preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*\z/', $host ) ) {
+			return null;
+		}
+		foreach ( explode( '.', $host ) as $label ) {
+			if ( ! preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/', $label ) ) {
+				return null;
+			}
+		}
+		return $host;
 	}
 
 	/**
@@ -854,7 +969,7 @@ class Static_Site_Importer_URL_Fetcher {
 			}
 		}
 
-		$host_header  = $target['host'];
+		$host_header  = str_contains( $target['host'], ':' ) ? '[' . $target['host'] . ']' : $target['host'];
 		$default_port = 'https' === $target['scheme'] ? 443 : 80;
 		if ( $target['port'] !== $default_port ) {
 			$host_header .= ':' . $target['port'];

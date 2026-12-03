@@ -51,7 +51,6 @@ function ssi_e2e_checkout_fixture_adapter(): array {
 	return array(
 		'id'                    => 'ssi_e2e_checkout_fixture',
 		'capability'            => 'checkout_fixture_dependency',
-		'rollback_contract_id'  => 'e2e-checkout-fixture/dependency',
 		'materialization_stage' => 'before_pages',
 		'dependencies'          => array(
 			array(
@@ -120,7 +119,6 @@ if ( ! is_file( $mu_plugin ) ) {
 		"\t\$adapters['ssi_e2e_checkout_fixture'] = array(" . "\n" .
 		"\t\t'id' => 'ssi_e2e_checkout_fixture'," . "\n" .
 		"\t\t'capability' => 'checkout_fixture_dependency'," . "\n" .
-		"\t\t'rollback_contract_id' => 'e2e-checkout-fixture/dependency'," . "\n" .
 		"\t\t'materialization_stage' => 'before_pages'," . "\n" .
 		"\t\t'dependencies' => array( array(" . "\n" .
 		"\t\t\t'type' => 'wp_org_plugin'," . "\n" .

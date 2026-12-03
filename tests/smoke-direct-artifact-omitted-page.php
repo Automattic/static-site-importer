@@ -286,7 +286,7 @@ $sleep_command = static function ( array $command, string $import_id, array $pag
 add_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 $started = microtime( true );
 $request = $input();
-$request['import_deadline_seconds'] = 4;
+$request['import_deadline_seconds'] = 43;
 try {
 	$stalled = Static_Site_Importer_Import_Command::run_host( $request, 'static_site_importer_cli_import' );
 } finally {
@@ -324,7 +324,7 @@ $use_policy( array(
 	'compile_fanout_pages' => 4,
 	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
-	'import_deadline_seconds' => 4,
+	'import_deadline_seconds' => 52,
 ) );
 $partial_command = static function ( array $command, string $import_id, array $page_ids ): array {
 	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, array_slice( $page_ids, 0, 1 ) );
@@ -333,16 +333,18 @@ $partial_command = static function ( array $command, string $import_id, array $p
 	}
 	return array( PHP_BINARY, '-r', 1 < count( $page_ids ) ? 'fwrite(STDERR, "partial shard stalled"); sleep(60);' : 'exit(0);' );
 };
+$partial_request = $input();
+$partial_request['source']['files'][] = array( 'path' => 'website/contact.html', 'content' => $document( 'Contact', '<p>Contact us.</p>' ) );
 add_filter( 'static_site_importer_cli_compile_worker_command', $partial_command );
 try {
-	$partial = $drive( $input() );
+	$partial = $drive( $partial_request );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $partial_command );
 }
-$assert( ! empty( $partial['success'] ) && 2 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
+$assert( ! empty( $partial['success'] ) && 3 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
 
 // Expire the deadline before dispatch. Only the entrypoint worker should start,
-// and it must be given time to finish publishing its receipt.
+// and the child must survive polling long enough to publish its receipt.
 $use_policy( array(
 	'compile_shard_pages'     => 2,
 	'compile_fanout_pages'    => 4,
@@ -353,7 +355,8 @@ $use_policy( array(
 		return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, $bounds );
 	},
 ) );
-$expired_command = static function ( array $command, string $import_id, array $page_ids ): array {
+$expired_command = static function ( array $command, string $import_id, array $page_ids ) use ( $assert ): array {
+	$assert( array( 'website/index.html' ) === $page_ids, 'expired deadline: only the entrypoint shard starts' );
 	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
 	if ( is_wp_error( $published ) ) {
 		throw new RuntimeException( $published->get_error_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI test failure.
@@ -368,9 +371,12 @@ try {
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $expired_command );
 }
-$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( end( $GLOBALS['ssi_omitted_imports'] )['plan']['diagnostics'] ?? array() );
-$assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === array_keys( $expired['result']['pages'] ?? array() ), 'expired deadline: the entrypoint worker starts and completes' );
-$assert( array( 'website/about.html', 'website/pricing.html' ) === array_column( $omitted, 'source_path' ) && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are deadline omissions, not stalled workers' );
+$assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === array_keys( $expired['result']['pages'] ?? array() ), 'expired deadline: the entrypoint worker finishes and its page is materialized' );
+$expired_import = end( $GLOBALS['ssi_omitted_imports'] );
+$omitted        = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired_import['plan']['diagnostics'] ?? array() );
+$omitted_paths  = array_column( $omitted, 'source_path' );
+sort( $omitted_paths );
+$assert( array( 'website/about.html', 'website/pricing.html' ) === $omitted_paths && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are deadline omissions, not stalled workers' );
 
 // An entrypoint that cannot be represented fails the import before any persistence.
 $imports_before = count( $GLOBALS['ssi_omitted_imports'] );

@@ -46,7 +46,7 @@ $dropped  = Static_Site_Importer_Content_Policy::PAGE_DROPPED;
 
 $assert( $admitted( $admit( $artifact( 'website/index.html', '<main>Safe</main>' ) ) ), 'html-source-accepted' );
 $assert( $admitted( $admit( $artifact( 'website/assets/pointer.CUR', file_get_contents( __DIR__ . '/fixtures/cursor.cur' ), true ) ) ), 'binary-cursor-source-accepted' );
-$word_bytes = "PK\x03\x04\x00\x00\x00\x00word/document.xml\x00<?php\x00\xFF";
+$word_bytes = "PK\x03\x04\x00\x00\x00\x00word/document.xml\x00\xFF";
 $assert( $admitted( $admit( $artifact( 'website/_files/ugd/guide.docx', $word_bytes, true ) ) ), 'binary-word-source-accepted' );
 $assert( false === Static_Site_Importer_Content_Policy::is_textual_path( 'website/_files/ugd/guide.docx' ), 'word-document-is-not-page-source' );
 $assert( false === Static_Site_Importer_Content_Policy::is_companion_asset_path( 'website/_files/ugd/guide.docx' ), 'word-document-is-not-companion-code' );
@@ -62,7 +62,6 @@ $assert( $left_out( $admit( $artifact( 'website/quartz.config.ts', 'export defau
 $assert( $rejected( $admit( $artifact( 'website/index.html', '<?php system("id");', true ) ) ), 'base64-server-code-entrypoint-rejected' );
 $assert( $left_out( $admit( $artifact( 'website/site.js', '<?php system("id");' ) ), $skipped, 'server_side_code' ), 'server-code-marker-in-static-asset-skipped' );
 $assert( $left_out( $admit( $artifact( 'website/logo.svg', '<svg><?php system("id");</svg>', true ) ), $skipped, 'server_side_code' ), 'textual-svg-server-code-skipped' );
-$assert( $admitted( $admit( $artifact( 'website/photo.jpeg', "\xFF\xD8\xFF\xFE\x00\x07<?php\xFF\xD9", true ) ) ), 'binary-jpeg-php-tag-bytes-accepted' );
 $assert( $left_out( $admit( $artifact( 'website/_files/ugd/guide.docx.php', $word_bytes, true ) ), $dropped ), 'executable-word-suffix-dropped' );
 $assert( $left_out( $admit( $artifact( 'website/about.html', '<main><?php echo 1; ?></main>' ) ), $dropped, 'server_side_code' ), 'non-entry-page-with-server-code-dropped' );
 // The entrypoint fails closed: the declared one, or a root entry document.
@@ -211,11 +210,21 @@ $bad['files'][0]['content'] = '<main>Inline decoy</main>';
 $bad['files'][0]['payload_reference']['bytes'] = strlen( $active );
 $bad['files'][0]['payload_reference']['sha256'] = hash( 'sha256', $active );
 $assert( 'static_site_importer_executable_source_rejected' === $error_code( Static_Site_Importer_Content_Policy::admit_artifact( $bad, $reader ) ), 'reference-authoritative-over-inline-decoy' );
-$media = $referenced;
+$media = $bad;
 $media['files'][0]['path'] = 'website/preview.png';
-$before = $reader->reads;
+$assert( $left_out( $admit( $media, $reader ), $skipped, 'server_side_code' ), 'binary-reference-authoritative-over-inline-decoy' );
 unlink( $payload_path );
-$assert( $admitted( $admit( $media, $reader ) ) && $before === $reader->reads, 'optional-media-reference-not-read' );
+$assert( 'static_site_importer_payload_reference_unavailable' === $error_code( $admit( $media, $reader ) ), 'binary-reference-unreadable-rejected' );
+$preview = $media;
+$preview['entrypoint'] = 'website/index.html';
+$preview['files'][0]['path'] = 'website/site-preview.png';
+$omitted_preview = $admit( $preview, $reader );
+$assert( is_array( $omitted_preview ) && array() === $omitted_preview['artifact']['files'] && 'unavailable' === $omitted_preview['preview_evidence']['status'], 'optional-preview-reference-unavailable-omitted' );
+file_put_contents( $payload_path, $active );
+$assert( $left_out( $admit( $preview, $reader ), $skipped, 'server_side_code' ), 'optional-preview-reference-still-scanned' );
+$preview['files'][0]['payload_reference']['sha256'] = str_repeat( '0', 64 );
+$assert( 'static_site_importer_payload_reference_hash_mismatch' === $error_code( $admit( $preview, $reader ) ), 'optional-preview-reference-still-verified' );
+unlink( $payload_path );
 $assert( 'static_site_importer_payload_reference_unavailable' === $error_code( Static_Site_Importer_Content_Policy::admit_artifact( $referenced, $reader ) ), 'reference-unreadable-rejected' );
 
 if ( $failures ) {

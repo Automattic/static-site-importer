@@ -13,6 +13,25 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Owns operational form normalization, presentation, and reconciliation facts.
  */
 class Static_Site_Importer_Form_Fallback_Contract {
+	/** CSS class grammars shared by materialization and the packaged runtime. */
+	public const SCOPE_PATTERN = 'ssi-form-(?:[a-z][a-z0-9-]{0,39}--[0-9]+|[a-f0-9]{12})';
+	public const NODE_PATTERN  = '(?:ssi-node-[a-f0-9]{12}|ssi-form__[a-z][a-z0-9-]{0,39}_[0-9]+__(?:field|submit|wrapper|context|spacer|label|control)-[0-9]+(?:--(?:box|shell|carrier|prefix|primary))?)';
+
+	public const CONTROL_FRAME_CLASS = 'ssi-control-frame';
+
+	/** Read a source control label or text value. */
+	public static function control_text( array $control ): string {
+		foreach ( array( 'text', 'label', 'value', 'placeholder', 'name' ) as $key ) {
+			if ( isset( $control[ $key ] ) && is_scalar( $control[ $key ] ) && '' !== trim( (string) $control[ $key ] ) ) {
+				$text = trim( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $control[ $key ] ) : strip_tags( (string) $control[ $key ] ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only for runtime-free smoke tests.
+				return substr( $text, 0, 200 );
+			}
+		}
+
+		return '';
+	}
+
+
 
 	/** Read the producer's intent; older findings require unknown-intent evidence. */
 	public static function intent( array $finding ): string {

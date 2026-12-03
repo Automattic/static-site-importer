@@ -366,6 +366,9 @@ function static_site_importer_cli_run_import_process( array $spec ) {
 							'page_count'    => $record['total_units'] ?? 0,
 							'receipt_count' => $record['completed_units'] ?? 0,
 						);
+						if ( isset( $record['stage'] ) ) {
+							$progress = array_intersect_key( $record, array_flip( array( 'stage', 'completed_units', 'total_units' ) ) );
+						}
 						do_action(
 							'static_site_importer_direct_artifact_progress',
 							array(
@@ -813,18 +816,14 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 				'name'                                 => isset( $assoc_args['name'] ) ? (string) $assoc_args['name'] : '',
 				'activate'                             => ! isset( $assoc_args['no-activate'] ),
 				'overwrite'                            => ! isset( $assoc_args['no-overwrite'] ),
-				'allow_missing_woocommerce'            => isset( $assoc_args['allow-missing-woocommerce'] ),
 				'allow_omitted_pages'                  => isset( $assoc_args['allow-omitted-pages'] ),
 				'require_proven_dynamic_client_assets' => ! isset( $assoc_args['allow-unproven-dynamic-client-assets'] ),
 			);
-			$input = static_site_importer_cli_apply_client_script_args( $input, $assoc_args );
+			$input = static_site_importer_cli_apply_client_script_args( $input + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ), $assoc_args );
 			if ( isset( $assoc_args['host-staged-dependencies'] ) ) {
 				$input['materialize_dependencies'] = false;
 			}
 			$output = isset( $assoc_args['output'] ) ? (string) $assoc_args['output'] : '';
-			if ( isset( $assoc_args['artifact-dir'] ) ) {
-				$input['artifact_dir'] = (string) $assoc_args['artifact-dir'];
-			}
 
 			if ( isset( $assoc_args['artifact'] ) ) {
 				$artifact_json = file_get_contents( (string) $assoc_args['artifact'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads an operator-provided artifact file.
@@ -859,7 +858,7 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 				WP_CLI::error( $sidecar_contract->get_error_message(), 1 );
 			}
 
-			$result = Static_Site_Importer_Validation_Runtime::validate_artifact( $input );
+			$result = Static_Site_Importer_Validation_Runtime::validate_artifact( $input, '', (string) ( $assoc_args['artifact-dir'] ?? '' ) );
 			if ( is_wp_error( $result ) ) {
 				$error_result = Static_Site_Importer_Validation_Runtime::error_result_from_wp_error( $result, $input );
 				if ( 'fixture-matrix' === $format ) {
@@ -981,7 +980,7 @@ function static_site_importer_cli_artifact_input( array $assoc_args ) {
 			'name'      => isset( $assoc_args['name'] ) ? (string) $assoc_args['name'] : '',
 			'activate'  => ! isset( $assoc_args['no-activate'] ),
 			'overwrite' => ! isset( $assoc_args['no-overwrite'] ),
-		),
+		) + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ),
 		$assoc_args
 	);
 }

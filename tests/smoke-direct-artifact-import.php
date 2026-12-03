@@ -20,10 +20,12 @@ class WP_Error {
 	public function get_error_data() { return $this->data; }
 }
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
+function wp_salt( $scheme = 'auth' ): string { return 'plan-test-salt-' . $scheme; }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function wp_mkdir_p( string $path ): bool { return is_dir( $path ) || mkdir( $path, 0777, true ); }
 function trailingslashit( string $path ): string { return rtrim( $path, '/\\' ) . '/'; }
 function sanitize_key( string $key ): string { return strtolower( preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $key ) ) ); }
+function get_theme_root(): string { return $GLOBALS['test_root'] . '/themes'; }
 function wp_upload_dir(): array { return array( 'basedir' => $GLOBALS['test_root'] ); }
 function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
@@ -488,8 +490,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $compose_step_timings ) {
 		public function __construct( private object $compiler, private array $timings ) {}
 		public function __call( string $method, array $args ) { return $this->compiler->$method( ...$args ); }
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			return new class( $result, $this->timings ) {
 				public array $metrics;
 				public function __construct( private object $result, array $timings ) {
@@ -500,7 +502,17 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 		}
 	};
 };
+$compose_progress = array();
+$observe_compose  = static function ( array $event ) use ( &$compose_progress, $frozen_workspace ): void {
+	if ( 'compose' === ( $event['artifact_run']['phase'] ?? '' ) && null === $frozen_workspace->read_raw( 'composed-result.json' ) ) {
+		$progress           = Static_Site_Importer_Import_Command::progress( $event, 1, microtime( true ), 'heartbeat' );
+		$compose_progress[] = array( $progress['stage'] ?? null, $progress['completed_units'], $progress['total_units'] );
+	}
+};
+add_action( 'static_site_importer_direct_artifact_progress', $observe_compose );
 $composed = Static_Site_Importer_Canonical_Import_Service::import( $resume( $import_id ) );
+remove_action( 'static_site_importer_direct_artifact_progress', $observe_compose );
+$assert( array( 'compose', 0, 1 ) === ( $compose_progress[0] ?? null ) && in_array( array( 'compose_pages', 3, 3 ), $compose_progress, true ), 'compose must publish its start and Blocks Engine stage progress before the composed checkpoint exists' );
 array_pop( $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'] );
 $timed_run = json_decode( (string) $frozen_workspace->read_raw( 'run.json' ), true );
 $expected_compile_timings = array();
@@ -631,18 +643,28 @@ $assert( empty( $no_worker['continuation'] ) && 3 === ( $no_worker_work['compile
 $assert( $canonical( $terminal ) === $canonical( $no_worker ), 'in-process CLI fallback must preserve terminal response identity' );
 
 $baseline_plan = $drive_apply( $input( 'plan' ) );
-$slow_clock = 0.0;
-$slow_compiler = static function ( object $compiler ) use ( &$slow_clock ): object {
-	return new class( $compiler, $slow_clock ) {
+$slow_clock    = 0.0;
+$slow_compose  = false;
+$slow_compiler = static function ( object $compiler ) use ( &$slow_clock, &$slow_compose ): object {
+	return new class( $compiler, $slow_clock, $slow_compose ) {
 		private $elapsed;
 
-		public function __construct( private object $compiler, &$elapsed ) {
+		public function __construct( private object $compiler, &$elapsed, private bool $slow_compose ) {
 			$this->elapsed =& $elapsed;
 		}
 
 		public function compilePreparedPages( array $shared, array $plans, ?object $payload_reader = null ) {
 			$this->elapsed += 11.0 * count( $plans );
 			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
+		}
+
+		public function compose( array $shared, array $receipts, ...$arguments ) {
+			$result = $this->compiler->compose( $shared, $receipts, ...$arguments );
+			if ( $this->slow_compose ) {
+				// Deadline omissions have synthetic receipts but no compiled document.
+				$this->elapsed += 11.0 * count( $result->toCompactWordPressSitePlanView()['wordpress_site_plan']['pages'] );
+			}
+			return $result;
 		}
 
 		public function __call( string $method, array $arguments ) {
@@ -697,7 +719,7 @@ $assert( ! empty( $prepare_overrun['success'] ) && array() === Static_Site_Impor
 
 // Request deadlines survive opaque continuations and fresh-runtime request files.
 unset( $_SERVER['argv'][0] ); // Exercise the slow in-process compiler, not receipt workers.
-foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
+foreach ( array( 'absent', 62, '62', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
 	$slow_clock = 0.0;
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( null );
 	$request = $input( 'plan' );
@@ -755,9 +777,11 @@ foreach ( $deadline_cases as $expires => $prepare_time ) {
 	};
 	$slow_first = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
 	array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
-	$skipped = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $slow_first['plan']['diagnostics'] ?? array() );
+	$skipped       = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $slow_first['plan']['diagnostics'] ?? array() );
+	$skipped_paths = array_column( $skipped, 'source_path' );
+	sort( $skipped_paths );
 	$assert( ! empty( $slow_first['success'] ) && empty( $slow_first['continuation'] ) && array( 'website/index.html' ) === array_column( $slow_first['plan']['pages'] ?? array(), 'source_path' ) && 1 === ( $slow_first['artifact_run']['progress']['receipt_count'] ?? 0 ), 'deadline ' . $expires . ': compiles exactly the entrypoint and finishes' );
-	$assert( array( 'website/about.html', 'website/contact.html' ) === array_column( $skipped, 'source_path' ) && array( 'deadline', 'deadline' ) === array_column( $skipped, 'reason_code' ), 'deadline ' . $expires . ': the plan names both skipped pages with the deadline reason' );
+	$assert( array( 'website/about.html', 'website/contact.html' ) === $skipped_paths && array( 'deadline', 'deadline' ) === array_column( $skipped, 'reason_code' ), 'deadline ' . $expires . ': the plan names both skipped pages with the deadline reason' );
 }
 $slow_first_receipt = $slow_first['artifact_run']['receipt_identities'][0] ?? '';
 $slow_terminal = $drive_slow( $slow_first );
@@ -784,8 +808,20 @@ $mutations_before_deadline = $GLOBALS['ssi_direct_mutations'];
 $slow_clock = 0.0;
 $slow_apply = $drive_apply( $input() );
 $assert( ! empty( $slow_apply['success'] ) && empty( $slow_apply['continuation'] ) && 1 === ( $slow_apply['artifact_run']['work']['materializations'] ?? 0 ), 'deadline imports materialize their compiled pages exactly once' );
-$GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
+
+// The public apply path must budget for atomic compose, not just page compilation.
+$slow_clock   = 0.0;
+$slow_compose = true;
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 62.0 );
+$partial_site = $drive_apply( $input() );
+$applied = end( $GLOBALS['ssi_direct_compiled_results'] );
+$pages   = array_column( $applied['wordpress_site_plan']['pages'] ?? array(), 'source_path' );
+$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied['wordpress_site_plan']['diagnostics'] ?? array() );
+$assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
+$assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
+$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 62-second import deadline' );
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
+$GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
 
 $successful_fanout_shards = array();
@@ -961,10 +997,10 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
 		}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
 			$GLOBALS['ssi_direct_compose_payload_reader'] = $payload_reader;
 			$GLOBALS['ssi_direct_compose_reused_compile_reader'] = null !== $payload_reader && $payload_reader === $this->compile_reader;
-			return $this->compiler->compose( $shared, $receipts, $payload_reader );
+			return $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 		}
 
 		public function __call( string $method, array $arguments ) {
@@ -1083,8 +1119,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $fail_compose ) {
 		public function __construct( private object $compiler, private bool &$fail ) {}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			if ( ! $this->fail ) {
 				return $result;
 			}
@@ -1134,8 +1170,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $unreadable_compose ) {
 		public function __construct( private object $compiler, private ?array &$diagnostic ) {}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			if ( null === $this->diagnostic ) {
 				return $result;
 			}
@@ -1518,8 +1554,10 @@ Static_Site_Importer_Import_Command::run_host(
 	},
 	1,
 	static function ( array $progress ) use ( &$published_progress, &$step_returned, $assert ): void {
-		$assert( ! $step_returned, 'compile progress must publish before the step returns' );
-		$published_progress[] = $progress;
+		if ( 'compile_pages' === $progress['phase'] ) {
+			$assert( ! $step_returned, 'compile progress must publish before the step returns' );
+			$published_progress[] = $progress;
+		}
 	}
 );
 $assert( 3 === $fanout_calls && array( 0, 2, 4, 6 ) === array_column( $published_progress, 'completed_units' ) && array( 6 ) === array_values( array_unique( array_column( $published_progress, 'total_units' ) ) ) && array( 'compile_pages' ) === array_values( array_unique( array_column( $published_progress, 'phase' ) ) ), 'the existing CLI progress record must announce planned pages after preparation and advancing receipts once per fanout batch' );

@@ -9,6 +9,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
+if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-document-type-classifier.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
 }
@@ -37,7 +44,6 @@ if ( ! class_exists( 'Static_Site_Importer_Media_Library_Materializer' ) ) {
 
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
 require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
-require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-published-file-mode.php';
 
@@ -99,8 +105,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return self::materialize_prepared( $prepared );
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	public static function materialize_prepared( array $prepared ): array {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	public static function materialize_prepared( array $prepared, bool $projects_manifest = false ): array {
 		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
 			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
 		}
@@ -111,9 +121,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		wp_defer_comment_counting( true );
 		try {
 			do_action( 'import_start' );
+			$template_plan = $prepared['plan'] ?? array();
+			// Register templates for the classified types that will be written.
+			$template_plan['pages'] = $prepared['ordered_pages'] ?? array();
 			return Static_Site_Importer_Planned_Page_Templates::during(
-				$prepared['plan'] ?? null,
-				static fn(): array => self::materialize_prepared_state( $prepared )
+				$template_plan,
+				static fn(): array => self::materialize_prepared_state( $prepared, $projects_manifest )
 			);
 		} finally {
 			wp_defer_term_counting( false );
@@ -122,8 +135,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	private static function materialize_prepared_state( array $prepared ): array {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	private static function materialize_prepared_state( array $prepared, bool $projects_manifest = false ): array {
 		$state   = $prepared;
 		$package = array();
 		$receipt = self::bootstrap_materialization( $state, $package );
@@ -147,7 +164,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( null !== $receipt ) {
 			return $receipt;
 		}
-		return self::finalize_materialization( $state );
+		return self::finalize_materialization( $state, $projects_manifest );
 	}
 
 	/**
@@ -367,7 +384,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				continue;
 			}
 			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
-			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ) );
+			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
 				return self::failed_receipt( $state, $post->get_error_code() );
 			}
@@ -509,7 +526,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$args                  = $state['args'];
 		$font_overlay          = $state['font_overlay'];
 		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
-		self::prune_replaced_product_photos( $state );
+		$prune                 = Static_Site_Importer_Entity_Materializer_Registry::operation( 'prune_replaced_assets' );
+		if ( null !== $prune ) {
+			$prune( $state );
+		}
 		Static_Site_Importer_Template_Writer::append_handoff_template_aliases( $state );
 		$short_write_attempt = 0;
 		// A prepared state from before this boundary existed described a
@@ -657,7 +677,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt_from_error( $state, $identity );
 			}
 			$state['applied']['site_identity']  = $identity;
-			$state['applied']['consent_banner'] = Static_Site_Importer_Consent_Banner::materialize( $state );
+			$materialize_consent                = Static_Site_Importer_Entity_Materializer_Registry::operation( 'materialize_consent_banner' );
+			$state['applied']['consent_banner'] = null !== $materialize_consent ? $materialize_consent( $state ) : array();
 			// Site identity: the source document language becomes the WPLANG
 			// owner through the core language-pack path. Never fails; a pack
 			// that cannot be installed keeps the site default and records an
@@ -672,24 +693,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 					return self::failed_receipt( $state, 'injected_after_use_smilies_failure' );
 				}
 			}
-			if ( ! isset( $args['disable_engagement_buttons'] ) || false !== (bool) $args['disable_engagement_buttons'] ) {
-				// Jetpack Sharing and Likes: an empty `show` list hides both everywhere
-				// (Jetpack substitutes its post/page default only when the key is missing),
-				// and `disabled_likes` is the site-wide Like toggle. Plain options, so no
-				// Jetpack dependency; other sharing settings are kept.
-				$jetpack_defaults = array(
-					'button_style'  => 'icon-text',
-					'sharing_label' => 'Share this:',
-					'open_links'    => 'same',
-					'custom'        => array(),
-				);
-				$stored_sharing   = get_option( 'sharing-options' );
-				$sharing_options  = is_array( $stored_sharing ) ? $stored_sharing : array();
-				$global           = is_array( $sharing_options['global'] ?? null ) ? $sharing_options['global'] : $jetpack_defaults;
-
-				$global['show']            = array();
-				$sharing_options['global'] = $global;
-				if ( ! self::write_option( 'sharing-options', $sharing_options ) || ! self::write_option( 'disabled_likes', 1 ) ) {
+			$disable_engagement = Static_Site_Importer_Entity_Materializer_Registry::operation( 'disable_engagement_buttons' );
+			if ( null !== $disable_engagement && ( ! isset( $args['disable_engagement_buttons'] ) || false !== (bool) $args['disable_engagement_buttons'] ) ) {
+				if ( ! $disable_engagement() ) {
 					return self::failed_receipt( $state, 'disable_engagement_buttons_not_applied' );
 				}
 				$state['applied']['runtime_policy']['disable_engagement_buttons'] = true;
@@ -711,10 +717,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	/**
 	 * Finish runtime policy and output checks before issuing the completed receipt.
 	 *
-	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<array-key,mixed> $state             Journaled materialization state.
+	 * @param bool                   $projects_manifest Whether the caller publishes the full manifest before commit.
 	 * @return array<string,mixed> Terminal receipt.
 	 */
-	private static function finalize_materialization( array &$state ): array {
+	private static function finalize_materialization( array &$state, bool $projects_manifest ): array {
 		$args = $state['args'];
 		$state['applied']['runtime_policy']['remove_default_content'] = ! empty( $args['remove_default_content'] )
 			? Static_Site_Importer_Default_Content::remove( $state['default_content'] )
@@ -752,6 +759,32 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$references = self::validate_output_references( $state );
 		if ( is_wp_error( $references ) ) {
 			return self::failed_receipt_from_error( $state, $references );
+		}
+		// Receipt-only materialization has no public report projection. Record
+		// ownership without replacing a previous source-of-truth manifest.
+		if ( ! $projects_manifest && Static_Site_Importer_Import_Destination::GENERATED_THEME === ( $state['destination']['mode'] ?? '' ) && is_dir( $state['theme_dir'] ) ) {
+			$target = Static_Site_Importer_Import_Destination::MANIFEST_FILE;
+			$path   = $state['theme_dir'] . '/' . $target;
+			if ( ! self::safe_destination( $state['theme_dir'], $target ) || is_dir( $path ) ) {
+				return self::failed_receipt( $state, 'unsafe_destination_path' );
+			}
+			if ( ! file_exists( $path ) ) {
+				Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
+				$manifest = self::write_file(
+					$state['theme_dir'],
+					array(
+						'target_path' => $target,
+						'source_path' => $target,
+						'payload'     => array(
+							'encoding' => 'utf-8',
+							'data'     => wp_json_encode( array( 'schema' => Static_Site_Importer_Import_Destination::MANIFEST_SCHEMA ) ) . "\n",
+						),
+					)
+				);
+				if ( is_wp_error( $manifest ) ) {
+					return self::failed_receipt_from_error( $state, $manifest );
+				}
+			}
 		}
 		$state['deferred_media'] = Static_Site_Importer_Deferred_Media_Stage::register( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'completed', $state );
@@ -874,7 +907,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			unset( $ordered );
 		}
 		self::skip_orphaned_synthetic_parents( $state );
-		return Static_Site_Importer_Template_Writer::share_product_templates( $state );
+		$share = Static_Site_Importer_Entity_Materializer_Registry::operation( 'share_page_templates' );
+		return null === $share ? true : $share( $state );
 	}
 
 	/** Skip synthetic hierarchy pages that no longer have a live descendant. */
@@ -891,59 +925,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$parent = (string) ( $page['parent_source_path'] ?? '' );
 				if ( '' !== $parent ) {
 					$live_descendants[ $parent ] = true;
-				}
-			}
-		}
-	}
-
-	/** Withhold replaced photos only when an attachment owns them and no served document needs the theme copy. */
-	public static function prune_replaced_product_photos( array &$state ): void {
-		$aliases = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
-		foreach ( $state['plan']['assets'] ?? array() as $asset ) {
-			$target = $asset['target_path'];
-			if ( empty( $state['replaced_product_photo_targets'][ $target ] ) ) {
-				continue;
-			}
-			$attachment = $state['resolved']['resolution']['attachment_resolutions'][ $asset['token'] ]['id'] ?? 0;
-			$identity   = $aliases[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
-			$references = array_keys( array_filter( $aliases, static fn( string $value ): bool => $identity === $value ) );
-			foreach ( $references as $url ) {
-				if ( function_exists( 'get_posts' ) && ! $attachment ) {
-					$ids        = get_posts(
-						array(
-							'post_type'      => 'attachment',
-							'post_status'    => 'inherit',
-							'fields'         => 'ids',
-							'posts_per_page' => 1,
-							'meta_key'       => '_static_site_importer_source_image',
-							'meta_value'     => $url,
-						)
-					);
-					$attachment = (int) ( $ids[0] ?? 0 );
-				}
-			}
-			if ( ! $attachment ) {
-				continue;
-			}
-			$documents = array();
-			foreach ( $state['ordered_pages'] ?? array() as $page ) {
-				$documents[] = self::served_document( $state, $page ) ?? '';
-			}
-			foreach ( $state['resolved']['writes'] ?? array() as $write ) {
-				if ( 'utf8' === ( $write['payload']['encoding'] ?? '' ) ) {
-					$documents[] = $write['payload']['data'];
-				}
-			}
-			foreach ( $documents as $document ) {
-				foreach ( $references as $url ) {
-					if ( str_contains( $document, $url ) ) {
-						continue 3;
-					}
-				}
-			}
-			foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-				if ( $target === $write['target_path'] && 'theme_asset' === ( $write['kind'] ?? '' ) ) {
-					unset( $state['resolved']['writes'][ $index ] );
 				}
 			}
 		}
@@ -1017,11 +998,19 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return true;
 	}
 
-	/** @param array<string,mixed> $page @param array<string,int> $source_ids */
-	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '' ) {
+	/**
+	 * Materialize a plan page or post.
+	 *
+	 * @param array<string,mixed>            $page          Resolved plan page.
+	 * @param array<string,int>              $source_ids    Materialized IDs by source path.
+	 * @param string                         $import_run_id Import run identifier.
+	 * @param array<int,array<string,mixed>> $diagnostics   Materialization diagnostics.
+	 */
+	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '', array &$diagnostics = array() ) {
 		$post_type = sanitize_key( (string) ( $page['post_type'] ?? 'page' ) );
 		if ( ! self::is_valid_post_type( $post_type ) ) {
-			$post_type = 'page';
+			$diagnostics[] = Static_Site_Importer_Document_Type_Classifier::unsupported_type_diagnostic( $page, $post_type );
+			$post_type     = 'page';
 		}
 		// Pages keep the plan's canonical route ancestry as post_parent, resolved
 		// from this run's source ids or a previously materialized run (batch
@@ -1071,6 +1060,15 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			foreach ( $fields as $key => $value ) {
 				if ( ! is_string( $key ) || '' === $key || ! is_string( $value ) ) {
 					return new WP_Error( 'invalid_source_post_meta', 'Source-backed post fields must be a string map.' );
+				}
+				// Core unslashes meta keys, but wp_slash() only slashes the values.
+				if ( ! in_array( $key, array( '_wp_page_template', self::PRODUCER_RECONCILIATION_META_KEY ), true ) && ! str_starts_with( $key, '_static_site_importer_' ) && is_protected_meta( wp_unslash( $key ), 'post' ) ) {
+					$diagnostics[] = array(
+						'reason_code'   => 'protected_plan_post_meta_dropped',
+						'source_path'   => (string) ( $page['source_path'] ?? '' ),
+						'post_meta_key' => $key,
+					);
+					unset( $fields[ $key ] );
 				}
 			}
 			$post['meta_input'] = wp_slash( $fields );
@@ -1215,8 +1213,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
-		// Date archives keep their source routes, which the runtime serves natively.
-		foreach ( array_keys( self::date_archive_routes( (array) ( $state['plan'] ?? array() ) ) ) as $source_route ) {
+		// Only date archive routes accepted at write time are served by the runtime.
+		foreach ( array_keys( (array) get_option( 'static_site_importer_date_archive_routes', array() ) ) as $source_route ) {
 			$routes[ $source_route ] = user_trailingslashit( $source_route );
 		}
 		$product_routes = array();
@@ -1229,12 +1227,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
-		// Category routes without a captured page resolve to the seeded category archive.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::product_category_routes( is_array( $state['args']['product_categories'] ?? null ) ? $state['args']['product_categories'] : array() );
-		// Brand routes without a captured page resolve to the seeded brand archive.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( is_array( $state['args']['product_brands'] ?? null ) ? $state['args']['product_brands'] : array() );
-		// Store page routes without a captured page resolve to the store's own cart and account pages.
-		$routes += Static_Site_Importer_Route_Link_Rewriter::store_page_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array() );
+		$routes += Static_Site_Importer_Entity_Materializer_Registry::filter( 'provider_listing_routes', array(), $state['args'] );
+		$routes += Static_Site_Importer_Entity_Materializer_Registry::filter( 'provider_action_routes', array(), $state['args'] );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
@@ -1256,7 +1250,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		// The site-wide banner uses the same final route identities as page links.
 		if ( is_array( $state['args']['consent_banner'] ?? null ) ) {
 			$unresolved                                 = array();
-			$state['resolved']['consent_banner_markup'] = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( Static_Site_Importer_Consent_Banner::markup( $state['args']['consent_banner'] ), $routes, $unresolved, $source_url, $product_routes );
+			$state['resolved']['consent_banner_markup'] = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_markup', '', $state['args']['consent_banner'] ), $routes, $unresolved, $source_url, $product_routes );
 			$source_path                                = '';
 			foreach ( $state['ordered_pages'] as $page ) {
 				if ( ! empty( $page['entrypoint'] ) ) {
@@ -1550,13 +1544,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( ( $binding_report['source_path'] ?? '' ) !== $source_path ) {
 				continue;
 			}
-			$fragment = (string) ( $binding_report['replacement_block_markup'] ?? '' );
-			// A page that owns its product persists the fragment as written. The
-			// product's own document binds it to the current product instead.
-			if ( '' !== $fragment && ! str_contains( $content, $fragment ) && str_contains( $fragment, 'wp:woocommerce/single-product' ) && str_contains( $content, 'wp:woocommerce/single-product' ) ) {
-				$fragment                                   = Static_Site_Importer_Product_Field_Blocks::bind_document( $fragment, array() );
-				$binding_report['replacement_block_markup'] = $fragment;
-			}
+			$fragment                                   = (string) ( $binding_report['replacement_block_markup'] ?? '' );
+			$fragment                                   = Static_Site_Importer_Entity_Materializer_Registry::filter( 'persisted_binding_fragment', $fragment, $content );
+			$binding_report['replacement_block_markup'] = $fragment;
 			if ( '' === $content || '' === $fragment || ! str_contains( $content, $fragment ) ) {
 				$binding_report['status'] = 'unresolved';
 				continue;
@@ -1597,7 +1587,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Include generated stylesheet targets in canonical file receipt projections. */
+	/**
+	 * Include generated stylesheet targets in canonical file receipt projections.
+	 *
+	 * @param array<int,array<string,mixed>> $files   File receipts.
+	 * @param string                         $path    File path.
+	 * @param string                         $target  Theme-relative path.
+	 * @param string                         $content File contents.
+	 */
 	public static function record_overlay_stylesheet_file( array &$files, string $path, string $target, string $content ): void {
 		foreach ( $files as $file ) {
 			if ( ( $file['target_path'] ?? null ) === $target ) {
@@ -1606,6 +1603,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$files[] = array(
 			'target_path'             => $target,
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'hash'                    => self::file_hash( $path ),
 			'payload_hash'            => hash( 'sha256', $content ),
 			'reconciliation_identity' => hash( 'sha256', $target . "\n" . $target ),
@@ -1673,17 +1672,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Frontend delivery for per-form overlay stylesheets.
+	 * Persist admitted provider overlay CSS and its frontend stylesheet delivery.
 	 *
-	 * A rendered form block names its scope class; only then is that form's
-	 * stylesheet enqueued. Block themes render the template before `wp_head`,
-	 * so the stylesheet joins the head queue after the route and theme
-	 * stylesheets, keeping the overlay's place in the cascade. A form rendered
-	 * after the head (classic templates) enqueues straight into the footer.
+	 * @param array<string,mixed>            $state Materialization state.
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
 	 */
-	public const FORM_STYLESHEET_BOOTSTRAP = "\n/* Static Site Importer form overlay delivery. */\nadd_filter( 'render_block_jetpack/contact-form', static function ( \$content ) {\n\tif ( is_string( \$content ) && preg_match_all( '/\\bssi-form-[a-f0-9]{12}\\b/', \$content, \$matches ) ) {\n\t\tforeach ( array_unique( \$matches[0] ) as \$scope ) {\n\t\t\t\$path = 'assets/css/forms/' . \$scope . '.css';\n\t\t\tif ( ! isset( \$GLOBALS['static_site_importer_form_styles'][ \$scope ] ) && is_readable( get_theme_file_path( \$path ) ) ) {\n\t\t\t\t\$GLOBALS['static_site_importer_form_styles'][ \$scope ] = \$path;\n\t\t\t\tif ( did_action( 'wp_enqueue_scripts' ) ) {\n\t\t\t\t\twp_enqueue_style( 'static-site-importer-' . \$scope, get_theme_file_uri( \$path ), array(), wp_get_theme()->get( 'Version' ) );\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\treturn \$content;\n} );\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\tforeach ( \$GLOBALS['static_site_importer_form_styles'] ?? array() as \$scope => \$path ) {\n\t\twp_enqueue_style( 'static-site-importer-' . \$scope, get_theme_file_uri( \$path ), array(), wp_get_theme()->get( 'Version' ) );\n\t}\n}, 21 );\n";
-
-	/** Persist admitted provider overlay CSS and its frontend delivery bootstrap. */
 	public static function apply_provider_layout_overlays( array &$state, array $overlays ) {
 		$admitted = array_filter( $overlays, static fn( $overlay ): bool => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ) );
 		if ( empty( $admitted ) ) {
@@ -1743,7 +1736,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Derive expected overlay-composed stylesheets and frontend delivery bootstrap. */
+	/**
+	 * Derive expected overlay-composed stylesheets and their frontend delivery.
+	 *
+	 * @param array<string,mixed>            $state Materialization state.
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
+	 */
 	public static function provider_layout_stylesheet_writes( array $state, array $overlays ) {
 		if ( empty( $overlays ) ) {
 			return array();
@@ -1799,10 +1797,20 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 
 		$bootstrap = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
 
-		$functions              = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
-		$form_stylesheet_prefix = $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::FORM_STYLESHEET_DIR;
-		if ( array() !== array_filter( array_keys( $writes ), static fn( string $path ): bool => str_starts_with( $path, $form_stylesheet_prefix ) ) && ! str_contains( $functions, self::FORM_STYLESHEET_BOOTSTRAP ) ) {
-			$functions .= self::FORM_STYLESHEET_BOOTSTRAP;
+		$functions    = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
+		$form_targets = array();
+		foreach ( array_keys( Static_Site_Importer_Stylesheet_Materializer::partition_overlays( $overlays )['forms'] ) as $scope ) {
+			$target = Static_Site_Importer_Stylesheet_Materializer::form_overlay_stylesheet( $scope );
+			if ( isset( $writes[ $state['theme_dir'] . '/' . $target ] ) ) {
+				$form_targets[ $scope ] = $target;
+			}
+		}
+		if ( ! empty( $form_targets ) ) {
+			$generate_delivery = Static_Site_Importer_Entity_Materializer_Registry::operation( 'form_overlay_delivery' );
+			$delivery          = null === $generate_delivery ? '' : $generate_delivery( '', $form_targets );
+			if ( is_string( $delivery ) && ! str_contains( $functions, $delivery ) ) {
+				$functions .= $delivery;
+			}
 		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
@@ -1919,19 +1927,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Whether a post type is registered on the runtime import target.
-	 *
-	 * Any registered type is valid; internal types without an object (revision,
-	 * nav_menu_item, wp_template_part) fall back to 'page'.
+	 * Whether a post type is allowed for plan pages.
 	 *
 	 * @param string $post_type Post type name.
 	 * @return bool
 	 */
 	public static function is_valid_post_type( string $post_type ): bool {
-		if ( function_exists( 'get_post_type_object' ) ) {
-			return get_post_type_object( $post_type ) instanceof WP_Post_Type;
-		}
-		return in_array( $post_type, array( 'page', 'post' ), true );
+		return in_array( $post_type, Static_Site_Importer_Document_Type_Classifier::POST_TYPES, true );
 	}
 
 	public static function safe_destination( string $theme_dir, string $target ): bool {
@@ -2121,6 +2123,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			// An owner-kept synthetic parent has no source document, only its route.
 			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( empty( $page['synthetic'] ) ? '/' . Static_Site_Importer_Source_Route::public_source_route( $page['source_path'] ) : (string) $page['route']['path'] );
 			if ( '' !== $route ) {
+				$claim = Static_Site_Importer_Route_Occupant::source_claim( $route );
+				if ( isset( $claim['diagnostic'] ) ) {
+					$state['diagnostics'][] = $claim['diagnostic'];
+					continue;
+				}
 				$routes[ $id ] = $route;
 			}
 		}
@@ -2146,6 +2153,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 */
 	public static function serve_date_archive_routes( array &$state ): bool {
 		$routes = self::date_archive_routes( $state['plan'] );
+		foreach ( $routes as $path => $query ) {
+			$claim = Static_Site_Importer_Route_Occupant::source_claim( $path, 0, $query );
+			if ( isset( $claim['diagnostic'] ) ) {
+				$state['diagnostics'][] = $claim['diagnostic'];
+				unset( $routes[ $path ] );
+			}
+		}
 		$before = get_option( 'static_site_importer_date_archive_routes', array() );
 		if ( $routes === $before ) {
 			return true;

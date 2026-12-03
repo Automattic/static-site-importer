@@ -1,5 +1,6 @@
 <?php
 /** Run: php tests/smoke-managed-classic-theme-materialization.php */
+require_once __DIR__ . '/fixtures/core-html-api.php';
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 class WP_Error {
 	public function __construct( private string $code, private string $message = '', private mixed $data = null ) {} public function get_error_code(): string {
@@ -36,8 +37,8 @@ require dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-materia
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-stylesheet-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
 		throw new RuntimeException( $message );

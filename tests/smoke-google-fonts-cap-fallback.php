@@ -25,9 +25,17 @@ class WP_Error {
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
 function wp_parse_url( string $url ) { return parse_url( $url ); }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
-function wp_remote_retrieve_response_code( $response ): int { return is_array( $response ) ? (int) ( $response['response']['code'] ?? 0 ) : 0; }
-function wp_remote_retrieve_body( $response ): string { return is_array( $response ) ? (string) ( $response['body'] ?? '' ) : ''; }
-function wp_safe_remote_get( string $url, array $args ) {
+require_once __DIR__ . '/support/url-fetcher-transport.inc';
+
+function apply_filters( string $hook, $value ) {
+	return match ( $hook ) {
+		'static_site_importer_url_resolved_ips' => array( '1.1.1.1' ),
+		'static_site_importer_url_transport'    => ssi_fixture_url_transport( 'ssi_font_fixture_response' ),
+		default                               => $value,
+	};
+}
+
+function ssi_font_fixture_response( string $url, array $args ) {
 	$GLOBALS['ssi_cap_requests'][] = $url;
 	$response = $GLOBALS['ssi_cap_response'] ?? null;
 	if ( null === $response ) {

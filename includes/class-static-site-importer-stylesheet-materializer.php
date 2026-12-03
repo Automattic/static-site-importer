@@ -37,7 +37,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @param array<string,string>|null         $existing_stylesheets Existing stylesheet contents by path.
 	 * @param array<string,mixed>               $artifact_provenance Producer artifact provenance, when carried.
 	 * @return array<string,string> Absolute stylesheet write paths mapped to file contents: style.css,
-	 *                              editor-style.css, and one stylesheet per mapped form.
+	 *                              editor-style.css, and the frontend form overlays when present.
 	 */
 	public static function stylesheet_writes(
 		string $theme_dir,
@@ -49,10 +49,8 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		?array $existing_stylesheets = null,
 		array $artifact_provenance = array()
 	): array {
-		// A form overlay styles one provider form, so it ships in that form's own
-		// stylesheet and loads only where the form renders. Overlays not owned by
-		// a form (product presentation) stay in the shared frontend stylesheet.
-		// The editor stylesheet keeps every overlay wherever a form is edited.
+		// Deliver each form's rules after the source and provider styles; keep
+		// product CSS in style.css.
 		$partition = self::partition_overlays( $provider_layout_overlays );
 		// Overlays carry site-root asset paths (a captured button sprite, say);
 		// publish them as asset URLs relative to the stylesheet that serves them.
@@ -60,9 +58,9 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		$shared   = $partition['shared'];
 		$form_css = array();
 		foreach ( $partition['forms'] as $scope => $overlays ) {
-			$content = ltrim( $provider( $overlays, 'context_css', '../../../' ) . $provider( $overlays, 'css', '../../../' ) );
-			if ( '' !== $content ) {
-				$form_css[ $theme_dir . '/' . self::form_stylesheet_target( $scope ) ] = $content;
+			$content = $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
+			if ( '' !== trim( $content ) ) {
+				$form_css[ $theme_dir . '/' . self::form_overlay_stylesheet( $scope ) ] = ltrim( $content );
 			}
 		}
 		if ( null !== $existing_stylesheets ) {
@@ -100,17 +98,13 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		);
 	}
 
-	/** Theme directory holding one stylesheet per mapped form. */
-	public const FORM_STYLESHEET_DIR = 'assets/css/forms/';
-
 	/**
-	 * Theme-relative stylesheet target for one form's frontend overlay.
+	 * Theme-relative frontend stylesheet for a validated form scope.
 	 *
-	 * @param string $scope Form scope class (`ssi-form-<hash>`).
-	 * @return string
+	 * @param string $scope Scope key from partition_overlays().
 	 */
-	public static function form_stylesheet_target( string $scope ): string {
-		return self::FORM_STYLESHEET_DIR . $scope . '.css';
+	public static function form_overlay_stylesheet( string $scope ): string {
+		return 'assets/css/form-overlays-' . $scope . '.css';
 	}
 
 	/**
@@ -125,7 +119,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 			return null;
 		}
 		$frontend = (string) ( $validated['css'] ?? '' ) . (string) ( $validated['context_css'] ?? '' );
-		preg_match_all( '/\.(ssi-form-[a-f0-9]{12})(?![a-f0-9])/', $frontend, $matches );
+		preg_match_all( '/\.(' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . ')(?![a-zA-Z0-9_-])/', $frontend, $matches );
 		$scopes = array_values( array_unique( $matches[1] ) );
 		return 1 === count( $scopes ) ? $scopes[0] : null;
 	}
@@ -136,7 +130,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
 	 * @return array{shared:array<int,array<string,mixed>>,forms:array<string,array<int,array<string,mixed>>>}
 	 */
-	private static function partition_overlays( array $overlays ): array {
+	public static function partition_overlays( array $overlays ): array {
 		$partition = array(
 			'shared' => array(),
 			'forms'  => array(),
@@ -178,7 +172,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * Keep authored placeholder rules above provider chrome and fallback resets.
 	 *
 	 * `revert` is still useful for controls without authored placeholder styles,
-	 * but it rolls back the whole author origin, not just Jetpack's `inherit`.
+	 * but it rolls back the whole author origin, not just the provider's `inherit`.
 	 * Add scoped alternatives to the source rules instead of capturing a colour:
 	 * variables, state, conditions and subsequent source edits remain live.
 	 * The scope is attached to the subject so source ancestor selectors still work.
@@ -546,237 +540,5 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		$styles = array_values( array_filter( array_map( 'strval', $styles ), static fn ( string $style ): bool => '' !== trim( $style ) ) );
 
 		return empty( $styles ) ? '' : "\n" . implode( "\n", $styles ) . "\n";
-	}
-
-	/**
-	 * Build frontend admin-bar offsets for imported fixed/sticky top chrome.
-	 *
-	 * @param string $css Source CSS from all delivered frontend stylesheets.
-	 * @param string $markup Imported markup.
-	 * @return string Additional frontend CSS rules.
-	 */
-	public static function admin_bar_top_chrome_css( string $css, string $markup = '' ): string {
-		$css = preg_replace( '/\/\*.*?\*\//s', '', $css ) ?? $css;
-		if ( '' === trim( $css ) || ! str_contains( $css, 'position' ) || ! str_contains( $css, 'top' ) ) {
-			return '';
-		}
-
-		$positions = array();
-		$tops      = array();
-		$rules     = self::admin_bar_top_chrome_rules_from_css( $css, $positions, $tops );
-		preg_match_all( '/\bclass\s*=\s*([\'"])(.*?)\1/is', $markup, $matches );
-		foreach ( $matches[2] as $class_list ) {
-			$classes = preg_split( '/\s+/', html_entity_decode( $class_list, ENT_QUOTES | ENT_HTML5 ) );
-			if ( false === $classes ) {
-				continue;
-			}
-			foreach ( array_intersect( $classes, array_keys( $positions ) ) as $position ) {
-				foreach ( array_intersect( $classes, array_keys( $tops ) ) as $top_class ) {
-					$rules = array_merge( $rules, self::admin_bar_top_rules( '.' . $position . '.' . $top_class, $tops[ $top_class ] ) );
-				}
-			}
-		}
-		if ( empty( $rules ) ) {
-			return '';
-		}
-
-		return "\n/* Static Site Importer: offset imported fixed/sticky top chrome below the WordPress admin bar. */\n" . implode( "\n", array_unique( $rules ) ) . "\n";
-	}
-
-	/**
-	 * Build admin-bar offset rules from one CSS scope.
-	 *
-	 * @param string $css CSS to inspect.
-	 * @param array<string,bool> $positions Single fixed/sticky classes.
-	 * @param array<string,string> $tops Single classes with top declarations.
-	 * @return array<int, string> CSS rules.
-	 */
-	private static function admin_bar_top_chrome_rules_from_css( string $css, array &$positions, array &$tops ): array {
-		$rules  = array();
-		$length = strlen( $css );
-		$offset = 0;
-
-		while ( $offset < $length && preg_match( '/\G\s*([^{}]+)\{/', $css, $match, 0, $offset ) ) {
-			$prelude    = trim( $match[1] );
-			$body_start = $offset + strlen( $match[0] );
-			$body_end   = self::find_css_block_end( $css, $body_start );
-			if ( null === $body_end ) {
-				break;
-			}
-
-			$body   = trim( substr( $css, $body_start, $body_end - $body_start ) );
-			$offset = $body_end + 1;
-
-			if ( str_starts_with( $prelude, '@' ) ) {
-				$rules = array_merge( $rules, self::admin_bar_top_chrome_rules_from_css( $body, $positions, $tops ) );
-				continue;
-			}
-
-			$is_fixed = (bool) preg_match( '/(?:^|;)\s*position\s*:\s*(?:fixed|sticky)\s*(?:!important\s*)?(?:;|$)/i', $body );
-			$top      = self::css_declaration_value( $body, 'top' );
-
-			$selectors = array();
-			foreach ( self::top_level_selectors( $prelude ) as $selector ) {
-				if ( preg_match( '/^\.([a-zA-Z_][a-zA-Z0-9_-]*)$/', $selector, $class ) ) {
-					if ( $is_fixed ) {
-						$positions[ $class[1] ] = true;
-					}
-					if ( null !== $top ) {
-						$tops[ $class[1] ] = $top;
-					}
-				}
-				if ( $is_fixed && null !== $top && self::selector_is_plausible_top_chrome( $selector ) ) {
-					$selectors[] = $selector;
-				}
-			}
-
-			if ( empty( $selectors ) ) {
-				continue;
-			}
-
-			$rules = array_merge( $rules, self::admin_bar_top_rules( implode( ', ', array_unique( $selectors ) ), $top ) );
-		}
-
-		return $rules;
-	}
-
-	/**
-	 * Split a selector list at its top-level commas.
-	 *
-	 * A comma inside `:where()`, `:is()`, `:not()`, or an attribute value separates
-	 * arguments, not selectors: `.slider :where(.a,.b)` is one complex selector,
-	 * and `.b` inside it is not a selector of its own.
-	 *
-	 * @param string $prelude Selector list.
-	 * @return array<int,string> Trimmed, non-empty selectors.
-	 */
-	private static function top_level_selectors( string $prelude ): array {
-		$selectors = array();
-		$depth     = 0;
-		$quote     = '';
-		$start     = 0;
-		$length    = strlen( $prelude );
-		for ( $index = 0; $index < $length; $index++ ) {
-			$char = $prelude[ $index ];
-			if ( '' !== $quote ) {
-				if ( '\\' === $char ) {
-					++$index;
-				} elseif ( $quote === $char ) {
-					$quote = '';
-				}
-			} elseif ( '"' === $char || "'" === $char ) {
-				$quote = $char;
-			} elseif ( '(' === $char || '[' === $char ) {
-				++$depth;
-			} elseif ( ( ')' === $char || ']' === $char ) && $depth > 0 ) {
-				--$depth;
-			} elseif ( ',' === $char && 0 === $depth ) {
-				$selectors[] = substr( $prelude, $start, $index - $start );
-				$start       = $index + 1;
-			}
-		}
-		$selectors[] = substr( $prelude, $start );
-
-		return array_values( array_filter( array_map( 'trim', $selectors ), static fn ( string $selector ): bool => '' !== $selector ) );
-	}
-
-	/**
-	 * Offset top chrome except where core makes the admin bar absolute.
-	 *
-	 * Each selector gets a `:root` prefix so the offset outranks its source rule, which may live in a
-	 * carried stylesheet that loads after style.css.
-	 *
-	 * @param string $selector Selector list.
-	 * @param string $top Source top declaration.
-	 * @return array<int,string> Frontend rules.
-	 */
-	private static function admin_bar_top_rules( string $selector, string $top ): array {
-		$offset = self::admin_bar_offset_top_value( $top );
-		if ( null === $offset ) {
-			return array();
-		}
-		$selector = implode( ', ', array_map( static fn ( string $part ): string => ':root ' . $part, self::top_level_selectors( $selector ) ) );
-		return array(
-			$selector . ' { top: ' . $offset . '; }',
-			'@media screen and (max-width: 600px) { ' . $selector . ' { top: ' . $top . '; } }',
-		);
-	}
-
-	/**
-	 * Extract one CSS declaration value from a rule body.
-	 *
-	 * @param string $body     CSS declaration body.
-	 * @param string $property Property name.
-	 * @return string|null Declaration value.
-	 */
-	private static function css_declaration_value( string $body, string $property ): ?string {
-		if ( ! preg_match( '/(?:^|;)\s*' . preg_quote( $property, '/' ) . '\s*:\s*([^;]+)\s*(?:;|$)/i', $body, $match ) ) {
-			return null;
-		}
-
-		return trim( $match[1] );
-	}
-
-	/**
-	 * Add one WordPress admin-bar height to a source top value.
-	 *
-	 * @param string $top    Source top declaration value.
-	 * @return string|null Offset top value, or null when unsafe to rewrite.
-	 */
-	private static function admin_bar_offset_top_value( string $top ): ?string {
-		$top       = trim( $top );
-		$important = '';
-		if ( preg_match( '/\s*!important\s*$/i', $top ) ) {
-			$important = ' !important';
-			$top       = trim( preg_replace( '/\s*!important\s*$/i', '', $top ) ?? $top );
-		}
-
-		if ( '' === $top || preg_match( '/[;{}]/', $top ) || preg_match( '/^(?:auto|inherit|initial|revert|unset)$/i', $top ) || str_starts_with( $top, '-' ) ) {
-			return null;
-		}
-
-		if ( '0' === $top ) {
-			$top = '0px';
-		}
-		return 'calc(' . $top . ' + var(--wp-admin--admin-bar--height, 0px))' . $important;
-	}
-
-	/**
-	 * Determine whether a selector plausibly targets imported top chrome.
-	 *
-	 * @param string $selector CSS selector.
-	 * @return bool Whether the selector is narrow enough for admin-bar offsets.
-	 */
-	private static function selector_is_plausible_top_chrome( string $selector ): bool {
-		$selector = trim( strtolower( $selector ) );
-		if ( '' === $selector || str_starts_with( $selector, '@' ) || preg_match( '/(?:footer|bottom|modal|dialog|popup|overlay|sidebar|drawer)/', $selector ) ) {
-			return false;
-		}
-
-		return (bool) preg_match( '/(?:header|masthead|nav|navbar|navigation|topbar|app-bar|toolbar|fixed-top|sticky-top)/', $selector );
-	}
-
-	/**
-	 * Find the matching closing brace for a CSS block body.
-	 *
-	 * @param string $css        CSS text.
-	 * @param int    $body_start Offset immediately after the opening brace.
-	 * @return int|null Offset of the matching closing brace.
-	 */
-	private static function find_css_block_end( string $css, int $body_start ): ?int {
-		$depth  = 1;
-		$length = strlen( $css );
-		for ( $index = $body_start; $index < $length; $index++ ) {
-			if ( '{' === $css[ $index ] ) {
-				++$depth;
-			} elseif ( '}' === $css[ $index ] ) {
-				--$depth;
-				if ( 0 === $depth ) {
-					return $index;
-				}
-			}
-		}
-
-		return null;
 	}
 }

@@ -1,7 +1,6 @@
 <?php
 /** Import the unmodified reproduction from issue #2868 through the real build. */
-define( 'SSI_PLAN_HARNESS_ONLY', true );
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';

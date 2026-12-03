@@ -114,6 +114,15 @@ $checks['hidden bookkeeping dropped without dropping row'] = 'mapped' === $hidde
 $partial = $validated['forms'][0];
 unset( $partial['readable_blocks'][0]['innerBlocks'][2]['innerBlocks'][0]['innerBlocks'][0]['form_control_index'] );
 $checks['partial trees are unsupported'] = ! Static_Site_Importer_Form_Readable_Substitution::supports( $partial );
+// A formless pseudo-form's tree is rooted at its plain container group.
+$pseudo = $validated['forms'][0];
+unset( $pseudo['readable_blocks'][0]['attrs']['tagName'] );
+$checks['pseudo-form container root is supported'] = Static_Site_Importer_Form_Readable_Substitution::supports( $pseudo );
+$pseudo_row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => array( $pseudo ) ) )['forms'][0];
+$checks['pseudo-form container root is mapped'] = 'mapped' === $pseudo_row['status'] && str_contains( (string) $pseudo_row['block_markup'], '<!-- wp:jetpack/contact-form ' );
+$landmark = $validated['forms'][0];
+$landmark['readable_blocks'][0]['attrs']['tagName'] = 'section';
+$checks['other tagged roots are unsupported'] = ! Static_Site_Importer_Form_Readable_Substitution::supports( $landmark );
 $legacy = $validated['forms'][0];
 unset( $legacy['readable_blocks'] );
 $empty = $validated['forms'][0];
@@ -123,7 +132,7 @@ foreach ( array( 'missing' => $legacy, 'empty' => $empty, 'partial' => $partial 
 	$checks[ $case . ' tree has gate-visible reason' ] = 'skipped' === $declined['status'] && 'incomplete_readable_form_tree' === $declined['reason'] && false === $declined['runtime_mapped'] && empty( $declined['block_markup'] );
 }
 $before = $declined;
-$checks['root presentation retained'] = $source['attrs']['style'] === $actual['attrs']['style'] && $source['attrs']['layout'] === $actual['attrs']['layout'] && ! isset( $actual['attrs']['tagName'] );
+$checks['root presentation retained'] = $source['attrs']['style'] === $actual['attrs']['style'] && ( $source['attrs']['layout'] ?? null ) === ( $actual['attrs']['layout'] ?? null ) && ! isset( $actual['attrs']['tagName'] );
 $checks['indices never serialize'] = ! str_contains( $page, 'form_control_index' ) && ! str_contains( $page, 'form_choice_group_index' );
 echo 'Before: ' . ( $before['mapping_decision']['status'] ?? $before['status'] ) . ', gate losses=' . count( $before['mapping_decision']['losses'] ?? array() ) . "\n";
 echo 'After: ' . $row['status'] . ', gate losses=' . count( $row['mapping_decision']['losses'] ) . ', fields=' . $row['field_count'] . "\n";
@@ -143,7 +152,7 @@ $checks['box fixture uses readable substitution'] = empty( $boxes_validated['err
 $boxes_css = $boxes_row['provider_layout_overlay_css']['css'] ?? '';
 $checks['readable checkbox wrap has source gap'] = 1 === preg_match( '/[^{}]*-wrap \\.contact-form__checkbox-wrap\\{[^{}]*gap:8px/', $boxes_css );
 $checks['readable editor checkbox option has source gap'] = 1 === preg_match( '/[^{}]* > \\.wp-block-jetpack-option\\{[^{}]*gap:8px/', $boxes_row['provider_layout_overlay_css']['editor_css'] ?? '' );
-$checks['readable submit wrapper has no padding'] = 1 === preg_match( '/[^{}]* \\.ssi-node-[a-f0-9]{12}\\{[^{}]*padding:0!important(?:;|\\})/', $boxes_css ) && ! preg_match( '/[^{}]* \\.ssi-node-[a-f0-9]{12}\\{[^{}]*padding:5px 10px/', $boxes_css );
+$checks['readable submit wrapper has no padding'] = 1 === preg_match( '/[^{}]* \\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\\{[^{}]*padding:0!important(?:;|\\})/', $boxes_css ) && ! preg_match( '/[^{}]* \\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\\{[^{}]*padding:5px 10px/', $boxes_css );
 // A form with no captured presentation still gets the provider base rules; the
 // overlay it contributes must be admitted, or the whole import is rejected.
 $plain_result = ( new ArtifactCompiler() )->compile( array(

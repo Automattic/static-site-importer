@@ -29,7 +29,7 @@ function _doing_it_wrong(): void {}
 function is_utf8_charset(): bool {
 	return true;
 }
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 Static_Site_Importer_Product_Grid_Runtime::register();
 
 $failures = array();

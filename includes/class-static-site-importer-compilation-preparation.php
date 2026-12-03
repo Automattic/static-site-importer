@@ -103,7 +103,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 		);
 		$artifact                     = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
 		// A content index already consumed upstream keeps its declarations in args.
-		foreach ( array( 'product_categories', 'store_pages', 'product_brands' ) as $declaration ) {
+		foreach ( array( 'product_categories', 'store_pages', 'store_address', 'product_brands' ) as $declaration ) {
 			$args[ $declaration ] = array() !== $content_index[ $declaration ] ? $content_index[ $declaration ] : ( is_array( $args[ $declaration ] ?? null ) ? $args[ $declaration ] : array() );
 		}
 		$script_policy                       = $precompiled ? array(
@@ -117,7 +117,8 @@ final class Static_Site_Importer_Compilation_Preparation {
 			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required to import a website artifact.' );
 		}
 		$payload_reader                    = is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null;
-		$preview_evidence                  = Static_Site_Importer_Theme_Screenshot::evidence_from_artifact( $artifact, $payload_reader );
+		$admission_preview                 = $precompiled ? ( $args['theme_screenshot_evidence'] ?? null ) : ( $admission['preview_evidence'] ?? null );
+		$preview_evidence                  = $admission_preview ?? Static_Site_Importer_Theme_Screenshot::evidence_from_artifact( $artifact, $payload_reader );
 		$args['theme_screenshot_evidence'] = Static_Site_Importer_Theme_Screenshot::bounded_evidence( $preview_evidence );
 		if ( Static_Site_Importer_Theme_Screenshot::STATUS_UNAVAILABLE === $preview_evidence['status'] ) {
 			$artifact['files'] = array_values(
@@ -129,12 +130,14 @@ final class Static_Site_Importer_Compilation_Preparation {
 		}
 		$identity = Static_Site_Importer_Site_Identity::resolve(
 			array(
-				'site_title' => isset( $args['site_title'] ) ? (string) $args['site_title'] : '',
-				'name'       => isset( $args['name'] ) ? (string) $args['name'] : '',
-				'slug'       => isset( $args['slug'] ) ? (string) $args['slug'] : '',
-				'artifact'   => $artifact,
-				'url'        => isset( $args['url'] ) ? (string) $args['url'] : '',
-			)
+				'site_title'  => isset( $args['site_title'] ) ? (string) $args['site_title'] : '',
+				'name'        => isset( $args['name'] ) ? (string) $args['name'] : '',
+				'slug'        => isset( $args['slug'] ) ? (string) $args['slug'] : '',
+				'artifact'    => $artifact,
+				'url'         => isset( $args['url'] ) ? (string) $args['url'] : '',
+				'destination' => $args['destination'] ?? 'generated_theme',
+			),
+			true
 		);
 		if ( empty( $args['name'] ) ) {
 			$args['name'] = $identity['name'];

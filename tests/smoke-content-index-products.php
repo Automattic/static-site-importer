@@ -12,12 +12,13 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanRe
 function get_woocommerce_currencies(): array { return array( 'USD' => 'US dollar', 'PEN' => 'Sol' ); }
 function get_woocommerce_currency(): string { return get_option( 'woocommerce_currency', 'USD' ); }
 function update_option( string $name, mixed $value ): bool { $GLOBALS['woo_test_options'][ $name ] = $value; return true; }
+function WC(): object { return (object) array( 'countries' => new class() { public function get_states( string $country ): array { return 'US' === $country ? array( 'CA' => 'California', 'MN' => 'Minnesota' ) : array(); } } ); }
 
 $reset();
 $GLOBALS['saved_products'] = array();
 $catalog = array(
-	array( 'name' => 'Unicode heater', 'slug' => 'miniestufа-electrica-portatil-redondo', 'regular_price' => '15.00' ),
-	array( 'name' => 'Captured', 'slug' => 'captured', 'regular_price' => '12.00' ),
+	array( 'name' => 'Unicode heater', 'slug' => 'miniestufа-electrica-portatil-redondo', 'regular_price' => '15.00', 'source_id' => '101' ),
+	array( 'name' => 'Captured', 'slug' => 'captured', 'regular_price' => '12.00', 'source_id' => '102' ),
 	array( 'name' => 'Shirt', 'slug' => 'shirt', 'regular_price' => '20.00', 'variants' => array(
 		array( 'sku' => 'S', 'regular_price' => '20.00', 'stock_status' => 'instock', 'attributes' => array( $size( 's' ) ) ),
 		array( 'sku' => 'L', 'regular_price' => '25.00', 'stock_status' => 'instock', 'attributes' => array( $size( 'l' ) ) ),
@@ -30,7 +31,7 @@ $artifact = array( 'entrypoint' => 'index.html', 'files' => array(
 	array( 'path' => 'index.html', 'content' => '<main><h1>Store</h1></main>' ),
 	array( 'path' => 'products/captured/index.html', 'content' => '<main><h1>Captured</h1><script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Captured","offers":{"@type":"Offer","price":"12.00","priceCurrency":"USD"}}</script></main>' ),
 	array( 'path' => 'media/photo.png', 'content' => base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=' ), 'mime_type' => 'image/png' ),
-	array( 'path' => 'content-index.json', 'content' => json_encode( array( 'schema' => 'capture/content-index/v1', 'products' => $catalog ) ) ),
+	array( 'path' => 'content-index.json', 'content' => json_encode( array( 'schema' => 'capture/content-index/v1', 'products' => $catalog, 'store_address' => array( 'street_address' => '6701 Parkway Cir Suite 400', 'locality' => 'Brooklyn Center', 'region' => 'Minnesota', 'postal_code' => '55430', 'country' => 'US' ) ) ) ),
 ) );
 $without_products = $artifact;
 $without_products['files'][3]['content'] = json_encode( array( 'schema' => 'capture/content-index/v1' ) );
@@ -47,8 +48,12 @@ $assert( is_array( $lifecycle ), 'Catalog lifecycle validates.' );
 // Exercise the production artifact-relative image resolver, not a hand-made image map.
 $resolver = new ReflectionMethod( Static_Site_Importer_Prepared_Plan_Application::class, 'resolve_product_image_references' );
 $images = $resolver->invoke( null, $lifecycle, array( 'plan' => $plan, 'resolved' => $resolved ) );
-$result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'resolved_product_images' => $images ) );
+$result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'resolved_product_images' => $images, 'store_address' => $extracted['store_address'] ) );
 $assert( null === $result['error'], 'Catalog materializes.' );
+$store = array_map( static fn( string $name ) => get_option( $name, '' ), array( 'woocommerce_store_address', 'woocommerce_store_city', 'woocommerce_store_postcode', 'woocommerce_default_country' ) );
+$assert( array( '6701 Parkway Cir Suite 400', 'Brooklyn Center', '55430', 'US:MN' ) === $store, 'The source store\'s declared address becomes the store address, its region the WooCommerce state: ' . json_encode( $store ) );
+$source_ids = array_column( array_merge( ...array_values( array_map( static fn( $report ) => $report['products'] ?? array(), $result['reports'] ?? array() ) ) ), 'source_id', 'slug' );
+$assert( array( 'miniestufа-electrica-portatil-redondo' => '101', 'captured' => '102' ) === $source_ids, 'Seeded products report their source ids, captured or not: ' . json_encode( $source_ids ) );
 $assert( 'PEN' === get_woocommerce_currency(), 'Catalog currency persists as PEN.' );
 $parents = array_filter( $GLOBALS['saved_products'], static fn( $product ) => ! ( $product instanceof WC_Product_Variation ) );
 $by_slug = array();

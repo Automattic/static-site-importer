@@ -47,7 +47,7 @@ final class Static_Site_Importer_Import_Command {
 				return $plan;
 			}
 			$input         = self::import_options( $assoc_args );
-			$input['plan'] = $plan;
+			$input['plan'] = Static_Site_Importer_Canonical_Import_Service::bind_cli_plan( $plan );
 		} elseif ( $has_url ) {
 			$url = trim( (string) $assoc_args['url'] );
 			if ( '' === $url ) {
@@ -62,7 +62,26 @@ final class Static_Site_Importer_Import_Command {
 			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires a source <path> or --request=<readable JSON request file>.' );
 		}
 
-		return $input;
+		return self::provider_waiver_options( $assoc_args ) + $input;
+	}
+
+	/**
+	 * Map supplied WP-CLI flags to registered import waiver args.
+	 *
+	 * @param array<string,mixed> $assoc_args CLI flags.
+	 * @return array<string,bool>
+	 */
+	public static function provider_waiver_options( array $assoc_args ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+		}
+		$options = array();
+		foreach ( Static_Site_Importer_Entity_Materializer_Registry::waiver_args() as $arg ) {
+			if ( isset( $assoc_args[ str_replace( '_', '-', $arg ) ] ) ) {
+				$options[ $arg ] = true;
+			}
+		}
+		return $options;
 	}
 
 	/**
@@ -555,7 +574,6 @@ final class Static_Site_Importer_Import_Command {
 			'overwrite'                    => isset( $assoc_args['overwrite'] ),
 			'disable_smilies'              => ! isset( $assoc_args['no-disable-smilies'] ),
 			'remove_default_content'       => ! isset( $assoc_args['keep-default-content'] ),
-			'allow_missing_woocommerce'    => isset( $assoc_args['allow-missing-woocommerce'] ),
 			'allow_omitted_pages'          => isset( $assoc_args['allow-omitted-pages'] ),
 			'materialize_dependencies'     => ! isset( $assoc_args['skip-dependency-materialization'] ),
 			'report'                       => isset( $assoc_args['report'] ) ? (string) $assoc_args['report'] : '',
@@ -745,7 +763,7 @@ final class Static_Site_Importer_Import_Command {
 	}
 
 	/**
-	 * Project bounded operator progress from the durable artifact-run evidence.
+	 * Project bounded operator progress from artifact-run evidence.
 	 *
 	 * @param array<string,mixed> $result         Import step result.
 	 * @param int                 $step           Current step number.
@@ -757,8 +775,8 @@ final class Static_Site_Importer_Import_Command {
 	public static function progress( array $result, int $step, float $started_at, string $event, string $resume_command = '' ): array {
 		$evidence       = is_array( $result['artifact_run'] ?? null ) ? $result['artifact_run'] : array();
 		$progress       = is_array( $evidence['progress'] ?? null ) ? $evidence['progress'] : array();
-		$total          = max( 0, (int) ( $progress['page_count'] ?? 0 ) );
-		$complete       = min( $total, max( 0, (int) ( $progress['receipt_count'] ?? 0 ) ) );
+		$total          = max( 0, (int) ( $progress['total_units'] ?? $progress['page_count'] ?? 0 ) );
+		$complete       = min( $total, max( 0, (int) ( $progress['completed_units'] ?? $progress['receipt_count'] ?? 0 ) ) );
 		$event          = 'heartbeat' === $event ? 'heartbeat' : 'continuation';
 		$resume_command = str_replace( '<import-id>', (string) ( $result['import_id'] ?? '' ), $resume_command );
 		return array_filter(
@@ -767,6 +785,7 @@ final class Static_Site_Importer_Import_Command {
 				'event'               => $event,
 				'import_id'           => (string) ( $result['import_id'] ?? '' ),
 				'phase'               => (string) ( $evidence['phase'] ?? 'unknown' ),
+				'stage'               => (string) ( $progress['stage'] ?? '' ),
 				'completed_units'     => $complete,
 				'total_units'         => $total,
 				'elapsed_seconds'     => max( 0.0, microtime( true ) - $started_at ),

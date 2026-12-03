@@ -30,6 +30,9 @@ if ( ! class_exists( 'Static_Site_Importer_Product_Finding_Materializer' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Dependency_Manager' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-dependency-manager.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Theme_Hygiene' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-theme-hygiene.php';
 }
@@ -108,9 +111,8 @@ final class Static_Site_Importer_Quality_Gates {
 		if ( $quality['svg_sprite_reference_failure_count'] > 0 ) {
 			$reasons[] = 'svg_sprite_reference_failure';
 		}
-		if ( ( $quality['commerce_dependency_failures'] ?? 0 ) > 0 ) {
-			$reasons[] = 'woocommerce_missing';
-		}
+		$reasons = array_merge( $reasons, self::provider_failure_reasons( $report, $quality, $args ) );
+		// Generated companions are import-owned, not registered entity providers.
 		if ( ( $quality['companion_plugin_dependency_failures'] ?? 0 ) > 0 ) {
 			$reasons[] = 'companion_plugin_missing';
 		}
@@ -155,6 +157,46 @@ final class Static_Site_Importer_Quality_Gates {
 		$report['artifact_diagnostics'] = $artifact_diagnostics;
 
 		return $quality;
+	}
+
+	/**
+	 * Report unavailable providers for declared import intent, not every inactive plugin.
+	 *
+	 * @param Static_Site_Importer_Import_Report $report  Import report with its materialization receipt.
+	 * @param array<string,mixed>                $quality Normalized quality counts, including legacy counters.
+	 * @param array<string,mixed>                $args    Import arguments, including dependency waivers.
+	 * @return list<string>
+	 */
+	private static function provider_failure_reasons( Static_Site_Importer_Import_Report $report, array $quality, array $args ): array {
+		$receipt             = $report['materialization_receipt'] ?? array();
+		$dependencies        = $receipt['runtime_lifecycle']['dependencies'] ?? array();
+		$dependency_receipts = $receipt['completed']['runtime_declarations']['dependencies'] ?? array();
+		$adapters            = Static_Site_Importer_Entity_Materializer_Registry::adapters();
+		$missing             = array();
+		// Preserve counters from reports that predate provider lifecycle receipts.
+		foreach ( $adapters as $adapter ) {
+			$counter  = $adapter['missing_quality_count'] ?? '';
+			$provider = $adapter['provider'] ?? '';
+			if ( '' !== $provider && '' !== $counter && ( $quality[ $counter ] ?? 0 ) > 0 ) {
+				$missing[ $provider . '_missing' ] = true;
+			}
+		}
+		// A page-ready checkpoint has not attempted provider hydration yet.
+		if ( ! empty( $args['page_ready_checkpoint'] ) ) {
+			return array_keys( $missing );
+		}
+		foreach ( $dependencies as $id => $dependency ) {
+			$adapter  = $adapters[ $dependency['adapter']['id'] ?? '' ] ?? array();
+			$provider = $adapter['provider'] ?? '';
+			$waiver   = $adapter['waiver_arg'] ?? '';
+			if ( '' === $provider || ( '' !== $waiver && ! empty( $args[ $waiver ] ) ) || 'waived' === ( $dependency_receipts[ $id ]['status'] ?? '' ) ) {
+				continue;
+			}
+			if ( ! Static_Site_Importer_Dependency_Manager::dependencies_available( $adapter ) ) {
+				$missing[ $provider . '_missing' ] = true;
+			}
+		}
+		return array_keys( $missing );
 	}
 
 	/**
@@ -385,7 +427,7 @@ final class Static_Site_Importer_Quality_Gates {
 	 * The replaced-region kind of a script-owned commerce view finding (cart,
 	 * checkout) that a shop provider's own block replaces whole, or '' for any
 	 * other finding. The kinds match
-	 * Static_Site_Importer_Product_Fallback_Reconciler::fallback_region().
+	 * Static_Site_Importer_Commerce_Region_Identity::fallback_region().
 	 */
 	public static function commerce_view_fallback_region( array $diagnostic ): string {
 		$regions = array(
@@ -433,7 +475,7 @@ final class Static_Site_Importer_Quality_Gates {
 	 * canonical source page plus the grid's own source selector — the same
 	 * evidence the grid declaration, `entity_lifecycle.product_grids[]` and a
 	 * completed `commerce_product_grid` binding receipt carry (see
-	 * `Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity()`).
+	 * `Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity()`).
 	 * Since Automattic/blocks-engine#3088 a grid finding carries no
 	 * `readable_blocks`, so the preserved region is not derivable from the
 	 * finding; the page-scoped selector is the matching evidence instead. A
@@ -446,7 +488,7 @@ final class Static_Site_Importer_Quality_Gates {
 	 */
 	private static function page_region_fallback_identity( array $diagnostic ): array {
 		$region = self::commerce_view_fallback_region( $diagnostic );
-		return Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity(
+		return Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity(
 			'' === $region ? 'product-grid' : $region,
 			Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'source_path', 'source' ) ),
 			Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $diagnostic, array( 'selector', 'container_selector' ) )
@@ -710,7 +752,7 @@ final class Static_Site_Importer_Quality_Gates {
 					// A canonical grid receipt, the receipt of the store listing that
 					// adopted the grid, or a cart or checkout receipt joins its finding
 					// page-and-selector-scoped.
-					list( $grid_identity, $grid_hash ) = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( Static_Site_Importer_Product_Fallback_Reconciler::fallback_region( (string) $binding['role'] ), (string) ( $binding['source_path'] ?? '' ), (string) ( $binding['selector'] ?? '' ) );
+					list( $grid_identity, $grid_hash ) = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( Static_Site_Importer_Commerce_Region_Identity::fallback_region( (string) $binding['role'] ), (string) ( $binding['source_path'] ?? '' ), (string) ( $binding['selector'] ?? '' ) );
 					if ( '' === $grid_identity ) {
 						continue;
 					}

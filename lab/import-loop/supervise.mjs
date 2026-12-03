@@ -9,7 +9,7 @@
 // - relaunch a stopped site when something its last pass depended on changed
 //   since that pass scored: an issue it tracked or excepted was closed or got a
 //   comment that is not one of the loop's own notes (guidance), the loop's tools
-//   changed, or the capture client was released;
+//   changed, the capture client was released, or Homeboy was upgraded;
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
 // - otherwise report, once per stopped chain, why it stopped.
 //
@@ -108,6 +108,10 @@ function changesSince(chain, runs, repo) {
   const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;
   const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
   if (release && Date.parse(release.publishedAt) > since) changes.push(`capture client ${release.tagName} released`);
+  // Homeboy runs every step and Cook, so a pass its mechanics failed (a Cook
+  // refused before dispatch) is worth another once it is upgraded.
+  const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
+  if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`Homeboy upgraded (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
   return { changes, guided };
 }
 

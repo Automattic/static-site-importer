@@ -9,6 +9,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
+
 /** Owns the receipt acceptance policy used by planning and bounded loss accounting. */
 final class Static_Site_Importer_Form_Mapping_Decision {
 	/** @return array<string,mixed> The one disposition consumed by emission and reports. */
@@ -77,10 +82,11 @@ final class Static_Site_Importer_Form_Mapping_Decision {
 
 	/** Keep receipt overflow accounting and the support decision on the same policy. */
 	public static function requires_gate( array $loss ): bool {
+		$accept = Static_Site_Importer_Entity_Materializer_Registry::operation( 'accept_form_mapping_loss' );
 		// These named provider omissions are accepted, not erased from the
 		// receipt. Keep this policy shared with bounded overflow accounting.
 		if ( 'unconditionally_hidden_control' === ( $loss['reason_code'] ?? '' )
-			|| ( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan' === ( $loss['reason_code'] ?? '' ) && 'file_upload' === ( $loss['capability'] ?? '' ) ) ) {
+			|| ( null !== $accept && $accept( false, $loss ) ) ) {
 			return false;
 		}
 		return 'unsupported_control_unrepresentable' === ( $loss['reason_code'] ?? '' )

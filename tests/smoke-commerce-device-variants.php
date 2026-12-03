@@ -8,7 +8,6 @@
 // phpcs:disable WordPress.WP.AlternativeFunctions, Squiz.Commenting.FunctionComment, Squiz.Commenting.ClassComment, Generic.Files.OneObjectStructurePerFile.MultipleFound -- Standalone WordPress/WooCommerce persistence doubles.
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 define( 'OBJECT', 'OBJECT' );
-function apply_filters( $hook, $value ) { return $value; }
 function wp_json_encode( $value ) { return json_encode( $value ); }
 function sanitize_key( $value ) { return strtolower( $value ); }
 function sanitize_title( $value ) { return strtolower( $value ); }
@@ -26,7 +25,8 @@ require_once ABSPATH . 'vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
-foreach ( array( 'entity-materializer-registry', 'woo-product-seeder', 'woo-product-grid-materializer', 'woo-product-listing-materializer', 'import-report', 'report-diagnostics', 'quality-gates', 'site-plan-preparation' ) as $include ) {
+require_once __DIR__ . '/fixtures/integration-modules.php';
+foreach ( array( 'entity-materializer-registry', 'import-report', 'report-diagnostics', 'quality-gates', 'site-plan-preparation' ) as $include ) {
 	require_once ABSPATH . 'includes/class-static-site-importer-' . $include . '.php';
 }
 function commerce_check( bool $condition, string $message ): void {

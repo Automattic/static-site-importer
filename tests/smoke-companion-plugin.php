@@ -90,7 +90,10 @@ if ( ! function_exists( 'is_wp_error' ) ) {
 }
 
 if ( ! function_exists( 'apply_filters' ) ) {
-	function apply_filters( string $hook, mixed $value ): mixed {
+	function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
+		foreach ( $GLOBALS['ssi_companion_registered_filters'][ $hook ] ?? array() as list( $callback ) ) {
+			$value = $callback( $value, ...$args );
+		}
 		$filter = $GLOBALS['ssi_companion_filters'][ $hook ] ?? null;
 		return is_callable( $filter ) ? $filter( $value ) : $value;
 	}
@@ -304,26 +307,7 @@ if ( ! function_exists( 'get_post_meta' ) ) {
 	}
 }
 
-if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
-	class WP_HTML_Tag_Processor {
-		private array $attributes = array();
-		public function __construct( private string $html ) {
-			preg_match_all( '/([a-z-]+)="([^"]*)"/i', $html, $matches, PREG_SET_ORDER );
-			foreach ( $matches as $match ) {
-				$this->attributes[ strtolower( $match[1] ) ] = $match[2]; }
-		}
-		public function next_tag( array $options = array() ): bool {
-			unset( $options );
-			return str_starts_with( strtolower( ltrim( $this->html ) ), '<img' ); }
-		public function get_attribute( string $name ): string|null {
-			return $this->attributes[ strtolower( $name ) ] ?? null; }
-		public function set_attribute( string $name, string $value ): void {
-			$this->html = (string) preg_replace( '/(\\b' . preg_quote( $name, '/' ) . '=")([^"]*)(")/i', '$1' . $value . '$3', $this->html, 1 );
-		}
-		public function get_updated_html(): string {
-			return $this->html; }
-	}
-}
+require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
 
 if ( ! function_exists( 'update_option' ) ) {
 	function update_option( string $name, mixed $value, bool $autoload = false ): bool {
@@ -346,6 +330,7 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-companio
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-report-diagnostics.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-prepared-plan-application.php';
 
@@ -714,6 +699,7 @@ if ( is_array( $descriptor ) ) {
 	$assert( isset( $files['ssi-example-site/includes/internal-link-runtime.php'] ) && str_contains( $files['ssi-example-site/includes/internal-link-runtime.php'], 'final class SSI_EXAMPLE_SITE_Internal_Link_Runtime' ), 'internal-link-runtime-is-emitted-under-companion-namespace' );
 	$assert( 1 !== preg_match( '/Static_Site_Importer_Capture_Evidence::[A-Z]/', $files['ssi-example-site/includes/internal-link-runtime.php'] ?? '' ) && str_contains( $files['ssi-example-site/includes/internal-link-runtime.php'] ?? '', var_export( Static_Site_Importer_Capture_Evidence::MEMBER_LOGIN, true ) ), 'companion-internal-link-runtime-inlines-capture-evidence-names' );
 	$listing_runtime = $files['ssi-example-site/includes/product-listing-runtime.php'] ?? '';
+	$assert( ! str_contains( $listing_runtime, 'woo-product-seeder.php' ) && ! str_contains( $listing_runtime, 'Static_Site_Importer_Woo_Product_Seeder' ), 'listing runtime has no importer seeder dependency' );
 	$assert( str_contains( $listing_runtime, 'final class SSI_EXAMPLE_SITE_Product_Grid_Runtime_Listing' ) && str_contains( $listing_runtime, 'function page_ordering' ) && str_contains( $listing_runtime, 'function render_control' ), 'companion-carries-listing-ordering-and-source-control-runtime' );
 	$assert( str_contains( $main, "require_once __DIR__ . '/includes/product-listing-runtime.php'" ) && str_contains( $main, 'SSI_EXAMPLE_SITE_Product_Grid_Runtime_Listing::register();' ), 'companion-registers-listing-runtime-without-the-importer' );
 	$grid_runtime = $files['ssi-example-site/includes/product-grid-runtime.php'] ?? '';
@@ -1420,7 +1406,7 @@ $grid_runtime_file = WP_PLUGIN_DIR . '/ssi-example-site/includes/product-grid-ru
 $grid_process      = proc_open(
 	// The runtime is loaded twice: a second copy (SSI's own, or a second
 	// companion) must stand down rather than fill each slot again.
-	array( PHP_BINARY, '-r', $grid_bootstrap, $grid_runtime_file, dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php' ),
+	array( PHP_BINARY, '-r', $grid_bootstrap, $grid_runtime_file, dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php' ),
 	array(
 		1 => array( 'pipe', 'w' ),
 		2 => array( 'pipe', 'w' ),
@@ -1453,7 +1439,8 @@ function add_action( string $hook, callable|string|array $callback, int $priorit
 function add_filter( string $hook, callable|string $callback, int $priority = 10, int $accepted_args = 1 ): void { $GLOBALS['filters'][ $hook ][] = $callback; }
 function register_block_type( string $path, array $args = array() ): WP_Block_Type|false { return new WP_Block_Type( 'test/block' ); }
 function get_option( string $name, mixed $default = false ): mixed { return $default; }
-foreach ( array_slice( $argv, 1, -1 ) as $file ) { require $file; }
+require $argv[1];
+foreach ( array_slice( $argv, 2, -1 ) as $file ) { require $file; }
 $classes = json_decode( end( $argv ), true );
 $submit = $GLOBALS['filters']['render_block_core/button'][0] ?? null;
 $wrapper = $GLOBALS['filters']['grunion_contact_form_field_html'][0] ?? null;
@@ -1462,7 +1449,7 @@ $wrapper_output = is_callable( $wrapper ) ? $wrapper( '<div class="grunion-field
 exit( is_array( $classes ) && ! array_filter( $classes, static fn ( string $class ): bool => ! class_exists( $class, false ) ) && str_contains( $submit_output, 'source-submit' ) && str_contains( $wrapper_output, '<textarea rows="4"' ) ? 0 : 1 );
 PHP;
 	$process   = proc_open(
-		array( PHP_BINARY, '-r', $bootstrap, ...$files, wp_json_encode( $classes ) ),
+		array( PHP_BINARY, '-r', $bootstrap, __DIR__ . '/fixtures/core-html-api-attribute-stubs.php', ...$files, wp_json_encode( $classes ) ),
 		array(
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),
@@ -1478,7 +1465,7 @@ PHP;
 	return array( proc_close( $process ), $output );
 };
 $current_companion                       = WP_PLUGIN_DIR . '/ssi-example-site/ssi-example-site.php';
-$ssi_runtime                             = dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-form-runtime.php';
+$ssi_runtime                             = dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 list( $runtime_status, $runtime_output ) = $runtime_process( array( $current_companion ), array( 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1' ) );
 $assert( 0 === $runtime_status, 'standalone-companion-projects-real-form-markers-without-ssi', $runtime_output );
 list( $runtime_status, $runtime_output ) = $runtime_process( array( $ssi_runtime, $current_companion ), array( 'Static_Site_Importer_Provider_Form_Runtime_V1', 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1' ) );
@@ -1486,7 +1473,7 @@ $assert( 0 === $runtime_status, 'ssi-then-current-companion-loads-distinct-versi
 list( $runtime_status, $runtime_output ) = $runtime_process( array( $current_companion, $ssi_runtime ), array( 'Static_Site_Importer_Provider_Form_Runtime_V1', 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1' ) );
 $assert( 0 === $runtime_status, 'current-companion-then-ssi-loads-distinct-versioned-runtimes', $runtime_output );
 
-$legacy_runtime = str_replace( 'Static_Site_Importer_Provider_Form_Runtime_V1', 'Static_Site_Importer_Provider_Form_Runtime', (string) file_get_contents( $ssi_runtime ) );
+$legacy_runtime = str_replace( 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1', 'Static_Site_Importer_Provider_Form_Runtime', (string) file_get_contents( WP_PLUGIN_DIR . '/ssi-example-site/includes/provider-form-runtime-v1.php' ) );
 $legacy_runtime = str_replace( '/** Keeps source form presentation attached to provider-rendered controls. */', "if ( class_exists( 'Static_Site_Importer_Provider_Form_Runtime', false ) ) {\n\treturn;\n}\n\n/** Keeps source form presentation attached to provider-rendered controls. */", $legacy_runtime );
 $legacy_file    = $ssi_companion_tmp . '/legacy-provider-runtime.php';
 file_put_contents( $legacy_file, $legacy_runtime );
@@ -1917,8 +1904,9 @@ if ( ! is_wp_error( $metric_scaffold ) ) {
 	$metric_files   = $metric_scaffold['files'];
 	$metric_runtime = $metric_files['ssi-metric-site/includes/external-metric-runtime.php'] ?? '';
 	$metric_main    = $metric_files['ssi-metric-site/ssi-metric-site.php'] ?? '';
-	$assert( str_contains( $metric_runtime, 'generic/external-metric-source/v1' ) && str_contains( $metric_runtime, 'json_pointer_value' ) && str_contains( $metric_runtime, 'wp_safe_remote_get' ), 'external-metric-companion-owns-generic-bounded-http-json-runtime' );
+	$assert( str_contains( $metric_runtime, 'generic/external-metric-source/v1' ) && str_contains( $metric_runtime, 'json_pointer_value' ) && str_contains( $metric_runtime, '_URL_Fetcher::fetch' ), 'external-metric-companion-owns-generic-bounded-http-json-runtime' );
 	$assert( isset( $metric_files['ssi-metric-site/includes/ip-classifier.php'] ), 'external-metric-companion-packages-public-ip-classifier' );
+	$assert( isset( $metric_files['ssi-metric-site/includes/class-static-site-importer-url-fetcher.php'], $metric_files['ssi-metric-site/includes/class-static-site-importer-url-fetcher-native-handle.php'] ), 'external-metric-companion-packages-pinned-transport' );
 	$assert( str_contains( $metric_main, '::configure(' ) && str_contains( $metric_main, '::register()' ), 'external-metric-companion-configures-native-binding-source' );
 	$assert( str_contains( $metric_files['ssi-metric-site/editor/external-metric-controls.js'] ?? '', 'Detach to static text' ), 'external-metric-companion-packages-detach-control' );
 	$config = json_decode( $metric_files['ssi-metric-site/companion.json'] ?? '', true );

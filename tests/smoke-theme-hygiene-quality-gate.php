@@ -23,6 +23,7 @@ require dirname( __DIR__ ) . '/vendor/autoload.php';
 // Reuse the companion scaffolder's standalone WordPress doubles.
 define( 'SSI_COMPANION_DOUBLES_ONLY', true );
 require __DIR__ . '/smoke-companion-plugin.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 foreach ( array( 'generated-runtime-package', 'published-file-mode', 'theme-hygiene', 'import-report', 'diagnostic-loss-classes', 'source-findings', 'diagnostic-contract', 'artifact-diagnostics-adapter', 'report-diagnostics', 'asset-reporter', 'document-metadata-reporter', 'block-document-reporter', 'receipt-projection' ) as $class_file ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $class_file . '.php';
 }

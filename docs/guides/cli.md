@@ -82,8 +82,8 @@ wp static-site-importer import --url=https://example.com/ --operation=plan --slu
 jq '.response' url-plan-receipt.json > url-plan.json
 wp static-site-importer import --plan=/absolute/path/to/url-plan.json
 
-# Commerce-bearing import: put allow_missing_woocommerce in the request JSON.
-wp static-site-importer import --request=/absolute/path/to/store-request.json
+# Import without requiring WooCommerce.
+wp static-site-importer import --request=/absolute/path/to/store-request.json --allow-missing-woocommerce
 ```
 
 ### Options
@@ -99,12 +99,17 @@ wp static-site-importer import --request=/absolute/path/to/store-request.json
 | `--asset-materialization-policy=copy_to_theme\|use_map` | How assets are placed. |
 | `--keep-default-content` | Keep untouched WordPress seed content (see [Site identity](site-identity.md#default-content)). |
 | `--no-disable-smilies` | Keep WordPress smiley conversion enabled. |
-| `--allow-missing-woocommerce` | Import a commerce site without seeding products ([WooCommerce](woocommerce.md)). |
+| `--allow-missing-woocommerce` | Waive the WooCommerce dependency ([WooCommerce](woocommerce.md)). |
+| `--allow-missing-jetpack` | Waive the Jetpack dependency for adapters that declare it. |
 | `--skip-dependency-materialization` | Do not install required plugins; for tests or hosts that forbid plugin installs. |
 | `--allow-omitted-pages` | Accept a partial site when pages are omitted; omissions stay reported losses. |
 | `--report=<file>` | Operator-owned destination for the import report. |
 
-A classic plan response includes a versioned, hashed normalized artifact, projection and complete normalized arguments bundle. Applying it verifies every digest and requires the immutable `theme_materialization=classic` strategy before running the full classic lifecycle.
+Provider waiver flags come from registered adapters: an adapter's boolean `waiver_arg` uses underscores in PHP or request JSON and hyphens on the CLI. A supplied CLI waiver takes precedence over the corresponding request JSON value.
+
+Keep the complete plan response for apply. The response is signed for the site that produced it; signed plans must be applied unchanged. Only an explicit WP-CLI `--plan=<file>` accepts an unsigned plan, and the same write-target restrictions still apply.
+
+A classic plan response includes a versioned, hashed normalized artifact, projection and complete normalized arguments bundle. Applying it verifies the signed envelope and every digest, and requires the immutable `theme_materialization=classic` strategy before running the full classic lifecycle.
 
 ### Continuation and receipts
 
@@ -135,7 +140,7 @@ The terminal receipt has this shape:
 
 An import that materialized is accepted: its receipt has `status: "completed"` and `response.success: true`. Quality findings never reject it; `quality.pass`, `failure_reasons`, counters, scorecards, diagnostics and finding packets still report follow-up work. A failed receipt is reserved for genuine failures such as compilation or materialization errors; it prints the same machine-readable envelope and exits 1.
 
-Direct artifact imports bound each step by `max_invocation_seconds`; reaching it yields a resumable continuation. A host that stops relaunching at a wall-clock limit can set `import_deadline_seconds` in its `--request` JSON (for example `"import_deadline_seconds": 1800`): a positive finite number of seconds from the run's recorded start, not from each continuation. Omitting it means no overall deadline. PHP hosts can also set it through the `static_site_importer_direct_artifact_run_policy` filter. The import deadline never blocks entrypoint compilation or stops its worker; the host’s process limit still applies. When the deadline passes, the import finishes with the entrypoint and any other pages already compiled. Each unstarted non-entrypoint page is reported as a `page_compile_omitted` warning with reason `deadline`. Those pages fail the quality gate unless the request sets `allow_omitted_pages: true`. An entrypoint that fails to compile remains fatal.
+Direct artifact imports bound each step by `max_invocation_seconds`; reaching it yields a resumable continuation. Compose heartbeats use `phase: "compose"` and a `stage` name; `completed_units` and `total_units` count work in that stage, not across the whole import. A host that stops relaunching at a wall-clock limit can set `import_deadline_seconds` in its `--request` JSON (for example `"import_deadline_seconds": 1800`): a positive finite number of seconds from the run's recorded start, not from each continuation. Omitting it means no overall deadline. PHP hosts can also set it through the `static_site_importer_direct_artifact_run_policy` filter. With a deadline set, the importer compiles the entrypoint first, even if the deadline has already passed. The deadline does not stop the entrypoint worker; the host's process limit still applies, and an entrypoint compilation failure remains fatal. It starts an optional compile batch only if the observed compile rate leaves enough time to compile that batch and compose the accumulated pages. Pages skipped for budget are reported as `page_compile_omitted` warnings with reason `deadline`. They fail the quality gate unless the request sets `allow_omitted_pages: true`. Compose is atomic, so its budget is an estimate, not a hard timeout. Hosts should reserve separate time after the import deadline for materialization, export and archiving.
 
 ### Capture directories
 

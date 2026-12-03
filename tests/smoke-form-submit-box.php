@@ -8,7 +8,7 @@
 // phpcs:disable WordPress.WP.AlternativeFunctions -- Standalone CLI fixture I/O.
 require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-form-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
@@ -33,7 +33,7 @@ if ( in_array( '--json', $argv, true ) ) {
 	echo json_encode( compact( 'css', 'overlay', 'button' ) );
 	exit;
 }
-preg_match_all( '/ssi-node-[a-f0-9]{12}/', $attrs['className'] ?? '', $hooks );
+preg_match_all( '/ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+/', $attrs['className'] ?? '', $hooks );
 $wrapper_selector = '\\.(?:' . implode( '|', $hooks[0] ) . ')';
 $checks           = array(
 	'fixture maps'                       => 'mapped' === $row['status'] && empty( $validated['errors'] ),

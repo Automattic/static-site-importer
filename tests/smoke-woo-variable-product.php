@@ -2,6 +2,7 @@
 /** Run: php tests/smoke-woo-variable-product.php */
 require __DIR__ . '/smoke-woo-product-attributes.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
 class WC_Data_Exception extends Exception {
 	public function getErrorCode(): string { return 'product_invalid_sku'; }
@@ -24,6 +25,9 @@ class WC_Product_Variation extends WC_Product_Simple {
 	}
 }
 function get_posts( array $args ): array {
+	if ( 'product_variation' === ( $args['post_type'] ?? '' ) ) {
+		return array();
+	}
 	return array_keys( array_filter( $GLOBALS['meta'], static fn( array $meta ): bool => ( $meta[$args['meta_key']][0] ?? null ) === $args['meta_value'] ) );
 }
 function sanitize_file_name( string $name ): string { return $name; }
@@ -55,7 +59,12 @@ $row = array(
 		array( 'sku' => 'SHIRT-L', 'regular_price' => '25.00', 'stock_status' => 'outofstock', 'image' => '/media/back.jpg', 'attributes' => array( $size( 'l' ) ) ),
 	),
 );
-$validate = static fn( array $product ): array => Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $product ) ) );
+$validate  = static fn( array $product ): array => Static_Site_Importer_Product_Manifest_Validator::validate(
+	array(
+		'schema_version' => 1,
+		'products'       => array( $product ),
+	)
+);
 $validated = $validate( $row );
 $assert( empty( $validated['errors'] ), 'new fields validate', $validated );
 $resolved = array();
@@ -136,6 +145,7 @@ $assert( 'ITEM' === $simple->data['set_sku'] && '12.00' === $simple->data['set_s
 // Updating an existing product restores its previous tags and leaves shared terms.
 $reset();
 register_taxonomy( 'product_tag' );
+$GLOBALS['meta'][7][ Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY ] = array( '1' );
 $GLOBALS['products'][7] = array( 'ID' => 7, 'post_name' => 'generic-item' );
 $GLOBALS['products_by_slug']['generic-item'] = 7;
 $original_tag = wp_insert_term( 'Original tag', 'product_tag' )['term_id'];

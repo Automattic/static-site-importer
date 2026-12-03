@@ -36,8 +36,8 @@ require_once $wp_root . '/wp-includes/compat-utf8.php';
 require_once $wp_root . '/wp-includes/utf8.php';
 require_once $wp_root . '/wp-includes/kses.php';
 require_once __DIR__ . '/fixtures/core-html-api.php';
-require_once ABSPATH . 'includes/class-static-site-importer-product-field-blocks.php';
-require_once ABSPATH . 'includes/class-static-site-importer-product-grid-runtime.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-field-blocks.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 $cases = array(
 	array( 'from $3.50', array( 'price' => '3.50' ), '<div class="price">old range</div>', 'from $4.25', new WC_Product_Variable() ),
 	array( '$27.99', array( 'price' => '27.99' ), '<div class="price">$27.99</div>', '$27.99', new WC_Product() ),
@@ -74,7 +74,7 @@ foreach ( array( '', 'large' ) as $preset ) {
 }
 // One table exercises both binding producers and the block-specific runtime.
 Static_Site_Importer_Product_Grid_Runtime::register();
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 $gallery_node = array(
 	'blockName' => 'source/authored-carousel',
 	'attrs' => array( 'sourcePresentationClasses' => 'product-gallery', 'thumbnails' => array( array( 'url' => 'one.jpg' ) ), 'stageAspectRatio' => '3/4', 'thumbnailWidth' => '50px', 'thumbnailPosition' => 'left' ),

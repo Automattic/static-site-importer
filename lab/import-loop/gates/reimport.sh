@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Re-materialize a captured source as a Studio site, the way a user imports
-# one: `studio site create --from <capture> --static-site-importer-path <zip>`
-# (studio.sh), where <zip> is the Static Site Importer release with its bundled
-# transformer replaced by a candidate checkout. Studio serves the site; prints
+# Re-materialize a captured source as a Studio site with the Static Site
+# Importer release and a candidate checkout. Studio serves the site; prints
 # its URL on the last stdout line. `studio.sh site stop --path <site>` stops it,
 # `studio.sh site delete --path <site>` drops it (retain.mjs).
 # A site left in maintenance mode (<site>/.maintenance, or a home URL answering
@@ -26,10 +24,28 @@ work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 # entries that pin the bundled copy's files.
 unzip -q "${SSI_ZIP:?}" -d "$work/zip"
 ssi="$work/zip/static-site-importer"
-# A candidate importer replaces the release's PHP sources (repos.json
-# `candidate.paths`); its built assets and dependencies stay as released.
+# Overlay the candidate sources (repos.json `candidate.paths`). Keep the
+# release vendor unless the candidate supplies different Composer inputs.
 if [ -n "${SSI_SOURCE:-}" ]; then
-  for entry in "$SSI_SOURCE"/*; do rm -rf "${ssi:?}/$(basename "$entry")"; cp -a "$entry" "$ssi/"; done
+  rebuild_vendor=0
+  for entry in "$SSI_SOURCE"/*; do
+    name=$(basename "$entry")
+    case "$name" in
+      composer.json|composer.lock)
+        if cmp -s "$entry" "$ssi/$name"; then continue; fi
+        rebuild_vendor=1 ;;
+    esac
+    rm -rf "${ssi:?}/$name"; cp -a "$entry" "$ssi/"
+  done
+  if [ "$rebuild_vendor" = 1 ]; then
+    if [ ! -f "$SSI_SOURCE/composer.json" ] || [ ! -f "$SSI_SOURCE/composer.lock" ]; then
+      echo 'Candidate dependency changes require both composer.json and composer.lock' >&2
+      exit 1
+    fi
+    rm -rf "$ssi/vendor"
+    # The replay needs the packages, not candidate-supplied Composer hooks.
+    (cd "$ssi" && composer install --no-dev --no-interaction --no-progress --no-plugins --no-scripts) >&2
+  fi
 fi
 slot="$ssi/vendor/automattic/blocks-engine-php-transformer"
 rm -rf "$slot"; mkdir -p "$slot"
@@ -42,22 +58,32 @@ rm -f "$ssi/vendor/composer/autoload_classmap.php.bak" "$ssi/vendor/composer/aut
 # A gate input is a read-only snapshot: Studio imports a writable copy.
 cp -R "$capture" "$work/capture"; chmod -R u+w "$work/capture"
 
+# Keep the request beside its capture, outside the web root.
+name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$work/capture/capture-receipt.json")
+jq -n --arg name "$name" '{operation:"apply", name:$name, activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", source:{type:"files", ref:"request-bundle:capture"}}' > "$work/request.json"
+
 # A site registered at this path before (an earlier run) is dropped first:
 # Studio creates a site only in a new directory.
 studio site delete --path "$site" --no-files > /dev/null 2>&1 || true
 rm -rf "$site"
 
-# Studio runs `wp static-site-importer import <capture>` on the new site: SSI
-# classifies the capture and applies its own import defaults. A quality-gate
-# refusal still materializes the site, and Studio keeps it as a preview: serve
-# it, so findings on a site that fails the gate can be checked. Any other
-# failure refuses the head.
+# Studio's --from enables isolated-preview scripts. Create a blank site and
+# invoke the importer directly with its default inert policy instead.
 log="$work/receipt.log"
-created=0
-studio site create --path "$site" --from "$work/capture" --static-site-importer-path "$work/static-site-importer.zip" --skip-browser > "$log" 2>&1 || created=$?
-if [ -d "$site" ]; then mkdir -p "$site/.studio-import"; cp "$log" "$site/.studio-import/receipt.log"; log="$site/.studio-import/receipt.log"; fi
 stop() { studio site stop --path "$site" > /dev/null 2>&1 || true; }
-if [ "$created" != 0 ] && ! grep -q '"code":"static_site_importer_quality_failed"' "$log"; then
+setup() {
+  studio site create --path "$site" --skip-browser --skip-log-details &&
+    studio wp --path="$site" plugin install "$work/static-site-importer.zip" --activate
+}
+if ! setup > "$log" 2>&1; then tail -c 2000 "$log" >&2; stop; exit 1; fi
+
+# Only quality refusals can still be measured; other failures refuse the head.
+imported=0
+studio wp --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
+mkdir -p "$site/.studio-import"
+cp "$log" "$site/.studio-import/receipt.log"
+log="$site/.studio-import/receipt.log"
+if [ "$imported" != 0 ] && ! grep -q '"code":"static_site_importer_quality_failed"' "$log"; then
   tail -c 2000 "$log" >&2; stop; exit 1
 fi
 
@@ -71,6 +97,10 @@ refuse() {
   exit 1
 }
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance exists after import; every page would serve the Maintenance screen"
+if [ "$imported" = 0 ]; then
+  if ! { studio wp --path="$site" plugin deactivate static-site-importer --quiet &&
+    studio wp --path="$site" plugin delete static-site-importer --quiet; } >&2; then stop; exit 1; fi
+fi
 # A served gate site must not upgrade itself: a background (cron) upgrade
 # writes <site>/.maintenance and leaves it when interrupted, and every page then
 # serves the Maintenance screen.

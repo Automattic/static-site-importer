@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
 test( 'an imported product loop keeps its cards in the source grid inside the editor canvas', async () => {
-	const css = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" ); require "includes/class-static-site-importer-product-grid-runtime.php"; echo Static_Site_Importer_Product_Grid_Runtime::editor_layout_css();' ], { encoding: 'utf8' } );
+	const css = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" ); require "includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php"; echo Static_Site_Importer_Product_Grid_Runtime::editor_layout_css();' ], { encoding: 'utf8' } );
 	// The editor's product-collection markup: collection, inner block list,
 	// WooCommerce's flex product list and one item per product.
 	const cards = Array.from( { length: 6 }, () => '<li class="wc-block-product"><article class="card">Card</article></li>' ).join( '' );

@@ -11,6 +11,7 @@ import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite } from './studio.mjs';
+import { privateGateEnv } from './gate-env.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -46,14 +47,16 @@ export function compareCells(before, after) {
   for (const cell of after) if (!cell.verified && !unmeasured.includes(key(cell))) unmeasured.push(key(cell));
   return { regressions, improvements, unmeasured };
 }
-function run(command, args, env = process.env) {
+function run(command, args, env = process.env, timeout = 30 * 60_000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30 * 60_000 });
+    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout });
     let stdout = '', stderr = '';
     child.stdout.on('data', b => { stdout += b; });
     child.stderr.on('data', b => { stderr += b; });
     child.on('error', reject);
-    child.on('close', status => resolve({ status, stdout, stderr }));
+    // A child that exits on its own SIGTERM handler (compare exits 1) still
+    // timed out: `killed` records that the timeout sent the signal.
+    child.on('close', status => resolve({ status, stdout, stderr, timedOut: child.killed }));
   });
 }
 async function checked(command, args, env) {
@@ -69,11 +72,9 @@ function removeTrees(dir) {
     else removeTrees(full);
   }
 }
-async function main() {
-  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat'].map(k => [k, { type: 'string' }])) });
-  const mode = positionals[0];
+export async function replayCorpus(mode, args, evaluate) {
   // measure: cells and structure only, with no expected result to record or compare.
-  if (!['record', 'replay', 'measure'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree]');
+  if (!['record', 'replay', 'measure', 'tools'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree]');
   // --repeat N replays each site N times; a cell passes only when every replay passes it (mergeRuns).
   const repeat = Number(args.repeat || 1);
   if (!Number.isInteger(repeat) || repeat < 1) throw new Error('repeat must be a positive integer');
@@ -122,11 +123,15 @@ async function main() {
         removeTrees(input);
       }
       const client = captureProvenance(capture).package;
-      const env = { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' };
+      const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' });
       const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env);
       fs.writeFileSync(path.join(dir, 'reimport.log'), imported.stdout + imported.stderr);
       if (imported.status !== 0) throw new Error(importFailure(imported.stderr, path.join(dir, 'reimport.log')));
       const url = imported.stdout.trim().split('\n').at(-1);
+      if (evaluate) {
+        result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, dir, env });
+        return result;
+      }
       // Structure and weight of the import; a failure to measure them never hides the cells.
       try {
         const { stylesheet, ...structure } = await siteStructure(STUDIO_WP, wp);
@@ -134,10 +139,11 @@ async function main() {
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
-      const { command, reportPath } = compareInvocation(capture, url, client);
+      const { command, reportPath, timeoutMs } = compareInvocation(capture, url, client);
       fs.rmSync(reportPath, { force: true });
-      const compared = await run('npx', command);
+      const compared = await run('npx', command, env, timeoutMs);
       fs.writeFileSync(path.join(dir, 'compare.log'), compared.stdout + compared.stderr);
+      if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${path.join(dir, 'compare.log')})`);
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${path.join(dir, 'compare.log')}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
       result.cells = visualCells(capture, captureRoutes(capture), json(reportPath), known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
       if (!result.cells.some(c => c.verified)) throw new Error('no measured cells');
@@ -172,6 +178,7 @@ async function main() {
   async function measure(site) {
     const runs = [];
     for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
+    if (evaluate) return runs[0];
     const { recordable, ...merged } = mergeRuns(runs);
     if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, client_package: recordable.client, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
     return merged;
@@ -181,8 +188,15 @@ async function main() {
   }));
   if (!args.out) fs.rmSync(out, { recursive: true, force: true });
   const regressed = results.some(s => s.regressions.length > 0);
-  console.log(JSON.stringify({ blocks_engine_sha: sha, ssi_release: release, sites: results, regressed }));
-  process.exitCode = regressed || results.some(s => s.unmeasured.length) ? 1 : 0;
+  return { blocks_engine_sha: sha, ssi_release: release, sites: results, regressed };
+}
+
+async function main() {
+  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat'].map(k => [k, { type: 'string' }])) });
+  if (positionals[0] === 'tools') throw new Error('Use gates/tools.mjs for tools replay');
+  const result = await replayCorpus(positionals[0], args);
+  console.log(JSON.stringify(result));
+  process.exitCode = result.regressed || result.sites.some(s => s.unmeasured.length) ? 1 : 0;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
   console.log(JSON.stringify({ sites: [], regressed: false, unmeasured: [error.message] }));

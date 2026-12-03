@@ -27,7 +27,7 @@ class Static_Site_Importer_Plugin_Materializer {
 	 * Ensure a WordPress.org plugin is installed, active, and exposes expected APIs.
 	 *
 	 * @param string        $slug               WordPress.org plugin slug.
-	 * @param string        $plugin_file        Plugin basename, e.g. woocommerce/woocommerce.php.
+	 * @param string        $plugin_file        Plugin basename, e.g. example/example.php.
 	 * @param callable|null $availability_check Optional callback that returns true when plugin APIs are available.
 	 * @param callable|null $preparation_callback Optional callback that enables the required plugin capability.
 	 * @return array<string, mixed>

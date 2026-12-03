@@ -25,8 +25,8 @@ require_once $wp_root . '/wp-includes/utf8.php';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once $wp_root . '/wp-includes/class-wp-block-processor.php';
 
-function wp_parse_url( $url ) {
-	return parse_url( $url ); }
+function wp_parse_url( $url, $component = -1 ) {
+	return parse_url( $url, $component ); }
 function sanitize_key( $key ) {
 	return $key; }
 function get_post_field( $field, $id ) {
@@ -83,8 +83,9 @@ $assert = static function ( $condition, $message ) {
 		exit( 1 );
 	}
 };
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
-$manifest = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
+$manifest = Static_Site_Importer_Product_Manifest_Validator::validate(
 	array(
 		'schema_version' => 1,
 		'products'       => array(
@@ -99,7 +100,8 @@ $manifest = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_produ
 );
 $assert( '/products/field-kit' === ( $manifest['products'][0]['source_route'] ?? '' ), 'Canonical source route survives manifest validation.' );
 define( 'OBJECT', 'OBJECT' );
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 $seeded = Static_Site_Importer_Woo_Product_Seeder::seed( $manifest );
 $assert( 42 === ( $seeded['products'][0]['id'] ?? 0 ), 'Product materializes.' );
 $assert( '/products/field-kit' === ( $GLOBALS['seeded_product_meta']['_static_site_importer_source_route'] ?? '' ), 'Seeded product stores source route metadata.' );

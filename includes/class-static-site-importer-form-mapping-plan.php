@@ -9,7 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-require_once __DIR__ . '/class-static-site-importer-form-mapping-decision.php';
+if ( ! class_exists( 'Static_Site_Importer_Form_Mapping_Decision' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-form-mapping-decision.php';
+}
 
 /** Keeps planning facts immutable while lazily serializing their proposed markup. */
 final class Static_Site_Importer_Form_Mapping_Plan {
@@ -29,7 +31,8 @@ final class Static_Site_Importer_Form_Mapping_Plan {
 		public readonly array $source_form,
 		public readonly array $fields,
 		public readonly ?array $contact_form,
-		public readonly array $report_facts
+		public readonly array $report_facts,
+		private readonly ?Closure $serialize = null
 	) {
 		$this->decision = null === $contact_form ? null : Static_Site_Importer_Form_Mapping_Decision::resolve( $this );
 	}
@@ -43,8 +46,8 @@ final class Static_Site_Importer_Form_Mapping_Plan {
 	 * Resolve support from planned fields, destinations and losses before emission.
 	 *
 	 */
-	public static function prepared( array $source_form, array $fields, array $contact_form, array $report_facts ): self {
-		return new self( $source_form, $fields, $contact_form, $report_facts );
+	public static function prepared( array $source_form, array $fields, array $contact_form, array $report_facts, ?Closure $serialize = null ): self {
+		return new self( $source_form, $fields, $contact_form, $report_facts, $serialize );
 	}
 
 	/** @return array<string,mixed>|null Canonical support decision. */
@@ -67,8 +70,8 @@ final class Static_Site_Importer_Form_Mapping_Plan {
 	public function proposed_row(): array {
 		if ( null === $this->proposed_row ) {
 			$row = $this->report_facts;
-			if ( null !== $this->contact_form ) {
-				$row['block_markup'] = Static_Site_Importer_Form_Field_Markup::serialize_block( $this->contact_form );
+			if ( null !== $this->contact_form && null !== $this->serialize ) {
+				$row['block_markup'] = ( $this->serialize )( $this->contact_form );
 			}
 			$this->proposed_row = $row;
 		}

@@ -27,6 +27,7 @@ class WP_Error {
 	public function get_error_data() { return $this->data; }
 }
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
+function wp_salt( $scheme = 'auth' ): string { return 'plan-test-salt-' . $scheme; }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function wp_mkdir_p( string $path ): bool { return is_dir( $path ) || mkdir( $path, 0777, true ); }
 function wp_delete_file( string $path ): void { @unlink( $path ); } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Test cleanup.

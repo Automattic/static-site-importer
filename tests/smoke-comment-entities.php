@@ -7,12 +7,15 @@
 
 // phpcs:disable Squiz.Commenting, Generic.Commenting.DocComment, Universal.Files.SeparateFunctionsFromOO, Generic.Files.OneObjectStructurePerFile -- Standalone WordPress stubs.
 
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
+require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-comment-avatar.php';
 
 class WP_Comment {
 	public function __construct( public int $comment_ID ) {}
 }
+function wp_strip_all_tags( string $text ): string {
+	return strip_tags( $text ); }
 function esc_url_raw( string $url ): string {
 	return $url; }
 function get_date_from_gmt( string $date ): string {
@@ -56,6 +59,8 @@ function get_avatar_url( $comment ): string {
 
 Static_Site_Importer_Comment_Avatar::register();
 $comment_plan = ( new \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => '<article><h1>Comment test</h1><p>Post body.</p></article>', 'metadata' => array( 'post_type' => 'post' ) ) ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+// Register the blocks this fixture actually persists, without running unrelated cases.
+$register_plan_blocks( $comment_plan );
 $comment_path = $comment_plan['pages'][0]['source_path'];
 $top = array(
 	'source_path' => $comment_path,

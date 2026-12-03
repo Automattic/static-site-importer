@@ -6,7 +6,8 @@ SSI is an infrastructure plugin: its runtime surfaces are WordPress abilities, W
 
 The canonical ability takes `source.type` (`html`, `files`, `zip`, `url` or `figma`) and `operation` (`plan` or `apply`). It is exposed through the Abilities REST API (`show_in_rest`) and is the same contract the [CLI](cli.md) `--request` file uses.
 
-- Planning returns the canonical WordPress site plan, diagnostics, quality evidence and source provenance without writing to the destination. Planning requires `edit_posts`; apply requires `switch_themes`. Hosts can adjust either with `static_site_importer_can_plan_imports` / `static_site_importer_can_manage_imports`. WP-CLI imports are operator-authorized.
+- Planning returns the canonical WordPress site plan, diagnostics, quality evidence and source provenance. It can fetch and store data, and Figma validation can write to the destination. Both `plan` and `apply` require `switch_themes` by default. Hosts can adjust access with `static_site_importer_can_plan_imports` and `static_site_importer_can_manage_imports`, respectively. WP-CLI imports are operator-authorized.
+- Route conflicts report that a route is occupied. Occupant details are included only if the current user can `read_post` for that post.
 - Figma sources accept a raw `figma_file`, scenegraph or artifact bundle and normalize through the Blocks Engine Figma transformer before canonical materialization.
 - Reference-backed sources use opaque `source.ref` values resolved only by the server-side `static_site_importer_resolve_source_reference` filter; ability callers never provide filesystem paths.
 - All source HTML is preserved: SSI has no provider or platform axis and offers no option to strip source markup.

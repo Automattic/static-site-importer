@@ -1,8 +1,9 @@
 <?php
 /** An alias source keeps its address when an accented page sanitizes onto it. */
 require_once __DIR__ . '/fixtures/direct-import-harness.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/redirection/class-static-site-importer-redirection-materializer.php';
 class WP {
+	public string $matched_rule = '';
 	public function parse_request() {}
 	public function query_posts() {}
 	public function handle_404() {}
@@ -21,7 +22,7 @@ function sanitize_title_for_query( $value ) {
 }
 function get_posts( $args ) {
 	$posts = array();
-	foreach ( $GLOBALS['published'] as $id => $path ) {
+	foreach ( $GLOBALS['published'] ?? array() as $id => $path ) {
 		if ( basename( $path ) === $args['name'] ) {
 			$posts[] = (object) array( 'ID' => $id, 'post_status' => 'publish', 'path' => $path );
 		}

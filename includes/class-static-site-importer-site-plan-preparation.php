@@ -9,7 +9,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime as Blocks_Engine_WordPress_Runtime;
@@ -39,6 +44,7 @@ if ( ! class_exists( 'Static_Site_Importer_Classic_Theme_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-classic-theme-projection.php';
 }
 
+require_once __DIR__ . '/class-static-site-importer-content-policy.php';
 require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 require_once __DIR__ . '/class-static-site-importer-footer-overlay-order.php';
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
@@ -85,6 +91,29 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		);
 	}
 
+	/** Record provenance at the Blocks Engine write boundary, before importer overlays. */
+	private static function with_engine_write_provenance( array $resolved ): array {
+		$origins = array();
+		foreach ( $resolved['assets'] as $asset ) {
+			// Author CSS stays source, including the chrome rules Blocks Engine
+			// projects into shared sheets; engine support and compat sheets are added.
+			$generated                        = in_array( $asset['source'] ?? '', array( 'engine-support', 'editor-static-state', 'wordpress-compat' ), true );
+			$origins[ $asset['target_path'] ] = $generated ? 'generated' : 'source';
+		}
+		foreach ( $resolved['assets'] as $asset ) {
+			// A route delivery keeps the origin of the sheet it replaces.
+			foreach ( $asset['stylesheet_deliveries'] ?? array() as $target ) {
+				$origins[ $target ] = $origins[ $asset['target_path'] ];
+			}
+		}
+		foreach ( $resolved['writes'] as &$write ) {
+			$write['producer'] = 'blocks-engine';
+			$write['origin']   = $origins[ $write['target_path'] ] ?? 'generated';
+		}
+		unset( $write );
+		return $resolved;
+	}
+
 	/**
 	 * Replace the producer's generic scaffold header with the resolved identity.
 	 *
@@ -120,51 +149,11 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'data'     => $composed,
 			);
 			$write['payload_hash'] = hash( 'sha256', $composed );
+			$write['producer']     = 'static-site-importer';
+			$write['origin']       = 'generated';
 			break;
 		}
 		unset( $write );
-		return $resolved;
-	}
-
-	/**
-	 * Bridge all frontend CSS, including companion-published source assets.
-	 *
-	 * @param array<string,mixed> $resolved Resolved writes and page markup.
-	 * @return array<string,mixed> Resolved projection with frontend offsets.
-	 */
-	public static function with_admin_bar_top_chrome( array $resolved ): array {
-		$css    = '';
-		$markup = '';
-		foreach ( $resolved['pages'] ?? array() as $page ) {
-			$markup .= (string) ( $page['resolved_block_markup'] ?? '' );
-		}
-		foreach ( $resolved['writes'] ?? array() as $write ) {
-			$data = (string) ( $write['payload']['data'] ?? '' );
-			if ( 'base64' === ( $write['payload']['encoding'] ?? '' ) ) {
-				$data = (string) base64_decode( $data, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Reads declared canonical asset payload bytes.
-			}
-			$target = (string) ( $write['target_path'] ?? '' );
-			if ( str_ends_with( $target, '.css' ) && ! str_ends_with( $target, '/editor-style.css' ) ) {
-				$css .= "\n" . $data;
-			} elseif ( preg_match( '/\.(?:html|php)$/', $target ) ) {
-				$markup .= $data;
-			}
-		}
-		$bridge = Static_Site_Importer_Stylesheet_Materializer::admin_bar_top_chrome_css( $css, $markup );
-		if ( '' !== $bridge ) {
-			foreach ( $resolved['writes'] as &$write ) {
-				if ( 'style.css' === ( $write['target_path'] ?? '' ) ) {
-					$data                  = (string) ( $write['payload']['data'] ?? '' );
-					$write['payload']      = array(
-						'encoding' => 'utf8',
-						'data'     => $data . $bridge,
-					);
-					$write['payload_hash'] = hash( 'sha256', $data . $bridge );
-					break;
-				}
-			}
-			unset( $write );
-		}
 		return $resolved;
 	}
 
@@ -234,8 +223,18 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 
 		try {
+			foreach ( $plan['writes'] ?? array() as $write ) {
+				$target = $write['target_path'] ?? null;
+				if ( ! self::valid_plan_write_target( $target ) || ( 'document-canvas.php' === $target && DocumentRootContext::canvas() !== ( $write['payload']['data'] ?? null ) ) ) {
+					// ssi-error-class: integrity
+					throw new InvalidArgumentException( 'static_site_importer_plan_write_target_invalid' );
+				}
+			}
 			$destination = Static_Site_Importer_Import_Destination::normalize( $args );
 			if ( is_wp_error( $destination ) ) {
+				if ( 'theme_ownership_conflict' === $destination->get_error_code() ) {
+					$state['preflight_error'] = $destination;
+				}
 				// ssi-error-class: propagated
 				throw new InvalidArgumentException( (string) $destination->get_error_code() );
 			}
@@ -266,6 +265,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					'runtime_capabilities'                 => array( 'asset_materialization' ),
 				)
 			);
+			$resolved = self::with_engine_write_provenance( $resolved );
 			if ( Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC === $strategy['strategy'] ) {
 				$projection = Static_Site_Importer_Classic_Theme_Projection::prepare_for_materialization( $args['classic_theme_projection'], $resolved );
 				if ( is_wp_error( $projection ) ) {
@@ -289,11 +289,11 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			}
 			$resolved = Static_Site_Importer_Theme_Screenshot::with_write( $resolved, $args );
 			$resolved = self::with_consumer_theme_scaffold( $resolved, $identity, $args );
-			$resolved = self::with_admin_bar_top_chrome( $resolved );
 			// Before entity bindings: they pair each template's serializations block by block.
 			$resolved = Static_Site_Importer_Footer_Overlay_Order::apply( $resolved );
 
-			$consent_css = Static_Site_Importer_Consent_Banner::stylesheet( $args['consent_banner'] ?? array() );
+			$consent_stylesheet = Static_Site_Importer_Entity_Materializer_Registry::operation( 'consent_banner_stylesheet' );
+			$consent_css        = null !== $consent_stylesheet ? $consent_stylesheet( '', $args['consent_banner'] ?? array() ) : '';
 			if ( '' !== $consent_css ) {
 				foreach ( $resolved['writes'] as &$write ) {
 					if ( in_array( $write['target_path'] ?? '', array( 'style.css', 'assets/css/editor-style.css' ), true ) ) {
@@ -367,6 +367,23 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		return 'prepared' === ( $prepared['status'] ?? '' ) ? self::admit_prepared( $prepared ) : $prepared;
 	}
 
+	/**
+	 * Admit theme-relative writes; the resolver checks the canonical PHP scaffold.
+	 *
+	 * Dot-files are admitted only through the static-extension allowlist, so the
+	 * importer's own source provenance JSON passes while server configuration
+	 * such as .htaccess or .user.ini does not.
+	 */
+	private static function valid_plan_write_target( mixed $target ): bool {
+		if ( ! is_string( $target ) || ! WordPressSitePlan::safePath( $target ) || str_contains( $target, '\\' ) || preg_match( '#[\x00-\x1f\x7f:]|[. ](?:/|$)#', $target ) ) {
+			return false;
+		}
+		if ( in_array( $target, array( 'functions.php', 'document-canvas.php' ), true ) ) {
+			return true;
+		}
+		return ( Static_Site_Importer_Content_Policy::is_static_path( $target ) || str_ends_with( $target, '.bin' ) ) && ! preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $target ) );
+	}
+
 	/** Add the importer-owned report targets before canonical destination preflight. */
 	public static function with_report_destinations( array $args ): array {
 		$theme_dir = trailingslashit( get_theme_root() ) . Static_Site_Importer_Site_Identity::sanitize_slug( (string) ( $args['slug'] ?? '' ) );
@@ -375,7 +392,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			$args['external_report_destinations'] = array();
 			return $args;
 		}
-		$reports = array( $theme_dir . '/static-site-importer-manifest.json' );
+		$reports = array( $theme_dir . '/' . Static_Site_Importer_Import_Destination::MANIFEST_FILE );
 		if ( ! empty( $args['write_theme_report_artifacts'] ) ) {
 			$reports = array_merge( $reports, array( $theme_dir . '/import-report.json', $theme_dir . '/import-validation-result.json', $theme_dir . '/finding-packets.json' ) );
 		}
@@ -508,7 +525,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 
 		$destination   = isset( $prepared['destination'] ) && is_array( $prepared['destination'] ) ? $prepared['destination'] : null;
 		$recheck_error = '';
-		$theme_root    = '';
 		if ( null !== $destination && Static_Site_Importer_Import_Destination::EXISTING_THEME === ( $destination['mode'] ?? '' ) ) {
 			// Mutable existing destinations are rechecked against the site's own
 			// active theme and companion publication root before writing.
@@ -523,9 +539,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 		if ( null === $destination ) {
 			$slug        = Static_Site_Importer_Site_Identity::sanitize_slug( (string) ( $args['slug'] ?? '' ) );
-			$theme_root  = get_theme_root();
 			$theme_uri   = trailingslashit( get_theme_root_uri() ) . $slug;
-			$theme_dir   = trailingslashit( $theme_root ) . $slug;
+			$theme_dir   = trailingslashit( get_theme_root() ) . $slug;
 			$destination = array(
 				'mode'               => Static_Site_Importer_Import_Destination::GENERATED_THEME,
 				'slug'               => $slug,
@@ -605,9 +620,18 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					// ssi-error-class: operational
 					throw new InvalidArgumentException( 'theme_destination_not_ready' );
 				}
-			} elseif ( ! is_dir( $theme_root ) || ! is_writable( $theme_root ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Revalidates the prepared native theme destination before mutation.
-				// ssi-error-class: operational
-				throw new InvalidArgumentException( 'theme_destination_not_ready' );
+			} else {
+				$rechecked = Static_Site_Importer_Import_Destination::normalize(
+					array(
+						'destination' => Static_Site_Importer_Import_Destination::GENERATED_THEME,
+						'slug'        => $slug,
+					)
+				);
+				if ( is_wp_error( $rechecked ) ) {
+					$state['preflight_error'] = $rechecked;
+					// ssi-error-class: propagated
+					throw new InvalidArgumentException( (string) $rechecked->get_error_code() );
+				}
 			}
 			if ( is_link( $theme_dir ) || ( file_exists( $theme_dir ) && ! is_dir( $theme_dir ) ) ) {
 				// ssi-error-class: integrity
@@ -705,16 +729,14 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				continue;
 			}
 
-			// The materializer is the consumer boundary: producer content_decision
-			// and declared post_type win. Consumer dated-meta / dated-route
-			// detection runs only when the producer defaulted the row to page.
+			// Supported producer declarations take precedence over date inference.
 			// Classification runs once here so the existing-match, conflict, and
 			// materialize paths read one value.
-			$classification                            = Static_Site_Importer_Document_Type_Classifier::classify( $page );
+			$classification                            = Static_Site_Importer_Document_Type_Classifier::classify( $page, $state['diagnostics'] );
 			$page['post_type']                         = $classification['post_type'];
 			$page['metadata']['detected_date']         = $classification['date'];
 			$page['metadata']['classification_signal'] = $classification['signal'];
-			$existing                                  = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'] );
+			$existing                                  = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'], Static_Site_Importer_Document_Type_Classifier::POST_TYPES );
 			$route_occupant                            = '' === trim( $route, '/' ) ? null : Static_Site_Importer_Route_Occupant::find( $route, $page['post_type'] );
 			if ( $existing && ( ! $route_occupant || (int) $route_occupant->ID === (int) $existing->ID ) ) {
 				$page = self::plan_existing_page( $state, $page, $existing, 'reconciliation_identity_match' );
@@ -728,26 +750,31 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			// overwrite decision; anything that predates the run still conflicts.
 			$dependency_created = $conflict && ! $default_content_seed && self::post_created_by_dependency_materialization( $conflict, $state['args'] );
 			if ( $conflict && ! $overwrite && ! self::post_belongs_to_run( $conflict, $import_run_id ) && ! $default_content_seed && ! $dependency_created ) {
-				$reason     = Static_Site_Importer_Default_Content::declined_adoption_reason( $state['default_content'], $conflict );
-				$message    = sprintf( 'Route %s is occupied by post %d (type %s, status %s); seed adoption declined: %s.', $route, $conflict->ID, $conflict->post_type, $conflict->post_status, $reason );
+				$message    = sprintf( 'Route %s is occupied.', $route );
 				$diagnostic = array(
-					'reason_code'              => 'post_conflict',
-					'route'                    => $route,
-					'post_id'                  => (int) $conflict->ID,
-					'post_type'                => $conflict->post_type,
-					'post_status'              => $conflict->post_status,
-					'declined_adoption_reason' => $reason,
+					'reason_code' => 'post_conflict',
+					'route'       => $route,
 				);
+				if ( function_exists( 'current_user_can' ) && current_user_can( 'read_post', (int) $conflict->ID ) ) {
+					$reason                 = Static_Site_Importer_Default_Content::declined_adoption_reason( $state['default_content'], $conflict );
+					$message                = sprintf( 'Route %s is occupied by post %d (type %s, status %s); seed adoption declined: %s.', $route, $conflict->ID, $conflict->post_type, $conflict->post_status, $reason );
+					$diagnostic            += array(
+						'post_id'                  => (int) $conflict->ID,
+						'post_type'                => $conflict->post_type,
+						'post_status'              => $conflict->post_status,
+						'declined_adoption_reason' => $reason,
+					);
+					$page['occupying_post'] = array(
+						'ID'     => (int) $conflict->ID,
+						'type'   => $conflict->post_type,
+						'status' => $conflict->post_status,
+						'title'  => $conflict->post_title,
+					);
+				}
 				// ssi-error-class: integrity
 				$state['conflict_messages'][] = $message;
 				$state['diagnostics'][]       = $diagnostic;
 				$page['action']               = 'conflict';
-				$page['occupying_post']       = array(
-					'ID'     => (int) $conflict->ID,
-					'type'   => $conflict->post_type,
-					'status' => $conflict->post_status,
-					'title'  => $conflict->post_title,
-				);
 				$suffix                       = 2;
 				$base                         = trailingslashit( dirname( rtrim( $route, '/' ) ) );
 				do {
@@ -784,7 +811,10 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 		// Capture before native gallery replacement, while stylesheet composition is
 		// still pending. Keep the same validated artifacts as product binding receipts.
-		self::capture_product_presentations( $state );
+		$capture = Static_Site_Importer_Entity_Materializer_Registry::operation( 'capture_page_presentations' );
+		if ( null !== $capture ) {
+			$capture( $state );
+		}
 		$overlay_writes = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, $state['args']['provider_layout_overlays'] ?? array() );
 		if ( is_wp_error( $overlay_writes ) ) {
 			// ssi-error-class: integrity
@@ -840,7 +870,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				continue;
 			}
 			$path = $state['theme_dir'] . '/' . $write['target_path'];
-			if ( ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $write['target_path'] ) ) {
+			if ( 0 === strcasecmp( $write['target_path'], Static_Site_Importer_Import_Destination::MANIFEST_FILE ) || ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $write['target_path'] ) ) {
 				// ssi-error-class: integrity
 				throw new InvalidArgumentException( 'unsafe_destination_path' );
 			}
@@ -853,7 +883,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				throw new InvalidArgumentException( 'file_conflict' );
 			}
 		}
-		// Overlay-only targets (per-form stylesheets) have no plan write to guard them.
+		// Overlay-only targets have no canonical plan write to guard them.
 		$planned_paths = array_map( static fn( array $write ): string => $state['theme_dir'] . '/' . (string) ( $write['target_path'] ?? '' ), $state['resolved']['writes'] );
 		foreach ( array_diff( array_map( 'strval', array_keys( $overlay_writes ) ), $planned_paths ) as $path ) {
 			$composed = $state['composed_theme_writes'][ $path ] ?? $overlay_writes[ $path ];
@@ -876,23 +906,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			if ( ! self::safe_external_report_destination( $path ) ) {
 				// ssi-error-class: operational
 				throw new InvalidArgumentException( 'report_destination_not_ready' );
-			}
-		}
-	}
-
-	/** Capture supported gallery geometry using the same identities as persistence. */
-	private static function capture_product_presentations( array &$state ): void {
-		$claims = Static_Site_Importer_Whole_Page_Handoff::admit( $state['ordered_pages'], $state['args']['whole_page_provider_results'] ?? array() );
-		foreach ( $claims['claims'] as $claim ) {
-			if ( 'product' !== ( $claim['result']['post_type'] ?? '' ) || empty( $claim['result']['product_data'] ) ) {
-				continue;
-			}
-			$presentations = array();
-			$page          = $claim['page'];
-			$identities    = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
-			Static_Site_Importer_Product_Field_Blocks::bind_document( (string) ( $page['materialized_block_markup'] ?? $page['resolved_block_markup'] ?? '' ), $claim['result']['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ), Static_Site_Importer_Product_Field_Blocks::source_css( $state ) );
-			foreach ( $presentations as $presentation ) {
-				$state['args']['provider_layout_overlays'][] = $presentation;
 			}
 		}
 	}
@@ -960,7 +973,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		foreach ( $archives as $source_path => $archive ) {
 			$route    = (string) $archive['route'];
 			$identity = $plan_pages[ $source_path ] ?? WordPressSitePlan::identity( 'page', (string) $source_path, $route );
-			$match    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $identity );
+			$match    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $identity, Static_Site_Importer_Document_Type_Classifier::POST_TYPES );
 			$conflict = '' === trim( $route, '/' ) ? null : Static_Site_Importer_Route_Occupant::find( $route, 'page' );
 			if ( $conflict && ( ! $match || (int) $match->ID !== (int) $conflict->ID ) && ! Static_Site_Importer_Default_Content::is_untouched_seed( $state['default_content'], $conflict ) ) {
 				if ( 'author' === $archive['kind'] ) {
@@ -1046,10 +1059,9 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				return 0 !== $group ? $group : (int) ( $right['occurrence'] ?? 0 ) <=> (int) ( $left['occurrence'] ?? 0 );
 			}
 		);
-		$seen          = array();
-		$part_patches  = array();
-		$page_patches  = array();
-		$archive_pages = array();
+		$seen         = array();
+		$part_patches = array();
+		$projection   = array();
 		foreach ( $bindings as $binding ) {
 			$selectors = $binding['superseded_runtime_selectors'] ?? array();
 			if ( ! is_array( $binding ) || 'static-site-importer/runtime-entity-binding/v1' !== ( $binding['schema'] ?? null ) || ! is_int( $binding['occurrence'] ?? null ) || $binding['occurrence'] < 1 || ! is_string( $binding['source_path'] ?? null ) || ! isset( $documents[ $binding['source_path'] ] ) || ! is_string( $binding['search_block_markup'] ?? null ) || '' === trim( $binding['search_block_markup'] ) || ! is_string( $binding['replacement_block_markup'] ?? null ) || '' === trim( $binding['replacement_block_markup'] ) || ! is_string( $binding['reconciliation_identity'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}$/', $binding['reconciliation_identity'] ) || isset( $seen[ $binding['reconciliation_identity'] ] ) || ! is_array( $selectors ) ) {
@@ -1086,17 +1098,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			);
 			if ( in_array( $group, array( 'templates', 'template_parts' ), true ) ) {
 				$part_patches[ $binding['source_path'] ][] = $patch;
-			} else {
-				$patch['replacement']                      = $binding['archive_replacement_block_markup'] ?? ( 'commerce_product_grid' === ( $binding['role'] ?? '' ) ? self::archive_grid_markup( $patch['replacement'] ) : $patch['replacement'] );
-				$page_patches[ $binding['source_path'] ][] = $patch;
 			}
-			if ( 'pages' === $group && in_array( $binding['role'] ?? '', array( 'commerce_listing', 'commerce_product_grid' ), true ) ) {
-				$source                   = $binding['source_path'];
-				$archive_pages[ $source ] = array(
-					'listing' => ( $archive_pages[ $source ]['listing'] ?? false ) || 'commerce_listing' === $binding['role'],
-					'count'   => max( $archive_pages[ $source ]['count'] ?? 0, (int) ( $binding['archive_product_count'] ?? 0 ) ),
-				);
-			}
+			$projection[] = array( $binding, $group, $patch );
 			$plan[ $group ][ $index ]['materialized_block_markup'] = substr( $content, 0, $position ) . $binding['replacement_block_markup'] . substr( $content, $position + strlen( $binding['search_block_markup'] ) );
 			$reports[ $binding['reconciliation_identity'] ]        = array(
 				'status'                           => 'prepared',
@@ -1117,24 +1120,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		foreach ( $part_patches as $source_path => $patches ) {
 			self::apply_template_part_binding_patches( $plan, $documents[ $source_path ]['index'], $patches, $documents[ $source_path ]['group'] );
 		}
-		// Prefer listing pages over grid-only pages, then the largest adopted grid
-		// and first source path, never processing order.
-		$archive_sources = array_keys( $archive_pages );
-		usort(
-			$archive_sources,
-			static function ( string $left, string $right ) use ( $archive_pages ): int {
-				$listing = $archive_pages[ $right ]['listing'] <=> $archive_pages[ $left ]['listing'];
-				if ( 0 !== $listing ) {
-					return $listing;
-				}
-				$count = $archive_pages[ $right ]['count'] <=> $archive_pages[ $left ]['count'];
-				return 0 !== $count ? $count : strcmp( $left, $right );
-			}
-		);
-		if ( array() !== $archive_sources ) {
-			$source_path = $archive_sources[0];
-			self::write_product_archive_template( $plan, $documents[ $source_path ]['index'], $page_patches[ $source_path ] );
-		}
+		$plan = Static_Site_Importer_Entity_Materializer_Registry::filter( 'bound_document_projection', $plan, $documents, $projection );
 		foreach ( $reports as &$report ) {
 			$document                            = $documents[ $report['source_path'] ];
 			$report['materialized_content_hash'] = hash( 'sha256', (string) ( $plan[ $document['group'] ][ $document['index'] ]['materialized_block_markup'] ?? $plan[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ) );
@@ -1196,7 +1182,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$targets = array();
 		if ( ! empty( $rules ) ) {
 			require_once __DIR__ . '/class-static-site-importer-redirects-manifest.php';
-			require_once __DIR__ . '/class-static-site-importer-redirection-materializer.php';
 			$aliases = Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths( $rules, array_column( $state['resolved']['pages'], 'source_path' ) );
 			foreach ( $aliases as $source => $paths ) {
 				foreach ( $paths as $path ) {
@@ -1219,7 +1204,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				}
 				continue;
 			}
-			$occupied = Static_Site_Importer_Redirection_Materializer::published_route_owner( $path );
+			$occupied = Static_Site_Importer_Route_Occupant::published_route_owner( $path );
 			$owned    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'] );
 			if ( $occupied && ( ! $owned || (int) $occupied->ID !== (int) $owned->ID ) ) {
 				// ssi-error-class: integrity
@@ -1335,7 +1320,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	 * @param array<string,mixed>                                                $plan    Resolved site plan.
 	 * @param array<int,array{offset:int|null,search:string,replacement:string}> $patches Bindings applied to the document.
 	 */
-	private static function splice_canonical_markup( array $plan, string $resolved, string $canonical, array $patches ): string {
+	public static function splice_canonical_markup( array $plan, string $resolved, string $canonical, array $patches ): string {
 		$tokens           = array_flip( \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::references( $plan['reference_tokens'] ?? array(), (string) ( $plan['resolution']['theme_uri'] ?? '' ), $plan['resolution']['attachment_resolutions'] ?? array() ) );
 		$resolved_ranges  = ( new BlockMarkupIndex( $resolved ) )->ranges();
 		$canonical_ranges = ( new BlockMarkupIndex( $canonical ) )->ranges();
@@ -1363,106 +1348,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			$canonical = substr( $canonical, 0, $splice['offset'] ) . $splice['replacement'] . substr( $canonical, $splice['offset'] + $splice['length'] );
 		}
 		return $canonical;
-	}
-
-	/** Use the main archive query without changing the grid's wrapper or cards. */
-	private static function archive_grid_markup( string $markup ): string {
-		return (string) preg_replace_callback(
-			'/<!-- wp:woocommerce\/product-collection\s+(\{.*?\})\s+-->/s',
-			static function ( array $matches ): string {
-				$attrs                     = json_decode( $matches[1], true );
-				$attrs['query']['inherit'] = true;
-				$attrs['query']['pages']   = 0;
-				$attrs['collection']       = 'woocommerce/product-collection/product-catalog';
-				unset( $attrs['query']['woocommerceHandPickedProducts'] );
-				return '<!-- wp:woocommerce/product-collection ' . serialize_block_attributes( $attrs ) . ' -->';
-			},
-			$markup
-		);
-	}
-
-	/**
-	 * Write the page that holds a store listing or grid as the theme's product archive
-	 * template: the page template with the page's own blocks in place of its
-	 * content, so WooCommerce's shop archive renders the imported listing.
-	 * A theme without a page template has no archive design to derive.
-	 *
-	 * @param array<string,mixed>                                                $plan    Resolved plan.
-	 * @param int|string                                                         $index   Page index.
-	 * @param array<int,array{offset:int|null,search:string,replacement:string}> $patches Bindings applied to the page.
-	 * @throws InvalidArgumentException When archive assets cannot be resolved.
-	 */
-	private static function write_product_archive_template( array &$plan, int|string $index, array $patches ): void {
-		// The plan assigns a template slug; its shell is the `templates/<slug>.html` write.
-		$page            = $plan['pages'][ $index ];
-		$assigned        = (string) ( $page['metadata']['post_meta']['_wp_page_template'] ?? '' );
-		$template_target = 1 === preg_match( '/^[a-z0-9][a-z0-9_-]*$/', $assigned ) && 'default' !== $assigned ? 'templates/' . $assigned . '.html' : 'templates/page.html';
-		$template        = null;
-		$existing        = null;
-		foreach ( $plan['writes'] ?? array() as $write_index => $candidate ) {
-			$target = is_array( $candidate ) ? ( $candidate['target_path'] ?? null ) : null;
-			if ( $template_target === $target && 'utf8' === ( $candidate['payload']['encoding'] ?? null ) && is_string( $candidate['canonical_payload'] ?? null ) ) {
-				$template = $candidate['canonical_payload'];
-			}
-			if ( Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE === $target ) {
-				$existing = $write_index;
-			}
-		}
-		if ( null === $template ) {
-			return;
-		}
-		// Theme files publish like every other template write: the canonical
-		// (token-bearing) page markup in the page template's canonical shell,
-		// resolved through the plan's portable template projection. The page's
-		// resolved markup holds build-host Media Library and theme URLs, which
-		// only the database search-replace rewrites on export.
-		$content = self::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches );
-		$count   = 0;
-		$markup  = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
-		if ( 1 !== $count || '' === $content ) {
-			return;
-		}
-		// The source page's portable identity travels with the template as block
-		// metadata on its first block, never a destination-specific post ID.
-		$identity = (string) ( $page['reconciliation_identity'] ?? '' );
-		if ( 1 === preg_match( '/^[a-f0-9]{64}$/', $identity ) ) {
-			$markup = (string) preg_replace_callback(
-				'/<!-- wp:([a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?)(?:\s+(\{.*?\}))?\s+(\/)?-->/s',
-				static function ( array $matches ) use ( $identity ): string {
-					$attrs = '' !== ( $matches[2] ?? '' ) ? json_decode( $matches[2], true ) : array();
-					$attrs = is_array( $attrs ) ? $attrs : array();
-					$attrs['metadata'][ Static_Site_Importer_Product_Grid_Runtime::ARCHIVE_DOCUMENT_KEY ] = $identity;
-					return '<!-- wp:' . $matches[1] . ' ' . serialize_block_attributes( $attrs ) . ' ' . ( $matches[3] ?? '' ) . '-->';
-				},
-				$markup,
-				1
-			);
-		}
-		try {
-			$published = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::resolveWritePayload( $markup, $plan['reference_tokens'] ?? array(), (string) ( $plan['resolution']['theme_uri'] ?? '' ), Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE, $plan['resolution']['attachment_resolutions'] ?? array() );
-		} catch ( InvalidArgumentException $error ) {
-			// The plan's own reference table must cover every token it emitted.
-			// ssi-error-class: integrity
-			throw new InvalidArgumentException( 'product_archive_asset_token_unresolved', 0, $error ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the internal resolver exception, not browser output.
-		}
-		$write = array(
-			'kind'                    => 'theme_template',
-			'source_path'             => (string) $page['source_path'],
-			'target_path'             => Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE,
-			'payload'                 => array(
-				'encoding' => 'utf8',
-				'data'     => $published,
-			),
-			'payload_hash'            => hash( 'sha256', $published ),
-			'canonical_payload'       => $markup,
-			'canonical_payload_hash'  => hash( 'sha256', $markup ),
-			'reconciliation_identity' => hash( 'sha256', 'theme-template:' . Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE ),
-		);
-		if ( null === $existing ) {
-			$plan['writes'][] = $write;
-		} else {
-			$plan['writes'][ $existing ] = $write;
-		}
 	}
 
 	/**
@@ -1780,7 +1665,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			return false; }
 		$manifest = $theme_dir . '/static-site-importer-manifest.json';
 		$data     = is_file( $manifest ) ? json_decode( (string) file_get_contents( $manifest ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads importer-owned run manifest for batch reconciliation.
-		return is_array( $data ) && ( $data['import_run_id'] ?? '' ) === $import_run_id;
+		return is_array( $data ) && ( $data['import_run_hash'] ?? '' ) === hash( 'sha256', $import_run_id );
 	}
 
 	/**

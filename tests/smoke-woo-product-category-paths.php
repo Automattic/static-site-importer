@@ -70,7 +70,7 @@ if ( $hp instanceof WP_Term && $dell instanceof WP_Term ) {
 	$assert( has_term( $hp_brand->term_id, 'product_cat', (int) $ids[ 'hp-' . $run ] ), 'products-join-every-category-along-their-path' );
 
 	// A category route without a captured page links to its seeded archive; an unseeded trail stays unresolved.
-	$category_routes = Static_Site_Importer_Route_Link_Rewriter::product_category_routes(
+	$category_routes = Static_Site_Importer_Woo_Routes::product_category_routes(
 		array(
 			array(
 				'path'         => array( $root, 'Dell', 'SAS' ),

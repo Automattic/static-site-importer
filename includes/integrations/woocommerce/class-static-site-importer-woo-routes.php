@@ -1,0 +1,157 @@
+<?php
+/**
+ * Resolve native store destinations for captured source routes.
+ *
+ * @package StaticSiteImporter
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+final class Static_Site_Importer_Woo_Routes {
+	/**
+	 * Each catalog category's source route mapped to its seeded product category archive.
+	 *
+	 * @param array<int,array{path:array<int,string>,source_route:string}> $categories Content-index catalog categories.
+	 * @return array<string,string> Normalized source route => relative term link.
+	 */
+	public static function product_category_routes( array $categories ): array {
+		$routes = array();
+		if ( ! class_exists( 'Static_Site_Importer_Woo_Product_Seeder' ) ) {
+			return $routes;
+		}
+		foreach ( $categories as $category ) {
+			$route   = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $category['source_route'] );
+			$term_id = '' === $route ? 0 : Static_Site_Importer_Woo_Product_Seeder::category_term_id( $category['path'] );
+			$link    = $term_id > 0 ? get_term_link( $term_id, 'product_cat' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+
+	/**
+	 * Brand listing routes mapped to their seeded `product_brand` archives.
+	 *
+	 * @param array<int,array{name:string,source_route:string}> $brands Declared brands.
+	 * @return array<string,string>
+	 */
+	public static function product_brand_routes( array $brands ): array {
+		$routes = array();
+		if ( ! function_exists( 'taxonomy_exists' ) || ! taxonomy_exists( 'product_brand' ) ) {
+			return $routes;
+		}
+		foreach ( $brands as $brand ) {
+			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $brand['source_route'] );
+			$term  = '' === $route ? null : term_exists( $brand['name'], 'product_brand' );
+			$link  = is_array( $term ) ? get_term_link( (int) $term['term_id'], 'product_brand' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+
+	/**
+	 * Store page routes mapped to the destination store's cart and account pages.
+	 *
+	 * The conventional `/cart` and `/account` routes are always included; a
+	 * producer adds its platform's own (BigCommerce `/cart.php`, for one).
+	 *
+	 * @param array<int,array{role:string,route:string}> $pages Declared store pages.
+	 * @return array<string,string>
+	 */
+	public static function store_page_routes( array $pages ): array {
+		$routes = array();
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $routes;
+		}
+		$pages[] = array(
+			'role'  => 'cart',
+			'route' => '/cart',
+		);
+		$pages[] = array(
+			'role'  => 'account',
+			'route' => '/account',
+		);
+		foreach ( $pages as $page ) {
+			if ( 'add_to_cart' === $page['role'] ) {
+				continue;
+			}
+			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $page['route'] );
+			$id    = (int) wc_get_page_id( 'account' === $page['role'] ? 'myaccount' : 'cart' );
+			if ( '' !== $route && $id > 0 ) {
+				$routes[ $route ] = wp_make_link_relative( (string) get_permalink( $id ) );
+			}
+		}
+		return $routes;
+	}
+
+
+	/**
+	 * Add-to-cart links that name a product by its source id
+	 * (`/cart.php?product_id=7`) add the seeded product through the store's cart.
+	 *
+	 * @param array<int,array{role:string,route:string,product_parameter?:string}> $pages   Store pages from the content index.
+	 * @param array<int,array<string,mixed>>                                         $reports Materialized entity reports.
+	 * @return array<string,string> Query-qualified source routes to local add-to-cart links.
+	 */
+	public static function add_to_cart_routes( array $pages, array $reports ): array {
+		$routes = array();
+		$cart   = function_exists( 'wc_get_page_id' ) ? (int) wc_get_page_id( 'cart' ) : 0;
+		if ( $cart <= 0 ) {
+			return $routes;
+		}
+		$products = array();
+		foreach ( $reports as $report ) {
+			foreach ( $report['products'] ?? array() as $product ) {
+				if ( (int) ( $product['id'] ?? 0 ) > 0 && is_string( $product['source_id'] ?? null ) ) {
+					$products[ $product['source_id'] ] = (int) $product['id'];
+				}
+			}
+		}
+		foreach ( $pages as $page ) {
+			$route     = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $page['route'] );
+			$parameter = $page['product_parameter'] ?? '';
+			if ( 'add_to_cart' !== $page['role'] || '' === $route || '' === $parameter ) {
+				continue;
+			}
+			foreach ( $products as $source_id => $id ) {
+				$routes[ $route . '?' . $parameter . '=' . $source_id ] = wp_make_link_relative( add_query_arg( 'add-to-cart', $id, (string) get_permalink( $cart ) ) );
+			}
+		}
+		return $routes;
+	}
+
+
+	/** Add native listing destinations for captured taxonomy routes. */
+	public static function listing_routes( array $routes, array $args ): array {
+		return $routes + self::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
+			+ self::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
+	}
+
+	/** Add native store pages and source cart actions. */
+	public static function action_routes( array $routes, array $args ): array {
+		$pages = (array) ( $args['store_pages'] ?? array() );
+		return $routes + self::store_page_routes( $pages ) + self::add_to_cart_routes( $pages, $args['materialized_entity_reports'] ?? array() );
+	}
+
+	/** Translate a captured catalog search when the native store is available. */
+	public static function destination( ?string $destination, string $route, string $suffix ): ?string {
+		if ( '/search' === $route && function_exists( 'wc_get_page_id' ) ) {
+			parse_str( ltrim( $suffix, '?' ), $query );
+			return wp_make_link_relative( home_url( '/?s=' . rawurlencode( is_string( $query['q'] ?? null ) ? $query['q'] : '' ) . '&post_type=product' ) );
+		}
+		return $destination;
+	}
+
+	/** Add the native shop route when the plan materialized products. */
+	public static function scorecard( array $plan, array $types, callable $page_path ): array {
+		if ( function_exists( 'get_option' ) && in_array( 'product', $types, true ) ) {
+			$plan['shop'] = $page_path( get_option( 'woocommerce_shop_page_id' ) );
+		}
+		return $plan;
+	}
+}

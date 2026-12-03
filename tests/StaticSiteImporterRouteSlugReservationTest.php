@@ -54,7 +54,6 @@ class StaticSiteImporterRouteSlugReservationTest extends WP_UnitTestCase {
 					'capability'           => 'shop',
 					'provider'             => 'route-fixture-shop',
 					'entity_collection'    => 'products',
-					'rollback_contract_id' => 'test/route-fixture-shop/v1',
 					'validator'            => static fn( array $manifest ): array => array(
 						'products' => $manifest['products'] ?? array(),
 						'errors'   => array(),

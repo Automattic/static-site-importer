@@ -31,15 +31,10 @@ function is_wp_error( mixed $value ): bool {
 function wp_json_encode( mixed $value ): string|false {
 	return json_encode( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
 }
-function apply_filters( string $hook, mixed $value ): mixed {
-	foreach ( $GLOBALS['ssi_test_filters'][ $hook ] ?? array() as $callback ) {
-		$value = $callback( $value );
-	}
-	return $value;
-}
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 
 $failures   = array();
@@ -154,15 +149,14 @@ unset( $unanchored['bindings'] );
 $assert( array() === Static_Site_Importer_Commerce_Manifest_Validator::validate_carts_manifest( array( 'carts' => array( $unanchored ) ) )['carts'], 'validator-rejects-a-cart-without-an-anchor' );
 
 // --- 5. A shop provider with no cart adapter leaves the optional cart as a warning.
-$GLOBALS['ssi_test_filters']['static_site_importer_entity_materializers'][] = static function ( array $adapters ): array {
+add_filter( 'static_site_importer_entity_materializers', static function ( array $adapters ): array {
 	$alternate                         = $adapters['woocommerce_simple_product'];
 	$alternate['id']                   = 'alternate_shop_products';
 	$alternate['provider']             = 'alternate-shop';
-	$alternate['rollback_contract_id'] = 'static-site-importer/alternate-shop-rollback/v1';
 	$adapters[ $alternate['id'] ]      = $alternate;
 	return $adapters;
-};
-$GLOBALS['ssi_test_filters']['ssi_shop_plugin'][] = static fn(): string => 'alternate-shop';
+} );
+add_filter( 'ssi_shop_plugin', static fn(): string => 'alternate-shop' );
 $alternate_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $plan, array() );
 $assert( 'alternate_shop_products' === ( Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( 'shop' )['id'] ?? '' ), 'alternate-provider-serves-the-shop-capability' );
 $assert( ! is_wp_error( $alternate_lifecycle ) && ! isset( $alternate_lifecycle['entities'][ $cart_id ] ), 'alternate-provider-does-not-plan-the-cart', is_wp_error( $alternate_lifecycle ) ? $alternate_lifecycle->get_error_message() : '' );

@@ -22,10 +22,24 @@ if ( ! is_readable( $ssi_wp_root . '/wp-load.php' ) || ! is_readable( $ssi_wp_ro
 	$assert( str_contains( $page_markup, '"inherit":false' ), 'page-does-not-inherit-the-page-query' );
 	$assert( str_contains( $page_markup, '"woocommerceHandPickedProducts":[21,22]' ) && str_contains( $page_markup, '"orderBy":"post__in"' ), 'page-products-follow-source-order' );
 	$page_blocks = parse_blocks( $page_markup );
-	$collection  = $page_blocks[1]['attrs'] ?? array();
+	$collection  = $page_blocks[1]['innerBlocks'][0]['attrs'] ?? array();
 	$assert( 'woocommerce/product-collection/hand-picked' === ( $collection['collection'] ?? null ) && 2 === ( $collection['query']['perPage'] ?? null ) && 1 === ( $collection['query']['pages'] ?? null ), 'page-uses-one-hand-picked-collection' );
 	$assert( str_contains( $page_markup, $category ) && str_contains( $page_markup, 'data-sort' ) && str_contains( $page_markup, 'staticSiteImporterListingControl' ) && str_contains( $page_markup, $count ), 'page-keeps-source-controls' );
 	$assert( str_contains( $data, '"inherit":true' ) && ! str_contains( $data, 'woocommerceHandPickedProducts' ), 'archive-keeps-inheriting-query' );
+
+	// Older bindings have no dedicated archive markup. Convert the page grid
+	// without changing the page or the saved card template.
+	$legacy_bindings            = $bindings;
+	$legacy_bindings[0]['role'] = 'commerce_product_grid';
+	unset( $legacy_bindings[0]['archive_replacement_block_markup'] );
+	$legacy_plan        = $plan;
+	$legacy_reports     = array();
+	$legacy_diagnostics = array();
+	Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $legacy_plan, $legacy_bindings, $legacy_reports, $legacy_diagnostics );
+	$legacy_archive = current( array_filter( $legacy_plan['writes'], static fn ( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
+	$legacy_markup  = $legacy_archive['payload']['data'] ?? '';
+	$assert( str_contains( $legacy_markup, '"inherit":true' ) && str_contains( $legacy_markup, '"pages":0' ) && ! str_contains( $legacy_markup, 'woocommerceHandPickedProducts' ), 'legacy-archive-grid-switches-to-the-main-query' );
+	$assert( ( $legacy_plan['pages'][0]['materialized_block_markup'] ?? '' ) === $page_markup, 'legacy-archive-conversion-does-not-edit-page-grid' );
 
 	// Empty seeded ids preserve the previous archive-style page fallback.
 	$missing_grid                  = $owned;
@@ -107,6 +121,7 @@ foreach ( $names as $key => $name ) {
 	// Alpha carries a prior menu order the import must restore on rollback.
 	$product->set_menu_order( 'a' === $key ? 3 : 0 );
 	$product->set_category_ids( array( (int) $term['term_id'] ) );
+	$product->update_meta_data( Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY, '1' );
 	$ids[ $key ]   = (int) $product->save();
 	$slugs[ $key ] = get_post_field( 'post_name', $ids[ $key ] );
 }

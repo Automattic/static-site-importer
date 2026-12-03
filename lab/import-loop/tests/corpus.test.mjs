@@ -48,11 +48,14 @@ test('an unmeasured corpus replay leaves the pull request pending, not failed', 
 
 test('A pull request is replayed only when it changes a candidate path', async () => {
   const { touchesCandidate } = await import('../corpus-pr.mjs');
-  const importer = ['static-site-importer.php', 'includes'];
+  const { readFileSync } = await import('node:fs');
+  const importer = JSON.parse(readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
   for (const [files, replayed] of [
     [[{ path: 'lab/import-loop/editor.mjs' }], false], // SSI#3282: a check change, measured as noise
     [[{ path: 'includes/class-importer.php' }, { path: 'tests/x.php' }], true],
     [[{ path: 'static-site-importer.php' }], true],
+    [[{ path: 'composer.json' }], true],
+    [[{ path: 'composer.lock' }], true],
     [[{ path: 'includes-extra/x.php' }], false],
   ]) assert.equal(touchesCandidate(files, importer), replayed);
 });

@@ -9,6 +9,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
+
 /** Journals pre-write state and rolls failed or deferred materialization receipts back. */
 final class Static_Site_Importer_Persistence_Journal {
 	/** Journal a post before any insert/update so failed theme writes restore it exactly enough for SSI ownership. */
@@ -40,7 +45,12 @@ final class Static_Site_Importer_Persistence_Journal {
 		);
 	}
 
-	/** Journal original file bytes before atomic replacement. */
+	/**
+	 * Journal original file bytes before atomic replacement.
+	 *
+	 * @param array<string,mixed> $state Materialization state.
+	 * @param string              $path  File path.
+	 */
 	public static function journal_file( array &$state, string $path ): void {
 		if ( isset( $state['rollback']['files'][ $path ] ) ) {
 			return; }
@@ -61,7 +71,7 @@ final class Static_Site_Importer_Persistence_Journal {
 		if ( '' !== $stylesheet ) {
 			self::journal_option( $state, 'theme_mods_' . $stylesheet );
 		}
-		foreach ( array( 'stylesheet', 'template', 'show_on_front', 'page_on_front', 'use_smilies', 'sharing-options', 'disabled_likes', 'blogname', 'blogdescription', 'site_icon', 'site_logo', 'WPLANG' ) as $option ) {
+		foreach ( Static_Site_Importer_Entity_Materializer_Registry::filter( 'journal_site_options', array( 'stylesheet', 'template', 'show_on_front', 'page_on_front', 'use_smilies', 'blogname', 'blogdescription', 'site_icon', 'site_logo', 'WPLANG' ) ) as $option ) {
 			self::journal_option( $state, $option );
 		}
 	}

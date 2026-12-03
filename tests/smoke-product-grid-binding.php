@@ -66,9 +66,11 @@ if ( ! function_exists( 'serialize_blocks' ) ) {
 	exit( 1 );
 }
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-runtime-entity-binding-validation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-loss-classes.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-handoff-contract.php';
@@ -216,9 +218,9 @@ foreach ( array( 'apex-dynamics', 'solaris-ring', 'prism-wave' ) as $slug ) {
 $assert( array( array( 'schema' => 'generic/block-binding/v1', 'source_path' => 'website/browse.html', 'search_block_markup' => 'x', 'occurrence' => 1, 'role' => 'commerce_controls' ) ) === $by_slug['already-bound']['bindings'], 'bridge-leaves-a-compiler-bound-declaration-untouched' );
 $assert( ! isset( $by_slug['lone-item']['bindings'] ), 'bridge-leaves-an-unanchorable-declaration-unbound' );
 
-// --- 5. validate_woo_products_manifest() accepts the new shared-anchor role
+// --- 5. Portable validation accepts the new shared-anchor role
 
-$validated = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+$validated = Static_Site_Importer_Product_Manifest_Validator::validate(
 	array(
 		'schema_version' => 1,
 		'products'       => array(
@@ -345,7 +347,7 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-quality-
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-import-report.php';
 
 $grid_diagnostic                            = $diagnostics[0];
-list( $grid_identity, $grid_fallback_hash ) = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/browse.html', 'ul.products' );
+list( $grid_identity, $grid_fallback_hash ) = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', 'website/browse.html', 'ul.products' );
 $grid_binding_row                           = array(
 	'schema'                           => 'static-site-importer/runtime-entity-binding/v1',
 	'status'                           => 'completed',
@@ -609,7 +611,8 @@ $mixed_bindings  = Static_Site_Importer_Entity_Materializer_Registry::block_bind
 $assert( is_array( $mixed_bindings ) && 2 === count( $mixed_bindings ), 'mixed-grid-resolves-one-grid-and-the-off-grid-controls' );
 $mixed_shop = array_values( array_filter( is_array( $mixed_bindings ) ? $mixed_bindings : array(), static fn( array $binding ): bool => 'website/shop.html' === $binding['source_path'] ) );
 $assert( 1 === count( $mixed_shop ) && str_contains( (string) ( $mixed_shop[0]['replacement_block_markup'] ?? '' ), '"woocommerceHandPickedProducts":[501,502,503]' ), 'mixed-grid-collection-hand-picks-every-card-including-the-nested-one' );
-$assert( 1 === count( $mixed_shop ) && $mixed_grid === ( $mixed_shop[0]['selector'] ?? '' ) && Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/shop.html', $mixed_grid )[0] === ( $mixed_shop[0]['fallback_reconciliation_identity'] ?? '' ), 'mixed-grid-collection-receipt-joins-its-anchorless-grid-finding' );
+$expected_grid_receipt = array( $mixed_grid, Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', 'website/shop.html', $mixed_grid )[0] );
+$assert( 1 === count( $mixed_shop ) && array( $mixed_shop[0]['selector'] ?? '', $mixed_shop[0]['fallback_reconciliation_identity'] ?? '' ) === $expected_grid_receipt, 'mixed-grid-collection-receipt-joins-its-anchorless-grid-finding' );
 
 // The same link-only product also sits in a mixed grid on a later page, at
 // another container. The product is declared once, with the selectors of its
@@ -636,7 +639,8 @@ $repeat_joined   = $repeat_bound['entities']['products-declaration']['manifest']
 $assert( $repeat_grid === $repeat_joined, 'repeat-collection-member-joins-the-later-pages-grid-by-its-card-anchor', $repeat_joined );
 $repeat_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $repeat_bound, $mixed_reports );
 $repeat_living   = array_values( array_filter( is_array( $repeat_bindings ) ? $repeat_bindings : array(), static fn( array $binding ): bool => 'website/living.html' === $binding['source_path'] ) );
-$assert( 1 === count( $repeat_living ) && $repeat_grid === ( $repeat_living[0]['selector'] ?? '' ) && Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/living.html', $repeat_grid )[0] === ( $repeat_living[0]['fallback_reconciliation_identity'] ?? '' ), 'repeat-collection-member-receipt-joins-the-later-pages-grid-finding', (string) wp_json_encode( array_column( $repeat_living, 'selector' ) ) );
+$expected_grid_receipt = array( $repeat_grid, Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', 'website/living.html', $repeat_grid )[0] );
+$assert( 1 === count( $repeat_living ) && array( $repeat_living[0]['selector'] ?? '', $repeat_living[0]['fallback_reconciliation_identity'] ?? '' ) === $expected_grid_receipt, 'repeat-collection-member-receipt-joins-the-later-pages-grid-finding', (string) wp_json_encode( array_column( $repeat_living, 'selector' ) ) );
 $repeat_shop = array_values( array_filter( is_array( $repeat_bindings ) ? $repeat_bindings : array(), static fn( array $binding ): bool => 'website/shop.html' === $binding['source_path'] ) );
 $assert( 1 === count( $repeat_shop ) && $mixed_grid === ( $repeat_shop[0]['selector'] ?? '' ), 'repeat-collection-member-first-pages-grid-still-joins-by-container' );
 
@@ -652,7 +656,7 @@ $assert( 1 === count( $repeat_shop ) && $mixed_grid === ( $repeat_shop[0]['selec
 // that only partly overlaps the grid, or claims the grid's own range, still
 // conflicts.
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-cart-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-cart-materializer.php';
 
 $dialog_card   = static fn( string $name ): string => '<!-- wp:group {"tagName":"article"} --><article class="wp-block-group"><!-- wp:paragraph --><p>' . $name . '</p><!-- /wp:paragraph --><!-- wp:group {"tagName":"dialog"} --><dialog class="wp-block-group"><!-- wp:paragraph --><p>Your bag holds ' . $name . '</p><!-- /wp:paragraph --></dialog><!-- /wp:group --></article><!-- /wp:group -->';
 $dialog_view   = static fn( string $name ): string => '<!-- wp:group {"tagName":"dialog"} --><dialog class="wp-block-group"><!-- wp:paragraph --><p>Your bag holds ' . $name . '</p><!-- /wp:paragraph --></dialog><!-- /wp:group -->';
@@ -741,7 +745,7 @@ foreach (
 
 // The grid's completed receipt proves each card's cart-view finding, which
 // it replaced whole; a cart-view finding outside the grid stays unresolved.
-list( $dialog_identity, $dialog_hash ) = Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', 'website/shop.html', $dialog_grid );
+list( $dialog_identity, $dialog_hash ) = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', 'website/shop.html', $dialog_grid );
 $dialog_grid_row                       = array_merge(
 	$grid_binding_row,
 	array(

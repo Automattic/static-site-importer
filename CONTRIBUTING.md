@@ -55,7 +55,7 @@ The command resolves the requested ref once, archives `php-transformer/` and `fi
 | `node tools/run-wordpress-runtime-test.mjs <test>` | Runs one `wordpress-runtime` test. |
 | `php tests/<smoke>.php` | Runs one PHP smoke directly. |
 
-Focused scripts in `package.json` cover subsystems, for example `test:runtime-package`, `test:site-plan-materializer`, `test:companion-plugin`, `test:fixture-matrix`, `test:editor-presentation-browser`, `test:playground-launch` and `test:validation`. Disposable-runtime acceptance runners are listed in [Runtime acceptance](docs/lab/runtime-acceptance.md).
+Focused scripts in `package.json` cover subsystems, for example `test:runtime-package`, `test:companion-plugin`, `test:fixture-matrix`, `test:editor-presentation-browser`, `test:playground-launch` and `test:validation`. Run a focused site-plan materializer smoke directly with `php tests/smoke-site-plan-materializer-<area>.php`. Disposable-runtime acceptance runners are listed in [Runtime acceptance](docs/lab/runtime-acceptance.md).
 
 ### Adding a test
 
@@ -89,7 +89,7 @@ Use a disposable test WordPress installation; these setup commands change its in
 
 ### Error classification
 
-Every `new WP_Error(` and `throw new` in `includes/*.php` is classified in `tests/fixtures/error-classification.json`, and `php tests/smoke-error-classification.php` fails on any site that is not. Classes are `integrity` (paths, containment, permissions, digests, identity, producer contracts), `operational` (size, time, memory, runtime availability), `representability` (source content this layer cannot express, with a `unit` of `item`, `block`, `page`, `route` or `asset`), `propagated` (an error from another layer passed through) and `programmer`.
+Every `new WP_Error(` and `throw new` in `includes/*.php` and `includes/integrations/*/*.php` is classified in `tests/fixtures/error-classification.json`, and `php tests/smoke-error-classification.php` fails on any site that is not. Classes are `integrity` (paths, containment, permissions, digests, identity, producer contracts), `operational` (size, time, memory, runtime availability), `representability` (source content this layer cannot express, with a `unit` of `item`, `block`, `page`, `route` or `asset`), `propagated` (an error from another layer passed through) and `programmer`.
 
 - A `WP_Error` with a literal code is registered by its code.
 - A computed code, or any `throw new`, is registered as `<file>#<normalized expression>` and needs a comment on its line or the line above:

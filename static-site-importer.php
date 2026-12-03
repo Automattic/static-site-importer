@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Static Site Importer
  * Description: Materialize compiled website artifacts into WordPress block and classic themes.
- * Version: 1.42.28
+ * Version: 1.44.19
  * Author: Chris Huber
  * Requires at least: 7.1
  * Requires PHP: 8.3
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'STATIC_SITE_IMPORTER_PATH', plugin_dir_path( __FILE__ ) );
 define( 'STATIC_SITE_IMPORTER_URL', plugin_dir_url( __FILE__ ) );
-define( 'STATIC_SITE_IMPORTER_VERSION', '1.42.28' );
+define( 'STATIC_SITE_IMPORTER_VERSION', '1.44.19' );
 
 $static_site_importer_autoload = STATIC_SITE_IMPORTER_PATH . 'vendor/autoload.php';
 if ( is_readable( $static_site_importer_autoload ) ) {
@@ -83,9 +83,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-plugin-materializer.php',
 	'class-static-site-importer-dependency-manager.php',
 	'class-static-site-importer-entity-materializer-registry.php',
-	'class-static-site-importer-commerce-manifest-validator.php',
 	'class-static-site-importer-form-manifest-validator.php',
-	'class-static-site-importer-product-fallback-reconciler.php',
 	'class-static-site-importer-public-error-projection.php',
 	'class-static-site-importer-entity-compensation.php',
 	'class-static-site-importer-runtime-entity-binding-validation.php',
@@ -93,22 +91,14 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-asset-reporter.php',
 	'class-static-site-importer-document-metadata-reporter.php',
 	'class-static-site-importer-route-document-metadata.php',
-	'class-static-site-importer-internal-link-runtime.php',
 	'class-static-site-importer-source-route.php',
 	'class-static-site-importer-redirects-manifest.php',
 	'class-static-site-importer-route-head-metadata.php',
 	'class-static-site-importer-protected-page-policy.php',
 	'class-static-site-importer-stylesheet-materializer.php',
 	'class-static-site-importer-form-presentation-overlay.php',
-	'class-static-site-importer-woo-product-seeder.php',
-	'class-static-site-importer-jetpack-forms-runtime.php',
-	'class-static-site-importer-jetpack-donations.php',
-	'class-static-site-importer-form-textarea-rows.php',
-	'class-static-site-importer-form-field-markup.php',
 	'class-static-site-importer-form-presentation-descriptor.php',
 	'class-static-site-importer-form-presentation.php',
-	'class-static-site-importer-form-seeder.php',
-	'class-static-site-importer-external-metric-runtime.php',
 	'class-static-site-importer-provider-submission-evidence.php',
 	'class-static-site-importer-product-handoff-contract.php',
 	'class-static-site-importer-diagnostic-loss-classes.php',
@@ -156,10 +146,6 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-block-document-reporter.php',
 	'class-static-site-importer-theme-generator.php',
 	'class-static-site-importer-provider-presentation.php',
-	'class-static-site-importer-commerce-presentation.php',
-	'class-static-site-importer-product-grid-runtime.php',
-	'class-static-site-importer-woo-product-grid-materializer.php',
-	'class-static-site-importer-woo-product-listing-materializer.php',
 	'class-static-site-importer-direct-artifact-import.php',
 	'class-static-site-importer-compiler-limits.php',
 	'class-static-site-importer-quality-count-keys.php',
@@ -179,16 +165,17 @@ foreach ( $static_site_importer_includes as $static_site_importer_include ) {
 	require_once STATIC_SITE_IMPORTER_PATH . 'includes/' . $static_site_importer_include;
 }
 
+require_once STATIC_SITE_IMPORTER_PATH . 'includes/integrations/load.php';
+
 Static_Site_Importer_Direct_Artifact_Import::register_cleanup();
 register_deactivation_hook( __FILE__, array( Static_Site_Importer_Direct_Artifact_Import::class, 'unschedule_cleanup' ) );
 
 Static_Site_Importer_Figma_Import::register_default_zstd_decoder();
 Static_Site_Importer_Entity_Materializer_Registry::register_presentations();
-Static_Site_Importer_Form_Seeder::register_runtime_bootstrap();
+Static_Site_Importer_Entity_Materializer_Registry::register_runtimes( 'before_layout' );
 Static_Site_Importer_Layout_Release::register();
 Static_Site_Importer_Layout_Marker_Filter::register();
-Static_Site_Importer_Product_Grid_Runtime::register();
-Static_Site_Importer_Woo_Product_Listing_Materializer::register();
+Static_Site_Importer_Entity_Materializer_Registry::register_runtimes();
 require_once STATIC_SITE_IMPORTER_PATH . 'includes/class-static-site-importer-comment-avatar.php';
 Static_Site_Importer_Comment_Avatar::register();
 

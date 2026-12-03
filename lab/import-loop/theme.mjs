@@ -8,9 +8,9 @@
 // plugin's block theme scorecard; checks.mjs reads its findings from the
 // import report.
 import { themeCss, QUALITY } from './quality.mjs';
-import { sourceCss, themeCssWeight } from './source-css.mjs';
+import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
-export async function themeChecks(page, wpUrl, routes, report, captureRoot) {
+export async function themeChecks(page, wpUrl, routes, report, captureRoot, site) {
   await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load' });
   await page.waitForFunction(() => window.wp?.apiFetch, null, { timeout: 120_000 });
   // apiFetch rejects with a plain REST error object, which Playwright reduces
@@ -25,15 +25,15 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot) {
   const fail = (check, evidence) => report({ stage: 'theme', check, owner_repo: 'blocks-engine', subject: check, evidence });
   const themes = await api('/wp/v2/themes?status=active');
   if (!themes[0]?.stylesheet) throw new Error('Active theme unavailable');
+  const provenance = themes[0].stylesheet_uri ? themeCssProvenance(site, themes[0].stylesheet_uri) : () => undefined;
   // Core exposes the user's Global Styles post only as a link on the active
   // theme; /wp/v2/global-styles has no collection route.
   const href = themes[0]?._links?.['wp:user-global-styles']?.[0]?.href;
   const entity = { id: href && decodeURIComponent(href).match(/global-styles\/(\d+)/)?.[1] };
   if (!entity.id) { fail('theme_live_restyle', 'No editable Global Styles entity'); return; }
   const original = await api(`/wp/v2/global-styles/${entity.id}?context=edit`);
-  // The editor page owns a browser.newPage() context, which cannot open more
-  // pages: observe the front end in a sibling context with the same session.
-  const frontContext = await page.context().browser().newContext({ storageState: await page.context().storageState() });
+  // Imported routes share the editor's origin, not its authenticated session.
+  const frontContext = await page.context().browser().newContext();
   const front = await frontContext.newPage();
   const observe = async () => {
     const snapshots = [];
@@ -51,11 +51,11 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot) {
     for (const route of routes) {
       await front.goto(new URL(route, wpUrl).href);
       const css = themeCss(await front.evaluate(async () => [
-        ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: (await (await fetch(l.href)).text()).length }))),
-        ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: s.textContent.length })),
-      ]));
+        ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: (await (await fetch(l.href)).arrayBuffer()).byteLength }))),
+        ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: new TextEncoder().encode(s.textContent).byteLength })),
+      ]), provenance);
       const evidence = themeCssWeight(css, sourceCss(captureRoot, route));
-      if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: 'blocks-engine', subject: 'theme_css_weight', route, evidence });
+      if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
     }
     const before = await observe();
     const styles = structuredClone(original.styles || {});

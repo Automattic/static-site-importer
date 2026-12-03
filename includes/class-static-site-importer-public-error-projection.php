@@ -342,7 +342,7 @@ final class Static_Site_Importer_Public_Error_Projection {
 	/** @param array<string,mixed> $diagnostic @return array<string,mixed> */
 	private static function project_public_diagnostic( array $diagnostic ): array {
 		$row = array();
-		foreach ( array( 'code', 'type', 'kind', 'severity', 'entity_type', 'entity_collection', 'provider', 'reason_code', 'provider_availability_reason' ) as $field ) {
+		foreach ( array( 'code', 'type', 'kind', 'severity', 'entity_type', 'entity_collection', 'provider', 'adapter_id', 'reason_code', 'provider_availability_reason' ) as $field ) {
 			if ( isset( $diagnostic[ $field ] ) ) {
 				$row[ $field ] = self::project_public_token( $diagnostic[ $field ], 128 );
 			}

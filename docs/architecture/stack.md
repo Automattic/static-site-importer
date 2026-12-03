@@ -42,6 +42,14 @@ wp static-site-importer materialize-wordpress-site-plan --plan=/path/to/plan.jso
 
 ## Runtime package profiles
 
+### Adapter runtimes
+
+An entity adapter can declare `runtime.class` (a class with a static `register()` method) and, if it is not already loaded, `runtime.source`. The registry dispatches these in adapter order without checking whether the provider was selected for an import. Registration defaults to after the layout hooks; `before_layout` and `companion_only` preserve the earlier Jetpack bootstrap and the generated-package-only metric hooks respectively.
+
+A `runtime.companion` declaration names its `feature` and maps destination-relative `files` to trusted local sources. The package selects it from payload or block `runtime_features`, or from a populated `payload_key` for data-driven runtimes. File declarations can rename classes for the destination and request registration in the generated entrypoint. The same declarations drive package generation and unused-file reporting. Internal links and source routes are document runtimes rather than entity-provider runtimes, so their declarations are built in.
+
+### Importer distribution profiles
+
 `runtime-package-manifest.json` is the canonical package-composition contract for constrained or embedded WordPress runtimes. Consumers locate the manifest inside the normal plugin release, select a named profile, copy only matching relative paths, and fail if any declared `required_files` entry is absent. The contract is deployment-neutral: storage, archive transport, scheduling, and runtime infrastructure remain consumer concerns.
 
 `website-artifact-import` remains the default release profile and provides the full artifact import, validation, WordPress site-plan materialization, and manifest-inspection abilities with all production Composer dependencies, including the Blocks Engine PHP and Figma transformers. `html-site-import` provides those same abilities for HTML string, file, URL, ZIP, and HTML website-artifact inputs while excluding Figma, optional Markdown conversion dependencies, and SSI's root Composer runtime. Select it for a development package with `npm run build:dev-package -- --runtime-profile html-site-import`; package consumers select the same name from `runtime-package-manifest.json`. Markdown and MDX inputs return an explicit unsupported-capability diagnostic in that reduced runtime. The immutable contract is also available from `static-site-importer/get-runtime-package-manifest` for runtime discovery.

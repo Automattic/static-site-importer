@@ -9,23 +9,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-static-site-importer-runtime-declaration-capabilities.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-region-identity.php';
+require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.php';
+
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Commerce_Manifest_Validator' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-commerce-manifest-validator.php';
-}
 if ( ! class_exists( 'Static_Site_Importer_Form_Manifest_Validator' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-manifest-validator.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Product_Fallback_Reconciler' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-product-fallback-reconciler.php';
 }
 
 /**
@@ -48,43 +43,27 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 * @return array<string,array<string,string>>
 	 */
 	public static function capabilities(): array {
-		return array(
-			'consent_banner'   => array(
-				'default_provider' => 'jetpack',
-				'option'           => '',
-				'filter'           => '',
-			),
+		$capabilities = array(
 			'external_metrics' => array(
 				'default_provider' => 'external_source',
 				'option'           => '',
 				'filter'           => '',
 			),
 			'form'             => array(
-				'default_provider' => 'jetpack',
+				'default_provider' => '',
 				'option'           => 'static_site_importer_form_plugin',
 				'filter'           => 'ssi_form_plugin',
 			),
-			'shop'             => array(
-				'default_provider' => 'woocommerce',
-				'option'           => 'static_site_importer_shop_plugin',
-				'filter'           => 'ssi_shop_plugin',
-			),
-			'events'           => array(
-				'default_provider' => 'the-events-calendar',
-				'option'           => 'static_site_importer_events_plugin',
-				'filter'           => 'ssi_events_plugin',
-			),
-			'multilingual'     => array(
-				'default_provider' => 'translatepress-multilingual',
-				'option'           => 'static_site_importer_multilingual_plugin',
-				'filter'           => 'ssi_multilingual_plugin',
-			),
-			'redirects'        => array(
-				'default_provider' => 'redirection',
-				'option'           => 'static_site_importer_redirects_plugin',
-				'filter'           => 'ssi_redirects_plugin',
-			),
 		);
+
+		/**
+		 * Filters entity provider selection contracts, keyed by capability.
+		 *
+		 * @param array<string,array<string,string>> $capabilities Default provider, option and filter for each capability.
+		 */
+		/** @var mixed $filtered */
+		$filtered = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_entity_capabilities', $capabilities ) : $capabilities;
+		return is_array( $filtered ) ? $filtered : $capabilities;
 	}
 
 	/**
@@ -296,12 +275,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return is_callable( $rollback ) ? call_user_func( $rollback, $report ) : new WP_Error( 'static_site_importer_entity_rollback_unavailable', 'The selected entity provider does not declare rollback support.' );
 	}
 
-	/** Return a registered immutable identity for the adapter's rollback behavior. */
-	public static function rollback_contract_id( array $adapter ): string {
-		$id = $adapter['rollback_contract_id'] ?? null;
-		return is_string( $id ) && 1 === preg_match( '~^[a-z0-9][a-z0-9._/-]{2,127}$~', $id ) ? $id : '';
-	}
-
 	/** Resolve provider-owned block markup for one canonical entity binding. */
 	public static function binding_block_markup( array $adapter, array $entity, array $result ): string {
 		$callback = $adapter['binding_callback'] ?? null;
@@ -367,10 +340,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$name       = (string) ( $declaration[ 'entity_collection' === $kind ? 'type' : 'capability' ] ?? '' );
 			$capability = self::runtime_declaration_capability( $kind, $name );
-			$required   = self::runtime_declaration_is_required( $declaration, $declarations );
-			// Reference-backed event manifests have no inline rows during prepare.
-			// Their declared capability still requires native provider hydration.
-			$required = $required || in_array( $capability, array( 'multilingual', 'redirects' ), true ) || ( 'entity_collection' === $kind && 'events' === $capability );
+			$required   = self::runtime_declaration_is_required( $declaration, $declarations ) || Static_Site_Importer_Runtime_Declaration_Capabilities::requires_provider( $kind, $capability );
 			if ( '' === $capability ) {
 				if ( $required ) {
 					return new WP_Error(
@@ -392,12 +362,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$adapter_key = (string) ( $declaration['adapter_key'] ?? $declaration['payload']['adapter_key'] ?? '' );
 			$adapter     = '' === $adapter_key ? self::adapter_for_capability( $capability, 'entity_collection' === $kind ? $name : '' ) : self::adapter( $adapter_key );
-			if ( 'cart_links' === $name && ! $required && ! Static_Site_Importer_Woo_Cart_Links_Materializer::available() ) {
+			$available   = $adapter['optional_availability_callback'] ?? null;
+			if ( ! $required && is_callable( $available ) && ! $available() ) {
 				$lifecycle['diagnostics'][] = array(
 					'code'                    => 'unsupported_optional_runtime_declaration',
 					'severity'                => 'warning',
 					'reconciliation_identity' => $key,
-					'message'                 => 'WooCommerce is unavailable for optional declaration cart_links.',
+					'message'                 => ( $adapter['unavailable_label'] ?? $adapter['label'] ?? $capability ) . ' is unavailable for optional declaration ' . $name . '.',
 				);
 				continue;
 			}
@@ -512,17 +483,14 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'adapter'     => $adapter,
 				'manifest'    => $normalized_manifest,
 				'declaration' => $declaration,
-				'required'    => $required || ( 'events' === $capability && ! empty( $entities ) ),
+				'required'    => $required,
 			);
 			if ( ! isset( $lifecycle['dependencies'][ $key ] ) ) {
 				$lifecycle['dependencies'][ $key ] = array(
 					'adapter'     => $adapter,
 					'declaration' => $declaration,
-					'required'    => $required || ( 'events' === $capability && ! empty( $entities ) ),
+					'required'    => $required,
 				);
-			}
-			if ( 'events' === $capability && ! empty( $entities ) ) {
-				$lifecycle['dependencies'][ $key ]['required'] = true;
 			}
 		}
 		// Providers may declare intent from canonical facts or their owned state.
@@ -566,7 +534,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 		}
 		if ( isset( $args['products_manifest'] ) && is_array( $args['products_manifest'] ) && ! empty( $args['products_manifest'] ) ) {
-			$adapter    = self::product_adapter();
+			$adapter = self::product_adapter();
+			if ( empty( $adapter ) ) {
+				return new WP_Error( 'static_site_importer_runtime_provider_unavailable', 'SSI has no configured provider for runtime capability: shop.' );
+			}
 			$validation = self::validate_manifest_generic( $adapter, $args['products_manifest'] );
 			if ( ! empty( $validation['errors'] ) ) {
 				return new WP_Error(
@@ -673,23 +644,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	private static function runtime_declaration_capability( string $kind, string $name ): string {
-		$name = strtolower( $name );
-		if ( 'dependency' === $kind && array_key_exists( $name, self::capabilities() ) ) {
+		$name       = strtolower( $name );
+		$capability = Static_Site_Importer_Runtime_Declaration_Capabilities::resolve( $kind, $name );
+		if ( '' === $capability && 'dependency' === $kind && array_key_exists( $name, self::capabilities() ) ) {
+			// Consumer-registered capabilities are also valid dependency names.
 			return $name;
 		}
-		if ( 'entity_collection' === $kind && 'multilingual' === $name ) {
-			return 'multilingual';
-		}
-		if ( 'entity_collection' === $kind && in_array( $name, array( 'event', 'events' ), true ) ) {
-			return 'events';
-		}
-		if ( 'entity_collection' === $kind && in_array( $name, array( 'product', 'products', 'cart', 'carts', 'checkout', 'checkouts', 'product_grids', 'product_listings', 'cart_links', 'order_lookup', 'order_lookups' ), true ) ) {
-			return 'shop';
-		}
-		if ( 'entity_collection' === $kind && 'external_metrics' === $name ) {
-			return 'external_metrics';
-		}
-		return 'entity_collection' === $kind && in_array( $name, array( 'form', 'forms' ), true ) ? 'form' : '';
+		return $capability;
 	}
 
 	/**
@@ -933,7 +894,8 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		$reports = array();
 		// Grids and listings resolve their cards to seeded products, so the
 		// catalog seeds first whatever order the declarations arrived in.
-		$entities = $lifecycle['entities'] ?? array();
+		$entities            = $lifecycle['entities'] ?? array();
+		$allocate_form_scope = null;
 		uasort( $entities, static fn( array $a, array $b ): int => (int) ( 'products' !== ( $a['adapter']['entity_collection'] ?? '' ) ) <=> (int) ( 'products' !== ( $b['adapter']['entity_collection'] ?? '' ) ) );
 		foreach ( $entities as $id => $prepared ) {
 			$adapter = $prepared['adapter'];
@@ -942,13 +904,19 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			if ( ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? '' ) ] ) ) {
 				$reports[ $id ] = array(
-					'status'   => 'waived',
-					'provider' => $adapter['provider'] ?? '',
+					'status'     => 'waived',
+					'provider'   => $adapter['provider'] ?? '',
+					'adapter_id' => $adapter['id'] ?? '',
 				);
 				continue;
 			}
 			$entity_args                                        = $args;
 			$entity_args['declaration_reconciliation_identity'] = (string) $id;
+			$scope_allocator                                    = $adapter['scope_allocator'] ?? null;
+			if ( is_callable( $scope_allocator ) ) {
+				$allocate_form_scope              ??= $scope_allocator();
+				$entity_args['allocate_form_scope'] = $allocate_form_scope;
+			}
 			// No page binds an optional entity, so its failure is a reported loss, not a failed import.
 			$essential = ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared );
 			$report    = self::materialize( $adapter, $prepared['manifest'], $entity_args );
@@ -957,6 +925,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					'status'     => 'error',
 					'reason'     => $report->get_error_code(),
 					'error_data' => $report->get_error_data(),
+					'adapter_id' => $adapter['id'] ?? '',
 				);
 				if ( ! $essential ) {
 					continue;
@@ -970,11 +939,12 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					),
 				);
 			}
-			$report         = self::normalize_failure_rows( $adapter, $prepared['manifest'], $report );
-			$reports[ $id ] = $report;
-			$counts         = is_array( $report['counts'] ?? null ) ? $report['counts'] : array();
-			$collection     = (string) ( $adapter['entity_collection'] ?? '' );
-			$expected       = count( is_array( $prepared['manifest'][ $collection ] ?? null ) ? $prepared['manifest'][ $collection ] : array() );
+			$report               = self::normalize_failure_rows( $adapter, $prepared['manifest'], $report );
+			$report['adapter_id'] = $adapter['id'] ?? '';
+			$reports[ $id ]       = $report;
+			$counts               = is_array( $report['counts'] ?? null ) ? $report['counts'] : array();
+			$collection           = (string) ( $adapter['entity_collection'] ?? '' );
+			$expected             = count( is_array( $prepared['manifest'][ $collection ] ?? null ) ? $prepared['manifest'][ $collection ] : array() );
 			// A provider that declines one entity reports it as skipped. The compiled
 			// source fallback stays at that binding anchor, so the declaration is
 			// accounted for whether or not the entity carries a page binding.
@@ -1213,17 +1183,12 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				if ( 1 === count( $members ) || ! str_starts_with( $group_key, 'collection:' ) ) {
 					foreach ( $members as $member ) {
 						$entity = $member['entity'];
-						if ( 'products' === $entity_key && 'commerce_add_to_cart_form' === ( $member['binding']['role'] ?? '' ) ) {
-							$entity                = array_merge( $entity, $member['binding']['product_form_fallback'] ?? array() );
-							$entity['entity_kind'] = 'add_to_cart_form';
-							require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
-							$entity['variation_wording'] = Static_Site_Importer_Product_Field_Blocks::variation_wording( $member['binding']['search_block_markup'] );
-						}
 						if ( 'commerce_collection' === ( $member['binding']['role'] ?? '' ) ) {
 							$entity = array_merge( $entity, $member['binding']['product_grid_fallback'] ?? array() );
 						}
-						if ( 'cart_links' === $entity_key ) {
-							$entity['bindings'] = array( $member['binding'] );
+						$prepare = $prepared['adapter']['binding_entity_callback'] ?? null;
+						if ( is_callable( $prepare ) ) {
+							$entity = $prepare( $entity, $member['binding'] );
 						}
 						$replacement = self::binding_block_markup( $prepared['adapter'], $entity, $member['result'] );
 						if ( '' === $replacement ) {
@@ -1236,10 +1201,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 								)
 							);
 						}
-						$record = self::block_binding_record( $declaration_id, $member['binding'], $replacement, $entity, $prepared['adapter'] );
-						if ( 'woocommerce_product_listing' === ( $prepared['adapter']['id'] ?? '' ) && 'commerce_listing' === ( $member['binding']['role'] ?? '' ) ) {
-							$record['archive_replacement_block_markup'] = Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $entity );
-							$record['archive_product_count']            = count( $entity['grid']['items'] ?? array() );
+						$record   = self::block_binding_record( $declaration_id, $member['binding'], $replacement, $entity, $prepared['adapter'] );
+						$decorate = $prepared['adapter']['binding_receipt_callback'] ?? null;
+						if ( is_callable( $decorate ) ) {
+							$record = $decorate( $record, $entity );
 						}
 						$bindings[] = $record;
 					}
@@ -1291,17 +1256,14 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		// by the one evidence both sides carry, instead of a preserved-region hash
 		// the finding no longer derives (Automattic/blocks-engine#3088). A store
 		// listing that adopted a grid replaces that grid inside its own region (see
-		// Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions()),
+		// provider region adoption),
 		// so its receipt answers for the grid.
 		// A cart or checkout binding replaces its whole commerce view the same way
 		// and joins its finding by the view's own selector.
 		$grid_entity                       = in_array( $binding['role'], array( 'commerce_product_grid', 'commerce_cart', 'commerce_checkout' ), true ) ? $entity : ( 'commerce_collection' === $binding['role'] ? ( $binding['product_grid_fallback'] ?? array() ) : ( 'commerce_listing' === $binding['role'] ? ( is_array( $entity['grid'] ?? null ) ? $entity['grid'] : ( ! empty( $entity['empty_listing'] ) ? array( 'selector' => $entity['grid_selector'] ?? '' ) : array() ) ) : array() ) );
 		$grid_selector                     = is_string( $grid_entity['selector'] ?? null ) ? trim( (string) $grid_entity['selector'] ) : '';
-		list( $grid_identity, $grid_hash ) = '' === $grid_selector ? array( '', '' ) : Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( Static_Site_Importer_Product_Fallback_Reconciler::fallback_region( $binding['role'] ), (string) $binding['source_path'], $grid_selector );
-		require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
-		$presentation = 'commerce_add_to_cart_form' === $binding['role'] ? Static_Site_Importer_Product_Presentation::capture( $entity ) : array();
+		list( $grid_identity, $grid_hash ) = '' === $grid_selector ? array( '', '' ) : Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( Static_Site_Importer_Commerce_Region_Identity::fallback_region( $binding['role'] ), (string) $binding['source_path'], $grid_selector );
 		return array(
-			'product_presentation'             => $presentation,
 			'schema'                           => 'static-site-importer/runtime-entity-binding/v1',
 			'source_path'                      => $binding['source_path'],
 			'search_block_markup'              => $binding['search_block_markup'],
@@ -1311,7 +1273,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			'declaration_id'                   => $declaration_id,
 			'selector'                         => $is_form_contract ? (string) ( $entity['selector'] ?? '' ) : $grid_selector,
 			'reconciliation_identity'          => hash( 'sha256', "static-site-importer/runtime-entity-binding/v1\n{$declaration_id}\n{$binding['source_path']}\n{$binding['occurrence']}\n" . hash( 'sha256', $binding['search_block_markup'] ) ),
-			'fallback_reconciliation_identity' => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $entity ) : ( '' !== $grid_selector ? $grid_identity : ( $is_grid ? Static_Site_Importer_Product_Fallback_Reconciler::product_grid_fallback_reconciliation_identity( $binding ) : '' ) ),
+			'fallback_reconciliation_identity' => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $entity ) : ( '' !== $grid_selector ? $grid_identity : ( $is_grid ? Static_Site_Importer_Commerce_Region_Identity::product_grid_fallback_reconciliation_identity( $binding ) : '' ) ),
 			'fallback_hash'                    => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_hash( $entity ) : ( '' !== $grid_selector ? $grid_hash : ( $is_grid ? hash( 'sha256', $binding['search_block_markup'] ) : '' ) ),
 			'materialized_block_hash'          => $is_form_contract || $is_grid || '' !== $grid_selector ? hash( 'sha256', $replacement ) : '',
 			'provider'                         => $adapter['provider'] ?? '',
@@ -1420,25 +1382,43 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	/**
+	 * Find a module callback for a provider extension point.
+	 *
+	 * @param string $name Extension point name.
+	 */
+	public static function operation( string $name ): ?callable {
+		$operations = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_provider_operations', array() ) : array();
+		$callback   = is_array( $operations ) ? ( $operations[ $name ] ?? null ) : null;
+		return is_callable( $callback ) ? $callback : null;
+	}
+
+	/**
+	 * Apply a provider operation, retaining the portable value if none is registered.
+	 *
+	 * @template T
+	 * @param string $name      Extension point name.
+	 * @param T      $value     Portable default.
+	 * @param mixed  ...$context Read-only inputs to the operation.
+	 * @return T
+	 */
+	public static function filter( string $name, mixed $value, mixed ...$context ): mixed {
+		$callback = self::operation( $name );
+		return null === $callback ? $value : $callback( $value, ...$context );
+	}
+
+	/**
 	 * Collect registered entity materializers from their owning seeders.
 	 *
+	 * @param bool $for_packaging Load built-in companion owners even when scaffolding without the plugin bootstrap.
 	 * @return array<string,array<string,mixed>>
 	 */
-	private static function adapters(): array {
+	public static function adapters( bool $for_packaging = false ): array {
 		$adapters = array();
-		if ( ! class_exists( 'Static_Site_Importer_TEC_Event_Seeder' ) ) {
-			require_once __DIR__ . '/class-static-site-importer-tec-event-seeder.php';
+		if ( $for_packaging || class_exists( 'Static_Site_Importer_External_Metric_Runtime', false ) ) {
+			require_once __DIR__ . '/integrations/external-metrics/class-static-site-importer-external-metrics-runtime-adapter.php';
 		}
-		require_once __DIR__ . '/class-static-site-importer-translatepress-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-redirection-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-checkout-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-order-lookup-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-product-grid-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-cart-links-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php';
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_TEC_Event_Seeder', 'Static_Site_Importer_External_Metric_Runtime', 'Static_Site_Importer_TranslatePress_Materializer', 'Static_Site_Importer_Redirection_Materializer' ) as $owner ) {
+		foreach ( array( Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {
@@ -1467,7 +1447,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			return $adapters;
 		}
 		foreach ( $filtered as $id => $adapter ) {
-			if ( ! is_array( $adapter ) || (string) ( $adapter['id'] ?? '' ) !== (string) $id || '' === self::rollback_contract_id( $adapter ) ) {
+			if ( ! is_array( $adapter ) || (string) ( $adapter['id'] ?? '' ) !== (string) $id ) {
 				unset( $filtered[ $id ] );
 				continue;
 			}
@@ -1479,6 +1459,49 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			$filtered[ $id ]              = $adapter;
 		}
 		return $filtered;
+	}
+
+	/**
+	 * Return distinct import argument names declared by the registered adapters.
+	 *
+	 * An optional `waiver_arg` is a snake_case boolean input; the CLI uses
+	 * the same name with hyphens. Shared waivers appear only once.
+	 *
+	 * @return list<string>
+	 */
+	public static function waiver_args(): array {
+		$args = array();
+		foreach ( self::adapters() as $adapter ) {
+			$arg = $adapter['waiver_arg'] ?? '';
+			if ( is_string( $arg ) && preg_match( '/^[a-z][a-z0-9_]*$/D', $arg ) ) {
+				$args[ $arg ] = true;
+			}
+		}
+		return array_keys( $args );
+	}
+
+	/**
+	 * Register runtime classes once per phase, in adapter order.
+	 *
+	 * @param string $phase Bootstrap phase. The default is after layout hooks.
+	 */
+	public static function register_runtimes( string $phase = 'after_layout' ): void {
+		$registered = array();
+		foreach ( self::adapters() as $adapter ) {
+			$runtime = $adapter['runtime'] ?? array();
+			$class   = $runtime['class'] ?? '';
+			if ( ( $runtime['phase'] ?? 'after_layout' ) !== $phase || ! is_string( $class ) || isset( $registered[ $class ] ) ) {
+				continue;
+			}
+			if ( isset( $runtime['source'] ) ) {
+				require_once $runtime['source'];
+			}
+			$register = array( $class, 'register' );
+			if ( is_callable( $register ) ) {
+				$registered[ $class ] = true;
+				$register();
+			}
+		}
 	}
 
 	/**
