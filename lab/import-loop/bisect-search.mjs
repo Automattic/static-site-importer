@@ -26,6 +26,26 @@ export async function bisectSearch(commits, prev, probe, regressed, baseline = f
   }
 }
 
-export function bisectSkip(added, prev, cur) {
-  return !added?.length ? 'no added blockers' : !prev ? 'no previous trunk' : prev === cur ? 'unchanged trunk' : null;
+export function bisectDecision(previous, current, signatures, counts) {
+  const engine = 'blocks-engine';
+  const importer = 'static-site-importer';
+  const client = 'data-liberation-agent';
+  const changed = (repo) => previous[repo] && current[repo] && previous[repo] !== current[repo];
+  const metadata = changed(client) ? { unprobeable: [client] } : {};
+  const skip = (reason) => ({ status: 'skipped', reason, ...metadata });
+  if (!signatures?.length) return skip('no added blockers');
+  if (!previous[engine]) return skip('no previous trunk');
+  const searchable = [engine, importer].filter(changed);
+  if (!searchable.length) return skip('no searchable base changed');
+  let [repo] = searchable;
+  if (searchable.length === 2) {
+    if (!counts) return { status: 'needs_attribution', ...metadata };
+    // Progress can also flag increased excess at the same count. Matching
+    // the previous counts is not evidence of added occurrences.
+    if (signatures.every((s) => counts[s.signature] >= s.after && counts[s.signature] > s.before)) repo = importer;
+    else if (!signatures.every((s) => counts[s.signature] === s.before)) {
+      return { status: 'inconclusive', reason: 'attribution probe matched neither the previous counts nor all added occurrences', ...metadata };
+    }
+  }
+  return { repo, prev: previous[repo], cur: current[repo], ...metadata };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bisectSearch, bisectSkip } from '../bisect-search.mjs';
+import { bisectSearch, bisectDecision } from '../bisect-search.mjs';
 import { reportRegression } from '../bisect-report.mjs';
 
 test('first-parent search: boundary, probe bound and inconclusive outcomes', async () => {
@@ -34,13 +34,24 @@ test('first-parent search: boundary, probe bound and inconclusive outcomes', asy
   }
 });
 
-test('skip contracts', () => {
-  for (const [added, prev, cur, reason] of [
-    [[], 'a', 'b', 'no added blockers'],
-    [[{}], 'a', 'a', 'unchanged trunk'],
-    [[{}], undefined, 'b', 'no previous trunk'],
-    [[{}], 'a', 'b', null],
-  ]) assert.equal(bisectSkip(added, prev, cur), reason);
+test('selects the first-parent range from changed bases and attribution counts', () => {
+  const previous = { 'blocks-engine': 'be1', 'static-site-importer': 'ssi1', 'data-liberation-agent': 'dla1' };
+  const signatures = [{ signature: 'css', before: 0, after: 8 }, { signature: 'nav', before: 1, after: 2 }];
+  const engine = { repo: 'blocks-engine', prev: 'be1', cur: 'be2' };
+  const importer = { repo: 'static-site-importer', prev: 'ssi1', cur: 'ssi2' };
+  for (const [name, changes, counts, expected] of [
+    ['BE only', { 'blocks-engine': 'be2' }, undefined, engine],
+    ['SSI only', { 'static-site-importer': 'ssi2' }, undefined, importer],
+    ['both need a probe', { 'blocks-engine': 'be2', 'static-site-importer': 'ssi2' }, undefined, { status: 'needs_attribution' }],
+    ['both, SSI reproduces', { 'blocks-engine': 'be2', 'static-site-importer': 'ssi2' }, { css: 8, nav: 2 }, importer],
+    ['both, previous counts', { 'blocks-engine': 'be2', 'static-site-importer': 'ssi2' }, { css: 0, nav: 1 }, engine],
+    ['both, mixed counts', { 'blocks-engine': 'be2', 'static-site-importer': 'ssi2' }, { css: 8, nav: 1 }, { status: 'inconclusive', reason: 'attribution probe matched neither the previous counts nor all added occurrences' }],
+    ['client only', { 'data-liberation-agent': 'dla2' }, undefined, { status: 'skipped', reason: 'no searchable base changed', unprobeable: ['data-liberation-agent'] }],
+    ['client and SSI', { 'data-liberation-agent': 'dla2', 'static-site-importer': 'ssi2' }, undefined, { ...importer, unprobeable: ['data-liberation-agent'] }],
+    ['no changes', {}, undefined, { status: 'skipped', reason: 'no searchable base changed' }],
+  ]) assert.deepEqual(bisectDecision(previous, { ...previous, ...changes }, signatures, counts), expected, name);
+  assert.deepEqual(bisectDecision(previous, previous, []), { status: 'skipped', reason: 'no added blockers' });
+  assert.deepEqual(bisectDecision({}, previous, signatures), { status: 'skipped', reason: 'no previous trunk' });
 });
 
 test('attribution comments are retry-safe and guide only regressed findings', () => {
@@ -50,11 +61,12 @@ test('attribution comments are retry-safe and guide only regressed findings', ()
     const body = rest[rest.indexOf('--body') + 1];
     comments.set(url, [...(comments.get(url) || []), { body }]);
   };
-  const bisect = { status: 'complete', prev: 'a', cur: 'b', culprit: { pr: 'pr', commit: 'sha', diff_stat: '1 file changed' }, signatures: [{ signature: 'sig', before: 1, cells: [{ route: '/', width: 390 }] }], after: { sig: 2 } };
+  const bisect = { status: 'complete', repo: 'static-site-importer', prev: 'a', cur: 'b', culprit: { pr: 'pr', commit: 'sha', diff_stat: '1 file changed' }, signatures: [{ signature: 'sig', before: 1, cells: [{ route: '/', width: 390 }] }], after: { sig: 2 } };
   const tracked = [{ signature: 'sig', issue_url: 'issue' }, { signature: 'other', issue_url: 'other' }];
   const notes = reportRegression(bisect, tracked, 'site', gh);
   reportRegression(bisect, tracked, 'site', gh);
   assert.match(notes.get('sig'), /1 file changed/);
+  assert.match(notes.get('sig'), /in static-site-importer/);
   assert.equal(notes.has('other'), false);
   assert.equal(comments.get('issue').length, 1);
   assert.equal(comments.get('pr').length, 1);

@@ -492,34 +492,40 @@ step output lists every site's `metrics` before and after.
 
 ### Regression attribution
 
-After evaluation, `bisect.mjs` runs alongside triage when `progress.added` is
-non-empty and the preceding pass's `triage.json` records a different Blocks
-Engine base. It searches non-release first-parent commits using the same
-capture and importer zip, comparing only added signatures on their recorded
-cells. It first probes both ends of the range on this capture and keeps only
-signatures that grow between them: a count that moved between passes but not
-between the ends is measurement noise, and the step ends `not_reproduced`
-after that one round. The fresh probe of the previous base is the baseline.
+After evaluation, `bisect.mjs` compares the preceding pass's triage bases with
+this pass's measured commits when `progress.added` is non-empty. It can search
+Blocks Engine and Static Site Importer. A change to Data Liberation Agent is
+listed in `unprobeable`: these probes reuse the current capture, not the client
+that produced it.
 
-Triage never waits for the bisect. It reports this pass's attribution if it is
-already complete, else the previous pass's, on the regressed issues and the
-culprit PR, and adds the culprit to those issues' Cook prompts.
+When both searchable bases changed, one probe pairs the previous Blocks Engine
+commit with the current importer zip. Reproducing all added occurrences selects
+the importer; matching the previous counts selects Blocks Engine. Any other
+result is inconclusive. The search checks non-release first-parent commits in
+the selected range. Importer probes use the production release build step to
+package each commit (Homeboy's WordPress extension and Composer are required),
+with Blocks Engine held at its previous base. Both range ends are measured on
+the same capture: if no added signature grows between
+those probes, the result is `not_reproduced`.
 
-`<slug>-p<N>-bisect/bisect.json` records probes, signatures, the boundary and
-culprit PR (including its diff stat), or an inconclusive narrowed range.
-Build, import and unmeasured-check failures never name a culprit. The search
-uses at most `ceil(log2(N)) + 1` probes, at most two simultaneous workers within
-`checkHeads`' CPU-derived width, and a step deadline. A runs-directory cache
-keyed by site and both bases avoids repeating a range, including inconclusive
-ranges. Trunk history is assumed monotone for the added signatures.
+`<slug>-p<N>-bisect/bisect.json` records the attributed `repo`, probes, signatures,
+and the culprit commit and PR (including its diff stat), or the reason no culprit
+was found. Build, import and unmeasured-check failures never name a culprit.
+Search concurrency follows `checkHeads`' CPU-derived width, capped at two, and
+the step has a deadline. A runs-directory cache keyed by site and both sets of
+bases avoids repeating a range, including inconclusive ranges. The search assumes
+monotone first-parent history for the added signatures.
 
-Triage joins attribution before producing Cook prompts, posts retry-safe
-`import-loop:regressed-by` comments on tracked findings and the culprit PR,
-and adds the cause and diff stat to affected Cook guidance. Standalone
-replays may override `--prev`, `--cur`, `--previous` and `--previous-findings`;
-they also require `--findings`, `--source`, `--ssi-zip`, `--blocks-engine` and
-`--work`. Normal workflow runs derive preceding artifact paths from `--slug`
-and `--iteration`.
+Triage does not wait for bisect. It uses this pass's completed attribution or
+falls back to the preceding pass. It routes affected findings to the culprit's
+repository, posts retry-safe `import-loop:regressed-by` comments on tracked
+issues and the culprit PR, and adds the cause and diff stat to Cook guidance.
+
+Standalone replays may override the Blocks Engine bases with `--prev` and
+`--cur`, the preceding artifacts with `--previous` and `--previous-findings`,
+and the current bases with `--current <triage.json>`. They also need `--findings`,
+`--source`, `--ssi-zip`, `--blocks-engine` and `--work`. Normal workflow runs derive
+the preceding artifact paths from `--slug` and `--iteration`.
 
 ### Shared import checks
 
