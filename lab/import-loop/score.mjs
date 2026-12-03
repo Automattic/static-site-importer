@@ -150,7 +150,7 @@ const rows = Object.entries(now || {}).map(([signature, count]) => {
 fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [
   `# ${args.slug}: pass ${line.iteration}, ${line.blocker_count ?? '?'} blockers`,
   '',
-  `${triage?.url ?? ''} · ${line.at} · tools ${line.tools.slice(0, 12)} · ${line.minutes ?? '?'} min this pass · merged ${merged.length ? merged.join(' ') : 'none'}`,
+  `${evaluated?.url ?? triage?.url ?? ''} · ${line.at} · tools ${line.tools.slice(0, 12)} · ${line.minutes ?? '?'} min this pass · merged ${merged.length ? merged.join(' ') : 'none'}`,
   '',
   line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${triage.excepted.map((e) => e.issue_url).join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
   '',
