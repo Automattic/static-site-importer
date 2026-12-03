@@ -95,10 +95,9 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	private static function with_engine_write_provenance( array $resolved ): array {
 		$origins = array();
 		foreach ( $resolved['assets'] as $asset ) {
-			// Shared projections carry a publication path and a global scope;
-			// ordinary authored assets and their page slices retain source identity.
-			$shared_projection                = isset( $asset['path'] ) && $asset['path'] === $asset['target_path'] && in_array( 'global', array_column( $asset['scopes'] ?? array(), 'kind' ), true );
-			$generated                        = in_array( $asset['source'] ?? '', array( 'engine-support', 'editor-static-state', 'wordpress-compat' ), true ) || $shared_projection;
+			// Author CSS stays source, including the chrome rules Blocks Engine
+			// projects into shared sheets; engine support and compat sheets are added.
+			$generated                        = in_array( $asset['source'] ?? '', array( 'engine-support', 'editor-static-state', 'wordpress-compat' ), true );
 			$origins[ $asset['target_path'] ] = $generated ? 'generated' : 'source';
 		}
 		foreach ( $resolved['assets'] as $asset ) {
