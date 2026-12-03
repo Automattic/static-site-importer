@@ -32,7 +32,6 @@ if ( ! function_exists( 'wc_get_page_id' ) || wc_get_page_id( 'cart' ) <= 0 || w
 	exit( 1 );
 }
 require_once dirname( __DIR__ ) . '/static-site-importer.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
 
 $index = Static_Site_Importer_Content_Index::extract(
 	array(

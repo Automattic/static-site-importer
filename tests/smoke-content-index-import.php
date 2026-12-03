@@ -22,7 +22,7 @@ if ( is_string( $ssi_engine_root ) && '' !== $ssi_engine_root ) {
 }
 require_once __DIR__ . '/fixtures/direct-import-harness.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-index.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/redirection/class-static-site-importer-redirection-materializer.php';
 class WP {
 	public function parse_request() {}
 	public function query_posts() {}

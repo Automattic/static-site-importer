@@ -7,8 +7,9 @@
 
 defined( 'ABSPATH' ) || exit;
 
-require_once __DIR__ . '/class-static-site-importer-source-route.php';
-require_once __DIR__ . '/class-static-site-importer-route-link-rewriter.php';
+require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-source-route.php';
+require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-route-link-rewriter.php';
+require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-route-occupant.php';
 
 final class Static_Site_Importer_Redirection_Materializer {
 	public const OWNERSHIP_OPTION = 'static_site_importer_redirect_ownership';
@@ -305,7 +306,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 		$listings = empty( $args['product_categories'] ) && empty( $args['product_brands'] ) ? array() : Static_Site_Importer_Route_Link_Rewriter::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
 			+ Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
 		foreach ( $listings as $from => $target ) {
-			if ( isset( $routes[ $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' ) ] ) || self::published_route_owner( $from ) ) {
+			if ( isset( $routes[ $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' ) ] ) || Static_Site_Importer_Route_Occupant::published_route_owner( $from ) ) {
 				continue;
 			}
 			$result = self::add_route( $routes, $from, self::resolved_target( $target ), $home_path );
@@ -387,7 +388,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 		if ( isset( $routes[ $request_path ] ) && $routes[ $request_path ] !== $target ) {
 			return new WP_Error( 'static_site_importer_redirect_ambiguous', 'More than one destination claims a source route.', array( 'source_route' => $request_path ) );
 		}
-		$occupied = self::published_route_owner( $from );
+		$occupied = Static_Site_Importer_Route_Occupant::published_route_owner( $from );
 		if ( $occupied && 'publish' === $occupied->post_status && (int) $occupied->ID !== $post_id ) {
 			return new WP_Error( 'static_site_importer_redirect_route_occupied', 'Unrelated published content owns a requested source route.' );
 		}
@@ -444,33 +445,6 @@ final class Static_Site_Importer_Redirection_Materializer {
 	}
 
 	// phpcs:enable WordPress.Security.NonceVerification, WordPress.WP.GlobalVariablesOverride.Prohibited
-
-	/**
-	 * Draft hierarchy rows must never hide a genuine published route owner.
-	 *
-	 * A post owns a route only when its URI equals the request up to case and
-	 * percent-encoding: `/~about` is not owned by the `about` page it sanitizes to.
-	 */
-	public static function published_route_owner( string $path ) {
-		$raw   = rawurldecode( trim( $path, '/' ) );
-		$parts = array_map( 'sanitize_title_for_query', explode( '/', $raw ) );
-		$path  = implode( '/', $parts );
-		if ( mb_strtolower( $raw ) !== rawurldecode( $path ) ) {
-			return null;
-		}
-		$posts = get_posts( array(
-			'name'        => end( $parts ),
-			'post_type'   => array( 'page', 'post' ),
-			'post_status' => 'publish',
-			'numberposts' => -1,
-		) );
-		foreach ( $posts as $post ) {
-			if ( trim( (string) get_page_uri( $post ), '/' ) === $path ) {
-				return $post;
-			}
-		}
-		return null;
-	}
 
 	private static function find( array $filter ) {
 		$result = self::api(
