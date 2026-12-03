@@ -64,11 +64,11 @@ test('a failing cell splits into one report per class with deduplicated counts',
 test('a passing verified cell reports nothing; a failed state without strings stays unverified', () => {
   assert.deepEqual(parityCellReports(cell([score([])])), []);
   const blind = parityCellReports(cell([], { verified: false }));
-  assert.deepEqual(blind.map((r) => [r.subject, r.owner_repo, r.evidence]), [['unverified', 'blocks-engine', cell([], { verified: false })]]);
+  assert.deepEqual(blind.map((r) => [r.measured, r.evidence]), [[false, cell([], { verified: false })]]);
   // Pending evidence fails closed, and a failing state with no failure strings
   // still fails.
-  assert.deepEqual(parityCellReports(cell([], { pending: [{ state: 'baseline' }] })).map((r) => r.subject), ['unverified']);
-  assert.deepEqual(parityCellReports(cell([{ state: 'baseline', profile: 'desktop', failures: [], pass: false }])).map((r) => r.subject), ['unverified']);
+  assert.deepEqual(parityCellReports(cell([], { pending: [{ state: 'baseline' }] })).map((r) => r.measured), [false]);
+  assert.deepEqual(parityCellReports(cell([{ state: 'baseline', profile: 'desktop', failures: [], pass: false }])).map((r) => r.measured), [false]);
 });
 
 test('a route the imported site answers with 404 is the importer\'s route_missing finding', () => {
@@ -77,13 +77,13 @@ test('a route the imported site answers with 404 is the importer\'s route_missin
   assert.deepEqual(reports, [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: '/privacy-policy/', reasons: [reason] } }]);
 });
 
-test('a cell compare could not prove on the source is the compare owner\'s finding, not the materializer\'s', () => {
+test('a cell compare could not prove on the source is unmeasured', () => {
   for (const [subject, reason] of [
     ['source_unobserved', 'Error: Source observation missing or ambiguous'],
     ['source_unready', 'Error: Source evidence unready: source images pending or failed, source fonts pending or failed'],
   ]) {
     const reports = parityCellReports(cell([], { route: '/menu/', pending: [{ state: 'baseline', reason }, { state: 'baseline', reason }] }));
-    assert.deepEqual(reports, [{ owner_repo: 'data-liberation-agent', subject, evidence: { route: '/menu/', reasons: [reason] } }]);
+    assert.deepEqual(reports, [{ measured: false, subject, evidence: { route: '/menu/', reasons: [reason] } }]);
   }
 });
 

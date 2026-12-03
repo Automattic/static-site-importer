@@ -14,6 +14,13 @@ test('partial 7 to 5 counts as progress, not disappearance', () => {
   assert.equal(v.pass, true);
   assert.deepEqual(v.own, { before: 7, after: 5 });
 });
+test('product acceptance cannot treat an unmeasured finding as fixed', () => {
+  const own = finding('a', 7);
+  const gap = { ...finding('new-check', 1), check: 'new_check', measured: false };
+  for (const [before, after] of [[result(own, gap), result()], [result(own), result(gap)]]) {
+    assert.equal(compareImports(before, after, 'a').pass, false);
+  }
+});
 test('improvement outside own cells does not pass', () => {
   assert.equal(compareImports(result(finding('a', 7)), result(finding('a', 5)), 'a', [{ route: '/other/' }]).pass, false);
 });

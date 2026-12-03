@@ -195,6 +195,12 @@
           "{{inputs.iteration}}",
           "--wp-cli",
           "{{steps.import.output/wp_cli}}",
+          "--corpus",
+          "{{inputs.corpus}}",
+          "--corpus-sites",
+          "{{inputs.corpus_sites}}",
+          "--cook-placement",
+          "{{inputs.cook_placement}}",
           "--scoreboard",
           "{{inputs.runs_dir}}/{{inputs.slug}}-scoreboard.jsonl"
         ]
@@ -229,7 +235,7 @@
         "prompt": "{{item.prompt}}",
         "repro": "{{item.repro}}",
         "verify": "{{item.verify}}",
-        "placement": "{{inputs.cook_placement}}",
+        "placement": "{{item.placement}}",
         "priority": "{{inputs.cook_priority}}",
         "model": "{{inputs.cook_model}}",
         "acknowledge-model-override": true,

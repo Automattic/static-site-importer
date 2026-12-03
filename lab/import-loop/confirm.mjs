@@ -27,6 +27,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args, canMergeHead, cellsAtHead, checkHeads, collateralAtHead, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote } from './corpus-check.mjs';
+import { toolsHead } from './gates/tools.mjs';
+import { useStudio } from './studio.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
 const collateralWarnings = (report) => { for (const line of String(report[0] || '').trim().split('\n').reverse()) { try { const v = JSON.parse(line); if (v && 'pass' in v) return v.warnings || []; } catch {} } return []; };
@@ -47,19 +49,28 @@ const verdicts = new Map();
 const cooked = new Set((triage.cook_items || []).map((cook) => cook.issue_url));
 const allowlist = trustedAccounts();
 const linked = new Map(triage.tracked.map((item) => [item, linkedPullRequests(item.issue_url, allowlist)]));
-const chosen = triage.tracked.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
+const eligible = triage.tracked.filter((item) => !triage.repair_tools || item.lane === 'tools');
+const chosen = eligible.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
 // A pull request linked to several findings is judged on all of them.
 const prs = new Set(chosen.flatMap((item) => linked.get(item).map((pr) => pr.url)));
-const scope = triage.tracked.filter((item) => chosen.includes(item) || linked.get(item).some((pr) => prs.has(pr.url)));
+const scope = eligible.filter((item) => chosen.includes(item) || linked.get(item).some((pr) => prs.has(pr.url)));
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: triage.bases?.[item.repo], transformer: triage.transformer, work: args.work, reimport: triage.reimport, site: triage.site, url: triage.url, routes: triage.routes, trunk: triage.trunk, base_findings: triage.findings_path });
 // Every head a Cook moved since triage, checked at once.
-await checkHeads(scope.flatMap((item) => repos[item.repo]?.candidate && clones[item.repo] && triage.bases?.[item.repo] && item.cells?.length
+await checkHeads(scope.flatMap((item) => item.lane !== 'tools' && repos[item.repo]?.candidate && clones[item.repo] && triage.bases?.[item.repo] && item.cells?.length
   ? linked.get(item).filter((pr) => !(item.head_check?.pr === pr.url && item.head_check.head === pr.headRefOid)).map((pr) => ({ item, pr, at: headAt(item) }))
   : []));
 for (const item of scope) {
   for (const pr of linked.get(item)) {
     const verdict = verdicts.get(pr.url) || { head: pr.headRefOid, github: pr.github, number: pr.number, failing: [], reasons: [], warnings: [] };
     verdicts.set(pr.url, verdict);
+    if (item.lane === 'tools') {
+      useStudio(triage.reimport.studio);
+      const outcome = item.tools_check?.head === pr.headRefOid ? item.tools_check.verdict : await toolsHead(item, pr, {
+        base: path.resolve(here, '../..'), clone: clones[item.repo], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer: triage.transformer, zip: triage.reimport.ssi_zip, findings: triage.findings_path, capture: triage.reimport.capture, wpCli: triage.wp_cli,
+      });
+      if (!outcome.pass) verdict.failing.push({ signature: item.signature, tools: outcome });
+      continue;
+    }
     const candidate = repos[item.repo]?.candidate;
     if (candidate && clones[item.repo] && triage.bases?.[item.repo]) verdict.at = { item, pr, at: headAt(item) };
     if (!candidate || !clones[item.repo] || !triage.bases?.[item.repo]) { verdict.reasons.push(`the re-import does not run ${item.repo} code`); continue; }
