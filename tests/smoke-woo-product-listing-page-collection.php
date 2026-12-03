@@ -121,6 +121,7 @@ foreach ( $names as $key => $name ) {
 	// Alpha carries a prior menu order the import must restore on rollback.
 	$product->set_menu_order( 'a' === $key ? 3 : 0 );
 	$product->set_category_ids( array( (int) $term['term_id'] ) );
+	$product->update_meta_data( Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY, '1' );
 	$ids[ $key ]   = (int) $product->save();
 	$slugs[ $key ] = get_post_field( 'post_name', $ids[ $key ] );
 }

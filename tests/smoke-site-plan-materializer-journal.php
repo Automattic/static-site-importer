@@ -215,6 +215,7 @@ $GLOBALS['ssi_plan_rollback_fail_file'] = false;
 $partial_rollback_retry                 = Static_Site_Importer_Persistence_Journal::rollback_receipt( $partial_rollback_result, 'injected_rollback_retry' );
 $assert( 'partial' === ( $partial_rollback_result['rollback']['status'] ?? '' ) && 'file' === ( $partial_rollback_failures[0]['kind'] ?? '' ) && $partial_rollback_file === ( $partial_rollback_failures[0]['target'] ?? '' ) && ! empty( $partial_rollback_result['transaction']->state['rollback']['done'] ) && $partial_rollback_failures === ( $partial_rollback_retry['rollback']['failures'] ?? array() ) && is_file( $partial_rollback_file ), 'injected rollback failures retain partial journal evidence and do not replay destructive operations on retry' );
 
+ssi_plan_mark_theme_owned( 'site-plan' );
 // Every runtime mutation boundary restores the exact option snapshot on failure.
 foreach ( array( 'after_activation', 'after_show_on_front', 'after_page_on_front', 'after_use_smilies', 'after_blogname' ) as $stage ) {
 	$before_options              = array(

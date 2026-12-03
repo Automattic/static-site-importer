@@ -376,7 +376,7 @@ $assert( 'blocks-engine/wordpress-site-plan-resolver' === ( $unbound_provenance[
 $assert( false === ( $receipt['completed']['block_provenance_truncated'] ?? true ) && ! str_contains( (string) wp_json_encode( $unbound_provenance ), (string) $receipt['plan']['pages'][0]['resolved_block_markup'] ), 'provenance uses structural evidence without raw page markup' );
 
 $conflict_root = $GLOBALS['ssi_plan_root'] . '/canonical-file-conflict';
-mkdir( $conflict_root, 0777, true );
+ssi_plan_mark_theme_owned( 'canonical-file-conflict' );
 file_put_contents( $conflict_root . '/theme.json', '{"conflict":true}' );
 $canonical_conflict_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'canonical-file-conflict' ) );
 $assert( 'rejected' === $canonical_conflict_receipt['status'] && 'file_conflict' === ( $canonical_conflict_receipt['diagnostics'][0]['reason_code'] ?? '' ) && '{"conflict":true}' === file_get_contents( $conflict_root . '/theme.json' ), 'unrelated canonical file conflicts remain rejected and unchanged' );
@@ -478,7 +478,7 @@ unlink( $GLOBALS['ssi_plan_root'] . '/changed-prepared-destination' );
 $assert( 'rejected' === $destination_changed['status'] && 'unsafe_theme_destination' === ( $destination_changed['diagnostics'][0]['reason_code'] ?? '' ), 'mutable destination safety is rechecked immediately before writes' );
 
 $unsafe = $GLOBALS['ssi_plan_root'] . '/unsafe';
-mkdir( $unsafe, 0777, true );
+ssi_plan_mark_theme_owned( 'unsafe' );
 symlink( sys_get_temp_dir(), $unsafe . '/assets' );
 $unsafe_result = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,

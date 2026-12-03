@@ -48,8 +48,11 @@ function get_page_by_path( string $slug, mixed $output = OBJECT, string $post_ty
 	return isset( $GLOBALS['products_by_slug'][ $slug ] ) ? new WP_Post( $GLOBALS['products_by_slug'][ $slug ], 'product' ) : null; }
 function get_post( int $id ): ?array {
 	return $GLOBALS['products'][ $id ] ?? null; }
-function get_post_meta( int $id ): array {
-	return $GLOBALS['meta'][ $id ] ?? array(); }
+function get_post_stati(): array { return array( 'publish' ); }
+function get_post_meta( int $id, string $key = '', bool $single = false ): mixed {
+	$meta = $GLOBALS['meta'][ $id ] ?? array();
+	return '' === $key ? $meta : ( $single ? ( $meta[ $key ][0] ?? '' ) : ( $meta[ $key ] ?? array() ) );
+}
 function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['meta'][ $id ][ $key ] ); }
 function maybe_unserialize( mixed $value ): mixed {
@@ -280,6 +283,10 @@ $GLOBALS['attributes'][1]            = array(
 );
 $GLOBALS['taxonomies']['pa_season']  = true;
 $GLOBALS['next_attribute_id']        = 1;
+if ( ! function_exists( 'get_posts' ) ) {
+	function get_posts(): array { return array(); }
+}
+$GLOBALS['meta'][7][ Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY ] = array( '1' );
 $GLOBALS['products'][7]              = array(
 	'ID'        => 7,
 	'post_name' => 'fern',

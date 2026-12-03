@@ -63,6 +63,16 @@ class Static_Site_Importer_Validation_Runtime {
 		);
 	}
 
+	/** Resolve the validation default without claiming a foreign theme. */
+	private static function validation_slug( array $input ): string {
+		$slug = sanitize_title( (string) ( $input['slug'] ?? '' ) );
+		if ( '' !== $slug ) {
+			return $slug;
+		}
+		require_once __DIR__ . '/class-static-site-importer-import-destination.php';
+		return Static_Site_Importer_Import_Destination::allocate_derived_slug( 'static-site-importer-validation', (string) ( $input['destination'] ?? Static_Site_Importer_Import_Destination::GENERATED_THEME ) );
+	}
+
 	/**
 	 * Validate a website artifact in the current runtime.
 	 *
@@ -77,10 +87,7 @@ class Static_Site_Importer_Validation_Runtime {
 			return new WP_Error( 'static_site_importer_validation_artifact_missing', 'Validation requires an artifact JSON object.' );
 		}
 
-		$slug = isset( $input['slug'] ) ? sanitize_title( (string) $input['slug'] ) : 'static-site-importer-validation';
-		if ( '' === $slug ) {
-			$slug = 'static-site-importer-validation';
-		}
+		$slug = self::validation_slug( $input );
 
 		$artifact_dir = self::artifact_dir( $cli_artifact_dir, $slug );
 		if ( is_wp_error( $artifact_dir ) ) {
@@ -141,8 +148,7 @@ class Static_Site_Importer_Validation_Runtime {
 		if ( empty( $artifact ) ) {
 			return new WP_Error( 'static_site_importer_validation_artifact_missing', 'Dependency preparation requires an artifact JSON object.' );
 		}
-		$slug                                   = isset( $input['slug'] ) ? sanitize_title( (string) $input['slug'] ) : 'static-site-importer-validation';
-		$input['slug']                          = '' === $slug ? 'static-site-importer-validation' : $slug;
+		$input['slug']                          = self::validation_slug( $input );
 		$input['name']                          = isset( $input['name'] ) ? sanitize_text_field( (string) $input['name'] ) : $input['slug'];
 		$import_args                            = Static_Site_Importer_Website_Artifact_Import_Input::normalize(
 			$input,
@@ -242,8 +248,7 @@ class Static_Site_Importer_Validation_Runtime {
 			isset( $input['source_metadata'] ) && is_array( $input['source_metadata'] ) ? $input['source_metadata'] : array(),
 			array( 'validation_provider' => 'static-site-importer/current-runtime' )
 		);
-		$slug                              = sanitize_title( (string) ( $input['slug'] ?? 'static-site-importer-validation' ) );
-		$input['slug']                     = '' !== $slug ? $slug : 'static-site-importer-validation';
+		$input['slug']                     = self::validation_slug( $input );
 		$input['name']                     = isset( $input['name'] ) ? sanitize_text_field( (string) $input['name'] ) : $input['slug'];
 		$args                              = Static_Site_Importer_Website_Artifact_Import_Input::normalize(
 			$input,

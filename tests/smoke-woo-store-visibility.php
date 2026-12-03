@@ -27,8 +27,10 @@ function get_page_by_path( string $slug ): ?WP_Post {
 	return isset( $GLOBALS['products_by_slug'][ $slug ] ) ? new WP_Post( $GLOBALS['products_by_slug'][ $slug ] ) : null; }
 function get_post( int $id, string $output = OBJECT ): array|WP_Post|null {
 	return $GLOBALS['products'][ $id ] ?? null; }
-function get_post_meta( int $id ): array {
-	return $GLOBALS['meta'][ $id ] ?? array(); }
+function get_post_meta( int $id, string $key = '', bool $single = false ): mixed {
+	$meta = $GLOBALS['meta'][ $id ] ?? array();
+	return '' === $key ? $meta : ( $single ? ( $meta[ $key ][0] ?? '' ) : ( $meta[ $key ] ?? array() ) );
+}
 function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['meta'][ $id ][ $key ] ); }
 function add_post_meta( int $id, string $key, mixed $value ): void {

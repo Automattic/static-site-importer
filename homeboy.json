@@ -315,6 +315,7 @@
           "tests/smoke-ico-site-identity.php",
           "tests/smoke-existing-theme-css.php",
           "tests/smoke-import-destination.php",
+          "tests/smoke-import-ownership.php",
           "tests/smoke-import-diagnostic-contract.php",
           "tests/smoke-provider-resolved-fallback-gate-refs.php",
           "tests/smoke-import-permission-filter.php",

@@ -102,8 +102,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return self::materialize_prepared( $prepared );
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	public static function materialize_prepared( array $prepared ): array {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	public static function materialize_prepared( array $prepared, bool $projects_manifest = false ): array {
 		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
 			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
 		}
@@ -116,7 +120,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			do_action( 'import_start' );
 			return Static_Site_Importer_Planned_Page_Templates::during(
 				$prepared['plan'] ?? null,
-				static fn(): array => self::materialize_prepared_state( $prepared )
+				static fn(): array => self::materialize_prepared_state( $prepared, $projects_manifest )
 			);
 		} finally {
 			wp_defer_term_counting( false );
@@ -125,8 +129,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	private static function materialize_prepared_state( array $prepared ): array {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	private static function materialize_prepared_state( array $prepared, bool $projects_manifest = false ): array {
 		$state   = $prepared;
 		$package = array();
 		$receipt = self::bootstrap_materialization( $state, $package );
@@ -150,7 +158,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( null !== $receipt ) {
 			return $receipt;
 		}
-		return self::finalize_materialization( $state );
+		return self::finalize_materialization( $state, $projects_manifest );
 	}
 
 	/**
@@ -703,10 +711,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	/**
 	 * Finish runtime policy and output checks before issuing the completed receipt.
 	 *
-	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<array-key,mixed> $state             Journaled materialization state.
+	 * @param bool                   $projects_manifest Whether the caller publishes the full manifest before commit.
 	 * @return array<string,mixed> Terminal receipt.
 	 */
-	private static function finalize_materialization( array &$state ): array {
+	private static function finalize_materialization( array &$state, bool $projects_manifest ): array {
 		$args = $state['args'];
 		$state['applied']['runtime_policy']['remove_default_content'] = ! empty( $args['remove_default_content'] )
 			? Static_Site_Importer_Default_Content::remove( $state['default_content'] )
@@ -744,6 +753,32 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$references = self::validate_output_references( $state );
 		if ( is_wp_error( $references ) ) {
 			return self::failed_receipt_from_error( $state, $references );
+		}
+		// Receipt-only materialization has no public report projection. Record
+		// ownership without replacing a previous source-of-truth manifest.
+		if ( ! $projects_manifest && Static_Site_Importer_Import_Destination::GENERATED_THEME === ( $state['destination']['mode'] ?? '' ) && is_dir( $state['theme_dir'] ) ) {
+			$target = Static_Site_Importer_Import_Destination::MANIFEST_FILE;
+			$path   = $state['theme_dir'] . '/' . $target;
+			if ( ! self::safe_destination( $state['theme_dir'], $target ) || is_dir( $path ) ) {
+				return self::failed_receipt( $state, 'unsafe_destination_path' );
+			}
+			if ( ! file_exists( $path ) ) {
+				Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
+				$manifest = self::write_file(
+					$state['theme_dir'],
+					array(
+						'target_path' => $target,
+						'source_path' => $target,
+						'payload'     => array(
+							'encoding' => 'utf-8',
+							'data'     => wp_json_encode( array( 'schema' => Static_Site_Importer_Import_Destination::MANIFEST_SCHEMA ) ) . "\n",
+						),
+					)
+				);
+				if ( is_wp_error( $manifest ) ) {
+					return self::failed_receipt_from_error( $state, $manifest );
+				}
+			}
 		}
 		$state['deferred_media'] = Static_Site_Importer_Deferred_Media_Stage::register( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'completed', $state );

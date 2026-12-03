@@ -58,10 +58,11 @@ class Static_Site_Importer_Site_Identity {
 	 * - payload_reader: a transient reader for a reference-backed entry document.
 	 * - url / source_url: the source URL, used for the host fallback.
 	 *
-	 * @param array<string,mixed> $context Identity resolution context.
+	 * @param array<string,mixed> $context             Identity resolution context.
+	 * @param bool                $allocate_theme_slug Resolve derived collisions for a generated theme.
 	 * @return array{name:string,slug:string,title:string,block_namespace:string}
 	 */
-	public static function resolve( array $context ): array {
+	public static function resolve( array $context, bool $allocate_theme_slug = false ): array {
 		$name = self::resolve_name( $context );
 		/**
 		 * Filters the human-readable generated theme name.
@@ -84,6 +85,11 @@ class Static_Site_Importer_Site_Identity {
 		$slug = self::sanitize_slug( (string) ( function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_theme_slug', $slug, $name, $context ) : $slug ) );
 		if ( '' === $slug ) {
 			$slug = self::DEFAULT_SLUG;
+		}
+
+		if ( $allocate_theme_slug && '' === self::sanitize_slug( (string) ( $context['slug'] ?? '' ) ) ) {
+			require_once __DIR__ . '/class-static-site-importer-import-destination.php';
+			$slug = Static_Site_Importer_Import_Destination::allocate_derived_slug( $slug, (string) ( $context['destination'] ?? Static_Site_Importer_Import_Destination::GENERATED_THEME ) );
 		}
 
 		$block_namespace = 'ssi-' . $slug;
