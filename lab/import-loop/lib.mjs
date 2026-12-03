@@ -208,16 +208,6 @@ export const ownIssue = (hits, signature, site, repoNames, allowlist) => {
   }
   return null;
 };
-// Prefer the measured repository's record, including closed records that
-// should be reopened. Without measurement, the existing issue owns the fix.
-export function findingIssueRoute(finding, issue, repoNames, design = null) {
-  const measured = finding.evidence?.measured_owner;
-  if (repoNames.includes(measured)) {
-    return { owner: measured, reroute: issue && issue.repository.name !== measured ? { repo: measured, note: `The route's stylesheet provenance assigns this finding to ${measured}.`, measured: true } : null };
-  }
-  const owner = issue?.repository.name ?? (design && repoNames.includes(design.repo) ? design.repo : finding.owner_repo);
-  return { owner, reroute: design && repoNames.includes(design.repo) && design.repo !== owner ? design : null };
-}
 export const findingSignature = (stage, check, owner, subject) => createHash('sha1').update(JSON.stringify([stage, check, owner, subject])).digest('hex').slice(0, 12);
 export const REWORK_NOTE = '<!-- import-loop:rework -->';
 // Triage's note that the last Cook's acceptance gate passed on base: the
@@ -277,7 +267,7 @@ export const cookHistory = (comments, site) => {
       scopes.push(scope);
       if (scopes.at(-1).site === site) { failed = 0; designs++; }
     }
-    else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE)) {
+    else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null;
       // Guidance that names this site and decides a reroute is that decision.
       const repo = body.includes(site) && rerouteOf(body);

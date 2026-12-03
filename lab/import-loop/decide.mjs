@@ -1,0 +1,110 @@
+// All routing policy lives here. The effects shell resolves the destination
+// first so it can prepare acceptance cells and measure the right PRs.
+export const toolsFinding = (finding) => finding.measured === false;
+const sameBases = (before, now) => Boolean(before && now && Object.keys(now).length)
+  && Object.keys(now).length === Object.keys(before).length
+  && Object.entries(now).every(([repo, sha]) => sha && before[repo] === sha);
+
+export function unchangedRefutation(pr, previous, bases) {
+  return Boolean(pr.headRefOid && previous?.pr === pr.url && previous.head === pr.headRefOid && sameBases(previous.bases, bases));
+}
+
+function needsInformation({ stopped, guidanceAfterStop, measuredOwner, bisect, bases }) {
+  if (!['no_change', 'agent_declined'].includes(stopped?.terminal) || guidanceAfterStop) return false;
+  if ('measuredOwner' in stopped && (measuredOwner ?? null) !== stopped.measuredOwner) return false;
+  if (bisect && (bisect.repo !== stopped.attribution?.repo || bisect.commit !== stopped.attribution?.commit)) return false;
+  return !stopped.bases || !bases || sameBases(stopped.bases, bases);
+}
+
+const wait = (reason, extra) => ({ type: 'wait', reason, ...extra });
+const design = (reason, { history }) => ({ type: 'design', reason, round: (history.designs ?? 0) + 1 });
+const except = (reason, { history }) => ({ type: 'except', reason, failed_cooks: history.failed, designs: history.designs });
+
+// Ordered decision table. The destination rows choose the repository and
+// record; the action rows choose the first applicable disposition there.
+const productBlocked = (finding, facts) => !toolsFinding(finding) && facts.repairTools;
+const predicateGap = (_, facts) => facts.predicateGap;
+const table = {
+  destination: [
+    [toolsFinding, () => ({ repo: 'static-site-importer', path: 'lab/import-loop' })],
+    [(_, f) => f.recordedRepo, (_, f) => ({ repo: f.recordedRepo })],
+    [(_, f) => f.repos.includes(f.measuredOwner), (_, f) => ({ repo: f.measuredOwner, measured: true, note: `The route's stylesheet provenance assigns this finding to ${f.measuredOwner}.` })],
+    [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
+    // The existing issue owns the default. A site-scoped design decision can
+    // redirect that issue only when neither higher-priority attribution exists.
+    [(_, f) => f.issue?.state === 'open' && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
+    [(_, f) => f.issue, (_, f) => ({ repo: f.issue.repository.name })],
+    [() => true, (finding) => ({ repo: finding.owner_repo })],
+  ],
+  action: [
+    [(_, f) => !f.repos.includes(f.repo), () => wait('no repository config')],
+    [predicateGap, () => wait('predicate gap')],
+    [productBlocked, () => wait('measurement repair pending', { deferred: true })],
+    [(_, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases), () => wait('refuted at unchanged head and bases')],
+    [(finding, f) => !toolsFinding(finding) && f.history.accepted, (_, f) => except('accepted by design round', f)],
+    [(finding, f) => !toolsFinding(finding) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
+    [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
+    [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
+    [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
+    [toolsFinding, () => ({ type: 'tools_cook', gate: 'tools' })],
+    [(_, f) => f.needsInformation, (_, f) => design(`${f.stopped.terminal} without new information`, f)],
+    [(_, f) => f.history.failed >= f.cookCap, (_, f) => design(`${f.history.failed} failed Cooks since guidance`, f)],
+    [() => true, () => ({ type: 'cook' })],
+  ],
+};
+// Plan the fact-gathering work before the final action. For a linked head
+// with no candidate adapter, still collect CI and mergeability facts.
+export function headPlan(finding, facts, prs, past, checkable) {
+  const skipped = prs.flatMap((pr) => {
+    const prior = past?.get(pr.url);
+    return unchangedRefutation(pr, prior, facts.bases) ? [prior] : [];
+  });
+  const pr = prs[0];
+  if (!pr || predicateGap(finding, facts) || productBlocked(finding, facts) || skipped.some((prior) => prior.pr === pr.url)) return { skipped };
+  return { skipped, measure: toolsFinding(finding) ? 'tools' : checkable ? 'product' : 'health' };
+}
+
+const select = (rows, finding, facts) => rows.find(([matches]) => matches(finding, facts))[1](finding, facts);
+
+export function destination(finding, facts) {
+  const { repo, path, note, measured } = select(table.destination, finding, facts);
+  const issue = facts.byRepo?.[repo] || (toolsFinding(finding) && facts.issue?.repository.name !== repo ? null : facts.issue);
+  const reroute = issue && repo !== issue.repository.name ? { repo, note, measured } : null;
+  return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : 'reopen' };
+}
+
+export function decide(finding, facts) {
+  const route = destination(finding, facts);
+  const { issue, ...record } = route;
+  const action = select(table.action, finding, { ...facts, ...route, history: facts.recordHistory ?? facts.history ?? {}, needsInformation: needsInformation(facts) });
+  if (!['cook', 'design', 'tools_cook'].includes(action.type)) return { ...record, ...action };
+  const intermittent = !toolsFinding(finding) && !facts.refuted && Boolean(facts.unreproduced);
+  return { ...record, gate: facts.refuted || intermittent ? 'verify' : 'repro', intermittent,
+    task: facts.refuted ? facts.pr.url : route.reroute ? undefined : issue?.url, ...action };
+}
+
+// Cross-finding housekeeping is separate from the one action per finding.
+export function draftClosures(contexts, drafts, now, hours) {
+  const tracked = contexts.filter(({ item }) => item.status === 'tracked');
+  const working = new Set(tracked.map(({ pr }) => pr?.url));
+  const issues = new Set(tracked.map(({ item }) => item.issue_url));
+  const closes = new Map();
+  for (const { prs, pr, item } of tracked) {
+    for (const other of prs.slice(1)) {
+      if (other.isDraft && !working.has(other.url)) closes.set(other.url, { pr: other.url, reason: `${pr.url} is the open fix this pass works for ${item.issue_url}` });
+    }
+  }
+  for (const pr of drafts) {
+    const number = pr.headRefName.match(/^fix\/issue-(\d+)-/)?.[1];
+    if (!number || working.has(pr.url) || closes.has(pr.url) || now - Date.parse(pr.updatedAt) < hours * 3600e3) continue;
+    const issue = `https://github.com/${pr.github}/issues/${number}`;
+    if (!issues.has(issue)) closes.set(pr.url, { pr: pr.url, issue, reason: `no Cook has worked it for ${hours}h and this pass does not track ${issue}` });
+  }
+  return [...closes.values()];
+}
+
+export function exceptionDisposition(tracked) {
+  const active = new Set(tracked.filter((item) => !item.excepted).map((item) => item.open_pr));
+  return tracked.filter((item) => item.excepted && item.refuted && !active.has(item.refuted.pr))
+    .map((item) => ({ item, keep: Boolean(item.near), close: !item.near }));
+}
