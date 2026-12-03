@@ -20,7 +20,7 @@ $overlay     = $row['provider_layout_overlay_css'];
 $writes      = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', $css, array(), array(), array( $overlay ) );
 $stylesheet  = $writes['/tmp/placeholder-theme/style.css'];
 preg_match( '/\.(ssi-form-[a-z][a-z0-9-]*--[0-9]+)/', $overlay['css'], $match );
-$form_path   = '/tmp/placeholder-theme/assets/css/form-overlays.css';
+$form_path   = '/tmp/placeholder-theme/assets/css/form-overlays-' . $match[1] . '.css';
 $existing    = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', '', array(), array(), array( $overlay ), array( '/tmp/placeholder-theme/style.css' => $css ) );
 $scope       = Static_Site_Importer_Stylesheet_Materializer::FORM_PLACEHOLDER_SCOPE;
 $repeat      = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', '', array(), array(), array( $overlay ), array( '/tmp/placeholder-theme/style.css' => $stylesheet ) );
@@ -30,7 +30,8 @@ $fallback    = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( 
 $second_css  = str_replace( $match[1], 'ssi-form-0123456789ab', $overlay['css'] );
 $second      = array( 'schema' => $overlay['schema'], 'css' => $second_css, 'sha256' => hash( 'sha256', $second_css ), 'bytes' => strlen( $second_css ) );
 $two_forms   = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', $css, array(), array(), array( $overlay, $second ) );
-// The frontend loads style.css before the shared form overlay stylesheet.
+$second_path = '/tmp/placeholder-theme/assets/css/form-overlays-ssi-form-0123456789ab.css';
+// The frontend loads style.css before the scoped form overlay stylesheet.
 $frontend    = $stylesheet . "\n" . ( $writes[ $form_path ] ?? '' );
 $checks      = array(
 	'fixture maps' => 'mapped' === $row['status'] && empty( $validated['errors'] ),
@@ -44,7 +45,7 @@ $checks      = array(
 	'form stylesheet carries the frontend overlay' => isset( $writes[ $form_path ] ) && str_contains( $writes[ $form_path ], trim( $overlay['css'] ) ) && $writes[ $form_path ] === $existing[ $form_path ],
 	'editor stylesheet keeps the overlay' => str_contains( $writes['/tmp/placeholder-theme/assets/css/editor-style.css'], trim( $overlay['css'] ) ),
 	'placeholder scope size does not grow with forms' => $two_forms['/tmp/placeholder-theme/style.css'] === $stylesheet,
-	'both form scopes share the delivered stylesheet' => str_contains( $two_forms[ $form_path ], trim( $overlay['css'] ) ) && str_contains( $two_forms[ $form_path ], trim( $second_css ) ),
+	'each form scope has its own stylesheet' => $two_forms[ $form_path ] === $writes[ $form_path ] && trim( $two_forms[ $second_path ] ) === trim( $second_css ),
 );
 if ( in_array( '--json', $argv, true ) ) {
 	echo json_encode( array( 'css' => $frontend, 'overlay' => $overlay['css'], 'editor' => $writes['/tmp/placeholder-theme/assets/css/editor-style.css'], 'markup' => $row['block_markup'], 'fallback' => $fallback['/tmp/placeholder-theme/style.css'] . "\n" . ( $fallback[ $form_path ] ?? '' ) ) );

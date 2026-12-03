@@ -34,10 +34,10 @@ $overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 );
 $overlay_root    = $GLOBALS['ssi_plan_root'] . '/provider-overlay-plan';
 $assert( 'completed' === $overlay_receipt['status'] && 'completed' === ( $overlay_receipt['completed']['provider_layout_overlays']['status'] ?? '' ), 'provider layout receipt is applied only after stylesheet writes complete' );
-$overlay_form_target = 'assets/css/form-overlays.css';
+$overlay_form_target = 'assets/css/form-overlays-ssi-form-123456789abc.css';
 $overlay_functions   = (string) file_get_contents( $overlay_root . '/functions.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixture.
-$assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), '.ssi-form-123456789abc > form.jetpack-contact-form__form{display:flex;gap:1rem}' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ), 'the plan delivers the deduplicated form rule in the shared overlay stylesheet and in the editor stylesheet' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixtures.
-$assert( str_contains( $overlay_functions, "wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( 'assets/css/form-overlays.css' )" ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays'" ), 'the plan registers the external overlay without a block render filter or inline injection' );
+$assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), '.ssi-form-123456789abc > form.jetpack-contact-form__form{display:flex;gap:1rem}' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ), 'the plan delivers the deduplicated form rule in its own overlay stylesheet and in the editor stylesheet' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixtures.
+$assert( str_contains( $overlay_functions, $overlay_form_target ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays" ), 'the plan references the external overlay without a block render filter or inline injection' );
 $assert( in_array( $overlay_form_target, array_column( $overlay_receipt['completed']['files'] ?? array(), 'target_path' ), true ), 'the form stylesheet is recorded in the file receipt' );
 $resumed_overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
@@ -84,6 +84,16 @@ $forged_receipt        = Static_Site_Importer_Site_Plan_Persistence::materialize
 );
 $assert( 'rejected' === $forged_receipt['status'] && 'provider_layout_overlay_rejected' === ( $forged_receipt['diagnostics'][0]['reason_code'] ?? '' ) && 'not_requested' === ( $forged_receipt['completed']['provider_layout_overlays']['status'] ?? '' ) && ! file_exists( $forged_root ), 'forged provider overlay is rejected before any write claim or file mutation' );
 
+$scope_a                = 'ssi-form-123456789abc';
+$scope_b                = 'ssi-form-contact--2';
+$second_css             = str_replace( array( $scope_a, 'gap:1rem' ), array( $scope_b, 'gap:2rem' ), $overlay_css );
+$second_overlay         = array(
+	'schema' => $overlay['schema'],
+	'css'    => $second_css,
+	'sha256' => hash( 'sha256', $second_css ),
+	'bytes'  => strlen( $second_css ),
+);
+$second_form_target     = 'assets/css/form-overlays-ssi-form-contact--2.css';
 $explicit_styles_root   = $GLOBALS['ssi_plan_root'] . '/explicit-canonical-styles';
 $explicit_styles        = new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'provider_layout_stylesheet_writes' );
 $explicit_styles_writes = $explicit_styles->invoke(
@@ -117,9 +127,11 @@ $explicit_styles_writes = $explicit_styles->invoke(
 			),
 		),
 	),
-	array( $overlay )
+	array( $overlay, $second_overlay )
 );
 $assert( is_array( $explicit_styles_writes ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/style.css' ] ?? '', 'body{color:black}' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/assets/css/editor-style.css' ] ?? '', '.editor-styles-wrapper{color:black}' ) && ! str_contains( $explicit_styles_writes[ $explicit_styles_root . '/style.css' ] ?? '', 'provider layout overlay: abcdef123456' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/' . $overlay_form_target ] ?? '', 'provider layout overlay: abcdef123456' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/assets/css/editor-style.css' ] ?? '', 'provider layout overlay: abcdef123456' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/functions.php' ] ?? '', 'static-site-importer-theme' ), 'explicit canonical frontend and editor stylesheet payloads derive independent overlay-composed writes with frontend delivery' );
+
+$assert( trim( $overlay_css ) === trim( $explicit_styles_writes[ $explicit_styles_root . '/' . $overlay_form_target ] ?? '' ) && trim( $second_css ) === trim( $explicit_styles_writes[ $explicit_styles_root . '/' . $second_form_target ] ?? '' ), 'each frontend stylesheet contains only its own form scope rules' );
 
 // Exercise the generated enqueue callbacks with WordPress's head/footer
 // ordering. Jetpack queues its styles during block rendering, which happens
@@ -194,7 +206,10 @@ $delivery_file = $overlay_root . '/test-style-delivery.php';
 file_put_contents( $delivery_file, $explicit_styles_writes[ $explicit_styles_root . '/functions.php' ] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Execute the generated local fixture.
 $saved_hooks   = $GLOBALS['ssi_plan_hooks'] ?? array();
 $saved_filters = $GLOBALS['ssi_plan_filters'] ?? array();
-$handle        = 'static-site-importer-form-overlays';
+$overlay_styles = array(
+	$scope_a => array( 'static-site-importer-form-overlays-' . $scope_a, $overlay_form_target ),
+	$scope_b => array( 'static-site-importer-form-overlays-' . $scope_b, $second_form_target ),
+);
 $render_form   = static function ( string $scope ) use ( $assert ): void {
 	wp_enqueue_style( 'grunion.css' );
 	$html = '<div class="jetpack-contact-form-container ' . $scope . '"><form class="jetpack-contact-form__form"><div class="wp-block-jetpack-contact-form ' . $scope . '"><input name="email"></div></form></div>';
@@ -202,29 +217,36 @@ $render_form   = static function ( string $scope ) use ( $assert ): void {
 	wp_enqueue_style( 'jetpack-forms-layout' );
 };
 foreach ( array( true, false ) as $is_block_theme ) {
-	foreach ( array( '', 'ssi-form-unrelated--0', 'ssi-form-123456789abc' ) as $scope ) {
+	foreach ( array( array(), array( 'ssi-form-unrelated--0' ), array( $scope_a ), array( $scope_b, $scope_a, $scope_b ) ) as $scopes ) {
 		$GLOBALS['ssi_plan_hooks']          = array();
 		$GLOBALS['ssi_plan_filters']        = array();
 		$GLOBALS['ssi_plan_style_registry'] = array();
 		$GLOBALS['ssi_plan_style_queue']    = array();
 		$GLOBALS['ssi_plan_block_theme']    = $is_block_theme;
 		require $delivery_file;
-		$targeted = 'ssi-form-123456789abc' === $scope;
-		if ( $is_block_theme && '' !== $scope ) {
-			$render_form( $scope );
+		$expected = array();
+		foreach ( $scopes as $scope ) {
+			if ( $is_block_theme ) {
+				$render_form( $scope );
+			}
+			array_push( $expected, 'grunion.css', 'jetpack-forms-layout' );
 		}
+		$expected_overlays = array_intersect_key( $overlay_styles, array_flip( $scopes ) );
+		$expected_queue    = array_merge( $expected, array_column( $expected_overlays, 0 ) );
 		$run_style_hook( 'wp_enqueue_scripts', PHP_INT_MAX );
-		$assert( in_array( $handle, $GLOBALS['ssi_plan_style_queue'], true ) === ( $is_block_theme && $targeted ), 'only block theme routes rendering the targeted form enqueue the overlay in the head' );
-		if ( ! $is_block_theme && '' !== $scope ) {
-			$render_form( $scope );
+		$queue = array_values( array_diff( $GLOBALS['ssi_plan_style_queue'], array( 'static-site-importer-theme' ) ) );
+		$assert( ( $is_block_theme ? $expected_queue : array() ) === $queue, 'block themes enqueue only rendered scopes in the head, and classic themes wait for the footer' );
+		if ( ! $is_block_theme ) {
+			foreach ( $scopes as $scope ) {
+				$render_form( $scope );
+			}
 		}
 		$run_style_hook( 'wp_footer', 20 );
-		$queue    = array_values( array_diff( $GLOBALS['ssi_plan_style_queue'], array( 'static-site-importer-theme' ) ) );
-		$expected = '' === $scope ? array() : array( 'grunion.css', 'jetpack-forms-layout' );
-		if ( $targeted ) {
-			$expected[] = $handle;
+		$queue = array_values( array_diff( $GLOBALS['ssi_plan_style_queue'], array( 'static-site-importer-theme' ) ) );
+		$assert( $expected_queue === $queue, 'rendering scope A alone enqueues A and not B, two rendered scopes enqueue both once, and untargeted routes enqueue neither' );
+		foreach ( $expected_overlays as list( $handle, $target ) ) {
+			$assert( array( '/generated-theme/' . $target, array( 'static-site-importer-theme' ), '1.0' ) === ( $GLOBALS['ssi_plan_style_registry'][ $handle ] ?? null ), 'each enqueued overlay serves its scope-specific stylesheet with the theme dependency and version' );
 		}
-		$assert( $expected === $queue && '/generated-theme/' . $overlay_form_target === $GLOBALS['ssi_plan_style_registry'][ $handle ][0], 'only targeted form routes enqueue the external overlay, once and after Jetpack styles' );
 	}
 }
 $GLOBALS['ssi_plan_hooks']   = $saved_hooks;

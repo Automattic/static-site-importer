@@ -49,20 +49,19 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		?array $existing_stylesheets = null,
 		array $artifact_provenance = array()
 	): array {
-		// Form scopes keep the rules local to their forms. Deliver them together
-		// after the source and provider styles; keep product CSS in style.css.
+		// Deliver each form's rules after the source and provider styles; keep
+		// product CSS in style.css.
 		$partition = self::partition_overlays( $provider_layout_overlays );
 		// Overlays carry site-root asset paths (a captured button sprite, say);
 		// publish them as asset URLs relative to the stylesheet that serves them.
 		$provider = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
 		$shared   = $partition['shared'];
 		$form_css = array();
-		$content  = '';
-		foreach ( $partition['forms'] as $overlays ) {
-			$content .= $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
-		}
-		if ( '' !== trim( $content ) ) {
-			$form_css[ $theme_dir . '/' . self::FORM_OVERLAY_STYLESHEET ] = ltrim( $content );
+		foreach ( $partition['forms'] as $scope => $overlays ) {
+			$content = $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
+			if ( '' !== trim( $content ) ) {
+				$form_css[ $theme_dir . '/' . self::form_overlay_stylesheet( $scope ) ] = ltrim( $content );
+			}
 		}
 		if ( null !== $existing_stylesheets ) {
 			$writes = array();
@@ -99,8 +98,14 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		);
 	}
 
-	/** Theme-relative stylesheet holding the scoped frontend form overlays. */
-	public const FORM_OVERLAY_STYLESHEET = 'assets/css/form-overlays.css';
+	/**
+	 * Theme-relative frontend stylesheet for a validated form scope.
+	 *
+	 * @param string $scope Scope key from partition_overlays().
+	 */
+	public static function form_overlay_stylesheet( string $scope ): string {
+		return 'assets/css/form-overlays-' . $scope . '.css';
+	}
 
 	/**
 	 * The form scope class an overlay styles, or null for an overlay no single
