@@ -51,10 +51,13 @@ class WP_Post {
 	public function __construct( public int $ID, public int $menu_order = 0 ) {}
 }
 class WP_Term {
-	public function __construct( public int $term_id, public string $name, public string $slug ) {}
+	public function __construct( public int $term_id, public string $name, public string $slug, public int $parent = 0 ) {}
 }
 function wc_attribute_taxonomy_id_by_name(): int {
 	return 0;
+}
+function get_post_meta( int $id, string $key, bool $single ): string {
+	return Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY === $key && $single && $id > 0 ? '1' : '';
 }
 function get_page_by_path( string $slug ): ?WP_Post {
 	$id = array(
@@ -163,6 +166,9 @@ $assert(
 $assert( 'Empty Collection' === $listings[1]['category']['name'], 'Empty listings receive a category.' );
 $assert( 200 >= mb_strlen( $listings[3]['category']['name'] ), 'Long listing titles are bounded to the WordPress term name limit.' );
 $grid                    = array(
+	'bindings'      => array(
+		array( 'search_block_markup' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Products</p><!-- /wp:paragraph --></div><!-- /wp:group -->' ),
+	),
 	'items'         => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ) ),
 	'item_template' => array(
 		'block_markup' => '<!-- wp:group {"tagName":"article"} --><article class="wp-block-group"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">First</h3><!-- /wp:heading --></article><!-- /wp:group -->',
@@ -177,8 +183,10 @@ $grid                    = array(
 );
 $listings[0]['grid']     = $grid;
 $listings[0]['bindings'] = array( array() );
-$listings[2]['grid']     = $grid;
-$listings[2]['bindings'] = array( array() );
+// The existing category already contains this collection's only product.
+$listings[2]['grid']          = $grid;
+$listings[2]['grid']['items'] = array( array( 'product' => 'first-item' ) );
+$listings[2]['bindings']      = array( array() );
 $before                  = $GLOBALS['ssi_category_memberships'];
 $report                  = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) );
 $rows                    = $report['product_listings'];

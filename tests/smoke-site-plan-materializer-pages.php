@@ -125,6 +125,7 @@ $assert(
 	'materialization reuses one immutable projection while repeating destination preflight'
 );
 $assert( 'posts' === $GLOBALS['ssi_plan_options']['show_on_front'] && ! isset( $GLOBALS['ssi_plan_options']['stylesheet'] ), 'activate=false preserves runtime options' );
+ssi_plan_mark_theme_owned( 'site-plan' );
 $activated = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
 	array(
@@ -360,7 +361,13 @@ $parent_batch = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		'import_run_id' => 'batch-parent-run',
 	)
 );
-Static_Site_Importer_Journaled_Report_Writer::write( $GLOBALS['ssi_plan_root'] . '/batch-parent-plan/static-site-importer-manifest.json', array( 'import_run_hash' => hash( 'sha256', 'batch-parent-run' ) ) );
+Static_Site_Importer_Journaled_Report_Writer::write(
+	$GLOBALS['ssi_plan_root'] . '/batch-parent-plan/static-site-importer-manifest.json',
+	array(
+		'schema'          => 'static-site-importer/source-of-truth-manifest/v1',
+		'import_run_hash' => hash( 'sha256', 'batch-parent-run' ),
+	)
+);
 $child_batch = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$child_plan,
 	array(

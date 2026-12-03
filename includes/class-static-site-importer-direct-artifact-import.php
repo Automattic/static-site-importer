@@ -126,7 +126,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					'artifact'       => $artifact,
 					'payload_reader' => self::payload_reader( $workspace ),
 				)
-			)
+			),
+			true
 		);
 		$args['native_site_identity_evidence'] = Static_Site_Importer_Site_Identity::evidence_from_website_artifact(
 			$artifact,
@@ -1010,8 +1011,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			if ( is_wp_error( $artifact_state ) ) {
 				return $artifact_state;
 			}
-			$artifact                  = $artifact_state['artifact'];
-			$args                      = $artifact_state['args'];
+			$artifact = $artifact_state['artifact'];
+			$args     = $artifact_state['args'];
+			// Keep the destination pinned to the slug chosen before staged compilation.
+			$args['slug']              = (string) $artifact['class_namespace'];
 			$lifecycle_preparation_ref = self::existing_checkpoint_ref( $workspace, $run, 'lifecycle-preparation-response.json', 'lifecycle_preparation' );
 			if ( is_wp_error( $lifecycle_preparation_ref ) ) {
 				return $lifecycle_preparation_ref;

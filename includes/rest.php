@@ -151,9 +151,6 @@ function static_site_importer_rest_import_figma_file( WP_REST_Request $request )
 	}
 
 	$input = static_site_importer_rest_import_args( $request->get_params() );
-	if ( empty( $input['slug'] ) ) {
-		$input['slug'] = sanitize_title( preg_replace( '/\.fig$/i', '', $name ) );
-	}
 	if ( empty( $input['name'] ) ) {
 		$input['name'] = preg_replace( '/\.fig$/i', '', $name );
 	}
@@ -523,7 +520,7 @@ function static_site_importer_rest_route_url_import( array $source, array $input
 	$identity                 = Static_Site_Importer_Site_Identity::resolve( array_merge( $input, array(
 		'plan' => $result['plan'],
 		'url'  => $url,
-	) ) );
+	) ), true );
 	$apply_input              = array_merge( $input, array(
 		'slug'       => $identity['slug'],
 		'name'       => $identity['name'],

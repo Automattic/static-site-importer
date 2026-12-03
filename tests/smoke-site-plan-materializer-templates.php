@@ -145,6 +145,7 @@ foreach ( array( 'block', 'classic' ) as $preview_strategy ) {
 	$assert( 'completed' === $preview_receipt['status'] && file_get_contents( $preview_theme . '/screenshot.png' ) === $preview_png, 'generated theme contains the exact producer PNG (' . $preview_strategy . ')' );
 	$preview_files = array_filter( $preview_receipt['completed']['files'], static fn( array $file ): bool => 'screenshot.png' === $file['target_path'] );
 	$assert( 1 === count( $preview_files ), 'thumbnail has a canonical completed-file receipt (' . $preview_strategy . ')' );
+	ssi_plan_mark_theme_owned( 'preview-' . $preview_strategy );
 	$preview_retry = Static_Site_Importer_Site_Plan_Persistence::materialize( $preview_compiled['plan'], $preview_compiled['args'] );
 	$assert( 'completed' === $preview_retry['status'], 'byte-identical thumbnail reconciles on retry (' . $preview_strategy . ')' );
 	if ( getenv( 'SSI_THEME_PREVIEW' ) ) {
@@ -197,6 +198,7 @@ $identity_provenance_style = (string) file_get_contents( $GLOBALS['ssi_plan_root
 $identity_version          = array();
 $identity_update_uri       = array();
 $assert( 1 === preg_match( '/^Version: [0-9][0-9A-Za-z.\-]*\+cafecafe$/m', $identity_provenance_style, $identity_version ) && 1 === preg_match( '/^Update URI: (\S+)$/m', $identity_provenance_style, $identity_update_uri ) && 'static-site-importer.invalid' === ( parse_url( (string) $identity_update_uri[1], PHP_URL_HOST ) ?? '' ) && 'identity-provenance' === trim( (string) parse_url( (string) $identity_update_uri[1], PHP_URL_PATH ), '/' ), 'provenance-carrying scaffold headers keep the producing-build version and parseable artifact Update URI', $identity_provenance_style );
+ssi_plan_mark_theme_owned( 'identity-scaffold' );
 $identity_retry = Static_Site_Importer_Site_Plan_Persistence::materialize( $identity_plan, array( 'slug' => 'identity-scaffold' ) );
 $assert( 'completed' === $identity_retry['status'] && file_get_contents( $identity_style_path ) === $identity_style, 'identity scaffold reconciles byte-identically on retry' );
 $classic_identity_artifact = array(

@@ -240,6 +240,9 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		try {
 			$destination = Static_Site_Importer_Import_Destination::normalize( $args );
 			if ( is_wp_error( $destination ) ) {
+				if ( 'theme_ownership_conflict' === $destination->get_error_code() ) {
+					$state['preflight_error'] = $destination;
+				}
 				// ssi-error-class: propagated
 				throw new InvalidArgumentException( (string) $destination->get_error_code() );
 			}
@@ -513,7 +516,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 
 		$destination   = isset( $prepared['destination'] ) && is_array( $prepared['destination'] ) ? $prepared['destination'] : null;
 		$recheck_error = '';
-		$theme_root    = '';
 		if ( null !== $destination && Static_Site_Importer_Import_Destination::EXISTING_THEME === ( $destination['mode'] ?? '' ) ) {
 			// Mutable existing destinations are rechecked against the site's own
 			// active theme and companion publication root before writing.
@@ -528,9 +530,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 		if ( null === $destination ) {
 			$slug        = Static_Site_Importer_Site_Identity::sanitize_slug( (string) ( $args['slug'] ?? '' ) );
-			$theme_root  = get_theme_root();
 			$theme_uri   = trailingslashit( get_theme_root_uri() ) . $slug;
-			$theme_dir   = trailingslashit( $theme_root ) . $slug;
+			$theme_dir   = trailingslashit( get_theme_root() ) . $slug;
 			$destination = array(
 				'mode'               => Static_Site_Importer_Import_Destination::GENERATED_THEME,
 				'slug'               => $slug,
@@ -610,9 +611,18 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					// ssi-error-class: operational
 					throw new InvalidArgumentException( 'theme_destination_not_ready' );
 				}
-			} elseif ( ! is_dir( $theme_root ) || ! is_writable( $theme_root ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Revalidates the prepared native theme destination before mutation.
-				// ssi-error-class: operational
-				throw new InvalidArgumentException( 'theme_destination_not_ready' );
+			} else {
+				$rechecked = Static_Site_Importer_Import_Destination::normalize(
+					array(
+						'destination' => Static_Site_Importer_Import_Destination::GENERATED_THEME,
+						'slug'        => $slug,
+					)
+				);
+				if ( is_wp_error( $rechecked ) ) {
+					$state['preflight_error'] = $rechecked;
+					// ssi-error-class: propagated
+					throw new InvalidArgumentException( (string) $rechecked->get_error_code() );
+				}
 			}
 			if ( is_link( $theme_dir ) || ( file_exists( $theme_dir ) && ! is_dir( $theme_dir ) ) ) {
 				// ssi-error-class: integrity

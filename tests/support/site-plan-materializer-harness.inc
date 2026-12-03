@@ -80,8 +80,10 @@ class WP_Post {
 	public string $post_content;
 	public string $post_title;
 	public string $guid;
+	public int $menu_order;
 	public function __construct( int $id ) {
 		$this->post_title   = (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['post_title'] ?? '' );
+		$this->menu_order   = (int) ( $GLOBALS['ssi_plan_posts'][ $id ]['menu_order'] ?? 0 );
 		$this->guid         = (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['guid'] ?? '' );
 		$this->ID           = $id;
 		$this->post_name    = (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['post_name'] ?? '' );
@@ -111,6 +113,12 @@ function get_userdata( $user_id ) {
 	return $id > 0 ? (object) array( 'ID' => $id ) : false; }
 function sanitize_key( string $value ): string {
 	return strtolower( (string) preg_replace( '/[^a-z0-9_-]/', '', $value ) ); }
+// Low-level plan persistence fixtures stand in for a previously finalized import.
+function ssi_plan_mark_theme_owned( string $slug ): void {
+	$dir = get_theme_root() . '/' . $slug;
+	wp_mkdir_p( $dir );
+	file_put_contents( $dir . '/static-site-importer-manifest.json', wp_json_encode( array( 'schema' => 'static-site-importer/source-of-truth-manifest/v1' ) ) );
+}
 function get_theme_root(): string {
 	return $GLOBALS['ssi_plan_root']; }
 function get_theme_root_uri(): string {
@@ -239,8 +247,14 @@ function update_post_meta( int $id, string $key, mixed $value ): void {
 	}
 	// Core update_metadata() unslashes values before persistence.
 	$GLOBALS['ssi_plan_meta'][ $id ][ $key ] = wp_unslash( $value ); }
-function get_post_meta( int $id, string $key, bool $single = true ): mixed {
+function get_post_meta( int $id, string $key = '', bool $single = true ): mixed {
+	if ( '' === $key ) {
+		return array_map( static fn( $value ) => array( $value ), $GLOBALS['ssi_plan_meta'][ $id ] ?? array() );
+	}
 	return $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ?? ( $single ? '' : array() ); }
+function get_post_stati(): array {
+	return array( 'publish', 'draft', 'private', 'trash' );
+}
 function add_post_meta( int $id, string $key, string $value ): void {
 	$GLOBALS['ssi_plan_meta'][ $id ][ $key ][] = stripslashes( $value );
 }
@@ -250,7 +264,7 @@ function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ); }
 function get_posts( array $args ): array {
 	if ( ! isset( $args['meta_key'] ) ) {
-		$ids = array_keys( array_filter( $GLOBALS['ssi_plan_posts'], static fn( $post ) => ( $post['post_type'] ?? '' ) === ( $args['post_type'] ?? '' ) ) );
+		$ids = array_keys( array_filter( $GLOBALS['ssi_plan_posts'], static fn( $post ) => ( $post['post_type'] ?? '' ) === ( $args['post_type'] ?? '' ) && ( ! isset( $args['post_parent'] ) || $args['post_parent'] === ( $post['post_parent'] ?? 0 ) ) ) );
 		return 'ids' === ( $args['fields'] ?? '' ) ? $ids : array_map( static fn( $id ) => new WP_Post( $id ), $ids );
 	}
 	foreach ( $GLOBALS['ssi_plan_meta'] as $id => $meta ) {
@@ -391,6 +405,7 @@ function flush_rewrite_rules( bool $hard = true ): void {
 }
 class WC_Product_Simple {
 	private array $data = array();
+	public function __construct( private int $id = 0 ) {}
 	/**
 	 * Metadata queued by WooCommerce until save.
 	 *
@@ -416,7 +431,9 @@ class WC_Product_Simple {
 	public function set_short_description( string $value ): void {
 		$this->data['post_excerpt'] = $value; }
 	public function set_regular_price( string $value ): void {
-		unset( $value ); }
+		$this->meta['_regular_price'] = $value; }
+	public function set_sku( string $value ): void {
+		$this->meta['_sku'] = $value; }
 	public function set_sale_price( string $value ): void {
 		unset( $value ); }
 	public function set_stock_status( string $value ): void {
@@ -426,9 +443,9 @@ class WC_Product_Simple {
 	public function set_stock_quantity( int $value ): void {
 		unset( $value ); }
 	public function save(): int {
-		$id                               = 9000 + count( array_filter( $GLOBALS['ssi_plan_posts'], static fn( array $post ): bool => 'product' === ( $post['post_type'] ?? '' ) ) );
+		$id                               = $this->id ?: 9000 + count( array_filter( $GLOBALS['ssi_plan_posts'], static fn( array $post ): bool => 'product' === ( $post['post_type'] ?? '' ) ) );
 		$this->data['post_type']          = 'product';
-		$GLOBALS['ssi_plan_posts'][ $id ] = $this->data;
+		$GLOBALS['ssi_plan_posts'][ $id ] = $this->data + ( $GLOBALS['ssi_plan_posts'][ $id ] ?? array() );
 		foreach ( $this->meta as $key => $value ) {
 			update_post_meta( $id, $key, $value );
 		}
