@@ -31,11 +31,40 @@ foreach ( array( 'a', 'b', 'c', 'missing' ) as $name ) {
 		file_put_contents( $root . '/website/' . $path, $png . str_repeat( "\0", 4096 ) );
 	}
 }
+
+$invalid_urls    = array(
+	'https://source.example/a.png" alt=',
+	"https://source.example/a'.png",
+	'https://source.example/a<.png',
+	'https://source.example/a>.png',
+	'https://source.example/a`.png',
+	"https://source.example/a\t.png",
+	'https://source.example/a .png',
+	'https:///a.png',
+	'https://invalid..example/a.png',
+	'ftp://source.example/a.png',
+);
+$invalid_entries = array();
+foreach ( $invalid_urls as $index => $url ) {
+	$invalid_path                     = 'deferred-media/invalid-' . $index . '/image.png';
+	$invalid_entries[ $invalid_path ] = array(
+		'path'   => $invalid_path,
+		'status' => 'done',
+		'url'    => $url,
+	);
+}
+$entries = array_merge( $entries, array_values( $invalid_entries ) );
 $html .= '</main></body></html>';
 file_put_contents( $root . '/media-queue.json', wp_json_encode( array( 'schema' => 'data-liberation-agent/media-queue/v1', 'entries' => $entries ) ) );
 file_put_contents( $root . '/website/index.html', $html );
 $receipt = null;
 try {
+	$queue = Static_Site_Importer_Deferred_Media_Stage::queue( $root );
+	$assert( 4 === count( $queue ), 'Only entries with valid HTTP(S) URLs enter the queue.' );
+	foreach ( $invalid_entries as $invalid_path => $entry ) {
+		$reference = '<img src="' . $invalid_path . '" alt="Unchanged">';
+		$assert( Static_Site_Importer_Deferred_Media_Stage::source_references( $reference, array( $invalid_path => $entry ) ) === $reference, 'Invalid source URLs leave the original reference intact.' );
+	}
 	$limit_filter = static function ( array $limits ): array {
 		$limits['max_media_total_bytes'] = 1024;
 		return $limits;
@@ -52,7 +81,25 @@ try {
 	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 	$assert( 'completed' === $receipt['status'], 'Content import succeeds.' );
 	$assert( 4 === $receipt['media']['pending'], 'Import receipt counts deferred entries.' );
-	$assert( str_contains( (string) get_post_field( 'post_content', $receipt['wordpress'][0]['id'] ), 'https://source.example/a.png' ), 'Before the media stage, content shows the source image.' );
+	$imported_post_id = $receipt['wordpress'][0]['id'];
+	$original         = (string) get_post_field( 'post_content', $imported_post_id );
+	$assert( str_contains( $original, 'https://source.example/a.png' ), 'Before the media stage, content shows the source image.' );
+	$fixture  = '<img class="rewrite-fixture" src="https://source.example/a.png" alt=" data-note=plain" srcset="https://source.example/a.png 1x, https://source.example/a.png?other=1 2x">';
+	$fixture .= '<!-- wp:fixture/links {"links":["https://source.example/a.png","https://source.example/a.png?other=1"]} /-->';
+	$assert(
+		0 < wp_update_post(
+			wp_slash(
+				array(
+					'ID'           => $imported_post_id,
+					'post_content' => $original . "\n" . $fixture,
+				)
+			)
+		),
+		'The post contains the rewrite fixture.'
+	);
+	wp_mkdir_p( $root . '/website/deferred-media/invalid-0' );
+	file_put_contents( $root . '/website/deferred-media/invalid-0/image.png', $png ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Local smoke-test fixture.
+
 	$ref = $receipt['media']['ref'];
 	$before = (int) wp_count_posts( 'attachment' )->inherit;
 	$first = Static_Site_Importer_Deferred_Media_Stage::run( array( 'ref' => $ref, 'batch' => 1 ) );
@@ -68,7 +115,15 @@ try {
 	$assert( $again === $second && $before + 3 === (int) wp_count_posts( 'attachment' )->inherit, 'Resume and replay create no duplicate attachments.' );
 	$assert( 3 === $second['imported'] && array( 'deferred-media/missing/image.png' ) === array_keys( $second['failed'] ), 'The receipt counts imports and names each failure once.' );
 	$assert( 'source_failed' === $second['failed']['deferred-media/missing/image.png']['reason'], 'A source failure keeps its reason.' );
-	$content = (string) get_post_field( 'post_content', $receipt['wordpress'][0]['id'] );
+	$content        = (string) get_post_field( 'post_content', $imported_post_id );
+	$attachment_url = get_option( $ref )['entries']['deferred-media/a/image.png']['url'];
+	$tags           = new WP_HTML_Tag_Processor( $content );
+	$assert( $tags->next_tag( array( 'class_name' => 'rewrite-fixture' ) ), 'The rewrite fixture is present.' );
+	$assert( ' data-note=plain' === $tags->get_attribute( 'alt' ) && null === $tags->get_attribute( 'data-note' ) && null === $tags->get_attribute( 'onerror' ), 'Alt text stays unchanged and does not become an attribute.' );
+	$assert( $attachment_url === $tags->get_attribute( 'src' ), 'An exact src value is replaced.' );
+	$assert( $attachment_url . ' 1x, https://source.example/a.png?other=1 2x' === $tags->get_attribute( 'srcset' ), 'Only exact srcset candidates are replaced.' );
+	$blocks = array_column( parse_blocks( $content ), 'attrs', 'blockName' );
+	$assert( array( $attachment_url, 'https://source.example/a.png?other=1' ) === $blocks['fixture/links']['links'], 'Only exact decoded block attribute values are replaced.' );
 	$assert( ! str_contains( $content, 'deferred-media/' ), 'No deferred path reaches imported content.' );
 	foreach ( get_option( $ref )['entries'] as $path => $entry ) {
 		$assert( str_contains( $content, $entry['url'] ), 'Content uses the attachment URL, or the original URL for a failure: ' . $path );

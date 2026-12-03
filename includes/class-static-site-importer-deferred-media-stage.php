@@ -34,10 +34,15 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 		$entries = array();
 		foreach ( $data['entries'] as $entry ) {
 			$path = is_array( $entry ) ? ( $entry['path'] ?? '' ) : '';
-			if ( is_string( $path ) && preg_match( '#^deferred-media/[a-zA-Z0-9_-]+/[^/\\\\]+$#D', $path ) && ! in_array( basename( $path ), array( '.', '..' ), true ) && '' !== self::source_url( $entry ) ) {
-				// Several references can share one downloaded file; the first names it.
-				$entries[ $path ] = $entries[ $path ] ?? $entry;
+			if ( ! is_string( $path ) || ! preg_match( '#^deferred-media/[a-zA-Z0-9_-]+/[^/\\\\]+$#D', $path ) || in_array( basename( $path ), array( '.', '..' ), true ) ) {
+				continue;
 			}
+			if ( '' === self::source_url( $entry ) ) {
+				wp_trigger_error( __METHOD__, 'Deferred media queue entry skipped because its source URL is invalid.' );
+				continue;
+			}
+			// Several references can share one downloaded file; the first names it.
+			$entries[ $path ] = $entries[ $path ] ?? $entry;
 		}
 		return $entries;
 	}
@@ -53,7 +58,10 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 	public static function source_references( string $html, array $queue ): string {
 		return (string) preg_replace_callback(
 			'#/?(deferred-media/[a-zA-Z0-9_-]+/[^"\'\s()<>]+)#',
-			static fn( array $reference ): string => isset( $queue[ $reference[1] ] ) ? self::source_url( $queue[ $reference[1] ] ) : $reference[0],
+			static function ( array $reference ) use ( $queue ): string {
+				$url = self::source_url( $queue[ $reference[1] ] ?? array() );
+				return '' === $url ? $reference[0] : $url;
+			},
 			$html
 		);
 	}
@@ -135,14 +143,15 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 						$reason = $error ? $error->get_error_code() : 'attachment_not_supported';
 					}
 				}
-				$url           = $id ? (string) wp_get_attachment_url( $id ) : self::source_url( $entry );
+				$source_url    = self::source_url( $entry );
+				$url           = $id ? (string) wp_get_attachment_url( $id ) : $source_url;
 				$done[ $path ] = array(
 					'attachment_id' => $id,
 					'reason'        => $reason,
 					'url'           => $url,
 				);
 				if ( $id ) {
-					$bound[ self::source_url( $entry ) ] = array(
+					$bound[ $source_url ] = array(
 						'url' => $url,
 						'id'  => $id,
 					);
@@ -165,12 +174,18 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 
 	/** The URL a queue entry's references take until its file is imported. */
 	private static function source_url( array $entry ): string {
-		foreach ( array( 'originalUrl', 'url' ) as $key ) {
-			if ( is_string( $entry[ $key ] ?? null ) && preg_match( '#^https?://#i', $entry[ $key ] ) ) {
-				return $entry[ $key ];
-			}
+		$url = $entry['originalUrl'] ?? '';
+		if ( '' === $url ) {
+			$url = $entry['url'] ?? '';
 		}
-		return '';
+		// Validate URL shape without DNS or HTTP request checks; this stage uses local files.
+		if ( ! is_string( $url ) || ! preg_match( '#^https?://#i', $url ) || preg_match( '/["\'<>`\s\x00-\x1f\x7f]/', $url ) || str_contains( $url, '\\' ) || false === filter_var( $url, FILTER_VALIDATE_URL ) ) {
+			return '';
+		}
+		if ( null !== wp_parse_url( $url, PHP_URL_USER ) ) {
+			return '';
+		}
+		return $url;
 	}
 
 	/**
@@ -185,15 +200,20 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 		$ids  = array_combine( array_column( $bound, 'url' ), array_column( $bound, 'id' ) );
 		foreach ( $post_ids as $post_id ) {
 			$post = get_post( $post_id );
-			if ( ! $post instanceof WP_Post || strtr( $post->post_content, $urls ) === $post->post_content ) {
+			if ( ! $post instanceof WP_Post ) {
 				continue;
 			}
-			$updated = serialize_blocks( self::rewrite_blocks( parse_blocks( $post->post_content ), $urls, $ids ) );
-			$result  = wp_update_post(
+			$html    = self::rewrite_html( $post->post_content, $urls );
+			$blocks  = parse_blocks( $html );
+			$updated = self::rewrite_blocks( $blocks, $urls, $ids );
+			if ( $html === $post->post_content && $updated === $blocks ) {
+				continue;
+			}
+			$result = wp_update_post(
 				wp_slash(
 					array(
 						'ID'           => $post_id,
-						'post_content' => $updated,
+						'post_content' => serialize_blocks( $updated ),
 					)
 				),
 				true
@@ -206,7 +226,7 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 	}
 
 	/**
-	 * Rewrite markup and nested attributes together, binding core image IDs.
+	 * Rewrite decoded block attributes and bind core image IDs.
 	 *
 	 * @param array<array-key,array<string,mixed>> $blocks Parsed blocks.
 	 * @param array<string,string>           $urls   Attachment URL by source URL.
@@ -217,13 +237,11 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 			if ( is_array( $value ) ) {
 				return array_map( $replace, $value );
 			}
-			return is_string( $value ) ? strtr( $value, $urls ) : $value;
+			return is_string( $value ) ? ( $urls[ $value ] ?? $value ) : $value;
 		};
 		foreach ( $blocks as &$block ) {
-			$block['attrs']        = $replace( $block['attrs'] );
-			$block['innerHTML']    = $replace( $block['innerHTML'] );
-			$block['innerContent'] = $replace( $block['innerContent'] );
-			$block['innerBlocks']  = self::rewrite_blocks( $block['innerBlocks'], $urls, $ids );
+			$block['attrs']       = $replace( $block['attrs'] );
+			$block['innerBlocks'] = self::rewrite_blocks( $block['innerBlocks'], $urls, $ids );
 			if ( 'core/image' === $block['blockName'] ) {
 				$tags = new WP_HTML_Tag_Processor( (string) $block['innerHTML'] );
 				$src  = $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ? (string) $tags->get_attribute( 'src' ) : '';
@@ -235,6 +253,39 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 			}
 		}
 		return $blocks;
+	}
+
+	/**
+	 * Replace exact URL values without editing the surrounding markup.
+	 *
+	 * @param array<string,string> $urls Attachment URL by source URL.
+	 */
+	private static function rewrite_html( string $html, array $urls ): string {
+		$tags = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag() ) {
+			foreach ( array( 'src', 'href', 'poster', 'data-src' ) as $attribute ) {
+				$value = $tags->get_attribute( $attribute );
+				if ( is_string( $value ) && isset( $urls[ $value ] ) ) {
+					$tags->set_attribute( $attribute, $urls[ $value ] );
+				}
+			}
+			$srcset = $tags->get_attribute( 'srcset' );
+			if ( is_string( $srcset ) ) {
+				$changed = false;
+				$updated = \Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser::rewrite(
+					$srcset,
+					static function ( string $url ) use ( $urls, &$changed ): string {
+						$replacement = $urls[ $url ] ?? $url;
+						$changed     = $changed || $replacement !== $url;
+						return $replacement;
+					}
+				);
+				if ( $changed ) {
+					$tags->set_attribute( 'srcset', $updated );
+				}
+			}
+		}
+		return $tags->get_updated_html();
 	}
 
 	/** Give an image block's img the attachment identity class core/image saves. */
