@@ -643,18 +643,28 @@ $assert( empty( $no_worker['continuation'] ) && 3 === ( $no_worker_work['compile
 $assert( $canonical( $terminal ) === $canonical( $no_worker ), 'in-process CLI fallback must preserve terminal response identity' );
 
 $baseline_plan = $drive_apply( $input( 'plan' ) );
-$slow_clock = 0.0;
-$slow_compiler = static function ( object $compiler ) use ( &$slow_clock ): object {
-	return new class( $compiler, $slow_clock ) {
+$slow_clock    = 0.0;
+$slow_compose  = false;
+$slow_compiler = static function ( object $compiler ) use ( &$slow_clock, &$slow_compose ): object {
+	return new class( $compiler, $slow_clock, $slow_compose ) {
 		private $elapsed;
 
-		public function __construct( private object $compiler, &$elapsed ) {
+		public function __construct( private object $compiler, &$elapsed, private bool $slow_compose ) {
 			$this->elapsed =& $elapsed;
 		}
 
 		public function compilePreparedPages( array $shared, array $plans, ?object $payload_reader = null ) {
 			$this->elapsed += 11.0 * count( $plans );
 			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
+		}
+
+		public function compose( array $shared, array $receipts, ...$arguments ) {
+			$result = $this->compiler->compose( $shared, $receipts, ...$arguments );
+			if ( $this->slow_compose ) {
+				// Deadline omissions have synthetic receipts but no compiled document.
+				$this->elapsed += 11.0 * count( $result->toCompactWordPressSitePlanView()['wordpress_site_plan']['pages'] );
+			}
+			return $result;
 		}
 
 		public function __call( string $method, array $arguments ) {
@@ -709,7 +719,7 @@ $assert( ! empty( $prepare_overrun['success'] ) && array() === Static_Site_Impor
 
 // Request deadlines survive opaque continuations and fresh-runtime request files.
 unset( $_SERVER['argv'][0] ); // Exercise the slow in-process compiler, not receipt workers.
-foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
+foreach ( array( 'absent', 62, '62', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
 	$slow_clock = 0.0;
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( null );
 	$request = $input( 'plan' );
@@ -797,8 +807,20 @@ $assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === arr
 $omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired['plan']['diagnostics'] ?? array() );
 $assert( 2 === count( $omitted ) && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'an already-expired deadline omits both optional pages with the deadline reason' );
 array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
-$GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
+
+// The public apply path must budget for atomic compose, not just page compilation.
+$slow_clock   = 0.0;
+$slow_compose = true;
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 62.0 );
+$partial_site = $drive_apply( $input() );
+$applied = end( $GLOBALS['ssi_direct_compiled_results'] );
+$pages   = array_column( $applied['wordpress_site_plan']['pages'] ?? array(), 'source_path' );
+$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied['wordpress_site_plan']['diagnostics'] ?? array() );
+$assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
+$assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
+$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 62-second import deadline' );
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
+$GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
 
 $successful_fanout_shards = array();

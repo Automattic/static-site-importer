@@ -696,6 +696,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				$compile_deadline              = null !== $policy['import_deadline_seconds'] && isset( $run['started_at'] )
 					? (float) $run['started_at'] + $policy['import_deadline_seconds']
 					: null;
+
+				$compile_budget_exhausted = false;
 				do {
 					self::$checkpoint_read_cache = array_filter(
 						self::$checkpoint_read_cache,
@@ -714,37 +716,44 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					? $policy['compile_fanout_pages']
 					: $policy['compile_in_process_pages'];
 					$batch_ids   = array_slice( $pending, 0, $batch_limit );
-					if ( self::deadline_reached( $deadline, $clock ) ) {
-						// Keep the step resumable unless the run needs to finalize now.
-						$batch_ids = ( $batch_ids[0] ?? null ) === $entry_id && null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock )
-							? array( $entry_id )
-							: array();
-					}
 					if ( empty( $batch_ids ) ) {
 						break;
 					}
+					$worker_deadline = $compile_deadline;
+					$mandatory       = null !== $compile_deadline && $entry_id === $batch_ids[0];
+					if ( $mandatory ) {
+						// Measure the mandatory page before committing time to any optional pages.
+						$batch_ids = array( $entry_id );
+					} elseif ( null !== $compile_deadline ) {
+						$compiled         = count( $run['refs']['receipts'] ?? array() );
+						$rate             = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
+						$worker_deadline -= self::project_compose_seconds( $compiled + count( $batch_ids ), $rate );
+						if ( (float) call_user_func( $clock ) + $rate * count( $batch_ids ) >= $worker_deadline ) {
+							$compile_budget_exhausted = true;
+							break;
+						}
+					}
+					if ( ! $mandatory && self::deadline_reached( $deadline, $clock ) ) {
+						break;
+					}
 					{
-					$started = microtime( true );
+					$started = (float) call_user_func( $clock );
 					$entered = self::enter_phase( $workspace, $run, 'compile_pages', $batch_ids );
 					if ( is_wp_error( $entered ) ) {
 						return $entered;
 					}
 					$run = $entered;
 					self::before_phase( 'compile_pages', $run, $batch_ids );
-					$plans = array();
-					// Exempt only the entrypoint, even when optional pages share larger shards.
-					$shards = null !== $compile_deadline && $entry_id === $batch_ids[0]
-						? array_merge( array( array( $entry_id ) ), array_chunk( array_slice( $batch_ids, 1 ), $policy['compile_shard_pages'] ) )
-						: array_chunk( $batch_ids, $policy['compile_shard_pages'] );
-					// Shards are in dispatch order; the fanout runs at most compile_workers at once
-					// and starts the next shard as soon as a worker frees up.
-					$fanout = 'fanout' === $policy['compile_mode'] && 1 < count( $shards ) ? call_user_func(
+					$plans  = array();
+					$shards = array_chunk( $batch_ids, $policy['compile_shard_pages'] );
+					// Bound optional workers by the compose reservation even for a single shard.
+					$fanout = 'fanout' === $policy['compile_mode'] && ( null !== $compile_deadline || 1 < count( $shards ) ) ? call_user_func(
 						$policy['compile_fanout'],
 						$run['import_id'],
 						$shards,
 						$policy['compile_workers'],
 						array(
-							'deadline' => $compile_deadline,
+							'deadline' => $worker_deadline,
 							'entry_id' => $entry_id,
 						)
 					) : null;
@@ -782,18 +791,16 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$run['work']['pages_compiled']           = count( $adopted );
 						$run['progress']['receipt_count']        = count( $adopted );
 						$run['progress']['updated_at']           = gmdate( 'c' );
-						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + microtime( true ) - $started;
+						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + (float) call_user_func( $clock ) - $started;
 						$write                                   = self::write_run( $workspace, $run );
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
 						}
 						$batch = null;
 					} else {
-						if ( null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock ) ) {
-							if ( $entry_id !== $batch_ids[0] ) {
-								break;
-							}
-							$batch_ids = array( $entry_id );
+						if ( ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock ) ) {
+							$compile_budget_exhausted = true;
+							break;
 						}
 						foreach ( $batch_ids as $page_id ) {
 							$page_state = self::read_checkpoint( $workspace, $run, $run['refs']['pages'][ $page_id ] ?? array(), 'page_plan' );
@@ -840,7 +847,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 								return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, array( $page_id ) );
 							}
 						}
-						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + microtime( true ) - $started;
+						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + (float) call_user_func( $clock ) - $started;
 						$write                                   = self::write_run( $workspace, $run );
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
@@ -849,14 +856,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					self::publish_compile_progress( $run );
 					++$batches;
-				} while ( $policy['compile_batches_per_invocation'] > $batches );
+					$compile_budget_exhausted = ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock );
+				} while ( ! $compile_budget_exhausted && $policy['compile_batches_per_invocation'] > $batches );
 
 				$remaining                = array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() );
-				$compile_deadline_reached = null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock );
-				if ( ! empty( $remaining ) && ( ! $compile_deadline_reached || in_array( $entry_id, $remaining, true ) ) && empty( $run['deadline_finalized'] ) ) {
+				$compile_budget_exhausted = $compile_budget_exhausted || ( null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock ) );
+				if ( ! empty( $remaining ) && ( ! $compile_budget_exhausted || in_array( $entry_id, $remaining, true ) ) && empty( $run['deadline_finalized'] ) ) {
 					return self::continuation( $run, self::deadline_reached( $deadline, $clock ) ? 'deadline_exhausted' : 'pages_remaining' );
 				}
-				if ( $compile_deadline_reached && empty( $run['deadline_finalized'] ) ) {
+				if ( $compile_budget_exhausted && empty( $run['deadline_finalized'] ) ) {
 					$run['deadline_skipped_pages'] = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ) ) );
 					$run['deadline_finalized']     = true;
 					$write                         = self::write_run( $workspace, $run );
@@ -1261,7 +1269,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				$omitted[] = array(
 					'source_path' => $file['path'],
 					'reason_code' => null === $stalled ? 'deadline' : 'compile_worker_stalled',
-					'message'     => null === $stalled ? 'Page skipped because the import compile deadline was exhausted.' : sprintf(
+					'message'     => null === $stalled ? 'Page skipped because the import did not have enough time to compile it and compose the site.' : sprintf(
 						'Compile worker stalled: pages=%s; elapsed=%.3fs; peak_memory_bytes=%s; stderr: %s',
 						implode( ', ', $stalled['page_ids'] ),
 						$stalled['elapsed_seconds'],
@@ -2337,6 +2345,20 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 
 	private static function page_file( string $directory, string $page_id ): string {
 		return $directory . '/' . hash( 'sha256', $page_id ) . '.json';
+	}
+
+	/**
+	 * Estimate atomic compose. Locally Pupcare took 13 s for one page and
+	 * 103 s for 12, while Sandaberar took 133 s for 51. Allow 12 s for
+	 * shared work plus 8.5 s/page (Pupcare's ~8.2 s per additional page).
+	 * Use the observed compile rate if it is higher, as a slow-runtime signal
+	 * (#3498: 38 s/page compile, compose still running at 21 s/page).
+	 *
+	 * @param int   $pages                    Receipts already compiled plus the next batch.
+	 * @param float $compile_seconds_per_page Observed wall-clock compile cost per receipt.
+	 */
+	private static function project_compose_seconds( int $pages, float $compile_seconds_per_page ): float {
+		return 12.0 + $pages * max( 8.5, $compile_seconds_per_page );
 	}
 
 	private static function deadline_reached( float $deadline, callable $clock ): bool {
