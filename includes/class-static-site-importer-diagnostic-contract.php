@@ -260,6 +260,15 @@ class Static_Site_Importer_Diagnostic_Contract {
 		$compiler_fallback_count_available = isset( $source_counts['fallback_count'] );
 		$provenance                        = array();
 
+		// Nested metrics may still carry the plan's conversion-only count.
+		$source_loss_count = (int) ( $report_quality['source_content_loss_count'] ?? 0 );
+		if ( $source_loss_count > 0 ) {
+			$report_counts['content_loss_count'] = (int) $report_quality['content_loss_count'];
+			if ( isset( $source_counts['content_loss_count'] ) ) {
+				$source_counts['content_loss_count'] += $source_loss_count;
+			}
+		}
+		$expected_report_counts = $source_counts;
 		foreach ( $keys as $key ) {
 			if ( ! isset( $source_counts[ $key ] ) && isset( $report_counts[ $key ] ) ) {
 				$source_counts[ $key ] = $report_counts[ $key ];
@@ -358,8 +367,8 @@ class Static_Site_Importer_Diagnostic_Contract {
 		);
 
 		$counts['provenance'] = $provenance;
-		$counts['consistent'] = ( empty( $compiler_quality ) || empty( $report_quality ) || self::quality_metrics_agree( self::quality_metric_values( $compiler_quality, $keys ), $report_counts ) )
-			&& ( empty( $validation_counts ) || ( empty( $compiler_quality ) || self::quality_metrics_agree( $validation_counts, self::quality_metric_values( $compiler_quality, $keys ) ) ) )
+		$counts['consistent'] = ( empty( $compiler_quality ) || empty( $report_quality ) || self::quality_metrics_agree( $expected_report_counts, $report_counts ) )
+			&& ( empty( $validation_counts ) || ( empty( $compiler_quality ) || self::quality_metrics_agree( $validation_counts, $expected_report_counts ) ) )
 			&& ( empty( $report_quality ) || self::quality_metrics_agree( $validation_counts, $report_counts ) );
 
 		return $counts;

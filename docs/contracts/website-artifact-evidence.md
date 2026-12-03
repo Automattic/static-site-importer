@@ -59,9 +59,9 @@ Each row describes itself; SSI keeps no registry of producer codes.
 | Field | Required | Values |
 |---|---|---|
 | `code` | yes | Producer code. Lower-case letters, digits, `_` and `-`. |
-| `severity` | yes | `warning`, `error` or `info` |
+| `severity` | no | `warning`, `error` or `info`; defaults to `warning` |
 | `unit` | yes | `route`, `page`, `block`, `asset`, `stylesheet`, `profile`, `item` or `file` |
-| `loss_class` | yes | `omitted_unit` (the unit is gone from the import) or `degraded_unit` (the unit stays with reduced fidelity) |
+| `loss_class` | yes | `omitted_unit` (the unit's content is missing from the import) or `degraded_unit` (the unit stays with reduced fidelity) |
 | `location` | yes | Object with at least one of `url` (source URL) and `path` (path relative to the website root). `profile` optionally names the capture profile, such as a device. |
 | `message` | yes | Human-readable text; SSI keeps the first 512 bytes. |
 | `owning_layer` | yes | Slug naming the producer layer that lost the unit, such as `example-capture`: lower-case letters and digits separated by `-`, `_` or `.`, at most 64 characters. |
@@ -69,7 +69,8 @@ Each row describes itself; SSI keeps no registry of producer codes.
 
 ### How SSI reads it
 
-- Each row becomes one import-report row with `stage: capture` and the row's own `code`, `severity`, `unit`, `loss_class` and `owning_layer`. Its `location` is `website/<path>` when `path` is present, else `url`; `url` also stays on the row, and `url` and `profile` go into its `context`.
+- Each row becomes one import-report row with `stage: capture` and the row's `code`, `severity` (default `warning`), `unit`, `loss_class` and `owning_layer`. Its `location` is `website/<path>` when `path` is present, else `url`; `url` also stays on the row, and `url` and `profile` go into its `context`.
+- An `omitted_unit` finding with `unit: page` counts toward `content_loss_count` and fails the block theme scorecard's `content_quality` check, even when the affected page still materializes. The owner handoff report card includes the finding code and source URL (or artifact path). These are reporting signals, not materialization gates.
 - `omitted_unit` and `degraded_unit` rows are accepted, reported losses: they are counted in `loss_counts` and the compact summary and never fail the import.
 - A row whose `loss_class` or `unit` is outside the vocabulary above is kept, visibly unrecognized: it is classified `unrecognized_loss_class` and counted, and an unknown loss class is recorded as vocabulary drift. It is never dropped.
 - A row whose `code` SSI or Blocks Engine registers as a reported loss is classified by that owner's registry.

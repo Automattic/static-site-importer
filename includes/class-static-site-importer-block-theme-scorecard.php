@@ -13,6 +13,8 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
+
 /** Read-only measurements of theme structure and content. */
 final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Diagnostic type of a failing scorecard check. */
@@ -195,7 +197,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
 				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
-				'content_quality'      => self::content_quality( $routes, $route_blocks ),
+				'content_quality'      => self::content_quality( $routes, $route_blocks, $context['diagnostics'] ?? array() ),
 				'theme_metadata'       => self::theme_metadata( $theme_dir ),
 				'template_economy'     => self::template_economy( $template_blocks ),
 				'class_naming'         => self::class_naming( basename( $theme_dir ), $template_blocks, $part_blocks, $route_blocks ),
@@ -773,8 +775,15 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		);
 	}
 
-	/** Measure content quality. */
-	private static function content_quality( array $routes, array $route_blocks ): array {
+	/**
+	 * Measure content quality from materialized blocks and reported capture losses.
+	 *
+	 * @param array<array-key,mixed> $routes       Materialized routes.
+	 * @param array<array-key,mixed> $route_blocks Parsed route content.
+	 * @param array<int,mixed>       $diagnostics  Finalized report diagnostics.
+	 * @return array<string,mixed>
+	 */
+	private static function content_quality( array $routes, array $route_blocks, array $diagnostics ): array {
 		$totals    = array();
 		$worst     = array();
 		$per_route = array();
@@ -815,11 +824,19 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				}
 			}
 		}
+		$source_losses = array();
+		foreach ( Static_Site_Importer_Diagnostic_Loss_Classes::source_content_losses( $diagnostics ) as $row ) {
+			$source_losses[] = array(
+				'code'  => $row['code'] ?? '',
+				'route' => $row['url'] ?? $row['location'] ?? $row['source_path'] ?? '',
+			);
+		}
 		return self::check(
 			array(
-				'totals'       => $totals,
-				'worst_routes' => $worst,
-				'routes'       => $per_route,
+				'totals'                => $totals,
+				'worst_routes'          => $worst,
+				'routes'                => $per_route,
+				'source_content_losses' => $source_losses,
 			),
 			array(
 				'core_html_count_max'                   => 0,
@@ -827,8 +844,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'inline_style_attributes_per_route_max' => 50,
 				'block_count_per_route_max'             => 500,
 				'max_nesting_depth'                     => 12,
+				'source_content_losses_max'             => 0,
 			),
-			( $totals['core_html_count'] ?? 0 ) === 0 && ( $totals['custom_block_count'] ?? 0 ) === 0 && ( $worst['inline_style_attributes']['value'] ?? 0 ) <= 50 && ( $worst['block_count']['value'] ?? 0 ) <= 500 && ( $worst['max_nesting_depth']['value'] ?? 0 ) <= 12
+			! $source_losses && ( $totals['core_html_count'] ?? 0 ) === 0 && ( $totals['custom_block_count'] ?? 0 ) === 0 && ( $worst['inline_style_attributes']['value'] ?? 0 ) <= 50 && ( $worst['block_count']['value'] ?? 0 ) <= 500 && ( $worst['max_nesting_depth']['value'] ?? 0 ) <= 12
 		);
 	}
 

@@ -48,6 +48,8 @@ function sanitize_text_field( $text ): string {
 	return trim( (string) $text ); }
 function wp_upload_dir(): array {
 	return array( 'basedir' => $GLOBALS['test_root'] ); }
+function get_post( $id ) {
+	return $GLOBALS['ssi_harness_posts'][ $id ] ?? null; }
 function get_current_blog_id(): int {
 	return 17; }
 function get_current_user_id(): int {
@@ -105,13 +107,26 @@ class Static_Site_Importer_Theme_Generator {
 		}
 		$compiled = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanView::materialize( $args['compiled_artifact_result'] );
 		$plan     = $compiled['wordpress_site_plan'];
-		$pages    = array();
+		$pages     = array();
+		$wordpress = array();
 		foreach ( $plan['pages'] as $index => $page ) {
-			$pages[ $page['source_path'] ] = 100 + $index;
+			$id                            = 100 + $index;
+			$pages[ $page['source_path'] ] = $id;
+
+			$GLOBALS['ssi_harness_posts'][ $id ] = (object) array(
+				'post_type'    => 'page',
+				'post_content' => $page['resolved_block_markup'] ?? '',
+			);
+			$wordpress[]                         = array(
+				'id'          => $id,
+				'source_path' => $page['source_path'],
+			);
 		}
+		wp_mkdir_p( $GLOBALS['test_root'] . '/theme' );
 		$receipt    = array(
 			'status'           => 'completed',
 			'plan'             => $plan,
+			'wordpress'        => $wordpress,
 			'theme'            => array(
 				'slug' => $GLOBALS['ssi_harness_theme_slug'],
 				'dir'  => $GLOBALS['test_root'] . '/theme',

@@ -126,7 +126,8 @@ class Static_Site_Importer_Source_Findings {
 		if ( '' === $code ) {
 			return 'has no code';
 		}
-		if ( ! in_array( $finding['severity'] ?? null, self::SEVERITIES, true ) ) {
+		$severity = array_key_exists( 'severity', $finding ) ? $finding['severity'] : 'warning';
+		if ( ! in_array( $severity, self::SEVERITIES, true ) ) {
 			return 'has no severity of ' . implode( ', ', self::SEVERITIES );
 		}
 		foreach ( array( 'unit', 'loss_class' ) as $field ) {
@@ -164,7 +165,7 @@ class Static_Site_Importer_Source_Findings {
 			'code'            => $code,
 			'diagnostic_code' => $code,
 			'type'            => $owning_layer,
-			'severity'        => $finding['severity'],
+			'severity'        => $severity,
 			'stage'           => 'capture',
 			'unit'            => $unit,
 			'owning_layer'    => $owning_layer,

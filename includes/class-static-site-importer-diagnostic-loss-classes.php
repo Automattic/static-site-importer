@@ -547,6 +547,21 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	}
 
 	/**
+	 * Source findings reporting omitted page content, even if a page still materializes.
+	 *
+	 * @param array<int,mixed> $diagnostics Normalized diagnostic rows.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function source_content_losses( array $diagnostics ): array {
+		return array_values(
+			array_filter(
+				$diagnostics,
+				static fn( $row ): bool => is_array( $row ) && 'capture' === ( $row['stage'] ?? null ) && 'page' === ( $row['unit'] ?? null ) && self::OMITTED_UNIT === ( $row['loss_class'] ?? null )
+			)
+		);
+	}
+
+	/**
 	 * Pages Blocks Engine omitted from a compiled site plan.
 	 *
 	 * Blocks Engine drops a non-entrypoint page whose conversion hits a

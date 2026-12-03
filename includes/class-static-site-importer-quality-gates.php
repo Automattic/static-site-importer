@@ -58,6 +58,7 @@ final class Static_Site_Importer_Quality_Gates {
 		Static_Site_Importer_Diagnostic_Normalizer::normalize_import_diagnostics( $report );
 
 		$quality            = $report['quality'];
+		$source_losses      = Static_Site_Importer_Diagnostic_Loss_Classes::source_content_losses( $report['diagnostics'] ?? array() );
 		$fallbacks          = is_array( $report['quality']['fallbacks'] ?? null ) ? $report['quality']['fallbacks'] : array();
 		$fallback_admission = self::fallback_admission_counts( $fallbacks, (int) $quality['fallback_count'] );
 		$quality['accepted_preserved_runtime_island_count'] = $fallback_admission['accepted'];
@@ -86,6 +87,9 @@ final class Static_Site_Importer_Quality_Gates {
 		}
 		if ( $quality['content_loss_count'] > 0 ) {
 			$reasons[] = 'content_loss_abort';
+		}
+		if ( $source_losses ) {
+			$reasons[] = 'source_content_loss';
 		}
 		if ( $quality['empty_conversion_count'] > 0 ) {
 			$reasons[] = 'empty_conversion';
@@ -144,8 +148,14 @@ final class Static_Site_Importer_Quality_Gates {
 		$quality['failure_reasons'] = $reasons;
 		$quality['fail_import']     = false;
 
-		$quality['diagnostic_refs'] = self::quality_diagnostic_refs( $report['diagnostics'] ?? array(), $fallbacks );
-		$report['quality']          = $quality;
+		// Capture losses count in the report, not as conversion aborts.
+		if ( $source_losses ) {
+			$quality['source_content_loss_count'] = count( $source_losses );
+			$quality['content_loss_count']       += $quality['source_content_loss_count'];
+		}
+		$quality['diagnostic_refs']                       = self::quality_diagnostic_refs( $report['diagnostics'] ?? array(), $fallbacks );
+		$quality['diagnostic_refs']['content_loss_count'] = array_merge( $quality['diagnostic_refs']['content_loss_count'], array_column( $source_losses, 'id' ) );
+		$report['quality']                                = $quality;
 		self::normalize_source_document_diagnostic_refs( $report );
 		$artifact_diagnostics = Static_Site_Importer_Artifact_Diagnostics_Adapter::build_for_import_report( $report );
 		// The report's top-level diagnostics list is canonical. When the artifact
@@ -251,6 +261,10 @@ final class Static_Site_Importer_Quality_Gates {
 		$supplied = isset( $report['quality'] ) && is_array( $report['quality'] ) ? $report['quality'] : array();
 		$metrics  = isset( $supplied['metrics'] ) && is_array( $supplied['metrics'] ) ? $supplied['metrics'] : array();
 		$quality  = array_merge( self::quality_defaults(), $metrics, $supplied );
+
+		// Strip the previous capture subtotal before re-finalizing the report.
+		$quality['content_loss_count'] = max( 0, (int) $quality['content_loss_count'] - (int) ( $quality['source_content_loss_count'] ?? 0 ) );
+		unset( $quality['source_content_loss_count'] );
 
 		$plan_quality = isset( $report['blocks_engine']['plan_summary']['quality'] ) && is_array( $report['blocks_engine']['plan_summary']['quality'] )
 			? $report['blocks_engine']['plan_summary']['quality']

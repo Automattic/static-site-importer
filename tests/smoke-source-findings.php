@@ -120,6 +120,51 @@ $without = $import( null, 'without-findings' );
 $assert( array() === $stage( $without['stored']['diagnostics'] ?? array() ), 'without-findings: no source rows' );
 $assert( array() === $rows( $without['stored']['diagnostics'] ?? array(), 'code', Static_Site_Importer_Source_Findings::UNREADABLE ), 'without-findings: no unreadable warning' );
 
+// A materialized page can still be missing its authored content (#3516).
+require_once __DIR__ . '/fixtures/core-block-parser.php';
+ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
+$frame_code = 'source_hosted_content_frame';
+$frame_url  = 'https://example.test/about/';
+$frame_file = (string) wp_json_encode(
+	array(
+		'schema'   => Static_Site_Importer_Source_Findings::SCHEMA,
+		'findings' => array(
+			array(
+				'code'         => $frame_code,
+				'unit'         => 'page',
+				'loss_class'   => 'omitted_unit',
+				'owning_layer' => 'data-liberation-agent',
+				'location'     => array(
+					'url'     => $frame_url,
+					'profile' => 'desktop',
+				),
+				'message'      => 'Page content remains in a source-hosted frame.',
+			),
+		),
+	)
+);
+foreach (
+	array(
+		'with-frame-finding'    => array( $frame_file, 1, 'fail' ),
+		'without-frame-finding' => array( null, 0, 'pass' ),
+	) as $label => list( $bytes, $expected_count, $expected_check )
+) {
+	$frame_import = $import( $bytes, $label );
+	$actual_count = $frame_import['stored']['quality']['content_loss_count'] ?? null;
+	$record_count = $frame_import['summary']['content_loss_count'] ?? null;
+	$actual_check = $frame_import['stored']['block_theme_scorecard']['checks']['content_quality']['status'] ?? 'not_measured';
+	$card         = $frame_import['stored']['owner_handoff_evidence']['report_card'] ?? '';
+	$has_evidence = str_contains( $card, $frame_code ) && str_contains( $card, (string) wp_json_encode( $frame_url ) );
+	$assert( $expected_count === $actual_count, "$label: expected content loss $expected_count, got $actual_count" );
+	$assert( $expected_count === $record_count, "$label: the import summary includes the count" );
+	$contract       = Static_Site_Importer_Diagnostic_Contract::build( array( 'import_report' => $frame_import['stored'] ) );
+	$contract_count = $contract['quality_counts']['content_loss_count'] ?? null;
+	$assert( true === ( $contract['quality_counts']['consistent'] ?? null ) && $expected_count === $contract_count, "$label: the diagnostic contract agrees with the finalized count" );
+	$assert( $expected_check === $actual_check, "$label: expected content_quality $expected_check, got $actual_check" );
+	$assert( $has_evidence === (bool) $expected_count, "$label: handoff names the finding and route only when present" );
+	$assert( 'completed' === ( $frame_import['summary']['status'] ?? '' ) && false === ( $frame_import['summary']['fail_import'] ?? true ), "$label: reporting does not block materialization" );
+}
+
 // Vocabulary SSI does not know stays on the row, visibly unrecognized; the row is never dropped.
 $unknown              = $findings;
 $unknown['findings']  = array(
