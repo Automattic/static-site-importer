@@ -472,8 +472,16 @@ $assert            = static function ( bool $condition, string $message ): void 
 	}
 };
 
-function add_action( string $hook, $callback ): void {
-	$GLOBALS['ssi_plan_hooks'][ $hook ] = $callback; }
+/**
+ * Record callbacks in WordPress action order.
+ *
+ * @param string   $hook     Action name.
+ * @param callable $callback Action callback.
+ * @param int      $priority Action priority.
+ */
+function add_action( string $hook, $callback, int $priority = 10 ): void {
+	$GLOBALS['ssi_plan_hooks'][ $hook ][ $priority ][] = $callback;
+}
 function add_filter( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): void {
 	$GLOBALS['ssi_plan_filters'][ $hook ][ $priority ][] = array( 'callback' => $callback, 'accepted_args' => $accepted_args ); }
 function remove_filter( string $hook, $callback, int $priority = 10 ): bool {

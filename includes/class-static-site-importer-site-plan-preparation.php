@@ -853,7 +853,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				throw new InvalidArgumentException( 'file_conflict' );
 			}
 		}
-		// Overlay-only targets (per-form stylesheets) have no plan write to guard them.
+		// Overlay-only targets have no canonical plan write to guard them.
 		$planned_paths = array_map( static fn( array $write ): string => $state['theme_dir'] . '/' . (string) ( $write['target_path'] ?? '' ), $state['resolved']['writes'] );
 		foreach ( array_diff( array_map( 'strval', array_keys( $overlay_writes ) ), $planned_paths ) as $path ) {
 			$composed = $state['composed_theme_writes'][ $path ] ?? $overlay_writes[ $path ];

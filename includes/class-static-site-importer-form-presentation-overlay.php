@@ -5,6 +5,9 @@
  * @package StaticSiteImporter
  */
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -811,7 +814,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$previous  = null;
 		$parsed    = array();
 		foreach ( $rules as $rule ) {
-			if ( ! preg_match( '/^((?:@(?:media|container) [^{}]+\{)*)([^{}]+)\{([^{}]*)\}(\}*)$/D', $rule, $parts ) || substr_count( $parts[1], '{' ) !== strlen( $parts[4] ) ) {
+			$parts = self::compaction_rule_parts( $rule );
+			if ( null === $parts ) {
 				$compacted[] = $rule;
 				$previous    = null;
 				$parsed[]    = null;
@@ -844,8 +848,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			if ( null !== $previous && $previous[3] === $parts[3] ) {
 				if ( $previous[1] === $parts[1] && $previous[4] === $parts[4] && substr_count( $previous[2] . ', ' . $parts[2], ', ' ) < 128 ) {
 					$previous[2] .= ', ' . $parts[2];
-				} elseif ( $previous[2] === $parts[2] && '}' === $previous[4] && '}' === $parts[4] && preg_match( '/^@media ([^{}]+)\{$/D', $previous[1], $left ) && preg_match( '/^@media ([^{}]+)\{$/D', $parts[1], $right ) && substr_count( $left[1] . ',' . $right[1], ',' ) < 128 ) {
-					$previous[1] = '@media ' . $left[1] . ',' . $right[1] . '{';
+				} elseif ( $previous[2] === $parts[2] && '}' === $previous[4] && '}' === $parts[4] && str_starts_with( $previous[1], '@media ' ) && str_starts_with( $parts[1], '@media ' ) ) {
+					$queries  = CssValueSplitter::splitTopLevel( substr( $previous[1], 7, -1 ) . ',' . substr( $parts[1], 7, -1 ), array( ',' ) );
+					$previous = count( $queries ) <= 128 ? $previous : null;
+					if ( null !== $previous ) {
+						$previous[1] = '@media ' . implode( ',', $queries ) . '{';
+					}
 				} else {
 					$previous = null;
 				}
@@ -860,6 +868,48 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$parsed[]    = $parts;
 		}
 		return $compacted;
+	}
+
+	/**
+	 * Read one compiled rule, optionally inside single-child condition blocks.
+	 * Anything else stays opaque to the cascade compactor.
+	 *
+	 * @param string $css Compiled rule.
+	 * @return array{1:string,2:string,3:string,4:string}|null
+	 */
+	private static function compaction_rule_parts( string $css ): ?array {
+		$tree = new CssRuleTree( $css );
+		if ( ! $tree->wellFormed ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Blocks Engine API.
+			return null;
+		}
+		$scope = -1;
+		$end   = strlen( $css ) - 1;
+		while ( true ) {
+			$rules = iterator_to_array( $tree->rules( $scope ), false );
+			if ( 1 !== count( $rules ) || $rules[0]['end'] !== $end || $rules[0]['start'] !== $scope + 1 ) {
+				return null;
+			}
+			$boundary = $rules[0]['boundary'];
+			$prelude  = substr( $css, $scope + 1, $boundary - $scope - 1 );
+			if ( '{' !== $css[ $boundary ] || '' === $prelude ) {
+				return null;
+			}
+			if ( str_starts_with( $prelude, '@media ' ) || str_starts_with( $prelude, '@container ' ) ) {
+				$scope = $boundary;
+				--$end;
+				continue;
+			}
+			$body = substr( $css, $boundary + 1, $end - $boundary - 1 );
+			if ( str_starts_with( $prelude, '@' ) || strpbrk( $body, '{}' ) !== false ) {
+				return null;
+			}
+			return array(
+				1 => substr( $css, 0, $scope + 1 ),
+				2 => $prelude,
+				3 => $body,
+				4 => substr( $css, $end + 1 ),
+			);
+		}
 	}
 
 	/**

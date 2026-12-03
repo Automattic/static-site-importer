@@ -1599,7 +1599,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Include generated stylesheet targets in canonical file receipt projections. */
+	/**
+	 * Include generated stylesheet targets in canonical file receipt projections.
+	 *
+	 * @param array<int,array<string,mixed>> $files   File receipts.
+	 * @param string                         $path    File path.
+	 * @param string                         $target  Theme-relative path.
+	 * @param string                         $content File contents.
+	 */
 	public static function record_overlay_stylesheet_file( array &$files, string $path, string $target, string $content ): void {
 		foreach ( $files as $file ) {
 			if ( ( $file['target_path'] ?? null ) === $target ) {
@@ -1675,17 +1682,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Frontend delivery for per-form overlay stylesheets.
+	 * Persist admitted provider overlay CSS and its frontend stylesheet delivery.
 	 *
-	 * A rendered form block names its scope class; only then is that form's
-	 * stylesheet enqueued. Block themes render the template before `wp_head`,
-	 * so the stylesheet joins the head queue after the route and theme
-	 * stylesheets, keeping the overlay's place in the cascade. A form rendered
-	 * after the head (classic templates) enqueues straight into the footer.
+	 * @param array<string,mixed>            $state Materialization state.
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
 	 */
-	public const FORM_STYLESHEET_BOOTSTRAP = "\n/* Static Site Importer form overlay delivery. */\nadd_filter( 'render_block_jetpack/contact-form', static function ( \$content, \$block ) {\n\t\$classes = preg_split( '/\\s+/', (string) ( \$block['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );\n\tif ( is_string( \$content ) && '' !== \$content && is_array( \$classes ) ) {\n\t\tforeach ( array_unique( \$classes ) as \$scope ) {\n\t\t\tif ( ! preg_match( '/^" . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . "$/D', \$scope ) ) {\n\t\t\t\tcontinue;\n\t\t\t}\n\t\t\t\$path = 'assets/css/forms/' . \$scope . '.css';\n\t\t\tif ( ! isset( \$GLOBALS['static_site_importer_form_styles'][ \$scope ] ) && is_readable( get_theme_file_path( \$path ) ) ) {\n\t\t\t\t\$GLOBALS['static_site_importer_form_styles'][ \$scope ] = \$path;\n\t\t\t\tif ( did_action( 'wp_enqueue_scripts' ) ) {\n\t\t\t\t\twp_enqueue_style( 'static-site-importer-' . \$scope, get_theme_file_uri( \$path ), array(), wp_get_theme()->get( 'Version' ) );\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\treturn \$content;\n}, 10, 2 );\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\tforeach ( \$GLOBALS['static_site_importer_form_styles'] ?? array() as \$scope => \$path ) {\n\t\twp_enqueue_style( 'static-site-importer-' . \$scope, get_theme_file_uri( \$path ), array(), wp_get_theme()->get( 'Version' ) );\n\t}\n}, 21 );\n";
-
-	/** Persist admitted provider overlay CSS and its frontend delivery bootstrap. */
 	public static function apply_provider_layout_overlays( array &$state, array $overlays ) {
 		$admitted = array_filter( $overlays, static fn( $overlay ): bool => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ) );
 		if ( empty( $admitted ) ) {
@@ -1745,7 +1746,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Derive expected overlay-composed stylesheets and frontend delivery bootstrap. */
+	/**
+	 * Derive expected overlay-composed stylesheets and their frontend delivery.
+	 *
+	 * @param array<string,mixed>            $state Materialization state.
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
+	 */
 	public static function provider_layout_stylesheet_writes( array $state, array $overlays ) {
 		if ( empty( $overlays ) ) {
 			return array();
@@ -1801,10 +1807,27 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 
 		$bootstrap = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
 
-		$functions              = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
-		$form_stylesheet_prefix = $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::FORM_STYLESHEET_DIR;
-		if ( array() !== array_filter( array_keys( $writes ), static fn( string $path ): bool => str_starts_with( $path, $form_stylesheet_prefix ) ) && ! str_contains( $functions, self::FORM_STYLESHEET_BOOTSTRAP ) ) {
-			$functions .= self::FORM_STYLESHEET_BOOTSTRAP;
+		$functions   = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
+		$form_target = Static_Site_Importer_Stylesheet_Materializer::FORM_OVERLAY_STYLESHEET;
+		if ( isset( $writes[ $state['theme_dir'] . '/' . $form_target ] ) ) {
+			// Block templates are rendered before wp_head; classic templates can
+			// enqueue Jetpack styles during the body. Queue the overlay after
+			// those styles in either case, before WordPress prints the queue.
+			$delivery  = <<<PHP
+
+add_action( 'wp_enqueue_scripts', static function (): void {
+	wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( '{$form_target}' ), array( 'static-site-importer-theme' ), wp_get_theme()->get( 'Version' ) );
+	if ( wp_is_block_theme() ) {
+		wp_enqueue_style( 'static-site-importer-form-overlays' );
+	} else {
+		add_action( 'wp_footer', static function (): void {
+			wp_enqueue_style( 'static-site-importer-form-overlays' );
+		}, 19 );
+	}
+}, 21 );
+
+PHP;
+			$functions = str_contains( $functions, $delivery ) ? $functions : $functions . $delivery;
 		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;

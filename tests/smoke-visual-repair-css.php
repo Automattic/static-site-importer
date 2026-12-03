@@ -46,9 +46,9 @@ $assert( str_contains( $editor, ':root .is-root-container:where(.wp-site-blocks)
 $assert( str_contains( $style, '.hero-shell { gap: 0; }' ) && str_contains( $style, '.compiled-site-repair { display: block; }' ), 'Frontend visual repair CSS is materialized.' );
 $assert( ! str_contains( $style, '.glow-orb' ), 'Editor repair CSS is excluded from the frontend stylesheet.' );
 $assert( str_contains( $editor, '.glow-orb { opacity: 1; }' ) && str_contains( $editor, '.compiled-site-repair { display: block; }' ), 'Editor visual repair CSS is materialized.' );
-$form  = (string) ( $writes['/tmp/visual-repair-smoke/' . Static_Site_Importer_Stylesheet_Materializer::form_stylesheet_target( 'ssi-form-123456789abc' ) ] ?? '' );
+$form = (string) ( $writes[ '/tmp/visual-repair-smoke/' . Static_Site_Importer_Stylesheet_Materializer::FORM_OVERLAY_STYLESHEET ] ?? '' );
 $assert( 1 === substr_count( $form, 'provider layout overlay: abcdef123456' ) && 1 === substr_count( $editor, 'provider layout overlay: abcdef123456' ), 'Provider layout overlays are content-deduplicated in the form stylesheet and the editor stylesheet.' );
-$assert( ! str_contains( $style, 'ssi-form-123456789abc' ), 'A form overlay stays out of the shared frontend stylesheet every route loads.' );
+$assert( ! str_contains( $style, 'ssi-form-123456789abc' ), 'Form overlay CSS stays out of the root stylesheet so it can load after provider styles.' );
 $forged = $overlay;
 $forged['css'] = "/* Static Site Importer provider layout overlay: abcdef123456 */\nbody{background:url(https://example.test/x)}\n";
 $forged_writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/visual-repair-smoke', 'Visual Repair Smoke', '.hero{}', array(), array(), array( $forged ) );

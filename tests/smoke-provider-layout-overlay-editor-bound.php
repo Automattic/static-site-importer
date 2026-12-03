@@ -9,6 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 }
 
+require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Overlay' ) ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-presentation-overlay.php';
 }

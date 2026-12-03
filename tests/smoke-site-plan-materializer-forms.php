@@ -33,8 +33,10 @@ $overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 );
 $overlay_root    = $GLOBALS['ssi_plan_root'] . '/provider-overlay-plan';
 $assert( 'completed' === $overlay_receipt['status'] && 'completed' === ( $overlay_receipt['completed']['provider_layout_overlays']['status'] ?? '' ), 'provider layout receipt is applied only after stylesheet writes complete' );
-$overlay_form_target = Static_Site_Importer_Stylesheet_Materializer::form_stylesheet_target( 'ssi-form-123456789abc' );
-$assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), 'provider layout overlay: abcdef123456' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ) && str_contains( (string) file_get_contents( $overlay_root . '/functions.php' ), "wp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri()" ) && 1 === substr_count( (string) file_get_contents( $overlay_root . '/functions.php' ), Static_Site_Importer_Site_Plan_Persistence::FORM_STYLESHEET_BOOTSTRAP ), 'the deduplicated form overlay ships in its own stylesheet, delivered where the form renders, and in the editor stylesheet; style.css carries none of it' );
+$overlay_form_target = 'assets/css/form-overlays.css';
+$overlay_functions   = (string) file_get_contents( $overlay_root . '/functions.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixture.
+$assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), '.ssi-form-123456789abc > form.jetpack-contact-form__form{display:flex;gap:1rem}' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ), 'the plan delivers the deduplicated form rule in the shared overlay stylesheet and in the editor stylesheet' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixtures.
+$assert( str_contains( $overlay_functions, "wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( 'assets/css/form-overlays.css' )" ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays'" ), 'the plan registers the external overlay without a form render filter or inline injection' );
 $assert( in_array( $overlay_form_target, array_column( $overlay_receipt['completed']['files'] ?? array(), 'target_path' ), true ), 'the form stylesheet is recorded in the file receipt' );
 $resumed_overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
@@ -117,6 +119,104 @@ $explicit_styles_writes = $explicit_styles->invoke(
 	array( $overlay )
 );
 $assert( is_array( $explicit_styles_writes ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/style.css' ] ?? '', 'body{color:black}' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/assets/css/editor-style.css' ] ?? '', '.editor-styles-wrapper{color:black}' ) && ! str_contains( $explicit_styles_writes[ $explicit_styles_root . '/style.css' ] ?? '', 'provider layout overlay: abcdef123456' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/' . $overlay_form_target ] ?? '', 'provider layout overlay: abcdef123456' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/assets/css/editor-style.css' ] ?? '', 'provider layout overlay: abcdef123456' ) && str_contains( $explicit_styles_writes[ $explicit_styles_root . '/functions.php' ] ?? '', 'static-site-importer-theme' ), 'explicit canonical frontend and editor stylesheet payloads derive independent overlay-composed writes with frontend delivery' );
+
+// Exercise the generated enqueue callbacks with WordPress's head/footer
+// ordering. Jetpack queues its styles during block rendering, which happens
+// before the head for a block theme and after it for a classic theme.
+$run_style_hook = static function ( string $hook, int $before ): void {
+	$callbacks = $GLOBALS['ssi_plan_hooks'][ $hook ] ?? array();
+	ksort( $callbacks );
+	foreach ( $callbacks as $priority => $group ) {
+		if ( $priority >= $before ) {
+			break;
+		}
+		foreach ( $group as $callback ) {
+			$callback();
+		}
+	}
+};
+/** Return the current simulated theme type. */
+function wp_is_block_theme(): bool {
+	return $GLOBALS['ssi_plan_block_theme'];
+}
+/** Supply the generated theme's version to the style API. */
+function wp_get_theme(): object {
+	return new class() {
+		/**
+		 * Read the requested theme header.
+		 *
+		 * @param string $field Header name.
+		 */
+		public function get( string $field ): string {
+			return 'Version' === $field ? '1.0' : '';
+		}
+	};
+}
+/** Return the fixture's root stylesheet URI. */
+function get_stylesheet_uri(): string {
+	return get_theme_file_uri( 'style.css' );
+}
+/**
+ * Resolve a generated theme file URI.
+ *
+ * @param string $path Theme-relative path.
+ */
+function get_theme_file_uri( string $path ): string {
+	return '/generated-theme/' . $path;
+}
+/**
+ * Record a stylesheet registration.
+ *
+ * @param string   $handle Style handle.
+ * @param string   $src    Stylesheet URI.
+ * @param string[] $deps   Dependency handles.
+ * @param string   $version Stylesheet version.
+ */
+function wp_register_style( string $handle, string $src, array $deps, string $version ): void {
+	$GLOBALS['ssi_plan_style_registry'][ $handle ] = array( $src, $deps, $version );
+}
+/**
+ * Record an enqueue in the order WordPress receives it.
+ *
+ * @param string   $handle Style handle.
+ * @param string   $src    Stylesheet URI.
+ * @param string[] $deps   Dependency handles.
+ * @param string   $version Stylesheet version.
+ */
+function wp_enqueue_style( string $handle, string $src = '', array $deps = array(), string $version = '' ): void {
+	if ( '' !== $src ) {
+		wp_register_style( $handle, $src, $deps, $version );
+	}
+	$GLOBALS['ssi_plan_style_queue'][] = $handle;
+}
+$delivery_file = $overlay_root . '/test-style-delivery.php';
+file_put_contents( $delivery_file, $explicit_styles_writes[ $explicit_styles_root . '/functions.php' ] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Execute the generated local fixture.
+$saved_hooks = $GLOBALS['ssi_plan_hooks'] ?? array();
+foreach ( array( true, false ) as $is_block_theme ) {
+	$GLOBALS['ssi_plan_hooks']          = array();
+	$GLOBALS['ssi_plan_style_registry'] = array();
+	$GLOBALS['ssi_plan_style_queue']    = array();
+	$GLOBALS['ssi_plan_block_theme']    = $is_block_theme;
+	require $delivery_file;
+	$provider_styles = static function (): void {
+		wp_enqueue_style( 'grunion.css' );
+		wp_enqueue_style( 'jetpack-forms-layout' );
+	};
+	if ( $is_block_theme ) {
+		$provider_styles();
+	}
+	$run_style_hook( 'wp_enqueue_scripts', PHP_INT_MAX );
+	$handle = 'static-site-importer-form-overlays';
+	$assert( in_array( $handle, $GLOBALS['ssi_plan_style_queue'], true ) === $is_block_theme, 'only block themes enqueue the overlay before head styles print' );
+	if ( ! $is_block_theme ) {
+		$provider_styles();
+	}
+	$run_style_hook( 'wp_footer', 20 );
+	$queue = $GLOBALS['ssi_plan_style_queue'];
+	$assert( array( 'grunion.css', 'jetpack-forms-layout', $handle ) === array_values( array_diff( $queue, array( 'static-site-importer-theme' ) ) ) && '/generated-theme/' . $overlay_form_target === $GLOBALS['ssi_plan_style_registry'][ $handle ][0], 'the externally registered overlay enqueues once and after Jetpack styles on both theme types' );
+}
+$GLOBALS['ssi_plan_hooks'] = $saved_hooks;
+unlink( $delivery_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the generated local fixture.
 
 $form_declaration_id                       = 'form-topology-runtime';
 $topology_form                             = array(
