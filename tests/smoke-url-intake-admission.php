@@ -165,7 +165,7 @@ $import_url = static function ( string $url, string $slug ): array {
 			array(
 				'operation' => 'apply',
 				'slug'      => $slug,
-				'plan'      => $plan['plan'],
+				'plan'      => $plan,
 				'source'    => array(
 					'type'      => 'url',
 					'url'       => $url,

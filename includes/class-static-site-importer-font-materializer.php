@@ -796,7 +796,7 @@ final class Static_Site_Importer_Font_Materializer {
 				return new WP_Error( 'static_site_importer_font_materialization_stylesheet_invalid' );
 			}
 			$path = self::safe_path( (string) $row['path'] );
-			if ( '' === $path ) {
+			if ( '' === $path || ! str_ends_with( strtolower( $path ), '.css' ) || preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $path ) ) ) {
 				return new WP_Error( 'static_site_importer_font_materialization_stylesheet_path_invalid' );
 			}
 			$content = (string) $row['content'];

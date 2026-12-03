@@ -14,6 +14,7 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 }
 
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime as Blocks_Engine_WordPress_Runtime;
@@ -43,6 +44,7 @@ if ( ! class_exists( 'Static_Site_Importer_Classic_Theme_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-classic-theme-projection.php';
 }
 
+require_once __DIR__ . '/class-static-site-importer-content-policy.php';
 require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 require_once __DIR__ . '/class-static-site-importer-footer-overlay-order.php';
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
@@ -238,6 +240,13 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 
 		try {
+			foreach ( $plan['writes'] ?? array() as $write ) {
+				$target = $write['target_path'] ?? null;
+				if ( ! self::valid_plan_write_target( $target ) || ( 'document-canvas.php' === $target && DocumentRootContext::canvas() !== ( $write['payload']['data'] ?? null ) ) ) {
+					// ssi-error-class: integrity
+					throw new InvalidArgumentException( 'static_site_importer_plan_write_target_invalid' );
+				}
+			}
 			$destination = Static_Site_Importer_Import_Destination::normalize( $args );
 			if ( is_wp_error( $destination ) ) {
 				// ssi-error-class: propagated
@@ -370,6 +379,17 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$args     = self::with_report_destinations( $args );
 		$prepared = self::prepare( $plan, $args );
 		return 'prepared' === ( $prepared['status'] ?? '' ) ? self::admit_prepared( $prepared ) : $prepared;
+	}
+
+	/** Admit theme-relative writes; the resolver checks the canonical PHP scaffold. */
+	private static function valid_plan_write_target( mixed $target ): bool {
+		if ( ! is_string( $target ) || ! WordPressSitePlan::safePath( $target ) || str_contains( $target, '\\' ) || preg_match( '#[\x00-\x1f\x7f:]|(?:^|/)\.|[. ](?:/|$)#', $target ) ) {
+			return false;
+		}
+		if ( in_array( $target, array( 'functions.php', 'document-canvas.php' ), true ) ) {
+			return true;
+		}
+		return ( Static_Site_Importer_Content_Policy::is_static_path( $target ) || str_ends_with( $target, '.bin' ) ) && ! preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $target ) );
 	}
 
 	/** Add the importer-owned report targets before canonical destination preflight. */

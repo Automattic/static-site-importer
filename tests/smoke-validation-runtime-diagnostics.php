@@ -131,7 +131,7 @@ $aliased_artifact_root  = $artifact_dir . '/aliased';
 mkdir( $physical_artifact_root );
 if ( function_exists( 'symlink' ) && symlink( $physical_artifact_root, $aliased_artifact_root ) ) {
 	$artifact_dir_method = new ReflectionMethod( Static_Site_Importer_Validation_Runtime::class, 'artifact_dir' );
-	$resolved_artifact_dir = $artifact_dir_method->invoke( null, array( 'artifact_dir' => $aliased_artifact_root . '/validation' ), 'fixture' );
+	$resolved_artifact_dir = $artifact_dir_method->invoke( null, $aliased_artifact_root . '/validation', 'fixture' );
 	$assert( realpath( $physical_artifact_root . '/validation' ) === $resolved_artifact_dir, 'validation-artifact-directory-resolves-symlinked-ancestor' );
 	rmdir( $physical_artifact_root . '/validation' );
 	unlink( $aliased_artifact_root );
@@ -237,9 +237,10 @@ $default_artifact_dir = $artifact_dir . '/default-materialization';
 $default_result       = Static_Site_Importer_Validation_Runtime::validate_artifact(
 	array(
 		'artifact'     => array( 'schema' => 'test/website-artifact/v1' ),
-		'artifact_dir' => $default_artifact_dir,
 		'slug'         => 'default-materialization',
-	)
+	),
+	'',
+	$default_artifact_dir
 );
 $assert( true === ( Static_Site_Importer_Theme_Generator::$last_args['materialize_dependencies'] ?? null ), 'validation-defaults-dependency-materialization-on' );
 $assert( true === ( $default_result['request']['import_args']['materialize_dependencies'] ?? null ), 'validation-result-records-default-dependency-materialization' );
@@ -248,10 +249,11 @@ $override_artifact_dir = $artifact_dir . '/disabled-materialization';
 $override_result       = Static_Site_Importer_Validation_Runtime::validate_artifact(
 	array(
 		'artifact'                 => array( 'schema' => 'test/website-artifact/v1' ),
-		'artifact_dir'             => $override_artifact_dir,
 		'slug'                     => 'disabled-materialization',
 		'materialize_dependencies' => false,
-	)
+	),
+	'',
+	$override_artifact_dir
 );
 $assert( false === ( Static_Site_Importer_Theme_Generator::$last_args['materialize_dependencies'] ?? null ), 'validation-honors-disabled-dependency-materialization' );
 $assert( false === ( $override_result['request']['import_args']['materialize_dependencies'] ?? null ), 'validation-result-records-disabled-dependency-materialization' );
@@ -283,12 +285,13 @@ $resume_artifact_dir = $artifact_dir . '/persistent-worker-resume';
 $resume_result       = Static_Site_Importer_Validation_Runtime::validate_artifact(
 	array(
 		'artifact'                     => $lifecycle_artifact,
-		'artifact_dir'                 => $resume_artifact_dir,
 		'slug'                         => 'persistent-worker',
 		'runtime_lifecycle_phase'      => 'resume',
 		'runtime_lifecycle_request_id' => $prepare_receipt['fresh_runtime']['request_id'],
 		'runtime_lifecycle_checkpoint' => $prepare_receipt['runtime_lifecycle_checkpoint'],
-	)
+	),
+	'',
+	$resume_artifact_dir
 );
 $assert( ! is_wp_error( $resume_result ), 'distinct-invocation-resume-proceeds-in-one-process' );
 $assert( $prepared_invocation !== ( Static_Site_Importer_Theme_Generator::$last_args['runtime_lifecycle_invocation_id'] ?? '' ), 'separate-runtime-calls-receive-distinct-invocations' );
@@ -298,12 +301,12 @@ $same_invocation_artifact_dir = $artifact_dir . '/same-invocation-resume';
 $same_invocation_result       = Static_Site_Importer_Validation_Runtime::validate_artifact(
 	array(
 		'artifact'                     => $lifecycle_artifact,
-		'artifact_dir'                 => $same_invocation_artifact_dir,
 		'slug'                         => 'same-invocation',
 		'runtime_lifecycle_phase'      => 'resume',
 		'runtime_lifecycle_request_id' => $prepare_receipt['fresh_runtime']['request_id'],
 	),
-	$prepared_invocation
+	$prepared_invocation,
+	$same_invocation_artifact_dir
 );
 $assert( is_wp_error( $same_invocation_result ) && 'static_site_importer_fresh_runtime_required' === $same_invocation_result->get_error_code(), 'same-invocation-resume-rejected' );
 

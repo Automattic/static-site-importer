@@ -340,6 +340,7 @@
           "tests/smoke-omitted-files-findings.php",
           "tests/smoke-option-idempotence.php",
           "tests/smoke-owner-handoff-evidence.php",
+          "tests/smoke-plan-envelope-binding.php",
           "tests/smoke-plan-owned-font-materialization.php",
           "tests/smoke-playground-networking.php",
           "tests/smoke-plugin-materializer-lifecycle.php",

@@ -435,11 +435,7 @@ function static_site_importer_rest_apply_to_current_site( array $source, array $
  * @return array<string,mixed>|WP_Error
  */
 function static_site_importer_rest_execute_import_ability( string $ability_name, array $input, string $fallback_callback, bool $prefer_fallback = false ) {
-	if ( $prefer_fallback ) {
-		return call_user_func( $fallback_callback, $input );
-	}
-
-	if ( function_exists( 'wp_get_ability' ) ) {
+	if ( ! $prefer_fallback && function_exists( 'wp_get_ability' ) ) {
 		$ability = wp_get_ability( $ability_name );
 		if ( is_object( $ability ) ) {
 			$result = $ability->execute( $input );
@@ -448,6 +444,9 @@ function static_site_importer_rest_execute_import_ability( string $ability_name,
 		}
 	}
 
+	if ( function_exists( 'static_site_importer_ability_import_file_permission' ) && ! static_site_importer_ability_import_file_permission( $input ) ) {
+		return Static_Site_Importer_Canonical_Import_Service::error( 'static_site_importer_theme_install_forbidden', __( 'You are not allowed to install imported themes on this site.', 'static-site-importer' ) );
+	}
 	return call_user_func( $fallback_callback, $input );
 }
 
