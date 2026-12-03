@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
 require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
+require_once __DIR__ . '/fixtures/core-html-api.php';
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-compilation-preparation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-exporter.php';

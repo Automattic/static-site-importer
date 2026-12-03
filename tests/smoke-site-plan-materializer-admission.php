@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
+require_once __DIR__ . '/fixtures/core-html-api.php';
 require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 
 [ $artifact, $result, $plan ] = $compile_basic_plan();

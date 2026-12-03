@@ -261,6 +261,7 @@
           "tests/smoke-canonical-import-ability.php",
           "tests/smoke-capture-vocabulary-lockstep.php",
           "tests/smoke-captured-interaction-diagnostics.php",
+          "tests/smoke-classic-theme-sanitize-foreign-content.php",
           "tests/smoke-cli-import-continuation.php",
           "tests/smoke-cli-receipt-quality-and-capture-reports.php",
           "tests/smoke-cli-receipt-verdict.php",
