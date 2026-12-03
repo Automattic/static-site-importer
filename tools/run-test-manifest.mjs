@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -21,6 +21,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
 function run() {
   validateManifest()
+  validateRuntimeRegexBudget()
   if (args.has("--check")) return
 
   const selectedEnvironments = args.has("--all")
@@ -61,6 +62,15 @@ function run() {
   console.log(`passed: ${results.passed.length}; failed: ${results.failed.length}; intentionally skipped: ${results.skipped.length}`)
   for (const skipped of results.skipped) console.log(`SKIP ${skipped}`)
   if (results.failed.length) process.exitCode = 1
+}
+
+export function validateRuntimeRegexBudget(directory = resolve(root, "includes")) {
+  const limit = 22
+  const count = readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /runtime.*\.php$/.test(entry.name))
+    .reduce((total, entry) => total + [...readFileSync(resolve(directory, entry.name), "utf8")
+      .matchAll(/\bpreg_replace\w*\s*\(/gi)].length, 0)
+  if (count > limit) fail(`runtime preg_replace* call count rose to ${count} (limit ${limit})`)
 }
 
 export function commandFor(test) {

@@ -22,6 +22,7 @@
  */
 
 require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
+require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
 
 /**
  * Write text to a standard stream.
@@ -202,6 +203,9 @@ $ssi_textarea_expect( 'rowless-unpresented-editor-resets', ssi_textarea_rows_res
 $ssi_textarea_marker = Static_Site_Importer_Form_Textarea_Rows::marker_class( array( 'rows' => 6 ) );
 $ssi_textarea_html   = Static_Site_Importer_Provider_Form_Runtime_V1::project_wrapper_classes( '<div><textarea class="contact-form__textarea ' . $ssi_textarea_marker . '" rows="20"></textarea></div>' );
 $ssi_textarea_expect( 'front-end-rows', $ssi_textarea_html, '<div><textarea class="contact-form__textarea" rows="6"></textarea></div>' );
+$ssi_textarea_quoted = Static_Site_Importer_Provider_Form_Runtime_V1::project_wrapper_classes( "<div><textarea class='contact-form__textarea $ssi_textarea_marker' rows='20'></textarea></div>" );
+$ssi_textarea_expect( 'front-end-rows-keep-provider-quoting', $ssi_textarea_quoted, "<div><textarea class='contact-form__textarea' rows='6'></textarea></div>" );
+
 
 // Editor: the resolved resets reach only parts that can address a textarea.
 $ssi_textarea_scope   = 'ssi-form-123456789abc';

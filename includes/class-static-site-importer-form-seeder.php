@@ -497,10 +497,24 @@ class Static_Site_Importer_Form_Seeder {
 		unset( $root['attrs']['tagName'] );
 		$slots = array_keys( array_filter( $root['innerContent'], 'is_string' ) );
 		if ( array() !== $slots ) {
-			$first                          = reset( $slots );
-			$last                           = end( $slots );
-			$root['innerContent'][ $first ] = (string) preg_replace( '/^(\s*)<form\b/i', '$1<div', $root['innerContent'][ $first ], 1 );
-			$root['innerContent'][ $last ]  = (string) preg_replace( '/<\/form>(\s*)$/i', '</div>$1', $root['innerContent'][ $last ], 1 );
+			$first = reset( $slots );
+			$last  = end( $slots );
+			$open  = $root['innerContent'][ $first ];
+			$tags  = new WP_HTML_Tag_Processor( $open );
+			$start = strlen( $open ) - strlen( ltrim( $open ) );
+			if ( $tags->next_tag() && 'FORM' === $tags->get_tag() && 0 === strncasecmp( ltrim( $open ), '<form', 5 ) ) {
+				$root['innerContent'][ $first ] = substr_replace( $open, '<div', $start, 5 );
+			}
+			$close          = $root['innerContent'][ $last ];
+			$tags           = new WP_HTML_Tag_Processor( $close );
+			$is_form_closer = false;
+			while ( $tags->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
+				$is_form_closer = $tags->is_tag_closer() && 'FORM' === $tags->get_tag();
+			}
+			$end = strlen( rtrim( $close ) );
+			if ( $is_form_closer && $end >= 7 && 0 === strcasecmp( substr( $close, $end - 7, 7 ), '</form>' ) ) {
+				$root['innerContent'][ $last ] = substr_replace( $close, '</div>', $end - 7, 7 );
+			}
 		}
 		$root['innerHTML'] = implode( '', array_filter( $root['innerContent'], 'is_string' ) );
 		return $root;

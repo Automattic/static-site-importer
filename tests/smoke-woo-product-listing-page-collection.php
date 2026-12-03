@@ -27,6 +27,20 @@ if ( ! is_readable( $ssi_wp_root . '/wp-load.php' ) || ! is_readable( $ssi_wp_ro
 	$assert( str_contains( $page_markup, $category ) && str_contains( $page_markup, 'data-sort' ) && str_contains( $page_markup, 'staticSiteImporterListingControl' ) && str_contains( $page_markup, $count ), 'page-keeps-source-controls' );
 	$assert( str_contains( $data, '"inherit":true' ) && ! str_contains( $data, 'woocommerceHandPickedProducts' ), 'archive-keeps-inheriting-query' );
 
+	// Older bindings have no dedicated archive markup. Convert the page grid
+	// without changing the page or the saved card template.
+	$legacy_bindings            = $bindings;
+	$legacy_bindings[0]['role'] = 'commerce_product_grid';
+	unset( $legacy_bindings[0]['archive_replacement_block_markup'] );
+	$legacy_plan        = $plan;
+	$legacy_reports     = array();
+	$legacy_diagnostics = array();
+	Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $legacy_plan, $legacy_bindings, $legacy_reports, $legacy_diagnostics );
+	$legacy_archive = current( array_filter( $legacy_plan['writes'], static fn ( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
+	$legacy_markup  = $legacy_archive['payload']['data'] ?? '';
+	$assert( str_contains( $legacy_markup, '"inherit":true' ) && str_contains( $legacy_markup, '"pages":0' ) && ! str_contains( $legacy_markup, 'woocommerceHandPickedProducts' ), 'legacy-archive-grid-switches-to-the-main-query' );
+	$assert( ( $legacy_plan['pages'][0]['materialized_block_markup'] ?? '' ) === $page_markup, 'legacy-archive-conversion-does-not-edit-page-grid' );
+
 	// Empty seeded ids preserve the previous archive-style page fallback.
 	$missing_grid                  = $owned;
 	$missing_grid['grid']          = $grid;

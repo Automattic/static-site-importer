@@ -162,8 +162,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$tags->remove_attribute( 'type' );
 			$content = $tags->get_updated_html();
 			if ( $button ) {
-				$content = preg_replace( '/<button\\b/i', '<a', $content, 1 );
-				$content = preg_replace( '~</button\\s*>~i', '</a>', $content, 1 );
+				$element = self::first_element_span( $content, 'BUTTON' );
+				if ( null !== $element ) {
+					[ $start, , $close, $end ] = $element;
+					$content                   = substr_replace( $content, '</a>', $close, $end - $close );
+					$content                   = substr_replace( $content, '<a', $start, strlen( '<button' ) );
+				}
 			}
 			if ( function_exists( 'wp_enqueue_script' ) ) {
 				wp_enqueue_script( 'wc-cart-fragments' );
@@ -301,7 +305,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$price = $product instanceof WC_Product_Variable ? wc_price( (float) $product->get_variation_price( 'min' ) ) : $product->get_price_html();
 			$price = esc_html( $source['prefix'] ) . $price . esc_html( $source['suffix'] );
 			// Preserve Woo's outer block and its source presentation supports.
-			return (string) preg_replace_callback( '/^(\s*<([a-z][a-z0-9]*)\b[^>]*>).*?(<\/\2>\s*)$/is', static fn( array $parts ): string => $parts[1] . $price . $parts[3], $content );
+			return self::replace_element_body( $content, $price );
 		}
 		if ( 'woocommerce/breadcrumbs' !== ( $block['blockName'] ?? '' ) || ! in_array( $source['separator'] ?? '', array( '>', '›', '»', '/', '→' ), true ) || ! isset( $source['home'] ) || ! is_bool( $source['home'] ) || ! class_exists( 'WC_Breadcrumb' ) ) {
 			return $content;
@@ -316,7 +320,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$parts[] = ! empty( $crumb[1] ) && $index < count( $crumbs ) - 1 ? '<a href="' . esc_url( $crumb[1] ) . '">' . esc_html( $crumb[0] ) . '</a>' : esc_html( $crumb[0] );
 		}
 		$body    = implode( ' ' . esc_html( $source['separator'] ) . ' ', $parts );
-		$content = (string) preg_replace_callback( '/(<nav\b[^>]*>).*?(<\/nav>)/is', static fn( array $parts ): string => $parts[1] . $body . $parts[2], $content );
+		$content = self::replace_element_body( $content, $body, 'NAV' );
 		$size    = $source['fontSize'] ?? '';
 		$tags    = new WP_HTML_Tag_Processor( $content );
 		if ( $tags->next_tag(
@@ -332,6 +336,80 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$tags->set_attribute( 'style', $style );
 		}
 		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Splice trusted rendered markup without reserializing the wrapper.
+	 *
+	 * @param string      $html Rendered block.
+	 * @param string      $body Replacement HTML.
+	 * @param string|null $tag  Tag to locate, or null for a single outer wrapper.
+	 */
+	private static function replace_element_body( string $html, string $body, ?string $tag = null ): string {
+		$element = self::first_element_span( $html, $tag );
+		if ( null === $element ) {
+			return $html;
+		}
+		[ $start, $open_end, $close, $end ] = $element;
+		// A price must be a single wrapper; breadcrumbs may have adjacent markup.
+		if ( null === $tag && ( '' !== trim( substr( $html, 0, $start ) ) || '' !== trim( substr( $html, $end ) ) ) ) {
+			return $html;
+		}
+		if ( null === $tag ) {
+			return substr_replace( $html, $body, $open_end, $close - $open_end );
+		}
+		// Replace each breadcrumb body without scanning the replacement markup.
+		$result = '';
+		do {
+			$result .= substr( $html, 0, $open_end ) . $body . substr( $html, $close, $end - $close );
+			$html    = substr( $html, $end );
+			$element = self::first_element_span( $html, $tag );
+			if ( null === $element ) {
+				return $result . $html;
+			}
+			[ , $open_end, $close, $end ] = $element;
+		} while ( true );
+	}
+
+	/**
+	 * Locate an opening tag and its matching closer in the original bytes.
+	 *
+	 * @param string      $html Rendered block.
+	 * @param string|null $tag  Opening tag to locate, or null for the first tag.
+	 * @return array{int,int,int,int}|null Start and end of each tag.
+	 */
+	private static function first_element_span( string $html, ?string $tag ): ?array {
+		$tags = new class( $html ) extends WP_HTML_Tag_Processor {
+			/**
+			 * Current tag's original byte span.
+			 *
+			 * @return array{int,int} Byte offset and length.
+			 */
+			public function span(): array {
+				$this->set_bookmark( 'ssi-current' );
+				$span = $this->bookmarks['ssi-current'];
+				return array( $span->start, $span->length );
+			}
+		};
+		if ( ! $tags->next_tag( array( 'tag_name' => $tag ) ) ) {
+			return null;
+		}
+		$tag                = $tags->get_tag();
+		[ $start, $length ] = $tags->span();
+		$depth              = 1;
+		while ( $tags->next_tag(
+			array(
+				'tag_name'    => $tag,
+				'tag_closers' => 'visit',
+			)
+		) ) {
+			$depth += $tags->is_tag_closer() ? -1 : 1;
+			if ( 0 === $depth ) {
+				[ $close, $close_length ] = $tags->span();
+				return array( $start, $start + $length, $close, $close + $close_length );
+			}
+		}
+		return null;
 	}
 
 	/** Remove classic Woo outer spacing only inside importer-bound blocks. */

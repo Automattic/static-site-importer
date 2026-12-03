@@ -55,6 +55,11 @@ foreach ( array( 'duplicate', 'two-selected' ) as $case ) {
 }
 $inline = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( array_slice( $options, 0, 2 ) );
 $checks['small inline lists remain compatible'] = ! str_starts_with( $inline, 'ssi-choice-ref-' ) && str_contains( Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( '<div class="' . $inline . '-wrap"><select><option>Afghanistan</option><option>Choice 1</option></select></div>' ), '<option value="AF">Afghanistan</option>' );
+$with_attrs = '<div class="' . $inline . '"><select><option value="">Select an option</option><option value=\'provider\' data-note=\'x\' selected>Afghanistan</option><option>Choice 1</option></select></div>';
+$expected = '<div class="' . $inline . '"><select><option value="">Select an option</option><option data-note=\'x\' value="AF">Afghanistan</option><option value="code-1">Choice 1</option></select></div>';
+$checks['options keep their labels, unrelated attributes and placeholder byte-for-byte'] = $expected === Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( $with_attrs );
+$unmatched = str_replace( 'Choice 1', 'Unexpected label', $with_attrs );
+$checks['an unmatched option rolls back all edits'] = $unmatched === Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( $unmatched );
 $bounded = $options;
 for ( $i = 245; $i < 300; ++$i ) {
 	$bounded[] = array( 'label' => 'Choice ' . $i, 'value' => 'code-' . $i, 'selected' => false );
