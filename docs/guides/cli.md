@@ -82,8 +82,8 @@ wp static-site-importer import --url=https://example.com/ --operation=plan --slu
 jq '.response' url-plan-receipt.json > url-plan.json
 wp static-site-importer import --plan=/absolute/path/to/url-plan.json
 
-# Commerce-bearing import: put allow_missing_woocommerce in the request JSON.
-wp static-site-importer import --request=/absolute/path/to/store-request.json
+# Import without requiring WooCommerce.
+wp static-site-importer import --request=/absolute/path/to/store-request.json --allow-missing-woocommerce
 ```
 
 ### Options
@@ -99,10 +99,13 @@ wp static-site-importer import --request=/absolute/path/to/store-request.json
 | `--asset-materialization-policy=copy_to_theme\|use_map` | How assets are placed. |
 | `--keep-default-content` | Keep untouched WordPress seed content (see [Site identity](site-identity.md#default-content)). |
 | `--no-disable-smilies` | Keep WordPress smiley conversion enabled. |
-| `--allow-missing-woocommerce` | Import a commerce site without seeding products ([WooCommerce](woocommerce.md)). |
+| `--allow-missing-woocommerce` | Waive the WooCommerce dependency ([WooCommerce](woocommerce.md)). |
+| `--allow-missing-jetpack` | Waive the Jetpack dependency for adapters that declare it. |
 | `--skip-dependency-materialization` | Do not install required plugins; for tests or hosts that forbid plugin installs. |
 | `--allow-omitted-pages` | Accept a partial site when pages are omitted; omissions stay reported losses. |
 | `--report=<file>` | Operator-owned destination for the import report. |
+
+Provider waiver flags come from registered adapters: an adapter's boolean `waiver_arg` uses underscores in PHP or request JSON and hyphens on the CLI. A supplied CLI waiver takes precedence over the corresponding request JSON value.
 
 A classic plan response includes a versioned, hashed normalized artifact, projection and complete normalized arguments bundle. Applying it verifies every digest and requires the immutable `theme_materialization=classic` strategy before running the full classic lifecycle.
 

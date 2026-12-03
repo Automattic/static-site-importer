@@ -816,11 +816,10 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 				'name'                                 => isset( $assoc_args['name'] ) ? (string) $assoc_args['name'] : '',
 				'activate'                             => ! isset( $assoc_args['no-activate'] ),
 				'overwrite'                            => ! isset( $assoc_args['no-overwrite'] ),
-				'allow_missing_woocommerce'            => isset( $assoc_args['allow-missing-woocommerce'] ),
 				'allow_omitted_pages'                  => isset( $assoc_args['allow-omitted-pages'] ),
 				'require_proven_dynamic_client_assets' => ! isset( $assoc_args['allow-unproven-dynamic-client-assets'] ),
 			);
-			$input = static_site_importer_cli_apply_client_script_args( $input, $assoc_args );
+			$input = static_site_importer_cli_apply_client_script_args( $input + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ), $assoc_args );
 			if ( isset( $assoc_args['host-staged-dependencies'] ) ) {
 				$input['materialize_dependencies'] = false;
 			}
@@ -984,7 +983,7 @@ function static_site_importer_cli_artifact_input( array $assoc_args ) {
 			'name'      => isset( $assoc_args['name'] ) ? (string) $assoc_args['name'] : '',
 			'activate'  => ! isset( $assoc_args['no-activate'] ),
 			'overwrite' => ! isset( $assoc_args['no-overwrite'] ),
-		),
+		) + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ),
 		$assoc_args
 	);
 }
