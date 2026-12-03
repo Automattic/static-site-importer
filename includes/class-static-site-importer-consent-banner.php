@@ -54,6 +54,11 @@ class Static_Site_Importer_Consent_Banner {
 			'provider'               => 'jetpack',
 			'best_effort_dependency' => true,
 			'waiver_arg'             => 'allow_missing_jetpack',
+			// Consent uses native Jetpack Blocks bootstrapped by the shared runtime.
+			'runtime'                => array(
+				'class' => Static_Site_Importer_Jetpack_Forms_Runtime::class,
+				'phase' => 'before_layout',
+			),
 			'dependencies'           => array(
 				array(
 					'type'                  => 'wp_org_plugin',

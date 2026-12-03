@@ -1407,18 +1407,25 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	/**
 	 * Collect registered entity materializers from their owning seeders.
 	 *
+	 * @param bool $for_packaging Load built-in companion owners even when scaffolding without the plugin bootstrap.
 	 * @return array<string,array<string,mixed>>
 	 */
-	public static function adapters(): array {
+	public static function adapters( bool $for_packaging = false ): array {
 		$adapters = array();
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-checkout-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-order-lookup-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-product-grid-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-links-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php';
+		require_once __DIR__ . '/integrations/woocommerce/class-static-site-importer-woocommerce-runtime-adapter.php';
+		if ( $for_packaging && ! class_exists( 'Static_Site_Importer_Form_Seeder', false ) ) {
+			require_once __DIR__ . '/class-static-site-importer-form-seeder.php';
+		}
+		if ( $for_packaging || class_exists( 'Static_Site_Importer_External_Metric_Runtime', false ) ) {
+			require_once __DIR__ . '/integrations/external-metrics/class-static-site-importer-external-metrics-runtime-adapter.php';
+		}
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_External_Metric_Runtime' ) as $owner ) {
+		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', Static_Site_Importer_WooCommerce_Runtime_Adapter::class, 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {
@@ -1478,6 +1485,30 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 		}
 		return array_keys( $args );
+	}
+
+	/**
+	 * Register runtime classes once per phase, in adapter order.
+	 *
+	 * @param string $phase Bootstrap phase. The default is after layout hooks.
+	 */
+	public static function register_runtimes( string $phase = 'after_layout' ): void {
+		$registered = array();
+		foreach ( self::adapters() as $adapter ) {
+			$runtime = $adapter['runtime'] ?? array();
+			$class   = $runtime['class'] ?? '';
+			if ( ( $runtime['phase'] ?? 'after_layout' ) !== $phase || ! is_string( $class ) || isset( $registered[ $class ] ) ) {
+				continue;
+			}
+			if ( isset( $runtime['source'] ) ) {
+				require_once $runtime['source'];
+			}
+			$register = array( $class, 'register' );
+			if ( is_callable( $register ) ) {
+				$registered[ $class ] = true;
+				$register();
+			}
+		}
 	}
 
 	/**

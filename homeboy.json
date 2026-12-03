@@ -249,6 +249,7 @@
           "tests/smoke-ability-error-report-summary.php",
           "tests/smoke-ability-import-success-diagnostics.php",
           "tests/smoke-ability-registration-idempotent.php",
+          "tests/smoke-adapter-runtimes.php",
           "tests/smoke-adapter-waivers-and-gates.php",
           "tests/smoke-theme-file-permissions.php",
           "tests/smoke-admin-bar-top-chrome.php",

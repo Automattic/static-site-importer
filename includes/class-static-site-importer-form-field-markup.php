@@ -10,7 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! class_exists( 'Static_Site_Importer_Jetpack_Forms_Runtime' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-jetpack-forms-runtime.php';
+	require_once __DIR__ . '/integrations/jetpack/class-static-site-importer-jetpack-forms-runtime.php';
 }
 
 if ( ! class_exists( 'Static_Site_Importer_Form_Textarea_Rows' ) ) {
