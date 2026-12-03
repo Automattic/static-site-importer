@@ -21,6 +21,7 @@
     "test:playground-launch": "node tools/verify-playground-launch.mjs",
     "test:playground-inputs": "node tools/verify-playground-inputs.mjs",
     "build:php-wasm-zstd": "bash tools/build-php-wasm-zstd.sh",
+    "loop:doctor": "node lab/import-loop/doctor.mjs",
     "build:dev-package": "node tools/build-dev-package.mjs",
     "test:dev-package": "node --test tools/build-dev-package.test.mjs",
     "test:js-block-validation": "node tests/smoke-generated-theme-block-validation.cjs",

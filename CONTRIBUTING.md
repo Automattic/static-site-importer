@@ -4,6 +4,8 @@ This is the human source of truth for how to work on Static Site Importer (SSI).
 
 ## Setup
 
+Once Node and npm are available, run `npm run loop:doctor` first from the repository root. It reports what's missing and how to install it. Its required checks are for the [manual import loop](docs/lab/import-loop.md#prerequisites); you don't need Studio or GitHub CLI authentication just to run the unit tests.
+
 You need:
 
 - PHP 8.3 or later (CI runs 8.3, 8.4 and 8.5) and [Composer](https://getcomposer.org/);
