@@ -2,6 +2,8 @@
 /** Prove public fetch, native binding render and no post rewrite. */
 if ( ! defined( 'ABSPATH' ) || '1' !== getenv( 'SSI_EXTERNAL_METRICS_DISPOSABLE' ) ) {
 	throw new RuntimeException( 'External metric verification must run in its disposable WordPress site.' ); }
+require_once dirname( __DIR__ ) . '/support/url-fetcher-transport.inc';
+
 $assert         = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
 		throw new RuntimeException( esc_html( $message ) );
@@ -59,9 +61,9 @@ $neutral_api  = wp_safe_remote_get(
 );
 $neutral_data = ! is_wp_error( $neutral_api ) && 200 === (int) wp_remote_retrieve_response_code( $neutral_api ) ? json_decode( wp_remote_retrieve_body( $neutral_api ), true ) : array();
 $assert( is_array( $neutral_data ) && is_int( $neutral_data['userId'] ?? null ) && is_string( $receipts['neutral-score']['value'] ?? null ) && hash_equals( (string) $neutral_data['userId'], $receipts['neutral-score']['value'] ), 'Third neutral public JSON source renders its independently observed userId field through the same companion interpreter.' );
-$neutral_title   = '0012';
-$neutral_fetches = 0;
-$neutral_http    = static function ( mixed $preempt, array $args, string $url ) use ( &$neutral_title, &$neutral_fetches ): mixed {
+$neutral_title    = '0012';
+$neutral_fetches  = 0;
+$neutral_http     = static function ( mixed $preempt, array $args, string $url ) use ( &$neutral_title, &$neutral_fetches ): mixed {
 	if ( 'https://jsonplaceholder.typicode.com/todos/1' !== $url ) {
 		return $preempt; }
 	++$neutral_fetches;
@@ -82,7 +84,8 @@ $neutral_http    = static function ( mixed $preempt, array $args, string $url ) 
 		'cookies'  => array(),
 	);
 };
-add_filter( 'pre_http_request', $neutral_http, 10, 3 );
+$transport_filter = static fn (): array => ssi_fixture_url_transport( static fn ( string $url, array $options ) => $neutral_http( new WP_Error( 'unexpected_fixture_request' ), $options, $url ) );
+add_filter( 'static_site_importer_url_transport', $transport_filter );
 try {
 	$neutral_numeric_string = call_user_func( array( $runtime_class, 'value' ), 'neutral-title-paragraph', $runtime_metrics, null, null, true );
 	$neutral_title          = '<em>1.20</em> &lt;neutral&gt; & "quoted"';
@@ -108,7 +111,7 @@ try {
 		$neutral_binding( 'neutral-title-paragraph', 'p', 'Captured neutral paragraph' ) . "\n" . $neutral_binding( 'neutral-title-heading', 'h2', 'Captured neutral heading' )
 	);
 } finally {
-	remove_filter( 'pre_http_request', $neutral_http, 10 );
+	remove_filter( 'static_site_importer_url_transport', $transport_filter );
 }
 $assert( '0012' === $neutral_numeric_string, 'Neutral JSON string extraction preserves leading zeros instead of numeric coercion.' );
 $assert(
@@ -185,8 +188,8 @@ delete_transient( $source_cache_key );
 $alias_receipts = get_option( 'static_site_importer_external_metric_receipts', array() );
 unset( $alias_receipts['github-stars'], $alias_receipts['github-forks'] );
 update_option( 'static_site_importer_external_metric_receipts', $alias_receipts, false );
-$alias_fetches = 0;
-$alias_http    = static function ( mixed $preempt, array $args, string $url ) use ( &$alias_fetches ): mixed {
+$alias_fetches    = 0;
+$alias_http       = static function ( mixed $preempt, array $args, string $url ) use ( &$alias_fetches ): mixed {
 	if ( 'https://api.github.com/repos/Automattic/.github' !== $url ) {
 		return $preempt; }
 	++$alias_fetches;
@@ -205,7 +208,8 @@ $alias_http    = static function ( mixed $preempt, array $args, string $url ) us
 		'cookies'  => array(),
 	);
 };
-add_filter( 'pre_http_request', $alias_http, 10, 3 );
+$transport_filter = static fn (): array => ssi_fixture_url_transport( static fn ( string $url, array $options ) => $alias_http( new WP_Error( 'unexpected_fixture_request' ), $options, $url ) );
+add_filter( 'static_site_importer_url_transport', $transport_filter );
 try {
 	$alias_metrics = $metric_map;
 	$alias_seed    = call_user_func( array( $runtime_class, 'value' ), 'github-stars', $alias_metrics, null, null, true );
@@ -213,7 +217,7 @@ try {
 		$editor_block( 'alias-cache-first', 'github-stars', 'p', 'captured-editor-stars' ) . "\n" . $editor_block( 'alias-cache-second', 'github-forks', 'p', 'captured-editor-forks' )
 	);
 } finally {
-	remove_filter( 'pre_http_request', $alias_http, 10 );
+	remove_filter( 'static_site_importer_url_transport', $transport_filter );
 }
 $assert( '222' === $alias_seed, 'Visible source refresh reads a fresh injected GitHub stars response before checking source cache reuse.' );
 $alias_receipts = get_option( 'static_site_importer_external_metric_receipts', array() );
@@ -241,20 +245,22 @@ $mu_plugin_source = <<<'PHP'
 <?php
 /** Controlled external metric responses for disposable editor acceptance only. */
 add_filter(
-	'pre_http_request',
-	static function ( $preempt, array $args, string $url ) {
-		if ( 'https://api.github.com/repos/Automattic/.github' !== $url ) {
-			return $preempt;
-		}
+	'static_site_importer_url_transport',
+	static function (): array {
 		return array(
-			'headers'  => array( 'content-type' => 'application/json' ),
-			'body'     => wp_json_encode( array( 'stargazers_count' => 222, 'forks_count' => 333 ) ),
-			'response' => array( 'code' => 200, 'message' => 'OK' ),
-			'cookies'  => array(),
+			'start' => static fn ( array $target ): string => $target['url'],
+			'poll'  => static function ( string $url ) {
+				if ( 'https://api.github.com/repos/Automattic/.github' !== $url ) {
+					return new WP_Error( 'unexpected_fixture_request' );
+				}
+				return array(
+					'status_code' => 200,
+					'headers'     => array( 'content-type' => array( 'application/json' ) ),
+					'body'        => wp_json_encode( array( 'stargazers_count' => 222, 'forks_count' => 333 ) ),
+				);
+			},
 		);
-	},
-	10,
-	3
+	}
 );
 PHP;
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Installs an HTTP fixture only in the disposable site's must-use plugin directory.

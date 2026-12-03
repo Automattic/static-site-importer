@@ -29,9 +29,17 @@ class WP_Error {
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
 function wp_parse_url( string $url ) { return parse_url( $url ); }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
-function wp_remote_retrieve_response_code( $response ): int { return is_array( $response ) ? (int) ( $response['response']['code'] ?? 0 ) : 0; }
-function wp_remote_retrieve_body( $response ): string { return is_array( $response ) ? (string) ( $response['body'] ?? '' ) : ''; }
-function wp_safe_remote_get( string $url, array $args ) {
+require_once __DIR__ . '/support/url-fetcher-transport.inc';
+
+function apply_filters( string $hook, $value ) {
+	return match ( $hook ) {
+		'static_site_importer_url_resolved_ips' => array( '1.1.1.1' ),
+		'static_site_importer_url_transport'    => ssi_fixture_url_transport( 'ssi_font_fixture_response' ),
+		default                               => $value,
+	};
+}
+
+function ssi_font_fixture_response( string $url, array $args ) {
 	$attempt                             = ( $GLOBALS['ssi_retry_attempts'][ $url ] ?? 0 ) + 1;
 	$GLOBALS['ssi_retry_attempts'][ $url ] = $attempt;
 	$responder                           = $GLOBALS['ssi_retry_responder'];
@@ -67,7 +75,7 @@ $plan          = array(
 $GLOBALS['ssi_retry_attempts']  = array();
 $GLOBALS['ssi_retry_responder'] = static function ( string $url, int $attempt ) use ( $google_url, $woff2_url, $css_body ) {
 	if ( $url === $google_url ) {
-		return $attempt < 3 ? new WP_Error( 'http_request_failed' ) : array( 'response' => array( 'code' => 200 ), 'body' => $css_body );
+		return $attempt < 3 ? new WP_Error( 'static_site_importer_url_connect_failed' ) : array( 'response' => array( 'code' => 200 ), 'body' => $css_body );
 	}
 	if ( $url === $woff2_url ) {
 		return array( 'response' => array( 'code' => 200 ), 'body' => 'inter-font-payload' );
@@ -88,7 +96,7 @@ $GLOBALS['ssi_retry_responder'] = static function ( string $url, int $attempt ) 
 		return array( 'response' => array( 'code' => 200 ), 'body' => $css_body );
 	}
 	if ( $url === $woff2_url ) {
-		return $attempt < 3 ? new WP_Error( 'http_request_failed' ) : array( 'response' => array( 'code' => 200 ), 'body' => 'inter-font-payload' );
+		return $attempt < 3 ? new WP_Error( 'static_site_importer_url_connect_failed' ) : array( 'response' => array( 'code' => 200 ), 'body' => 'inter-font-payload' );
 	}
 	return new WP_Error( 'unexpected_request' );
 };
@@ -101,7 +109,7 @@ $assert( 1 === count( $css_writes_payload ) && str_contains( $css_writes_payload
 // Case 3: exhausted stylesheet retries keep the remote @import and report font_face_unavailable.
 $GLOBALS['ssi_retry_attempts']  = array();
 $GLOBALS['ssi_retry_responder'] = static function ( string $url ) use ( $google_url ) {
-	return $url === $google_url ? new WP_Error( 'http_request_failed' ) : new WP_Error( 'unexpected_request' );
+	return $url === $google_url ? new WP_Error( 'static_site_importer_url_connect_failed' ) : new WP_Error( 'unexpected_request' );
 };
 $overlay_exhausted_stylesheet = Static_Site_Importer_Font_Materializer::prepare_overlay( $plan, array( 'writes' => array( $functions_php ) ) );
 $assert( ! is_wp_error( $overlay_exhausted_stylesheet ), 'case 3: exhausted stylesheet retries no longer fail the import' );
@@ -118,7 +126,7 @@ $GLOBALS['ssi_retry_responder'] = static function ( string $url ) use ( $google_
 	if ( $url === $google_url ) {
 		return array( 'response' => array( 'code' => 200 ), 'body' => $css_body );
 	}
-	return $url === $woff2_url ? new WP_Error( 'http_request_failed' ) : new WP_Error( 'unexpected_request' );
+	return $url === $woff2_url ? new WP_Error( 'static_site_importer_url_connect_failed' ) : new WP_Error( 'unexpected_request' );
 };
 $overlay_exhausted_payload = Static_Site_Importer_Font_Materializer::prepare_overlay( $plan, array( 'writes' => array( $functions_php ) ) );
 $assert( ! is_wp_error( $overlay_exhausted_payload ), 'case 4: exhausted font-payload retries no longer fail the import' );

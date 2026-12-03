@@ -20,4 +20,7 @@ class Static_Site_Importer_URL_Fetcher_Native_Handle {
 	public string $response_headers = '';
 	public string $body             = '';
 	public string $limit_error      = '';
+
+	/** Whether the connected cURL peer has been verified for this attempt. */
+	public bool $peer_checked = false;
 }

@@ -21,7 +21,17 @@ class WP_Error {
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
 function wp_parse_url( string $url ) { return parse_url( $url ); }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
-function wp_safe_remote_get( string $url, array $args ) {
+require_once __DIR__ . '/support/url-fetcher-transport.inc';
+
+function apply_filters( string $hook, $value ) {
+	return match ( $hook ) {
+		'static_site_importer_url_resolved_ips' => array( '1.1.1.1' ),
+		'static_site_importer_url_transport'    => ssi_fixture_url_transport( 'ssi_font_fixture_response' ),
+		default                               => $value,
+	};
+}
+
+function ssi_font_fixture_response( string $url, array $args ) {
 	$GLOBALS['ssi_webfont_requests'][] = $url;
 	if ( str_starts_with( $url, 'https://fonts.googleapis.com/css2?family=Inter:' ) ) {
 		return array( 'response' => array( 'code' => 200 ), 'body' => "@font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-stretch:75% 125%;src:url(https://fonts.gstatic.com/s/inter/v1/inter-latin.woff2) format('woff2');unicode-range:U+0000-00FF}@font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-stretch:75% 125%;src:url(https://fonts.gstatic.com/s/inter/v1/inter-latin.woff2) format('woff2');unicode-range:U+0100-024F}" );
@@ -34,8 +44,6 @@ function wp_safe_remote_get( string $url, array $args ) {
 	}
 	return new WP_Error( 'unexpected_request' );
 }
-function wp_remote_retrieve_response_code( $response ): int { return (int) ( $response['response']['code'] ?? 0 ); }
-function wp_remote_retrieve_body( $response ): string { return (string) ( $response['body'] ?? '' ); }
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-font-materializer.php';

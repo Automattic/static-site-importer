@@ -393,6 +393,7 @@
           "tests/smoke-url-batch-import.php",
           "tests/smoke-url-concurrent-fetcher.php",
           "tests/smoke-url-curl-deadline.php",
+          "tests/smoke-url-fetcher-host-validation.php",
           "tests/smoke-url-import-runtime.php",
           "tests/smoke-url-intake-admission.php",
           "tests/smoke-url-mapped-ipv6-guard.php",

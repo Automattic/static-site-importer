@@ -92,6 +92,10 @@ class WP_Post {
 		$this->post_content = stripslashes( (string) ( $GLOBALS['ssi_plan_posts'][ $id ]['post_content'] ?? '' ) ); }
 }
 function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_url_resolved_ips' === $hook ) {
+		return array( '1.1.1.1' ); }
+	if ( 'static_site_importer_url_transport' === $hook ) {
+		return ssi_fixture_url_transport( 'ssi_font_fixture_response' ); }
 	$filters = $GLOBALS['ssi_plan_filters'][ $hook ] ?? array();
 	ksort( $filters );
 	foreach ( $filters as $callbacks ) {
@@ -150,7 +154,9 @@ function wp_delete_file( string $path ): bool {
 	return ! ( $GLOBALS['ssi_plan_rollback_fail_file'] ?? false ) && unlink( $path ); }
 function wp_parse_url( string $url, int $component = -1 ) {
 	return parse_url( $url, $component ); }
-function wp_safe_remote_get( string $url, array $args ) {
+require_once __DIR__ . '/url-fetcher-transport.inc';
+
+function ssi_font_fixture_response( string $url, array $args ) {
 	$GLOBALS['ssi_plan_font_requests'][] = array(
 		'url'  => $url,
 		'args' => $args,

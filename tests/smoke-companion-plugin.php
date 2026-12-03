@@ -1904,8 +1904,9 @@ if ( ! is_wp_error( $metric_scaffold ) ) {
 	$metric_files   = $metric_scaffold['files'];
 	$metric_runtime = $metric_files['ssi-metric-site/includes/external-metric-runtime.php'] ?? '';
 	$metric_main    = $metric_files['ssi-metric-site/ssi-metric-site.php'] ?? '';
-	$assert( str_contains( $metric_runtime, 'generic/external-metric-source/v1' ) && str_contains( $metric_runtime, 'json_pointer_value' ) && str_contains( $metric_runtime, 'wp_safe_remote_get' ), 'external-metric-companion-owns-generic-bounded-http-json-runtime' );
+	$assert( str_contains( $metric_runtime, 'generic/external-metric-source/v1' ) && str_contains( $metric_runtime, 'json_pointer_value' ) && str_contains( $metric_runtime, '_URL_Fetcher::fetch' ), 'external-metric-companion-owns-generic-bounded-http-json-runtime' );
 	$assert( isset( $metric_files['ssi-metric-site/includes/ip-classifier.php'] ), 'external-metric-companion-packages-public-ip-classifier' );
+	$assert( isset( $metric_files['ssi-metric-site/includes/class-static-site-importer-url-fetcher.php'], $metric_files['ssi-metric-site/includes/class-static-site-importer-url-fetcher-native-handle.php'] ), 'external-metric-companion-packages-pinned-transport' );
 	$assert( str_contains( $metric_main, '::configure(' ) && str_contains( $metric_main, '::register()' ), 'external-metric-companion-configures-native-binding-source' );
 	$assert( str_contains( $metric_files['ssi-metric-site/editor/external-metric-controls.js'] ?? '', 'Detach to static text' ), 'external-metric-companion-packages-detach-control' );
 	$config = json_decode( $metric_files['ssi-metric-site/companion.json'] ?? '', true );
