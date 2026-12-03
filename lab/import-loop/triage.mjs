@@ -28,9 +28,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, predicateEnv, predicateExit, reimportSite, collateralAtHead, routeDocument, cookHistory, withPullRequestNotes, designScope, evidenceArchive, stageGateTools as stageGateToolsInto, ownIssue, rerouteScope, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
-import { reportRegression } from './bisect-report.mjs';
+import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
-import { captureProvenance } from './provenance.mjs';
+import { measuredBases } from './bases.mjs';
 import { useStudio } from './studio.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -64,12 +64,8 @@ if (!fs.existsSync(reimport.ssi_zip)) gh('release', 'download', '-R', repos['sta
 // Engine's is the SHA the import re-imported; the importer's is the commit of
 // the release whose zip it imported through. The capture client's is the
 // commit of the release the capture was taken with (its receipt's producer).
-const ssiVersion = execFileSync('unzip', ['-p', reimport.ssi_zip, 'static-site-importer/static-site-importer.php'], { encoding: 'utf8', maxBuffer: 16 << 20 }).match(/^\s*\*\s*Version:\s*(\S+)/m)?.[1];
-if (!ssiVersion) throw new Error('triage_ssi_release_version_missing');
 const compareClient = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
-const clientTag = captureProvenance(reimport.capture).tag;
-const releaseCommit = (repo, tag) => gh('api', `repos/${repos[repo].github}/commits/${tag}`, '--jq', '.sha').trim();
-const bases = { 'blocks-engine': trunk, 'static-site-importer': releaseCommit('static-site-importer', `v${ssiVersion}`), [compareClient.owner_repo]: releaseCommit(compareClient.owner_repo, clientTag) };
+const bases = measuredBases(trunk, reimport, repos, compareClient);
 const runsRoot = path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
 const clones = { 'blocks-engine': args['blocks-engine'], 'static-site-importer': repoClone(repos['static-site-importer'].github, runsRoot), [compareClient.owner_repo]: repoClone(repos[compareClient.owner_repo].github, runsRoot) };
 // Reduction, predicates and non-engine candidates all use the same frozen
@@ -80,12 +76,12 @@ if (!fs.existsSync(transformer)) execFileSync('bash', [path.join(here, 'gates', 
 
 const log = (...parts) => console.error('[triage]', ...parts);
 
-function existingIssue(finding) {
+function existingIssue(finding, preferredRepo) {
   // The finding's record is the issue the loop filed for it, which states its
   // signature on its own line. An issue that only mentions the signature (a
   // checker issue, a closing note, quoted evidence) is not the record.
   const hits = JSON.parse(gh('search', 'issues', finding.signature, '--owner', 'Automattic', '--json', 'url,state,number,repository,body,author', '-L', '20'));
-  return ownIssue(hits, finding.signature, result.url, Object.keys(repos), allowlist);
+  return (preferredRepo && ownIssue(hits, finding.signature, result.url, [preferredRepo], allowlist)) || ownIssue(hits, finding.signature, result.url, Object.keys(repos), allowlist);
 }
 const issueComments = new Map();
 const trustedComments = ({ comments }) => comments.filter((comment) => trustedComment(comment, allowlist));
@@ -102,10 +98,11 @@ const linkedOf = (url) => {
 // An issue's Cook history includes the notes its open fix's Cooks posted there.
 const historyOf = (url) => withPullRequestNotes(commentsOf(url), linkedOf(url).map((pr) => prComments(pr.url)));
 
-// A design round on this site decided the defect is in another repository:
-// file the finding there, scoped to this site, and point the shared issue at it.
+// A design round or bisect placed the defect in another repository on this
+// site: file it there, scoped to this site, and point the old issue at it.
 function reroute(finding, issue, { repo: name, note }) {
-  const decision = note.slice(note.search(/Decision:/i)).slice(0, 4000);
+  const start = note.search(/Decision:/i);
+  const decision = note.slice(Math.max(0, start)).slice(0, 4000);
   const body = [
     rerouteScope({ site: result.url, from: issue.url }),
     '## Rerouted',
@@ -121,7 +118,7 @@ function reroute(finding, issue, { repo: name, note }) {
   const entry = fileIssue(finding, repos[name], body, { rerouted_from: issue.url });
   if (entry.status === 'tracked') {
     finding.owner_repo = name;
-    gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: a design round placed the defect in ${repos[name].github}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
+    gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: the defect was attributed to ${repos[name].github}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
     log(`rerouted ${issue.url} -> ${entry.issue_url} for ${result.url}`);
   }
   return entry;
@@ -160,13 +157,12 @@ function findingPage(finding, cell, env = predicateEnv(finding.subject, cell, re
 // it reproduces on the whole import at trunk: a cell trunk already clears
 // cannot tell a fix apart.
 let trunkSite = null;
-// A site finding (a whole-site check with no page predicate) is accepted on
-// its recorded occurrences by the whole-site gate alone.
-const siteFinding = (finding) => !fs.existsSync(predicatePath(finding.check));
+// Use a page predicate only when it runs the owning repository's code.
+// Otherwise the whole-site gate measures the recorded occurrences directly.
+const siteFinding = (finding) => !repos[finding.owner_repo]?.predicate_root || !fs.existsSync(predicatePath(finding.check));
 function acceptanceCells(finding) {
   if (siteFinding(finding)) return finding.occurrences.map((o) => ({ route: o.route ?? null, width: o.width ?? null, evidence: o.evidence }));
   const cells = finding.occurrences.filter((o) => o.route).map((o) => ({ route: o.route, width: o.width, evidence: o.evidence, page: findingPage(finding, o) }));
-  if (!repos[finding.owner_repo]?.predicate_root) return cells;
   if (!trunkSite) {
     trunkSite = reimportSite(transformer, reimport, path.join(args.work, 'trunk-site'));
   }
@@ -178,7 +174,7 @@ function reduceAndFile(finding) {
   const predicate = predicatePath(finding.check);
   const repo = repos[finding.owner_repo];
   if (!repo) return { status: 'untracked', reason: `no repository config for ${finding.owner_repo}` };
-  if (!fs.existsSync(predicate)) return fileIssue(finding, repo, siteFindingBody(finding));
+  if (siteFinding(finding)) return fileIssue(finding, repo, siteFindingBody(finding));
   const dir = path.join(args.work, finding.signature);
   fs.mkdirSync(dir, { recursive: true });
   const occurrence = finding.occurrences.find((o) => o.route) || finding.occurrences[0];
@@ -271,16 +267,25 @@ function fileIssue(finding, repo, body, extra = {}) {
   return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
 }
 
+// Triage does not wait for bisect: use a complete result from this pass or
+// the previous one, before choosing the issue and destination for each Cook.
+const bisectAt = (file) => (file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
+const bisect = [bisectAt(args.bisect), bisectAt(args.bisect?.replace(`-p${args.iteration}-bisect`, `-p${Number(args.iteration) - 1}-bisect`))].find((b) => b?.status === 'complete');
+const culpritRepo = bisect?.repo || 'blocks-engine';
+const regressed = new Set(regressedSignatures(bisect).map((s) => s.signature));
 const tracked = [];
 const untracked = [];
 for (const finding of blockers) {
-  const issue = existingIssue(finding);
+  const attributed = regressed.has(finding.signature) && repos[culpritRepo] ? culpritRepo : null;
+  const issue = existingIssue(finding, attributed);
   // An existing issue's repository owns the fix, wherever the finding pointed:
   // the cook item, its verify command, and its acceptance cells follow it.
-  if (issue) finding.owner_repo = issue.repository.name;
+  finding.owner_repo = issue?.repository.name || attributed || finding.owner_repo;
   let entry;
-  const rerouted = issue?.state === 'open' && cookHistory(historyOf(issue.url), result.url).rerouted;
-  if (rerouted && repos[rerouted.repo] && rerouted.repo !== issue.repository.name) entry = reroute(finding, issue, rerouted);
+  const rerouted = attributed
+    ? { repo: attributed, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` }
+    : issue?.state === 'open' && cookHistory(historyOf(issue.url), result.url).rerouted;
+  if (issue && rerouted && repos[rerouted.repo] && rerouted.repo !== issue.repository.name) entry = reroute(finding, issue, rerouted);
   else if (issue?.state === 'open') entry = { status: 'tracked', issue_url: issue.url, number: issue.number, filed: false };
   else if (issue) {
     // The finding still reproduces on the measured inputs: reopen its record
@@ -298,7 +303,7 @@ for (const finding of blockers) {
     record.cells = acceptanceCells(finding);
     // The import shows the defect but the predicate cannot: a fix gated on it
     // would pass vacuously, so the finding waits for a faithful predicate.
-    if (!record.cells.length && fs.existsSync(predicatePath(finding.check)) && repos[finding.owner_repo]?.predicate_root) {
+    if (!record.cells.length && !record.site) {
       Object.assign(record, { status: 'untracked', reason: `predicate gap: the import shows ${finding.check} but the predicate does not reproduce it at the measured engine SHA on any cell` });
     }
   }
@@ -451,11 +456,6 @@ function acceptanceGate(item, repo) {
 }
 
 stageGateTools();
-// Bisect runs alongside triage and the pass never waits for it: triage reports
-// this pass's attribution when it is already done, else the previous pass's,
-// which lands one pass later. The report's marker makes either safe to repeat.
-const bisectAt = (file) => (file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
-const bisect = [bisectAt(args.bisect), bisectAt(args.bisect?.replace(`-p${args.iteration}-bisect`, `-p${Number(args.iteration) - 1}-bisect`))].find((b) => b?.status === 'complete');
 const regressionNotes = args['dry-run'] ? new Map() : reportRegression(bisect, tracked, result.url, gh);
 const cook_items = [];
 // Failed Cooks on one issue, since its last guidance, before the loop stops cooking it.

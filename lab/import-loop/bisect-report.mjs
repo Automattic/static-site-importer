@@ -1,9 +1,15 @@
 // Attribution is posted only after triage has issue URLs, including newly
 // filed findings. A range-specific marker makes retries and cache hits safe.
+export function regressedSignatures(bisect) {
+  return bisect?.status === 'complete' && bisect.culprit
+    ? bisect.signatures.filter((s) => bisect.after[s.signature] > s.before)
+    : [];
+}
+
 export function reportRegression(bisect, tracked, site, gh) {
-  if (bisect?.status !== 'complete' || !bisect.culprit) return new Map();
-  const { culprit } = bisect;
-  const regressed = bisect.signatures.filter((s) => bisect.after[s.signature] > s.before);
+  const regressed = regressedSignatures(bisect);
+  if (!regressed.length) return new Map();
+  const { culprit, repo = 'blocks-engine' } = bisect;
   const marker = `<!-- import-loop:regressed-by -->\n<!-- ${site} ${bisect.prev}..${bisect.cur} -->`;
   const notes = new Map();
   const lines = [];
@@ -16,7 +22,7 @@ export function reportRegression(bisect, tracked, site, gh) {
     const signature = regressed.find((s) => s.signature === item.signature);
     if (!signature) continue;
     const cells = signature.cells.map((c) => `${c.route ?? 'site'}@${c.width ?? 'all'}`).join(', ');
-    const note = `Regressed on ${site} by ${culprit.pr} (\`${culprit.commit}\`): count ${signature.before} → ${bisect.after[signature.signature]} on ${cells}.`;
+    const note = `Regressed on ${site} by ${culprit.pr} in ${repo} (\`${culprit.commit}\`): count ${signature.before} → ${bisect.after[signature.signature]} on ${cells}.`;
     issueLines.set(item.issue_url, [...(issueLines.get(item.issue_url) || []), note]);
     notes.set(item.signature, `${note}\n\nCulprit diff stat:\n\`\`\`\n${culprit.diff_stat}\n\`\`\``);
     lines.push(`- ${site}: ${item.issue_url} (\`${item.signature}\`), ${signature.before} → ${bisect.after[signature.signature]} on ${cells}`);
