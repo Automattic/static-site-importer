@@ -661,3 +661,18 @@ closed issue whose finding still reproduces.
   front end, not a screenshot (editor chrome would dominate one).
 - The editor smoke test covers each check once, on one known-good and one
   broken page, not every block control.
+
+## Loop health
+
+`lab/import-loop/loop-health.mjs --runs <runs dir> [--since <ISO date>] [--json]`
+reports what Cook effort turns into merged fixes, read from the scoreboards and
+confirm records the loop already writes:
+
+- `cook_hours_per_merged_fix` and `cooks_per_merged_fix`: the cost of a landed fix.
+- `cooks_without_pr_by_cause`: no-change, declined and infrastructure Cooks.
+- `repeated_no_change`: issues Cooked again after an attempt that changed nothing.
+- `reworked_prs` and `refuted_remeasures`: churn on pull requests that already exist.
+- `merged_by_repo`: where fixes land.
+- Medians for Cook duration, Cook queue wait and pass duration.
+
+Changes to the loop are judged by these numbers.
