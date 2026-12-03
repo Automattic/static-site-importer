@@ -152,7 +152,6 @@ $register_alternate     = static function ( array $adapters ) use ( &$alternate_
 		'id'                   => 'alternate_contact_form',
 		'capability'           => 'form',
 		'provider'             => 'alternate',
-		'rollback_contract_id' => 'test/alternate-contact-form-rollback/v1',
 		'submission_evidence'  => array(
 			'can_accept_callback' => static fn(): bool => true,
 			'submit'              => static function ( array $form, string $mode ) use ( &$alternate_submissions ): array {
@@ -172,7 +171,6 @@ $register_alternate     = static function ( array $adapters ) use ( &$alternate_
 		'id'                   => 'legacy_non_form',
 		'capability'           => 'widget',
 		'provider'             => 'legacy',
-		'rollback_contract_id' => 'test/legacy-non-form-rollback/v1',
 	);
 	return $adapters;
 };

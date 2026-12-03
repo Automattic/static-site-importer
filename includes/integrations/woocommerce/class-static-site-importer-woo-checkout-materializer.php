@@ -25,16 +25,15 @@ final class Static_Site_Importer_Woo_Checkout_Materializer {
 
 	/** What identifies the script-owned checkout view collection this class binds. */
 	private const SPEC = array(
-		'id'                   => 'woocommerce_checkout',
-		'owner'                => self::class,
-		'entity_type'          => 'checkout',
-		'entity_collection'    => 'checkouts',
-		'label'                => 'WooCommerce checkout',
-		'block'                => 'woocommerce/checkout',
-		'shortcode'            => 'woocommerce_checkout',
-		'missing_api'          => 'WC_Checkout',
-		'validator'            => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_checkouts_manifest' ),
-		'rollback_contract_id' => 'static-site-importer/woocommerce-checkout-rollback/v1',
+		'id'                => 'woocommerce_checkout',
+		'owner'             => self::class,
+		'entity_type'       => 'checkout',
+		'entity_collection' => 'checkouts',
+		'label'             => 'WooCommerce checkout',
+		'block'             => 'woocommerce/checkout',
+		'shortcode'         => 'woocommerce_checkout',
+		'missing_api'       => 'WC_Checkout',
+		'validator'         => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_checkouts_manifest' ),
 	);
 
 	public static function adapter(): array {

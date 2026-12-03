@@ -43,7 +43,6 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'validator'                => array( Static_Site_Importer_Product_Manifest_Validator::class, 'validate' ),
 			'materializer'             => array( self::class, 'seed' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-rollback/v1',
 			'binding_entity_callback'  => array( self::class, 'prepare_binding_entity' ),
 			'binding_receipt_callback' => array( self::class, 'decorate_binding_receipt' ),
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),

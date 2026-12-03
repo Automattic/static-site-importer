@@ -282,7 +282,7 @@ $woo_late_failure_lifecycle = array(
 		'woo' => array(
 			'adapter'  => array(
 				'provider'                 => 'woocommerce',
-				'rollback_contract_id'     => 'static-site-importer/woocommerce-product-rollback/v1',
+				'id'                       => 'woo_product_fixture',
 				'materializer'             => array( 'Static_Site_Importer_Woo_Product_Seeder', 'seed' ),
 				'rollback_callback'        => array( 'Static_Site_Importer_Woo_Product_Seeder', 'rollback' ),
 				'classic_binding_callback' => array( 'Static_Site_Importer_Woo_Product_Seeder', 'binding_classic_render' ),
@@ -334,6 +334,11 @@ foreach ( array(
 		array(),
 		array()
 	);
+	$assert(
+		'static-site-importer/entity-rollback/v1' === ( $late_failure['receipt']['rollback_contract'] ?? '' )
+		&& 'woo_product_fixture' === ( $late_failure['receipt']['completed']['runtime_declarations']['entities']['woo']['adapter_id'] ?? '' ),
+		'the materialization receipt records one core rollback contract and identifies the entity adapter'
+	);
 	$late_failure                             = $project_materialization_result->invoke( null, $late_failure, $late_prepared['args'] );
 	$late_receipt                             = is_wp_error( $late_failure ) ? $late_failure->get_error_data() : array();
 	$rollback                                 = $late_receipt['entity_compensation']['entities'][0] ?? array();
@@ -345,13 +350,15 @@ foreach ( array(
 		&& 'partial' === ( $late_receipt['entity_compensation']['status'] ?? '' )
 		&& 'woo' === ( $rollback['entity_id'] ?? '' )
 		&& 'woocommerce' === ( $rollback['adapter'] ?? '' )
+		&& 'woo_product_fixture' === ( $rollback['adapter_id'] ?? '' )
 		&& 'partial' === ( $rollback['status'] ?? '' )
 		&& ! empty( $rollback['rollback']['product_cleanup_failures'] ?? array() )
 		&& array( 9001 ) === ( $rollback['rollback']['term_cleanup_failures'] ?? array() )
 		&& ! empty( $rollback['residual_state']['products'] ?? array() )
 		&& array( 9001 ) === ( $rollback['residual_state']['terms'] ?? array() )
 		&& array() !== array_filter( $diagnostics, static fn( array $diagnostic ): bool => 'static_site_importer_projection_write_failed' === ( $diagnostic['reason_code'] ?? '' ) && 'report_persistence' === ( $diagnostic['stage'] ?? '' ) )
-		&& array() !== array_filter( $diagnostics, static fn( array $diagnostic ): bool => 'entity_compensation_partial' === ( $diagnostic['reason_code'] ?? '' ) && 'woo' === ( $diagnostic['entity_id'] ?? '' ) && 'woocommerce' === ( $diagnostic['adapter'] ?? '' ) ),
+		&& array() !== array_filter( $diagnostics, static fn( array $diagnostic ): bool => 'entity_compensation_partial' === ( $diagnostic['reason_code'] ?? '' ) && 'woo' === ( $diagnostic['entity_id'] ?? '' ) && 'woocommerce' === ( $diagnostic['adapter'] ?? '' ) )
+		&& array() !== array_filter( Static_Site_Importer_Public_Error_Projection::project_public_diagnostics( $diagnostics ), static fn( array $diagnostic ): bool => 'entity_compensation_partial' === ( $diagnostic['reason_code'] ?? '' ) && 'woo_product_fixture' === ( $diagnostic['adapter_id'] ?? '' ) ),
 		$strategy . ' late report persistence failure returns original stage and bounded Woo product/category residual compensation evidence'
 	);
 	$GLOBALS['ssi_plan_woo_cleanup_failures'] = false;

@@ -28,7 +28,6 @@ add_filter(
 			'id'                   => 'smoke_adapter',
 			'provider'             => 'smoke-provider',
 			'waiver_arg'           => 'skip_smoke_dependency',
-			'rollback_contract_id' => 'test/smoke-rollback/v1',
 			'dependencies'         => array(
 				array(
 					'type'                  => 'wp_org_plugin',

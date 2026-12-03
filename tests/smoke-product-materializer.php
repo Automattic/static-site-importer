@@ -449,7 +449,6 @@ namespace {
 			'id'                   => 'alternate_shop',
 			'capability'           => 'shop',
 			'provider'             => 'alternate-shop',
-			'rollback_contract_id' => 'test/alternate-shop-rollback/v1',
 			'validator'            => static fn( array $manifest ): array => array( 'products' => $manifest['products'] ?? array(), 'errors' => array() ),
 			'materializer'         => static function ( array $manifest ) use ( &$alternate_shop_calls ): array {
 				++$alternate_shop_calls;

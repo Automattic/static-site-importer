@@ -52,7 +52,6 @@ final class Static_Site_Importer_External_Metrics_Runtime_Adapter {
 			'validator'                => array( Static_Site_Importer_External_Metric_Runtime::class, 'validate_manifest' ),
 			'materializer'             => array( Static_Site_Importer_External_Metric_Runtime::class, 'materialize' ),
 			'rollback_callback'        => array( Static_Site_Importer_External_Metric_Runtime::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/external-metric-rollback/v1',
 			'binding_callback'         => array( Static_Site_Importer_External_Metric_Runtime::class, 'binding_markup' ),
 			'classic_binding_callback' => array( Static_Site_Importer_External_Metric_Runtime::class, 'classic_binding' ),
 		);

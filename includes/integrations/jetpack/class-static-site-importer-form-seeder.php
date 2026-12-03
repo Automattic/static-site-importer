@@ -122,7 +122,6 @@ class Static_Site_Importer_Form_Seeder {
 			'validator'                => array( 'Static_Site_Importer_Form_Manifest_Validator', 'validate_forms_manifest' ),
 			'materializer'             => array( self::class, 'seed' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/jetpack-form-rollback/v1',
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
 			'scope_allocator'          => array( self::class, 'scope_allocator' ),

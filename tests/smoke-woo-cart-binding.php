@@ -153,7 +153,6 @@ add_filter( 'static_site_importer_entity_materializers', static function ( array
 	$alternate                         = $adapters['woocommerce_simple_product'];
 	$alternate['id']                   = 'alternate_shop_products';
 	$alternate['provider']             = 'alternate-shop';
-	$alternate['rollback_contract_id'] = 'static-site-importer/alternate-shop-rollback/v1';
 	$adapters[ $alternate['id'] ]      = $alternate;
 	return $adapters;
 } );

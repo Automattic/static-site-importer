@@ -41,7 +41,6 @@ final class Static_Site_Importer_WooCommerce_Runtime_Adapter {
 			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_product_listings_manifest' ),
 			'materializer'             => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'materialize' ),
 			'rollback_callback'        => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-listing-rollback/v1',
 			'binding_receipt_callback' => array( self::class, 'decorate_binding_receipt' ),
 			'binding_callback'         => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'binding_classic_render' ),

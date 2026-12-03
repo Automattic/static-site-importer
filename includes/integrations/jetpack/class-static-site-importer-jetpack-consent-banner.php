@@ -15,7 +15,6 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 		return array(
 			'id'                     => 'jetpack_cookie_consent',
 			'capability'             => 'consent_banner',
-			'rollback_contract_id'   => 'static-site-importer/consent-option-journal/v1',
 			'intent_callback'        => array( self::class, 'has_intent' ),
 			'provider'               => 'jetpack',
 			'best_effort_dependency' => true,

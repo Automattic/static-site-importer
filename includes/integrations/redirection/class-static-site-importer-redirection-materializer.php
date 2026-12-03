@@ -28,7 +28,6 @@ final class Static_Site_Importer_Redirection_Materializer {
 			'validator'             => array( self::class, 'validate' ),
 			'materializer'          => array( self::class, 'materialize' ),
 			'rollback_callback'     => array( self::class, 'rollback' ),
-			'rollback_contract_id'  => 'static-site-importer/redirection-rollback/v1',
 			'dependencies'          => array(
 				array(
 					'type'                  => 'wp_org_plugin',

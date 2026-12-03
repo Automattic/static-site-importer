@@ -37,7 +37,6 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
 				'entity_collection'    => 'forms',
 				'capability'           => 'form',
 				'provider'             => 'jetpack',
-				'rollback_contract_id' => 'static-site-importer/jetpack-form-rollback/v1',
 				'dependencies'         => array(
 					array(
 						'type'                  => 'wp_org_plugin',
