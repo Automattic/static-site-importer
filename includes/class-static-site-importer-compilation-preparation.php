@@ -130,12 +130,14 @@ final class Static_Site_Importer_Compilation_Preparation {
 		}
 		$identity = Static_Site_Importer_Site_Identity::resolve(
 			array(
-				'site_title' => isset( $args['site_title'] ) ? (string) $args['site_title'] : '',
-				'name'       => isset( $args['name'] ) ? (string) $args['name'] : '',
-				'slug'       => isset( $args['slug'] ) ? (string) $args['slug'] : '',
-				'artifact'   => $artifact,
-				'url'        => isset( $args['url'] ) ? (string) $args['url'] : '',
-			)
+				'site_title'  => isset( $args['site_title'] ) ? (string) $args['site_title'] : '',
+				'name'        => isset( $args['name'] ) ? (string) $args['name'] : '',
+				'slug'        => isset( $args['slug'] ) ? (string) $args['slug'] : '',
+				'artifact'    => $artifact,
+				'url'         => isset( $args['url'] ) ? (string) $args['url'] : '',
+				'destination' => $args['destination'] ?? 'generated_theme',
+			),
+			true
 		);
 		if ( empty( $args['name'] ) ) {
 			$args['name'] = $identity['name'];

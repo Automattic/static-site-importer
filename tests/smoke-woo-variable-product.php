@@ -25,6 +25,9 @@ class WC_Product_Variation extends WC_Product_Simple {
 	}
 }
 function get_posts( array $args ): array {
+	if ( 'product_variation' === ( $args['post_type'] ?? '' ) ) {
+		return array();
+	}
 	return array_keys( array_filter( $GLOBALS['meta'], static fn( array $meta ): bool => ( $meta[$args['meta_key']][0] ?? null ) === $args['meta_value'] ) );
 }
 function sanitize_file_name( string $name ): string { return $name; }
@@ -142,6 +145,7 @@ $assert( 'ITEM' === $simple->data['set_sku'] && '12.00' === $simple->data['set_s
 // Updating an existing product restores its previous tags and leaves shared terms.
 $reset();
 register_taxonomy( 'product_tag' );
+$GLOBALS['meta'][7][ Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY ] = array( '1' );
 $GLOBALS['products'][7] = array( 'ID' => 7, 'post_name' => 'generic-item' );
 $GLOBALS['products_by_slug']['generic-item'] = 7;
 $original_tag = wp_insert_term( 'Original tag', 'product_tag' )['term_id'];

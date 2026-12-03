@@ -69,6 +69,8 @@ $optional = array(
 	'ssi-runtime/includes/internal-link-runtime.php',
 	'ssi-runtime/includes/external-metric-runtime.php',
 	'ssi-runtime/includes/ip-classifier.php',
+	'ssi-runtime/includes/class-static-site-importer-url-fetcher.php',
+	'ssi-runtime/includes/class-static-site-importer-url-fetcher-native-handle.php',
 	'ssi-runtime/includes/product-grid-runtime.php',
 	'ssi-runtime/includes/product-listing-runtime.php',
 	'ssi-runtime/includes/post-source-route-runtime.php',

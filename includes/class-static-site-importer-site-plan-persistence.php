@@ -13,6 +13,9 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-document-type-classifier.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
 }
@@ -102,8 +105,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return self::materialize_prepared( $prepared );
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	public static function materialize_prepared( array $prepared ): array {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	public static function materialize_prepared( array $prepared, bool $projects_manifest = false ): array {
 		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
 			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
 		}
@@ -114,9 +121,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		wp_defer_comment_counting( true );
 		try {
 			do_action( 'import_start' );
+			$template_plan = $prepared['plan'] ?? array();
+			// Register templates for the classified types that will be written.
+			$template_plan['pages'] = $prepared['ordered_pages'] ?? array();
 			return Static_Site_Importer_Planned_Page_Templates::during(
-				$prepared['plan'] ?? null,
-				static fn(): array => self::materialize_prepared_state( $prepared )
+				$template_plan,
+				static fn(): array => self::materialize_prepared_state( $prepared, $projects_manifest )
 			);
 		} finally {
 			wp_defer_term_counting( false );
@@ -125,8 +135,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	private static function materialize_prepared_state( array $prepared ): array {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	private static function materialize_prepared_state( array $prepared, bool $projects_manifest = false ): array {
 		$state   = $prepared;
 		$package = array();
 		$receipt = self::bootstrap_materialization( $state, $package );
@@ -150,7 +164,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( null !== $receipt ) {
 			return $receipt;
 		}
-		return self::finalize_materialization( $state );
+		return self::finalize_materialization( $state, $projects_manifest );
 	}
 
 	/**
@@ -370,7 +384,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				continue;
 			}
 			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
-			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ) );
+			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
 				return self::failed_receipt( $state, $post->get_error_code() );
 			}
@@ -703,10 +717,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	/**
 	 * Finish runtime policy and output checks before issuing the completed receipt.
 	 *
-	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<array-key,mixed> $state             Journaled materialization state.
+	 * @param bool                   $projects_manifest Whether the caller publishes the full manifest before commit.
 	 * @return array<string,mixed> Terminal receipt.
 	 */
-	private static function finalize_materialization( array &$state ): array {
+	private static function finalize_materialization( array &$state, bool $projects_manifest ): array {
 		$args = $state['args'];
 		$state['applied']['runtime_policy']['remove_default_content'] = ! empty( $args['remove_default_content'] )
 			? Static_Site_Importer_Default_Content::remove( $state['default_content'] )
@@ -744,6 +759,32 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$references = self::validate_output_references( $state );
 		if ( is_wp_error( $references ) ) {
 			return self::failed_receipt_from_error( $state, $references );
+		}
+		// Receipt-only materialization has no public report projection. Record
+		// ownership without replacing a previous source-of-truth manifest.
+		if ( ! $projects_manifest && Static_Site_Importer_Import_Destination::GENERATED_THEME === ( $state['destination']['mode'] ?? '' ) && is_dir( $state['theme_dir'] ) ) {
+			$target = Static_Site_Importer_Import_Destination::MANIFEST_FILE;
+			$path   = $state['theme_dir'] . '/' . $target;
+			if ( ! self::safe_destination( $state['theme_dir'], $target ) || is_dir( $path ) ) {
+				return self::failed_receipt( $state, 'unsafe_destination_path' );
+			}
+			if ( ! file_exists( $path ) ) {
+				Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
+				$manifest = self::write_file(
+					$state['theme_dir'],
+					array(
+						'target_path' => $target,
+						'source_path' => $target,
+						'payload'     => array(
+							'encoding' => 'utf-8',
+							'data'     => wp_json_encode( array( 'schema' => Static_Site_Importer_Import_Destination::MANIFEST_SCHEMA ) ) . "\n",
+						),
+					)
+				);
+				if ( is_wp_error( $manifest ) ) {
+					return self::failed_receipt_from_error( $state, $manifest );
+				}
+			}
 		}
 		$state['deferred_media'] = Static_Site_Importer_Deferred_Media_Stage::register( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'completed', $state );
@@ -957,11 +998,19 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return true;
 	}
 
-	/** @param array<string,mixed> $page @param array<string,int> $source_ids */
-	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '' ) {
+	/**
+	 * Materialize a plan page or post.
+	 *
+	 * @param array<string,mixed>            $page          Resolved plan page.
+	 * @param array<string,int>              $source_ids    Materialized IDs by source path.
+	 * @param string                         $import_run_id Import run identifier.
+	 * @param array<int,array<string,mixed>> $diagnostics   Materialization diagnostics.
+	 */
+	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '', array &$diagnostics = array() ) {
 		$post_type = sanitize_key( (string) ( $page['post_type'] ?? 'page' ) );
 		if ( ! self::is_valid_post_type( $post_type ) ) {
-			$post_type = 'page';
+			$diagnostics[] = Static_Site_Importer_Document_Type_Classifier::unsupported_type_diagnostic( $page, $post_type );
+			$post_type     = 'page';
 		}
 		// Pages keep the plan's canonical route ancestry as post_parent, resolved
 		// from this run's source ids or a previously materialized run (batch
@@ -1011,6 +1060,15 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			foreach ( $fields as $key => $value ) {
 				if ( ! is_string( $key ) || '' === $key || ! is_string( $value ) ) {
 					return new WP_Error( 'invalid_source_post_meta', 'Source-backed post fields must be a string map.' );
+				}
+				// Core unslashes meta keys, but wp_slash() only slashes the values.
+				if ( ! in_array( $key, array( '_wp_page_template', self::PRODUCER_RECONCILIATION_META_KEY ), true ) && ! str_starts_with( $key, '_static_site_importer_' ) && is_protected_meta( wp_unslash( $key ), 'post' ) ) {
+					$diagnostics[] = array(
+						'reason_code'   => 'protected_plan_post_meta_dropped',
+						'source_path'   => (string) ( $page['source_path'] ?? '' ),
+						'post_meta_key' => $key,
+					);
+					unset( $fields[ $key ] );
 				}
 			}
 			$post['meta_input'] = wp_slash( $fields );
@@ -1867,19 +1925,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Whether a post type is registered on the runtime import target.
-	 *
-	 * Any registered type is valid; internal types without an object (revision,
-	 * nav_menu_item, wp_template_part) fall back to 'page'.
+	 * Whether a post type is allowed for plan pages.
 	 *
 	 * @param string $post_type Post type name.
 	 * @return bool
 	 */
 	public static function is_valid_post_type( string $post_type ): bool {
-		if ( function_exists( 'get_post_type_object' ) ) {
-			return get_post_type_object( $post_type ) instanceof WP_Post_Type;
-		}
-		return in_array( $post_type, array( 'page', 'post' ), true );
+		return in_array( $post_type, Static_Site_Importer_Document_Type_Classifier::POST_TYPES, true );
 	}
 
 	public static function safe_destination( string $theme_dir, string $target ): bool {

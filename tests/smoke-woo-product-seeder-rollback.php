@@ -27,8 +27,12 @@ function get_page_by_path( string $slug, mixed $output = OBJECT, string $post_ty
 	return isset( $GLOBALS['products_by_slug'][ $slug ] ) ? new WP_Post( $GLOBALS['products_by_slug'][ $slug ], 'product' ) : null; }
 function get_post( int $id, string $output = OBJECT ): array|WP_Post|null {
 	return $GLOBALS['products'][ $id ] ?? null; }
-function get_post_meta( int $id ): array {
-	return $GLOBALS['meta'][ $id ] ?? array(); }
+function get_posts(): array { return array(); }
+function get_post_stati(): array { return array( 'publish' ); }
+function get_post_meta( int $id, string $key = '', bool $single = false ): mixed {
+	$meta = $GLOBALS['meta'][ $id ] ?? array();
+	return '' === $key ? $meta : ( $single ? ( $meta[ $key ][0] ?? '' ) : ( $meta[ $key ] ?? array() ) );
+}
 function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['meta'][ $id ][ $key ] ); }
 // Like WordPress: values are stored serialized, and an already-serialized
@@ -110,6 +114,7 @@ function add_option(): bool {
 function delete_option(): bool {
 	return true; }
 
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 $assert  = static function ( bool $condition, string $label ): void {
 	if ( ! $condition ) {
@@ -152,6 +157,7 @@ $GLOBALS['products'][7]                         = array(
 );
 $GLOBALS['products_by_slug']['updated-failure'] = 7;
 $GLOBALS['meta'][7]                             = array(
+	Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY => array( '1' ),
 	'_original'           => array( 'yes' ),
 	'_product_attributes' => array( serialize( array( 'pa_light' => array( 'name' => 'pa_light' ) ) ) ), // phpcs:ignore
 );

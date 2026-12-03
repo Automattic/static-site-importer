@@ -12,12 +12,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Classifies plan page rows as WordPress posts or pages.
  *
- * Producer `content_decision` and a non-page declared `post_type` win.
+ * Supported producer `content_decision` and non-page `post_type` declarations win.
  * Consumer dated-meta / dated-route inference runs only when the producer
  * defaulted the row to page (or omitted a decision). The site entrypoint
  * is always a page.
  */
 final class Static_Site_Importer_Document_Type_Classifier {
+
+	/** Types owned by plan-page materialization, not by entity adapters. */
+	public const POST_TYPES = array( 'page', 'post' );
 
 	/** Head meta keys that carry a publish date. */
 	private const PUBLISH_DATE_META_KEYS = array(
@@ -35,28 +38,30 @@ final class Static_Site_Importer_Document_Type_Classifier {
 	/**
 	 * Classify one plan page row.
 	 *
-	 * @param array<string,mixed> $page One row from the resolved plan pages.
+	 * @param array<string,mixed>            $page        One row from the resolved plan pages.
+	 * @param array<int,array<string,mixed>> $diagnostics Classification diagnostics.
 	 * @return array{post_type:string,date:?string,signal:string}
 	 */
-	public static function classify( array $page ): array {
+	public static function classify( array $page, array &$diagnostics = array() ): array {
+		$decision      = self::content_decision( $page );
+		$decision_type = in_array( $decision['state'] ?? '', array( 'declared', 'inferred' ), true ) ? sanitize_key( (string) ( $decision['post_type'] ?? '' ) ) : '';
+		// Hand-built plans and older rows may omit content_decision. A non-page
+		// post_type on the row or metadata is still a deliberate producer fact.
+		$declared  = sanitize_key( (string) ( $page['post_type'] ?? $page['metadata']['post_type'] ?? '' ) );
+		$post_type = '' !== $decision_type ? $decision_type : $declared;
+		if ( '' !== $post_type && ! in_array( $post_type, self::POST_TYPES, true ) ) {
+			$diagnostics[] = self::unsupported_type_diagnostic( $page, $post_type );
+			return self::result( 'page', null, 'unsupported_plan_page_type' );
+		}
 		if ( ! empty( $page['entrypoint'] ) ) {
 			return self::result( 'page', null, 'page_default' );
 		}
-
-		$decision = self::content_decision( $page );
-		if ( is_array( $decision ) && in_array( $decision['state'], array( 'declared', 'inferred' ), true ) ) {
-			$post_type = sanitize_key( (string) ( $decision['post_type'] ?? '' ) );
-			if ( '' !== $post_type && self::post_type_registered( $post_type ) ) {
-				$signal = 'declared' === $decision['state'] ? 'producer_declared' : 'producer_inferred';
-				return self::result( $post_type, self::producer_date( $page ), $signal );
-			}
+		if ( '' !== $decision_type ) {
+			$signal = 'declared' === ( $decision['state'] ?? '' ) ? 'producer_declared' : 'producer_inferred';
+			return self::result( $post_type, self::producer_date( $page ), $signal );
 		}
-
-		// Hand-built plans and older rows may omit content_decision. A non-page
-		// post_type on the row or metadata is still a deliberate producer fact.
-		$declared = sanitize_key( (string) ( $page['post_type'] ?? $page['metadata']['post_type'] ?? '' ) );
-		if ( '' !== $declared && 'page' !== $declared && self::post_type_registered( $declared ) ) {
-			return self::result( $declared, self::producer_or_consumer_date( $page ), 'producer_declared' );
+		if ( 'post' === $post_type ) {
+			return self::result( 'post', self::producer_or_consumer_date( $page ), 'producer_declared' );
 		}
 
 		$date  = self::publish_date( $page );
@@ -229,18 +234,17 @@ final class Static_Site_Importer_Document_Type_Classifier {
 	}
 
 	/**
-	 * Whether a post type is registered on the runtime.
+	 * Report a plan page type that fell back to page.
 	 *
-	 * Falls back to the built-in types in standalone tests where WP is not
-	 * fully bootstrapped.
-	 *
-	 * @param string $post_type Post type name.
-	 * @return bool
+	 * @param array<string,mixed> $page      Plan page row.
+	 * @param string              $post_type Rejected post type.
+	 * @return array<string,string>
 	 */
-	private static function post_type_registered( string $post_type ): bool {
-		if ( function_exists( 'get_post_type_object' ) ) {
-			return null !== get_post_type_object( $post_type );
-		}
-		return in_array( $post_type, array( 'page', 'post' ), true );
+	public static function unsupported_type_diagnostic( array $page, string $post_type ): array {
+		return array(
+			'reason_code' => 'unsupported_plan_page_type',
+			'source_path' => (string) ( $page['source_path'] ?? '' ),
+			'post_type'   => $post_type,
+		);
 	}
 }

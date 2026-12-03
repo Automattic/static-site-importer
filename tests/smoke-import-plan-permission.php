@@ -34,7 +34,8 @@ require_once dirname( __DIR__ ) . '/includes/abilities.php';
 
 $actors = array(
 	'edit_posts only' => array( array( 'edit_posts' ), false, false, false ),
-	'administrator'   => array( array( 'edit_posts', 'switch_themes' ), false, true, true ),
+	'theme switcher'  => array( array( 'edit_posts', 'switch_themes' ), false, true, false ),
+	'administrator'   => array( array( 'edit_posts', 'switch_themes', 'install_themes' ), false, true, true ),
 	'host opt-in'     => array( array( 'edit_posts' ), true, true, false ),
 );
 $failed = 0;

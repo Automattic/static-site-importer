@@ -75,6 +75,9 @@ $GLOBALS['ssi_listing_products'] = array(
 	'zeta-item'  => array( 21, 0 ),
 	'alpha-item' => array( 22, 7 ),
 );
+function get_post_meta( int $id, string $key, bool $single ): string {
+	return Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY === $key && $single && $id > 0 ? '1' : '';
+}
 function get_page_by_path( string $slug ): ?WP_Post {
 	$row = $GLOBALS['ssi_listing_products'][ $slug ] ?? null;
 	return null === $row ? null : new WP_Post( $row[0], $row[1] );

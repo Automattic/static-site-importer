@@ -460,7 +460,7 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 			$align_class                       = '' !== $template ? 'alignfull ' : '';
 			$page['materialized_block_markup'] = '<!-- wp:group {' . $align . '"className":"' . $class . '","layout":{"type":"default"}} --><div class="wp-block-group ' . $align_class . $class . '">' . $markup . '</div><!-- /wp:group -->';
 			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
-			$post = Static_Site_Importer_Site_Plan_Persistence::materialize_page( $page, $state['source_ids'], (string) ( $state['args']['import_run_id'] ?? '' ) );
+			$post = Static_Site_Importer_Site_Plan_Persistence::materialize_page( $page, $state['source_ids'], (string) ( $state['args']['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
 				return Static_Site_Importer_Site_Plan_Persistence::failed_receipt_from_error( $state, $post );
 			}

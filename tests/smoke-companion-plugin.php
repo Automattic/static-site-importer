@@ -699,6 +699,7 @@ if ( is_array( $descriptor ) ) {
 	$assert( isset( $files['ssi-example-site/includes/internal-link-runtime.php'] ) && str_contains( $files['ssi-example-site/includes/internal-link-runtime.php'], 'final class SSI_EXAMPLE_SITE_Internal_Link_Runtime' ), 'internal-link-runtime-is-emitted-under-companion-namespace' );
 	$assert( 1 !== preg_match( '/Static_Site_Importer_Capture_Evidence::[A-Z]/', $files['ssi-example-site/includes/internal-link-runtime.php'] ?? '' ) && str_contains( $files['ssi-example-site/includes/internal-link-runtime.php'] ?? '', var_export( Static_Site_Importer_Capture_Evidence::MEMBER_LOGIN, true ) ), 'companion-internal-link-runtime-inlines-capture-evidence-names' );
 	$listing_runtime = $files['ssi-example-site/includes/product-listing-runtime.php'] ?? '';
+	$assert( ! str_contains( $listing_runtime, 'woo-product-seeder.php' ) && ! str_contains( $listing_runtime, 'Static_Site_Importer_Woo_Product_Seeder' ), 'listing runtime has no importer seeder dependency' );
 	$assert( str_contains( $listing_runtime, 'final class SSI_EXAMPLE_SITE_Product_Grid_Runtime_Listing' ) && str_contains( $listing_runtime, 'function page_ordering' ) && str_contains( $listing_runtime, 'function render_control' ), 'companion-carries-listing-ordering-and-source-control-runtime' );
 	$assert( str_contains( $main, "require_once __DIR__ . '/includes/product-listing-runtime.php'" ) && str_contains( $main, 'SSI_EXAMPLE_SITE_Product_Grid_Runtime_Listing::register();' ), 'companion-registers-listing-runtime-without-the-importer' );
 	$grid_runtime = $files['ssi-example-site/includes/product-grid-runtime.php'] ?? '';
@@ -1903,8 +1904,9 @@ if ( ! is_wp_error( $metric_scaffold ) ) {
 	$metric_files   = $metric_scaffold['files'];
 	$metric_runtime = $metric_files['ssi-metric-site/includes/external-metric-runtime.php'] ?? '';
 	$metric_main    = $metric_files['ssi-metric-site/ssi-metric-site.php'] ?? '';
-	$assert( str_contains( $metric_runtime, 'generic/external-metric-source/v1' ) && str_contains( $metric_runtime, 'json_pointer_value' ) && str_contains( $metric_runtime, 'wp_safe_remote_get' ), 'external-metric-companion-owns-generic-bounded-http-json-runtime' );
+	$assert( str_contains( $metric_runtime, 'generic/external-metric-source/v1' ) && str_contains( $metric_runtime, 'json_pointer_value' ) && str_contains( $metric_runtime, '_URL_Fetcher::fetch' ), 'external-metric-companion-owns-generic-bounded-http-json-runtime' );
 	$assert( isset( $metric_files['ssi-metric-site/includes/ip-classifier.php'] ), 'external-metric-companion-packages-public-ip-classifier' );
+	$assert( isset( $metric_files['ssi-metric-site/includes/class-static-site-importer-url-fetcher.php'], $metric_files['ssi-metric-site/includes/class-static-site-importer-url-fetcher-native-handle.php'] ), 'external-metric-companion-packages-pinned-transport' );
 	$assert( str_contains( $metric_main, '::configure(' ) && str_contains( $metric_main, '::register()' ), 'external-metric-companion-configures-native-binding-source' );
 	$assert( str_contains( $metric_files['ssi-metric-site/editor/external-metric-controls.js'] ?? '', 'Detach to static text' ), 'external-metric-companion-packages-detach-control' );
 	$config = json_decode( $metric_files['ssi-metric-site/companion.json'] ?? '', true );

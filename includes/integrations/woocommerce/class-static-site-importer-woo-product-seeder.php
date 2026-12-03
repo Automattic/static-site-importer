@@ -14,6 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Static_Site_Importer_Woo_Product_Seeder {
 
+	/** Marks products and variations created by this seeder. */
+	public const OWNERSHIP_META_KEY = '_static_site_importer_seeded_product';
+
 	/** Post meta key that identifies the manifest source image an attachment materializes, for dedup. */
 	private const SOURCE_IMAGE_META_KEY = '_static_site_importer_source_image';
 
@@ -279,10 +282,22 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			if ( $existing instanceof WP_Post && 'product' !== $existing->post_type ) {
 				$existing = null;
 			}
-			$before = $existing instanceof WP_Post ? self::product_state( (int) $existing->ID ) : null;
-			if ( is_array( $before ) ) {
-				$report['rollback'][ (int) $existing->ID ] = $before; }
-			$row                 = self::seed_product( $product, $report['rollback']['created_terms'], $before, $args, $report['rollback']['created_attachments'], $report['rollback']['created_product_attributes'], $report['rollback']['created_variations'] );
+			$existing_id = $existing instanceof WP_Post ? (int) $existing->ID : 0;
+			$conflict    = $existing_id ? self::ownership_conflict( $existing_id ) : '';
+			if ( '' !== $conflict ) {
+				$row = array(
+					'slug'   => self::string_value( $product, 'slug' ),
+					'name'   => self::string_value( $product, 'name' ),
+					'status' => 'skipped',
+					'reason' => $conflict,
+				);
+			} else {
+				$before = $existing_id ? self::product_state( $existing_id ) : null;
+				if ( is_array( $before ) ) {
+					$report['rollback'][ $existing_id ] = $before;
+				}
+				$row = self::seed_product( $product, $existing_id, $report['rollback']['created_terms'], $before, $args, $report['rollback']['created_attachments'], $report['rollback']['created_product_attributes'], $report['rollback']['created_variations'] );
+			}
 			$row['source_route'] = (string) ( $product['source_route'] ?? '/products/' . self::string_value( $product, 'slug' ) );
 			if ( is_scalar( $product['source_id'] ?? null ) && '' !== (string) $product['source_id'] ) {
 				$row['source_id'] = (string) $product['source_id'];
@@ -543,6 +558,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	 * Create or update one product.
 	 *
 	 * @param array<string, mixed>      $manifest_product     Validated product manifest row.
+	 * @param int                       $existing_id          Importer-owned product ID, or zero for a new product.
 	 * @param array<int, int>           $created_terms        Term ids created so far this run, by reference.
 	 * @param array<string, mixed>|null $before           Prior product state for an existing product.
 	 * @param array<string, mixed>      $args                 Import-scoped context (see seed()).
@@ -550,36 +566,26 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	 * @param array<string, array>      $created_attributes   Global attributes and attribute terms created so far this run, by reference.
 	 * @return array<string, mixed>
 	 */
-	private static function seed_product( array $manifest_product, array &$created_terms = array(), ?array $before = null, array $args = array(), array &$created_attachments = array(), array &$created_attributes = array(), array &$created_variations = array() ): array {
+	private static function seed_product( array $manifest_product, int $existing_id, array &$created_terms = array(), ?array $before = null, array $args = array(), array &$created_attachments = array(), array &$created_attributes = array(), array &$created_variations = array() ): array {
 		// Keep the producer identity in results so Unicode evidence still matches.
-		$slug      = self::string_value( $manifest_product, 'slug' );
-		$post_slug = sanitize_title( $slug );
-		$name      = self::string_value( $manifest_product, 'name' );
+		$slug         = self::string_value( $manifest_product, 'slug' );
+		$post_slug    = sanitize_title( $slug );
+		$name         = self::string_value( $manifest_product, 'name' );
+		$product_name = sanitize_text_field( $name );
 
-		if ( '' === $post_slug || '' === $name ) {
+		if ( '' === $post_slug || '' === $product_name ) {
 			return array(
 				'slug'   => $slug,
 				'name'   => $name,
 				'status' => 'error',
-				'error'  => 'validated product row is missing slug or name',
+				'error'  => '' === $post_slug ? 'validated product row is missing slug' : 'product name is empty after sanitization',
 			);
 		}
 
-		$existing = get_page_by_path( $post_slug, OBJECT, 'product' );
-		if ( $existing instanceof WP_Post && 'product' !== $existing->post_type ) {
-			$existing = null;
-		}
-		$product = null;
-		$status  = 'created';
-
-		if ( $existing instanceof WP_Post && function_exists( 'wc_get_product' ) ) {
-			$product = wc_get_product( $existing->ID );
-			$status  = 'updated';
-		}
-
-		$variants    = $manifest_product['variants'] ?? array();
-		$variable    = ! empty( $variants );
-		$existing_id = $existing instanceof WP_Post ? $existing->ID : 0;
+		$product  = $existing_id && function_exists( 'wc_get_product' ) ? wc_get_product( $existing_id ) : null;
+		$status   = $existing_id ? 'updated' : 'created';
+		$variants = $manifest_product['variants'] ?? array();
+		$variable = ! empty( $variants );
 		if ( $variable ) {
 			if ( ! $product instanceof WC_Product_Variable ) {
 				$product = new WC_Product_Variable( $existing_id );
@@ -595,7 +601,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		$variation_offset    = count( $created_variations );
 		try {
 			self::apply_sku( $product, $manifest_product, $losses );
-			$product->set_name( $name );
+			$product->set_name( $product_name );
 			$product->set_slug( $post_slug );
 			$product->set_status( self::post_status( $manifest_product ) );
 			$product->set_description( wp_kses_post( self::string_value( $manifest_product, 'description' ) ) );
@@ -616,7 +622,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			$images       = $manifest_product['images'] ?? array();
 			$image_source = $images[0]['src'] ?? self::string_value( $manifest_product, 'image' );
 			if ( '' !== $image_source ) {
-				$attachment_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $name, $args, $created_attachments );
+				$attachment_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $product_name, $args, $created_attachments );
 				if ( $attachment_id > 0 ) {
 					$product->set_image_id( $attachment_id );
 				} else {
@@ -631,7 +637,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			if ( ! empty( $images ) ) {
 				$gallery_ids = array();
 				foreach ( array_slice( $images, 1 ) as $image ) {
-					$id = self::resolve_product_image_attachment( $image['src'], $image['alt'], $name, $args, $created_attachments );
+					$id = self::resolve_product_image_attachment( $image['src'], $image['alt'], $product_name, $args, $created_attachments );
 					if ( $id > 0 ) {
 						$gallery_ids[] = $id;
 					} else {
@@ -666,6 +672,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				$product->set_attributes( $attributes );
 			}
 
+			if ( ! $existing_id ) {
+				$product->update_meta_data( self::OWNERSHIP_META_KEY, '1' );
+			}
 			$product->update_meta_data( '_static_site_importer_source_route', (string) ( $manifest_product['source_route'] ?? '/products/' . $slug ) );
 			// An unpriced product shows its captured label ("Price on request")
 			// where WooCommerce would print the price.
@@ -749,6 +758,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			foreach ( $variants as $variant ) {
 				$variation = new WC_Product_Variation();
 				$variation->set_parent_id( $product_id );
+				$variation->update_meta_data( self::OWNERSHIP_META_KEY, '1' );
 				$variation->set_status( 'publish' );
 				$variation_attributes = array();
 				foreach ( $variant['attributes'] as $attribute ) {
@@ -761,7 +771,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				self::apply_sku( $variation, $variant, $losses );
 				$source = $variant['image'] ?? '';
 				if ( '' !== $source && $source !== $image_source ) {
-					$id = self::resolve_product_image_attachment( $source, '', $name, $args, $created_attachments );
+					$id = self::resolve_product_image_attachment( $source, '', $product_name, $args, $created_attachments );
 					if ( $id > 0 ) {
 						$variation->set_image_id( $id );
 					} else {
@@ -841,8 +851,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( ! array_key_exists( 'sku', $row ) ) {
 			return;
 		}
+		$sku = function_exists( 'wc_clean' ) ? wc_clean( $row['sku'] ) : sanitize_text_field( $row['sku'] );
 		try {
-			$product->set_sku( $row['sku'] );
+			$product->set_sku( is_string( $sku ) ? $sku : '' );
 		} catch ( WC_Data_Exception $exception ) {
 			if ( 'product_invalid_sku' !== $exception->getErrorCode() ) {
 				throw $exception;
@@ -855,6 +866,33 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				'sku'         => $row['sku'],
 			);
 		}
+	}
+
+	/** Check the seeder's provenance before mutating a product or variation. */
+	public static function owns_product( int $product_id ): bool {
+		return '1' === get_post_meta( $product_id, self::OWNERSHIP_META_KEY, true );
+	}
+
+	/** WooCommerce can sync variation stock when saving the parent. Protect the whole family. */
+	private static function ownership_conflict( int $product_id ): string {
+		if ( ! self::owns_product( $product_id ) ) {
+			return 'product_ownership_conflict';
+		}
+		$variations = get_posts(
+			array(
+				'post_type'      => 'product_variation',
+				'post_parent'    => $product_id,
+				'post_status'    => array_values( get_post_stati() ),
+				'fields'         => 'ids',
+				'posts_per_page' => -1, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page -- Inspect all children of this one product before modifying it.
+			)
+		);
+		foreach ( $variations as $variation_id ) {
+			if ( ! self::owns_product( (int) $variation_id ) ) {
+				return 'product_variation_ownership_conflict';
+			}
+		}
+		return '';
 	}
 
 	/** Capture state before an existing product can be changed. */

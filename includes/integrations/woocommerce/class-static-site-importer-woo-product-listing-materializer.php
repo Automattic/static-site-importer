@@ -195,6 +195,11 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		return 1 === count( $leaves ) ? reset( $leaves ) : null;
 	}
 
+	/** Check seeder provenance without loading importer code into the generated runtime. */
+	private static function owns_product( int $id ): bool {
+		return '1' === get_post_meta( $id, '_static_site_importer_seeded_product', true );
+	}
+
 	/**
 	 * Ensure the listing category and append grid membership, retaining a rollback receipt.
 	 *
@@ -204,6 +209,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	private static function materialize_category( array $listing ): array {
 		$category = $listing['category'];
 		$ids      = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
+		$ids      = array_filter( $ids, static fn( int $id ): bool => self::owns_product( $id ), ARRAY_FILTER_USE_KEY );
 		$term     = self::seeded_category( $category, array_keys( $ids ) );
 		if ( ! $term instanceof WP_Term ) {
 			$term = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
@@ -288,7 +294,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
 			$slug    = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
 			$product = '' === $slug ? null : get_page_by_path( $slug, OBJECT, 'product' );
-			if ( $product instanceof WP_Post && ! isset( $products[ $product->ID ] ) && ! isset( $placed[ $product->ID ] ) ) {
+			if ( $product instanceof WP_Post && ! isset( $products[ $product->ID ] ) && ! isset( $placed[ $product->ID ] ) && self::owns_product( (int) $product->ID ) ) {
 				$products[ $product->ID ] = $product;
 			}
 		}

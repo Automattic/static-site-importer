@@ -271,9 +271,10 @@ $validation      = Static_Site_Importer_Validation_Runtime::validate_artifact(
 		$input,
 		array(
 			'artifact'     => $artifact,
-			'artifact_dir' => $artifact_dir,
 		)
-	)
+	),
+	'',
+	$artifact_dir
 );
 $validation_args = Static_Site_Importer_Theme_Generator::$last_args;
 foreach ( array_keys( $import_schema ) as $field ) {
@@ -293,7 +294,6 @@ $policy_validation_of = static fn ( string $path, string $content ) => Static_Si
 				'schema' => 'blocks-engine/php-transformer/site-artifact/v1',
 				'files'  => array( array( 'path' => $path, 'content_base64' => base64_encode( $content ) ) ),
 			),
-			'artifact_dir' => sys_get_temp_dir() . '/ssi-import-input-policy-' . uniqid( '', true ),
 		)
 	)
 );

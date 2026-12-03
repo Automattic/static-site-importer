@@ -31,6 +31,7 @@ $font_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		'font_materialization' => array( 'unexpected_arg_overlay' => true ),
 	)
 );
+ssi_plan_mark_theme_owned( 'font-site-plan' );
 $font_root    = $GLOBALS['ssi_plan_root'] . '/font-site-plan';
 $assert( 'completed' === $font_receipt['status'], 'canonical theme font materialization ignores conflicting mutable args' );
 $assert( $font_plan['plan_identity'] === ( $font_receipt['plan_identity'] ?? null ), 'font overlay leaves the producer canonical plan identity unchanged' );
@@ -524,6 +525,7 @@ $root_media_result = ( new ArtifactCompiler() )->compile(
 )->toArray();
 $root_media_plan   = $root_media_result['source_reports']['wordpress_site_plan'];
 $register_plan_blocks( $root_media_plan );
+ssi_plan_mark_theme_owned( 'root-media-plan' );
 $root_media_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $root_media_plan, array( 'slug' => 'root-media-plan' ) );
 $root_media_page_id = (int) ( $root_media_receipt['completed']['pages']['website/index.html'] ?? 0 );
 $root_media_content = stripslashes( (string) ( $GLOBALS['ssi_plan_posts'][ $root_media_page_id ]['post_content'] ?? '' ) );

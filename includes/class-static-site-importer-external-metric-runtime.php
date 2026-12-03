@@ -9,11 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-if ( ! class_exists( 'Static_Site_Importer_IP_Classifier' ) ) {
-	$ip_classifier_file = is_readable( __DIR__ . '/ip-classifier.php' ) ? __DIR__ . '/ip-classifier.php' : __DIR__ . '/class-static-site-importer-ip-classifier.php';
-	if ( is_readable( $ip_classifier_file ) ) {
-		require_once $ip_classifier_file; }
-}
+require_once __DIR__ . '/class-static-site-importer-url-fetcher.php';
 
 final class Static_Site_Importer_External_Metric_Runtime {
 	public const COLLECTION       = 'external_metrics';
@@ -508,7 +504,7 @@ final class Static_Site_Importer_External_Metric_Runtime {
 				if ( microtime( true ) >= $deadline ) {
 					return self::stale_or_fallback( $metric_id, $fact, $key, $cached, $request_values ); }
 				$parts = self::request_parts( $fact['source'], $resource );
-				if ( ! is_array( $parts ) || ! self::public_request_url( $parts['url'] ) ) {
+				if ( ! is_array( $parts ) || ! self::is_https_request_url( $parts['url'] ) ) {
 					return self::stale_or_fallback( $metric_id, $fact, $key, $cached, $request_values ); }
 				$url          = $parts['url'];
 				$response_key = hash( 'sha256', $url . self::canonical_json( $parts['headers'] ) );
@@ -517,17 +513,24 @@ final class Static_Site_Importer_External_Metric_Runtime {
 				if ( array_key_exists( $response_key, $request_responses ) ) {
 					$response = $request_responses[ $response_key ];
 				} elseif ( null !== $request ) {
-					$response = $request( $url );
+					$target   = Static_Site_Importer_URL_Fetcher::validate_url( $url );
+					$response = is_wp_error( $target ) ? $target : $request( $url );
 				} else {
-					$response = wp_safe_remote_get(
+					$fetched  = Static_Site_Importer_URL_Fetcher::fetch(
 						$url,
 						array(
-							'timeout'             => (int) $fact['source']['request']['timeout_seconds'],
-							'redirection'         => 0,
-							'reject_unsafe_urls'  => true,
-							'limit_response_size' => (int) $fact['source']['request']['max_response_bytes'],
-							'headers'             => $parts['headers'],
+							'timeout'          => $fact['source']['request']['timeout_seconds'],
+							'deadline'         => $deadline,
+							'follow_redirects' => false,
+							'max_bytes'        => $fact['source']['request']['max_response_bytes'],
+							'content_types'    => array(),
+							'headers'          => $parts['headers'],
 						)
+					);
+					$response = is_wp_error( $fetched ) ? $fetched : array(
+						'response' => array( 'code' => $fetched['metadata']['status_code'] ),
+						'headers'  => array( 'content-type' => $fetched['metadata']['content_type'] ),
+						'body'     => $fetched['body'],
 					);
 				}
 				$request_responses[ $response_key ] = $response;
@@ -684,26 +687,15 @@ final class Static_Site_Importer_External_Metric_Runtime {
 		);
 	}
 
-	private static function public_request_url( string $url ): bool {
-		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone companion runtime tests run without WordPress URL helpers.
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ( isset( $parts['port'] ) && 443 !== $parts['port'] ) ) {
-			return false; }
-		$host = (string) $parts['host'];
-		if ( filter_var( $host, FILTER_VALIDATE_IP ) ) {
-			$public = class_exists( 'Static_Site_Importer_IP_Classifier' ) && Static_Site_Importer_IP_Classifier::is_public( $host );
-		} else {
-			$records = function_exists( 'dns_get_record' ) ? dns_get_record( $host, DNS_A | DNS_AAAA ) : array();
-			$ips     = array();
-			foreach ( is_array( $records ) ? $records : array() as $record ) {
-				$ip = $record['ip'] ?? $record['ipv6'] ?? null;
-				if ( is_string( $ip ) ) {
-					$ips[] = $ip; }
-			}
-			$public = ! empty( $ips ) && class_exists( 'Static_Site_Importer_IP_Classifier' );
-			foreach ( $ips as $ip ) {
-				$public = $public && Static_Site_Importer_IP_Classifier::is_public( $ip ); }
-		}
-		return $public && ( ! function_exists( 'wp_http_validate_url' ) || false !== wp_http_validate_url( $url ) );
+	/**
+	 * Restrict metric requests to HTTPS on its default port.
+	 *
+	 * @param string $url Expanded source URL.
+	 * @return bool
+	 */
+	private static function is_https_request_url( string $url ): bool {
+		$parts = wp_parse_url( $url );
+		return is_array( $parts ) && 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) && ! empty( $parts['host'] ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ( ! isset( $parts['port'] ) || 443 === $parts['port'] );
 	}
 
 	private static function json_response( mixed $response, int $max_bytes ): bool {

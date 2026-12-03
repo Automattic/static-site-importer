@@ -114,7 +114,7 @@ class Static_Site_Importer_Companion_Plugin {
 	 * @param array<string,mixed> $payload Generated companion-plugin payload.
 	 * @return true|WP_Error
 	 */
-	public static function validate_payload( array $payload ) {
+	public static function validate_payload( array $payload ): true|WP_Error {
 		if ( self::PAYLOAD_SCHEMA !== ( $payload['schema'] ?? null ) ) {
 			return new WP_Error( 'static_site_importer_companion_plugin_schema_invalid', 'Companion-plugin payload must use blocks-engine/wordpress-companion-plugin/v1.' );
 		}
@@ -179,11 +179,11 @@ class Static_Site_Importer_Companion_Plugin {
 				return new WP_Error( 'static_site_importer_companion_plugin_assets_invalid', sprintf( 'Block %s assets must be an object.', $name ) );
 			}
 			$assets = self::block_assets( $block );
-			if ( is_wp_error( $assets ) ) {
+			if ( $assets instanceof WP_Error ) {
 				return $assets;
 			}
 			foreach ( $assets as $path => $content ) {
-				if ( self::sanitize_relative_path( $path ) !== $path || ! Static_Site_Importer_Content_Policy::is_companion_asset_path( $path ) || ! is_scalar( $content ) || Static_Site_Importer_Content_Policy::path_contains_server_code( $path, (string) $content ) ) {
+				if ( ! is_string( $path ) || self::sanitize_relative_path( $path ) !== $path || ! Static_Site_Importer_Content_Policy::is_companion_asset_path( $path ) || ! is_scalar( $content ) || Static_Site_Importer_Content_Policy::path_contains_server_code( $path, (string) $content ) ) {
 					return new WP_Error( 'static_site_importer_companion_plugin_asset_path_invalid', sprintf( 'Block %s has an unsafe asset path.', $name ) );
 				}
 			}
@@ -209,7 +209,7 @@ class Static_Site_Importer_Companion_Plugin {
 				$metadata['render'] = 'file:./render.php';
 			}
 			$script_dependencies = self::validate_script_dependencies( $block, $assets, $metadata );
-			if ( is_wp_error( $script_dependencies ) ) {
+			if ( $script_dependencies instanceof WP_Error ) {
 				return $script_dependencies;
 			}
 			$references = self::metadata_file_references( $metadata );
@@ -240,7 +240,7 @@ class Static_Site_Importer_Companion_Plugin {
 			}
 		}
 		$editor_scripts = self::validate_editor_scripts( $payload );
-		if ( is_wp_error( $editor_scripts ) ) {
+		if ( $editor_scripts instanceof WP_Error ) {
 			return $editor_scripts;
 		}
 		$effects = self::runtime_effects( $payload );
@@ -265,12 +265,12 @@ class Static_Site_Importer_Companion_Plugin {
 	 * @param string              $owner_slug Destination identity independent of saved block names.
 	 * @return array<string,mixed>|WP_Error
 	 */
-	public static function scaffold( array $payload, string $owner = 'plugin', string $owner_slug = '' ) {
+	public static function scaffold( array $payload, string $owner = 'plugin', string $owner_slug = '' ): array|WP_Error {
 		if ( ! in_array( $owner, array( 'plugin', 'theme' ), true ) ) {
 			return new WP_Error( 'static_site_importer_runtime_owner_invalid', 'Runtime owner must be a theme or a destination-owned plugin.' );
 		}
 		$validation = self::validate_payload( $payload );
-		if ( is_wp_error( $validation ) ) {
+		if ( $validation instanceof WP_Error ) {
 			return $validation;
 		}
 		$site_slug  = self::site_slug( $payload );
@@ -307,7 +307,7 @@ class Static_Site_Importer_Companion_Plugin {
 
 		foreach ( $blocks as $block ) {
 			$built = self::build_block( $block, $block_namespace );
-			if ( is_wp_error( $built ) ) {
+			if ( $built instanceof WP_Error ) {
 				return $built;
 			}
 
@@ -643,7 +643,7 @@ class Static_Site_Importer_Companion_Plugin {
 	 * @param string              $block_namespace Plugin block namespace.
 	 * @return array{block_name:string,dir:string,files:array<string,string>}|WP_Error
 	 */
-	private static function build_block( array $block, string $block_namespace ) {
+	private static function build_block( array $block, string $block_namespace ): array|WP_Error {
 		$name = isset( $block['name'] ) && is_scalar( $block['name'] ) ? self::sanitize_slug( (string) $block['name'] ) : '';
 		if ( '' === $name ) {
 			return new WP_Error(
@@ -677,7 +677,7 @@ class Static_Site_Importer_Companion_Plugin {
 		// Interactivity API view module) ride alongside render.php. These are
 		// pass-through files, not generated JS build output.
 		$assets = self::block_assets( $block );
-		if ( is_wp_error( $assets ) ) {
+		if ( $assets instanceof WP_Error ) {
 			return $assets;
 		}
 		foreach ( $assets as $relative => $content ) {
@@ -730,9 +730,10 @@ class Static_Site_Importer_Companion_Plugin {
 	 * as `file:./view.js`, so validation and scaffolding must see one canonical
 	 * asset regardless of which producer representation supplied it.
 	 *
+	 * @param array<string,mixed> $block Block payload entry.
 	 * @return array<array-key,mixed>|WP_Error
 	 */
-	private static function block_assets( array $block ) {
+	private static function block_assets( array $block ): array|WP_Error {
 		$assets = isset( $block['assets'] ) && is_array( $block['assets'] ) ? $block['assets'] : array();
 		if ( ! array_key_exists( 'view_js', $block ) ) {
 			return $assets;
@@ -1858,7 +1859,7 @@ PHP;
 	 * trusted PHP asset manifests.
 	 *
 	 * @param array<string,mixed> $block    Block payload entry.
-	 * @param array<string,mixed> $assets   Declared static block assets.
+	 * @param array<array-key,mixed> $assets Declared static block assets.
 	 * @param array<string,mixed> $metadata Block metadata, including render normalization.
 	 * @return true|WP_Error
 	 */

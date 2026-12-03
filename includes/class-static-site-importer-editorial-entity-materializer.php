@@ -48,7 +48,7 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 				$data                 = array(
 					'comment_post_ID'      => $post_id,
 					'comment_parent'       => $mapping[ $path ][ $parent ] ?? 0,
-					'comment_author'       => $entity['author_name'],
+					'comment_author'       => sanitize_text_field( wp_strip_all_tags( $entity['author_name'] ) ),
 					'comment_author_url'   => esc_url_raw( (string) ( $entity['author_url'] ?? '' ) ),
 					'comment_author_email' => '',
 					'comment_date_gmt'     => gmdate( 'Y-m-d H:i:s', (int) strtotime( $entity['date'] ) ),

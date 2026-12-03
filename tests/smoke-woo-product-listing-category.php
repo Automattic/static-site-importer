@@ -51,15 +51,19 @@ class WP_Post {
 	public function __construct( public int $ID, public int $menu_order = 0 ) {}
 }
 class WP_Term {
-	public function __construct( public int $term_id, public string $name, public string $slug ) {}
+	public function __construct( public int $term_id, public string $name, public string $slug, public int $parent = 0 ) {}
 }
 function wc_attribute_taxonomy_id_by_name(): int {
 	return 0;
 }
+function get_post_meta( int $id, string $key, bool $single ): string {
+	return '_static_site_importer_seeded_product' === $key && $single && in_array( $id, array( 11, 12 ), true ) ? '1' : '';
+}
 function get_page_by_path( string $slug ): ?WP_Post {
 	$id = array(
-		'first-item'  => 11,
-		'second-item' => 12,
+		'first-item'   => 11,
+		'second-item'  => 12,
+		'foreign-item' => 13,
 	)[ $slug ] ?? 0;
 	return $id ? new WP_Post( $id ) : null;
 }
@@ -163,7 +167,10 @@ $assert(
 $assert( 'Empty Collection' === $listings[1]['category']['name'], 'Empty listings receive a category.' );
 $assert( 200 >= mb_strlen( $listings[3]['category']['name'] ), 'Long listing titles are bounded to the WordPress term name limit.' );
 $grid                    = array(
-	'items'         => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ) ),
+	'bindings'      => array(
+		array( 'search_block_markup' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Products</p><!-- /wp:paragraph --></div><!-- /wp:group -->' ),
+	),
+	'items'         => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ), array( 'product' => 'foreign-item' ) ),
 	'item_template' => array(
 		'block_markup' => '<!-- wp:group {"tagName":"article"} --><article class="wp-block-group"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">First</h3><!-- /wp:heading --></article><!-- /wp:group -->',
 		'slots'        => array(
@@ -177,14 +184,17 @@ $grid                    = array(
 );
 $listings[0]['grid']     = $grid;
 $listings[0]['bindings'] = array( array() );
-$listings[2]['grid']     = $grid;
-$listings[2]['bindings'] = array( array() );
+// The existing category already contains this collection's only product.
+$listings[2]['grid']          = $grid;
+$listings[2]['grid']['items'] = array( array( 'product' => 'first-item' ) );
+$listings[2]['bindings']      = array( array() );
 $before                  = $GLOBALS['ssi_category_memberships'];
 $report                  = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) );
 $rows                    = $report['product_listings'];
 $assert( 4 === count( $GLOBALS['ssi_category_terms'] ), 'One term per listing, reusing the existing slug.' );
 $assert( 'Garden Supplies' === $GLOBALS['ssi_category_terms'][ $rows[0]['term_id'] ]->name && $rows[0]['term_created'], 'Creates the page-named term.' );
-$assert( array( 11, 12 ) === $rows[0]['assigned_product_ids'] && has_term( $rows[0]['term_id'], 'product_cat', 11 ) && has_term( $rows[0]['term_id'], 'product_cat', 12 ), 'Assigns both products.' );
+$assert( array( 11, 12 ) === $rows[0]['assigned_product_ids'] && has_term( $rows[0]['term_id'], 'product_cat', 11 ) && has_term( $rows[0]['term_id'], 'product_cat', 12 ), 'Assigns both seeded products.' );
+$assert( ! has_term( $rows[0]['term_id'], 'product_cat', 13 ), 'Leaves the foreign product out of the listing category.' );
 $assert( $rows[1]['term_created'] && array() === $rows[1]['assigned_product_ids'], 'Empty listing ensures a term without products.' );
 $assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses existing slug.' );
 $rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );

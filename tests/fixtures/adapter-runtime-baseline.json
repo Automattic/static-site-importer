@@ -23,6 +23,7 @@
     ["woocommerce_before_variations_form", ["Static_Site_Importer_Product_Grid_Runtime", "open_variation_form"], 10, 1],
     ["woocommerce_after_variations_form", ["Static_Site_Importer_Product_Grid_Runtime", "close_variation_form"], 10, 1],
     ["blocks_engine_document_id", ["Static_Site_Importer_Product_Grid_Runtime", "archive_document_id"], 20, 1],
+    ["blocks_engine_document_id", ["Static_Site_Importer_Product_Grid_Runtime", "store_document_id"], 20, 1],
     ["blocks_engine_served_route", ["Static_Site_Importer_Product_Grid_Runtime", "served_route"], 10, 2],
     ["render_block", ["Static_Site_Importer_Product_Grid_Runtime", "render_slot"], 10, 2],
     ["woocommerce_add_to_cart_fragments", ["Static_Site_Importer_Product_Grid_Runtime", "cart_fragments"], 10, 1],
@@ -54,6 +55,8 @@
       "ssi-runtime-smoke/includes/internal-link-runtime.php",
       "ssi-runtime-smoke/includes/external-metric-runtime.php",
       "ssi-runtime-smoke/includes/ip-classifier.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher-native-handle.php",
       "ssi-runtime-smoke/includes/product-grid-runtime.php",
       "ssi-runtime-smoke/includes/product-listing-runtime.php",
       "ssi-runtime-smoke/includes/post-source-route-runtime.php"
@@ -85,6 +88,8 @@
       "ssi-runtime-smoke/includes/internal-link-runtime.php",
       "ssi-runtime-smoke/includes/external-metric-runtime.php",
       "ssi-runtime-smoke/includes/ip-classifier.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher-native-handle.php",
       "ssi-runtime-smoke/includes/product-grid-runtime.php",
       "ssi-runtime-smoke/includes/product-listing-runtime.php",
       "ssi-runtime-smoke/includes/post-source-route-runtime.php"

@@ -22,9 +22,13 @@ Owner readiness after materialization uses `static-site-importer/owner-handoff-e
 
 Blocks Engine does not know about Codebox. Products that need sandbox validation request it after SSI materializes WordPress.
 
+## Approved plan apply
+
+For `static-site-importer/import`, pass the complete, unchanged `operation=plan` response as the `plan` input to `operation=apply`. A signature binds the response to the WordPress site that produced it. Applying an import or calling `static-site-importer/materialize-wordpress-site-plan` through Abilities or REST requires `install_themes` in addition to the import permission.
+
 ## Current-runtime validation
 
-`static-site-importer/validate-artifact` validates a Blocks Engine website artifact in the current WordPress runtime and returns `static-site-importer/import-validation-result/v1` importer diagnostics. The ability accepts `artifact` plus normal import options; it is exposed through the Abilities REST API when that API is available.
+`static-site-importer/validate-artifact` validates a Blocks Engine website artifact in the current WordPress runtime and returns `static-site-importer/import-validation-result/v1` importer diagnostics. The ability accepts `artifact` plus normal import options, requires `install_themes` in addition to the import permission, and writes diagnostic artifacts to importer-owned run storage. It does not accept an output directory over Abilities or REST; the CLI can set one with `--artifact-dir`.
 
 The matching CLI command reads an artifact JSON object, imports it with activation, overwrite, and dependency materialization enabled by default, and writes the result to stdout or `--output`:
 
@@ -56,4 +60,4 @@ Every SSI import run has an `import_run_id` in its import report and page proven
 
 Run storage defaults to `WP_CONTENT_DIR/static-site-importer` and installs Apache and IIS access-denial rules. On servers that do not honor those files, such as Nginx, block HTTP access in the server configuration or use `static_site_importer_run_storage_root` to move run storage outside the served tree.
 
-The source-of-truth manifest uses schema `static-site-importer/source-of-truth-manifest/v1` and records desired pages, files, and assets plus existing matched page targets when available. On overwrite/re-import, SSI may remove prior SSI-generated theme files/assets that appeared in the previous manifest and are absent from the current desired manifest. Unknown user files survive, and WordPress page deletion remains disabled until a later reviewed page reconciliation policy is added.
+The source-of-truth manifest uses schema `static-site-importer/source-of-truth-manifest/v1` and records desired pages, files, and assets plus existing matched page targets when available. A receipt-only materialization records the schema as an ownership marker for a new generated theme, without claiming any targets for stale-file cleanup or replacing an existing manifest. On overwrite/re-import, SSI may remove prior SSI-generated theme files/assets that appeared in the previous manifest and are absent from the current desired manifest. Unknown user files survive, and WordPress page deletion remains disabled until a later reviewed page reconciliation policy is added.

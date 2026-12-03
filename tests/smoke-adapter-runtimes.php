@@ -23,6 +23,28 @@ foreach ( array( 'plugin', 'theme' ) as $owner ) {
 	if ( is_wp_error( $package ) ) {
 		throw new RuntimeException( $package->get_error_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI failure.
 	}
+	// Load the projected metric runtime alongside the importer and the other owner.
+	// This catches missing relative includes and any unprefixed class declarations.
+	$prefix    = 'theme' === $owner ? 'SSI_THEME_RUNTIME_SMOKE' : 'SSI_RUNTIME_SMOKE';
+	$directory = sys_get_temp_dir() . '/ssi-adapter-runtime-' . bin2hex( random_bytes( 8 ) );
+	mkdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone smoke scratch directory.
+	try {
+		foreach ( $package['files'] as $relative_path => $source ) {
+			if ( in_array( basename( $relative_path ), array( 'external-metric-runtime.php', 'ip-classifier.php', 'class-static-site-importer-url-fetcher.php', 'class-static-site-importer-url-fetcher-native-handle.php' ), true ) ) {
+				file_put_contents( $directory . '/' . basename( $relative_path ), $source ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Load generated PHP from disk.
+			}
+		}
+		require $directory . '/external-metric-runtime.php';
+		$fetcher = $prefix . '_External_Metric_Runtime_URL_Fetcher';
+		if ( ! class_exists( $fetcher, false ) || ! class_exists( $fetcher . '_Native_Handle', false ) || ! class_exists( $prefix . '_IP_Classifier', false ) ) {
+			throw new RuntimeException( 'Metric runtime dependencies were not loaded under the owner prefix.' );
+		}
+	} finally {
+		foreach ( glob( $directory . '/*.php' ) ?: array() as $generated_file ) { // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- An empty or failed glob has no files to clean up.
+			unlink( $generated_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up the standalone smoke fixture.
+		}
+		rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up the standalone smoke fixture.
+	}
 	$entrypoint = $package['files'][ $package['plugin_file'] ];
 	preg_match_all( '/^(?:require_once |[A-Za-z_][A-Za-z0-9_]+::).*;$/m', $entrypoint, $boot );
 	$snapshot[ $owner ] = array(
@@ -30,7 +52,7 @@ foreach ( array( 'plugin', 'theme' ) as $owner ) {
 		'bootstrap' => str_replace( preg_replace( '/_register_blocks$/', '', $package['registration_callback'] ), 'inventory', $boot[0] ),
 	);
 }
-// Captured by running the same scaffold and hook recorder on the pre-refactor tree.
+// Captured before the registry refactor, with the pinned transport files added.
 $expected = json_decode( file_get_contents( __DIR__ . '/fixtures/adapter-runtime-baseline.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local smoke fixture.
 foreach ( $snapshot as $section => $actual ) {
 	if ( ( $expected[ $section ] ?? null ) !== $actual ) {

@@ -14,6 +14,7 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 }
 
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime as Blocks_Engine_WordPress_Runtime;
@@ -43,6 +44,7 @@ if ( ! class_exists( 'Static_Site_Importer_Classic_Theme_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-classic-theme-projection.php';
 }
 
+require_once __DIR__ . '/class-static-site-importer-content-policy.php';
 require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 require_once __DIR__ . '/class-static-site-importer-footer-overlay-order.php';
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
@@ -238,8 +240,18 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 
 		try {
+			foreach ( $plan['writes'] ?? array() as $write ) {
+				$target = $write['target_path'] ?? null;
+				if ( ! self::valid_plan_write_target( $target ) || ( 'document-canvas.php' === $target && DocumentRootContext::canvas() !== ( $write['payload']['data'] ?? null ) ) ) {
+					// ssi-error-class: integrity
+					throw new InvalidArgumentException( 'static_site_importer_plan_write_target_invalid' );
+				}
+			}
 			$destination = Static_Site_Importer_Import_Destination::normalize( $args );
 			if ( is_wp_error( $destination ) ) {
+				if ( 'theme_ownership_conflict' === $destination->get_error_code() ) {
+					$state['preflight_error'] = $destination;
+				}
 				// ssi-error-class: propagated
 				throw new InvalidArgumentException( (string) $destination->get_error_code() );
 			}
@@ -372,6 +384,23 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		return 'prepared' === ( $prepared['status'] ?? '' ) ? self::admit_prepared( $prepared ) : $prepared;
 	}
 
+	/**
+	 * Admit theme-relative writes; the resolver checks the canonical PHP scaffold.
+	 *
+	 * Dot-files are admitted only through the static-extension allowlist, so the
+	 * importer's own source provenance JSON passes while server configuration
+	 * such as .htaccess or .user.ini does not.
+	 */
+	private static function valid_plan_write_target( mixed $target ): bool {
+		if ( ! is_string( $target ) || ! WordPressSitePlan::safePath( $target ) || str_contains( $target, '\\' ) || preg_match( '#[\x00-\x1f\x7f:]|[. ](?:/|$)#', $target ) ) {
+			return false;
+		}
+		if ( in_array( $target, array( 'functions.php', 'document-canvas.php' ), true ) ) {
+			return true;
+		}
+		return ( Static_Site_Importer_Content_Policy::is_static_path( $target ) || str_ends_with( $target, '.bin' ) ) && ! preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $target ) );
+	}
+
 	/** Add the importer-owned report targets before canonical destination preflight. */
 	public static function with_report_destinations( array $args ): array {
 		$theme_dir = trailingslashit( get_theme_root() ) . Static_Site_Importer_Site_Identity::sanitize_slug( (string) ( $args['slug'] ?? '' ) );
@@ -380,7 +409,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			$args['external_report_destinations'] = array();
 			return $args;
 		}
-		$reports = array( $theme_dir . '/static-site-importer-manifest.json' );
+		$reports = array( $theme_dir . '/' . Static_Site_Importer_Import_Destination::MANIFEST_FILE );
 		if ( ! empty( $args['write_theme_report_artifacts'] ) ) {
 			$reports = array_merge( $reports, array( $theme_dir . '/import-report.json', $theme_dir . '/import-validation-result.json', $theme_dir . '/finding-packets.json' ) );
 		}
@@ -513,7 +542,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 
 		$destination   = isset( $prepared['destination'] ) && is_array( $prepared['destination'] ) ? $prepared['destination'] : null;
 		$recheck_error = '';
-		$theme_root    = '';
 		if ( null !== $destination && Static_Site_Importer_Import_Destination::EXISTING_THEME === ( $destination['mode'] ?? '' ) ) {
 			// Mutable existing destinations are rechecked against the site's own
 			// active theme and companion publication root before writing.
@@ -528,9 +556,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 		if ( null === $destination ) {
 			$slug        = Static_Site_Importer_Site_Identity::sanitize_slug( (string) ( $args['slug'] ?? '' ) );
-			$theme_root  = get_theme_root();
 			$theme_uri   = trailingslashit( get_theme_root_uri() ) . $slug;
-			$theme_dir   = trailingslashit( $theme_root ) . $slug;
+			$theme_dir   = trailingslashit( get_theme_root() ) . $slug;
 			$destination = array(
 				'mode'               => Static_Site_Importer_Import_Destination::GENERATED_THEME,
 				'slug'               => $slug,
@@ -610,9 +637,18 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					// ssi-error-class: operational
 					throw new InvalidArgumentException( 'theme_destination_not_ready' );
 				}
-			} elseif ( ! is_dir( $theme_root ) || ! is_writable( $theme_root ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Revalidates the prepared native theme destination before mutation.
-				// ssi-error-class: operational
-				throw new InvalidArgumentException( 'theme_destination_not_ready' );
+			} else {
+				$rechecked = Static_Site_Importer_Import_Destination::normalize(
+					array(
+						'destination' => Static_Site_Importer_Import_Destination::GENERATED_THEME,
+						'slug'        => $slug,
+					)
+				);
+				if ( is_wp_error( $rechecked ) ) {
+					$state['preflight_error'] = $rechecked;
+					// ssi-error-class: propagated
+					throw new InvalidArgumentException( (string) $rechecked->get_error_code() );
+				}
 			}
 			if ( is_link( $theme_dir ) || ( file_exists( $theme_dir ) && ! is_dir( $theme_dir ) ) ) {
 				// ssi-error-class: integrity
@@ -710,16 +746,14 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				continue;
 			}
 
-			// The materializer is the consumer boundary: producer content_decision
-			// and declared post_type win. Consumer dated-meta / dated-route
-			// detection runs only when the producer defaulted the row to page.
+			// Supported producer declarations take precedence over date inference.
 			// Classification runs once here so the existing-match, conflict, and
 			// materialize paths read one value.
-			$classification                            = Static_Site_Importer_Document_Type_Classifier::classify( $page );
+			$classification                            = Static_Site_Importer_Document_Type_Classifier::classify( $page, $state['diagnostics'] );
 			$page['post_type']                         = $classification['post_type'];
 			$page['metadata']['detected_date']         = $classification['date'];
 			$page['metadata']['classification_signal'] = $classification['signal'];
-			$existing                                  = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'] );
+			$existing                                  = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'], Static_Site_Importer_Document_Type_Classifier::POST_TYPES );
 			$route_occupant                            = '' === trim( $route, '/' ) ? null : Static_Site_Importer_Route_Occupant::find( $route, $page['post_type'] );
 			if ( $existing && ( ! $route_occupant || (int) $route_occupant->ID === (int) $existing->ID ) ) {
 				$page = self::plan_existing_page( $state, $page, $existing, 'reconciliation_identity_match' );
@@ -853,7 +887,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				continue;
 			}
 			$path = $state['theme_dir'] . '/' . $write['target_path'];
-			if ( ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $write['target_path'] ) ) {
+			if ( 0 === strcasecmp( $write['target_path'], Static_Site_Importer_Import_Destination::MANIFEST_FILE ) || ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $write['target_path'] ) ) {
 				// ssi-error-class: integrity
 				throw new InvalidArgumentException( 'unsafe_destination_path' );
 			}
@@ -956,7 +990,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		foreach ( $archives as $source_path => $archive ) {
 			$route    = (string) $archive['route'];
 			$identity = $plan_pages[ $source_path ] ?? WordPressSitePlan::identity( 'page', (string) $source_path, $route );
-			$match    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $identity );
+			$match    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $identity, Static_Site_Importer_Document_Type_Classifier::POST_TYPES );
 			$conflict = '' === trim( $route, '/' ) ? null : Static_Site_Importer_Route_Occupant::find( $route, 'page' );
 			if ( $conflict && ( ! $match || (int) $match->ID !== (int) $conflict->ID ) && ! Static_Site_Importer_Default_Content::is_untouched_seed( $state['default_content'], $conflict ) ) {
 				if ( 'author' === $archive['kind'] ) {
