@@ -60,6 +60,7 @@
     "includes/class-static-site-importer-artifact-run.php#throw new RuntimeException('Artifact workspace ownership record could not be published.')": { "class": "operational", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-artifact-run.php#throw new RuntimeException('Artifact workspace ownership record is invalid.')": { "class": "integrity", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-artifact-run.php#throw new RuntimeException('Artifact workspace root must be an existing non-symlink directory.')": { "class": "integrity", "owning_layer": "static-site-importer" },
+    "includes/class-static-site-importer-run-storage.php#throw new RuntimeException('Importer run storage could not be protected.')": { "class": "operational", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-client-script-policy-report.php#throw new InvalidArgumentException(sprintf('Unknown client-script disposition \"%s\".',$disposition))": { "class": "programmer", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-direct-artifact-import.php#new WP_Error($code)": { "class": "propagated", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-persistence.php#new WP_Error($failure_code)": { "class": "operational", "owning_layer": "static-site-importer" },

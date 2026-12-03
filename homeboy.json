@@ -366,6 +366,7 @@
           "tests/smoke-route-document-title-overlay.php",
           "tests/smoke-route-head-metadata.php",
           "tests/smoke-run-storage.php",
+          "tests/smoke-run-storage-private.php",
           "tests/smoke-runtime-form-entity-degraded.php",
           "tests/smoke-shared-resource-plan.php",
           "tests/smoke-site-identity.php",

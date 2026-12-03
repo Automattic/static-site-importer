@@ -12,7 +12,7 @@ final class Static_Site_Importer_Existing_Theme_Runtime {
 		}
 		$manifest = self::json( $dir . '/static-site-importer-manifest.json' );
 		$config   = self::json( $dir . '/ssi-runtime/companion.json' );
-		if ( 'static-site-importer/source-of-truth-manifest/v1' !== ( $manifest['schema'] ?? '' ) || empty( $manifest['import_run_id'] ) || 'theme' !== ( $config['owner'] ?? '' ) || get_stylesheet() !== ( $config['owner_slug'] ?? '' ) || ! is_file( $dir . '/ssi-runtime/runtime.php' ) ) {
+		if ( 'static-site-importer/source-of-truth-manifest/v1' !== ( $manifest['schema'] ?? '' ) || get_stylesheet() !== ( $manifest['generated_theme']['slug'] ?? '' ) || 'theme' !== ( $config['owner'] ?? '' ) || get_stylesheet() !== ( $config['owner_slug'] ?? '' ) || ! is_file( $dir . '/ssi-runtime/runtime.php' ) ) {
 			return null;
 		}
 		$namespace = '';

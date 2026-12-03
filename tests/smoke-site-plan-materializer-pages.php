@@ -360,7 +360,7 @@ $parent_batch = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		'import_run_id' => 'batch-parent-run',
 	)
 );
-file_put_contents( $GLOBALS['ssi_plan_root'] . '/batch-parent-plan/static-site-importer-manifest.json', json_encode( array( 'import_run_id' => 'batch-parent-run' ) ) );
+Static_Site_Importer_Journaled_Report_Writer::write( $GLOBALS['ssi_plan_root'] . '/batch-parent-plan/static-site-importer-manifest.json', array( 'import_run_hash' => hash( 'sha256', 'batch-parent-run' ) ) );
 $child_batch = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$child_plan,
 	array(

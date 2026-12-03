@@ -52,6 +52,8 @@ Blocks Engine stays out of Codebox details. If a caller wants Codebox validation
 
 ## Source Of Truth
 
-Every SSI import run has an `import_run_id`. When callers or compiler results provide artifact identity, SSI carries the artifact id/hash into the import report, page provenance meta, and generated theme manifest.
+Every SSI import run has an `import_run_id` in its import report and page provenance. The generated theme manifest publishes only its SHA-256 digest (`import_run_hash`) so batch imports can recognize their own writes without publishing the run storage identifier. When callers or compiler results provide artifact identity, SSI carries the artifact id/hash into the import report, page provenance meta, and generated theme manifest.
+
+Run storage defaults to `WP_CONTENT_DIR/static-site-importer` and installs Apache and IIS access-denial rules. On servers that do not honor those files, such as Nginx, block HTTP access in the server configuration or use `static_site_importer_run_storage_root` to move run storage outside the served tree.
 
 The source-of-truth manifest uses schema `static-site-importer/source-of-truth-manifest/v1` and records desired pages, files, and assets plus existing matched page targets when available. On overwrite/re-import, SSI may remove prior SSI-generated theme files/assets that appeared in the previous manifest and are absent from the current desired manifest. Unknown user files survive, and WordPress page deletion remains disabled until a later reviewed page reconciliation policy is added.

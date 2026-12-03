@@ -120,7 +120,7 @@
       "source_of_truth": {
         "schema": "static-site-importer/source-of-truth-manifest/v1",
         "version": 1,
-        "import_run_id": "ssi-run-123",
+        "import_run_hash": "69ebfba54df2df9e3497360c5652e437f0ae62bdf53afc969e858f4dfe567575",
         "artifact": {
           "id": "artifact-123",
           "hash": "sha256:abc123",
