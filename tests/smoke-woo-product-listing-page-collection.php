@@ -22,7 +22,7 @@ if ( ! is_readable( $ssi_wp_root . '/wp-load.php' ) || ! is_readable( $ssi_wp_ro
 	$assert( str_contains( $page_markup, '"inherit":false' ), 'page-does-not-inherit-the-page-query' );
 	$assert( str_contains( $page_markup, '"woocommerceHandPickedProducts":[21,22]' ) && str_contains( $page_markup, '"orderBy":"post__in"' ), 'page-products-follow-source-order' );
 	$page_blocks = parse_blocks( $page_markup );
-	$collection  = $page_blocks[1]['attrs'] ?? array();
+	$collection  = $page_blocks[1]['innerBlocks'][0]['attrs'] ?? array();
 	$assert( 'woocommerce/product-collection/hand-picked' === ( $collection['collection'] ?? null ) && 2 === ( $collection['query']['perPage'] ?? null ) && 1 === ( $collection['query']['pages'] ?? null ), 'page-uses-one-hand-picked-collection' );
 	$assert( str_contains( $page_markup, $category ) && str_contains( $page_markup, 'data-sort' ) && str_contains( $page_markup, 'staticSiteImporterListingControl' ) && str_contains( $page_markup, $count ), 'page-keeps-source-controls' );
 	$assert( str_contains( $data, '"inherit":true' ) && ! str_contains( $data, 'woocommerceHandPickedProducts' ), 'archive-keeps-inheriting-query' );

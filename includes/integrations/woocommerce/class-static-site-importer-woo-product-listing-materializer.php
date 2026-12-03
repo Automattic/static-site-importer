@@ -12,8 +12,8 @@ defined( 'ABSPATH' ) || exit;
  * product archive.
  *
  * A source shop page lists products in a grid and lets a script filter, sort
- * and count them. The listing region becomes one `woocommerce/product-collection`
- * that inherits the archive query, so WooCommerce runs the filtering, sorting
+ * and count them. The listing region holds one `woocommerce/product-collection`
+ * around its children that inherits the archive query, so WooCommerce runs the filtering, sorting
  * and paging:
  *
  * - the grid element lists the archive's products with the imported card
@@ -486,11 +486,30 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$attrs['query']['taxQuery']                       = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
 			$attrs['query']['staticSiteImporterListingQuery'] = true;
 		}
+		$opening = '<div class="wp-block-woocommerce-product-collection ' . Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS . '">';
+		$content = is_array( $listing['innerContent'] ?? null ) ? $listing['innerContent'] : array();
+		$closing = end( $content );
+		// The collection sits inside the region, around its children, so the
+		// region keeps its place among its siblings: a source rule that reaches
+		// it through a sibling combinator (`.sidebar + .content`) still matches.
+		// A region without children to hold is wrapped instead.
+		if ( ! empty( $listing['innerBlocks'] ) && is_string( $content[0] ?? null ) && is_string( $closing ) && count( $content ) > 2 ) {
+			$listing['innerContent'] = array( $content[0], null, $closing );
+			$listing['innerBlocks']  = array(
+				array(
+					'blockName'    => 'woocommerce/product-collection',
+					'attrs'        => $attrs,
+					'innerBlocks'  => $listing['innerBlocks'],
+					'innerContent' => array_merge( array( $opening ), array_slice( $content, 1, -1 ), array( '</div>' ) ),
+				),
+			);
+			return serialize_block( $listing );
+		}
 		$json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $attrs ) : json_encode( $attrs ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
 		if ( ! is_string( $json ) ) {
 			return '';
 		}
-		return '<!-- wp:woocommerce/product-collection ' . $json . ' --><div class="wp-block-woocommerce-product-collection ' . Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS . '">'
+		return '<!-- wp:woocommerce/product-collection ' . $json . ' -->' . $opening
 			. serialize_block( $listing )
 			. '</div><!-- /wp:woocommerce/product-collection -->';
 	}
