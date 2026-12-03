@@ -70,6 +70,8 @@ Single compiler diagnostics keep `unit`, `owning_layer`, `reason_code`, `source_
 
 ### Compact summary
 
+The host-facing `import_report_summary` keeps `quality_pass` and the ordered `failure_reasons` list unchanged. `quality_errors` is the ordered subset of `failure_reasons` that the quality gate classifies as errors (`Static_Site_Importer_Quality_Gates::REASON_SEVERITIES`), a verdict on the whole import rather than on one diagnostic row: a nonempty list indicates likely broken output, while `quality_pass: false` with `quality_errors: []` indicates warning-only quality findings. The finalized `quality` and `import_validation_result` also carry this subset. Severity does not change whether a materialized import succeeds.
+
 `compact_summary` (`static-site-importer/import-metrics/v1`) carries `loss_class_summary` (every class), `loss_count` and `loss_counts` (classes whose acceptability is `accepted_reported_loss` or `unacceptable_imported_output_defect`), and `omitted_page_count`. Its `diagnostics` list keeps `code`, `location`, `url`, `path`, `value` and `metrics` along with the classification fields.
 
 The list holds at most 50 rows. When the report has more, rows are kept by tier: imported-output defects, then accepted reported losses, then acceptable conversions and preservations, in report order within each tier. Kept rows are emitted in report order.

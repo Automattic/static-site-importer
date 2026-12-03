@@ -24,6 +24,9 @@ if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Block_Theme_Scorecard' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-block-theme-scorecard.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Quality_Gates' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-quality-gates.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Normalizer' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-normalizer.php';
 }
@@ -225,7 +228,8 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			'status'                   => ! empty( $quality['fail_import'] ) ? 'failed' : ( ! empty( $quality['pass'] ) ? 'passed' : 'reported' ),
 			'quality_pass'             => ! empty( $quality['pass'] ),
 			'fail_import'              => ! empty( $quality['fail_import'] ),
-			'failure_reasons'          => isset( $quality['failure_reasons'] ) && is_array( $quality['failure_reasons'] ) ? array_values( $quality['failure_reasons'] ) : array(),
+			'failure_reasons'          => $summary['failure_reasons'],
+			'quality_errors'           => $summary['quality_errors'],
 			'counts'                   => self::validation_counts( $quality, $diagnostics, $source_documents ),
 			'quality_gates'            => array(
 				'fallback_blocks'                    => self::validation_gate( 'fallback_blocks', (int) ( $quality['unsupported_fallback_count'] ?? 0 ), $quality ),
@@ -329,6 +333,7 @@ final class Static_Site_Importer_Diagnostic_Projection {
 		$editor_invalid_count   = is_int( $editor_validation['invalid_block_count'] ?? null ) ? $editor_validation['invalid_block_count'] : 0;
 		$design_system_summary  = isset( $report['materialization_receipt']['design_system_summary'] ) && is_string( $report['materialization_receipt']['design_system_summary'] ) ? $report['materialization_receipt']['design_system_summary'] : '';
 
+		$reasons = is_array( $quality['failure_reasons'] ?? null ) ? array_values( $quality['failure_reasons'] ) : array();
 		$summary = array(
 			'schema'                                  => 'static-site-importer/import-metrics/v1',
 			'version'                                 => 1,
@@ -339,7 +344,8 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			'compiler'                                => self::compact_import_report_compiler_summary( $report ),
 			'quality_pass'                            => ! empty( $quality['pass'] ),
 			'fail_import'                             => ! empty( $quality['fail_import'] ),
-			'failure_reasons'                         => isset( $quality['failure_reasons'] ) && is_array( $quality['failure_reasons'] ) ? array_values( $quality['failure_reasons'] ) : array(),
+			'failure_reasons'                         => $reasons,
+			'quality_errors'                          => Static_Site_Importer_Quality_Gates::error_reasons( $reasons ),
 			'fallback_count'                          => (int) ( $quality['fallback_count'] ?? 0 ),
 			'unsupported_fallback_count'              => (int) ( $quality['unsupported_fallback_count'] ?? 0 ),
 			'accepted_preserved_runtime_island_count' => (int) ( $quality['accepted_preserved_runtime_island_count'] ?? 0 ),

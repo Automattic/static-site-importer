@@ -39,6 +39,53 @@ if ( ! class_exists( 'Static_Site_Importer_Theme_Hygiene' ) ) {
 
 /** Computes quality-gate status from normalized import diagnostics. */
 final class Static_Site_Importer_Quality_Gates {
+	/**
+	 * Severity of each quality gate reason, for the whole import: `error` means
+	 * the delivered site is likely missing or misrepresenting content, `warning`
+	 * means it is whole but degraded. This is a verdict on the site, not on one
+	 * diagnostic row: a single fallback block stays a warning-severity
+	 * diagnostic while `unsupported_html_fallback` is an error reason.
+	 * Producer or extension codes not listed here default to warning.
+	 */
+	private const REASON_SEVERITIES = array(
+		'content_loss_abort'                  => 'error',
+		'empty_conversion'                    => 'error',
+		'invalid_block_document'              => 'error',
+		'invalid_block'                       => 'error',
+		'commerce_dependency_failure'         => 'error',
+		'woocommerce_missing'                 => 'error',
+		'unsupported_html_fallback'           => 'error',
+		'core_html_block'                     => 'error',
+		'freeform_block'                      => 'error',
+		'page_compile_omitted'                => 'error',
+		'dropped_artifact_files'              => 'error',
+		'empty_asset'                         => 'error',
+		'unsafe_inline_svg'                   => 'error',
+		'image_missing_source'                => 'error',
+		'svg_materialization_failure'         => 'error',
+		'svg_sprite_reference_failure'        => 'error',
+		'form_submission_setup_required'      => 'error',
+		'companion_plugin_missing'            => 'error',
+		'runtime_dependency_parity'           => 'error',
+		'semantic_parity_failure'             => 'error',
+		'visual_parity_mismatch'              => 'error',
+		'editability_policy_failed'           => 'error',
+		'canonical_plan_quality_gate_failed'  => 'error',
+		'unsafe_layout_constraint'            => 'error',
+		'jetpack_missing'                     => 'warning',
+		'redirection_missing'                 => 'warning',
+		'the-events-calendar_missing'         => 'warning',
+		'translatepress-multilingual_missing' => 'warning',
+		'external_source_missing'             => 'warning',
+		'non_public_theme_file'               => 'warning',
+		'literal_preset_color'                => 'warning',
+		'unreferenced_engine_class'           => 'warning',
+		'unnamed_preset'                      => 'warning',
+		'duplicate_preset_name'               => 'warning',
+		'unused_runtime_file'                 => 'warning',
+		'bootstrap_unit_without_feature'      => 'warning',
+	);
+
 	/** Failure reason for source pages omitted from the compiled plan. */
 	public const OMITTED_PAGE_FAILURE_REASON = 'page_compile_omitted';
 
@@ -142,6 +189,7 @@ final class Static_Site_Importer_Quality_Gates {
 
 		$quality['pass']            = empty( $reasons );
 		$quality['failure_reasons'] = $reasons;
+		$quality['quality_errors']  = self::error_reasons( $reasons );
 		$quality['fail_import']     = false;
 
 		$quality['diagnostic_refs'] = self::quality_diagnostic_refs( $report['diagnostics'] ?? array(), $fallbacks );
@@ -157,6 +205,21 @@ final class Static_Site_Importer_Quality_Gates {
 		$report['artifact_diagnostics'] = $artifact_diagnostics;
 
 		return $quality;
+	}
+
+	/**
+	 * Keep the error-severity subset of the reason list in gate order.
+	 *
+	 * @param array<mixed> $reasons Quality gate reason codes.
+	 * @return list<string>
+	 */
+	public static function error_reasons( array $reasons ): array {
+		return array_values(
+			array_filter(
+				$reasons,
+				static fn( $reason ): bool => is_string( $reason ) && 'error' === ( self::REASON_SEVERITIES[ $reason ] ?? 'warning' )
+			)
+		);
 	}
 
 	/**
@@ -232,6 +295,7 @@ final class Static_Site_Importer_Quality_Gates {
 			'omitted_page_count'                      => 0,
 			'visual_parity_failure_count'             => 0,
 			'failure_reasons'                         => array(),
+			'quality_errors'                          => array(),
 		) + Static_Site_Importer_Theme_Hygiene::defaults();
 	}
 

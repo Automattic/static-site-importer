@@ -312,7 +312,7 @@ final class Static_Site_Importer_Public_Error_Projection {
 				$projected[ $field ] = $summary[ $field ];
 			}
 		}
-		foreach ( array( 'failure_reasons' ) as $field ) {
+		foreach ( array( 'failure_reasons', 'quality_errors' ) as $field ) {
 			if ( ! is_array( $summary[ $field ] ?? null ) ) {
 				continue;
 			}
@@ -327,7 +327,7 @@ final class Static_Site_Importer_Public_Error_Projection {
 					$values[] = $value;
 				}
 			}
-			if ( ! empty( $values ) ) {
+			if ( ! empty( $values ) || 'quality_errors' === $field ) {
 				$projected[ $field ] = $values;
 			}
 		}

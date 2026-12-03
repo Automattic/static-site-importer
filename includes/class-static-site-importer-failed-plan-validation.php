@@ -48,6 +48,7 @@ final class Static_Site_Importer_Failed_Plan_Validation {
 		$quality['pass']            = false;
 		$quality['fail_import']     = true;
 		$quality['failure_reasons'] = self::failure_reasons( $plan, $quality );
+		$quality['quality_errors']  = Static_Site_Importer_Quality_Gates::error_reasons( $quality['failure_reasons'] );
 		$fixture_diagnostics        = Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, $quality );
 
 		return array(

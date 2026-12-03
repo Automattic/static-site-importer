@@ -7,7 +7,8 @@
  * directory, then composes and finalizes the import report. Each case asserts
  * every counter is present in quality and the import-metrics summary, and that
  * gated counters fail `quality_pass` only when above zero. A counter whose
- * producer value is missing reports null and passes.
+ * producer value is missing reports null and passes. Also checks that the
+ * public quality verdict distinguishes warning-only findings from content loss.
  *
  * Run: php tests/smoke-theme-hygiene-quality-gate.php
  *
@@ -205,6 +206,41 @@ foreach ( $cases as $name => $case ) {
 	$assert( $quality === $receipt['response']['result']['quality'], "{$name}: receipt preserves every quality counter and reason" );
 	if ( ! $case['pass'] ) {
 		$assert( 2 === $receipt['response']['result']['quality']['empty_asset_count'] && in_array( 'empty_asset', $receipt['response']['result']['quality']['failure_reasons'], true ), 'end-to-end: nonzero hygiene counter and reason survive successful completion' );
+	}
+}
+
+$severity_cases = array(
+	'literal preset color alone' => array(
+		'quality' => array( 'literal_preset_color_count' => 1 ),
+		'reasons' => array( 'literal_preset_color' ),
+		'errors'  => array(),
+	),
+	'content loss with a styling warning' => array(
+		'quality' => array( 'content_loss_count' => 1, 'literal_preset_color_count' => 1 ),
+		'reasons' => array( 'content_loss_abort', 'literal_preset_color' ),
+		'errors'  => array( 'content_loss_abort' ),
+	),
+);
+foreach ( $severity_cases as $name => $case ) {
+	$report     = Static_Site_Importer_Import_Report::from_array( array( 'quality' => $case['quality'] ) );
+	$quality    = Static_Site_Importer_Report_Diagnostics::finalize_report( $report, array() );
+	$summary    = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $report, $quality );
+	$response   = Static_Site_Importer_Canonical_Import_Service::success(
+		array(
+			'quality'                  => $quality,
+			'import_report_summary'    => $summary,
+			'import_validation_result' => Static_Site_Importer_Diagnostic_Projection::import_validation_result( $report, $quality ),
+			'import_report'            => $report->to_array(),
+		),
+		array(),
+		false
+	);
+	$receipt    = Static_Site_Importer_Import_Command::receipt( $response, 1 );
+	$result     = $receipt['response']['result'];
+	$public     = $result['import_report_summary'];
+	$assert( false === $public['quality_pass'] && $case['reasons'] === $public['failure_reasons'], "{$name}: pass and reasons retain their existing meaning" );
+	foreach ( array( $public, $result['quality'], $result['import_validation_result'] ) as $projection ) {
+		$assert( $case['errors'] === ( $projection['quality_errors'] ?? null ), "{$name}: only error-severity reasons reach quality_errors" );
 	}
 }
 
