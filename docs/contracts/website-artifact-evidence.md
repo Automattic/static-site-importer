@@ -70,7 +70,7 @@ Each row describes itself; SSI keeps no registry of producer codes.
 ### How SSI reads it
 
 - Each row becomes one import-report row with `stage: capture` and the row's `code`, `severity` (default `warning`), `unit`, `loss_class` and `owning_layer`. Its `location` is `website/<path>` when `path` is present, else `url`; `url` also stays on the row, and `url` and `profile` go into its `context`.
-- An `omitted_unit` finding with `unit: page` counts toward `content_loss_count` and fails the block theme scorecard's `content_quality` check, even when the affected page still materializes. The owner handoff report card includes the finding code and source URL (or artifact path). These are reporting signals, not materialization gates.
+- An `omitted_unit` finding with `unit: page` counts toward `content_loss_count` once per page (its `path`, else `url`, so rows for several capture profiles of one page count once) and fails the block theme scorecard's `content_quality` check, even when the affected page still materializes. The owner handoff report card includes the finding code and source URL (or artifact path). These are reporting signals, not materialization gates.
 - `omitted_unit` and `degraded_unit` rows are accepted, reported losses: they are counted in `loss_counts` and the compact summary and never fail the import.
 - A row whose `loss_class` or `unit` is outside the vocabulary above is kept, visibly unrecognized: it is classified `unrecognized_loss_class` and counted, and an unknown loss class is recorded as vocabulary drift. It is never dropped.
 - A row whose `code` SSI or Blocks Engine registers as a reported loss is classified by that owner's registry.

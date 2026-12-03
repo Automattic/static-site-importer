@@ -825,7 +825,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		$source_losses = array();
-		foreach ( Static_Site_Importer_Diagnostic_Loss_Classes::source_content_losses( $diagnostics ) as $row ) {
+		foreach ( Static_Site_Importer_Diagnostic_Loss_Classes::source_content_loss_pages( $diagnostics ) as $row ) {
 			$source_losses[] = array(
 				'code'  => $row['code'] ?? '',
 				'route' => $row['url'] ?? $row['location'] ?? $row['source_path'] ?? '',

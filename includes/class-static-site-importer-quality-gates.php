@@ -150,7 +150,7 @@ final class Static_Site_Importer_Quality_Gates {
 
 		// Capture losses count in the report, not as conversion aborts.
 		if ( $source_losses ) {
-			$quality['source_content_loss_count'] = count( $source_losses );
+			$quality['source_content_loss_count'] = count( Static_Site_Importer_Diagnostic_Loss_Classes::source_content_loss_pages( $source_losses ) );
 			$quality['content_loss_count']       += $quality['source_content_loss_count'];
 		}
 		$quality['diagnostic_refs']                       = self::quality_diagnostic_refs( $report['diagnostics'] ?? array(), $fallbacks );

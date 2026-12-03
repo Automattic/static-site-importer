@@ -562,6 +562,23 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	}
 
 	/**
+	 * Distinct pages behind source content losses; one page saved per profile counts once.
+	 *
+	 * @param array<int,mixed> $diagnostics Normalized diagnostic rows.
+	 * @return array<string,array<string,mixed>> First loss row keyed by page (location path, else URL).
+	 */
+	public static function source_content_loss_pages( array $diagnostics ): array {
+		$pages = array();
+		foreach ( self::source_content_losses( $diagnostics ) as $row ) {
+			$page = (string) ( $row['source_path'] ?? $row['url'] ?? '' );
+			if ( ! isset( $pages[ $page ] ) ) {
+				$pages[ $page ] = $row;
+			}
+		}
+		return $pages;
+	}
+
+	/**
 	 * Pages Blocks Engine omitted from a compiled site plan.
 	 *
 	 * Blocks Engine drops a non-entrypoint page whose conversion hits a

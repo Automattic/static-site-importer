@@ -120,7 +120,7 @@ $without = $import( null, 'without-findings' );
 $assert( array() === $stage( $without['stored']['diagnostics'] ?? array() ), 'without-findings: no source rows' );
 $assert( array() === $rows( $without['stored']['diagnostics'] ?? array(), 'code', Static_Site_Importer_Source_Findings::UNREADABLE ), 'without-findings: no unreadable warning' );
 
-// A materialized page can still be missing its authored content (#3516).
+// A materialized page can still be missing its authored content (#3516); one row per profile counts once.
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
 $frame_code = 'source_hosted_content_frame';
@@ -137,6 +137,17 @@ $frame_file = (string) wp_json_encode(
 				'location'     => array(
 					'url'     => $frame_url,
 					'profile' => 'desktop',
+				),
+				'message'      => 'Page content remains in a source-hosted frame.',
+			),
+			array(
+				'code'         => $frame_code,
+				'unit'         => 'page',
+				'loss_class'   => 'omitted_unit',
+				'owning_layer' => 'data-liberation-agent',
+				'location'     => array(
+					'url'     => $frame_url,
+					'profile' => 'mobile',
 				),
 				'message'      => 'Page content remains in a source-hosted frame.',
 			),
