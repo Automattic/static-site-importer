@@ -727,11 +727,18 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					} elseif ( null !== $compile_deadline ) {
 						$compiled         = count( $run['refs']['receipts'] ?? array() );
 						$rate             = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
-						$worker_deadline -= self::project_compose_seconds( $compiled + count( $batch_ids ), $rate );
-						if ( (float) call_user_func( $clock ) + $rate * count( $batch_ids ) >= $worker_deadline ) {
+						$now              = (float) call_user_func( $clock );
+						// Shrink the batch to what still fits. The rate is refreshed after every
+						// batch, so an early overestimate (the entrypoint compiles alone) costs
+						// at most a smaller next batch, not the rest of the site.
+						while ( ! empty( $batch_ids ) && $now + $rate * count( $batch_ids ) >= $compile_deadline - self::project_compose_seconds( $compiled + count( $batch_ids ), $rate ) ) {
+							array_pop( $batch_ids );
+						}
+						if ( empty( $batch_ids ) ) {
 							$compile_budget_exhausted = true;
 							break;
 						}
+						$worker_deadline -= self::project_compose_seconds( $compiled + count( $batch_ids ), $rate );
 					}
 					if ( ! $mandatory && self::deadline_reached( $deadline, $clock ) ) {
 						break;
