@@ -479,7 +479,6 @@ require_once __DIR__ . '/wordpress-block-registry.inc';
 
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-font-materializer.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-viewport-metadata.php';
-require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-document-type-classifier.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-artifact-diagnostics-adapter.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-persistence.php';

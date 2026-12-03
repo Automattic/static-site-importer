@@ -13,6 +13,9 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-document-type-classifier.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
 }
