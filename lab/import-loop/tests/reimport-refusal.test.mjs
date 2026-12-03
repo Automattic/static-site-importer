@@ -165,7 +165,7 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
 });
 
-test('evaluate stops the measured Studio site when a check fails', () => {
+test('evaluate stops the measured Studio site when a check cannot measure', () => {
   const f = fixture();
   try {
     const source = path.join(f.root, 'source');
@@ -189,9 +189,10 @@ test('evaluate stops the measured Studio site when a check fails', () => {
       '--url', 'https://example.com/', '--wp-url', 'http://127.0.0.1:1/', '--site', f.site,
       '--source', source, '--out', out, '--wp-cli', 'false',
     ], { encoding: 'utf8', env, timeout: 15_000 });
-    assert.equal(run.status, 1, run.error?.message || run.stderr);
-    assert.match(run.stderr, /evaluate_incomplete: .*visual_parity_unverified/);
-    assert.ok(fs.existsSync(path.join(out, 'findings.json')));
+    // An unmeasured check is a finding for the tools lane, not a failed step.
+    assert.equal(run.status, 0, run.error?.message || run.stderr);
+    const { findings } = JSON.parse(fs.readFileSync(path.join(out, 'findings.json'), 'utf8'));
+    assert.ok(findings.some((f) => f.measured === false), 'the failed visual check is recorded as unmeasured');
     assert.deepEqual(fs.readFileSync(f.log, 'utf8').trim().split('\n'), [
       `site start --path ${f.site} --skip-browser --skip-log-details`,
       `site stop --path ${f.site}`,
