@@ -59,6 +59,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_action( 'woocommerce_before_variations_form', array( self::class, 'open_variation_form' ) );
 		add_action( 'woocommerce_after_variations_form', array( self::class, 'close_variation_form' ) );
 		add_filter( 'blocks_engine_document_id', array( self::class, 'archive_document_id' ), 20 );
+		add_filter( 'blocks_engine_document_id', array( self::class, 'product_document_id' ), 20 );
 		add_filter( 'blocks_engine_served_route', array( self::class, 'served_route' ), 10, 2 );
 		add_filter( 'render_block', array( self::class, 'render_slot' ), 10, 2 );
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
@@ -459,6 +460,38 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Serve a product without its own captured document in a captured product's
+	 * document context: its root classes, stylesheets and scripts. Products share
+	 * one source design, and the theme scopes that design (chrome included) to
+	 * captured documents. The lowest-ID captured product is the representative.
+	 *
+	 * @param mixed $id Default document ID.
+	 */
+	public static function product_document_id( mixed $id ): mixed {
+		if ( ! is_int( $id ) || $id <= 0 || ! is_singular( 'product' ) || get_queried_object_id() !== $id || '' !== (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) ) {
+			return $id;
+		}
+		// The theme asks once per document-scoped hook; resolve once per request.
+		static $representative = null;
+		if ( null === $representative ) {
+			$captured       = get_posts(
+				array(
+					'post_type'      => 'product',
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'orderby'        => 'ID',
+					'order'          => 'ASC',
+					'fields'         => 'ids',
+					'meta_key'       => '_blocks_engine_reconciliation_identity', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Imported document identity lookup.
+					'meta_compare'   => 'EXISTS',
+				)
+			);
+			$representative = empty( $captured ) ? 0 : (int) $captured[0];
+		}
+		return 0 === $representative ? $id : $representative;
 	}
 
 	/**
