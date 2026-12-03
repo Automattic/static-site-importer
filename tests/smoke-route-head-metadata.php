@@ -3,6 +3,7 @@
 declare(strict_types=1);
 define( 'ABSPATH', __DIR__ . '/' );
 require dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-route-head-metadata.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-route-document-metadata.php';
 function get_registered_meta_keys( string $type, string $subtype = '' ): array {

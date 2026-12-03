@@ -10,7 +10,7 @@ $autoload = require $root . '/vendor/autoload.php';
 $autoload->setPsr4('Automattic\\BlocksEngine\\PhpTransformer\\', $compiler . '/src');
 if (!str_starts_with((new ReflectionClass(Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\NativeGetFormBlockBuilder::class))->getFileName(), $compiler . '/src/')) throw new RuntimeException('Paired test did not load the declared owning compiler.');
 require_once ABSPATH . 'wp-content/plugins/jetpack/jetpack.php';
-require_once $root . '/includes/class-static-site-importer-form-seeder.php';
+require_once $root . '/includes/integrations/jetpack/module.php';
 require_once $root . '/includes/class-static-site-importer-entity-materializer-registry.php';
 Static_Site_Importer_Jetpack_Forms_Runtime::register();
 Static_Site_Importer_Provider_Form_Runtime_V1::register();

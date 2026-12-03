@@ -71,7 +71,7 @@ function get_page_by_path( string $slug ): ?WP_Post {
 }
 
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';

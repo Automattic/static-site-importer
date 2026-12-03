@@ -463,7 +463,7 @@ require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-artifact-d
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require dirname( __DIR__, 2 ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
-require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__, 2 ) . '/includes/integrations/jetpack/module.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-entity-materializer-registry.php';

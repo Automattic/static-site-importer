@@ -132,7 +132,7 @@ foreach ( array( 'missing' => $legacy, 'empty' => $empty, 'partial' => $partial 
 	$checks[ $case . ' tree has gate-visible reason' ] = 'skipped' === $declined['status'] && 'incomplete_readable_form_tree' === $declined['reason'] && false === $declined['runtime_mapped'] && empty( $declined['block_markup'] );
 }
 $before = $declined;
-$checks['root presentation retained'] = $source['attrs']['style'] === $actual['attrs']['style'] && $source['attrs']['layout'] === $actual['attrs']['layout'] && ! isset( $actual['attrs']['tagName'] );
+$checks['root presentation retained'] = $source['attrs']['style'] === $actual['attrs']['style'] && ( $source['attrs']['layout'] ?? null ) === ( $actual['attrs']['layout'] ?? null ) && ! isset( $actual['attrs']['tagName'] );
 $checks['indices never serialize'] = ! str_contains( $page, 'form_control_index' ) && ! str_contains( $page, 'form_choice_group_index' );
 echo 'Before: ' . ( $before['mapping_decision']['status'] ?? $before['status'] ) . ', gate losses=' . count( $before['mapping_decision']['losses'] ?? array() ) . "\n";
 echo 'After: ' . $row['status'] . ', gate losses=' . count( $row['mapping_decision']['losses'] ) . ', fields=' . $row['field_count'] . "\n";

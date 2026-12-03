@@ -90,9 +90,9 @@ if ( ! function_exists( 'is_wp_error' ) ) {
 }
 
 if ( ! function_exists( 'apply_filters' ) ) {
-	function apply_filters( string $hook, mixed $value ): mixed {
+	function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
 		foreach ( $GLOBALS['ssi_companion_registered_filters'][ $hook ] ?? array() as list( $callback ) ) {
-			$value = $callback( $value );
+			$value = $callback( $value, ...$args );
 		}
 		$filter = $GLOBALS['ssi_companion_filters'][ $hook ] ?? null;
 		return is_callable( $filter ) ? $filter( $value ) : $value;
@@ -1464,7 +1464,7 @@ PHP;
 	return array( proc_close( $process ), $output );
 };
 $current_companion                       = WP_PLUGIN_DIR . '/ssi-example-site/ssi-example-site.php';
-$ssi_runtime                             = dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-form-runtime.php';
+$ssi_runtime                             = dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 list( $runtime_status, $runtime_output ) = $runtime_process( array( $current_companion ), array( 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1' ) );
 $assert( 0 === $runtime_status, 'standalone-companion-projects-real-form-markers-without-ssi', $runtime_output );
 list( $runtime_status, $runtime_output ) = $runtime_process( array( $ssi_runtime, $current_companion ), array( 'Static_Site_Importer_Provider_Form_Runtime_V1', 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1' ) );
@@ -1472,7 +1472,7 @@ $assert( 0 === $runtime_status, 'ssi-then-current-companion-loads-distinct-versi
 list( $runtime_status, $runtime_output ) = $runtime_process( array( $current_companion, $ssi_runtime ), array( 'Static_Site_Importer_Provider_Form_Runtime_V1', 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1' ) );
 $assert( 0 === $runtime_status, 'current-companion-then-ssi-loads-distinct-versioned-runtimes', $runtime_output );
 
-$legacy_runtime = str_replace( 'Static_Site_Importer_Provider_Form_Runtime_V1', 'Static_Site_Importer_Provider_Form_Runtime', (string) file_get_contents( $ssi_runtime ) );
+$legacy_runtime = str_replace( 'SSI_EXAMPLE_SITE_Provider_Form_Runtime_V1', 'Static_Site_Importer_Provider_Form_Runtime', (string) file_get_contents( WP_PLUGIN_DIR . '/ssi-example-site/includes/provider-form-runtime-v1.php' ) );
 $legacy_runtime = str_replace( '/** Keeps source form presentation attached to provider-rendered controls. */', "if ( class_exists( 'Static_Site_Importer_Provider_Form_Runtime', false ) ) {\n\treturn;\n}\n\n/** Keeps source form presentation attached to provider-rendered controls. */", $legacy_runtime );
 $legacy_file    = $ssi_companion_tmp . '/legacy-provider-runtime.php';
 file_put_contents( $legacy_file, $legacy_runtime );

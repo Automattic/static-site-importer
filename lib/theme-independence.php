@@ -38,8 +38,8 @@ if ( ! function_exists( 'ssi_theme_owner_snapshot' ) ) {
 			if ( '' === (string) $permalink ) {
 				throw new RuntimeException( esc_html( "Post {$post->ID} has no permalink to snapshot." ) );
 			}
-			// Every meta row is an owner surface: route SEO fields (Jetpack SEO
-			// title/description), featured image binding and import provenance
+			// Every meta row is an owner surface: route SEO fields,
+			// featured image binding and import provenance
 			// all live here. A theme-owned override cannot dodge the snapshot.
 			$pages[] = array(
 				'id'      => (int) $post->ID,

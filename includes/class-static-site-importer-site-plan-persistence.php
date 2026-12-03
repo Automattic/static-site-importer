@@ -663,7 +663,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt_from_error( $state, $identity );
 			}
 			$state['applied']['site_identity']  = $identity;
-			$state['applied']['consent_banner'] = Static_Site_Importer_Consent_Banner::materialize( $state );
+			$materialize_consent                = Static_Site_Importer_Entity_Materializer_Registry::operation( 'materialize_consent_banner' );
+			$state['applied']['consent_banner'] = null !== $materialize_consent ? $materialize_consent( $state ) : array();
 			// Site identity: the source document language becomes the WPLANG
 			// owner through the core language-pack path. Never fails; a pack
 			// that cannot be installed keeps the site default and records an
@@ -678,24 +679,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 					return self::failed_receipt( $state, 'injected_after_use_smilies_failure' );
 				}
 			}
-			if ( ! isset( $args['disable_engagement_buttons'] ) || false !== (bool) $args['disable_engagement_buttons'] ) {
-				// Jetpack Sharing and Likes: an empty `show` list hides both everywhere
-				// (Jetpack substitutes its post/page default only when the key is missing),
-				// and `disabled_likes` is the site-wide Like toggle. Plain options, so no
-				// Jetpack dependency; other sharing settings are kept.
-				$jetpack_defaults = array(
-					'button_style'  => 'icon-text',
-					'sharing_label' => 'Share this:',
-					'open_links'    => 'same',
-					'custom'        => array(),
-				);
-				$stored_sharing   = get_option( 'sharing-options' );
-				$sharing_options  = is_array( $stored_sharing ) ? $stored_sharing : array();
-				$global           = is_array( $sharing_options['global'] ?? null ) ? $sharing_options['global'] : $jetpack_defaults;
-
-				$global['show']            = array();
-				$sharing_options['global'] = $global;
-				if ( ! self::write_option( 'sharing-options', $sharing_options ) || ! self::write_option( 'disabled_likes', 1 ) ) {
+			$disable_engagement = Static_Site_Importer_Entity_Materializer_Registry::operation( 'disable_engagement_buttons' );
+			if ( null !== $disable_engagement && ( ! isset( $args['disable_engagement_buttons'] ) || false !== (bool) $args['disable_engagement_buttons'] ) ) {
+				if ( ! $disable_engagement() ) {
 					return self::failed_receipt( $state, 'disable_engagement_buttons_not_applied' );
 				}
 				$state['applied']['runtime_policy']['disable_engagement_buttons'] = true;
@@ -1206,7 +1192,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		// The site-wide banner uses the same final route identities as page links.
 		if ( is_array( $state['args']['consent_banner'] ?? null ) ) {
 			$unresolved                                 = array();
-			$state['resolved']['consent_banner_markup'] = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( Static_Site_Importer_Consent_Banner::markup( $state['args']['consent_banner'] ), $routes, $unresolved, $source_url, $product_routes );
+			$state['resolved']['consent_banner_markup'] = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_markup', '', $state['args']['consent_banner'] ), $routes, $unresolved, $source_url, $product_routes );
 			$source_path                                = '';
 			foreach ( $state['ordered_pages'] as $page ) {
 				if ( ! empty( $page['entrypoint'] ) ) {
@@ -1755,7 +1741,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$form_target = Static_Site_Importer_Stylesheet_Materializer::FORM_OVERLAY_STYLESHEET;
 		if ( isset( $writes[ $state['theme_dir'] . '/' . $form_target ] ) ) {
 			// Block templates are rendered before wp_head; classic templates can
-			// enqueue Jetpack styles during the body. Queue the overlay after
+			// enqueue provider styles during the body. Queue the overlay after
 			// those styles in either case, before WordPress prints the queue.
 			$delivery  = <<<PHP
 

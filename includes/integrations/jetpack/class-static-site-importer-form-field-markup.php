@@ -9,8 +9,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-fallback-contract.php';
+}
+
 if ( ! class_exists( 'Static_Site_Importer_Jetpack_Forms_Runtime' ) ) {
-	require_once __DIR__ . '/integrations/jetpack/class-static-site-importer-jetpack-forms-runtime.php';
+	require_once __DIR__ . '/class-static-site-importer-jetpack-forms-runtime.php';
 }
 
 if ( ! class_exists( 'Static_Site_Importer_Form_Textarea_Rows' ) ) {
@@ -91,8 +95,8 @@ final class Static_Site_Importer_Form_Field_Markup {
 		// provider control label. Retain that shipped contract until its producer emits
 		// a typed replacement; incompatible popup values and ordinary buttons stay native.
 		return ( '' === $popup || in_array( $popup, array( 'true', 'menu', 'listbox', 'tree', 'grid', 'dialog' ), true ) )
-			&& str_contains( strtolower( self::control_text( $button ) ), 'phone' )
-			&& str_contains( strtolower( self::control_text( $button ) ), 'country' );
+			&& str_contains( strtolower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) ), 'phone' )
+			&& str_contains( strtolower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) ), 'country' );
 	}
 
 	/**
@@ -242,7 +246,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 					$unambiguous_shape = false;
 					break;
 				}
-				$option = self::control_text( array( 'label' => $control['label'] ) );
+				$option = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'label' => $control['label'] ) );
 				if ( ! empty( $control['checked'] ) ) {
 					$checked_labels[] = $option;
 				}
@@ -406,7 +410,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$attrs = array();
 		$label = isset( $control['label'] ) && is_scalar( $control['label'] ) ? trim( (string) $control['label'] ) : '';
 		if ( '' === $label && in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
-			$label = self::control_text( $control );
+			$label = Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
 		}
 		$description = self::control_description( $control );
 		if ( '' !== $description && strlen( $label ) > strlen( $description ) && str_ends_with( $label, $description ) ) {
@@ -883,23 +887,6 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
-	 * Read a control label/text value.
-	 *
-	 * @param array<string, mixed> $control Source control metadata.
-	 * @return string
-	 */
-	public static function control_text( array $control ): string {
-		foreach ( array( 'text', 'label', 'value', 'placeholder', 'name' ) as $key ) {
-			if ( isset( $control[ $key ] ) && is_scalar( $control[ $key ] ) && '' !== trim( (string) $control[ $key ] ) ) {
-				$text = trim( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $control[ $key ] ) : strip_tags( (string) $control[ $key ] ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only for runtime-free smoke tests.
-				return substr( $text, 0, 200 );
-			}
-		}
-
-		return '';
-	}
-
-	/**
 	 * The caption a source button paints. Blocks Engine reports `visible_text`
 	 * when an author names the button apart from its content (an `aria-label`
 	 * on an arrow glyph); `text` is then the accessible name, not the caption.
@@ -909,8 +896,8 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * @return string
 	 */
 	public static function control_caption( array $control ): string {
-		$caption = self::control_text( array( 'text' => $control['visible_text'] ?? null ) );
-		return '' !== $caption ? $caption : self::control_text( $control );
+		$caption = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['visible_text'] ?? null ) );
+		return '' !== $caption ? $caption : Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
 	}
 
 	/**
@@ -921,7 +908,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * @return string
 	 */
 	public static function control_accessible_name( array $control ): string {
-		$name = self::control_text( array( 'text' => $control['accessible_name'] ?? null ) );
+		$name = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['accessible_name'] ?? null ) );
 		return '' !== $name && self::control_caption( $control ) !== $name ? $name : '';
 	}
 

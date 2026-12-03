@@ -17,8 +17,8 @@ $assert  = static function ( bool $condition, string $message ): void {
 	}
 };
 $declaration_names = array(
-	'dependency'        => array( 'events', 'multilingual', 'redirects', 'shop' ),
-	'entity_collection' => array( 'event', 'events', 'multilingual', 'products', 'cart_links' ),
+	'dependency'        => array( 'events', 'multilingual', 'redirects', 'shop', 'form' ),
+	'entity_collection' => array( 'event', 'events', 'multilingual', 'products', 'cart_links', 'forms' ),
 );
 foreach ( $declaration_names as $kind => $runtime_names ) {
 	foreach ( $runtime_names as $name ) {

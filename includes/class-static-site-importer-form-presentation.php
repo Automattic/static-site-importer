@@ -1,30 +1,16 @@
 <?php
 /**
- * Field presentation helpers for readable Jetpack forms.
+ * Portable form presentation facts.
  *
  * @package StaticSiteImporter
  */
 
-if ( ! defined( 'ABSPATH' ) ) {
-	exit;
+defined( 'ABSPATH' ) || exit;
+
+if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
 
-if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Overlay' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-presentation-overlay.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Form_Field_Markup' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-field-markup.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Form_Textarea_Rows' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-textarea-rows.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Descriptor' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-presentation-descriptor.php';
-}
-
-/**
- * Resolves source field visibility, scope and presentation destinations.
- */
 final class Static_Site_Importer_Form_Presentation {
 	/**
 	 * The four physical inset sides.
@@ -169,35 +155,6 @@ final class Static_Site_Importer_Form_Presentation {
 		return 'hidden' !== $type;
 	}
 
-	/**
-	 * Collapse each field's inactive provider error. Jetpack renders it as a
-	 * zero-height flex item, which still takes a gap slot in a flex field box.
-	 *
-	 * @param array<string,mixed> $overlay Compiled provider overlay.
-	 * @param string              $scope   Provider form scope.
-	 * @return array<string,mixed>
-	 */
-	public static function collapse_inactive_field_errors( array $overlay, string $scope ): array {
-		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . '$/D', $scope ) ) {
-			return $overlay;
-		}
-		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope ) );
-		$overlay['css']     = $overlay['overlay']['css'];
-		return $overlay;
-	}
-
-	/**
-	 * Inactive field errors take no space, and a placeholder without an
-	 * authored colour keeps the browser default over the provider's `inherit`.
-	 * Labels the provider renders, and classless labels its bold default
-	 * would capture, inherit source weight instead; authored node weights
-	 * keep their higher specificity. Source labels with their own classes
-	 * stay with the source cascade, whose class rules already follow the
-	 * provider stylesheet.
-	 */
-	private static function provider_base_rules( string $scope ): array {
-		return array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit}' );
-	}
 
 	/**
 	 * Leave class-owned submit colours with the source stylesheet. Its rules
@@ -244,7 +201,7 @@ final class Static_Site_Importer_Form_Presentation {
 	/** Return the allocated scope, or a provisional scope for fingerprinting. */
 	public static function layout_scope( array $form ): string {
 		$scope = $form['layout_scope'] ?? null;
-		return is_string( $scope ) && preg_match( '/^' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . '$/D', $scope ) ? $scope : 'ssi-form-contact--0';
+		return is_string( $scope ) && preg_match( '/^' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . '$/D', $scope ) ? $scope : 'ssi-form-contact--0';
 	}
 
 	/** Name provider hooks by role and source position within the form scope. */
@@ -368,40 +325,5 @@ final class Static_Site_Importer_Form_Presentation {
 	 */
 	public static function control_type( mixed $control, bool $tag_fallback = true ): string {
 		return strtolower( trim( (string) ( $control['type'] ?? ( $tag_fallback ? $control['tag'] ?? '' : '' ) ) ) );
-	}
-
-	public static function provider_layout_target_map( array $form, string $scope, array $presentation_descriptors ): array {
-		$selector_scope       = '.' . $scope;
-		$targets              = array();
-		$presentation_targets = array();
-		foreach ( $presentation_descriptors as $index => $descriptor ) {
-			if ( ! $descriptor['has_presentation'] ) {
-				continue;
-			}
-			$target          = array(
-				'index'        => $index,
-				'destinations' => $descriptor['destinations'],
-			);
-			$offscreen_label = Static_Site_Importer_Form_Presentation_Descriptor::source_label_moved_off_screen( $form, (int) $index );
-			foreach ( $target['destinations'] as &$destination ) {
-				unset( $destination['class'] );
-				// A label the source moves off-screen keeps its accessible name
-				// only while it is out of flow. Its offsets alone would shift a
-				// visible caption, so the label destination carries the position
-				// too.
-				if ( $offscreen_label && 'label' === ( $destination['part'] ?? null ) && ! in_array( 'position', $destination['properties'], true ) ) {
-					$destination['properties'][] = 'position';
-				}
-			}
-			unset( $destination );
-			$presentation_targets[] = $target;
-		}
-		return array(
-			'schema'               => Static_Site_Importer_Form_Presentation_Overlay::MAP_SCHEMA,
-			'provider'             => Static_Site_Importer_Form_Seeder::PROVIDER_ID,
-			'scope'                => $selector_scope,
-			'targets'              => $targets,
-			'presentation_targets' => $presentation_targets,
-		);
 	}
 }

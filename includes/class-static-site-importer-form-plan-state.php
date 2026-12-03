@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * One form plan's normalized inputs and accumulators.
  *
- * Static_Site_Importer_Form_Seeder::plan_form() runs a fixed sequence of
+ * The provider runs a fixed sequence of
  * phases; each reads and extends this state instead of sharing one function
  * scope. Values keep the shapes the phases produce.
  */
@@ -179,7 +179,7 @@ final class Static_Site_Importer_Form_Plan_State {
 				$facts[ $key ] = substr( $value, 0, 200 );
 			}
 		}
-		$facts['label'] = Static_Site_Importer_Form_Field_Markup::control_text( $control );
+		$facts['label'] = Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
 		return $facts;
 	}
 

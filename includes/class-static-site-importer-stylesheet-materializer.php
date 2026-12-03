@@ -114,7 +114,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 			return null;
 		}
 		$frontend = (string) ( $validated['css'] ?? '' ) . (string) ( $validated['context_css'] ?? '' );
-		preg_match_all( '/\.(' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . ')(?![a-zA-Z0-9_-])/', $frontend, $matches );
+		preg_match_all( '/\.(' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . ')(?![a-zA-Z0-9_-])/', $frontend, $matches );
 		$scopes = array_values( array_unique( $matches[1] ) );
 		return 1 === count( $scopes ) ? $scopes[0] : null;
 	}
@@ -167,7 +167,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * Keep authored placeholder rules above provider chrome and fallback resets.
 	 *
 	 * `revert` is still useful for controls without authored placeholder styles,
-	 * but it rolls back the whole author origin, not just Jetpack's `inherit`.
+	 * but it rolls back the whole author origin, not just the provider's `inherit`.
 	 * Add scoped alternatives to the source rules instead of capturing a colour:
 	 * variables, state, conditions and subsequent source edits remain live.
 	 * The scope is attached to the subject so source ancestor selectors still work.

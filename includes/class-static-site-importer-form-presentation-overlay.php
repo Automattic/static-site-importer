@@ -12,11 +12,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
+
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
-
-require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
 
 /**
  * Compiles readable form field presentation into bounded, scoped overlay CSS.
@@ -28,8 +31,8 @@ require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
  * @phpstan-type Surface_Pass array<string,mixed>
  */
 class Static_Site_Importer_Form_Presentation_Overlay {
-	private const SCOPE = Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN;
-	private const NODE  = Static_Site_Importer_Provider_Form_Runtime_V1::NODE_PATTERN;
+	private const SCOPE = Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN;
+	private const NODE  = Static_Site_Importer_Form_Fallback_Contract::NODE_PATTERN;
 
 	public const MAP_SCHEMA             = 'generic/provider-layout-target-map/v1';
 	public const OVERLAY_SCHEMA         = 'static-site-importer/provider-layout-overlay/v1';
@@ -68,12 +71,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	/** Capabilities a provider target needs for the overlay to own its full layout. */
 	public const LAYOUT_CAPABILITIES = array( 'container_layout', 'direct_child_layout', 'item_layout', 'responsive_layout' );
 
-	/** Selectors retained by the persisted overlay validator. */
-	private const NATIVE_SUBMIT_LINK = ' :where(.wp-block-button.form-button-submit) > .wp-block-button__link';
-	private const NATIVE_PASSTHROUGH = array(
-		' .ssi-native-control-shell-wrap'      => 'display:contents',
-		' .wp-block-button.form-button-submit' => 'display:contents',
-	);
+	/** Scoped targets available without a provider-specific DOM grammar. */
+	private const PORTABLE_TARGET = '(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > label| > \.wp-block-button__link(?: > span)?| select)?| \.ssi-source-choice-label--' . self::NODE . ')?';
 
 	/** Front-end and editor field-presentation surfaces. */
 	private const SURFACES = array(
@@ -96,15 +95,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			'form_passthrough'         => array(),
 			'form_layout_host'         => null,
 			'field_control'            => null,
-			'container_passthrough'    => array(
-				array(
-					'suffix'       => '.jetpack-contact-form-container > form.jetpack-contact-form__form:has(> .wp-block-jetpack-contact-form):not(.submission-success)',
-					'declarations' => 'display:contents',
-					'strategy'     => 'provider_front_end_form_passthrough',
-				),
-			),
+			'container_passthrough'    => array(),
 			'form_item'                => array(
-				'suffix'   => '.jetpack-contact-form-container',
+				'suffix'   => '',
 				'strategy' => 'provider_form_item_sizing',
 			),
 		),
@@ -127,21 +120,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				' .ssi-native-control-shell' => 'display:contents',
 				'.ssi-native-form-topology'  => 'padding:0;border:0',
 			),
-			'form_passthrough'         => array(
-				array(
-					'suffix'       => ' > div.jetpack-contact-form',
-					'declarations' => 'display:contents',
-					'strategy'     => 'provider_editor_inner_blocks_passthrough',
-				),
-			),
+			'form_passthrough'         => array(),
 			'form_layout_host'         => array(
 				'declarations' => 'display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:flex-start',
 				'strategy'     => 'provider_editor_form_layout_host',
 			),
-			'field_control'            => array(
-				'suffix'     => ' > div.jetpack-field__control',
-				'properties' => array( 'display', 'flex-direction', 'flex-wrap', 'gap', 'row-gap', 'column-gap', 'align-items', 'align-content', 'justify-content', 'grid-template-columns', 'grid-template-rows' ),
-			),
+			'field_control'            => null,
 			'container_passthrough'    => array(),
 			'form_item'                => array(
 				'suffix'   => '',
@@ -668,12 +652,24 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @return Surface
 	 * @throws InvalidArgumentException When the surface is not declared.
 	 */
+	/** Trusted grammar additions for a provider's rendered surfaces. */
+	private static function grammar(): array {
+		$grammar = Static_Site_Importer_Entity_Materializer_Registry::operation( 'form_overlay_grammar' );
+		return null !== $grammar ? $grammar( array() ) : array();
+	}
+
+	/**
+	 * Find the surface and apply registered provider DOM settings.
+	 *
+	 * @param string $name Surface name.
+	 * @return Surface
+	 */
 	private static function surface( string $name ): array {
 		if ( ! isset( self::SURFACES[ $name ] ) ) {
 			// ssi-error-class: programmer
 			throw new InvalidArgumentException( 'Unknown provider layout overlay surface.' );
 		}
-		return self::SURFACES[ $name ];
+		return Static_Site_Importer_Entity_Materializer_Registry::filter( 'form_overlay_surface', self::SURFACES[ $name ], $name );
 	}
 
 	/**
@@ -930,7 +926,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		foreach ( array( $left, $right ) as $selectors ) {
 			$group = array();
 			foreach ( explode( ', ', $selectors ) as $selector ) {
-				if ( ! preg_match( '/^(?:\.editor-styles-wrapper )?\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? (?:input)?\.(' . self::NODE . ')(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31})| > \.wp-block-button__link| > label(?: > \.grunion-label-required)?| > \.grunion-label-required)?(?:::placeholder)?$/D', $selector, $match ) ) {
+				if ( ! preg_match( self::grammar()['node_selector'] ?? '/^\.' . self::SCOPE . ' \.(' . self::NODE . ')$/D', $selector, $match ) ) {
 					return false;
 				}
 				$group[] = $match[1];
@@ -942,7 +938,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 
 	/**
 	 * Selectors whose subjects name different element types never match one element.
-	 * Jetpack's editor option block is known markup too: the block `div` carrying
+	 * The provider's editor option block is known markup too: the block `div` carrying
 	 * the choice-label marker holds the native checkbox and a label wrapper with the
 	 * label RichText `div` and the required `span`, so those roles never share an
 	 * element even where their tags agree.
@@ -982,9 +978,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 */
 	private static function subject_element( string $selector ): ?array {
 		foreach ( array(
-			'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]*$/D' => array( 'div', 'option' ),
-			'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]* > \.jetpack-field-option__label-wrapper > \.rich-text$/D' => array( 'div', 'option_label' ),
-			'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]* > \.jetpack-field-option__label-wrapper > \.required$/D' => array( 'span', 'option_required' ),
+			...( self::grammar()['subject_roles'] ?? array() ),
 		) as $pattern => $subject ) {
 			if ( preg_match( $pattern, $selector ) ) {
 				return $subject;
@@ -1159,7 +1153,11 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$selectors = explode( ', ', $list[1] );
 			return count( $selectors ) <= 128 && ! array_filter( $selectors, static fn( string $selector ): bool => ! self::safe_compiled_rule( $selector . '{' . $list[2] . '}' ) );
 		}
-		$rule = str_replace( self::SURFACES[ self::SURFACE_EDITOR ]['field_control']['suffix'] . '{', '{', $rule );
+		$grammar = self::grammar();
+		$suffix  = self::surface( self::SURFACE_EDITOR )['field_control']['suffix'] ?? '';
+		if ( '' !== $suffix ) {
+			$rule = str_replace( $suffix . '{', '{', $rule );
+		}
 		if ( self::safe_context_fallback_rule( $rule ) ) {
 			return true;
 		}
@@ -1167,12 +1165,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return true;
 		}
 		// Admit only the scoped label-weight reset, not arbitrary label styling.
-		if ( preg_match( '/^\.' . self::SCOPE . ' label:where\(\[class\*="grunion-"\],\[class\*="jetpack-field"\],:not\(\[class\]\)\)\{font-weight:inherit\}$/D', $rule ) ) {
+		if ( isset( $grammar['label_reset'] ) && preg_match( $grammar['label_reset'], $rule ) ) {
 			return true;
 		}
 		// Provider dropdown chrome may only be suppressed within a generated
 		// select hook. Do not admit arbitrary declarations on provider icons.
-		if ( preg_match( '/^\.(' . self::SCOPE . ')(?:\.\1)? \.' . self::NODE . ' \.jetpack-field-dropdown__icon\{display:none\}$/D', $rule ) ) {
+		if ( isset( $grammar['dropdown_reset'] ) && preg_match( $grammar['dropdown_reset'], $rule ) ) {
 			return true;
 		}
 		$body = self::unwrap_condition( $rule );
@@ -1181,7 +1179,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		}
 		// The provider form target is admitted as both of its rendered spellings,
 		// so a compiled rule may carry that two-part selector list.
-		$scope_selector = '\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')?(?:\.jetpack-contact-form-container)?(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link(?: > span)?|:has\(> input:checked\)| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > div\.jetpack-field__control > \.wp-block-jetpack-label| select)?| \.ssi-source-choice-label--' . self::NODE . '(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?| \.grunion-field-wrap \.contact-form__input-error:not\(\.has-errors\)| \.grunion-field-wrap \.contact-form__field-hints| \.grunion-field-wrap \.contact-form__field-format| \.ssi-field-row > (?:label|\.' . self::NODE . ')| div\.form-button-submit| \.grunion-field-wrap > \.ssi-field-row| \.grunion-field-wrap \.grunion-field::placeholder|:not\(:has\(> [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?';
+		$scope_selector = $grammar['compiled_selector'] ?? '\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')?' . self::PORTABLE_TARGET;
 		if ( ! preg_match( '/^([^{}]+)\{([^{}]+)\}$/D', $rule, $matches ) ) {
 			return false;
 		}
@@ -1190,7 +1188,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$scope       = $scope_match[1];
 			$selector    = str_starts_with( $matches[1], $scope . $scope ) ? substr( $matches[1], strlen( $scope ) ) : $matches[1];
 			$native_safe = ( str_contains( $selector, '.ssi-native-form-topology' ) && self::safe_selector( $selector, $scope ) )
-				|| ( in_array( substr( $selector, strlen( $scope ) ), array( ' .ssi-native-control-shell', ...array_keys( self::NATIVE_PASSTHROUGH ), self::SURFACES[ self::SURFACE_FRONT_END ]['container_passthrough'][0]['suffix'] ), true ) && 'display:contents' === $matches[2] );
+				|| ( in_array( substr( $selector, strlen( $scope ) ), array_filter( array( ' .ssi-native-control-shell', ...( $grammar['native_passthrough'] ?? array() ), self::surface( self::SURFACE_FRONT_END )['container_passthrough'][0]['suffix'] ?? '' ) ), true ) && 'display:contents' === $matches[2] );
 		}
 		$unguarded_selector = preg_replace( '/:not\(:has\(\.' . self::NODE . '(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
 		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])' ), '', $unguarded_selector );
@@ -1247,11 +1245,11 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$native_scope = $scope . '.ssi-native-form-topology';
 		if ( str_contains( $selector, '.ssi-native-form-topology' ) ) {
 			$parts   = explode( ', ', $selector );
-			$allowed = array( $native_scope, $native_scope . '.jetpack-contact-form-container', $native_scope . ' form.jetpack-contact-form__form', $native_scope . '.wp-block-jetpack-contact-form:not(:has(form.jetpack-contact-form__form)):not(form.jetpack-contact-form__form *)', $native_scope . ' > div.jetpack-contact-form', $native_scope . '.wp-block-jetpack-contact-form:has(form.jetpack-contact-form__form)', $native_scope . '.wp-block-jetpack-contact-form:where(form.jetpack-contact-form__form *)', $native_scope . ' form.jetpack-contact-form__form.submission-success', $native_scope . self::NATIVE_SUBMIT_LINK );
+			$allowed = array_map( static fn( string $suffix ): string => $native_scope . $suffix, self::grammar()['native_suffixes'] ?? array( '' ) );
 			return count( $parts ) <= 2 && empty( array_diff( $parts, $allowed ) );
 		}
-		$field_control = self::SURFACES[ self::SURFACE_EDITOR ]['field_control']['suffix'];
-		if ( str_ends_with( $selector, $field_control ) ) {
+		$field_control = self::surface( self::SURFACE_EDITOR )['field_control']['suffix'] ?? '';
+		if ( '' !== $field_control && str_ends_with( $selector, $field_control ) ) {
 			return self::safe_selector( substr( $selector, 0, -strlen( $field_control ) ), $scope );
 		}
 		// A select control's own padding is declared on the `<select>` element,
@@ -1289,9 +1287,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( count( $parts ) > 2 ) {
 			return false;
 		}
-		$element = '[a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*';
+		$suffix = self::grammar()['target_suffix'] ?? self::PORTABLE_TARGET;
 		foreach ( $parts as $part ) {
-			if ( ! preg_match( '/^' . preg_quote( $scope, '/' ) . '(?:\.jetpack-contact-form-container)?(?: > ' . $element . '(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > div\.jetpack-field__control > \.wp-block-jetpack-label)?| \.ssi-source-choice-label--' . self::NODE . '(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?|:not\(:has\(> ' . $element . '\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?$/D', $part ) ) {
+			if ( ! preg_match( '/^' . preg_quote( $scope, '/' ) . $suffix . '$/D', $part ) ) {
 				return false;
 			}
 		}
@@ -1766,8 +1764,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$operations[] = self::presentation_operation( $index, $role, $destination['selector'], null !== $condition && ! $state );
 			// A select restored to its native appearance draws its own chevron;
 			// the provider's decorative chevron inside the same hook then hides.
-			if ( str_ends_with( $destination['selector'], ' select' ) && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) {
-				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( substr( $destination['selector'], 0, -strlen( ' select' ) ) ) ) . ' .jetpack-field-dropdown__icon{display:none}';
+			$dropdown_reset = self::grammar()['dropdown_icon_rule'] ?? '';
+			if ( '' !== $dropdown_reset && str_ends_with( $destination['selector'], ' select' ) && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) {
+				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( substr( $destination['selector'], 0, -strlen( ' select' ) ) ) ) . $dropdown_reset;
 				$rules[] = null === $condition || $state ? $icon : self::conditional_rule( $condition, $icon );
 			}
 		}
@@ -1813,7 +1812,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		) === $resets ) {
 			return true;
 		}
-		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', '--jetpack--contact-form--input-height' ) ) ) {
+		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
 			return false;
 		}
 		foreach ( $resets as $property => $value ) {

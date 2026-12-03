@@ -53,7 +53,7 @@ require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projectio
 require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';
 require_once ABSPATH . 'includes/class-static-site-importer-stylesheet-diagnostics.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
-require_once ABSPATH . 'includes/class-static-site-importer-form-field-markup.php';
+require_once ABSPATH . 'includes/integrations/jetpack/class-static-site-importer-form-field-markup.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-presentation-overlay.php';
 
 $failures   = array();

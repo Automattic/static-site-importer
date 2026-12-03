@@ -212,11 +212,11 @@ $ssi_textarea_scope   = 'ssi-form-123456789abc';
 $ssi_textarea_policy  = ssi_textarea_rows_resolve( 'block', $ssi_textarea_edges, array( 'rows' => 4 ) );
 $ssi_textarea_surface = array();
 foreach ( array( 'textarea', 'select', 'submit' ) as $ssi_textarea_type ) {
-	$ssi_textarea_map    = Static_Site_Importer_Form_Presentation::provider_layout_target_map(
+	$ssi_textarea_map    = Static_Site_Importer_Jetpack_Form_Presentation::provider_layout_target_map(
 		array( 'layout_graph' => array( 'nodes' => array( array( 'id' => 'form' ), array( 'id' => 'control-1' ) ) ) ),
 		$ssi_textarea_scope,
 		array(
-			1 => Static_Site_Importer_Form_Presentation_Descriptor::presentation_descriptor(
+			1 => Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor(
 				$ssi_textarea_scope,
 				1,
 				$ssi_textarea_type,
@@ -227,7 +227,7 @@ foreach ( array( 'textarea', 'select', 'submit' ) as $ssi_textarea_type ) {
 			),
 		)
 	);
-	$ssi_textarea_editor = Static_Site_Importer_Form_Presentation_Descriptor::editor_layout_target_map( $ssi_textarea_map, $ssi_textarea_scope, $ssi_textarea_policy );
+	$ssi_textarea_editor = Static_Site_Importer_Jetpack_Form_Descriptor::editor_layout_target_map( $ssi_textarea_map, $ssi_textarea_scope, $ssi_textarea_policy );
 	$ssi_textarea_count  = 0;
 	foreach ( $ssi_textarea_editor['presentation_targets'] as $ssi_textarea_target ) {
 		foreach ( $ssi_textarea_target['destinations'] as $ssi_textarea_destination ) {
@@ -247,7 +247,7 @@ $ssi_textarea_expect(
 		'submit'   => 0,
 	)
 );
-$ssi_textarea_table = Static_Site_Importer_Form_Presentation_Descriptor::editor_surface_table();
+$ssi_textarea_table = Static_Site_Importer_Jetpack_Form_Descriptor::editor_surface_table();
 $ssi_textarea_expect( 'editor-textarea-parts', array_keys( array_filter( $ssi_textarea_table, static fn ( array $surface ): bool => ! empty( $surface['textarea_rows'] ) ) ), array( 'control' ) );
 
 if ( array() !== $ssi_textarea_failures ) {

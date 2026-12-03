@@ -16,9 +16,6 @@ require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.p
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
-}
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
 }
@@ -47,18 +44,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 */
 	public static function capabilities(): array {
 		$capabilities = array(
-			'consent_banner'   => array(
-				'default_provider' => 'jetpack',
-				'option'           => '',
-				'filter'           => '',
-			),
 			'external_metrics' => array(
 				'default_provider' => 'external_source',
 				'option'           => '',
 				'filter'           => '',
 			),
 			'form'             => array(
-				'default_provider' => 'jetpack',
+				'default_provider' => '',
 				'option'           => 'static_site_importer_form_plugin',
 				'filter'           => 'ssi_form_plugin',
 			),
@@ -925,8 +917,9 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$entity_args                                        = $args;
 			$entity_args['declaration_reconciliation_identity'] = (string) $id;
-			if ( array( Static_Site_Importer_Form_Seeder::class, 'seed' ) === ( $adapter['materializer'] ?? null ) ) {
-				$allocate_form_scope              ??= Static_Site_Importer_Form_Seeder::scope_allocator();
+			$scope_allocator                                    = $adapter['scope_allocator'] ?? null;
+			if ( is_callable( $scope_allocator ) ) {
+				$allocate_form_scope              ??= $scope_allocator();
 				$entity_args['allocate_form_scope'] = $allocate_form_scope;
 			}
 			// No page binds an optional entity, so its failure is a reported loss, not a failed import.
@@ -1424,14 +1417,11 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 */
 	public static function adapters( bool $for_packaging = false ): array {
 		$adapters = array();
-		if ( $for_packaging && ! class_exists( 'Static_Site_Importer_Form_Seeder', false ) ) {
-			require_once __DIR__ . '/class-static-site-importer-form-seeder.php';
-		}
 		if ( $for_packaging || class_exists( 'Static_Site_Importer_External_Metric_Runtime', false ) ) {
 			require_once __DIR__ . '/integrations/external-metrics/class-static-site-importer-external-metrics-runtime-adapter.php';
 		}
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
+		foreach ( array( Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {

@@ -130,7 +130,7 @@ namespace Automattic\Jetpack\Forms\ContactForm {
 }
 
 namespace {
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 
 	if ( 'already-active-late' === $case ) {
 		Jetpack::$active_modules = array( 'blocks', 'contact-form' );

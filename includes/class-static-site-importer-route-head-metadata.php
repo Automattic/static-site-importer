@@ -12,7 +12,11 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanRe
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-require_once __DIR__ . '/integrations/jetpack/class-static-site-importer-jetpack-forms-runtime.php';
+
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
 if ( ! class_exists( WordPressSitePlan::class ) && is_readable( dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/WordPressSitePlan/WordPressSitePlan.php' ) ) {
 	require_once dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/WordPressSitePlan/WordPressSitePlan.php';
 }
@@ -51,7 +55,7 @@ final class Static_Site_Importer_Route_Head_Metadata {
 
 	/**
 	 * Write registered platform SEO owners, alongside the native post fields.
-	 * Jetpack consumes the featured image itself; never copy a source image URL
+	 * The SEO owner consumes the featured image; never copy a source image URL
 	 * into an SEO override. Unknown plugin storage is not guessed. A route
 	 * description with no registered SEO owner stays in post_excerpt, which
 	 * core does not render in the head, so the receipt names it as a loss.
@@ -63,7 +67,10 @@ final class Static_Site_Importer_Route_Head_Metadata {
 		if ( ! function_exists( 'get_registered_meta_keys' ) ) {
 			return true;
 		}
-		self::prepare_jetpack_seo( $state['ordered_pages'] ?? array() );
+		$prepare = Static_Site_Importer_Entity_Materializer_Registry::operation( 'prepare_route_seo' );
+		if ( null !== $prepare ) {
+			$prepare( $state['ordered_pages'] ?? array() );
+		}
 		$unrendered = array();
 		foreach ( $state['ordered_pages'] ?? array() as $page ) {
 			if ( ! empty( $page['skip_materialization'] ) ) {
@@ -75,13 +82,12 @@ final class Static_Site_Importer_Route_Head_Metadata {
 			}
 			$registered  = array_merge( get_registered_meta_keys( 'post' ), get_registered_meta_keys( 'post', (string) get_post_type( $id ) ) );
 			$description = self::description_from_page( $page );
-			if ( '' !== $description && ! isset( $registered['advanced_seo_description'] ) ) {
+			$seo_fields  = Static_Site_Importer_Entity_Materializer_Registry::operation( 'route_seo_fields' );
+			$fields      = null !== $seo_fields ? $seo_fields( array(), $page, $description ) : array();
+			$values      = $fields['values'] ?? array();
+			if ( '' !== $description && ! isset( $registered[ $fields['description_key'] ?? '' ] ) ) {
 				$unrendered[] = (string) $page['source_path'];
 			}
-			$values = array(
-				'jetpack_seo_html_title'   => Static_Site_Importer_Route_Document_Metadata::title_from_page( $page ),
-				'advanced_seo_description' => '' !== $description ? $description : (string) ( $page['metadata']['excerpt'] ?? '' ),
-			);
 			foreach ( $values as $key => $value ) {
 				if ( ! isset( $registered[ $key ] ) || '' === $value ) {
 					continue;
@@ -104,34 +110,6 @@ final class Static_Site_Importer_Route_Head_Metadata {
 			);
 		}
 		return true;
-	}
-
-	/**
-	 * Jetpack SEO Tools renders the route title and description, but registers
-	 * its fields only while the module is active, and the module is off by
-	 * default. When Jetpack is present and a route carries SEO metadata, turn
-	 * the module on through Jetpack's own lifecycle. Its fields register on
-	 * init, which has already run in this request, so register them now.
-	 *
-	 * @param array<int,array<string,mixed>> $pages
-	 */
-	private static function prepare_jetpack_seo( array $pages ): void {
-		if ( ! class_exists( 'Jetpack' ) ) {
-			return;
-		}
-		$metadata = false;
-		foreach ( $pages as $page ) {
-			if ( empty( $page['skip_materialization'] ) && ( '' !== self::description_from_page( $page ) || '' !== Static_Site_Importer_Route_Document_Metadata::title_from_page( $page ) ) ) {
-				$metadata = true;
-				break;
-			}
-		}
-		if ( ! $metadata || true !== Static_Site_Importer_Jetpack_Runtime::prepare_modules( array( 'seo-tools' ) ) ) {
-			return;
-		}
-		if ( ! isset( get_registered_meta_keys( 'post' )['advanced_seo_description'] ) && Static_Site_Importer_Jetpack_Forms_Runtime::runtime_static_method_exists( 'Jetpack_SEO_Posts', 'register_post_meta' ) ) {
-			Static_Site_Importer_Jetpack_Forms_Runtime::invoke_runtime_static_method( 'Jetpack_SEO_Posts', 'register_post_meta' );
-		}
 	}
 
 	/**

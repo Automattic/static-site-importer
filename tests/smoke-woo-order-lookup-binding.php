@@ -37,7 +37,7 @@ function wp_json_encode( mixed $value ): string|false {
 require_once __DIR__ . '/fixtures/integration-modules.php';
 
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-fallback-contract.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-quality-gates.php';
