@@ -37,7 +37,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @param array<string,string>|null         $existing_stylesheets Existing stylesheet contents by path.
 	 * @param array<string,mixed>               $artifact_provenance Producer artifact provenance, when carried.
 	 * @return array<string,string> Absolute stylesheet write paths mapped to file contents: style.css,
-	 *                              editor-style.css, and one stylesheet per mapped form.
+	 *                              editor-style.css, and the frontend form overlays when present.
 	 */
 	public static function stylesheet_writes(
 		string $theme_dir,
@@ -49,21 +49,20 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		?array $existing_stylesheets = null,
 		array $artifact_provenance = array()
 	): array {
-		// A form overlay styles one provider form, so it ships in that form's own
-		// stylesheet and loads only where the form renders. Overlays not owned by
-		// a form (product presentation) stay in the shared frontend stylesheet.
-		// The editor stylesheet keeps every overlay wherever a form is edited.
+		// Form scopes keep the rules local to their forms. Deliver them together
+		// after the source and provider styles; keep product CSS in style.css.
 		$partition = self::partition_overlays( $provider_layout_overlays );
 		// Overlays carry site-root asset paths (a captured button sprite, say);
 		// publish them as asset URLs relative to the stylesheet that serves them.
 		$provider = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
 		$shared   = $partition['shared'];
 		$form_css = array();
-		foreach ( $partition['forms'] as $scope => $overlays ) {
-			$content = ltrim( $provider( $overlays, 'context_css', '../../../' ) . $provider( $overlays, 'css', '../../../' ) );
-			if ( '' !== $content ) {
-				$form_css[ $theme_dir . '/' . self::form_stylesheet_target( $scope ) ] = $content;
-			}
+		$content  = '';
+		foreach ( $partition['forms'] as $overlays ) {
+			$content .= $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
+		}
+		if ( '' !== trim( $content ) ) {
+			$form_css[ $theme_dir . '/' . self::FORM_OVERLAY_STYLESHEET ] = ltrim( $content );
 		}
 		if ( null !== $existing_stylesheets ) {
 			$writes = array();
@@ -100,18 +99,8 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		);
 	}
 
-	/** Theme directory holding one stylesheet per mapped form. */
-	public const FORM_STYLESHEET_DIR = 'assets/css/forms/';
-
-	/**
-	 * Theme-relative stylesheet target for one form's frontend overlay.
-	 *
-	 * @param string $scope Form scope class.
-	 * @return string
-	 */
-	public static function form_stylesheet_target( string $scope ): string {
-		return self::FORM_STYLESHEET_DIR . $scope . '.css';
-	}
+	/** Theme-relative stylesheet holding the scoped frontend form overlays. */
+	public const FORM_OVERLAY_STYLESHEET = 'assets/css/form-overlays.css';
 
 	/**
 	 * The form scope class an overlay styles, or null for an overlay no single

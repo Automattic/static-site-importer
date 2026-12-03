@@ -40,7 +40,12 @@ final class Static_Site_Importer_Persistence_Journal {
 		);
 	}
 
-	/** Journal original file bytes before atomic replacement. */
+	/**
+	 * Journal original file bytes before atomic replacement.
+	 *
+	 * @param array<string,mixed> $state Materialization state.
+	 * @param string              $path  File path.
+	 */
 	public static function journal_file( array &$state, string $path ): void {
 		if ( isset( $state['rollback']['files'][ $path ] ) ) {
 			return; }
