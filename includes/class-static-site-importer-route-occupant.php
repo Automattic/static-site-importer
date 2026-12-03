@@ -95,7 +95,10 @@ final class Static_Site_Importer_Route_Occupant {
 		}
 
 		$core = self::core_route( $path, $post_id, $date_query );
-		$id   = $core['id'] > 0 ? $core['id'] : (int) ( self::published_route_owner( $path )->ID ?? 0 );
+		$id   = $core['id'];
+		if ( $id <= 0 && function_exists( 'sanitize_title_for_query' ) && function_exists( 'get_posts' ) && function_exists( 'get_page_uri' ) ) {
+			$id = (int) ( self::published_route_owner( $path )->ID ?? 0 );
+		}
 		if ( $core['occupied'] || ( $id > 0 && ! self::is_imported_document( $id ) ) ) {
 			return array( 'diagnostic' => self::claim_diagnostic( $path, 'source_route_occupied', 'An existing WordPress route owns this source path.' ) );
 		}
@@ -126,6 +129,15 @@ final class Static_Site_Importer_Route_Occupant {
 	 * @return array{id:int,occupied:bool,canonical_id:int}
 	 */
 	private static function core_route( string $path, int $post_id, array $date_query ): array {
+		if ( ! class_exists( 'WP' ) || ! class_exists( 'WP_Query' ) ) {
+			// Prefix checks already ran; resolve singular URLs if that API is available.
+			return array(
+				'id'           => function_exists( 'url_to_postid' ) && function_exists( 'home_url' ) ? (int) url_to_postid( home_url( $path ) ) : 0,
+				'occupied'     => false,
+				'canonical_id' => 0,
+			);
+		}
+
 		// phpcs:disable WordPress.Security.NonceVerification, WordPress.WP.GlobalVariablesOverride.Prohibited -- Internal request simulation, restored in finally; no user mutation.
 		$names = array( 'wp', 'wp_query', 'wp_the_query', 'post', 'posts', 'request', 'query_string', 'more', 'single', 'authordata', 'currentday', 'currentmonth', 'page', 'pages', 'multipage', 'numpages' );
 		$saved = array();
