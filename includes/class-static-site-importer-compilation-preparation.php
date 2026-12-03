@@ -117,7 +117,8 @@ final class Static_Site_Importer_Compilation_Preparation {
 			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required to import a website artifact.' );
 		}
 		$payload_reader                    = is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null;
-		$preview_evidence                  = Static_Site_Importer_Theme_Screenshot::evidence_from_artifact( $artifact, $payload_reader );
+		$admission_preview                 = $precompiled ? ( $args['theme_screenshot_evidence'] ?? null ) : ( $admission['preview_evidence'] ?? null );
+		$preview_evidence                  = $admission_preview ?? Static_Site_Importer_Theme_Screenshot::evidence_from_artifact( $artifact, $payload_reader );
 		$args['theme_screenshot_evidence'] = Static_Site_Importer_Theme_Screenshot::bounded_evidence( $preview_evidence );
 		if ( Static_Site_Importer_Theme_Screenshot::STATUS_UNAVAILABLE === $preview_evidence['status'] ) {
 			$artifact['files'] = array_values(
