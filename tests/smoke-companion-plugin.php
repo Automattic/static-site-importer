@@ -304,26 +304,7 @@ if ( ! function_exists( 'get_post_meta' ) ) {
 	}
 }
 
-if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
-	class WP_HTML_Tag_Processor {
-		private array $attributes = array();
-		public function __construct( private string $html ) {
-			preg_match_all( '/([a-z-]+)="([^"]*)"/i', $html, $matches, PREG_SET_ORDER );
-			foreach ( $matches as $match ) {
-				$this->attributes[ strtolower( $match[1] ) ] = $match[2]; }
-		}
-		public function next_tag( array $options = array() ): bool {
-			unset( $options );
-			return str_starts_with( strtolower( ltrim( $this->html ) ), '<img' ); }
-		public function get_attribute( string $name ): string|null {
-			return $this->attributes[ strtolower( $name ) ] ?? null; }
-		public function set_attribute( string $name, string $value ): void {
-			$this->html = (string) preg_replace( '/(\\b' . preg_quote( $name, '/' ) . '=")([^"]*)(")/i', '$1' . $value . '$3', $this->html, 1 );
-		}
-		public function get_updated_html(): string {
-			return $this->html; }
-	}
-}
+require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
 
 if ( ! function_exists( 'update_option' ) ) {
 	function update_option( string $name, mixed $value, bool $autoload = false ): bool {
@@ -1453,7 +1434,8 @@ function add_action( string $hook, callable|string|array $callback, int $priorit
 function add_filter( string $hook, callable|string $callback, int $priority = 10, int $accepted_args = 1 ): void { $GLOBALS['filters'][ $hook ][] = $callback; }
 function register_block_type( string $path, array $args = array() ): WP_Block_Type|false { return new WP_Block_Type( 'test/block' ); }
 function get_option( string $name, mixed $default = false ): mixed { return $default; }
-foreach ( array_slice( $argv, 1, -1 ) as $file ) { require $file; }
+require $argv[1];
+foreach ( array_slice( $argv, 2, -1 ) as $file ) { require $file; }
 $classes = json_decode( end( $argv ), true );
 $submit = $GLOBALS['filters']['render_block_core/button'][0] ?? null;
 $wrapper = $GLOBALS['filters']['grunion_contact_form_field_html'][0] ?? null;
@@ -1462,7 +1444,7 @@ $wrapper_output = is_callable( $wrapper ) ? $wrapper( '<div class="grunion-field
 exit( is_array( $classes ) && ! array_filter( $classes, static fn ( string $class ): bool => ! class_exists( $class, false ) ) && str_contains( $submit_output, 'source-submit' ) && str_contains( $wrapper_output, '<textarea rows="4"' ) ? 0 : 1 );
 PHP;
 	$process   = proc_open(
-		array( PHP_BINARY, '-r', $bootstrap, ...$files, wp_json_encode( $classes ) ),
+		array( PHP_BINARY, '-r', $bootstrap, __DIR__ . '/fixtures/core-html-api-attribute-stubs.php', ...$files, wp_json_encode( $classes ) ),
 		array(
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),

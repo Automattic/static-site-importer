@@ -1367,18 +1367,20 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 
 	/** Use the main archive query without changing the grid's wrapper or cards. */
 	private static function archive_grid_markup( string $markup ): string {
-		return (string) preg_replace_callback(
-			'/<!-- wp:woocommerce\/product-collection\s+(\{.*?\})\s+-->/s',
-			static function ( array $matches ): string {
-				$attrs                     = json_decode( $matches[1], true );
-				$attrs['query']['inherit'] = true;
-				$attrs['query']['pages']   = 0;
-				$attrs['collection']       = 'woocommerce/product-collection/product-catalog';
-				unset( $attrs['query']['woocommerceHandPickedProducts'] );
-				return '<!-- wp:woocommerce/product-collection ' . serialize_block_attributes( $attrs ) . ' -->';
-			},
-			$markup
-		);
+		$blocks = parse_blocks( $markup );
+		$update = static function ( array &$blocks ) use ( &$update ): void {
+			foreach ( $blocks as &$block ) {
+				if ( 'woocommerce/product-collection' === $block['blockName'] && ! empty( $block['attrs'] ) ) {
+					$block['attrs']['query']['inherit'] = true;
+					$block['attrs']['query']['pages']   = 0;
+					$block['attrs']['collection']       = 'woocommerce/product-collection/product-catalog';
+					unset( $block['attrs']['query']['woocommerceHandPickedProducts'] );
+				}
+				$update( $block['innerBlocks'] );
+			}
+		};
+		$update( $blocks );
+		return serialize_blocks( $blocks );
 	}
 
 	/**

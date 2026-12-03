@@ -255,15 +255,26 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @return string
 	 */
 	public static function project_form_container_scope( string $html ): string {
-		if ( ! preg_match( '/\bssi-form-[a-f0-9]{12}\b/', $html, $match ) ) {
-			return $html;
+		$scope     = null;
+		$tags      = self::editable_tags( $html );
+		$found     = false;
+		$container = 'jetpack-contact-form-container';
+		while ( $tags->next_tag() ) {
+			if ( ! $found && $tags->has_class( $container ) && str_starts_with( (string) $tags->get_attribute( 'class' ), $container ) ) {
+				$found = $tags->set_bookmark( 'form-container' );
+			}
+			foreach ( $tags->class_list() as $class ) {
+				if ( null === $scope && preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $class ) ) {
+					$scope = $class;
+				}
+			}
+			if ( $found && null !== $scope && $tags->seek( 'form-container' ) ) {
+				$classes = (string) $tags->get_attribute( 'class' );
+				$tags->set_preserving_quote( 'class', substr_replace( $classes, ' ' . $scope, strlen( $container ), 0 ) );
+				return $tags->get_updated_html();
+			}
 		}
-		return (string) ( preg_replace(
-			'/(\bclass=[\'"])jetpack-contact-form-container(?![a-zA-Z0-9_-])/',
-			'$1jetpack-contact-form-container ' . $match[0],
-			$html,
-			1
-		) ?? $html );
+		return $html;
 	}
 
 	/** Remove only Jetpack's legacy fallback button from explicitly buttonless source forms. */
@@ -345,22 +356,47 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( ! str_contains( $html, '<select' ) ) {
 			return $html;
 		}
+		$tags    = self::editable_tags( $html );
+		$edits   = array();
 		$ordinal = 0;
-		$found   = false;
-		$updated = preg_replace_callback( '/<option\b([^>]*)>(.*?)<\/option>/si', static function ( array $matches ) use ( $data, &$ordinal, &$found ): string {
-			if ( ! isset( $data[ $ordinal ] ) || ! is_array( $data[ $ordinal ] ) || count( $data[ $ordinal ] ) !== 3 ) {
-				return $matches[0];
+		$option  = null;
+		while ( isset( $data[ $ordinal ] ) && $tags->next_tag(
+			array(
+				'tag_name'    => 'OPTION',
+				'tag_closers' => 'visit',
+			)
+		) ) {
+			if ( ! $tags->is_tag_closer() ) {
+				$option = $tags->span();
+				continue;
 			}
+			if ( null === $option ) {
+				continue;
+			}
+			[ $start, $length ]           = $option;
+			$option                       = null;
+			[ $close ]                    = $tags->span();
 			[ $label, $value, $selected ] = $data[ $ordinal ];
-			if ( ! is_string( $label ) || ! is_string( $value ) || ! is_bool( $selected ) || html_entity_decode( wp_strip_all_tags( $matches[2] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) !== $label ) {
-				return $matches[0];
+			$body                         = substr( $html, $start + $length, $close - $start - $length );
+			if ( html_entity_decode( wp_strip_all_tags( $body ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) !== $label ) {
+				continue;
 			}
 			++$ordinal;
-			$found = true;
-			$attrs = preg_replace( '/\s+(?:value=(?:"[^"]*"|\x27[^\x27]*\x27)|selected(?:=(?:"[^"]*"|\x27[^\x27]*\x27))?)/i', '', $matches[1] );
-			return '<option' . $attrs . ' value="' . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' . ( $selected ? ' selected="selected"' : '' ) . '>' . $matches[2] . '</option>';
-		}, $html );
-		return $found && count( $data ) === $ordinal && is_string( $updated ) ? $updated : $html;
+			$opening = self::editable_tags( substr( $html, $start, $length ) );
+			$opening->next_tag();
+			$opening->remove_with_space( 'value' );
+			$opening->remove_with_space( 'selected' );
+			// Keep the provider's other attributes first and the source pair last.
+			$attrs   = ' value="' . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' . ( $selected ? ' selected="selected"' : '' );
+			$edits[] = array( $start, $length, substr( $opening->get_updated_html(), 0, -1 ) . $attrs . '>' );
+		}
+		if ( count( $data ) !== $ordinal ) {
+			return $html;
+		}
+		foreach ( array_reverse( $edits ) as [ $start, $length, $opening ] ) {
+			$html = substr_replace( $html, $opening, $start, $length );
+		}
+		return $html;
 	}
 
 	/** Validate both legacy inline and stored choice triples before projection. */
@@ -453,50 +489,32 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( ! str_contains( $class_name, 'ssi-source-submit--' ) && ! str_contains( $class_name, 'ssi-source-semantic-wrapper-' ) ) {
 			return $html;
 		}
-		$source_classes = array();
-		$projected      = preg_replace_callback(
-			'/\bclass=(["\'])(.*?)\1/s',
-			static function ( array $matches ) use ( &$source_classes ): string {
-				$classes = preg_split( '/\s+/', trim( $matches[2] ) );
-				$classes = false === $classes ? array() : $classes;
-				$output  = array();
-				foreach ( $classes as $candidate ) {
-					if ( preg_match( '/^ssi-source-submit--([A-Za-z_][A-Za-z0-9_:-]{0,79})$/D', $candidate, $marker ) ) {
-						if ( 1 === preg_match( '/^m[trblxyse]?-/', $marker[1] ) ) {
-							$output[] = $marker[1];
-							continue;
-						}
-						$source_classes[] = $marker[1];
-						continue;
-					}
+		$tags = self::editable_tags( $html );
+		while ( $tags->next_tag() ) {
+			$classes = $tags->get_attribute( 'class' );
+			if ( ! is_string( $classes ) ) {
+				continue;
+			}
+			$source_classes = array();
+			$output         = array();
+			$tokens         = preg_split( '/\s+/', trim( $classes ) );
+			foreach ( false === $tokens ? array() : $tokens as $candidate ) {
+				if ( ! preg_match( '/^ssi-source-submit--([A-Za-z_][A-Za-z0-9_:-]{0,79})$/D', $candidate, $marker ) ) {
 					$output[] = $candidate;
-				}
-				return 'class=' . $matches[1] . implode( ' ', $output ) . $matches[1];
-			},
-			$html,
-			1
-		);
-		if ( ! is_string( $projected ) ) {
-			return $html;
-		}
-		if ( ! empty( $source_classes ) ) {
-			$source_classes = array_values( array_unique( $source_classes ) );
-			$projected      = preg_replace_callback(
-			'/<button\b([^>]*)>/is',
-			static function ( array $matches ) use ( $source_classes ): string {
-				$attributes = $matches[1];
-				if ( preg_match( '/\bclass=(["\'])(.*?)\1/is', $attributes ) ) {
-					$attributes = preg_replace( '/\bclass=(["\'])(.*?)\1/is', 'class=$1$2 ' . implode( ' ', $source_classes ) . '$1', $attributes, 1 ) ?? $attributes;
+				} elseif ( preg_match( '/^m[trblxyse]?-/', $marker[1] ) ) {
+					$output[] = $marker[1];
 				} else {
-					$attributes .= ' class="' . implode( ' ', $source_classes ) . '"';
+					$source_classes[] = $marker[1];
 				}
-				return '<button' . $attributes . '>';
-			},
-			$projected,
-			1
-			);
+			}
+			$tags->set_preserving_quote( 'class', implode( ' ', $output ) );
+			if ( array() !== $source_classes && ( 'BUTTON' === $tags->get_tag() || $tags->next_tag( array( 'tag_name' => 'BUTTON' ) ) ) ) {
+				$existing = $tags->get_attribute( 'class' );
+				$tags->set_preserving_quote( 'class', ( is_string( $existing ) ? $existing . ' ' : '' ) . implode( ' ', array_unique( $source_classes ) ), true );
+			}
+			break;
 		}
-		return is_string( $projected ) ? $projected : $html;
+		return $tags->get_updated_html();
 	}
 
 	/**
@@ -857,11 +875,94 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( null === $rows || 1 !== preg_match( '/^[1-9][0-9]{0,1}$/D', $rows ) ) {
 			return $html;
 		}
-		$replaced = preg_replace( '/(<textarea\b[^>]*\brows=)(["\'])[^"\']*\2/is', '${1}${2}' . $rows . '${2}', $html, 1 );
-		if ( is_string( $replaced ) && $replaced !== $html ) {
-			return $replaced;
+		$tags = self::editable_tags( $html );
+		if ( $tags->next_tag( array( 'tag_name' => 'TEXTAREA' ) ) ) {
+			$tags->set_preserving_quote( 'rows', $rows );
 		}
-		$added = preg_replace( '/<textarea\b/i', '<textarea rows="' . $rows . '"', $html, 1 );
-		return is_string( $added ) ? $added : $html;
+		return $tags->get_updated_html();
 	}
+
+	/**
+	 * Make localized attribute edits without changing provider quote/space conventions.
+	 * The adapter stays in this file so generated companions remain self-contained.
+	 *
+	 * @param string $html Provider HTML.
+	 */
+	private static function editable_tags( string $html ): WP_HTML_Tag_Processor&Static_Site_Importer_Provider_Form_Runtime_V1_Tag_Edits {
+		return new class( $html ) extends WP_HTML_Tag_Processor implements Static_Site_Importer_Provider_Form_Runtime_V1_Tag_Edits {
+			/**
+			 * Locate the current tag in the original markup.
+			 *
+			 * @return array{int,int} Byte offset and length.
+			 */
+			public function span(): array {
+				$this->set_bookmark( 'ssi-current' );
+				$span = $this->bookmarks['ssi-current'];
+				return array( $span->start, $span->length );
+			}
+
+			/**
+			 * Use Core's escaped value, keeping an existing single-quote delimiter.
+			 *
+			 * @param string $name   Attribute name.
+			 * @param string $value  New attribute value.
+			 * @param bool   $append Append a new attribute after existing ones.
+			 */
+			public function set_preserving_quote( string $name, string $value, bool $append = false ): void {
+				if ( ! $this->set_attribute( $name, $value ) ) {
+					return;
+				}
+				$edit = $this->lexical_updates[ $name ];
+				if ( $edit->length > 0 && "'" === $this->html[ $edit->start + $edit->length - 1 ] ) {
+					$edit->text = str_replace( '"', "'", $edit->text );
+				} elseif ( 0 === $edit->length && $append ) {
+					[ $start, $length ] = $this->span();
+					$edit->start        = $start + $length - 1;
+				}
+			}
+
+			/**
+			 * Remove an option attribute and its preceding separator.
+			 *
+			 * @param string $name Attribute name.
+			 */
+			public function remove_with_space( string $name ): void {
+				if ( ! $this->remove_attribute( $name ) ) {
+					return;
+				}
+				$edit = $this->lexical_updates[ $name ];
+				while ( $edit->start > 0 && str_contains( " \t\r\n\f", $this->html[ $edit->start - 1 ] ) ) {
+					--$edit->start;
+					++$edit->length;
+				}
+			}
+		};
+	}
+}
+
+/** Local attribute edits exposed by the runtime's lazy Tag Processor adapter. */
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound, WordPress.Files.FileName.InvalidClassFileName -- Shipped and renamed together with the provider runtime in generated companions.
+interface Static_Site_Importer_Provider_Form_Runtime_V1_Tag_Edits {
+	/**
+	 * Locate the current tag in the original markup.
+	 *
+	 * @return array{int,int} Byte offset and length.
+	 */
+	public function span(): array;
+
+	/**
+	 * Set an attribute without changing the provider's quoting.
+	 *
+	 * @param string $name   Attribute name.
+	 * @param string $value  New attribute value.
+	 * @param bool   $append Append a new attribute after existing ones.
+	 */
+	public function set_preserving_quote( string $name, string $value, bool $append = false ): void;
+
+	/**
+	 * Remove an attribute and its preceding separator.
+	 *
+	 * @param string $name Attribute name.
+	 */
+	public function remove_with_space( string $name ): void;
 }
