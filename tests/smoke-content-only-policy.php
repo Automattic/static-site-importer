@@ -215,6 +215,16 @@ $media['files'][0]['path'] = 'website/preview.png';
 $assert( $left_out( $admit( $media, $reader ), $skipped, 'server_side_code' ), 'binary-reference-authoritative-over-inline-decoy' );
 unlink( $payload_path );
 $assert( 'static_site_importer_payload_reference_unavailable' === $error_code( $admit( $media, $reader ) ), 'binary-reference-unreadable-rejected' );
+$preview = $media;
+$preview['entrypoint'] = 'website/index.html';
+$preview['files'][0]['path'] = 'website/site-preview.png';
+$omitted_preview = $admit( $preview, $reader );
+$assert( is_array( $omitted_preview ) && array() === $omitted_preview['artifact']['files'] && 'unavailable' === $omitted_preview['preview_evidence']['status'], 'optional-preview-reference-unavailable-omitted' );
+file_put_contents( $payload_path, $active );
+$assert( $left_out( $admit( $preview, $reader ), $skipped, 'server_side_code' ), 'optional-preview-reference-still-scanned' );
+$preview['files'][0]['payload_reference']['sha256'] = str_repeat( '0', 64 );
+$assert( 'static_site_importer_payload_reference_hash_mismatch' === $error_code( $admit( $preview, $reader ) ), 'optional-preview-reference-still-verified' );
+unlink( $payload_path );
 $assert( 'static_site_importer_payload_reference_unavailable' === $error_code( Static_Site_Importer_Content_Policy::admit_artifact( $referenced, $reader ) ), 'reference-unreadable-rejected' );
 
 if ( $failures ) {

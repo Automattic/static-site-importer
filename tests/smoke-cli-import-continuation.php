@@ -530,6 +530,8 @@ fclose( $media_clip_handle );
 $media_bundle = Static_Site_Importer_Request_Bundle::files( $media_bundle_dir );
 $media_files  = is_array( $media_bundle ) ? array_column( $media_bundle['files'], null, 'path' ) : array();
 $assert( ! is_wp_error( $media_bundle ) && isset( $media_files['clip.mp4'] ) && 13600000 === $media_files['clip.mp4']['payload_reference']['bytes'], 'request-bundle-accepts-a-media-file-above-the-old-flat-per-file-cap-when-the-aggregate-budget-allows' );
+$media_admission = $admit_bundle( $media_bundle_dir );
+$assert( is_array( $media_admission ) && array( 'website/clip.mp4' ) === array_column( $media_admission['artifact']['files'], 'path' ), 'content-policy-uses-the-media-ceiling-for-reference-backed-media' );
 unlink( $media_bundle_dir . '/clip.mp4' );
 rmdir( $media_bundle_dir );
 

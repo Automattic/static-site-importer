@@ -74,8 +74,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$workspace->purge();
 			return $admission;
 		}
-		$artifact = $admission['artifact'];
-		$args     = Static_Site_Importer_Content_Policy::with_intake_findings( $args, $admission['findings'] );
+		$artifact                          = $admission['artifact'];
+		$args                              = Static_Site_Importer_Content_Policy::with_intake_findings( $args, $admission['findings'] );
+		$args['theme_screenshot_evidence'] = $admission['preview_evidence'] ?? null;
 		require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
 		Static_Site_Importer_Consent_Banner::extract( $artifact, $args, $payload_reader );
 		require_once __DIR__ . '/class-static-site-importer-image-assets.php';
@@ -2095,7 +2096,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			return new WP_Error( 'static_site_importer_direct_artifact_payload_reader_missing', 'Reference-backed direct artifacts require a payload reader.' );
 		}
 		foreach ( $references as $id => $contract ) {
-			// Textual bytes were verified, scanned, and frozen together. Do not
+			// Admitted references were verified, scanned, and frozen together. Do not
 			// reread the source or hydrate the artifact just to retain them again.
 			if ( ( $verified_text[ $id ] ?? null ) === $contract ) {
 				continue;
@@ -2242,8 +2243,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				unset( $args['source_metadata']['collection'] );
 			}
 		}
-		// Intake findings are derived from the source bytes, which a resume does not resend.
-		unset( $args['source_metadata']['intake_findings'] );
+		// Intake findings and preview evidence are derived from the source, which a resume does not resend.
+		unset( $args['source_metadata']['intake_findings'], $args['theme_screenshot_evidence'] );
 		if ( array() === ( $args['source_metadata'] ?? null ) ) {
 			unset( $args['source_metadata'] );
 		}

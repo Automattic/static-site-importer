@@ -4,7 +4,7 @@ Every import input is treated as untrusted static content. This page is the sing
 
 ## Admission
 
-All HTML, folders, ZIPs, URLs, and website artifact objects are untrusted static content. SSI accepts only explicit static asset extensions and server-side source markers never reach compilation. One decision, `Static_Site_Importer_Content_Policy::admit_artifact()`, runs once per import where the artifact is frozen for compilation, whatever the intake (REST files or ZIP, staged ZIP, CLI request bundle, URL collection, provided artifact):
+All HTML, folders, ZIPs, URLs, and website artifact objects are untrusted static content. SSI accepts only explicit static asset extensions and excludes files that match its server-code checks. A server-page extension segment anywhere after the first dot in the basename is disallowed, even if the final extension is static. Other dotted basenames are allowed. One decision, `Static_Site_Importer_Content_Policy::admit_artifact()`, runs once per import where the artifact is frozen for compilation, whatever the intake (REST files or ZIP, staged ZIP, CLI request bundle, URL collection, provided artifact):
 
 - a non-static asset is skipped with a `static_site_importer_non_static_file_skipped` finding;
 - a non-entry page that is not static content (a server page, or HTML carrying server code) is dropped with a `static_site_importer_non_static_page_dropped` finding, and the remaining pages import;
@@ -19,6 +19,7 @@ When a generated artifact contains full-document HTML, Static Site Importer rout
 `Static_Site_Importer_Content_Policy::path_contains_server_code()` decides whether a file carries server-side source markers. The rules are deliberately narrow so documentation and tutorials that *show* code still import, while anything that could run is caught:
 
 - Only HTML (`.html`, `.htm`) honours inert markup. SVG, JS, CSS and other textual formats are scanned raw: any marker counts.
+- Binary assets use a more specific byte check: a long PHP opening tag needs a delimiter, and short openers need plausible source context rather than an isolated byte sequence.
 - HTML is tokenized with the WordPress core HTML API (`WP_HTML_Tag_Processor`), never with regular expressions. Completed tag syntax, including quoted and unquoted attribute values, is inert, so a `data-code="<?php …"` example is accepted.
 - Actual HTML comments (including abruptly closed ones) are inert. Bogus comments, processing instructions (core 7.1 exposes `<?php` as `#processing-instruction`; its target is scanned as part of the original opener), document text and raw-text bodies such as `SCRIPT` and `STYLE` are scanned.
 - Encoded examples are never promoted to raw markers by decoding: `&lt;?php` stays text.
@@ -29,10 +30,10 @@ When a generated artifact contains full-document HTML, Static Site Importer rout
 
 Canonical normalization, direct freeze and compilation policy receive the owning payload reader, so the policy scans the same verified bytes that are frozen:
 
-- A text payload reference must carry a valid digest and a mandatory integer byte count, bounded by the compiler's maximum file size (or the smaller `_redirects` manifest cap, or the request-bundle report cap for declared reports). Mismatched size or digest is an error.
+- A scanned payload reference must carry a valid digest and a mandatory integer byte count. Text uses the compiler's per-file limit, binary assets use the media per-file limit, and `_redirects` and declared reports have their own limits. Mismatched size or digest is an error.
 - When a reference and inline content disagree, the reference is authoritative; an inline decoy is not scanned in its place.
 - Malformed declarations stay visible to the policy instead of disappearing during normalization.
-- Media is not dereferenced by content policy.
+- An unavailable reference for the optional theme preview is omitted before compilation and reported as unavailable. Its bytes are never admitted without verification.
 
 `php tests/smoke-content-only-policy.php` holds these rules with neutral fixtures, exercised through real inline, filesystem, ZIP extraction and ZIP-reference readers. Run it against the WordPress core fixture described in [CONTRIBUTING.md](../../CONTRIBUTING.md#wordpress-core-fixture).
 

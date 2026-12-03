@@ -15,6 +15,11 @@ if ( false === $png ) {
 	exit( 1 );
 }
 
+// Embed incidental bytes in a private ancillary chunk before IEND, keeping the PNG intact.
+$chunk_data = "<?php\x00<?=\xff<? \x03";
+$chunk      = 'ssIt' . $chunk_data;
+$dotted_png = substr( $png, 0, -12 ) . pack( 'N', strlen( $chunk_data ) ) . $chunk . pack( 'N', crc32( $chunk ) ) . substr( $png, -12 );
+
 $cases = array(
 	array( 'x.php.png', array( 'content' => $png ), 'non_static_extension' ),
 	array( 'x.phtml.jpg', array( 'content' => 'fixture' ), 'non_static_extension' ),
@@ -24,10 +29,13 @@ $cases = array(
 	array( 'x.pht.png', array( 'content' => $png ), 'non_static_extension' ),
 	array( 'x.phps.png', array( 'content' => $png ), 'non_static_extension' ),
 	array( 'x.cgi.png', array( 'content' => $png ), 'non_static_extension' ),
-	array( 'marker.png', array( 'content' => $png . '<?php' ), 'server_side_code' ),
-	array( 'encoded-marker.png', array( 'content_base64' => base64_encode( $png . '<?=' ) ), 'server_side_code' ),
+	array( 'marker.png', array( 'content' => $png . '<?PHP /* fixture */ ?>' ), 'server_side_code' ),
+	array( 'encoded-marker.png', array( 'content_base64' => base64_encode( $png . '<?= 1 ?>' ) ), 'server_side_code' ),
+	array( 'short-marker.png', array( 'content' => $png . '<? /* fixture */ ?>' ), 'server_side_code' ),
 	array( 'logo.png', array( 'content' => $png ), '' ),
 	array( 'logo.v2.png', array( 'content_base64' => base64_encode( $png ) ), '' ),
+	array( 'logo.9f1abcd.png', array( 'content' => $dotted_png ), '' ),
+	array( 'font.woff2', array( 'content' => "wOF2\x00<?phpExtra<?\t\x00" ), '' ),
 	array( 'jquery.min.js', array( 'content' => 'void 0;' ), '' ),
 	array( 'folder.php/logo.png', array( 'content' => $png ), '' ),
 );
