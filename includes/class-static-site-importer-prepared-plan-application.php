@@ -225,7 +225,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		$prepared['args']['defer_materialization_commit'] = true;
 		$prepared['args']['panel_block_names']            = Static_Site_Importer_Companion_Plugin::generated_block_names( $runtime_payload, Static_Site_Importer_Route_Link_Rewriter::PANEL_BLOCK_TYPES );
 
-		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
+		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared, true );
 		$receipt['completed'][ $theme_owned ? 'theme_runtime' : 'companion_plugin' ] = $companion;
 		$receipt['extensions']['gutenberg_gaps']                                     = Static_Site_Importer_Receipt_Projection::project_gutenberg_gaps( $gutenberg_gaps, (string) ( $companion['status'] ?? 'not_materialized' ) );
 		$receipt['completed']['runtime_declarations']['dependencies']                = $dependencies;

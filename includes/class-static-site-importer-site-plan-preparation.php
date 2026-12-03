@@ -383,7 +383,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			$args['external_report_destinations'] = array();
 			return $args;
 		}
-		$reports = array( $theme_dir . '/static-site-importer-manifest.json' );
+		$reports = array( $theme_dir . '/' . Static_Site_Importer_Import_Destination::MANIFEST_FILE );
 		if ( ! empty( $args['write_theme_report_artifacts'] ) ) {
 			$reports = array_merge( $reports, array( $theme_dir . '/import-report.json', $theme_dir . '/import-validation-result.json', $theme_dir . '/finding-packets.json' ) );
 		}
@@ -863,7 +863,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				continue;
 			}
 			$path = $state['theme_dir'] . '/' . $write['target_path'];
-			if ( ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $write['target_path'] ) ) {
+			if ( 0 === strcasecmp( $write['target_path'], Static_Site_Importer_Import_Destination::MANIFEST_FILE ) || ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $write['target_path'] ) ) {
 				// ssi-error-class: integrity
 				throw new InvalidArgumentException( 'unsafe_destination_path' );
 			}

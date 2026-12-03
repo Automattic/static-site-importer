@@ -57,12 +57,13 @@ function wc_attribute_taxonomy_id_by_name(): int {
 	return 0;
 }
 function get_post_meta( int $id, string $key, bool $single ): string {
-	return Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY === $key && $single && $id > 0 ? '1' : '';
+	return '_static_site_importer_seeded_product' === $key && $single && in_array( $id, array( 11, 12 ), true ) ? '1' : '';
 }
 function get_page_by_path( string $slug ): ?WP_Post {
 	$id = array(
-		'first-item'  => 11,
-		'second-item' => 12,
+		'first-item'   => 11,
+		'second-item'  => 12,
+		'foreign-item' => 13,
 	)[ $slug ] ?? 0;
 	return $id ? new WP_Post( $id ) : null;
 }
@@ -169,7 +170,7 @@ $grid                    = array(
 	'bindings'      => array(
 		array( 'search_block_markup' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Products</p><!-- /wp:paragraph --></div><!-- /wp:group -->' ),
 	),
-	'items'         => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ) ),
+	'items'         => array( array( 'product' => 'first-item' ), array( 'product' => 'second-item' ), array( 'product' => 'foreign-item' ) ),
 	'item_template' => array(
 		'block_markup' => '<!-- wp:group {"tagName":"article"} --><article class="wp-block-group"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">First</h3><!-- /wp:heading --></article><!-- /wp:group -->',
 		'slots'        => array(
@@ -192,7 +193,8 @@ $report                  = Static_Site_Importer_Woo_Product_Listing_Materializer
 $rows                    = $report['product_listings'];
 $assert( 4 === count( $GLOBALS['ssi_category_terms'] ), 'One term per listing, reusing the existing slug.' );
 $assert( 'Garden Supplies' === $GLOBALS['ssi_category_terms'][ $rows[0]['term_id'] ]->name && $rows[0]['term_created'], 'Creates the page-named term.' );
-$assert( array( 11, 12 ) === $rows[0]['assigned_product_ids'] && has_term( $rows[0]['term_id'], 'product_cat', 11 ) && has_term( $rows[0]['term_id'], 'product_cat', 12 ), 'Assigns both products.' );
+$assert( array( 11, 12 ) === $rows[0]['assigned_product_ids'] && has_term( $rows[0]['term_id'], 'product_cat', 11 ) && has_term( $rows[0]['term_id'], 'product_cat', 12 ), 'Assigns both seeded products.' );
+$assert( ! has_term( $rows[0]['term_id'], 'product_cat', 13 ), 'Leaves the foreign product out of the listing category.' );
 $assert( $rows[1]['term_created'] && array() === $rows[1]['assigned_product_ids'], 'Empty listing ensures a term without products.' );
 $assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses existing slug.' );
 $rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );

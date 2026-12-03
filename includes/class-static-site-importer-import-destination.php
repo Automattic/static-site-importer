@@ -29,6 +29,9 @@ final class Static_Site_Importer_Import_Destination {
 	public const GENERATED_THEME = 'generated_theme';
 	public const EXISTING_THEME  = 'existing_theme';
 
+	public const MANIFEST_FILE   = 'static-site-importer-manifest.json';
+	public const MANIFEST_SCHEMA = 'static-site-importer/source-of-truth-manifest/v1';
+
 	/**
 	 * Theme files an existing destination already owns.
 	 *
@@ -97,25 +100,29 @@ final class Static_Site_Importer_Import_Destination {
 	 * @param string $destination Destination mode.
 	 */
 	public static function allocate_derived_slug( string $slug, string $destination ): string {
-		if ( self::GENERATED_THEME !== $destination ) {
+		// Compilation can run without a bootstrapped WordPress theme API. The
+		// actual write still requires destination preflight in WordPress.
+		if ( self::GENERATED_THEME !== $destination || ! function_exists( 'get_theme_root' ) ) {
 			return $slug;
 		}
 		$root = trailingslashit( get_theme_root() );
-		$dir  = $root . $slug;
-		if ( ! is_link( $dir ) && ( ! file_exists( $dir ) || self::has_import_manifest( $dir ) ) ) {
-			return $slug;
-		}
-		return Static_Site_Importer_Site_Identity::unique_slug( $slug, static fn( string $candidate ): bool => file_exists( $root . $candidate ) || is_link( $root . $candidate ) );
+		return Static_Site_Importer_Site_Identity::unique_slug(
+			$slug,
+			static function ( string $candidate ) use ( $root ): bool {
+				$dir = $root . $candidate;
+				return is_link( $dir ) || ( file_exists( $dir ) && ! self::has_import_manifest( $dir ) );
+			}
+		);
 	}
 
 	/** Check the source-of-truth manifest written by a completed generated-theme import. */
 	private static function has_import_manifest( string $theme_dir ): bool {
-		$path = $theme_dir . '/static-site-importer-manifest.json';
+		$path = $theme_dir . '/' . self::MANIFEST_FILE;
 		if ( is_link( $path ) || ! is_file( $path ) || ! is_readable( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_readable -- Validate the local ownership marker before reading it.
 			return false;
 		}
 		$manifest = json_decode( (string) file_get_contents( $path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local ownership marker.
-		return 'static-site-importer/source-of-truth-manifest/v1' === ( $manifest['schema'] ?? '' );
+		return self::MANIFEST_SCHEMA === ( $manifest['schema'] ?? '' );
 	}
 
 	/**

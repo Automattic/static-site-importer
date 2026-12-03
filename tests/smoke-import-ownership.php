@@ -31,6 +31,7 @@ foreach ( $foreign_files as $filename => $bytes ) {
 foreach ( array(
 	'derived' => '',
 	'foreign' => 'twenty-twenty-five',
+	'retry'   => '',
 	'owned'   => 'twenty-twenty-five-2',
 ) as $case => $slug ) {
 	$args = array(
@@ -69,6 +70,13 @@ foreach ( array(
 		$assert( $bytes === $actual, $case . ' preserves foreign theme bytes.' );
 	}
 }
+
+$plan          = $compile_basic_plan()[2];
+$receipt       = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'deferred-ownership', 'defer_materialization_commit' => true ) );
+$manifest_path = get_theme_root() . '/deferred-ownership/static-site-importer-manifest.json';
+$assert( 'completed' === $receipt['status'] && is_file( $manifest_path ), 'Receipt-only materialization records theme ownership.' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'ownership_smoke_rollback' );
+$assert( ! file_exists( $manifest_path ), 'Rolling back a new theme also removes its ownership manifest.' );
 
 $GLOBALS['ssi_plan_posts'][17] = array(
 	'post_type'   => 'product',
