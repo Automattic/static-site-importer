@@ -33,7 +33,7 @@ final class Static_Site_Importer_External_Metrics_Runtime_Adapter {
 							'source'   => dirname( __DIR__, 2 ) . '/class-static-site-importer-external-metric-runtime.php',
 							'classes'  => array(
 								Static_Site_Importer_External_Metric_Runtime::class => '_External_Metric_Runtime',
-								Static_Site_Importer_IP_Classifier::class => '_IP_Classifier',
+								Static_Site_Importer_URL_Fetcher::class => '_External_Metric_Runtime_URL_Fetcher',
 							),
 							'register' => '_External_Metric_Runtime',
 							'config'   => 'external_metrics',
@@ -41,6 +41,19 @@ final class Static_Site_Importer_External_Metrics_Runtime_Adapter {
 						'includes/ip-classifier.php' => array(
 							'source'  => dirname( __DIR__, 2 ) . '/class-static-site-importer-ip-classifier.php',
 							'classes' => array( Static_Site_Importer_IP_Classifier::class => '_IP_Classifier' ),
+						),
+						'includes/class-static-site-importer-url-fetcher.php' => array(
+							'source'        => dirname( __DIR__, 2 ) . '/class-static-site-importer-url-fetcher.php',
+							'classes'       => array(
+								Static_Site_Importer_URL_Fetcher::class => '_External_Metric_Runtime_URL_Fetcher',
+								Static_Site_Importer_URL_Fetcher_Native_Handle::class => '_External_Metric_Runtime_URL_Fetcher_Native_Handle',
+								Static_Site_Importer_IP_Classifier::class => '_IP_Classifier',
+							),
+							'include_paths' => array( "'/class-static-site-importer-ip-classifier.php'" => "'/ip-classifier.php'" ),
+						),
+						'includes/class-static-site-importer-url-fetcher-native-handle.php' => array(
+							'source'  => dirname( __DIR__, 2 ) . '/class-static-site-importer-url-fetcher-native-handle.php',
+							'classes' => array( Static_Site_Importer_URL_Fetcher_Native_Handle::class => '_External_Metric_Runtime_URL_Fetcher_Native_Handle' ),
 						),
 						'editor/external-metric-controls.js' => array(
 							'content' => array( self::class, 'editor_script' ),

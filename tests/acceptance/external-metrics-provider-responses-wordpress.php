@@ -3,6 +3,8 @@
 if ( ! defined( 'ABSPATH' ) || '1' !== getenv( 'SSI_EXTERNAL_METRICS_DISPOSABLE' ) ) {
 	throw new RuntimeException( 'External metric response reproduction requires disposable WordPress.' ); }
 
+require_once dirname( __DIR__ ) . '/support/url-fetcher-transport.inc';
+
 $metric_facts = get_option( 'ssi_external_metric_acceptance_facts', array() );
 $metric_facts = is_array( $metric_facts ) ? array_column( $metric_facts, null, 'id' ) : array();
 $plugin_file  = (string) get_option( 'static_site_importer_active_companion_plugin', '' );
@@ -14,8 +16,8 @@ if ( '' === $runtime_class || ! class_exists( $runtime_class ) ) {
 	throw new RuntimeException( 'Generated companion provider runtime is unavailable.' ); }
 
 $run_response       = static function ( array $fact, array $responses ) use ( $runtime_class ): array {
-	$requests = array();
-	$filter   = static function ( mixed $preempt, array $args, string $url ) use ( &$responses, &$requests ): mixed {
+	$requests         = array();
+	$filter           = static function ( mixed $preempt, array $args, string $url ) use ( &$responses, &$requests ): mixed {
 		$requests[] = $url;
 		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
 		$slug     = (string) ( $query['slug'] ?? '' );
@@ -35,11 +37,12 @@ $run_response       = static function ( array $fact, array $responses ) use ( $r
 			'cookies'  => array(),
 		);
 	};
-	add_filter( 'pre_http_request', $filter, 10, 3 );
+	$transport_filter = static fn (): array => ssi_fixture_url_transport( static fn ( string $url, array $options ) => $filter( new WP_Error( 'unexpected_fixture_request' ), $options, $url ) );
+	add_filter( 'static_site_importer_url_transport', $transport_filter );
 	try {
 		$value = call_user_func( array( $runtime_class, 'value' ), $fact['id'], array( $fact['id'] => $fact ), null, null, true );
 	} finally {
-		remove_filter( 'pre_http_request', $filter, 10 );
+		remove_filter( 'static_site_importer_url_transport', $transport_filter );
 	}
 	$receipts = get_option( 'static_site_importer_external_metric_receipts', array() );
 	return array(
@@ -73,12 +76,13 @@ $run_route_response = static function ( array $fact, array $responses ) use ( $r
 	$admin_user = get_user_by( 'login', 'admin' );
 	if ( $admin_user instanceof WP_User ) {
 		wp_set_current_user( (int) $admin_user->ID ); }
-	add_filter( 'pre_http_request', $filter, 10, 3 );
+	$transport_filter = static fn (): array => ssi_fixture_url_transport( static fn ( string $url, array $options ) => $filter( new WP_Error( 'unexpected_fixture_request' ), $options, $url ) );
+	add_filter( 'static_site_importer_url_transport', $transport_filter );
 	try {
 		$request  = new WP_REST_Request( 'POST', '/ssi/v1/external-metrics/' . rawurlencode( $fact['id'] ) . '/refresh' );
 		$response = rest_do_request( $request );
 	} finally {
-		remove_filter( 'pre_http_request', $filter, 10 );
+		remove_filter( 'static_site_importer_url_transport', $transport_filter );
 	}
 	return array(
 		'http_status' => $response->get_status(),
@@ -261,7 +265,7 @@ $canonicalize     = static function ( mixed $value ) use ( &$canonicalize ): mix
 };
 $canonical_source = wp_json_encode( $canonicalize( $literal_fact['source'] ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 delete_transient( 'ssi_external_metric_source_' . hash( 'sha256', (string) $canonical_source ) );
-$literal_http = static function ( mixed $preempt, array $args, string $url ): mixed {
+$literal_http     = static function ( mixed $preempt, array $args, string $url ): mixed {
 	parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
 	if ( 'https://api.wordpress.org/plugins/info/1.2/' === strtok( $url, '?' ) && 'plugin_information' === ( $query['action'] ?? '' ) && 'block-visibility' === ( $query['slug'] ?? '' ) ) {
 		return array(
@@ -275,7 +279,8 @@ $literal_http = static function ( mixed $preempt, array $args, string $url ): mi
 		); }
 	return $preempt;
 };
-add_filter( 'pre_http_request', $literal_http, 10, 3 );
+$transport_filter = static fn (): array => ssi_fixture_url_transport( static fn ( string $url, array $options ) => $literal_http( new WP_Error( 'unexpected_fixture_request' ), $options, $url ) );
+add_filter( 'static_site_importer_url_transport', $transport_filter );
 try {
 	$literal_content   = do_blocks(
 		$native_markup( $literal_fact, 'p' ) . "\n" . $native_markup( $literal_fact, 'h2' ) . "\n" . $native_markup( $route_fact, 'p' ) . "\n" . $native_markup( $partial_route_fact, 'p' )
@@ -284,7 +289,7 @@ try {
 	$paragraph_literal = do_blocks( $native_markup( $literal_fact, 'p' ) );
 	$heading_literal   = do_blocks( $native_markup( $literal_fact, 'h2' ) );
 } finally {
-	remove_filter( 'pre_http_request', $literal_http, 10 );
+	remove_filter( 'static_site_importer_url_transport', $transport_filter );
 }
 $literal_recovery = $run_response( $literal_fact, array( 'block-visibility' => array( array( 'version' => '3.8.1' ) ) ) );
 $assert( 'v3.8.1' === ( $literal_recovery['value'] ?? null ) && 'fresh' === ( $literal_recovery['receipt']['status'] ?? '' ), 'Literal-fallback outage test restores the producer-declared version source and last-good state.' );

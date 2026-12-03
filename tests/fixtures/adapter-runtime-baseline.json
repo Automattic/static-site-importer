@@ -54,6 +54,8 @@
       "ssi-runtime-smoke/includes/internal-link-runtime.php",
       "ssi-runtime-smoke/includes/external-metric-runtime.php",
       "ssi-runtime-smoke/includes/ip-classifier.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher-native-handle.php",
       "ssi-runtime-smoke/includes/product-grid-runtime.php",
       "ssi-runtime-smoke/includes/product-listing-runtime.php",
       "ssi-runtime-smoke/includes/post-source-route-runtime.php"
@@ -85,6 +87,8 @@
       "ssi-runtime-smoke/includes/internal-link-runtime.php",
       "ssi-runtime-smoke/includes/external-metric-runtime.php",
       "ssi-runtime-smoke/includes/ip-classifier.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher-native-handle.php",
       "ssi-runtime-smoke/includes/product-grid-runtime.php",
       "ssi-runtime-smoke/includes/product-listing-runtime.php",
       "ssi-runtime-smoke/includes/post-source-route-runtime.php"

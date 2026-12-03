@@ -10,7 +10,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Companion runtime projection.
  *
- * @phpstan-type RuntimeFile array{source?:string,classes?:array<string,string>,content?:(callable():string),enqueue?:(callable(string):list<string>),inline_capture?:bool,constants?:list<string>,register?:string,config?:string,late?:int}
+ * @phpstan-type RuntimeFile array{source?:string,classes?:array<string,string>,include_paths?:array<string,string>,content?:(callable():string),enqueue?:(callable(string):list<string>),inline_capture?:bool,constants?:list<string>,register?:string,config?:string,late?:int}
  */
 final class Static_Site_Importer_Companion_Runtimes {
 	/**
@@ -117,7 +117,7 @@ final class Static_Site_Importer_Companion_Runtimes {
 		foreach ( $file['constants'] ?? array() as $name ) {
 			$literals[ $name ] = var_export( constant( $name ), true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Generates PHP source from trusted adapter constants.
 		}
-		$source = strtr( $source, $literals );
+		$source = strtr( $source, $literals + ( $file['include_paths'] ?? array() ) );
 		return ! empty( $file['inline_capture'] ) ? Static_Site_Importer_Capture_Evidence::inline( $source ) : $source;
 	}
 

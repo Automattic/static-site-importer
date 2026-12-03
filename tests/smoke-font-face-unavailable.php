@@ -30,10 +30,17 @@ function wp_parse_url( string $url ) { return parse_url( $url ); } // phpcs:igno
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function sanitize_key( $key ): string { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) ); }
 function sanitize_text_field( $text ): string { return trim( (string) $text ); }
-function wp_remote_retrieve_response_code( $response ): int { return is_array( $response ) ? (int) ( $response['response']['code'] ?? 0 ) : 0; }
-function wp_remote_retrieve_body( $response ): string { return is_array( $response ) ? (string) ( $response['body'] ?? '' ) : ''; }
-/** Serve `$GLOBALS['ssi_font_responses']`; every other URL is unavailable. */
-function wp_safe_remote_get( string $url, array $args ) {
+require_once __DIR__ . '/support/url-fetcher-transport.inc';
+
+function apply_filters( string $hook, $value ) {
+	return match ( $hook ) {
+		'static_site_importer_url_resolved_ips' => array( '1.1.1.1' ),
+		'static_site_importer_url_transport'    => ssi_fixture_url_transport( 'ssi_font_fixture_response' ),
+		default                               => $value,
+	};
+}
+
+function ssi_font_fixture_response( string $url, array $args ) {
 	$body = $GLOBALS['ssi_font_responses'][ $url ] ?? null;
 	return null === $body ? new WP_Error( 'http_request_failed' ) : array(
 		'response' => array( 'code' => 200 ),
