@@ -989,12 +989,13 @@ final class Static_Site_Importer_Route_Link_Rewriter {
 			}
 		}
 		foreach ( $pages as $page ) {
-			$route = self::normalized_route_path( $page['route'] );
-			if ( 'add_to_cart' !== $page['role'] || '' === $route ) {
+			$route     = self::normalized_route_path( $page['route'] );
+			$parameter = $page['product_parameter'] ?? '';
+			if ( 'add_to_cart' !== $page['role'] || '' === $route || '' === $parameter ) {
 				continue;
 			}
 			foreach ( $products as $source_id => $id ) {
-				$routes[ $route . '?' . $page['product_parameter'] . '=' . $source_id ] = wp_make_link_relative( add_query_arg( 'add-to-cart', $id, (string) get_permalink( $cart ) ) );
+				$routes[ $route . '?' . $parameter . '=' . $source_id ] = wp_make_link_relative( add_query_arg( 'add-to-cart', $id, (string) get_permalink( $cart ) ) );
 			}
 		}
 		return $routes;
