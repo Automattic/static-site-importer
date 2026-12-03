@@ -68,7 +68,16 @@ final class Static_Site_Importer_Route_Link_Rewriter {
 				$value  = $parts[1];
 				$suffix = $parts[2];
 			}
-			$route  = self::normalized_route_path( $value );
+			$route = self::normalized_route_path( $value );
+			// A route qualified by one query parameter (`/cart.php?product_id=7`) names its own target, which replaces the query.
+			if ( str_starts_with( $suffix, '?' ) ) {
+				parse_str( (string) wp_parse_url( $suffix, PHP_URL_QUERY ), $query );
+				foreach ( $query as $name => $parameter ) {
+					if ( is_string( $parameter ) && isset( $routes[ $route . '?' . $name . '=' . $parameter ] ) ) {
+						return $is_local ? null : $routes[ $route . '?' . $name . '=' . $parameter ];
+					}
+				}
+			}
 			$target = $routes[ $route ] ?? self::scoped_product_reference( $route, $product_routes );
 			if ( null !== $target ) {
 				$fragment = rawurldecode( (string) ( wp_parse_url( $suffix )['fragment'] ?? '' ) );
@@ -945,10 +954,48 @@ final class Static_Site_Importer_Route_Link_Rewriter {
 			'route' => '/account',
 		);
 		foreach ( $pages as $page ) {
+			if ( 'add_to_cart' === $page['role'] ) {
+				continue;
+			}
 			$route = self::normalized_route_path( $page['route'] );
 			$id    = (int) wc_get_page_id( 'account' === $page['role'] ? 'myaccount' : 'cart' );
 			if ( '' !== $route && $id > 0 ) {
 				$routes[ $route ] = wp_make_link_relative( (string) get_permalink( $id ) );
+			}
+		}
+		return $routes;
+	}
+
+	/**
+	 * Add-to-cart links that name a product by its source id
+	 * (`/cart.php?product_id=7`) add the seeded product through the store's cart.
+	 *
+	 * @param array<int,array{role:string,route:string,product_parameter?:string}> $pages   Store pages from the content index.
+	 * @param array<int,array<string,mixed>>                                         $reports Materialized entity reports.
+	 * @return array<string,string> Query-qualified source routes to local add-to-cart links.
+	 */
+	public static function add_to_cart_routes( array $pages, array $reports ): array {
+		$routes = array();
+		$cart   = function_exists( 'wc_get_page_id' ) ? (int) wc_get_page_id( 'cart' ) : 0;
+		if ( $cart <= 0 ) {
+			return $routes;
+		}
+		$products = array();
+		foreach ( $reports as $report ) {
+			foreach ( $report['products'] ?? array() as $product ) {
+				if ( (int) ( $product['id'] ?? 0 ) > 0 && is_string( $product['source_id'] ?? null ) ) {
+					$products[ $product['source_id'] ] = (int) $product['id'];
+				}
+			}
+		}
+		foreach ( $pages as $page ) {
+			$route     = self::normalized_route_path( $page['route'] );
+			$parameter = $page['product_parameter'] ?? '';
+			if ( 'add_to_cart' !== $page['role'] || '' === $route || '' === $parameter ) {
+				continue;
+			}
+			foreach ( $products as $source_id => $id ) {
+				$routes[ $route . '?' . $parameter . '=' . $source_id ] = wp_make_link_relative( add_query_arg( 'add-to-cart', $id, (string) get_permalink( $cart ) ) );
 			}
 		}
 		return $routes;

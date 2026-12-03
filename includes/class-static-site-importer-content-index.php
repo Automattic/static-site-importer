@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string}>,store_address:array<string,string>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string,product_parameter?:string}>,store_address:array<string,string>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -286,17 +286,30 @@ final class Static_Site_Importer_Content_Index {
 	 * so links to them reach the destination store's own pages.
 	 *
 	 * @param mixed $pages `store_pages` from the content index.
-	 * @return array<int,array{role:string,route:string}>
+	 * An `add_to_cart` route also names the query parameter that identifies the
+	 * product by its catalog `source_id`.
+	 *
+	 * @return array<int,array{role:string,route:string,product_parameter?:string}>
 	 */
 	private static function store_pages( mixed $pages ): array {
 		$valid = array();
 		foreach ( is_array( $pages ) ? $pages : array() as $page ) {
-			$role  = is_array( $page ) && is_string( $page['role'] ?? null ) ? $page['role'] : '';
-			$route = is_array( $page ) && is_string( $page['route'] ?? null ) ? $page['route'] : '';
-			if ( in_array( $role, array( 'cart', 'account' ), true ) && str_starts_with( $route, '/' ) ) {
+			$role      = is_array( $page ) && is_string( $page['role'] ?? null ) ? $page['role'] : '';
+			$route     = is_array( $page ) && is_string( $page['route'] ?? null ) ? $page['route'] : '';
+			$parameter = is_array( $page ) && is_string( $page['product_parameter'] ?? null ) ? $page['product_parameter'] : '';
+			if ( ! str_starts_with( $route, '/' ) ) {
+				continue;
+			}
+			if ( in_array( $role, array( 'cart', 'account' ), true ) ) {
 				$valid[] = array(
 					'role'  => $role,
 					'route' => $route,
+				);
+			} elseif ( 'add_to_cart' === $role && preg_match( '/^[A-Za-z0-9_-]+$/', $parameter ) ) {
+				$valid[] = array(
+					'role'              => $role,
+					'route'             => $route,
+					'product_parameter' => $parameter,
 				);
 			}
 		}

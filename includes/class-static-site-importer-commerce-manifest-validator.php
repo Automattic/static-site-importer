@@ -547,7 +547,7 @@ class Static_Site_Importer_Commerce_Manifest_Validator {
 			if ( '' !== $price_label ) {
 				$summary['price_label'] = $price_label;
 			}
-			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'category_paths', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'brands', 'variants', 'options', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
+			foreach ( array( 'currency', 'sale_price', 'description', 'short_description', 'categories', 'category_paths', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'source_id', 'images', 'tags', 'brands', 'variants', 'options', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
 				if ( array_key_exists( $field, $product ) ) {
 					$summary[ $field ] = $product[ $field ];
 				}
