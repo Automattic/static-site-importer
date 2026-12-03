@@ -11,6 +11,7 @@ import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite } from './studio.mjs';
+import { privateGateEnv } from './gate-env.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -124,7 +125,7 @@ async function main() {
         removeTrees(input);
       }
       const client = captureProvenance(capture).package;
-      const env = { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' };
+      const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' });
       const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env);
       fs.writeFileSync(path.join(dir, 'reimport.log'), imported.stdout + imported.stderr);
       if (imported.status !== 0) throw new Error(importFailure(imported.stderr, path.join(dir, 'reimport.log')));
@@ -138,7 +139,7 @@ async function main() {
       }
       const { command, reportPath, timeoutMs } = compareInvocation(capture, url, client);
       fs.rmSync(reportPath, { force: true });
-      const compared = await run('npx', command, process.env, timeoutMs);
+      const compared = await run('npx', command, env, timeoutMs);
       fs.writeFileSync(path.join(dir, 'compare.log'), compared.stdout + compared.stderr);
       if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${path.join(dir, 'compare.log')})`);
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${path.join(dir, 'compare.log')}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);

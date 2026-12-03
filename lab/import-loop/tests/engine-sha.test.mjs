@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -28,18 +28,20 @@ test('import measures merged trunk commits or an explicit SHA with the same SSI 
 
   const runner = join(dir, 'runner');
   const capture = join(dir, 'capture');
-  mkdirSync(join(runner, 'gates'), { recursive: true });
+  // The loop tools may be reached through a symlinked workspace.
+  mkdirSync(join(dir, 'tools', 'gates'), { recursive: true });
+  symlinkSync(join(dir, 'tools'), runner);
   mkdirSync(capture);
-  for (const file of ['import-step.sh', 'repos.json', 'compare-client.json']) cpSync(join(tools, file), join(runner, file));
-  writeFileSync(join(runner, 'gh'), '#!/bin/bash\ncase "$1" in auth) echo token ;; api) echo fixture.tgz ;; *) exit 1 ;; esac\n', { mode: 0o755 });
+  for (const file of ['import-step.sh', 'gate-env.mjs', 'repos.json', 'compare-client.json']) cpSync(join(tools, file), join(runner, file));
+  writeFileSync(join(runner, 'gh'), '#!/bin/bash\ncase "$1" in api) test "$GH_TOKEN" = fixture-token && echo fixture.tgz ;; *) exit 1 ;; esac\n', { mode: 0o755 });
   // A kept capture made by the latest release with compare-client.json's
   // options is current: the import step re-imports it without capturing again.
   const { capture_options: captureOptions } = JSON.parse(readFileSync(join(runner, 'compare-client.json')));
   writeFileSync(join(capture, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation', version: '0.42.0', package: 'fixture.tgz' }, captureOptions: { acquisition: 'browser', ...captureOptions } }));
   writeFileSync(join(runner, 'ssi-release.sh'), 'touch "$1"; echo v1.0.0\n');
-  writeFileSync(join(runner, 'gates/reimport.sh'), 'set -eu\ntest -f "$SSI_ZIP"\nmkdir -p "$3"\ncp "$1/VERSION" "$3/measured"\necho http://localhost:1234\n');
+  writeFileSync(join(runner, 'gates/reimport.sh'), 'set -eu\ntest -f "$SSI_ZIP"\ntest -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}"\ncase "$HOME" in "$(dirname "$3")"/.gate-home-*) ;; *) exit 1 ;; esac\nmkdir -p "$3"\ncp "$1/VERSION" "$3/measured"\necho http://localhost:1234\n');
   const run = (pass, sha) => spawnSync('bash', [join(runner, 'import-step.sh'), 'https://example.com', join(dir, pass), capture, clone, ...(sha ? [sha] : [])], {
-    encoding: 'utf8', env: { ...process.env, PATH: `${runner}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: join(dir, `${pass}.json`) },
+    encoding: 'utf8', env: { ...process.env, GH_TOKEN: 'fixture-token', GITHUB_TOKEN: 'fixture-token', PATH: `${runner}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: join(dir, `${pass}.json`) },
   });
   const measure = (pass, sha, expected, code) => {
     const result = run(pass, sha);

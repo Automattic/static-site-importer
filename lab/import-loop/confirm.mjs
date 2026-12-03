@@ -18,16 +18,14 @@
 // --issue confirms one tracked issue's pull requests: the loop runs it per Cook,
 // as soon as that Cook settles, so a fix merges without waiting for the pass's
 // slowest Cook. --uncooked 1 confirms the tracked issues no Cook works this
-// pass, alongside the Cooks. `merge` is every confirmed, ready PR at the head
-// checked here; with --merge 1 each merges once its checks are green, at that
-// head (Homeboy `git pr merge-when-green`). A confirmed draft (an incomplete
-// Cook that a later pass finished) is marked ready, since confirm just proved
-// it; an unconfirmed draft waits.
+// pass, alongside the Cooks. Confirmed drafts are marked ready for review.
+// `merge` is the confirmed, ready PRs with member approval at the checked
+// head; with --merge 1 each can merge at that SHA once its checks are green.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, collateralAtHead, gh, linkedPullRequests, mergedHead, repoClone } from './lib.mjs';
+import { args, canMergeHead, cellsAtHead, checkHeads, collateralAtHead, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote } from './corpus-check.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
@@ -47,7 +45,8 @@ const log = (...parts) => console.error('[confirm]', ...parts);
 process.env.PREDICATE_CAPTURE = triage.reimport.capture;
 const verdicts = new Map();
 const cooked = new Set((triage.cook_items || []).map((cook) => cook.issue_url));
-const linked = new Map(triage.tracked.map((item) => [item, linkedPullRequests(item.issue_url)]));
+const allowlist = trustedAccounts();
+const linked = new Map(triage.tracked.map((item) => [item, linkedPullRequests(item.issue_url, allowlist)]));
 const chosen = triage.tracked.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
 // A pull request linked to several findings is judged on all of them.
 const prs = new Set(chosen.flatMap((item) => linked.get(item).map((pr) => pr.url)));
@@ -59,7 +58,7 @@ await checkHeads(scope.flatMap((item) => repos[item.repo]?.candidate && clones[i
   : []));
 for (const item of scope) {
   for (const pr of linked.get(item)) {
-    const verdict = verdicts.get(pr.url) || { head: pr.headRefOid, github: pr.github, number: pr.number, draft: pr.isDraft, failing: [], reasons: [], warnings: [] };
+    const verdict = verdicts.get(pr.url) || { head: pr.headRefOid, github: pr.github, number: pr.number, failing: [], reasons: [], warnings: [] };
     verdicts.set(pr.url, verdict);
     const candidate = repos[item.repo]?.candidate;
     if (candidate && clones[item.repo] && triage.bases?.[item.repo]) verdict.at = { item, pr, at: headAt(item) };
@@ -100,10 +99,18 @@ const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.leng
 // next triage reads it and reworks the head on its branch.
 for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, f.corpus, f.baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `Import loop confirmed this head \`${c.head.slice(0, 8)}\` as incremental progress on ${triage.url}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${c.warnings.map((w) => `- \`${w}\``).join('\n')}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
-for (const [pr, v] of entries.filter(([, v]) => v.draft && !v.failing.length && !v.reasons.length)) { gh('pr', 'ready', pr); v.draft = false; }
-const merge = entries.filter(([, v]) => !v.failing.length && !v.reasons.length && !v.draft).map(([, v]) => ({ github: v.github, number: v.number, sha: v.head }));
+const merge = [];
 const merged = [];
-for (const pr of args.merge ? merge : []) {
+for (const [url, v] of entries) {
+  if (v.failing.length || v.reasons.length) continue;
+  // Check the live head before changing review state or handing it to the CI waiter.
+  const review = JSON.parse(gh('pr', 'view', url, '--json', 'reviews,headRefOid,isDraft'));
+  if (review.headRefOid !== v.head) { log(url, 'head changed since confirmation'); continue; }
+  if (review.isDraft) gh('pr', 'ready', url);
+  if (!canMergeHead(v.head, review)) { log(url, 'waiting for member approval of the confirmed head'); continue; }
+  const pr = { github: v.github, number: v.number, sha: v.head };
+  merge.push(pr);
+  if (!args.merge) continue;
   try {
     execFileSync('homeboy', ['git', 'pr', 'merge-when-green', '--repo', pr.github, '--number', String(pr.number), '--sha', pr.sha, '--wait-seconds', '3600'], { stdio: ['ignore', 'ignore', 'inherit'], timeout: 65 * 60 * 1000 });
     merged.push(`${pr.github}#${pr.number}`);

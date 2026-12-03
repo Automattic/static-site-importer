@@ -10,19 +10,21 @@ const repo = path.resolve(new URL('../../..', import.meta.url).pathname);
 const gate = path.join(repo, 'lab', 'import-loop', 'gates', 'reimport.sh');
 
 // A stand-in Studio CLI (IMPORT_LOOP_STUDIO, the seam studio.sh runs): `site
-// create --from` records its arguments and the plugin zip it was given, leaves
-// what FAKE_IMPORT_MODE names, and serves an index.php that mimics
+// create` serves a blank site; `wp plugin install` records the candidate zip
+// and `wp static-site-importer import` leaves what FAKE_IMPORT_MODE names.
+// The server uses an index.php that mimics
 // wp_maintenance() from `php -S`; `site status` reports the URL; `site stop`
 // and `site delete` stop the server.
 const FAKE_STUDIO = `#!/usr/bin/env bash
 set -eu
-cmd="$1 $2"; shift 2
-path=''; from=''; zip=''; args=("$@")
+cmd="$1 $2"
+path=''
+if [ "$1" = wp ]; then path=\${2#--path=}; fi
+shift 2
+args=("$@")
 while [ $# -gt 0 ]; do
   case $1 in
     --path) path=$2; shift ;; --path=*) path=\${1#--path=} ;;
-    --from) from=$2; shift ;;
-    --static-site-importer-path) zip=$2; shift ;;
   esac
   shift
 done
@@ -30,16 +32,8 @@ echo "$cmd \${args[*]}" >> "$FAKE_STUDIO_LOG"
 case $cmd in
   'site create')
     [ ! -e "$path" ] || { echo "directory not empty" >&2; exit 1; }
-    [ -f "$from/capture-receipt.json" ] || { echo "expected --from <capture>" >&2; exit 1; }
     mkdir -p "$path"
-    unzip -q "$zip" -d "$path/plugin"
     printf '%s\\n' "\${args[@]}" > "$path/.fake-create-args"
-    case \${FAKE_IMPORT_MODE:-} in
-      maintenance) echo '<?php $upgrading = 1; ?>' > "$path/.maintenance" ;;
-      maintenance-screen) touch "$path/.fake-maintenance-screen" ;;
-      failed) echo '{"code":"static_site_importer_import_failed"}'; exit 1 ;;
-      quality) echo '{"code":"static_site_importer_quality_failed"}'; quality=1 ;;
-    esac
     cat > "$path/index.php" <<'PHP'
 <?php
 if ( file_exists( __DIR__ . '/.fake-maintenance-screen' ) ) { http_response_code( 503 ); header( 'Retry-After: 600' ); echo 'Maintenance'; return; }
@@ -49,12 +43,25 @@ PHP
     python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' php -S "127.0.0.1:$port" -t "$path" > /dev/null 2>&1 < /dev/null &
     echo $! > "$path/.fake-server.pid"; echo "$port" > "$path/.fake-port"
     for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.1; done
-    echo '{"status":"imported"}'
-    echo "Site URL:  http://localhost:$port"
-    exit \${quality:-0} ;;
+    echo "Site URL:  http://localhost:$port" ;;
+  'wp --path='*)
+    case "\${args[0]} \${args[1]}" in
+      'plugin install') unzip -q "\${args[2]}" -d "$path/plugin" ;;
+      'static-site-importer import')
+        request=\${args[2]#--request=}
+        test -f "$(dirname "$request")/capture/capture-receipt.json"
+        cp "$request" "$path/.fake-request.json"
+        case \${FAKE_IMPORT_MODE:-} in
+          maintenance) echo '<?php $upgrading = 1; ?>' > "$path/.maintenance" ;;
+          maintenance-screen) touch "$path/.fake-maintenance-screen" ;;
+          failed) echo '{"code":"static_site_importer_import_failed"}'; exit 1 ;;
+          quality) echo '{"code":"static_site_importer_quality_failed"}'; exit 1 ;;
+        esac
+        echo '{"status":"imported"}' ;;
+    esac ;;
   'site status') [ -f "$path/.fake-port" ] || exit 1; printf 'Loading site…\\n{\\n  "siteUrl": "http://127.0.0.1:%s/"\\n}\\n' "$(cat "$path/.fake-port")" ;;
   'site stop' | 'site delete') [ -f "$path/.fake-server.pid" ] && kill -- "-$(cat "$path/.fake-server.pid")" 2> /dev/null; [ -d "$path" ] || exit 1 ;;
-  'site start' | 'wp --path='*) ;;
+  'site start') ;;
   *) echo "unexpected: $cmd" >&2; exit 1 ;;
 esac
 `;
@@ -99,6 +106,7 @@ function runReimport(f, env, inspect) {
   if (fs.existsSync(pidFile)) try { process.kill(-Number(fs.readFileSync(pidFile, 'utf8'))); } catch {}
   const read = (file) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   run.createArgs = read(path.join(f.site, '.fake-create-args'))?.trim().split('\n') ?? null;
+  run.request = JSON.parse(read(path.join(f.site, '.fake-request.json')) ?? 'null');
   run.calls = read(f.log)?.trim().split('\n') ?? [];
   run.slot = read(path.join(f.site, 'plugin', 'static-site-importer', 'vendor', 'automattic', 'blocks-engine-php-transformer', 'VERSION'));
   run.classmap = read(path.join(f.site, 'plugin', 'static-site-importer', 'vendor', 'composer', 'autoload_classmap.php'));
@@ -149,7 +157,10 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.equal(run.status, 0, run.stderr);
   // An earlier site at the path is dropped from Studio before it is created again.
   assert.ok(run.calls.findIndex((call) => call.startsWith('site delete')) < run.calls.findIndex((call) => call.startsWith('site create')));
-  assert.deepEqual(run.createArgs.filter((arg) => arg.startsWith('--')), ['--path', '--from', '--static-site-importer-path', '--skip-browser']);
+  assert.deepEqual(run.createArgs.filter((arg) => arg.startsWith('--')), ['--path', '--skip-browser', '--skip-log-details']);
+  assert.deepEqual(run.request.source, { type: 'files', ref: 'request-bundle:capture' });
+  assert.equal(run.request.client_script_policy, 'inert');
+  assert.equal(run.request.client_script_isolated, undefined);
   assert.equal(run.slot, 'candidate\n', 'the candidate transformer fills the vendor slot');
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
 });

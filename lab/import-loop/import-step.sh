@@ -25,8 +25,6 @@ set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
 host=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$url")
-GITHUB_TOKEN=$(gh auth token)
-export GITHUB_TOKEN
 mkdir -p "$(dirname "$pass")"
 
 # This slug's earlier passes left their Studio sites running; stop them. Other
@@ -62,8 +60,8 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
   first="$pass-capture"
   rm -rf "$first-source"
   capture_args=(--producer-package "$package"); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
-  npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
-    "${capture_args[@]}" 2>&1 | tee "$first.log" >&2 || true
+  capture_source() { node "$here/gate-env.mjs" "$pass" npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@"; }
+  capture_source 2>&1 | tee "$first.log" >&2 || true
   # The client names the capture after the site's host and path.
   receipts=("$first-source"/*/capture-receipt.json)
   kept=$(dirname "${receipts[0]}")
@@ -77,8 +75,7 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
     before=$(missing)
     [ "$before" -gt 0 ] || break
     echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
-    npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" \
-      "${capture_args[@]}" --resume 2>&1 | tee -a "$first.log" >&2 || true
+    capture_source --resume 2>&1 | tee -a "$first.log" >&2 || true
     [ "$(missing)" -lt "$before" ] || break
   done
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
@@ -96,7 +93,7 @@ git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 tag=$(bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
 ln -s "$capture" "$pass/source/$host"
 
-site_url=$(SSI_ZIP="$pass/static-site-importer.zip" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) ||
+site_url=$(SSI_ZIP="$pass/static-site-importer.zip" node "$here/gate-env.mjs" "$pass" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) ||
   { tail -c 2000 "$pass/reimport.log" >&2; exit 1; }
 [ -n "$site_url" ] || { echo "re-import produced no site URL" >&2; exit 1; }
 jq -n --arg url "$url" --arg site "$pass/site" --arg site_url "$site_url" --arg log "$pass/reimport.log" --arg source "$pass/source" \

@@ -18,6 +18,10 @@ bin=${IMPORT_LOOP_STUDIO:-$here/../../.studio-cli/node_modules/wp-studio/dist/cl
 [ -e "$bin" ] || { echo "studio_missing: no Studio CLI at $bin; run tools.sh, or npm install --prefix $(cd "$here/../.." && pwd)/.studio-cli wp-studio@latest, or set IMPORT_LOOP_STUDIO" >&2; exit 127; }
 home=${IMPORT_LOOP_STUDIO_HOME:-$(node -p 'require("os").userInfo().homedir')/.import-loop-studio}
 mkdir -p "$home"
+# Studio (including its PHP server and WP-CLI) never needs GitHub auth.
+while IFS= read -r key; do
+  case "$key" in GH_* | GITHUB_TOKEN | GITHUB_ENTERPRISE_TOKEN | XDG_CONFIG_HOME) unset "$key" ;; esac
+done < <(compgen -e)
 export HOME=$home
 case $bin in
   *.mjs | *.js) exec node "$bin" "$@" ;;
