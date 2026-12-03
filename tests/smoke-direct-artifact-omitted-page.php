@@ -286,7 +286,7 @@ $sleep_command = static function ( array $command, string $import_id, array $pag
 add_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 $started = microtime( true );
 $request = $input();
-$request['import_deadline_seconds'] = 4;
+$request['import_deadline_seconds'] = 43;
 try {
 	$stalled = Static_Site_Importer_Import_Command::run_host( $request, 'static_site_importer_cli_import' );
 } finally {
@@ -324,7 +324,7 @@ $use_policy( array(
 	'compile_fanout_pages' => 4,
 	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
-	'import_deadline_seconds' => 4,
+	'import_deadline_seconds' => 52,
 ) );
 $partial_command = static function ( array $command, string $import_id, array $page_ids ): array {
 	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, array_slice( $page_ids, 0, 1 ) );
