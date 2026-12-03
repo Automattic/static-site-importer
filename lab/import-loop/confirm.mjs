@@ -14,18 +14,19 @@
 // Usage: node confirm.mjs --triage <triage.json> --blocks-engine <clone> --work <dir>
 //          [--issue <url> | --uncooked 1] [--merge 1] [--corpus <dir> [--corpus-sites a,b]]
 // Output: {confirmed:[{pr, head}], refuted:[{pr, head, cells}], unconfirmed:[{pr, head, reason}],
-//          merge:[{github, number, sha}], merge_count, merged:[github#number], confirm_path}
+//          merge:[{github, number, sha}], merge_count, landing:[{pr, head, state, reason, ...}],
+//          merged:[github#number], confirm_path}
 // --issue confirms one tracked issue's pull requests: the loop runs it per Cook,
 // as soon as that Cook settles, so a fix merges without waiting for the pass's
 // slowest Cook. --uncooked 1 confirms the tracked issues no Cook works this
 // pass, alongside the Cooks. Confirmed drafts are marked ready for review.
 // `merge` is the confirmed, ready PRs with member approval at the checked
-// head; with --merge 1 each can merge at that SHA once its checks are green.
+// head; with --merge 1 Homeboy lands those with a recorded Cook publication.
 
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canMergeHead, cellsAtHead, checkHeads, collateralAtHead, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
+import { args, canMergeHead, cellsAtHead, checkHeads, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio } from './studio.mjs';
@@ -39,9 +40,10 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 for (const required of ['triage', 'blocks-engine', 'work']) if (!args[required]) throw new Error(`confirm_argument_missing: --${required}`);
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
 const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
-const compareClient = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
 const runsRoot = path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
-const clones = { 'blocks-engine': args['blocks-engine'], 'static-site-importer': repoClone(repos['static-site-importer'].github, runsRoot), [compareClient.owner_repo]: repoClone(repos[compareClient.owner_repo].github, runsRoot) };
+const clones = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [
+  name, name === 'blocks-engine' ? args['blocks-engine'] : repoClone(repo.github, runsRoot),
+]));
 const log = (...parts) => console.error('[confirm]', ...parts);
 
 // One pull request can fix several tracked findings: it is confirmed only
@@ -119,28 +121,89 @@ const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.leng
 // next triage reads it and reworks the head on its branch.
 for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, f.corpus, f.baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `Import loop confirmed this head \`${c.head.slice(0, 8)}\` as incremental progress on ${triage.url}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${c.warnings.map((w) => `- \`${w}\``).join('\n')}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
-const merge = [];
-const merged = [];
-for (const [url, v] of entries) {
-  if (v.failing.length || v.reasons.length) continue;
-  // Check the live head before changing review state or handing it to the CI waiter.
-  const review = JSON.parse(gh('pr', 'view', url, '--json', 'reviews,headRefOid,isDraft'));
-  if (review.headRefOid !== v.head) { log(url, 'head changed since confirmation'); continue; }
-  if (review.isDraft) gh('pr', 'ready', url);
-  if (!canMergeHead(v.head, review)) { log(url, 'waiting for member approval of the confirmed head'); continue; }
-  const pr = { github: v.github, number: v.number, sha: v.head };
-  merge.push(pr);
-  if (!args.merge) continue;
+// Batch landing returns structured outcomes even when some children did not
+// merge (nonzero exit). Read stdout before treating a command failure as a blocker.
+function homeboy(argv, timeout) {
+  const run = spawnSync('homeboy', argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20, timeout });
   try {
-    execFileSync('homeboy', ['git', 'pr', 'merge-when-green', '--repo', pr.github, '--number', String(pr.number), '--sha', pr.sha, '--wait-seconds', '3600'], { stdio: ['ignore', 'ignore', 'inherit'], timeout: 65 * 60 * 1000 });
-    merged.push(`${pr.github}#${pr.number}`);
-  } catch (error) {
-    log(`not merged: ${pr.github}#${pr.number} (exit ${error.status})`);
+    const result = JSON.parse(run.stdout);
+    return { data: result.data, reason: result.diagnostics?.message ?? result.data?.failure?.summary ?? result.summary };
+  } catch {
+    return { reason: run.error?.message ?? `unexpected Homeboy output (exit ${run.status ?? run.signal})` };
   }
 }
 
+function landingOutcome(child) {
+  if (child.merged === true && child.state === 'merged') return { state: 'merged' };
+  // Homeboy currently ends observation with `blocked` on deadline expiry.
+  // Keep the last observation in that case, and retain the raw terminal reason.
+  const deadline = child.operator_reason === 'landing observation deadline exceeded';
+  const event = child.events?.findLast((e) => ['waiting', 'repair', 'blocked'].includes(e.action)
+    && !(deadline && e.action === 'blocked' && e.detail?.reason === child.operator_reason));
+  if (child.state === 'repair_requested' || (deadline && (event?.action === 'repair' || event?.detail?.reason === 'Cook repair already queued'))) {
+    return { state: 'repair_requested', reason: event?.detail?.feedback ?? event?.detail?.reason ?? child.operator_reason };
+  }
+  if ((deadline && event?.action === 'waiting') || child.state === 'waiting') {
+    return { state: 'waiting', reason: event?.detail?.reason ?? child.operator_reason };
+  }
+  return { state: 'blocked', reason: child.operator_reason ?? 'landing did not report a merge' };
+}
+
+const merge = [];
+const landing = [];
+const children = [];
+for (const { pr, head } of confirmed) {
+  const { github, number } = verdicts.get(pr);
+  const outcome = { pr, head };
+  if (args.merge) landing.push(outcome);
+  // Check the live head before changing review state or handing it to Homeboy.
+  const review = JSON.parse(gh('pr', 'view', pr, '--json', 'reviews,headRefOid,isDraft'));
+  if (review.headRefOid !== head) {
+    Object.assign(outcome, { state: 'waiting', reason: 'head changed since confirmation' });
+    if (!args.merge) log(pr, outcome.reason);
+    continue;
+  }
+  if (review.isDraft) gh('pr', 'ready', pr);
+  if (!canMergeHead(head, review)) {
+    Object.assign(outcome, { state: 'waiting', reason: 'waiting for member approval of the confirmed head' });
+    if (!args.merge) log(pr, outcome.reason);
+    continue;
+  }
+  merge.push({ github, number, sha: head });
+  if (!args.merge) continue;
+  // PR history covers both this pass's Cook and an earlier Cook on an uncooked
+  // finding, including rework whose task URL was the PR instead of the issue.
+  const history = homeboy(['agent-task', 'history', '--task-url', pr], 30_000);
+  const cook = history.data?.entries?.find((entry) => entry.pr_url === pr && entry.outcome === 'published' && entry.cook_id);
+  if (!cook) {
+    Object.assign(outcome, { state: 'blocked', reason: history.reason ?? 'no recorded Cook publication for this PR' });
+    continue;
+  }
+  outcome.cook_id = cook.cook_id;
+  children.push(outcome);
+}
+
+if (children.length) {
+  const transport = args['notification-transport'] ?? process.env.HOMEBOY_NOTIFICATION_TRANSPORT;
+  const route = args['notification-route'] ?? process.env.HOMEBOY_NOTIFICATION_ROUTE;
+  const batch = homeboy(['agent-task', 'batch-land', '--required-check', CORPUS_CONTEXT,
+    ...children.flatMap(({ pr, cook_id }) => ['--child', `${cook_id}=${pr}`]),
+    ...(transport && route ? ['--notification-transport', transport, '--notification-route', route] : []),
+  ], 65 * 60_000);
+  for (const outcome of children) {
+    const child = batch.data?.children?.find((c) => c.pr === outcome.pr && c.cook_id === outcome.cook_id);
+    Object.assign(outcome, child ? { ...landingOutcome(child), operator_reason: child.operator_reason, events: child.events }
+      : { state: 'blocked', reason: batch.reason ?? 'Homeboy did not report an outcome for this child' });
+  }
+}
+const merged = landing.filter((outcome) => outcome.state === 'merged').map(({ pr }) => {
+  const { github, number } = verdicts.get(pr);
+  return `${github}#${number}`;
+});
+for (const { pr, state, reason } of landing) log(pr, state, reason ?? '');
+
 fs.mkdirSync(args.work, { recursive: true });
 const confirm_path = path.join(args.work, 'confirm.json');
-const output = { confirmed, refuted, unconfirmed, corpus: corpus.summary, progress: triage.progress, confirmed_count: confirmed.length, refuted_count: refuted.length, merge, merge_count: merge.length, merged, confirm_path };
+const output = { confirmed, refuted, unconfirmed, corpus: corpus.summary, progress: triage.progress, confirmed_count: confirmed.length, refuted_count: refuted.length, merge, merge_count: merge.length, landing, merged, confirm_path };
 fs.writeFileSync(confirm_path, JSON.stringify(output, null, 2));
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify(output));

@@ -8,7 +8,7 @@ The scripts in this directory implement the import loop: capture a site, re-impo
 
 Only allowlisted issues are adopted by signature. Only allowlisted authors' same-repository PRs are fetched for candidate checks or receive a corpus replay status. Cook guidance is limited to comments from allowlisted accounts and repository organization members or owners; imported-site evidence is untrusted data.
 
-A confirmed draft is marked ready for review. A repository organization member or owner must approve the exact confirmed head SHA before the loop will attempt to merge it with green checks. A new head needs fresh confirmation and approval. Use GitHub branch protection if approval must also be enforced for merges outside the loop or for reviews revoked while CI is running.
+A confirmed draft is marked ready for review. A repository organization member or owner must approve the exact confirmed head SHA before the loop hands it to Homeboy for landing. If Homeboy updates the base or a Cook repairs the PR during landing, the resulting head must pass its own checks. Use GitHub branch protection to enforce approval through merge, including after a head changes or a review is revoked. See the [landing contract](../../docs/lab/import-loop.md#the-confirm-step-confirmmjs).
 
 Gate imports use the default inert script policy and do not inherit GitHub CLI credentials. Studio uses its own registry home; keep `IMPORT_LOOP_STUDIO_HOME`, if set, separate from your login home. Browser checks visit imported front-end routes without the editor session.
 
