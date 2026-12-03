@@ -1215,8 +1215,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
-		// Date archives keep their source routes, which the runtime serves natively.
-		foreach ( array_keys( self::date_archive_routes( (array) ( $state['plan'] ?? array() ) ) ) as $source_route ) {
+		// Only date archive routes accepted at write time are served by the runtime.
+		foreach ( array_keys( (array) get_option( 'static_site_importer_date_archive_routes', array() ) ) as $source_route ) {
 			$routes[ $source_route ] = user_trailingslashit( $source_route );
 		}
 		$product_routes = array();
@@ -2121,6 +2121,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			// An owner-kept synthetic parent has no source document, only its route.
 			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( empty( $page['synthetic'] ) ? '/' . Static_Site_Importer_Source_Route::public_source_route( $page['source_path'] ) : (string) $page['route']['path'] );
 			if ( '' !== $route ) {
+				$claim = Static_Site_Importer_Route_Occupant::source_claim( $route );
+				if ( isset( $claim['diagnostic'] ) ) {
+					$state['diagnostics'][] = $claim['diagnostic'];
+					continue;
+				}
 				$routes[ $id ] = $route;
 			}
 		}
@@ -2146,6 +2151,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 */
 	public static function serve_date_archive_routes( array &$state ): bool {
 		$routes = self::date_archive_routes( $state['plan'] );
+		foreach ( $routes as $path => $query ) {
+			$claim = Static_Site_Importer_Route_Occupant::source_claim( $path, 0, $query );
+			if ( isset( $claim['diagnostic'] ) ) {
+				$state['diagnostics'][] = $claim['diagnostic'];
+				unset( $routes[ $path ] );
+			}
+		}
 		$before = get_option( 'static_site_importer_date_archive_routes', array() );
 		if ( $routes === $before ) {
 			return true;

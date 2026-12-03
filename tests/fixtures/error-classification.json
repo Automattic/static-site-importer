@@ -501,7 +501,6 @@
     "static_site_importer_redirect_export_unproven": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_redirect_inventory_incomplete": { "class": "operational", "owning_layer": "static-site-importer" },
     "static_site_importer_redirect_owner_conflict": { "class": "integrity", "owning_layer": "static-site-importer" },
-    "static_site_importer_redirect_route_occupied": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_redirect_scope_missing": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_redirection_response_invalid": { "class": "integrity", "owning_layer": "wordpress" },
     "static_site_importer_redirection_setup_failed": { "class": "operational", "owning_layer": "wordpress" },

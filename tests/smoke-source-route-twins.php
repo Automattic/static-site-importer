@@ -3,6 +3,7 @@
 require_once __DIR__ . '/fixtures/direct-import-harness.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/redirection/class-static-site-importer-redirection-materializer.php';
 class WP {
+	public string $matched_rule = '';
 	public function parse_request() {}
 	public function query_posts() {}
 	public function handle_404() {}
