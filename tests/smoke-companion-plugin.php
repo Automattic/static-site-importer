@@ -91,6 +91,9 @@ if ( ! function_exists( 'is_wp_error' ) ) {
 
 if ( ! function_exists( 'apply_filters' ) ) {
 	function apply_filters( string $hook, mixed $value ): mixed {
+		foreach ( $GLOBALS['ssi_companion_registered_filters'][ $hook ] ?? array() as list( $callback ) ) {
+			$value = $callback( $value );
+		}
 		$filter = $GLOBALS['ssi_companion_filters'][ $hook ] ?? null;
 		return is_callable( $filter ) ? $filter( $value ) : $value;
 	}
@@ -327,6 +330,7 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-companio
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-report-diagnostics.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-prepared-plan-application.php';
 
@@ -1401,7 +1405,7 @@ $grid_runtime_file = WP_PLUGIN_DIR . '/ssi-example-site/includes/product-grid-ru
 $grid_process      = proc_open(
 	// The runtime is loaded twice: a second copy (SSI's own, or a second
 	// companion) must stand down rather than fill each slot again.
-	array( PHP_BINARY, '-r', $grid_bootstrap, $grid_runtime_file, dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php' ),
+	array( PHP_BINARY, '-r', $grid_bootstrap, $grid_runtime_file, dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php' ),
 	array(
 		1 => array( 'pipe', 'w' ),
 		2 => array( 'pipe', 'w' ),

@@ -36,7 +36,7 @@ require dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-materia
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-stylesheet-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {

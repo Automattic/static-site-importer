@@ -40,10 +40,12 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'report_key'               => 'product_seeding',
 			'waiver_arg'               => 'allow_missing_woocommerce',
 			'missing_quality_count'    => 'commerce_dependency_failures',
-			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_woo_products_manifest' ),
+			'validator'                => array( Static_Site_Importer_Product_Manifest_Validator::class, 'validate' ),
 			'materializer'             => array( self::class, 'seed' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-rollback/v1',
+			'binding_entity_callback'  => array( self::class, 'prepare_binding_entity' ),
+			'binding_receipt_callback' => array( self::class, 'decorate_binding_receipt' ),
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
 			'report_callback'          => array( self::class, 'new_report' ),
@@ -1151,7 +1153,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( '' !== $theme_dir ) {
 			// The import's media path owns plan images: it admits validated SVG
 			// and keys identity so page content later reuses this attachment.
-			require_once __DIR__ . '/class-static-site-importer-media-library-materializer.php';
+			require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-media-library-materializer.php';
 			$media = Static_Site_Importer_Media_Library_Materializer::plan_image_attachment( $theme_dir, $target_path, $bytes, $alt, is_array( $resolved['record'] ?? null ) ? $resolved['record'] : null );
 			if ( $media['id'] <= 0 ) {
 				return 0;
@@ -1168,7 +1170,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			return 0;
 		}
 		// Uploads are served from the site origin: only inert bytes become one.
-		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+		require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-inert-asset-policy.php';
 		$bytes = Static_Site_Importer_Inert_Asset_Policy::published_bytes( $bytes, $filename );
 		if ( is_wp_error( $bytes ) ) {
 			return 0;
@@ -1416,5 +1418,23 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			return $assigned;
 		}
 		return false === $assigned ? new WP_Error( 'static_site_importer_product_category_assignment_failed', 'WooCommerce product categories could not be assigned.' ) : true;
+	}
+
+	/** Carry the captured purchase form into the native binding. */
+	public static function prepare_binding_entity( array $entity, array $binding ): array {
+		if ( 'commerce_add_to_cart_form' === ( $binding['role'] ?? '' ) ) {
+			$entity                      = array_merge( $entity, $binding['product_form_fallback'] ?? array() );
+			$entity['entity_kind']       = 'add_to_cart_form';
+			$entity['variation_wording'] = Static_Site_Importer_Product_Field_Blocks::variation_wording( $binding['search_block_markup'] );
+		}
+		return $entity;
+	}
+
+	/** Carry provider presentation evidence with the binding. */
+	public static function decorate_binding_receipt( array $record, array $entity ): array {
+		if ( 'commerce_add_to_cart_form' === $record['role'] ) {
+			$record['product_presentation'] = Static_Site_Importer_Product_Presentation::capture( $entity );
+		}
+		return $record;
 	}
 }

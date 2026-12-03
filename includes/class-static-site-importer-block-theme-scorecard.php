@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+
 /** Read-only measurements of theme structure and content. */
 final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Diagnostic type of a failing scorecard check. */
@@ -74,7 +76,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * The source's page types as the import's site plan materialized them:
 	 * each plan page's route, post type and slug, the taxonomy archives bound
 	 * to native terms, and the listing routes WordPress serves natively (the
-	 * posts index from Reading settings, WooCommerce's shop page).
+	 * posts index from Reading settings and provider-owned archives).
 	 *
 	 * @param array<string,mixed> $report Finalized import report.
 	 * @return array<string,mixed>
@@ -114,10 +116,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		if ( function_exists( 'get_option' ) && in_array( 'post', $types, true ) ) {
 			$plan['posts_index'] = 'posts' === get_option( 'show_on_front' ) ? '/' : $page_path( get_option( 'page_for_posts' ) );
 		}
-		if ( function_exists( 'get_option' ) && in_array( 'product', $types, true ) ) {
-			$plan['shop'] = $page_path( get_option( 'woocommerce_shop_page_id' ) );
-		}
-		return $plan;
+		return Static_Site_Importer_Entity_Materializer_Registry::filter( 'scorecard_listing_routes', $plan, $types, $page_path );
 	}
 
 	/**

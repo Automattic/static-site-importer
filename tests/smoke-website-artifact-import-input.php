@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 }
 function __( string $message ): string { return $message; }
-function apply_filters( string $hook, $value, ...$args ) { return $value; }
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
 if ( ! function_exists( 'sanitize_text_field' ) ) {
 	function sanitize_text_field( $value ) {

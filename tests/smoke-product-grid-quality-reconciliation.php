@@ -34,6 +34,7 @@ if ( ! function_exists( 'wp_json_encode' ) ) {
 
 require_once ABSPATH . 'includes/class-static-site-importer-form-fallback-contract.php';
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projection.php';
 require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';
@@ -56,12 +57,8 @@ $persisted_content  = '<!-- wp:heading --><h2>Shop</h2><!-- /wp:heading -->' . $
 $page_hash          = hash( 'sha256', $persisted_content );
 $materialized_hash  = hash( 'sha256', $replacement_markup );
 $binding_identity   = hash( 'sha256', 'commerce-product-grid-binding' );
-// The page-and-selector identity derivation is part of this contract. On the
-// pre-fix codebase the derivation does not exist yet, so the receipt carries no
-// joining identity and every reconciliation assertion below fails.
-list( $grid_identity, $grid_fallback_hash ) = method_exists( 'Static_Site_Importer_Product_Fallback_Reconciler', 'page_region_fallback_identity' )
-	? Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( 'product-grid', $grid_source_path, $grid_selector )
-	: array( '', '' );
+// The page-and-selector identity derivation is part of the receipt contract.
+list( $grid_identity, $grid_fallback_hash ) = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', $grid_source_path, $grid_selector );
 
 // A grid finding exactly as Blocks Engine now emits it: page and selector
 // evidence, no readable_blocks region at all.

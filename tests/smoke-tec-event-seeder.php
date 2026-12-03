@@ -17,8 +17,8 @@ $assert  = static function ( bool $condition, string $message ): void {
 	}
 };
 $declaration_names = array(
-	'dependency'        => array( 'events', 'multilingual', 'redirects' ),
-	'entity_collection' => array( 'event', 'events', 'multilingual' ),
+	'dependency'        => array( 'events', 'multilingual', 'redirects', 'shop' ),
+	'entity_collection' => array( 'event', 'events', 'multilingual', 'products', 'cart_links' ),
 );
 foreach ( $declaration_names as $kind => $runtime_names ) {
 	foreach ( $runtime_names as $name ) {
@@ -37,7 +37,13 @@ foreach ( $declaration_names['dependency'] as $capability ) {
 	$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( $capability ), "An unloaded module supplies no $capability adapter." );
 }
 
+$override = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( array(), array( 'products_manifest' => array( 'products' => array() ) ) );
+$assert( is_wp_error( $override ) && 'static_site_importer_runtime_provider_unavailable' === $override->get_error_code(), 'A caller product manifest also requires a loaded shop provider.' );
+
 require_once __DIR__ . '/fixtures/integration-modules.php';
+
+$shop = Static_Site_Importer_Entity_Materializer_Registry::product_adapter();
+$assert( 'woocommerce' === ( $shop['provider'] ?? '' ), 'The loaded shop integration registers its default product adapter even without the provider plugin.' );
 
 $redirect_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(
 	array(

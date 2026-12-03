@@ -34,12 +34,13 @@ function wp_json_encode( $value ) {
 }
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
-require_once ABSPATH . 'includes/class-static-site-importer-product-field-blocks.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-field-blocks.php';
 require_once ABSPATH . 'includes/class-static-site-importer-stylesheet-materializer.php';
 require_once ABSPATH . 'includes/class-static-site-importer-site-plan-persistence.php';
 $fixture = json_decode( file_get_contents( __DIR__ . '/fixtures/product-presentation/captured.json' ), true );
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 $binding = array(
 	'source_path'           => $fixture['source_path'],
 	'search_block_markup'   => '<!-- wp:html --><form>Captured purchase controls</form><!-- /wp:html -->',
@@ -560,7 +561,7 @@ function get_post_meta( $id, $key, $single = true ) { // phpcs:ignore Generic.Co
 function sanitize_title( $text ) {
 	return strtolower( str_replace( ' ', '-', $text ) );
 }
-require_once ABSPATH . 'includes/class-static-site-importer-product-grid-runtime.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 Static_Site_Importer_Product_Grid_Runtime::register();
 // One table-driven served-route regression through the registered runtime hook.
 foreach ( array(

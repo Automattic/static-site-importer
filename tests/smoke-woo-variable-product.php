@@ -2,6 +2,7 @@
 /** Run: php tests/smoke-woo-variable-product.php */
 require __DIR__ . '/smoke-woo-product-attributes.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
 class WC_Data_Exception extends Exception {
 	public function getErrorCode(): string { return 'product_invalid_sku'; }
@@ -55,7 +56,12 @@ $row = array(
 		array( 'sku' => 'SHIRT-L', 'regular_price' => '25.00', 'stock_status' => 'outofstock', 'image' => '/media/back.jpg', 'attributes' => array( $size( 'l' ) ) ),
 	),
 );
-$validate = static fn( array $product ): array => Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest( array( 'schema_version' => 1, 'products' => array( $product ) ) );
+$validate  = static fn( array $product ): array => Static_Site_Importer_Product_Manifest_Validator::validate(
+	array(
+		'schema_version' => 1,
+		'products'       => array( $product ),
+	)
+);
 $validated = $validate( $row );
 $assert( empty( $validated['errors'] ), 'new fields validate', $validated );
 $resolved = array();

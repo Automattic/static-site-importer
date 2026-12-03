@@ -20,13 +20,11 @@ function is_wp_error( mixed $value ): bool {
 function wp_json_encode( mixed $value ): string|false {
 	return json_encode( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Standalone encoder.
 }
-function apply_filters( string $hook, mixed $value ): mixed {
-	return $value;
-}
 
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-seeder.php';
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-diagnostic-projection.php';
 require_once ABSPATH . 'includes/class-static-site-importer-interaction-inventory.php';

@@ -51,11 +51,12 @@ if ( ! is_file( $provider_evidence ) ) {
 	$provider_evidence = dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-submission-evidence.php';
 }
 require_once $provider_evidence;
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 
 $failures   = array();
 $assertions = 0;

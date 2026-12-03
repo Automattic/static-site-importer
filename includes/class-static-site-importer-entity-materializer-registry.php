@@ -10,6 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-static-site-importer-runtime-declaration-capabilities.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-region-identity.php';
+require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.php';
 
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
@@ -20,14 +22,8 @@ if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Commerce_Manifest_Validator' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-commerce-manifest-validator.php';
-}
 if ( ! class_exists( 'Static_Site_Importer_Form_Manifest_Validator' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-manifest-validator.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Product_Fallback_Reconciler' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-product-fallback-reconciler.php';
 }
 
 /**
@@ -65,11 +61,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'default_provider' => 'jetpack',
 				'option'           => 'static_site_importer_form_plugin',
 				'filter'           => 'ssi_form_plugin',
-			),
-			'shop'             => array(
-				'default_provider' => 'woocommerce',
-				'option'           => 'static_site_importer_shop_plugin',
-				'filter'           => 'ssi_shop_plugin',
 			),
 		);
 
@@ -385,12 +376,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$adapter_key = (string) ( $declaration['adapter_key'] ?? $declaration['payload']['adapter_key'] ?? '' );
 			$adapter     = '' === $adapter_key ? self::adapter_for_capability( $capability, 'entity_collection' === $kind ? $name : '' ) : self::adapter( $adapter_key );
-			if ( 'cart_links' === $name && ! $required && ! Static_Site_Importer_Woo_Cart_Links_Materializer::available() ) {
+			$available   = $adapter['optional_availability_callback'] ?? null;
+			if ( ! $required && is_callable( $available ) && ! $available() ) {
 				$lifecycle['diagnostics'][] = array(
 					'code'                    => 'unsupported_optional_runtime_declaration',
 					'severity'                => 'warning',
 					'reconciliation_identity' => $key,
-					'message'                 => 'WooCommerce is unavailable for optional declaration cart_links.',
+					'message'                 => ( $adapter['unavailable_label'] ?? $adapter['label'] ?? $capability ) . ' is unavailable for optional declaration ' . $name . '.',
 				);
 				continue;
 			}
@@ -556,7 +548,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 		}
 		if ( isset( $args['products_manifest'] ) && is_array( $args['products_manifest'] ) && ! empty( $args['products_manifest'] ) ) {
-			$adapter    = self::product_adapter();
+			$adapter = self::product_adapter();
+			if ( empty( $adapter ) ) {
+				return new WP_Error( 'static_site_importer_runtime_provider_unavailable', 'SSI has no configured provider for runtime capability: shop.' );
+			}
 			$validation = self::validate_manifest_generic( $adapter, $args['products_manifest'] );
 			if ( ! empty( $validation['errors'] ) ) {
 				return new WP_Error(
@@ -1198,17 +1193,12 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				if ( 1 === count( $members ) || ! str_starts_with( $group_key, 'collection:' ) ) {
 					foreach ( $members as $member ) {
 						$entity = $member['entity'];
-						if ( 'products' === $entity_key && 'commerce_add_to_cart_form' === ( $member['binding']['role'] ?? '' ) ) {
-							$entity                = array_merge( $entity, $member['binding']['product_form_fallback'] ?? array() );
-							$entity['entity_kind'] = 'add_to_cart_form';
-							require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
-							$entity['variation_wording'] = Static_Site_Importer_Product_Field_Blocks::variation_wording( $member['binding']['search_block_markup'] );
-						}
 						if ( 'commerce_collection' === ( $member['binding']['role'] ?? '' ) ) {
 							$entity = array_merge( $entity, $member['binding']['product_grid_fallback'] ?? array() );
 						}
-						if ( 'cart_links' === $entity_key ) {
-							$entity['bindings'] = array( $member['binding'] );
+						$prepare = $prepared['adapter']['binding_entity_callback'] ?? null;
+						if ( is_callable( $prepare ) ) {
+							$entity = $prepare( $entity, $member['binding'] );
 						}
 						$replacement = self::binding_block_markup( $prepared['adapter'], $entity, $member['result'] );
 						if ( '' === $replacement ) {
@@ -1221,10 +1211,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 								)
 							);
 						}
-						$record = self::block_binding_record( $declaration_id, $member['binding'], $replacement, $entity, $prepared['adapter'] );
-						if ( 'woocommerce_product_listing' === ( $prepared['adapter']['id'] ?? '' ) && 'commerce_listing' === ( $member['binding']['role'] ?? '' ) ) {
-							$record['archive_replacement_block_markup'] = Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $entity );
-							$record['archive_product_count']            = count( $entity['grid']['items'] ?? array() );
+						$record   = self::block_binding_record( $declaration_id, $member['binding'], $replacement, $entity, $prepared['adapter'] );
+						$decorate = $prepared['adapter']['binding_receipt_callback'] ?? null;
+						if ( is_callable( $decorate ) ) {
+							$record = $decorate( $record, $entity );
 						}
 						$bindings[] = $record;
 					}
@@ -1276,17 +1266,14 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		// by the one evidence both sides carry, instead of a preserved-region hash
 		// the finding no longer derives (Automattic/blocks-engine#3088). A store
 		// listing that adopted a grid replaces that grid inside its own region (see
-		// Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions()),
+		// provider region adoption),
 		// so its receipt answers for the grid.
 		// A cart or checkout binding replaces its whole commerce view the same way
 		// and joins its finding by the view's own selector.
 		$grid_entity                       = in_array( $binding['role'], array( 'commerce_product_grid', 'commerce_cart', 'commerce_checkout' ), true ) ? $entity : ( 'commerce_collection' === $binding['role'] ? ( $binding['product_grid_fallback'] ?? array() ) : ( 'commerce_listing' === $binding['role'] ? ( is_array( $entity['grid'] ?? null ) ? $entity['grid'] : ( ! empty( $entity['empty_listing'] ) ? array( 'selector' => $entity['grid_selector'] ?? '' ) : array() ) ) : array() ) );
 		$grid_selector                     = is_string( $grid_entity['selector'] ?? null ) ? trim( (string) $grid_entity['selector'] ) : '';
-		list( $grid_identity, $grid_hash ) = '' === $grid_selector ? array( '', '' ) : Static_Site_Importer_Product_Fallback_Reconciler::page_region_fallback_identity( Static_Site_Importer_Product_Fallback_Reconciler::fallback_region( $binding['role'] ), (string) $binding['source_path'], $grid_selector );
-		require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
-		$presentation = 'commerce_add_to_cart_form' === $binding['role'] ? Static_Site_Importer_Product_Presentation::capture( $entity ) : array();
+		list( $grid_identity, $grid_hash ) = '' === $grid_selector ? array( '', '' ) : Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( Static_Site_Importer_Commerce_Region_Identity::fallback_region( $binding['role'] ), (string) $binding['source_path'], $grid_selector );
 		return array(
-			'product_presentation'             => $presentation,
 			'schema'                           => 'static-site-importer/runtime-entity-binding/v1',
 			'source_path'                      => $binding['source_path'],
 			'search_block_markup'              => $binding['search_block_markup'],
@@ -1296,7 +1283,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			'declaration_id'                   => $declaration_id,
 			'selector'                         => $is_form_contract ? (string) ( $entity['selector'] ?? '' ) : $grid_selector,
 			'reconciliation_identity'          => hash( 'sha256', "static-site-importer/runtime-entity-binding/v1\n{$declaration_id}\n{$binding['source_path']}\n{$binding['occurrence']}\n" . hash( 'sha256', $binding['search_block_markup'] ) ),
-			'fallback_reconciliation_identity' => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $entity ) : ( '' !== $grid_selector ? $grid_identity : ( $is_grid ? Static_Site_Importer_Product_Fallback_Reconciler::product_grid_fallback_reconciliation_identity( $binding ) : '' ) ),
+			'fallback_reconciliation_identity' => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $entity ) : ( '' !== $grid_selector ? $grid_identity : ( $is_grid ? Static_Site_Importer_Commerce_Region_Identity::product_grid_fallback_reconciliation_identity( $binding ) : '' ) ),
 			'fallback_hash'                    => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_hash( $entity ) : ( '' !== $grid_selector ? $grid_hash : ( $is_grid ? hash( 'sha256', $binding['search_block_markup'] ) : '' ) ),
 			'materialized_block_hash'          => $is_form_contract || $is_grid || '' !== $grid_selector ? hash( 'sha256', $replacement ) : '',
 			'provider'                         => $adapter['provider'] ?? '',
@@ -1405,6 +1392,31 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	/**
+	 * Find a module callback for a provider extension point.
+	 *
+	 * @param string $name Extension point name.
+	 */
+	public static function operation( string $name ): ?callable {
+		$operations = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_provider_operations', array() ) : array();
+		$callback   = is_array( $operations ) ? ( $operations[ $name ] ?? null ) : null;
+		return is_callable( $callback ) ? $callback : null;
+	}
+
+	/**
+	 * Apply a provider operation, retaining the portable value if none is registered.
+	 *
+	 * @template T
+	 * @param string $name      Extension point name.
+	 * @param T      $value     Portable default.
+	 * @param mixed  ...$context Read-only inputs to the operation.
+	 * @return T
+	 */
+	public static function filter( string $name, mixed $value, mixed ...$context ): mixed {
+		$callback = self::operation( $name );
+		return null === $callback ? $value : $callback( $value, ...$context );
+	}
+
+	/**
 	 * Collect registered entity materializers from their owning seeders.
 	 *
 	 * @param bool $for_packaging Load built-in companion owners even when scaffolding without the plugin bootstrap.
@@ -1412,12 +1424,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 */
 	public static function adapters( bool $for_packaging = false ): array {
 		$adapters = array();
-		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-checkout-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-order-lookup-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-product-grid-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-cart-links-materializer.php';
-		require_once __DIR__ . '/integrations/woocommerce/class-static-site-importer-woocommerce-runtime-adapter.php';
 		if ( $for_packaging && ! class_exists( 'Static_Site_Importer_Form_Seeder', false ) ) {
 			require_once __DIR__ . '/class-static-site-importer-form-seeder.php';
 		}
@@ -1425,7 +1431,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			require_once __DIR__ . '/integrations/external-metrics/class-static-site-importer-external-metrics-runtime-adapter.php';
 		}
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', Static_Site_Importer_WooCommerce_Runtime_Adapter::class, 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
+		foreach ( array( 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {

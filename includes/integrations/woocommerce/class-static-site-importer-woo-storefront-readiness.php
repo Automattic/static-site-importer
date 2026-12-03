@@ -137,4 +137,10 @@ final class Static_Site_Importer_Woo_Storefront_Readiness {
 		}
 		return $result;
 	}
+
+	/** Project storefront readiness into the import receipt. */
+	public static function receipt( array $storefront, array $lifecycle, array $entities, array $receipt ): array {
+		$projection = self::project( $lifecycle, $entities, $receipt );
+		return empty( $projection ) ? $storefront : $projection;
+	}
 }

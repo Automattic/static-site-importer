@@ -1,0 +1,372 @@
+<?php
+/**
+ * Project WooCommerce bindings into theme documents.
+ *
+ * @package StaticSiteImporter
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+final class Static_Site_Importer_Woo_Plan {
+	/** Capture supported gallery geometry using the same identities as persistence. */
+	public static function capture_product_presentations( array &$state ): void {
+		$claims = Static_Site_Importer_Whole_Page_Handoff::admit( $state['ordered_pages'], $state['args']['whole_page_provider_results'] ?? array() );
+		foreach ( $claims['claims'] as $claim ) {
+			if ( 'product' !== ( $claim['result']['post_type'] ?? '' ) || empty( $claim['result']['product_data'] ) ) {
+				continue;
+			}
+			$presentations = array();
+			$page          = $claim['page'];
+			$identities    = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
+			Static_Site_Importer_Product_Field_Blocks::bind_document( (string) ( $page['materialized_block_markup'] ?? $page['resolved_block_markup'] ?? '' ), $claim['result']['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ), Static_Site_Importer_Product_Field_Blocks::source_css( $state ) );
+			foreach ( $presentations as $presentation ) {
+				$state['args']['provider_layout_overlays'][] = $presentation;
+			}
+		}
+	}
+
+
+	/** Use the main archive query without changing the grid's wrapper or cards. */
+	private static function archive_grid_markup( string $markup ): string {
+		$blocks = parse_blocks( $markup );
+		$update = static function ( array &$blocks ) use ( &$update ): void {
+			foreach ( $blocks as &$block ) {
+				if ( 'woocommerce/product-collection' === $block['blockName'] && ! empty( $block['attrs'] ) ) {
+					$block['attrs']['query']['inherit'] = true;
+					$block['attrs']['query']['pages']   = 0;
+					$block['attrs']['collection']       = 'woocommerce/product-collection/product-catalog';
+					unset( $block['attrs']['query']['woocommerceHandPickedProducts'] );
+				}
+				$update( $block['innerBlocks'] );
+			}
+		};
+		$update( $blocks );
+		return serialize_blocks( $blocks );
+	}
+
+
+	/**
+	 * Write the page that holds a store listing or grid as the theme's product archive
+	 * template: the page template with the page's own blocks in place of its
+	 * content, so WooCommerce's shop archive renders the imported listing.
+	 * A theme without a page template has no archive design to derive.
+	 *
+	 * @param array<string,mixed>                                                $plan    Resolved plan.
+	 * @param int|string                                                         $index   Page index.
+	 * @param array<int,array{offset:int|null,search:string,replacement:string}> $patches Bindings applied to the page.
+	 * @throws InvalidArgumentException When archive assets cannot be resolved.
+	 */
+	private static function write_product_archive_template( array &$plan, int|string $index, array $patches ): void {
+		// The plan assigns a template slug; its shell is the `templates/<slug>.html` write.
+		$page            = $plan['pages'][ $index ];
+		$assigned        = (string) ( $page['metadata']['post_meta']['_wp_page_template'] ?? '' );
+		$template_target = 1 === preg_match( '/^[a-z0-9][a-z0-9_-]*$/', $assigned ) && 'default' !== $assigned ? 'templates/' . $assigned . '.html' : 'templates/page.html';
+		$template        = null;
+		$existing        = null;
+		foreach ( $plan['writes'] ?? array() as $write_index => $candidate ) {
+			$target = is_array( $candidate ) ? ( $candidate['target_path'] ?? null ) : null;
+			if ( $template_target === $target && 'utf8' === ( $candidate['payload']['encoding'] ?? null ) && is_string( $candidate['canonical_payload'] ?? null ) ) {
+				$template = $candidate['canonical_payload'];
+			}
+			if ( Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE === $target ) {
+				$existing = $write_index;
+			}
+		}
+		if ( null === $template ) {
+			return;
+		}
+		// Theme files publish like every other template write: the canonical
+		// (token-bearing) page markup in the page template's canonical shell,
+		// resolved through the plan's portable template projection. The page's
+		// resolved markup holds build-host Media Library and theme URLs, which
+		// only the database search-replace rewrites on export.
+		$content = Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches );
+		$count   = 0;
+		$markup  = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
+		if ( 1 !== $count || '' === $content ) {
+			return;
+		}
+		// The source page's portable identity travels with the template as block
+		// metadata on its first block, never a destination-specific post ID.
+		$identity = (string) ( $page['reconciliation_identity'] ?? '' );
+		if ( 1 === preg_match( '/^[a-f0-9]{64}$/', $identity ) ) {
+			$markup = (string) preg_replace_callback(
+				'/<!-- wp:([a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?)(?:\s+(\{.*?\}))?\s+(\/)?-->/s',
+				static function ( array $matches ) use ( $identity ): string {
+					$attrs = '' !== ( $matches[2] ?? '' ) ? json_decode( $matches[2], true ) : array();
+					$attrs = is_array( $attrs ) ? $attrs : array();
+					$attrs['metadata'][ Static_Site_Importer_Product_Grid_Runtime::ARCHIVE_DOCUMENT_KEY ] = $identity;
+					return '<!-- wp:' . $matches[1] . ' ' . serialize_block_attributes( $attrs ) . ' ' . ( $matches[3] ?? '' ) . '-->';
+				},
+				$markup,
+				1
+			);
+		}
+		try {
+			$published = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::resolveWritePayload( $markup, $plan['reference_tokens'] ?? array(), (string) ( $plan['resolution']['theme_uri'] ?? '' ), Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE, $plan['resolution']['attachment_resolutions'] ?? array() );
+		} catch ( InvalidArgumentException $error ) {
+			// The plan's own reference table must cover every token it emitted.
+			// ssi-error-class: integrity
+			throw new InvalidArgumentException( 'product_archive_asset_token_unresolved', 0, $error ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the internal resolver exception, not browser output.
+		}
+		$write = array(
+			'kind'                    => 'theme_template',
+			'source_path'             => (string) $page['source_path'],
+			'target_path'             => Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE,
+			'payload'                 => array(
+				'encoding' => 'utf8',
+				'data'     => $published,
+			),
+			'payload_hash'            => hash( 'sha256', $published ),
+			'canonical_payload'       => $markup,
+			'canonical_payload_hash'  => hash( 'sha256', $markup ),
+			'reconciliation_identity' => hash( 'sha256', 'theme-template:' . Static_Site_Importer_Woo_Product_Listing_Materializer::ARCHIVE_TEMPLATE ),
+		);
+		if ( null === $existing ) {
+			$plan['writes'][] = $write;
+		} else {
+			$plan['writes'][ $existing ] = $write;
+		}
+	}
+
+
+	/** Withhold replaced photos only when an attachment owns them and no served document needs the theme copy. */
+	public static function prune_replaced_product_photos( array &$state ): void {
+		$aliases = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
+		foreach ( $state['plan']['assets'] ?? array() as $asset ) {
+			$target = $asset['target_path'];
+			if ( empty( $state['replaced_product_photo_targets'][ $target ] ) ) {
+				continue;
+			}
+			$attachment = $state['resolved']['resolution']['attachment_resolutions'][ $asset['token'] ]['id'] ?? 0;
+			$identity   = $aliases[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
+			$references = array_keys( array_filter( $aliases, static fn( string $value ): bool => $identity === $value ) );
+			foreach ( $references as $url ) {
+				if ( function_exists( 'get_posts' ) && ! $attachment ) {
+					$ids        = get_posts(
+						array(
+							'post_type'      => 'attachment',
+							'post_status'    => 'inherit',
+							'fields'         => 'ids',
+							'posts_per_page' => 1,
+							'meta_key'       => '_static_site_importer_source_image',
+							'meta_value'     => $url,
+						)
+					);
+					$attachment = (int) ( $ids[0] ?? 0 );
+				}
+			}
+			if ( ! $attachment ) {
+				continue;
+			}
+			$documents = array();
+			foreach ( $state['ordered_pages'] ?? array() as $page ) {
+				$documents[] = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page ) ?? '';
+			}
+			foreach ( $state['resolved']['writes'] ?? array() as $write ) {
+				if ( 'utf8' === ( $write['payload']['encoding'] ?? '' ) ) {
+					$documents[] = $write['payload']['data'];
+				}
+			}
+			foreach ( $documents as $document ) {
+				foreach ( $references as $url ) {
+					if ( str_contains( $document, $url ) ) {
+						continue 3;
+					}
+				}
+			}
+			foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
+				if ( $target === $write['target_path'] && 'theme_asset' === ( $write['kind'] ?? '' ) ) {
+					unset( $state['resolved']['writes'][ $index ] );
+				}
+			}
+		}
+	}
+
+
+	/**
+	 * Consolidate identical bound documents. The most common layout becomes
+	 * `single-product`; every other repeated layout becomes one assignable
+	 * custom template. Only one-off layouts keep their per-product override.
+	 */
+	public static function share_product_templates( array &$state ) {
+		$groups = array();
+		foreach ( $state['ordered_pages'] as $index => $page ) {
+			if ( 'product' !== ( $page['post_type'] ?? '' ) || empty( $page['product_data'] ) || empty( $page['served_template'] ) ) {
+				continue;
+			}
+			$markup                                = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
+			$groups[ hash( 'sha256', $markup ) ][] = $index;
+		}
+		// The most common layout is the default; ties are stable in source order.
+		uasort( $groups, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
+		$layout = 1;
+		foreach ( $groups as $hash => $members ) {
+			if ( 1 === $layout ) {
+				$slug = 1 < count( $members ) || 1 === count( $groups ) ? 'single-product' : null;
+			} else {
+				$slug = 1 < count( $members ) ? 'single-product-shared-' . substr( $hash, 0, 12 ) : null;
+			}
+			if ( null === $slug ) {
+				++$layout;
+				continue;
+			}
+			$shared = self::share_product_template( $state, $members, $slug, 1 === $layout ? null : 'Product layout ' . $layout );
+			if ( is_wp_error( $shared ) ) {
+				return $shared;
+			}
+			++$layout;
+		}
+		return true;
+	}
+
+
+	/**
+	 * Serve products from one template; a titled template is assigned per product.
+	 *
+	 * @param array<mixed> $state   Materialization state.
+	 * @param int[]        $members Ordered page indexes with identical documents.
+	 * @return true|WP_Error
+	 */
+	private static function share_product_template( array &$state, array $members, string $slug, ?string $title ) {
+		$target = 'templates/' . $slug . '.html';
+		$markup = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][ $members[0] ] );
+		if ( null !== $title ) {
+			$registered = Static_Site_Importer_Template_Writer::register_custom_template( $state, $slug, $title, 'product' );
+			if ( is_wp_error( $registered ) ) {
+				return $registered;
+			}
+		}
+		Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
+		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
+			$state['theme_dir'],
+			array(
+				'target_path' => $target,
+				'source_path' => $state['ordered_pages'][ $members[0] ]['source_path'],
+				'payload'     => array(
+					'encoding' => 'utf8',
+					'data'     => $markup,
+				),
+			),
+			null,
+			null,
+			$state['runtime_asset_tokens'] ?? array()
+		);
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+		$state['applied']['files'][] = $written;
+		foreach ( $members as $index ) {
+			$obsolete = $state['ordered_pages'][ $index ]['served_template'];
+			foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
+				if ( in_array( $write['target_path'], array( $obsolete, $target ), true ) ) {
+					unset( $state['resolved']['writes'][ $key ] );
+				}
+			}
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $obsolete );
+			if ( ! unlink( $state['theme_dir'] . '/' . $obsolete ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Journaled obsolete template removal.
+				return new WP_Error( 'whole_page_route_template_remove_failed' );
+			}
+			foreach ( $state['applied']['files'] as $key => $file ) {
+				if ( ( $file['target_path'] ?? '' ) === $obsolete ) {
+					unset( $state['applied']['files'][ $key ] );
+				}
+			}
+			$state['ordered_pages'][ $index ]['served_template'] = $target;
+			$post = (int) ( $state['source_ids'][ (string) $state['ordered_pages'][ $index ]['source_path'] ] ?? 0 );
+			if ( null !== $title && ( $post <= 0 || ! Static_Site_Importer_Site_Plan_Persistence::write_post_meta( $post, '_wp_page_template', $slug ) ) ) {
+				return new WP_Error( 'whole_page_shared_template_assignment_failed' );
+			}
+		}
+		return true;
+	}
+
+
+	/** Bind the provider-owned document and track replaced source photos. */
+	public static function bind_document( string $markup, string $post_type, array &$state, array $page ): string {
+		if ( 'product' === $post_type && ! empty( $page['product_data'] ) ) {
+			$presentations = array();
+			$identities    = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
+			$original      = $markup;
+			$markup        = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, $page['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ), Static_Site_Importer_Product_Field_Blocks::source_css( $state ) );
+			if ( $original !== $markup && str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
+				foreach ( $state['plan']['assets'] ?? array() as $asset ) {
+					$identity          = $identities[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
+					$product_sources   = array_column( $page['product_data']['images'] ?? array(), 'src' );
+					$product_sources[] = $page['product_data']['image'] ?? '';
+					foreach ( $product_sources as $source_url ) {
+						if ( ( $identities[ $source_url ] ?? $source_url ) === $identity ) {
+							$state['replaced_product_photo_targets'][ $asset['target_path'] ] = true;
+						}
+					}
+					foreach ( $identities as $url => $resource ) {
+						if ( $identity === $resource && str_contains( $original, $url ) && ! str_contains( $markup, $url ) ) {
+							$state['replaced_product_photo_targets'][ $asset['target_path'] ] = true;
+						}
+					}
+				}
+			}
+		}
+		return $markup;
+	}
+
+	/** Match a shared fragment in a provider-owned document. */
+	public static function match_fragment( string $fragment, string $content ): string {
+		// A page that owns its product persists the fragment as written. The
+		// product's own document binds it to the current product instead.
+		if ( '' !== $fragment && ! str_contains( $content, $fragment ) && str_contains( $fragment, 'wp:woocommerce/single-product' ) && str_contains( $content, 'wp:woocommerce/single-product' ) ) {
+			$fragment                                   = Static_Site_Importer_Product_Field_Blocks::bind_document( $fragment, array() );
+			$binding_report['replacement_block_markup'] = $fragment;
+		}
+		return $fragment;
+	}
+
+	/** Project the selected catalog page into the native shop archive. */
+	public static function project_archive( array $plan, array $documents, array $projection ): array {
+		$page_patches  = array();
+		$archive_pages = array();
+		foreach ( $projection as list( $binding, $group, $patch ) ) {
+			if ( ! in_array( $group, array( 'templates', 'template_parts' ), true ) ) {
+				$patch['replacement']                      = $binding['archive_replacement_block_markup'] ?? ( 'commerce_product_grid' === ( $binding['role'] ?? '' ) ? self::archive_grid_markup( $patch['replacement'] ) : $patch['replacement'] );
+				$page_patches[ $binding['source_path'] ][] = $patch;
+			}
+			if ( 'pages' === $group && in_array( $binding['role'] ?? '', array( 'commerce_listing', 'commerce_product_grid' ), true ) ) {
+				$source                   = $binding['source_path'];
+				$archive_pages[ $source ] = array(
+					'listing' => ( $archive_pages[ $source ]['listing'] ?? false ) || 'commerce_listing' === $binding['role'],
+					'count'   => max( $archive_pages[ $source ]['count'] ?? 0, (int) ( $binding['archive_product_count'] ?? 0 ) ),
+				);
+			}
+		}
+		// Prefer listing pages over grid-only pages, then the largest adopted grid
+		// and first source path, never processing order.
+		$archive_sources = array_keys( $archive_pages );
+		usort(
+			$archive_sources,
+			static function ( string $left, string $right ) use ( $archive_pages ): int {
+				$listing = $archive_pages[ $right ]['listing'] <=> $archive_pages[ $left ]['listing'];
+				if ( 0 !== $listing ) {
+					return $listing;
+				}
+				$count = $archive_pages[ $right ]['count'] <=> $archive_pages[ $left ]['count'];
+				return 0 !== $count ? $count : strcmp( $left, $right );
+			}
+		);
+		if ( array() !== $archive_sources ) {
+			$source_path = $archive_sources[0];
+			self::write_product_archive_template( $plan, $documents[ $source_path ]['index'], $page_patches[ $source_path ] );
+		}
+		return $plan;
+	}
+
+	/** Expose the native collection block for a mapped shop finding. */
+	public static function collection_block( string $block, string $provider ): string {
+		return 'woocommerce' === $provider ? 'woocommerce/product-collection' : $block;
+	}
+
+	/** Describe the installed provider runtime in the companion owner's README. */
+	public static function inventory_lines( array $lines ): array {
+		$lines[] = '- Imported product cards: a WooCommerce product loop that repeats an imported card fills that card for each product and keeps the source grid layout.';
+		return $lines;
+	}
+}

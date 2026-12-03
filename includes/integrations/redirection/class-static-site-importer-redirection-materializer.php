@@ -303,8 +303,8 @@ final class Static_Site_Importer_Redirection_Materializer {
 		// A store's declared category and brand listings that no committed
 		// document claims resolve to their seeded archives, so the old store
 		// URLs keep working (BigCommerce `/categories/storage.html`).
-		$listings = empty( $args['product_categories'] ) && empty( $args['product_brands'] ) ? array() : Static_Site_Importer_Route_Link_Rewriter::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
-			+ Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
+		$listing_routes = Static_Site_Importer_Entity_Materializer_Registry::operation( 'provider_listing_routes' );
+		$listings       = null === $listing_routes ? array() : $listing_routes( array(), $args );
 		foreach ( $listings as $from => $target ) {
 			if ( isset( $routes[ $home_path . '/' . ltrim( self::canonical_source_route( $from ), '/' ) ] ) || Static_Site_Importer_Route_Occupant::published_route_owner( $from ) ) {
 				continue;

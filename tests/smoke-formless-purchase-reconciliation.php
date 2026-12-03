@@ -7,16 +7,6 @@
 
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 /**
- * Return the unchanged standalone filter value.
- *
- * @param string $hook Filter name.
- * @param mixed  $value Filter value.
- * @param mixed  ...$args Additional arguments.
- */
-function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress stub.
-	return $value;
-}
-/**
  * Encode fixture metadata.
  *
  * @param mixed $value Metadata.
@@ -34,7 +24,8 @@ function sanitize_key( string $key ): string {
 }
 require_once ABSPATH . 'vendor/autoload.php';
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-report-diagnostics.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';

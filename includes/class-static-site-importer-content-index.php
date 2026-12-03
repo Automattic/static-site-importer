@@ -190,10 +190,8 @@ final class Static_Site_Importer_Content_Index {
 		}
 		$artifact['files'] = array_values( $kept );
 		if ( array_key_exists( 'products', $index ) ) {
-			if ( ! class_exists( 'Static_Site_Importer_Commerce_Manifest_Validator' ) ) {
-				require_once __DIR__ . '/class-static-site-importer-commerce-manifest-validator.php';
-			}
-			$validation = Static_Site_Importer_Commerce_Manifest_Validator::validate_woo_products_manifest(
+			require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.php';
+			$validation = Static_Site_Importer_Product_Manifest_Validator::validate(
 				array(
 					'schema_version' => 1,
 					'products'       => $index['products'],

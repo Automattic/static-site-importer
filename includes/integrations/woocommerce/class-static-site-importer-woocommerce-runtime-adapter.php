@@ -7,7 +7,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-woo-product-listing-materializer.php';
+require_once __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php';
 
 final class Static_Site_Importer_WooCommerce_Runtime_Adapter {
 	/** Describe the provider adapter. */
@@ -28,7 +28,7 @@ final class Static_Site_Importer_WooCommerce_Runtime_Adapter {
 					'order'       => 31,
 					'files'       => array(
 						'includes/product-listing-runtime.php' => array(
-							'source'   => dirname( __DIR__, 2 ) . '/class-static-site-importer-woo-product-listing-materializer.php',
+							'source'   => __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php',
 							'classes'  => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class => '_Product_Grid_Runtime_Listing' ),
 							'register' => '_Product_Grid_Runtime_Listing',
 							'late'     => 20,
@@ -42,6 +42,7 @@ final class Static_Site_Importer_WooCommerce_Runtime_Adapter {
 			'materializer'             => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'materialize' ),
 			'rollback_callback'        => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'rollback' ),
 			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-listing-rollback/v1',
+			'binding_receipt_callback' => array( self::class, 'decorate_binding_receipt' ),
 			'binding_callback'         => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'binding_classic_render' ),
 			'report_callback'          => array( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'new_report' ),
@@ -73,5 +74,14 @@ final class Static_Site_Importer_WooCommerce_Runtime_Adapter {
 		$lines[] = '}';
 		$lines[] = sprintf( "add_filter( 'pre_option_woocommerce_hooked_blocks_version', '%s_source_chrome_block_hooks' );", $fn_prefix );
 		return $lines;
+	}
+
+	/** Add the catalog variant used in the native archive template. */
+	public static function decorate_binding_receipt( array $record, array $entity ): array {
+		if ( 'commerce_listing' === $record['role'] ) {
+			$record['archive_replacement_block_markup'] = Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $entity );
+			$record['archive_product_count']            = count( $entity['grid']['items'] ?? array() );
+		}
+		return $record;
 	}
 }

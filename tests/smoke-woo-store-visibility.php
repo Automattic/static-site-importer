@@ -108,7 +108,7 @@ function delete_option( string $name ): bool {
 	unset( $GLOBALS['options'][ $name ] );
 	return true; }
 
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 $assert = static function ( bool $condition, string $label ): void {
 	if ( ! $condition ) {
 		throw new RuntimeException( $label );

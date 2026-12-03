@@ -31,9 +31,7 @@ namespace {
 			$GLOBALS['ssi_test_actions'][] = array( 'hook' => $hook, 'callback' => $callback, 'priority' => $priority );
 		}
 	}
-	if ( ! function_exists( 'apply_filters' ) ) {
-		function apply_filters( string $tag, $value ) { unset( $tag ); return $value; }
-	}
+	require_once __DIR__ . '/fixtures/integration-modules.php';
 	if ( ! function_exists( 'shortcode_exists' ) ) {
 		function shortcode_exists( string $tag ): bool { return 'add_to_cart' === $tag; }
 	}
@@ -90,12 +88,12 @@ namespace {
 	}
 
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-presentation.php';
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-commerce-presentation.php';
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-commerce-presentation.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 	if ( ! class_exists( 'WooCommerce' ) ) {
 		class WooCommerce {} // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Stands in for the active store plugin.
 	}
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 

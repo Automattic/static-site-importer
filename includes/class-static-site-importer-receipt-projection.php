@@ -11,6 +11,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+
 if ( ! class_exists( 'Static_Site_Importer_Compiler_Diagnostic_Normalizer' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-compiler-diagnostic-normalizer.php';
 }
@@ -133,9 +135,9 @@ class Static_Site_Importer_Receipt_Projection {
 				max( 0, (int) $args['captured_interaction_state_count'] )
 			);
 		}
-		$omitted_paths = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics, array_column( $plan['pages'], 'source_path' ) );
-		require_once __DIR__ . '/class-static-site-importer-woo-storefront-readiness.php';
-		$storefront                = Static_Site_Importer_Woo_Storefront_Readiness::project( $lifecycle, $entities, $receipt );
+		$omitted_paths             = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics, array_column( $plan['pages'], 'source_path' ) );
+		$project_storefront        = Static_Site_Importer_Entity_Materializer_Registry::operation( 'storefront_receipt' );
+		$storefront                = null === $project_storefront ? array() : $project_storefront( array(), $lifecycle, $entities, $receipt );
 		$report                    = Static_Site_Importer_Import_Report::from_array(
 			array(
 				'schema'                           => Static_Site_Importer_Import_Report::SCHEMA,
