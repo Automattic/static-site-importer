@@ -20,7 +20,7 @@ function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
 	}
 	return $value;
 }
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-quality-gates.php';
 

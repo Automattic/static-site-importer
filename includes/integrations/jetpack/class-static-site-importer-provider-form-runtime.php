@@ -9,20 +9,25 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// Generated companions inline the shared constants and have no importer dependency.
+if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) && is_file( dirname( __DIR__, 2 ) . '/class-static-site-importer-form-fallback-contract.php' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-fallback-contract.php';
+}
+
 /** Keeps source form presentation attached to provider-rendered controls. */
 final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	/** Block metadata key carrying a button's accessible name apart from its caption. */
 	public const ACCESSIBLE_NAME_METADATA = 'staticSiteImporterAccessibleName';
 
 	/** CSS class grammars shared by materialization and the packaged runtime. */
-	public const SCOPE_PATTERN = 'ssi-form-(?:[a-z][a-z0-9-]{0,39}--[0-9]+|[a-f0-9]{12})';
-	public const NODE_PATTERN  = '(?:ssi-node-[a-f0-9]{12}|ssi-form__[a-z][a-z0-9-]{0,39}_[0-9]+__(?:field|submit|wrapper|context|spacer|label|control)-[0-9]+(?:--(?:box|shell|carrier|prefix|primary))?)';
+	public const SCOPE_PATTERN = Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN;
+	public const NODE_PATTERN  = Static_Site_Importer_Form_Fallback_Contract::NODE_PATTERN;
 
 	/** Whether hooks have already been registered in this request. */
 	private static bool $registered = false;
 
 	/** Marks a source group framing one provider control and its decoration. */
-	public const CONTROL_FRAME_CLASS = 'ssi-control-frame';
+	public const CONTROL_FRAME_CLASS = Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS;
 
 	/** Admit only the portable subset also enforced by Blocks Engine's SourceDom. */
 	public static function valid_inline_svg( string $markup ): bool {
@@ -80,7 +85,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			return null;
 		}
 		if ( ! class_exists( 'Static_Site_Importer_Svg_Sanitizer' ) ) {
-			require_once __DIR__ . '/class-static-site-importer-svg-sanitizer.php';
+			require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-svg-sanitizer.php';
 		}
 		$result = Static_Site_Importer_Svg_Sanitizer::sanitize( $markup );
 		if ( null === $result['svg'] || ! self::valid_inline_svg( $result['svg'] ) ) {
@@ -260,13 +265,23 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 */
 	public static function project_form_container_scope( string $html ): string {
 		$tags = new WP_HTML_Tag_Processor( $html );
-		if ( ! $tags->next_tag( array( 'tag_name' => 'DIV', 'class_name' => 'jetpack-contact-form-container' ) ) || ! $tags->set_bookmark( 'container' ) ) {
+		if ( ! $tags->next_tag(
+			array(
+				'tag_name'   => 'DIV',
+				'class_name' => 'jetpack-contact-form-container',
+			)
+		) || ! $tags->set_bookmark( 'container' ) ) {
 			return $html;
 		}
 		// Jetpack emits a DIV container. A confirmation or fallback without
 		// a form block must not pick up a later or nested form's scope.
 		$depth = 1;
-		while ( $tags->next_tag( array( 'tag_name' => 'DIV', 'tag_closers' => 'visit' ) ) ) {
+		while ( $tags->next_tag(
+			array(
+				'tag_name'    => 'DIV',
+				'tag_closers' => 'visit',
+			)
+		) ) {
 			if ( $tags->is_tag_closer() ) {
 				if ( 0 === --$depth ) {
 					break;

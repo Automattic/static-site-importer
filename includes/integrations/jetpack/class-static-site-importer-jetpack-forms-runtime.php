@@ -10,10 +10,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
-	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-provider-form-runtime.php';
+	require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
 }
 
-require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-jetpack-runtime.php';
+require_once __DIR__ . '/class-static-site-importer-jetpack-runtime.php';
 
 /**
  * Loads and reports Jetpack Forms runtime readiness.
@@ -92,6 +92,11 @@ final class Static_Site_Importer_Jetpack_Forms_Runtime {
 	/** @return array<int,string> Provider APIs required by the declared adapter. */
 	public static function required_runtime_apis(): array {
 		return array( 'Automattic\\Jetpack\\Forms\\ContactForm\\Contact_Form' );
+	}
+
+	/** Report environment-dependent form features to the adapter. */
+	public static function environment_capabilities(): array {
+		return array( 'file_upload' => self::file_upload_available() );
 	}
 
 	/**

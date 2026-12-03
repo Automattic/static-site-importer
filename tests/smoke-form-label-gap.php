@@ -11,12 +11,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-presentation-overlay.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-presentation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-readable-substitution.php';
 
 $scope      = 'ssi-form-123456789abc';
-$descriptor = Static_Site_Importer_Form_Presentation_Descriptor::presentation_descriptor( $scope, 0, 'checkbox', array( 'control' => true, 'label' => true ), false, true, true );
+$roles      = array(
+	'control' => true,
+	'label'   => true,
+);
+$descriptor = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $scope, 0, 'checkbox', $roles, false, true, true );
 $map        = Static_Site_Importer_Form_Presentation_Descriptor::without_parts( array(
 	'schema'               => Static_Site_Importer_Form_Presentation_Overlay::MAP_SCHEMA,
 	'provider'             => 'synthetic',

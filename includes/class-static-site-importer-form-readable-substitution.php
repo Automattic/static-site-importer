@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
 /** Native wrappers own topology; the provider owns only field semantics. */
 class Static_Site_Importer_Form_Readable_Substitution {
 	private const LABEL_TEXT_FACTS = array( 'color', 'font', 'font_family', 'font_size', 'font_style', 'font_variant', 'font_weight', 'letter_spacing', 'line_height', 'text_align', 'text_decoration', 'text_transform' );
@@ -51,6 +55,21 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		'margin_inline_start' => true,
 		'margin_inline_end'   => true,
 	);
+
+	private static function provider_markup( string $role ): string {
+		$callback = Static_Site_Importer_Entity_Materializer_Registry::operation( 'form_markup_vocabulary' );
+		$markup   = null !== $callback ? $callback( array() ) : array();
+		return $markup[ $role ] ?? '';
+	}
+
+	private static function parsed_block( array $block ): array {
+		return Static_Site_Importer_Entity_Materializer_Registry::filter( 'parse_form_block', array(), $block );
+	}
+
+	private static function provider_field( string $tag, string $type, array $control, string $class_name = '' ): ?array {
+		$callback = Static_Site_Importer_Entity_Materializer_Registry::operation( 'build_form_field' );
+		return null !== $callback ? $callback( $tag, $type, $control, $class_name ) : null;
+	}
 
 	/** Older or partial producer trees must retain the projection path. */
 	public static function supports( array $form ): bool {
@@ -128,7 +147,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$destinations[] = array(
 			'part'       => 'field_box_wrapper',
 			'role'       => 'label',
-			// Jetpack renders the field block's class with a `-wrap` suffix.
+			// The provider renders the field block's class with a `-wrap` suffix.
 			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
 			'properties' => self::FIELD_BOX_ARRANGEMENT_FACTS,
 			'resets'     => array(
@@ -139,7 +158,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			),
 			'priority'   => 'important',
 			// The editor field block is `display: contents`; its control box holds the caption and control.
-			'editor'     => array( 'retarget' => array( '-wrap', ' > div.jetpack-field__control' ) ),
+			'editor'     => array( 'retarget' => array( '-wrap', self::provider_markup( 'editor_control' ) ) ),
 		);
 		$descriptor['destinations'] = $destinations;
 		return $descriptor;
@@ -156,7 +175,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	public static function with_caption_after_control( array $descriptor, string $scope, int $index, bool $field_box ): array {
-		// Jetpack renders the field block's class with a `-wrap` suffix.
+		// The provider renders the field block's class with a `-wrap` suffix.
 		$wrapper = '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap';
 		if ( ! $field_box ) {
 			$descriptor['destinations'][] = array(
@@ -170,7 +189,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					'align-items'    => 'flex-start',
 				),
 				// The editor field block is `display: contents`; its control box holds the caption and control.
-				'editor'     => array( 'retarget' => array( '-wrap', ' > div.jetpack-field__control' ) ),
+				'editor'     => array( 'retarget' => array( '-wrap', self::provider_markup( 'editor_control' ) ) ),
 			);
 		}
 		$descriptor['destinations'][] = array(
@@ -183,7 +202,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'align-self' => 'stretch',
 			),
 			// The editor caption is the label block inside that control box.
-			'editor'     => array( 'retarget' => array( '-wrap > label', ' > div.jetpack-field__control > .wp-block-jetpack-label' ) ),
+			'editor'     => array( 'retarget' => array( '-wrap > label', self::provider_markup( 'editor_label' ) ) ),
 		);
 		$descriptor['has_presentation'] = true;
 		return $descriptor;
@@ -192,7 +211,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	/**
 	 * Lay a single checkbox and its label out as the source row did.
 	 *
-	 * Jetpack nests the pair in a choice wrap inside the field wrapper; a
+	 * The provider nests the pair in a choice wrap inside the field wrapper; a
 	 * retained source wrapper (`.ssi-field-row`) can sit between the two, and
 	 * the field wrapper holds exactly one choice wrap, so the selector descends.
 	 *
@@ -204,7 +223,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$descriptor['destinations'][]   = array(
 			'part'       => 'checkbox_layout',
 			'role'       => 'label',
-			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap .contact-form__checkbox-wrap',
+			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap' . self::provider_markup( 'checkbox_wrap' ),
 			'properties' => array(),
 			'resets'     => $declarations,
 		);
@@ -296,13 +315,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$descriptor['destinations'][ $index ]['properties'] = array_merge( $destination['properties'], array( 'grid_column', 'grid_row', 'grid_area' ), self::SUBMIT_OFFSET_FACTS );
 				$descriptor['destinations'][ $index ]['resets']     = array(
 					'display'     => 'inline-block',
-					// Jetpack's editor caps every field block at 100%; a source
+					// The provider's editor caps every field block at 100%; a source
 					// button's own max-width replaces this reset.
 					'max-width'   => 'none',
 					'padding'     => '0',
 					'border'      => '0',
 					'background'  => 'transparent',
-					// Jetpack's editor sets the button block's line-height.
+					// The provider's editor sets the button block's line-height.
 					'line-height' => 'inherit',
 				);
 			} elseif ( 'submit_link' === $part ) {
@@ -447,7 +466,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					'innerBlocks' => array( $field ),
 				);
 			}
-			return Static_Site_Importer_Form_Field_Markup::parsed_block( $field );
+			return self::parsed_block( $field );
 		}
 		if ( isset( $block['form_control_box'] ) && is_int( $block['form_control_box'] ) ) {
 			return self::control_box_field( $block, $state, $parent_name );
@@ -567,7 +586,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$field = $state->field_blocks[ $control ] ?? array();
-		return in_array( $field['name'] ?? null, array( 'jetpack/field-telephone', 'jetpack/field-phone' ), true ) && ! empty( $field['attrs']['showCountrySelector'] ) ? $control : null;
+		return in_array( $field['name'] ?? null, array( self::provider_markup( 'field_telephone' ), self::provider_markup( 'field_phone' ) ), true ) && ! empty( $field['attrs']['showCountrySelector'] ) ? $control : null;
 	}
 
 	/**
@@ -613,13 +632,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			$name = (string) ( $inner['name'] ?? '' );
-			if ( 'jetpack/input' === $name ) {
+			if ( self::provider_markup( 'input' ) === $name ) {
 				return 'dropdown' !== strtolower( trim( (string) ( $inner['attrs']['type'] ?? '' ) ) );
 			}
-			if ( 'jetpack/phone-input' === $name ) {
+			if ( self::provider_markup( 'phone_input' ) === $name ) {
 				return true;
 			}
-			if ( 'jetpack/option' === $name && ! empty( $inner['attrs']['isStandalone'] ) ) {
+			if ( self::provider_markup( 'option' ) === $name && ! empty( $inner['attrs']['isStandalone'] ) ) {
 				return false;
 			}
 		}
@@ -677,7 +696,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * the runtime renders the frame as a real box around the control, the
 	 * classes travel as `ssi-source-box--` transport markers beside the box's
 	 * own hook: the runtime builds the box from them, and the control keeps
-	 * only its own classes (Jetpack suffixes the copies it puts on the field
+	 * only its own classes (the provider suffixes the copies it puts on the field
 	 * wrapper, so a source rule never matched the wrapper anyway). Without a
 	 * wrappable control, the classes ride the element that carries the
 	 * control, which the source stylesheet's rules match directly.
@@ -699,8 +718,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			$name       = (string) ( $inner['name'] ?? '' );
-			$is_control = in_array( $name, array( 'jetpack/input', 'jetpack/phone-input' ), true )
-				|| ( 'jetpack/option' === $name && ! empty( $inner['attrs']['isStandalone'] ) );
+			$is_control = in_array( $name, array( self::provider_markup( 'input' ), self::provider_markup( 'phone_input' ) ), true )
+				|| ( self::provider_markup( 'option' ) === $name && ! empty( $inner['attrs']['isStandalone'] ) );
 			if ( $is_control ) {
 				$tokens = preg_split( '/\s+/', trim( (string) ( $inner['attrs']['className'] ?? '' ) ) );
 				$tokens = false === $tokens ? array() : array_values( array_filter( $tokens ) );
@@ -711,7 +730,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					foreach ( $classes as $class ) {
 						$tokens[] = 'ssi-source-box--' . $class;
 					}
-					foreach ( 'jetpack/phone-input' === $name ? $prefix : array() as $class ) {
+					foreach ( self::provider_markup( 'phone_input' ) === $name ? $prefix : array() as $class ) {
 						$tokens[] = 'ssi-source-prefix--' . $class;
 					}
 				} else {
@@ -778,7 +797,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * the box the runtime builds around a wrapped control, not to the control.
 	 *
 	 * The container destination otherwise addresses the field's layout hook,
-	 * which Jetpack copies onto the rendered `<input>` or `<textarea>` itself:
+	 * which the provider copies onto the rendered `<input>` or `<textarea>` itself:
 	 * the control would paint the frame a second time inside the box (a second
 	 * rounded edge), or, where the control's own descriptor (`border:0`) comes
 	 * later at equal specificity, the frame paint would be lost from the
@@ -923,7 +942,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * it. The source frame held only the control: its decoration centres and
 	 * paints against the control, not against caption and control. The group
 	 * is marked for the runtime, which moves it around the rendered control
-	 * (Static_Site_Importer_Provider_Form_Runtime_V1::project_control_frames()).
+	 * (in the provider runtime).
 	 * Only a field that renders one bare input or textarea qualifies.
 	 *
 	 * @param array<string,mixed>                  $block Readable block.
@@ -954,11 +973,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$field = $state->field_blocks[ $control ];
 		foreach ( $field['innerBlocks'] ?? array() as $inner ) {
-			if ( 'jetpack/input' === ( $inner['name'] ?? null ) ) {
+			if ( self::provider_markup( 'input' ) === ( $inner['name'] ?? null ) ) {
 				return 'dropdown' !== strtolower( trim( (string) ( $inner['attrs']['type'] ?? '' ) ) );
 			}
 			// A telephone field renders a bare tel input unless it shows a country selector.
-			if ( 'jetpack/phone-input' === ( $inner['name'] ?? null ) ) {
+			if ( self::provider_markup( 'phone_input' ) === ( $inner['name'] ?? null ) ) {
 				return empty( $field['attrs']['showCountrySelector'] );
 			}
 		}
@@ -992,15 +1011,15 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( ! $tag->next_tag() ) {
 			return $block;
 		}
-		$tag->add_class( Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS );
+		$tag->add_class( Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
 		$block['innerContent'][0]    = $tag->get_updated_html();
-		$block['attrs']['className'] = trim( (string) ( $block['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS );
+		$block['attrs']['className'] = trim( (string) ( $block['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
 		return $block;
 	}
 
 	/**
 	 * Move source descriptions into the provider field between label and input.
-	 * Jetpack helpText renders after the input, so it cannot own this copy.
+	 * The provider helpText renders after the input, so it cannot own this copy.
 	 * A legend naming exactly one field is its caption, not extra group copy.
 	 *
 	 * @return array<int|string,true> Consumed child slots and legend flag.
@@ -1082,13 +1101,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			// An unlabelled control's preceding copy is its visible caption,
-			// not help that Jetpack can discard from inside the field block.
+			// not help that the provider can discard from inside the field block.
 			// Only promote copy already bound as this field's description;
 			// explicit labels and unrelated paragraphs keep their contracts.
 			$control = $state->controls[ $index ] ?? array();
 			if ( '' === trim( (string) ( $control['label'] ?? '' ) ) && empty( $control['label_id'] ) ) {
 				foreach ( $state->field_blocks[ $index ]['innerBlocks'] ?? array() as $key => $label ) {
-					if ( 'jetpack/label' !== ( $label['name'] ?? '' ) ) {
+					if ( self::provider_markup( 'label' ) !== ( $label['name'] ?? '' ) ) {
 						continue;
 					}
 					$attrs          = &$state->field_blocks[ $index ]['innerBlocks'][ $key ]['attrs'];
@@ -1135,7 +1154,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$class = trim( str_replace( 'blocks-engine-synthetic-paragraph', '', $title->getAttribute( 'class' ) ) );
 		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
-			if ( 'jetpack/label' !== ( $child['name'] ?? '' ) ) {
+			if ( self::provider_markup( 'label' ) !== ( $child['name'] ?? '' ) ) {
 				continue;
 			}
 			unset( $field['innerBlocks'][ $key ]['attrs']['className'] );
@@ -1149,7 +1168,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	/** Insert visible description copy immediately after the provider caption. */
 	private static function insert_description( array &$field, array $description ): void {
 		foreach ( $field['innerBlocks'] ?? array() as $index => $child ) {
-			if ( 'jetpack/label' === ( $child['name'] ?? '' ) ) {
+			if ( self::provider_markup( 'label' ) === ( $child['name'] ?? '' ) ) {
 				array_splice( $field['innerBlocks'], $index + 1, 0, array( $description ) );
 				unset( $field['attrs']['helpText'] );
 				return;
@@ -1217,7 +1236,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$control = $state->form['controls'][ $index ] ?? null;
 			// An option group's caption is its legend, and each option label
 			// becomes an option, so only a field's own label is consumed here.
-			if ( ! is_array( $control ) || isset( $state->suppressed_controls[ $index ] ) || ! str_starts_with( (string) ( $field['name'] ?? '' ), 'jetpack/field-' ) || in_array( $field['name'], array( 'jetpack/field-radio', 'jetpack/field-checkbox-multiple' ), true ) ) {
+			if ( ! is_array( $control ) || isset( $state->suppressed_controls[ $index ] ) || ! ( '' !== self::provider_markup( 'field_' ) && str_starts_with( (string) ( $field['name'] ?? '' ), self::provider_markup( 'field_' ) ) ) || in_array( $field['name'], array( self::provider_markup( 'field_radio' ), self::provider_markup( 'field_checkbox_multiple' ) ), true ) ) {
 				continue;
 			}
 			if ( ( '' !== $for && (string) ( $control['id'] ?? '' ) === $for ) || ( '' !== $id && (string) ( $control['label_id'] ?? '' ) === $id ) ) {
@@ -1229,7 +1248,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 
 	/** The required buttons parent is not another source layout box. */
 	private static function button_slot_class( array $field ): string {
-		preg_match_all( '/(?<![a-zA-Z0-9_-])' . Static_Site_Importer_Provider_Form_Runtime_V1::NODE_PATTERN . '(?![a-zA-Z0-9_-])/', (string) ( $field['attrs']['className'] ?? '' ), $matches );
+		preg_match_all( '/(?<![a-zA-Z0-9_-])' . Static_Site_Importer_Form_Fallback_Contract::NODE_PATTERN . '(?![a-zA-Z0-9_-])/', (string) ( $field['attrs']['className'] ?? '' ), $matches );
 		return implode( ' ', array_map( static fn( string $token ): string => $token . '-destination-slot', $matches[0] ) );
 	}
 
@@ -1261,7 +1280,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( '' === $label && 'group' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
 			$label = trim( html_entity_decode( wp_strip_all_tags( $block['form_field']['label'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 		}
-		$field                       = Static_Site_Importer_Form_Field_Markup::field_block_from_control(
+		$field                       = self::provider_field(
 			'input',
 			$multiple ? 'checkbox' : 'radio',
 			array(
@@ -1269,7 +1288,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'options' => $options,
 			)
 		);
-		$token                       = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $options );
+		$token                       = Static_Site_Importer_Entity_Materializer_Registry::filter( 'form_choice_token', '', $options );
 		$field['attrs']['className'] = trim( 'is-style-button ' . $token );
 		$selected_index              = $choice['observed_transition']['selected_index'] ?? null;
 		if ( ! $multiple && is_int( $selected_index ) && isset( $options[ $selected_index ] ) ) {
@@ -1279,7 +1298,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( count( $controls ) === count( $options ) ) {
 			$row = self::choice_row( $state->form, $controls );
 			foreach ( $field['innerBlocks'] as &$inner ) {
-				if ( 'jetpack/options' !== $inner['name'] ) {
+				if ( self::provider_markup( 'options' ) !== $inner['name'] ) {
 					continue;
 				}
 				if ( null !== $row ) {
@@ -1301,7 +1320,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		foreach ( self::control_indices( $block ) as $control_index ) {
 			$state->record_mapped( $control_index, $field['name'] );
 		}
-		return Static_Site_Importer_Form_Field_Markup::parsed_block( $field );
+		return self::parsed_block( $field );
 	}
 
 	/**
@@ -1546,7 +1565,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$attrs = is_array( $field['label_attributes'] ?? null ) ? array_intersect_key( $field['label_attributes'], array_flip( array( 'className', 'style' ) ) ) : array();
-		return Static_Site_Importer_Form_Field_Markup::parsed_block( array(
+		return self::parsed_block( array(
 			'name'    => 'core/paragraph',
 			'attrs'   => $attrs,
 			'wrapper' => 'paragraph',

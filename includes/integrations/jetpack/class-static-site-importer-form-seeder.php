@@ -9,11 +9,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
-require_once __DIR__ . '/class-static-site-importer-form-presentation-overlay.php';
+if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-fallback-contract.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Overlay' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-presentation-overlay.php';
+}
 require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
 if ( ! class_exists( 'Static_Site_Importer_Jetpack_Forms_Runtime' ) ) {
-	require_once __DIR__ . '/integrations/jetpack/class-static-site-importer-jetpack-forms-runtime.php';
+	require_once __DIR__ . '/class-static-site-importer-jetpack-forms-runtime.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Form_Textarea_Rows' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-textarea-rows.php';
@@ -22,11 +26,20 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Field_Markup' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-field-markup.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Form_Presentation' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-presentation.php';
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-presentation.php';
 }
-require_once __DIR__ . '/class-static-site-importer-form-mapping-plan.php';
-require_once __DIR__ . '/class-static-site-importer-form-plan-state.php';
-require_once __DIR__ . '/class-static-site-importer-form-readable-substitution.php';
+require_once __DIR__ . '/class-static-site-importer-jetpack-form-presentation.php';
+require_once __DIR__ . '/class-static-site-importer-jetpack-form-descriptor.php';
+require_once __DIR__ . '/class-static-site-importer-jetpack-submission.php';
+if ( ! class_exists( 'Static_Site_Importer_Form_Mapping_Plan' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-mapping-plan.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Form_Plan_State' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-plan-state.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Form_Readable_Substitution' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-readable-substitution.php';
+}
 require_once __DIR__ . '/class-static-site-importer-jetpack-donations.php';
 
 /**
@@ -67,6 +80,8 @@ class Static_Site_Importer_Form_Seeder {
 	 */
 	public const PROVIDER_ID = 'jetpack';
 
+	private const ENVIRONMENT_CAPABILITIES = array( Static_Site_Importer_Jetpack_Forms_Runtime::class, 'environment_capabilities' );
+
 	/**
 	 * Return the Jetpack contact-form adapter definition.
 	 *
@@ -89,9 +104,14 @@ class Static_Site_Importer_Form_Seeder {
 					'order'   => 10,
 					'files'   => array(
 						'includes/provider-form-runtime-v1.php' => array(
-							'source'   => __DIR__ . '/class-static-site-importer-provider-form-runtime.php',
-							'classes'  => array( Static_Site_Importer_Provider_Form_Runtime_V1::class => '_Provider_Form_Runtime_V1' ),
-							'register' => '_Provider_Form_Runtime_V1',
+							'source'    => __DIR__ . '/class-static-site-importer-provider-form-runtime.php',
+							'classes'   => array( Static_Site_Importer_Provider_Form_Runtime_V1::class => '_Provider_Form_Runtime_V1' ),
+							'register'  => '_Provider_Form_Runtime_V1',
+							'constants' => array(
+								Static_Site_Importer_Form_Fallback_Contract::class . '::SCOPE_PATTERN',
+								Static_Site_Importer_Form_Fallback_Contract::class . '::NODE_PATTERN',
+								Static_Site_Importer_Form_Fallback_Contract::class . '::CONTROL_FRAME_CLASS',
+							),
 						),
 					),
 				),
@@ -105,11 +125,14 @@ class Static_Site_Importer_Form_Seeder {
 			'rollback_contract_id'     => 'static-site-importer/jetpack-form-rollback/v1',
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
+			'scope_allocator'          => array( self::class, 'scope_allocator' ),
+			'environment_capabilities' => self::ENVIRONMENT_CAPABILITIES,
 			'report_callback'          => array( self::class, 'new_report' ),
 			'submission_evidence'      => array(
-				'can_accept_callback' => array( 'Static_Site_Importer_Provider_Submission_Evidence', 'jetpack_can_accept' ),
-				'submit'              => array( 'Static_Site_Importer_Provider_Submission_Evidence', 'submit_jetpack' ),
-				'cleanup'             => array( 'Static_Site_Importer_Provider_Submission_Evidence', 'cleanup_feedback' ),
+				'can_accept_callback' => array( Static_Site_Importer_Jetpack_Submission::class, 'jetpack_can_accept' ),
+				'submit'              => array( Static_Site_Importer_Jetpack_Submission::class, 'submit_jetpack' ),
+				'version'             => array( Static_Site_Importer_Jetpack_Submission::class, 'version' ),
+				'cleanup'             => array( Static_Site_Importer_Jetpack_Submission::class, 'cleanup_feedback' ),
 			),
 			'dependencies'             => array(
 				array(
@@ -435,7 +458,7 @@ class Static_Site_Importer_Form_Seeder {
 			$choices['control_containers']
 		);
 		$maps    = self::target_maps( $state, $presentation_form );
-		$overlay = Static_Site_Importer_Form_Presentation::collapse_inactive_field_errors(
+		$overlay = Static_Site_Importer_Jetpack_Form_Presentation::collapse_inactive_field_errors(
 			// Core's editor does not run the server-side source-class transfer hook,
 			// so only the front end leaves class-owned submit colours to the live source rules.
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], $presentation_form['presentation_graph'], Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
@@ -486,7 +509,7 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		$receipt['status'] = 'applied';
 		$state->layout     = array( 'receipt' => $receipt );
-		return Static_Site_Importer_Form_Mapping_Plan::prepared( $state->form, $state->field_blocks, $block, self::mapped_report_row( $state, $available, $maps['target'], $overlay ) );
+		return Static_Site_Importer_Form_Mapping_Plan::prepared( $state->form, $state->field_blocks, $block, self::mapped_report_row( $state, $available, $maps['target'], $overlay ), Static_Site_Importer_Form_Field_Markup::serialize_block( ... ) );
 	}
 
 	/**
@@ -609,7 +632,7 @@ class Static_Site_Importer_Form_Seeder {
 			return;
 		}
 		$choice_box                                        = null !== Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $form, $control_index );
-		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ) );
+		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ) );
 		if ( isset( $state->suppressed_controls[ $control_index ] ) ) {
 			$state->record_suppressed( $control_index, isset( $state->choice_pairs[ $control_index ] ) ? 'choice_carrier' : 'radio_group_member' );
 			return;
@@ -644,7 +667,7 @@ class Static_Site_Importer_Form_Seeder {
 			return;
 		}
 
-		if ( 'file' === $type && 'input' === $tag && ! Static_Site_Importer_Jetpack_Forms_Runtime::file_upload_available() ) {
+		if ( 'file' === $type && 'input' === $tag && empty( ( self::ENVIRONMENT_CAPABILITIES )()['file_upload'] ) ) {
 			// Without the plan feature and a WordPress.com site ID Jetpack cannot
 			// accept the upload; it is never downgraded to text or dropped without a name.
 			$state->skipped[]                  = 'file';
@@ -844,7 +867,7 @@ class Static_Site_Importer_Form_Seeder {
 		// The declared part of every target and destination drives the editor
 		// derivation only; the canonical map that is validated, compiled, and
 		// recorded carries none.
-		$part_map           = Static_Site_Importer_Form_Presentation::provider_layout_target_map( $overlay_form, $state->scope, $state->presentation_descriptors );
+		$part_map           = Static_Site_Importer_Jetpack_Form_Presentation::provider_layout_target_map( $overlay_form, $state->scope, $state->presentation_descriptors );
 		$target_map         = Static_Site_Importer_Form_Presentation_Descriptor::without_parts( $part_map );
 		$presentation_graph = is_array( $overlay_form['presentation_graph'] ?? null ) ? $overlay_form['presentation_graph'] : array();
 		// The editor sizes a textarea from its resolved policy; a control whose
@@ -857,7 +880,7 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		return array(
 			'target' => $target_map,
-			'editor' => Static_Site_Importer_Form_Presentation_Descriptor::editor_layout_target_map( $part_map, $state->scope, $editor_textareas ),
+			'editor' => Static_Site_Importer_Jetpack_Form_Descriptor::editor_layout_target_map( $part_map, $state->scope, $editor_textareas ),
 		);
 	}
 

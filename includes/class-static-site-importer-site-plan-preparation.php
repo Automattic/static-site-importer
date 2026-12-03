@@ -297,7 +297,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			// Before entity bindings: they pair each template's serializations block by block.
 			$resolved = Static_Site_Importer_Footer_Overlay_Order::apply( $resolved );
 
-			$consent_css = Static_Site_Importer_Consent_Banner::stylesheet( $args['consent_banner'] ?? array() );
+			$consent_stylesheet = Static_Site_Importer_Entity_Materializer_Registry::operation( 'consent_banner_stylesheet' );
+			$consent_css        = null !== $consent_stylesheet ? $consent_stylesheet( '', $args['consent_banner'] ?? array() ) : '';
 			if ( '' !== $consent_css ) {
 				foreach ( $resolved['writes'] as &$write ) {
 					if ( in_array( $write['target_path'] ?? '', array( 'style.css', 'assets/css/editor-style.css' ), true ) ) {

@@ -10,7 +10,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Companion runtime projection.
  *
- * @phpstan-type RuntimeFile array{source?:string,classes?:array<string,string>,content?:(callable():string),enqueue?:(callable(string):list<string>),inline_capture?:bool,register?:string,config?:string,late?:int}
+ * @phpstan-type RuntimeFile array{source?:string,classes?:array<string,string>,content?:(callable():string),enqueue?:(callable(string):list<string>),inline_capture?:bool,constants?:list<string>,register?:string,config?:string,late?:int}
  */
 final class Static_Site_Importer_Companion_Runtimes {
 	/**
@@ -110,9 +110,14 @@ final class Static_Site_Importer_Companion_Runtimes {
 		if ( ! isset( $file['source'] ) || ! is_readable( $file['source'] ) ) {
 			return '';
 		}
-		$source  = (string) file_get_contents( $file['source'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Trusted adapter runtime source.
-		$classes = $file['classes'] ?? array();
-		$source  = str_replace( array_keys( $classes ), array_map( static fn ( string $suffix ): string => $class_prefix . $suffix, array_values( $classes ) ), $source );
+		$source   = (string) file_get_contents( $file['source'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Trusted adapter runtime source.
+		$classes  = $file['classes'] ?? array();
+		$source   = str_replace( array_keys( $classes ), array_map( static fn ( string $suffix ): string => $class_prefix . $suffix, array_values( $classes ) ), $source );
+		$literals = array();
+		foreach ( $file['constants'] ?? array() as $name ) {
+			$literals[ $name ] = var_export( constant( $name ), true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Generates PHP source from trusted adapter constants.
+		}
+		$source = strtr( $source, $literals );
 		return ! empty( $file['inline_capture'] ) ? Static_Site_Importer_Capture_Evidence::inline( $source ) : $source;
 	}
 

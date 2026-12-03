@@ -37,7 +37,7 @@ function taxonomy_exists( string $taxonomy ): bool { return false; }
 
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/integration-modules.php';
-foreach ( array( 'form-seeder', 'plugin-materializer', 'dependency-manager', 'entity-materializer-registry', 'product-handoff-contract', 'import-report', 'diagnostic-loss-classes', 'source-findings', 'diagnostic-contract', 'artifact-diagnostics-adapter', 'report-diagnostics', 'asset-reporter', 'document-metadata-reporter', 'block-document-reporter', 'receipt-projection' ) as $class_file ) {
+foreach ( array( 'plugin-materializer', 'dependency-manager', 'entity-materializer-registry', 'product-handoff-contract', 'import-report', 'diagnostic-loss-classes', 'source-findings', 'diagnostic-contract', 'artifact-diagnostics-adapter', 'report-diagnostics', 'asset-reporter', 'document-metadata-reporter', 'block-document-reporter', 'receipt-projection' ) as $class_file ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $class_file . '.php';
 }
 

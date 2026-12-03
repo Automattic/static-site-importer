@@ -103,56 +103,6 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	public const FORM_OVERLAY_STYLESHEET = 'assets/css/form-overlays.css';
 
 	/**
-	 * Generate delivery for the external form stylesheet. The render observer
-	 * records a match without changing markup or enqueuing ahead of Jetpack.
-	 *
-	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
-	 */
-	public static function form_overlay_delivery( array $overlays ): string {
-		$target = self::FORM_OVERLAY_STYLESHEET;
-		// Partition keys are validated form scope classes, safe as PHP literals.
-		$scopes = "array( '" . implode( "', '", array_keys( self::partition_overlays( $overlays )['forms'] ) ) . "' )";
-		return <<<PHP
-
-\$ssi_form_overlay_needed = false;
-add_filter( 'jetpack_contact_form_html', static function ( string \$html ) use ( &\$ssi_form_overlay_needed ): string {
-	if ( \$ssi_form_overlay_needed || ! str_contains( \$html, 'ssi-form-' ) ) {
-		return \$html;
-	}
-	\$tags = new WP_HTML_Tag_Processor( \$html );
-	if ( ! \$tags->next_tag( array( 'tag_name' => 'FORM', 'class_name' => 'jetpack-contact-form__form' ) ) ) {
-		return \$html;
-	}
-	while ( \$tags->next_tag( array( 'tag_name' => 'DIV', 'class_name' => 'wp-block-jetpack-contact-form' ) ) ) {
-		foreach ( \$tags->class_list() as \$class ) {
-			if ( in_array( \$class, {$scopes}, true ) ) {
-				\$ssi_form_overlay_needed = true;
-				return \$html;
-			}
-		}
-	}
-	return \$html;
-}, PHP_INT_MAX );
-add_action( 'wp_enqueue_scripts', static function () use ( &\$ssi_form_overlay_needed ): void {
-	wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( '{$target}' ), array( 'static-site-importer-theme' ), wp_get_theme()->get( 'Version' ) );
-	\$enqueue_overlay = static function () use ( &\$ssi_form_overlay_needed ): void {
-		if ( \$ssi_form_overlay_needed ) {
-			wp_enqueue_style( 'static-site-importer-form-overlays' );
-		}
-	};
-	// Block templates render before wp_head. Classic templates render their
-	// body later, so wait until just before WordPress prints footer styles.
-	if ( wp_is_block_theme() ) {
-		\$enqueue_overlay();
-	} else {
-		add_action( 'wp_footer', \$enqueue_overlay, 19 );
-	}
-}, 21 );
-
-PHP;
-	}
-
-	/**
 	 * The form scope class an overlay styles, or null for an overlay no single
 	 * form owns (product presentation, or rules spanning several forms).
 	 *
@@ -164,7 +114,7 @@ PHP;
 			return null;
 		}
 		$frontend = (string) ( $validated['css'] ?? '' ) . (string) ( $validated['context_css'] ?? '' );
-		preg_match_all( '/\.(' . Static_Site_Importer_Provider_Form_Runtime_V1::SCOPE_PATTERN . ')(?![a-zA-Z0-9_-])/', $frontend, $matches );
+		preg_match_all( '/\.(' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . ')(?![a-zA-Z0-9_-])/', $frontend, $matches );
 		$scopes = array_values( array_unique( $matches[1] ) );
 		return 1 === count( $scopes ) ? $scopes[0] : null;
 	}
@@ -175,7 +125,7 @@ PHP;
 	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
 	 * @return array{shared:array<int,array<string,mixed>>,forms:array<string,array<int,array<string,mixed>>>}
 	 */
-	private static function partition_overlays( array $overlays ): array {
+	public static function partition_overlays( array $overlays ): array {
 		$partition = array(
 			'shared' => array(),
 			'forms'  => array(),
@@ -217,7 +167,7 @@ PHP;
 	 * Keep authored placeholder rules above provider chrome and fallback resets.
 	 *
 	 * `revert` is still useful for controls without authored placeholder styles,
-	 * but it rolls back the whole author origin, not just Jetpack's `inherit`.
+	 * but it rolls back the whole author origin, not just the provider's `inherit`.
 	 * Add scoped alternatives to the source rules instead of capturing a colour:
 	 * variables, state, conditions and subsequent source edits remain live.
 	 * The scope is attached to the subject so source ancestor selectors still work.

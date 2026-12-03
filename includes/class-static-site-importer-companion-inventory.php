@@ -294,7 +294,7 @@ final class Static_Site_Importer_Companion_Inventory {
 		$lines[] = '- unregisters the imported blocks; saved static markup may remain, while dynamic rendering and editor support can be lost;';
 		$lines[] = '- stops the preserved source scripts from loading, breaking the interactive behavior they provide;';
 		$lines[] = '- stops filling imported product cards, so product loops repeat one static card outside the source grid layout;';
-		$lines[] = '- stops the imported form field presentation and its WordPress form rendering hooks.';
+		$lines   = Static_Site_Importer_Entity_Materializer_Registry::filter( 'companion_removal_lines', $lines );
 		$lines[] = '';
 
 		$lines[] = '## How to spot-check the import';

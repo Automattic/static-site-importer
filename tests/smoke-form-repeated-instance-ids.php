@@ -48,7 +48,7 @@ if ( ! WP_Block_Type_Registry::get_instance()->is_registered( 'jetpack/contact-f
 	exit( 1 );
 }
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 
 $failures   = array();

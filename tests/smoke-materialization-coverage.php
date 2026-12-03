@@ -26,7 +26,6 @@ function wp_json_encode( $data, int $flags = 0 ) { // phpcs:ignore WordPress.Nam
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-materialization-coverage.php';
-require_once __DIR__ . '/fixtures/integration-modules.php';
 
 // The adapters name their availability callbacks; satisfy them from the shim.
 if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
@@ -60,31 +59,6 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
 		}
 	}
 }
-if ( ! class_exists( 'Static_Site_Importer_Woo_Product_Seeder' ) ) {
-	class Static_Site_Importer_Woo_Product_Seeder {
-		public static function adapter(): array {
-			return array(
-				'id'                   => 'woocommerce_simple_product',
-				'entity_type'          => 'product',
-				'entity_collection'    => 'products',
-				'capability'           => 'shop',
-				'provider'             => 'woocommerce',
-				'rollback_contract_id' => 'static-site-importer/woocommerce-product-rollback/v1',
-				'dependencies'         => array(
-					array(
-						'type'                  => 'wp_org_plugin',
-						'slug'                  => 'woocommerce',
-						'plugin_file'           => 'woocommerce/woocommerce.php',
-						'availability_callback' => array( self::class, 'woocommerce_available' ),
-					),
-				),
-			);
-		}
-		public static function woocommerce_available(): bool {
-			return in_array( 'woocommerce', $GLOBALS['ssi_available_plugins'], true );
-		}
-	}
-}
 /** Stub the TEC event repository API. */
 function tribe_events(): void {} // phpcs:ignore WordPress.NamingConventions -- TEC API stub.
 
@@ -100,6 +74,8 @@ function tribe_venues(): void {} // phpcs:ignore WordPress.NamingConventions -- 
 function post_type_exists( string $post_type ): bool { // phpcs:ignore WordPress.NamingConventions -- WordPress API stub.
 	return in_array( $post_type, array( 'tribe_events', 'tribe_venue' ), true ) && in_array( 'the-events-calendar', $GLOBALS['ssi_available_plugins'], true );
 }
+
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {

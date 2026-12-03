@@ -12,7 +12,7 @@
 // phpcs:ignoreFile -- Standalone CLI regression, using filesystem and output without WordPress.
 require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-form-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
