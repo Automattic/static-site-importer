@@ -43,6 +43,7 @@ function wp_slash( $value ) { return $value; }
 function wp_mkdir_p( $path ) { return mkdir( $path, 0777, true ); }
 function wp_normalize_path( $path ) { return $path; }
 
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );

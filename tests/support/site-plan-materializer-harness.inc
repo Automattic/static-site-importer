@@ -229,8 +229,7 @@ function get_stylesheet_directory_uri(): string {
 	return '' === $slug ? 'https://example.test/wp-content/themes' : 'https://example.test/wp-content/themes/' . $slug; }
 function convert_smilies( string $content, string $which = 'content' ): string {
 	return ( $GLOBALS['ssi_plan_options']['use_smilies'] ?? true ) ? 'smilied-' . $which : $content; }
-function sanitize_text_field( string $value ): string {
-	return $value; }
+require_once __DIR__ . '/plain-text-sanitizer.inc';
 function update_post_meta( int $id, string $key, mixed $value ): void {
 	$GLOBALS['ssi_plan_meta_write_counts'][ $key ] = (int) ( $GLOBALS['ssi_plan_meta_write_counts'][ $key ] ?? 0 ) + 1;
 	$failure                                       = $GLOBALS['ssi_plan_meta_write_failure'] ?? null;
