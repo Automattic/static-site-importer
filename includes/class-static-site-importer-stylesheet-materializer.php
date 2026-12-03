@@ -125,7 +125,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
 	 * @return array{shared:array<int,array<string,mixed>>,forms:array<string,array<int,array<string,mixed>>>}
 	 */
-	private static function partition_overlays( array $overlays ): array {
+	public static function partition_overlays( array $overlays ): array {
 		$partition = array(
 			'shared' => array(),
 			'forms'  => array(),

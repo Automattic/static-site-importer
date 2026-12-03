@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
 require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
+require __DIR__ . '/fixtures/core-html-api.php';
 
 $plan = $compile_basic_plan()[2];
 
@@ -36,7 +37,7 @@ $assert( 'completed' === $overlay_receipt['status'] && 'completed' === ( $overla
 $overlay_form_target = 'assets/css/form-overlays.css';
 $overlay_functions   = (string) file_get_contents( $overlay_root . '/functions.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixture.
 $assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), '.ssi-form-123456789abc > form.jetpack-contact-form__form{display:flex;gap:1rem}' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ), 'the plan delivers the deduplicated form rule in the shared overlay stylesheet and in the editor stylesheet' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixtures.
-$assert( str_contains( $overlay_functions, "wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( 'assets/css/form-overlays.css' )" ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays'" ), 'the plan registers the external overlay without a form render filter or inline injection' );
+$assert( str_contains( $overlay_functions, "wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( 'assets/css/form-overlays.css' )" ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays'" ), 'the plan registers the external overlay without a block render filter or inline injection' );
 $assert( in_array( $overlay_form_target, array_column( $overlay_receipt['completed']['files'] ?? array(), 'target_path' ), true ), 'the form stylesheet is recorded in the file receipt' );
 $resumed_overlay_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 	$plan,
@@ -191,31 +192,43 @@ function wp_enqueue_style( string $handle, string $src = '', array $deps = array
 }
 $delivery_file = $overlay_root . '/test-style-delivery.php';
 file_put_contents( $delivery_file, $explicit_styles_writes[ $explicit_styles_root . '/functions.php' ] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Execute the generated local fixture.
-$saved_hooks = $GLOBALS['ssi_plan_hooks'] ?? array();
+$saved_hooks   = $GLOBALS['ssi_plan_hooks'] ?? array();
+$saved_filters = $GLOBALS['ssi_plan_filters'] ?? array();
+$handle        = 'static-site-importer-form-overlays';
+$render_form   = static function ( string $scope ) use ( $assert ): void {
+	wp_enqueue_style( 'grunion.css' );
+	$html = '<div class="jetpack-contact-form-container ' . $scope . '"><form class="jetpack-contact-form__form"><div class="wp-block-jetpack-contact-form ' . $scope . '"><input name="email"></div></form></div>';
+	$assert( apply_filters( 'jetpack_contact_form_html', $html ) === $html, 'the overlay leaves rendered form markup unchanged' );
+	wp_enqueue_style( 'jetpack-forms-layout' );
+};
 foreach ( array( true, false ) as $is_block_theme ) {
-	$GLOBALS['ssi_plan_hooks']          = array();
-	$GLOBALS['ssi_plan_style_registry'] = array();
-	$GLOBALS['ssi_plan_style_queue']    = array();
-	$GLOBALS['ssi_plan_block_theme']    = $is_block_theme;
-	require $delivery_file;
-	$provider_styles = static function (): void {
-		wp_enqueue_style( 'grunion.css' );
-		wp_enqueue_style( 'jetpack-forms-layout' );
-	};
-	if ( $is_block_theme ) {
-		$provider_styles();
+	foreach ( array( '', 'ssi-form-unrelated--0', 'ssi-form-123456789abc' ) as $scope ) {
+		$GLOBALS['ssi_plan_hooks']          = array();
+		$GLOBALS['ssi_plan_filters']        = array();
+		$GLOBALS['ssi_plan_style_registry'] = array();
+		$GLOBALS['ssi_plan_style_queue']    = array();
+		$GLOBALS['ssi_plan_block_theme']    = $is_block_theme;
+		require $delivery_file;
+		$targeted = 'ssi-form-123456789abc' === $scope;
+		if ( $is_block_theme && '' !== $scope ) {
+			$render_form( $scope );
+		}
+		$run_style_hook( 'wp_enqueue_scripts', PHP_INT_MAX );
+		$assert( in_array( $handle, $GLOBALS['ssi_plan_style_queue'], true ) === ( $is_block_theme && $targeted ), 'only block theme routes rendering the targeted form enqueue the overlay in the head' );
+		if ( ! $is_block_theme && '' !== $scope ) {
+			$render_form( $scope );
+		}
+		$run_style_hook( 'wp_footer', 20 );
+		$queue    = array_values( array_diff( $GLOBALS['ssi_plan_style_queue'], array( 'static-site-importer-theme' ) ) );
+		$expected = '' === $scope ? array() : array( 'grunion.css', 'jetpack-forms-layout' );
+		if ( $targeted ) {
+			$expected[] = $handle;
+		}
+		$assert( $expected === $queue && '/generated-theme/' . $overlay_form_target === $GLOBALS['ssi_plan_style_registry'][ $handle ][0], 'only targeted form routes enqueue the external overlay, once and after Jetpack styles' );
 	}
-	$run_style_hook( 'wp_enqueue_scripts', PHP_INT_MAX );
-	$handle = 'static-site-importer-form-overlays';
-	$assert( in_array( $handle, $GLOBALS['ssi_plan_style_queue'], true ) === $is_block_theme, 'only block themes enqueue the overlay before head styles print' );
-	if ( ! $is_block_theme ) {
-		$provider_styles();
-	}
-	$run_style_hook( 'wp_footer', 20 );
-	$queue = $GLOBALS['ssi_plan_style_queue'];
-	$assert( array( 'grunion.css', 'jetpack-forms-layout', $handle ) === array_values( array_diff( $queue, array( 'static-site-importer-theme' ) ) ) && '/generated-theme/' . $overlay_form_target === $GLOBALS['ssi_plan_style_registry'][ $handle ][0], 'the externally registered overlay enqueues once and after Jetpack styles on both theme types' );
 }
-$GLOBALS['ssi_plan_hooks'] = $saved_hooks;
+$GLOBALS['ssi_plan_hooks']   = $saved_hooks;
+$GLOBALS['ssi_plan_filters'] = $saved_filters;
 unlink( $delivery_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the generated local fixture.
 
 $form_declaration_id                       = 'form-topology-runtime';

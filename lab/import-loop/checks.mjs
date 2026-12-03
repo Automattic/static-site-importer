@@ -265,6 +265,10 @@ export async function checkImport(args) {
   const capturedWith = provenance.package;
   const scope = args['check-scope'];
   const scopedCell = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && (c.width == null || width == null || c.width === width)));
+  // Visual cells are scoped only by an exact route and width: the scoped
+  // compare (bisect-compare.mjs) scores exactly those, so a whole-route
+  // finding (no width) never puts unscored visual cells in scope.
+  const scopedVisual = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && c.width != null && c.width === width));
   const routes = captureRoutes(captureRoot).filter((route) => !scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route)));
   if (!routes.length) throw new Error('capture_has_no_routes');
   const findings = new Map();
@@ -331,9 +335,9 @@ export async function checkImport(args) {
   // measured: each is a blocker, never inferred from the sampled ones. A
   // sampled route without scores fails too.
   const measured = visualCells(capture, routes, parity, args.url);
-  const visual = measured.cells.filter(c => scopedCell(c.route, c.width));
+  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
   for (const { route, width } of measured.unsampled) {
-    if (scopedCell(route, width)) report({ stage: 'capture', check: 'visual_parity_unsampled', owner_repo: compareClient.owner_repo, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
+    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity_unsampled', owner_repo: compareClient.owner_repo, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
   }
   for (const cell of visual) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;

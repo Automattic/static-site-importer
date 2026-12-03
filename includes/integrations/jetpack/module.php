@@ -16,6 +16,7 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
 require_once __DIR__ . '/class-static-site-importer-jetpack-consent-banner.php';
 require_once __DIR__ . '/class-static-site-importer-jetpack-form-dom.php';
 require_once __DIR__ . '/class-static-site-importer-jetpack-site-options.php';
+require_once __DIR__ . '/class-static-site-importer-jetpack-form-overlay-delivery.php';
 
 add_filter(
 	'static_site_importer_entity_materializers',
@@ -51,6 +52,7 @@ add_filter(
 			'form_markup_vocabulary'     => array( Static_Site_Importer_Jetpack_Form_DOM::class, 'markup' ),
 			'form_overlay_grammar'       => array( Static_Site_Importer_Jetpack_Form_DOM::class, 'grammar' ),
 			'form_overlay_surface'       => array( Static_Site_Importer_Jetpack_Form_DOM::class, 'surface' ),
+			'form_overlay_delivery'      => array( Static_Site_Importer_Jetpack_Form_Overlay_Delivery::class, 'delivery' ),
 			'parse_form_block'           => static fn ( array $parsed, array $block ): array => Static_Site_Importer_Form_Field_Markup::parsed_block( $block ),
 			'build_form_field'           => array( Static_Site_Importer_Form_Field_Markup::class, 'field_block_from_control' ),
 			'form_choice_token'          => static fn ( string $token, array $options ): string => Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $options ),

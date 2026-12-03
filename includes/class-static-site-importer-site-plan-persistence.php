@@ -1740,24 +1740,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$functions   = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
 		$form_target = Static_Site_Importer_Stylesheet_Materializer::FORM_OVERLAY_STYLESHEET;
 		if ( isset( $writes[ $state['theme_dir'] . '/' . $form_target ] ) ) {
-			// Block templates are rendered before wp_head; classic templates can
-			// enqueue provider styles during the body. Queue the overlay after
-			// those styles in either case, before WordPress prints the queue.
-			$delivery  = <<<PHP
-
-add_action( 'wp_enqueue_scripts', static function (): void {
-	wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( '{$form_target}' ), array( 'static-site-importer-theme' ), wp_get_theme()->get( 'Version' ) );
-	if ( wp_is_block_theme() ) {
-		wp_enqueue_style( 'static-site-importer-form-overlays' );
-	} else {
-		add_action( 'wp_footer', static function (): void {
-			wp_enqueue_style( 'static-site-importer-form-overlays' );
-		}, 19 );
-	}
-}, 21 );
-
-PHP;
-			$functions = str_contains( $functions, $delivery ) ? $functions : $functions . $delivery;
+			$delivery  = Static_Site_Importer_Entity_Materializer_Registry::filter( 'form_overlay_delivery', '', $overlays );
+			$functions = '' === $delivery || str_contains( $functions, $delivery ) ? $functions : $functions . $delivery;
 		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
