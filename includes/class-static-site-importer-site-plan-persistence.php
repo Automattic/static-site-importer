@@ -1737,11 +1737,20 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 
 		$bootstrap = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
 
-		$functions   = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
-		$form_target = Static_Site_Importer_Stylesheet_Materializer::FORM_OVERLAY_STYLESHEET;
-		if ( isset( $writes[ $state['theme_dir'] . '/' . $form_target ] ) ) {
-			$delivery  = Static_Site_Importer_Entity_Materializer_Registry::filter( 'form_overlay_delivery', '', $overlays );
-			$functions = '' === $delivery || str_contains( $functions, $delivery ) ? $functions : $functions . $delivery;
+		$functions    = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
+		$form_targets = array();
+		foreach ( array_keys( Static_Site_Importer_Stylesheet_Materializer::partition_overlays( $overlays )['forms'] ) as $scope ) {
+			$target = Static_Site_Importer_Stylesheet_Materializer::form_overlay_stylesheet( $scope );
+			if ( isset( $writes[ $state['theme_dir'] . '/' . $target ] ) ) {
+				$form_targets[ $scope ] = $target;
+			}
+		}
+		if ( ! empty( $form_targets ) ) {
+			$generate_delivery = Static_Site_Importer_Entity_Materializer_Registry::operation( 'form_overlay_delivery' );
+			$delivery          = null === $generate_delivery ? '' : $generate_delivery( '', $form_targets );
+			if ( is_string( $delivery ) && ! str_contains( $functions, $delivery ) ) {
+				$functions .= $delivery;
+			}
 		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;

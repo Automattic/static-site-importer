@@ -205,7 +205,7 @@ namespace {
 			'frontHtml'  => ssi_role_box_render_form( $blocks[0] ),
 			'outerWrap'  => $wrap,
 			'editorParity' => (bool) ( $cases[ $name ][3] ?? true ),
-			// The frontend loads style.css before the shared form overlay stylesheet.
+			// The frontend loads style.css before the scoped form overlay stylesheet.
 			'css'        => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ),
 			'editorCss'  => $writes['/theme/assets/css/editor-style.css'],
 		);

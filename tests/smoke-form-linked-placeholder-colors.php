@@ -22,7 +22,9 @@ $overlay     = $row['provider_layout_overlay_css'];
 $state       = array( 'theme_dir' => '/tmp/linked-placeholder-theme', 'theme' => array( 'slug' => 'linked-placeholder' ), 'resolved' => array( 'writes' => $plan['writes'] ) );
 $writes      = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, array( $overlay ) );
 $scope       = Static_Site_Importer_Stylesheet_Materializer::FORM_PLACEHOLDER_SCOPE;
-$form_path   = $state['theme_dir'] . '/assets/css/form-overlays.css';
+$form_scope  = array_key_first( Static_Site_Importer_Stylesheet_Materializer::partition_overlays( array( $overlay ) )['forms'] );
+$form_target = 'assets/css/form-overlays-' . $form_scope . '.css';
+$form_path   = $state['theme_dir'] . '/' . $form_target;
 $assets      = array();
 $checks      = array( 'fixture maps' => 'mapped' === $row['status'] && empty( $validated['errors'] ) );
 foreach ( $plan['writes'] as $write ) {
@@ -57,7 +59,7 @@ $checks['editor-style.css carries no theme header'] = ! str_contains( $editor, '
 $checks['style.css carries no form overlay selector'] = 0 === preg_match( '/\.ssi-(?:form|node)-[a-f0-9]{12}/', $style );
 $checks['the form stylesheet carries the frontend overlay'] = str_contains( $writes[ $form_path ] ?? '', '::placeholder{color:revert}' );
 $functions = $writes[ $state['theme_dir'] . '/functions.php' ] ?? '';
-$checks['the plan registers the external overlay without injecting it during render'] = str_contains( $functions, "wp_register_style( 'static-site-importer-form-overlays', get_theme_file_uri( 'assets/css/form-overlays.css' )" ) && ! str_contains( $functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $functions, "wp_add_inline_style( 'static-site-importer-form-overlays'" );
+$checks['the plan references the external overlay without injecting it during render'] = str_contains( $functions, $form_target ) && ! str_contains( $functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $functions, "wp_add_inline_style( 'static-site-importer-form-overlays" );
 $resolved_state = $state;
 foreach ( $resolved_state['resolved']['writes'] as &$write ) {
 	if ( 'style.css' === $write['target_path'] ) {
