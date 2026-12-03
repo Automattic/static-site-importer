@@ -465,7 +465,11 @@ class WP_Post_Type {
 	}
 }
 function get_post_type_object( string $post_type ): ?object {
-	return in_array( $post_type, array( 'page', 'post' ), true ) ? new WP_Post_Type( $post_type ) : null;
+	$registered = array_merge( array( 'page', 'post' ), $GLOBALS['ssi_plan_extra_post_types'] ?? array() );
+	return in_array( $post_type, $registered, true ) ? new WP_Post_Type( $post_type ) : null;
+}
+function is_protected_meta( string $key, string $type = '' ): bool {
+	return apply_filters( 'is_protected_meta', str_starts_with( $key, '_' ), $key, $type );
 }
 function wp_parse_args( $args, array $defaults = array() ): array {
 	return array_merge( $defaults, is_array( $args ) ? $args : array() );

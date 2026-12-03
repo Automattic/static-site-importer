@@ -298,6 +298,7 @@
     { "path": "tests/source-local-post-date.php", "environment": "standalone-php" },
     { "path": "tests/smoke-block-theme-scorecard.php", "environment": "standalone-php" },
     { "path": "tests/smoke-block-theme-scorecard-theme-checks.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-plan-page-type-meta-allowlist.php", "environment": "standalone-php" },
     { "path": "tests/smoke-site-plan-materializer-admission.php", "environment": "standalone-php" },
     { "path": "tests/smoke-site-plan-materializer-assets.php", "environment": "standalone-php" },
     { "path": "tests/smoke-site-plan-materializer-commerce.php", "environment": "standalone-php" },
