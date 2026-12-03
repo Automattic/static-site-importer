@@ -43,7 +43,12 @@ final class Static_Site_Importer_Jetpack_Submission {
 		try {
 			$instance = new $class();
 			if ( ! method_exists( $instance, 'process_submission' ) ) {
-				throw new RuntimeException( 'provider_submission_unavailable' );
+				$_POST = $previous;
+				return array(
+					'ok'                  => false,
+					'ui'                  => 'provider_submission_unavailable',
+					'local_receipt_count' => 0,
+				);
 			}
 			$instance->process_submission();
 		} catch ( Throwable $error ) {
