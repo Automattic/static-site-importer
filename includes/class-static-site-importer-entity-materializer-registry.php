@@ -1409,7 +1409,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 *
 	 * @return array<string,array<string,mixed>>
 	 */
-	private static function adapters(): array {
+	public static function adapters(): array {
 		$adapters = array();
 		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
 		require_once __DIR__ . '/class-static-site-importer-woo-checkout-materializer.php';
@@ -1459,6 +1459,25 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			$filtered[ $id ]              = $adapter;
 		}
 		return $filtered;
+	}
+
+	/**
+	 * Return distinct import argument names declared by the registered adapters.
+	 *
+	 * An optional `waiver_arg` is a snake_case boolean input; the CLI uses
+	 * the same name with hyphens. Shared waivers appear only once.
+	 *
+	 * @return list<string>
+	 */
+	public static function waiver_args(): array {
+		$args = array();
+		foreach ( self::adapters() as $adapter ) {
+			$arg = $adapter['waiver_arg'] ?? '';
+			if ( is_string( $arg ) && preg_match( '/^[a-z][a-z0-9_]*$/D', $arg ) ) {
+				$args[ $arg ] = true;
+			}
+		}
+		return array_keys( $args );
 	}
 
 	/**

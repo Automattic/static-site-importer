@@ -177,7 +177,8 @@ $direct = Static_Site_Importer_Website_Artifact_Import_Input::normalize( $input 
 // disable_smilies (issue #780) defaults on so ordinary imports keep literal text.
 $default_input = Static_Site_Importer_Website_Artifact_Import_Input::normalize( array( 'slug' => 'default-theme' ) );
 $assert( 'generated_theme' === $default_input['destination'], 'destination-defaults-generated-theme' );
-$assert( array( 'generated_theme', 'existing_theme' ) === Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES['destination']['enum'], 'destination-schema-enum' );
+$import_schema = Static_Site_Importer_Website_Artifact_Import_Input::schema_properties();
+$assert( array( 'generated_theme', 'existing_theme' ) === $import_schema['destination']['enum'], 'destination-schema-enum' );
 $assert( 'report_only' === $default_input['stale_page_action'], 'stale-page-action-defaults-report-only' );
 $assert( '' === $default_input['runtime_lifecycle_phase'], 'runtime-lifecycle-phase-defaults-direct-apply' );
 $assert( 'copy_to_theme' === $default_input['asset_materialization_policy'], 'asset-materialization-policy-defaults-copy-to-theme' );
@@ -200,12 +201,12 @@ static_site_importer_ability_import(
 );
 $direct_entrypoint = Static_Site_Importer_Direct_Artifact_Import::$last_args;
 
-foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES ) as $field ) {
+foreach ( array_keys( $import_schema ) as $field ) {
 	$assert( array_key_exists( $field, $direct ), 'normalizer-covers-schema-' . $field );
 	$assert( $input[ $field ] === $direct[ $field ], 'normalizer-forwards-' . $field );
 	$assert( $direct[ $field ] === $direct_entrypoint[ $field ], 'direct-equivalent-' . $field );
 }
-$assert( ! isset( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES['report'] ), 'remote-schema-omits-report-destination' );
+$assert( ! isset( $import_schema['report'] ), 'remote-schema-omits-report-destination' );
 $assert( ! array_key_exists( 'report', Static_Site_Importer_Website_Artifact_Import_Input::normalize( array( 'report' => '/tmp/report.json' ) ) ), 'remote-normalizer-rejects-report-destination' );
 $rejected_report = static_site_importer_ability_import(
 	array(
@@ -242,7 +243,7 @@ $url        = $url_method->invoke(
 		'source_metadata' => array( 'provider_id' => 'source-1' ),
 	)
 );
-foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES ) as $field ) {
+foreach ( array_keys( $import_schema ) as $field ) {
 	if ( 'source_metadata' !== $field ) {
 		$assert( $direct[ $field ] === $url[ $field ], 'url-equivalent-' . $field );
 	}
@@ -256,7 +257,7 @@ $artifact = array(
 	'provenance' => array( 'provider' => 'figma' ),
 );
 $figma    = Static_Site_Importer_Figma_Import::import_input( $input, $artifact );
-foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES ) as $field ) {
+foreach ( array_keys( $import_schema ) as $field ) {
 	if ( 'source_metadata' !== $field ) {
 		$assert( $direct[ $field ] === $figma[ $field ], 'figma-equivalent-' . $field );
 	}
@@ -275,7 +276,7 @@ $validation      = Static_Site_Importer_Validation_Runtime::validate_artifact(
 	)
 );
 $validation_args = Static_Site_Importer_Theme_Generator::$last_args;
-foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES ) as $field ) {
+foreach ( array_keys( $import_schema ) as $field ) {
 	if ( 'source_metadata' !== $field ) {
 		$assert( $direct[ $field ] === $validation_args[ $field ], 'validation-equivalent-' . $field );
 	}

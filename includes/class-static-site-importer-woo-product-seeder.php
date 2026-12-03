@@ -39,6 +39,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'label'                    => 'WooCommerce simple product',
 			'report_key'               => 'product_seeding',
 			'waiver_arg'               => 'allow_missing_woocommerce',
+			'missing_quality_count'    => 'commerce_dependency_failures',
 			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_woo_products_manifest' ),
 			'materializer'             => array( self::class, 'seed' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),

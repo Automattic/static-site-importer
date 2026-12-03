@@ -224,7 +224,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 		$seeding['finding_count'] = count( $indexes );
 		$seeding['product_count'] = count( $manifest_products );
 		$seeding['mapped_count']  = 0;
-		$seeding['waived']        = ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? 'allow_missing_woocommerce' ) ] );
+		$seeding['waived']        = ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? '' ) ] );
 		$seeding['manifest']      = $manifest;
 		if ( ! empty( $validation['errors'] ) ) {
 			$seeding['validation_errors'] = $validation['errors'];

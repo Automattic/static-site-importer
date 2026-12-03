@@ -99,7 +99,7 @@ if ( ! function_exists( 'static_site_importer_register_abilities' ) ) {
 			)
 		);
 
-		$import_properties = Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES;
+		$import_properties = Static_Site_Importer_Website_Artifact_Import_Input::schema_properties();
 
 		static_site_importer_register_ability_once(
 			'static-site-importer/get-runtime-package-manifest',

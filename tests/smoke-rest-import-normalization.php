@@ -81,7 +81,7 @@ $artifact = array(
 );
 $captured = static_site_importer_rest_import_args( array_merge( $options, array( 'source' => array( 'artifact' => $artifact ) ) ) );
 
-foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES ) as $field ) {
+foreach ( array_keys( Static_Site_Importer_Website_Artifact_Import_Input::schema_properties() ) as $field ) {
 	if ( in_array( $field, array( 'slug', 'name', 'source_metadata' ), true ) ) {
 		continue;
 	}

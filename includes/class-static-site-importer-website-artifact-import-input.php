@@ -55,8 +55,6 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 		'overwrite'                            => array( 'type' => 'boolean' ),
 		'disable_smilies'                      => array( 'type' => 'boolean' ),
 		'remove_default_content'               => array( 'type' => 'boolean' ),
-		'allow_missing_woocommerce'            => array( 'type' => 'boolean' ),
-		'allow_missing_jetpack'                => array( 'type' => 'boolean' ),
 		'allow_omitted_pages'                  => array(
 			'type'        => 'boolean',
 			'description' => 'Accept a partial site: source pages Blocks Engine omitted stay reported losses instead of failing the quality gate. Default false.',
@@ -94,6 +92,18 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 	);
 
 	/**
+	 * Return the import input schema, including provider waivers.
+	 *
+	 * @return array<string,array<string,mixed>>
+	 */
+	public static function schema_properties(): array {
+		if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+		}
+		return self::SCHEMA_PROPERTIES + array_fill_keys( Static_Site_Importer_Entity_Materializer_Registry::waiver_args(), array( 'type' => 'boolean' ) );
+	}
+
+	/**
 	 * Normalize importer arguments with entrypoint-owned defaults.
 	 *
 	 * @param array<string,mixed> $input    Raw entrypoint input.
@@ -101,6 +111,7 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 	 * @return array<string,mixed>
 	 */
 	public static function normalize( array $input, array $defaults = array() ): array {
+		$schema = self::schema_properties();
 		$values = array_merge(
 			array(
 				'destination'                          => 'generated_theme',
@@ -114,8 +125,6 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 				'navigation'                           => false,
 				'disable_smilies'                      => true,
 				'remove_default_content'               => true,
-				'allow_missing_woocommerce'            => false,
-				'allow_missing_jetpack'                => false,
 				'allow_omitted_pages'                  => false,
 				'materialize_dependencies'             => true,
 				'runtime_lifecycle_phase'              => '',
@@ -139,17 +148,17 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 			$defaults
 		);
 
-		foreach ( self::SCHEMA_PROPERTIES as $field => $schema ) {
+		foreach ( $schema as $field => $property ) {
 			if ( array_key_exists( $field, $input ) ) {
 				$values[ $field ] = $input[ $field ];
+			}
+			if ( 'boolean' === $property['type'] ) {
+				$values[ $field ] = (bool) ( $values[ $field ] ?? false );
 			}
 		}
 
 		foreach ( array( 'destination', 'slug', 'name', 'site_title', 'site_tagline', 'stale_page_action', 'runtime_lifecycle_phase', 'runtime_lifecycle_request_id', 'runtime_lifecycle_checkpoint', 'asset_materialization_policy', 'client_script_policy', 'theme_materialization' ) as $field ) {
 			$values[ $field ] = is_scalar( $values[ $field ] ) ? (string) $values[ $field ] : '';
-		}
-		foreach ( array( 'navigation', 'activate', 'overwrite', 'disable_smilies', 'remove_default_content', 'allow_missing_woocommerce', 'allow_missing_jetpack', 'allow_omitted_pages', 'materialize_dependencies', 'require_proven_dynamic_client_assets', 'write_theme_report_artifacts', 'client_script_isolated' ) as $field ) {
-			$values[ $field ] = (bool) $values[ $field ];
 		}
 		foreach ( array( 'products_manifest', 'commerce_context', 'asset_map', 'compiler_options', 'source_metadata', 'validation_artifacts', 'quality_budget', 'client_script_provenance' ) as $field ) {
 			$values[ $field ] = is_array( $values[ $field ] ) ? $values[ $field ] : array();

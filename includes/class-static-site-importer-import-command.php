@@ -62,7 +62,26 @@ final class Static_Site_Importer_Import_Command {
 			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires a source <path> or --request=<readable JSON request file>.' );
 		}
 
-		return $input;
+		return self::provider_waiver_options( $assoc_args ) + $input;
+	}
+
+	/**
+	 * Map supplied WP-CLI flags to registered import waiver args.
+	 *
+	 * @param array<string,mixed> $assoc_args CLI flags.
+	 * @return array<string,bool>
+	 */
+	public static function provider_waiver_options( array $assoc_args ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+		}
+		$options = array();
+		foreach ( Static_Site_Importer_Entity_Materializer_Registry::waiver_args() as $arg ) {
+			if ( isset( $assoc_args[ str_replace( '_', '-', $arg ) ] ) ) {
+				$options[ $arg ] = true;
+			}
+		}
+		return $options;
 	}
 
 	/**
@@ -555,7 +574,6 @@ final class Static_Site_Importer_Import_Command {
 			'overwrite'                    => isset( $assoc_args['overwrite'] ),
 			'disable_smilies'              => ! isset( $assoc_args['no-disable-smilies'] ),
 			'remove_default_content'       => ! isset( $assoc_args['keep-default-content'] ),
-			'allow_missing_woocommerce'    => isset( $assoc_args['allow-missing-woocommerce'] ),
 			'allow_omitted_pages'          => isset( $assoc_args['allow-omitted-pages'] ),
 			'materialize_dependencies'     => ! isset( $assoc_args['skip-dependency-materialization'] ),
 			'report'                       => isset( $assoc_args['report'] ) ? (string) $assoc_args['report'] : '',
