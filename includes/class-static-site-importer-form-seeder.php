@@ -13,7 +13,7 @@ require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 require_once __DIR__ . '/class-static-site-importer-form-presentation-overlay.php';
 require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
 if ( ! class_exists( 'Static_Site_Importer_Jetpack_Forms_Runtime' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-jetpack-forms-runtime.php';
+	require_once __DIR__ . '/integrations/jetpack/class-static-site-importer-jetpack-forms-runtime.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Form_Textarea_Rows' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-textarea-rows.php';
@@ -81,6 +81,21 @@ class Static_Site_Importer_Form_Seeder {
 			'capability'               => 'form',
 			'provider'                 => 'jetpack',
 			'runtime_features'         => array( 'forms' ),
+			'runtime'                  => array(
+				'class'     => Static_Site_Importer_Jetpack_Forms_Runtime::class,
+				'phase'     => 'before_layout',
+				'companion' => array(
+					'feature' => 'forms',
+					'order'   => 10,
+					'files'   => array(
+						'includes/provider-form-runtime-v1.php' => array(
+							'source'   => __DIR__ . '/class-static-site-importer-provider-form-runtime.php',
+							'classes'  => array( Static_Site_Importer_Provider_Form_Runtime_V1::class => '_Provider_Form_Runtime_V1' ),
+							'register' => '_Provider_Form_Runtime_V1',
+						),
+					),
+				),
+			),
 			'label'                    => 'Jetpack contact form',
 			'report_key'               => 'form_seeding',
 			'waiver_arg'               => 'allow_missing_jetpack',
@@ -128,11 +143,6 @@ class Static_Site_Importer_Form_Seeder {
 				),
 			),
 		);
-	}
-
-	/** Register the provider bootstrap needed on every WordPress request. */
-	public static function register_runtime_bootstrap(): void {
-		Static_Site_Importer_Jetpack_Forms_Runtime::register_runtime_bootstrap();
 	}
 
 	/**

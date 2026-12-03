@@ -140,7 +140,7 @@ namespace {
 	}
 	if ( 'fresh-frontend' === $case ) {
 		Jetpack::$active_modules = array( 'contact-form' );
-		Static_Site_Importer_Form_Seeder::register_runtime_bootstrap();
+		Static_Site_Importer_Jetpack_Forms_Runtime::register();
 		ssi_run_hook( 'jetpack_loaded' );
 		ssi_run_hook( 'init' );
 	}

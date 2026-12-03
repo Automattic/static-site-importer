@@ -12,7 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanRe
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-require_once __DIR__ . '/class-static-site-importer-jetpack-forms-runtime.php';
+require_once __DIR__ . '/integrations/jetpack/class-static-site-importer-jetpack-forms-runtime.php';
 if ( ! class_exists( WordPressSitePlan::class ) && is_readable( dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/WordPressSitePlan/WordPressSitePlan.php' ) ) {
 	require_once dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/WordPressSitePlan/WordPressSitePlan.php';
 }

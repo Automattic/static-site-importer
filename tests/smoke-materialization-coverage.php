@@ -137,7 +137,7 @@ $assert(
 	) === $form['dependencies'],
 	'each declared dependency reports its own availability'
 );
-$assert( array() === $coverage['native'], 'nothing is native while its provider is missing' );
+$assert( array( 'external_metrics' ) === $coverage['native'], 'only the bundled, dependency-free metrics adapter is native' );
 $events = $coverage['capabilities']['events'];
 $assert( 'the-events-calendar' === $events['provider'] && 'default' === $events['selected_from'], 'events selects the TEC provider' );
 $assert( 'provider_unavailable' === $events['status'] && 'dependencies_unavailable' === $events['reason'], 'missing TEC cannot be reported native' );
@@ -157,11 +157,11 @@ $assert(
 $GLOBALS['ssi_available_plugins'] = array( 'jetpack' );
 $available                        = Static_Site_Importer_Materialization_Coverage::declare_coverage();
 $assert( 'native' === $available['capabilities']['form']['status'] && '' === $available['capabilities']['form']['reason'], 'a satisfied dependency makes the capability native' );
-$assert( array( 'form' ) === $available['native'], 'the native list names exactly the capabilities this runtime can materialize' );
+$assert( array( 'external_metrics', 'form' ) === $available['native'], 'the native list names exactly the capabilities this runtime can materialize' );
 $assert( 'provider_unavailable' === $available['capabilities']['shop']['status'], 'one satisfied provider does not vouch for another' );
 $GLOBALS['ssi_available_plugins'] = array( 'the-events-calendar' );
 $tec_available                    = Static_Site_Importer_Materialization_Coverage::declare_coverage();
-$assert( 'native' === $tec_available['capabilities']['events']['status'] && array( 'events' ) === $tec_available['native'], 'only an available TEC provider makes events native' );
+$assert( 'native' === $tec_available['capabilities']['events']['status'] && array( 'events', 'external_metrics' ) === $tec_available['native'], 'only an available TEC provider makes events native' );
 $assert( 'provider_unavailable' === $tec_available['capabilities']['form']['status'], 'TEC does not vouch for forms' );
 $GLOBALS['ssi_available_plugins'] = array();
 

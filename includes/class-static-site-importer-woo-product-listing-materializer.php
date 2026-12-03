@@ -61,36 +61,6 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	/** Script handle that turns a wired source control's change into the archive URL. */
 	private const CONTROL_SCRIPT = 'static-site-importer-listing-controls';
 
-	public static function adapter(): array {
-		return array(
-			'id'                       => 'woocommerce_product_listing',
-			'entity_type'              => 'product_listing',
-			'entity_collection'        => 'product_listings',
-			'rejected_rows_degrade'    => true,
-			'capability'               => 'shop',
-			'provider'                 => 'woocommerce',
-			'runtime_features'         => array( 'commerce' ),
-			'label'                    => 'WooCommerce product archive',
-			'waiver_arg'               => 'allow_missing_woocommerce',
-			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_product_listings_manifest' ),
-			'materializer'             => array( self::class, 'materialize' ),
-			'rollback_callback'        => array( self::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/woocommerce-product-listing-rollback/v1',
-			'binding_callback'         => array( self::class, 'binding_block_markup' ),
-			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
-			'report_callback'          => array( self::class, 'new_report' ),
-			'dependencies'             => array(
-				array(
-					'type'                  => 'wp_org_plugin',
-					'slug'                  => 'woocommerce',
-					'plugin_file'           => 'woocommerce/woocommerce.php',
-					'availability_callback' => array( self::class, 'woocommerce_available' ),
-					'missing_apis'          => array( 'WC_Product' ),
-				),
-			),
-		);
-	}
-
 	public static function woocommerce_available(): bool {
 		return class_exists( 'WC_Product' ) && function_exists( 'wc_attribute_taxonomy_id_by_name' );
 	}

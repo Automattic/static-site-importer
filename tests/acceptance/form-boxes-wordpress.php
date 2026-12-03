@@ -12,7 +12,7 @@ if (!str_starts_with((new ReflectionClass(Automattic\BlocksEngine\PhpTransformer
 require_once ABSPATH . 'wp-content/plugins/jetpack/jetpack.php';
 require_once $root . '/includes/class-static-site-importer-form-seeder.php';
 require_once $root . '/includes/class-static-site-importer-entity-materializer-registry.php';
-Static_Site_Importer_Form_Seeder::register_runtime_bootstrap();
+Static_Site_Importer_Jetpack_Forms_Runtime::register();
 Static_Site_Importer_Provider_Form_Runtime_V1::register();
 $ready = Static_Site_Importer_Jetpack_Forms_Runtime::prepare_jetpack_forms_runtime();
 if (is_wp_error($ready)) throw new RuntimeException($ready->get_error_message());

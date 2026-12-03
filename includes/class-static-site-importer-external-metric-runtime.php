@@ -114,25 +114,7 @@ final class Static_Site_Importer_External_Metric_Runtime {
 		return in_array( $status, array( 'fresh', 'stale' ), true ) ? esc_html( $value ) : null;
 	}
 
-	/** External metrics have no persistent WordPress entities to seed. */
-	public static function adapter(): array {
-		return array(
-			'id'                       => 'generic_external_metrics',
-			'entity_type'              => 'external_metric',
-			'entity_collection'        => self::COLLECTION,
-			'capability'               => self::COLLECTION,
-			'provider'                 => 'external_source',
-			'label'                    => 'External metrics',
-			'report_key'               => 'external_metrics',
-			'validator'                => array( self::class, 'validate_manifest' ),
-			'materializer'             => array( self::class, 'materialize' ),
-			'rollback_callback'        => array( self::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/external-metric-rollback/v1',
-			'binding_callback'         => array( self::class, 'binding_markup' ),
-			'classic_binding_callback' => array( self::class, 'classic_binding' ),
-		);
-	}
-
+	/** Render the existing metric binding for classic themes. */
 	public static function classic_binding( array $entity, array $result ): array {
 		$markup = self::binding_markup( $entity, $result );
 		return '' === $markup ? array() : array(

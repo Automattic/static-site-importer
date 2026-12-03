@@ -48,6 +48,20 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			'capability'               => 'shop',
 			'provider'                 => 'woocommerce',
 			'runtime_features'         => array( 'commerce' ),
+			'runtime'                  => array(
+				'class'     => Static_Site_Importer_Product_Grid_Runtime::class,
+				'companion' => array(
+					'feature' => 'commerce',
+					'order'   => 30,
+					'files'   => array(
+						'includes/product-grid-runtime.php' => array(
+							'source'   => __DIR__ . '/class-static-site-importer-product-grid-runtime.php',
+							'classes'  => array( Static_Site_Importer_Product_Grid_Runtime::class => '_Product_Grid_Runtime' ),
+							'register' => '_Product_Grid_Runtime',
+						),
+					),
+				),
+			),
 			'label'                    => 'WooCommerce product grid',
 			'waiver_arg'               => 'allow_missing_woocommerce',
 			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_product_grids_manifest' ),

@@ -10,10 +10,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-provider-form-runtime.php';
 }
 
-require_once __DIR__ . '/class-static-site-importer-jetpack-runtime.php';
+require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-jetpack-runtime.php';
 
 /**
  * Loads and reports Jetpack Forms runtime readiness.
@@ -23,7 +23,7 @@ final class Static_Site_Importer_Jetpack_Forms_Runtime {
 	private static bool $jetpack_forms_initialized = false;
 
 	/** Register the provider bootstrap needed on every WordPress request. */
-	public static function register_runtime_bootstrap(): void {
+	public static function register(): void {
 		if ( function_exists( 'add_action' ) ) {
 			add_action( 'jetpack_loaded', array( __CLASS__, 'bootstrap_jetpack_forms_runtime' ) );
 			add_action( 'jetpack_loaded', array( Static_Site_Importer_Jetpack_Runtime::class, 'bootstrap_blocks' ) );
