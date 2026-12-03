@@ -52,7 +52,7 @@ test('a duplicate is one blocker per route, routed to capture when the source sh
   assert.equal(finding.stage, 'editability');
   assert.equal(finding.owner_repo, 'blocks-engine');
   assert.deepEqual(finding.evidence, { count: 1, duplicates: dup, source_device_documents: ['abc'] });
-  assert.equal(duplicatedContentFindings({ error: 'boom' }, '/')[0].check, 'block_duplicated_content_unverified');
+  assert.equal(duplicatedContentFindings({ error: 'boom' }, '/')[0].measured, false);
 });
 
 test('rendered fixture: breakpoint copies report one duplicate, a visible card grid none', async (t) => {

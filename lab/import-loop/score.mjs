@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
-import { excess, UNCHECKED } from './progress.mjs';
+import { excess, unmeasuredFindings } from './progress.mjs';
 import { maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
@@ -28,7 +28,7 @@ const previous = fs.existsSync(board) ? fs.readFileSync(board, 'utf8').trim().sp
 // A pass whose evaluate could not measure everything (evaluate.mjs fails the
 // step) has no counts: its partial findings would read as blockers fixed.
 const evaluated = read(`${pass}-eval/findings.json`);
-const incomplete = evaluated ? [...new Set(evaluated.findings.filter((f) => UNCHECKED.has(f.check)).map((f) => f.check))] : [];
+const incomplete = evaluated ? [...new Set(unmeasuredFindings(evaluated.findings).map((f) => f.check))] : [];
 const now = incomplete.length ? null : blockers(evaluated);
 const triage = read(`${pass}-triage/triage.json`);
 // One confirm per Cook and one for the issues no Cook worked: each wrote its
@@ -67,6 +67,7 @@ const explain = (runId, outcome) => {
   const data = homeboy('agent-task', 'diagnose', runId);
   const verdict = (data?.gate_failure_outputs || []).join('\n').split('\n').filter((l) => l.startsWith('{"pass":')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).at(-1);
   if (verdict) {
+    if ('site' in verdict || 'error' in verdict) return verdict.error || verdict.site?.reason || verdict.corpus?.flatMap((r) => [...r.errors, ...r.differences].map((reason) => `${r.site}: ${reason}`))[0] || 'tools gate failed';
     const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; added ${verdict.blockers_added?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions`;
     return verdict.pass ? `acceptance passed (${measured})` : measured;
   }
@@ -161,7 +162,8 @@ console.error(`[score] ${args.slug} pass ${line.iteration}: ${line.blocker_count
 // excess past their limits) and what it merged. A pass that merges a fix is
 // progress the next pass's evaluation has yet to see.
 const findings = read(`${pass}-eval/findings.json`);
-const progress = findings ? [...findings.findings.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${occurrences(f)}:${excess(f)}`).sort(), ...merged.map((m) => `merged:${m}`)] : null;
+const toolsProgress = (triage?.tracked || []).filter((item) => item.lane === 'tools' && item.tools_check?.verdict.pass).map((item) => `tools:${item.signature}:${item.tools_check.head}`).sort();
+const progress = findings ? [...findings.findings.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${occurrences(f)}:${excess(f)}`).sort(), ...toolsProgress, ...merged.map((m) => `merged:${m}`)] : null;
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify({ blocker_count: line.blocker_count, occurrences: line.occurrences, merged: merged.length, minutes: line.minutes, board, progress }));
 const removed = retain(args.runs, args.slug, args.iteration);
 const { stale, expired } = sweep(args.runs, 2, maxAgeDays(args['max-age-days'] || undefined));

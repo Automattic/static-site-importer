@@ -70,7 +70,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       // opens with zero blocks, and that is what an editor gets. The wait
       // shares the navigation's budget: on a loaded runner an editor takes
       // over 30s to boot, and a shorter wait reports a working editor as
-      // editor_unreachable and refutes the fix under test.
+      // an unmeasured editor finding and refutes the fix under test.
       await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout: 120_000 });
       const blocks = await page.evaluate(() => {
         const all = [];
@@ -268,7 +268,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     };
     await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
     try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site); }
-    catch (error) { report({ stage: 'theme', check: 'theme_checks_unverified', owner_repo: 'static-site-importer', subject: 'site_editor', evidence: String(error.message || error) }); }
+    catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
     return result;
   } finally {
     await browser.close();

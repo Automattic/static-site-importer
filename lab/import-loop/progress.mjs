@@ -64,7 +64,7 @@ export const visualScoreRegressed = (before, after) => pixelTiles(after.failures
   || [...classCounts(after.failures)].some(([cls, n]) => !cls.startsWith('pixel_region') && n > (classCounts(before.failures).get(cls) || 0));
 
 // A check that could not run: its findings are missing, not fixed.
-export const UNCHECKED = new Set(['editor_unreachable', 'theme_checks_unverified', 'visual_parity_unverified', 'import_report_missing', 'capture_route_unexported', 'owner_metadata_unverified']);
+export const unmeasuredFindings = (findings) => findings.filter((f) => f.measured === false);
 
 // Blockers are compared on the routes both imports measured. A candidate that
 // changes the capture's scope (a capture client that keeps routes the release
@@ -107,7 +107,7 @@ export function compareImports(before, after, signature, cells) {
   const own = { before: occurrences(a.get(signature), cells), after: occurrences(b.get(signature), cells) };
   const ownExcess = { before: excess(a.get(signature), cells), after: excess(b.get(signature), cells) };
   if (ownExcess.before || ownExcess.after) own.excess = ownExcess;
-  const unchecked = [...before.findings, ...after.findings].filter((f) => UNCHECKED.has(f.check));
+  const unchecked = unmeasuredFindings([...before.findings, ...after.findings]);
   const measured = (before.visual || []).length > unmeasured.length;
   // A fix lands as incremental progress when nothing it touches gets worse.
   // Another blocker failing in more places is a regression and refutes it. One

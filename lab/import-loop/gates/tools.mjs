@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+// Trusted comparator. Only checkImport is loaded from the candidate.
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { replayCorpus } from '../corpus.mjs';
+import { gh, linkCapture, mergedHead } from '../lib.mjs';
+import { privateGateEnv } from '../gate-env.mjs';
+import { unmeasuredFindings } from '../progress.mjs';
+import { STUDIO_WP } from '../studio.mjs';
+
+export const TOOLS_PATH = 'lab/import-loop';
+export const toolsOnly = (files) => Boolean(files?.length && files.every(({ path: file, previous_filename }) => file?.startsWith(`${TOOLS_PATH}/`) && (!previous_filename || previous_filename.startsWith(`${TOOLS_PATH}/`))));
+const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const notApplicable = (result) => (result.coverage || []).filter((c) => c.status === 'not_applicable');
+const structural = (entry) => entry.reason && typeof entry.reason === 'object' && !Array.isArray(entry.reason) && Object.values(entry.reason).length > 0 && Object.values(entry.reason).every((v) => typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.trim()));
+const measurement = (finding) => finding.measurement || finding.check;
+const covers = (a, b) => (a.route == null || a.route === b.route) && (a.width == null || a.width === b.width);
+const overlaps = (a, b) => (a.route == null || b.route == null || a.route === b.route) && (a.width == null || b.width == null || a.width === b.width);
+
+export function toolsSiteOutcome(base, candidate, signature) {
+  const target = unmeasuredFindings(base.findings).find((f) => f.signature === signature);
+  if (!target) return { pass: false, reason: 'target is not an unmeasured finding on the pass' };
+  const check = measurement(target);
+  const coverage = (candidate.coverage || []).find((c) => c.check === check);
+  const matches = (f) => measurement(f) === check && f.occurrences.some((o) => target.occurrences.some((t) => overlaps(t, o)));
+  const measured = !unmeasuredFindings(candidate.findings).some(matches);
+  const outcome = coverage?.status === 'not_applicable' ? structural(coverage)
+    : coverage?.status === 'measured' || target.occurrences.every((t) => candidate.findings.some((f) => measurement(f) === check && f.measured !== false && f.occurrences.some((o) => covers(t, o))));
+  return { pass: Boolean(measured && outcome), check, coverage, ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
+}
+
+export function compareToolsCorpus(base, candidate) {
+  const gaps = unmeasuredFindings(base.findings);
+  const gapAt = (check, { route, width } = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, { route, width })));
+  const gapFor = (f) => f.occurrences.length && f.occurrences.every((o) => gapAt(measurement(f), o));
+  const before = new Map(base.findings.filter((f) => f.measured !== false).map((f) => [f.signature, f]));
+  const after = new Map(candidate.findings.filter((f) => f.measured !== false).map((f) => [f.signature, f]));
+  const measured = new Set([...before.values()].flatMap((f) => [f.check, measurement(f)]));
+  for (const c of base.coverage || []) if (c.status === 'measured') measured.add(c.check);
+  const reasons = [];
+  for (const [signature, finding] of before) if (!isDeepStrictEqual(finding, after.get(signature))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
+  for (const [signature, finding] of after) if (!before.has(signature) && !gapFor(finding)) reasons.push(`${finding.check}: new finding ${signature} without a base measurement gap`);
+  for (const finding of unmeasuredFindings(candidate.findings)) if (!gapFor(finding)) reasons.push(`${finding.check}: new measurement gap`);
+  for (const entry of base.coverage || []) {
+    if (entry.status === 'measured' && !(candidate.coverage || []).some((c) => c.check === entry.check && c.status === 'measured')) reasons.push(`${entry.check}: lost measured coverage`);
+  }
+  for (const entry of notApplicable(candidate)) {
+    if (!structural(entry) || measured.has(entry.check) || (!gapAt(entry.check) && !notApplicable(base).some((c) => isDeepStrictEqual(c, entry)))) reasons.push(`${entry.check}: unearned not_applicable`);
+  }
+  return [...new Set(reasons)];
+}
+
+// Use the trusted tree's shared libraries and dependencies. Overlay only the
+// candidate loop directory, so an importer change cannot enter this gate.
+function overlay(base, candidate, out) {
+  fs.mkdirSync(path.join(out, 'lab'), { recursive: true });
+  fs.cpSync(path.join(candidate, TOOLS_PATH), path.join(out, TOOLS_PATH), { recursive: true });
+  for (const dir of ['lib', 'node_modules', 'tools']) fs.symlinkSync(path.join(base, dir), path.join(out, dir));
+  return out;
+}
+
+function evaluate(repo, inputs, env, lock) {
+  fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
+  const module = pathToFileURL(path.join(repo, TOOLS_PATH, 'checks.mjs')).href;
+  // A separate process also keeps WordPress/Studio environment private per replay.
+  const argv = ['--input-type=module', '-e', `const { checkImport } = await import(process.argv[1]); await checkImport(JSON.parse(process.argv[2]));`, module, JSON.stringify(inputs)];
+  // Editor and authoring checks temporarily write to WordPress. Parallel Cooks
+  // and confirms on one pass must not run those probes at the same time.
+  const run = spawnSync(lock ? 'flock' : process.execPath, lock ? ['--no-fork', lock, process.execPath, ...argv] : argv, { env, encoding: 'utf8', timeout: 60 * 60_000, maxBuffer: 64 << 20 });
+  if (run.status !== 0) throw new Error(run.error?.message || String(run.stderr || run.stdout).trim().slice(-1500));
+  const result = json(path.join(inputs.out, 'findings.json'));
+  if (!Array.isArray(result.findings)) throw new Error('checkImport did not return findings');
+  return result;
+}
+
+// Compare both evaluations of each single materialization before deleting it.
+// Use the same output path on both runs: it is part of some check evidence.
+export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out }) {
+  if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
+  try {
+    const tree = overlay(path.resolve(base), path.resolve(candidate), path.join(scratch, 'candidate'));
+    let site;
+    const inputs = ({ capture, site, url, sourceUrl, dir, wp = wpCli }) => {
+      const source = path.join(dir, 'source');
+      linkCapture(path.resolve(capture), path.join(source, new URL(sourceUrl).hostname));
+      return { url: sourceUrl, 'wp-url': url, site, source, out: path.join(dir, 'checks'), 'wp-cli': wp };
+    };
+    if (findings) {
+      if (!signature || !capture) throw new Error('the site gate needs --signature and --capture');
+      const pass = json(findings);
+      const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
+      site = toolsSiteOutcome(pass, evaluate(tree, args, privateGateEnv(scratch), path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock')), signature);
+      if (!site.pass) return { pass: false, site, corpus: [] };
+    }
+    const replay = await replayCorpus('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ capture, wp, url, sourceUrl, dir, env }) => {
+      const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
+      const before = evaluate(path.resolve(base), args, env);
+      return compareToolsCorpus(before, evaluate(tree, args, env));
+    });
+    const results = replay.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation || [] }));
+    return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results };
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+
+// A tools Cook needs access to the live pass and its corpus, so it runs locally.
+// Do not fall back to a different import or a remote runner with missing inputs.
+export function verifyToolsScope(repo, base) {
+  const pinned = execFileSync('git', ['-C', base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const fork = execFileSync('git', ['-C', repo, 'merge-base', 'HEAD', pinned], { encoding: 'utf8' }).trim();
+  const modified = execFileSync('git', ['-C', repo, 'diff', '--no-renames', '--name-only', '-z', fork], { encoding: 'utf8' });
+  const added = execFileSync('git', ['-C', repo, 'ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' });
+  const files = `${modified}${added}`.split('\0').filter(Boolean);
+  if (files.some((file) => !file.startsWith(`${TOOLS_PATH}/`))) throw new Error('tools worktree changes paths outside lab/import-loop');
+}
+
+export async function toolsHead(item, pr, at) {
+  try {
+    const files = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${pr.github}/pulls/${pr.number}/files?per_page=100`)).flat();
+    if (!toolsOnly(files.map(({ filename, previous_filename }) => ({ path: filename, previous_filename })))) return { pass: false, reason: 'head must change only lab/import-loop' };
+    const base = execFileSync('git', ['-C', at.base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const candidate = mergedHead(item, pr, { ...at, base, candidate: { paths: [TOOLS_PATH] } });
+    if (!fs.existsSync(candidate)) return { pass: false, reason: 'head conflicts with the pinned tools' };
+    return await toolsGate({ ...at, candidate, signature: item.signature });
+  } catch (error) { return { pass: false, error: error.message }; }
+}
+
+export function toolsGateCommand(item, at, studio) {
+  const quote = (word) => `'${String(word).replace(/'/g, "'\\''")}'`;
+  const command = [`IMPORT_LOOP_STUDIO=${quote(studio)}`, 'node', quote(fileURLToPath(import.meta.url)), '--candidate . --worktree-only',
+    ...Object.entries({ base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli, signature: item.signature }).flatMap(([key, value]) => value ? [`--${key}`, quote(value)] : []),
+  ].join(' ');
+  return `${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const { values: a } = parseArgs({ options: { ...Object.fromEntries(['base', 'candidate', 'corpus', 'sites', 'blocks-engine', 'ssi-zip', 'findings', 'signature', 'capture', 'wp-cli', 'wp-url', 'out'].map((key) => [key, { type: 'string' }])), 'worktree-only': { type: 'boolean' } } });
+    if (a['worktree-only']) verifyToolsScope(a.candidate, a.base);
+    const verdict = await toolsGate({ ...a, transformer: a['blocks-engine'], zip: a['ssi-zip'], wpCli: a['wp-cli'], wpUrl: a['wp-url'] });
+    console.log(JSON.stringify(verdict));
+    process.exitCode = verdict.pass ? 0 : 1;
+  } catch (error) {
+    console.log(JSON.stringify({ pass: false, error: error.message }));
+    process.exitCode = 2;
+  }
+}
