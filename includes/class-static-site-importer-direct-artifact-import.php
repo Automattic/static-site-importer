@@ -2185,8 +2185,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'max_invocation_seconds'         => 20.0,
 			// The whole import's budget, measured from the run's start. A host
 			// that stops relaunching continuations at a wall-clock limit sets it;
-			// past it, the import finishes with the pages it has compiled. Null
-			// means continuations run until every page is compiled.
+			// past it, the import finishes with the entrypoint and any other pages
+			// already compiled. Null means every page is compiled.
 			'import_deadline_seconds'        => null,
 			// Keep browser-originated artifacts below the Playground worker deadline by
 			// releasing the source request before compiler and materializer work begins.

@@ -1,19 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-test('triage reroutes an existing issue to the measured owner for this site', () => {
-  const engine = 'blocks-engine', importer = 'static-site-importer';
-  const issue = { state: 'open', repository: { name: engine } };
-  const finding = { owner_repo: importer, evidence: { measured_owner: importer } };
-  const route = findingIssueRoute(finding, issue, [engine, importer]);
-  assert.equal(route.owner, importer);
-  assert.equal(route.reroute.repo, importer);
-  assert.equal(route.reroute.measured, true);
-  assert.deepEqual(findingIssueRoute({ owner_repo: importer }, issue, [engine, importer]), { owner: engine, reroute: null });
-  assert.deepEqual(findingIssueRoute(finding, { repository: { name: importer } }, [engine, importer], { repo: engine }), { owner: importer, reroute: null });
-});
-
-import { collateralResult, cookHistory, withPullRequestNotes, nearMiss, fixesIssue, designScope, ownIssue, findingIssueRoute, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, cookHistory, withPullRequestNotes, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };

@@ -29,6 +29,8 @@ import { args, canMergeHead, cellsAtHead, checkHeads, collateralAtHead, gh, link
 import { corpusCheck, corpusNote } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio } from './studio.mjs';
+import { unchangedRefutation } from './decide.mjs';
+import { readJson } from './triage-history.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
 const collateralWarnings = (report) => { for (const line of String(report[0] || '').trim().split('\n').reverse()) { try { const v = JSON.parse(line); if (v && 'pass' in v) return v.warnings || []; } catch {} } return []; };
@@ -48,7 +50,14 @@ process.env.PREDICATE_CAPTURE = triage.reimport.capture;
 const verdicts = new Map();
 const cooked = new Set((triage.cook_items || []).map((cook) => cook.issue_url));
 const allowlist = trustedAccounts();
+const skippedHeads = readJson(path.join(path.dirname(args.triage), 'skipped-heads.json')) || {};
 const linked = new Map(triage.tracked.map((item) => [item, linkedPullRequests(item.issue_url, allowlist)]));
+// A skipped finding must also veto measuring/merging that head through
+// another linked finding. A Cook that advances the head invalidates the skip.
+const skipped = new Set(triage.tracked.flatMap((item) => linked.get(item)
+  .filter((pr) => skippedHeads[item.signature]?.some((prior) => unchangedRefutation(pr, prior, triage.bases)))
+  .map((pr) => pr.url)));
+for (const [item, prs] of linked) linked.set(item, prs.filter((pr) => !skipped.has(pr.url)));
 const eligible = triage.tracked.filter((item) => !triage.repair_tools || item.lane === 'tools');
 const chosen = eligible.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
 // A pull request linked to several findings is judged on all of them.

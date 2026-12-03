@@ -7,8 +7,8 @@
 // name, a dialog, load timing) then fails here instead of filing a false
 // blocker against every imported site.
 //
-// Skips, with the reason, when the loop's Studio CLI (studio.sh: tools.sh's
-// install or IMPORT_LOOP_STUDIO), its site or Chromium is unavailable.
+// Skips only when the loop's Studio CLI (studio.sh: tools.sh's install or
+// IMPORT_LOOP_STUDIO) is missing. A broken install or browser fails the test.
 // IMPORT_LOOP_EDITOR_SMOKE=require turns a skip into a failure (CI).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,16 +27,14 @@ const REQUIRED = process.env.IMPORT_LOOP_EDITOR_SMOKE === 'require';
 const studioRun = (...argv) => spawnSync(studio, argv, { encoding: 'utf8', timeout: 10 * 60_000 });
 const lastLine = (run) => (run.stderr || run.stdout || run.error?.message || '').trim().split('\n').pop();
 
-// What the environment lacks to run the smoke, or null when it can: creates
-// and starts the Studio site at `site`.
+// Return a skip reason only for a missing CLI; otherwise start the site.
 async function unavailable(site) {
-  try { await (await chromium.launch()).close(); } catch (error) {
-    return `Chromium cannot launch (npx playwright install chromium): ${String(error.message || error).split('\n')[0]}`;
-  }
   const version = studioRun('--version');
-  if (version.status !== 0) return `the loop's Studio CLI is unavailable: ${lastLine(version)}`;
+  if (version.status === 127 && lastLine(version).startsWith('studio_missing:')) return lastLine(version);
+  assert.equal(version.status, 0, `Studio CLI failed: ${lastLine(version)}`);
+  await (await chromium.launch()).close();
   const create = studioRun('site', 'create', '--path', site, '--skip-browser', '--skip-log-details');
-  if (create.status !== 0) return `Studio could not create a site: ${lastLine(create)}`;
+  assert.equal(create.status, 0, `Studio could not create a site: ${lastLine(create)}`);
   return null;
 }
 

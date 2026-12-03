@@ -105,7 +105,7 @@ final class Static_Site_Importer_Compile_Workers {
 	 * @param string                 $import_id   Retained run id.
 	 * @param array<int|string,array> $shards      Page id shards keyed by worker index, in dispatch order.
 	 * @param int|null               $concurrency Maximum concurrent workers; null runs every shard at once.
-	 * @param array                  $bounds      Absolute run deadline and exempt entrypoint page id.
+	 * @param array                  $bounds      Optional absolute run deadline and exempt entry_id.
 	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string}>,stalled_workers:array}
 	 */
 	public static function run( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
@@ -174,8 +174,8 @@ final class Static_Site_Importer_Compile_Workers {
 				}
 				if ( $status['running'] ) {
 					// A worker is silent while it compiles a page, and a healthy page
-					// can take minutes on slow runtimes, so only the run deadline
-					// stops a running worker.
+					// can take minutes on slow runtimes. The run deadline only
+					// stops optional work; the host bounds the entrypoint worker.
 					if ( null === $worker['deadline'] || $now < $worker['deadline'] ) {
 						continue;
 					}

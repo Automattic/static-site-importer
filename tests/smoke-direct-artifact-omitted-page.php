@@ -343,8 +343,8 @@ try {
 }
 $assert( ! empty( $partial['success'] ) && 3 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
 
-// Expire the deadline before dispatch, then publish the entrypoint receipt from
-// the child to exercise both dispatch and polling with an expired deadline.
+// Expire the deadline before dispatch. Only the entrypoint worker should start,
+// and the child must survive polling long enough to publish its receipt.
 $use_policy( array(
 	'compile_shard_pages'     => 2,
 	'compile_fanout_pages'    => 4,
@@ -359,11 +359,11 @@ $expired_command = static function ( array $command, string $import_id, array $p
 	$assert( array( 'website/index.html' ) === $page_ids, 'expired deadline: only the entrypoint shard starts' );
 	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
 	if ( is_wp_error( $published ) ) {
-		throw new RuntimeException( $published->get_error_message() );
+		throw new RuntimeException( $published->get_error_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI test failure.
 	}
 	$receipt = $GLOBALS['test_root'] . '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' . $import_id . '/receipts/' . hash( 'sha256', 'website/index.html' ) . '.json';
-	rename( $receipt, $receipt . '.compiling' );
-	return array( PHP_BINARY, '-r', 'usleep(100000); rename(' . var_export( $receipt . '.compiling', true ) . ', ' . var_export( $receipt, true ) . ');' );
+	rename( $receipt, $receipt . '.compiling' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Standalone fixture moves a local receipt.
+	return array( PHP_BINARY, '-r', 'usleep(100000); rename($argv[1] . ".compiling", $argv[1]);', $receipt );
 };
 add_filter( 'static_site_importer_cli_compile_worker_command', $expired_command );
 try {
@@ -373,10 +373,10 @@ try {
 }
 $assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === array_keys( $expired['result']['pages'] ?? array() ), 'expired deadline: the entrypoint worker finishes and its page is materialized' );
 $expired_import = end( $GLOBALS['ssi_omitted_imports'] );
-$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired_import['plan']['diagnostics'] ?? array() );
-$omitted_paths = array_column( $omitted, 'source_path' );
+$omitted        = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired_import['plan']['diagnostics'] ?? array() );
+$omitted_paths  = array_column( $omitted, 'source_path' );
 sort( $omitted_paths );
-$assert( array( 'website/about.html', 'website/pricing.html' ) === $omitted_paths && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are omitted for deadline, not worker stall' );
+$assert( array( 'website/about.html', 'website/pricing.html' ) === $omitted_paths && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are deadline omissions, not stalled workers' );
 
 // An entrypoint that cannot be represented fails the import before any persistence.
 $imports_before = count( $GLOBALS['ssi_omitted_imports'] );
