@@ -381,9 +381,15 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		return 'prepared' === ( $prepared['status'] ?? '' ) ? self::admit_prepared( $prepared ) : $prepared;
 	}
 
-	/** Admit theme-relative writes; the resolver checks the canonical PHP scaffold. */
+	/**
+	 * Admit theme-relative writes; the resolver checks the canonical PHP scaffold.
+	 *
+	 * Dot-files are admitted only through the static-extension allowlist, so the
+	 * importer's own source provenance JSON passes while server configuration
+	 * such as .htaccess or .user.ini does not.
+	 */
 	private static function valid_plan_write_target( mixed $target ): bool {
-		if ( ! is_string( $target ) || ! WordPressSitePlan::safePath( $target ) || str_contains( $target, '\\' ) || preg_match( '#[\x00-\x1f\x7f:]|(?:^|/)\.|[. ](?:/|$)#', $target ) ) {
+		if ( ! is_string( $target ) || ! WordPressSitePlan::safePath( $target ) || str_contains( $target, '\\' ) || preg_match( '#[\x00-\x1f\x7f:]|[. ](?:/|$)#', $target ) ) {
 			return false;
 		}
 		if ( in_array( $target, array( 'functions.php', 'document-canvas.php' ), true ) ) {

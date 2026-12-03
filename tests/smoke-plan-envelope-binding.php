@@ -97,7 +97,7 @@ try {
 	require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-receipt.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
-	foreach ( array( '../unowned.php', 'assets/unexpected.php', '../outside.css' ) as $target ) {
+	foreach ( array( '../unowned.php', 'assets/unexpected.php', '../outside.css', '.htaccess', 'assets/.user.ini' ) as $target ) {
 		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare(
 			array( 'writes' => array( array( 'target_path' => $target ) ) ),
 			array( 'remove_default_content' => false )
