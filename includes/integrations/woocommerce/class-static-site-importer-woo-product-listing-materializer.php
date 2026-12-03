@@ -487,7 +487,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$attrs['query']['staticSiteImporterListingQuery'] = true;
 		}
 		$opening = '<div class="wp-block-woocommerce-product-collection ' . Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS . '">';
-		$content = is_array( $listing['innerContent'] ?? null ) ? $listing['innerContent'] : array();
+		$content = $listing['innerContent'];
 		$closing = end( $content );
 		// The collection sits inside the region, around its children, so the
 		// region keeps its place among its siblings: a source rule that reaches
