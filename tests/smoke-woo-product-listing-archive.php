@@ -428,9 +428,11 @@ $bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( a
 $record   = is_array( $bindings ) ? ( $bindings[0] ?? array() ) : array();
 $markup   = (string) ( $record['archive_replacement_block_markup'] ?? $record['replacement_block_markup'] ?? '' );
 $assert( 1 === count( (array) $bindings ) && ( $record['search_block_markup'] ?? '' ) === $region && 'commerce_listing' === ( $record['role'] ?? '' ), 'listing-binding-replaces-the-whole-region', is_wp_error( $bindings ) ? $bindings->get_error_message() : (string) json_encode( $bindings ) );
-$outer = parse_blocks( $markup )[0] ?? array();
-$assert( 'woocommerce/product-collection' === ( $outer['blockName'] ?? '' ) && true === ( $outer['attrs']['query']['inherit'] ?? null ) && 'shop-layout' === ( $outer['innerBlocks'][0]['attrs']['className'] ?? '' ), 'region-becomes-an-archive-collection-around-the-source-layout', (string) json_encode( $outer['attrs'] ?? null ) );
-$aside        = $outer['innerBlocks'][0]['innerBlocks'][0] ?? array();
+$layout = parse_blocks( $markup )[0] ?? array();
+$outer  = $layout['innerBlocks'][0] ?? array();
+// The source layout keeps its place among its siblings, so sibling combinators still reach it.
+$assert( 'shop-layout' === ( $layout['attrs']['className'] ?? '' ) && 1 === count( $layout['innerBlocks'] ?? array() ) && 'woocommerce/product-collection' === ( $outer['blockName'] ?? '' ) && true === ( $outer['attrs']['query']['inherit'] ?? null ), 'region-holds-an-archive-collection-around-its-children', (string) json_encode( $layout['attrs'] ?? null ) );
+$aside        = $outer['innerBlocks'][0] ?? array();
 $filters      = $aside['innerBlocks'] ?? array();
 $filter_names = array_column( $filters, 'blockName' );
 $wire         = static fn( mixed $block ): mixed => ( is_array( $block ) ? $block : array() )['attrs']['metadata'][ Static_Site_Importer_Woo_Product_Listing_Materializer::CONTROL_KEY ] ?? null;
@@ -473,7 +475,7 @@ $assert(
 	(string) json_encode( $wire( $filters[4] ) )
 );
 $assert( null === $wire( $filters[5] ) && str_contains( (string) ( $filters[5]['innerHTML'] ?? '' ), 'data-swatch' ), 'unseeded-attribute-facet-keeps-its-source-block-unwired' );
-$results        = $outer['innerBlocks'][0]['innerBlocks'][1] ?? array();
+$results        = $outer['innerBlocks'][1] ?? array();
 $toolbar_blocks = $results['innerBlocks'][0]['innerBlocks'] ?? array();
 $assert( 'core/paragraph' === ( $toolbar_blocks[0]['blockName'] ?? '' ) && 2 === count( $toolbar_blocks ) && array( 'shape' => 'count' ) === $wire( $toolbar_blocks[0] ) && str_contains( (string) ( $toolbar_blocks[0]['innerHTML'] ?? '' ), 'data-count' ), 'count-keeps-its-source-wording-in-the-toolbar', (string) json_encode( array_column( $toolbar_blocks, 'blockName' ) ) );
 $unnumbered = new ReflectionMethod( Static_Site_Importer_Woo_Product_Listing_Materializer::class, 'control_parameter' );

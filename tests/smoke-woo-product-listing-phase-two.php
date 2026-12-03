@@ -151,7 +151,7 @@ $assert( empty( $not_empty['entities'][0]['manifest']['product_listings'][0]['bi
 $report = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $entity ) ) );
 $assert( 'mapped' === $report['product_listings'][0]['status'], 'Empty listing materializes.' );
 $markup     = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $entity, array( 'status' => 'mapped' ) );
-$collection = parse_blocks( $markup )[0];
+$collection = parse_blocks( $markup )[0]['innerBlocks'][0];
 $query      = $collection['attrs']['query'];
 $assert( false === $query['inherit'] && array( $report['product_listings'][0]['term_id'] ) === $query['taxQuery']['product_cat'] && ! isset( $query['woocommerceHandPickedProducts'] ), 'Empty collection queries the category without hand-picked IDs.' );
 $assert( str_contains( $markup, '<!-- wp:woocommerce/product-template' ) && str_contains( $markup, '<!-- wp:woocommerce/product-collection-no-results -->' . $empty ), 'Source empty state is no-results content, alongside a live product template.' );
@@ -218,7 +218,7 @@ $populated['grid']          = array(
 );
 $populated['bindings'][0]['search_block_markup'] = str_replace( $empty, $populated_grid, $region );
 $populated_markup                                = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $populated, $report['product_listings'][0] );
-$populated_query                                 = parse_blocks( $populated_markup )[0]['attrs']['query'];
+$populated_query                                 = parse_blocks( $populated_markup )[0]['innerBlocks'][0]['attrs']['query'];
 $assert( array( 12, 11 ) === $populated_query['woocommerceHandPickedProducts'] && 'post__in' === $populated_query['orderBy'] && $query['taxQuery'] === $populated_query['taxQuery'], 'Populated listing keeps hand-picked source order and adds category scope.' );
 
 // A select-level producer binding inside the form must reconcile the form too.
