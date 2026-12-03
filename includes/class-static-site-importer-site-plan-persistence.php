@@ -13,6 +13,9 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-document-type-classifier.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
 }
@@ -118,8 +121,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		wp_defer_comment_counting( true );
 		try {
 			do_action( 'import_start' );
+			$template_plan = $prepared['plan'] ?? array();
+			// Register templates for the classified types that will be written.
+			$template_plan['pages'] = $prepared['ordered_pages'] ?? array();
 			return Static_Site_Importer_Planned_Page_Templates::during(
-				$prepared['plan'] ?? null,
+				$template_plan,
 				static fn(): array => self::materialize_prepared_state( $prepared, $projects_manifest )
 			);
 		} finally {
@@ -378,7 +384,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				continue;
 			}
 			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
-			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ) );
+			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
 				return self::failed_receipt( $state, $post->get_error_code() );
 			}
@@ -992,11 +998,19 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return true;
 	}
 
-	/** @param array<string,mixed> $page @param array<string,int> $source_ids */
-	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '' ) {
+	/**
+	 * Materialize a plan page or post.
+	 *
+	 * @param array<string,mixed>            $page          Resolved plan page.
+	 * @param array<string,int>              $source_ids    Materialized IDs by source path.
+	 * @param string                         $import_run_id Import run identifier.
+	 * @param array<int,array<string,mixed>> $diagnostics   Materialization diagnostics.
+	 */
+	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '', array &$diagnostics = array() ) {
 		$post_type = sanitize_key( (string) ( $page['post_type'] ?? 'page' ) );
 		if ( ! self::is_valid_post_type( $post_type ) ) {
-			$post_type = 'page';
+			$diagnostics[] = Static_Site_Importer_Document_Type_Classifier::unsupported_type_diagnostic( $page, $post_type );
+			$post_type     = 'page';
 		}
 		// Pages keep the plan's canonical route ancestry as post_parent, resolved
 		// from this run's source ids or a previously materialized run (batch
@@ -1046,6 +1060,15 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			foreach ( $fields as $key => $value ) {
 				if ( ! is_string( $key ) || '' === $key || ! is_string( $value ) ) {
 					return new WP_Error( 'invalid_source_post_meta', 'Source-backed post fields must be a string map.' );
+				}
+				// Core unslashes meta keys, but wp_slash() only slashes the values.
+				if ( ! in_array( $key, array( '_wp_page_template', self::PRODUCER_RECONCILIATION_META_KEY ), true ) && ! str_starts_with( $key, '_static_site_importer_' ) && is_protected_meta( wp_unslash( $key ), 'post' ) ) {
+					$diagnostics[] = array(
+						'reason_code'   => 'protected_plan_post_meta_dropped',
+						'source_path'   => (string) ( $page['source_path'] ?? '' ),
+						'post_meta_key' => $key,
+					);
+					unset( $fields[ $key ] );
 				}
 			}
 			$post['meta_input'] = wp_slash( $fields );
@@ -1902,19 +1925,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Whether a post type is registered on the runtime import target.
-	 *
-	 * Any registered type is valid; internal types without an object (revision,
-	 * nav_menu_item, wp_template_part) fall back to 'page'.
+	 * Whether a post type is allowed for plan pages.
 	 *
 	 * @param string $post_type Post type name.
 	 * @return bool
 	 */
 	public static function is_valid_post_type( string $post_type ): bool {
-		if ( function_exists( 'get_post_type_object' ) ) {
-			return get_post_type_object( $post_type ) instanceof WP_Post_Type;
-		}
-		return in_array( $post_type, array( 'page', 'post' ), true );
+		return in_array( $post_type, Static_Site_Importer_Document_Type_Classifier::POST_TYPES, true );
 	}
 
 	public static function safe_destination( string $theme_dir, string $target ): bool {

@@ -746,16 +746,14 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				continue;
 			}
 
-			// The materializer is the consumer boundary: producer content_decision
-			// and declared post_type win. Consumer dated-meta / dated-route
-			// detection runs only when the producer defaulted the row to page.
+			// Supported producer declarations take precedence over date inference.
 			// Classification runs once here so the existing-match, conflict, and
 			// materialize paths read one value.
-			$classification                            = Static_Site_Importer_Document_Type_Classifier::classify( $page );
+			$classification                            = Static_Site_Importer_Document_Type_Classifier::classify( $page, $state['diagnostics'] );
 			$page['post_type']                         = $classification['post_type'];
 			$page['metadata']['detected_date']         = $classification['date'];
 			$page['metadata']['classification_signal'] = $classification['signal'];
-			$existing                                  = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'] );
+			$existing                                  = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $page['reconciliation_identity'], Static_Site_Importer_Document_Type_Classifier::POST_TYPES );
 			$route_occupant                            = '' === trim( $route, '/' ) ? null : Static_Site_Importer_Route_Occupant::find( $route, $page['post_type'] );
 			if ( $existing && ( ! $route_occupant || (int) $route_occupant->ID === (int) $existing->ID ) ) {
 				$page = self::plan_existing_page( $state, $page, $existing, 'reconciliation_identity_match' );
@@ -992,7 +990,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		foreach ( $archives as $source_path => $archive ) {
 			$route    = (string) $archive['route'];
 			$identity = $plan_pages[ $source_path ] ?? WordPressSitePlan::identity( 'page', (string) $source_path, $route );
-			$match    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $identity );
+			$match    = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $identity, Static_Site_Importer_Document_Type_Classifier::POST_TYPES );
 			$conflict = '' === trim( $route, '/' ) ? null : Static_Site_Importer_Route_Occupant::find( $route, 'page' );
 			if ( $conflict && ( ! $match || (int) $match->ID !== (int) $conflict->ID ) && ! Static_Site_Importer_Default_Content::is_untouched_seed( $state['default_content'], $conflict ) ) {
 				if ( 'author' === $archive['kind'] ) {

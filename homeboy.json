@@ -425,6 +425,7 @@
           "tests/source-local-post-date.php",
           "tests/smoke-block-theme-scorecard.php",
           "tests/smoke-block-theme-scorecard-theme-checks.php",
+          "tests/smoke-plan-page-type-meta-allowlist.php",
           "tests/smoke-site-plan-materializer-admission.php",
           "tests/smoke-site-plan-materializer-assets.php",
           "tests/smoke-site-plan-materializer-commerce.php",

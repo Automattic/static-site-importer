@@ -470,7 +470,11 @@ class WP_Post_Type {
 	}
 }
 function get_post_type_object( string $post_type ): ?object {
-	return in_array( $post_type, array( 'page', 'post' ), true ) ? new WP_Post_Type( $post_type ) : null;
+	$registered = array_merge( array( 'page', 'post' ), $GLOBALS['ssi_plan_extra_post_types'] ?? array() );
+	return in_array( $post_type, $registered, true ) ? new WP_Post_Type( $post_type ) : null;
+}
+function is_protected_meta( string $key, string $type = '' ): bool {
+	return apply_filters( 'is_protected_meta', str_starts_with( $key, '_' ), $key, $type );
 }
 function wp_parse_args( $args, array $defaults = array() ): array {
 	return array_merge( $defaults, is_array( $args ) ? $args : array() );
@@ -480,7 +484,6 @@ require_once __DIR__ . '/wordpress-block-registry.inc';
 
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-font-materializer.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-viewport-metadata.php';
-require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-document-type-classifier.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-artifact-diagnostics-adapter.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-site-plan-persistence.php';
