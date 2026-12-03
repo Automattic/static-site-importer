@@ -149,6 +149,7 @@
     { "path": "tests/smoke-block-namespace.php", "environment": "standalone-php" },
     { "path": "tests/smoke-build-provenance.php", "environment": "standalone-php" },
     { "path": "tests/smoke-canonical-import-ability.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-classic-theme-sanitize-foreign-content.php", "environment": "standalone-php" },
     { "path": "tests/smoke-cli-import-continuation.php", "environment": "standalone-php" },
     { "path": "tests/smoke-cli-receipt-quality-and-capture-reports.php", "environment": "standalone-php" },
     { "path": "tests/smoke-cli-receipt-verdict.php", "environment": "standalone-php" },

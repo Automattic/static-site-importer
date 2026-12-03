@@ -1,5 +1,6 @@
 <?php
 /** Run: php tests/smoke-managed-classic-theme-materialization.php */
+require_once __DIR__ . '/fixtures/core-html-api.php';
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 class WP_Error {
 	public function __construct( private string $code, private string $message = '', private mixed $data = null ) {} public function get_error_code(): string {
