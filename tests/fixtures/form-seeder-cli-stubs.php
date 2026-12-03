@@ -12,6 +12,7 @@ namespace Automattic\Jetpack\Forms\ContactForm {
 }
 
 namespace {
+	require_once __DIR__ . '/core-html-api-attribute-stubs.php';
 	if ( ! function_exists( 'wp_json_encode' ) ) {
 		function wp_json_encode( $value, int $flags = 0, int $depth = 512 ) {
 			return json_encode( $value, $flags, max( 1, $depth ) );
