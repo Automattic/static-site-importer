@@ -6,8 +6,8 @@ test('loop health turns scoreboard rows and confirm records into the cost of a m
   const be = 'https://github.com/Automattic/blocks-engine';
   const rows = [
     { instance: 'a', minutes: 60, cooks: [
-      { issue: `${be}/issues/1`, pr: `${be}/pull/10`, terminal: 'published', timing: { minutes: 60, phases: { schedule: 10 } } },
-      { issue: `${be}/issues/2`, terminal: 'no_change', failure: 'gave_up', timing: { minutes: 30, phases: { schedule: 20 } } },
+      { issue: `${be}/issues/1`, pr: `${be}/pull/10`, terminal: 'published', timing: { minutes: 60, phases: { schedule: 10, provider: 6, 'stage.dependency_hydration': 3 } } },
+      { issue: `${be}/issues/2`, terminal: 'no_change', failure: 'gave_up', timing: { minutes: 30, phases: { schedule: 20, provider: 12, 'stage.dependency_hydration': 5 } } },
     ], merged: [] },
     { instance: 'a', minutes: 40, solved: true, cooks: [
       { issue: `${be}/issues/1`, pr: `${be}/pull/10`, terminal: 'published', timing: { minutes: 30 } },
@@ -25,5 +25,7 @@ test('loop health turns scoreboard rows and confirm records into the cost of a m
   assert.equal(health.reworked_prs, 1);
   assert.equal(health.refuted_remeasures, 1);
   assert.equal(health.solved_chains, 1);
+  assert.equal(health.cook_queue_minutes_median, 3);
+  assert.equal(health.cook_hydration_minutes_median, 5);
   assert.deepEqual(health.merged_by_repo, { 'blocks-engine': 1 });
 });

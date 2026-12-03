@@ -52,7 +52,11 @@ export function loopHealth(rows, confirms) {
     // Refutations of a head that was already refuted re-measure nothing new.
     refuted_remeasures: refuted.length - new Set(refuted.map((r) => `${r.pr} ${r.head}`)).size,
     cook_minutes_median: round(median(cooks.map((c) => c.timing?.minutes))),
-    cook_queue_minutes_median: round(median(cooks.map((c) => c.timing?.phases?.schedule))),
+    // Homeboy's schedule phase contains the provider run and dependency
+    // hydration; only its remainder is waiting.
+    cook_queue_minutes_median: round(median(cooks.map(({ timing }) => timing?.phases?.schedule == null ? undefined
+      : Math.max(0, timing.phases.schedule - (timing.phases.provider ?? 0) - (timing.phases['stage.dependency_hydration'] ?? 0))))),
+    cook_hydration_minutes_median: round(median(cooks.map((c) => c.timing?.phases?.['stage.dependency_hydration']))),
     pass_minutes_median: round(median(rows.map((row) => row.minutes))),
   };
 }

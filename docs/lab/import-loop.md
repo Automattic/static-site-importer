@@ -699,6 +699,6 @@ confirm records the loop already writes:
 - `repeated_no_change`: issues Cooked again after an attempt that changed nothing.
 - `reworked_prs` and `refuted_remeasures`: churn on pull requests that already exist.
 - `merged_by_repo`: where fixes land.
-- Medians for Cook duration, Cook queue wait and pass duration.
+- Medians for Cook duration, Cook queue wait (Homeboy's `schedule` phase minus its nested `provider` and `stage.dependency_hydration` spans), dependency hydration and pass duration.
 
 Changes to the loop are judged by these numbers.
