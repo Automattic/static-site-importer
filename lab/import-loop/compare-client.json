@@ -6,11 +6,16 @@
     "--reference-sample",
     "all",
     "--route-limit",
-    "all"
+    "all",
+    "--route-selection",
+    "template-coverage",
+    "--template-clusters"
   ],
   "capture_options": {
     "referenceSample": "all",
     "routeLimit": "all",
+    "routeSelection": "template-coverage",
+    "templateClusters": true,
     "deferReference": false
   }
 }

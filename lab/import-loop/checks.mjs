@@ -18,7 +18,7 @@ import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -118,11 +118,67 @@ export const parityCellReports = (cell) => {
 // receipt lists every captured page, whether the source serves a directory
 // (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
 // `/about.html`).
-export const captureRoutes = (captureRoot) => {
-  const receipt = JSON.parse(fs.readFileSync(path.join(captureRoot, 'capture-receipt.json'), 'utf8'));
-  const routes = (receipt.routes || []).map(({ path: file }) => receiptRoute(file));
-  return [...new Set(routes)].sort();
+const readReceipt = (captureRoot) => JSON.parse(fs.readFileSync(path.join(captureRoot, 'capture-receipt.json'), 'utf8'));
+const portableRoutes = (routes) => [...new Set(routes.map(({ path: file }) => receiptRoute(file)))].sort();
+export const captureRoutes = (captureRoot) => portableRoutes(readReceipt(captureRoot).routes || []);
+
+// Match DLA's document identity for slash variants, without conflating query routes.
+const sourceKey = (url) => {
+  const parsed = new URL(url);
+  parsed.hash = '';
+  parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
+  return parsed.href;
 };
+const diagnosticRoutes = (receipt, code) => (receipt.discoveryDiagnostics || []).filter((row) => row.code === code);
+const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
+const missingRouteCodes = new Set([
+  'route_capture_failed', 'route_capture_pending', 'route_capture_skipped_budget', 'route_capture_timeout',
+  'route_export_failed', 'route_path_collision', 'route_path_unsafe', 'route_exceeds_total_budget', 'route_not_found',
+]);
+
+export function captureCoverageFindings(receipt, templateReport) {
+  const { summary, captureOptions, templateGroups } = receipt;
+  const derived = derivedKeys(receipt);
+  const missing = (receipt.discoveryDiagnostics || []).filter(({ code }) => missingRouteCodes.has(code));
+  const missingKeys = new Set(missing.map(({ url }) => sourceKey(url)));
+  const held = new Set((receipt.routes || []).filter(({ url }) => url).map(({ url }) => sourceKey(url)));
+  const groups = templateReport?.groups || [];
+  const groupByMember = new Map(groups.flatMap((group) => group.members.map((url) => [sourceKey(url), group])));
+  // The receipt's selection counts describe admission, not successful capture.
+  const represented = new Set(groups.filter(({ members }) => members.some((url) => {
+    const key = sourceKey(url);
+    return held.has(key) && !derived.has(key) && !missingKeys.has(key);
+  })).map(({ id }) => id));
+  const unmatched = [], uncompared = [];
+  const omissions = diagnosticRoutes(receipt, 'route_omitted_by_budget');
+  for (const [status, rows] of [['derived', diagnosticRoutes(receipt, 'route_template_derived')], ['omitted', omissions]]) {
+    for (const { url, code, reason } of rows) {
+      const key = sourceKey(url);
+      const group = groupByMember.get(key);
+      const detail = { url, template_group: group?.id ?? null, status };
+      if (group && represented.has(group.id) && !missingKeys.has(key) && (status === 'derived' ? held.has(key) : captureOptions?.templateClusters === true)) uncompared.push(detail);
+      else unmatched.push({ ...detail, code, reason });
+    }
+  }
+  const findings = [];
+  const add = (check, subject, evidence) => findings.push({ stage: 'capture', check, owner_repo: compareClient.owner_repo, subject, evidence });
+  const omitted = uncompared.filter(({ status }) => status === 'omitted').length;
+  const derivedCount = uncompared.length - omitted;
+  if (uncompared.length) add('capture_routes_uncompared', 'template_coverage', { routes_derived: derivedCount, routes_omitted: omitted, routes: uncompared });
+  const routesOmitted = Math.max(omissions.length, Number(summary?.routesOmitted) || 0) - omitted;
+  const uncovered = groups.filter(({ id }) => !represented.has(id)).map(({ id }) => id);
+  const groupsOmitted = Math.max(uncovered.length, templateGroups?.selection?.groupsOmitted || 0);
+  if (routesOmitted || groupsOmitted || unmatched.length || (summary?.routesDerived || 0) > derived.size) {
+    add('capture_routes_omitted', 'route_budget', {
+      routes_omitted: routesOmitted, groups_unrepresented: groupsOmitted, template_groups: uncovered,
+      route_limit: captureOptions?.routeLimit ?? null, time_budget_ms: captureOptions?.timeBudgetMs ?? null, routes: unmatched,
+    });
+  }
+  if (missing.length || summary?.routesFailed > 0) {
+    add('capture_routes_missing', 'source_routes', { routes_failed: summary?.routesFailed ?? 0, routes: missing });
+  }
+  return findings;
+}
 
 // Routes the compare declares (its capture's reference) that the capture's
 // portable site does not hold. Those pages were never imported, so scoring the
@@ -269,7 +325,10 @@ export async function checkImport(args) {
   // compare (bisect-compare.mjs) scores exactly those, so a whole-route
   // finding (no width) never puts unscored visual cells in scope.
   const scopedVisual = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && c.width != null && c.width === width));
-  const routes = captureRoutes(captureRoot).filter((route) => !scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route)));
+  const receipt = readReceipt(captureRoot);
+  const derived = derivedKeys(receipt);
+  const derivedRoutes = portableRoutes((receipt.routes || []).filter(({ url }) => url && derived.has(sourceKey(url))));
+  const routes = captureRoutes(captureRoot).filter((route) => !derivedRoutes.includes(route) && (!scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route))));
   if (!routes.length) throw new Error('capture_has_no_routes');
   const findings = new Map();
   const coverage = [];
@@ -288,10 +347,11 @@ export async function checkImport(args) {
     finding.occurrences.push({ route, width, evidence });
     findings.set(signature, finding);
   };
-  // Routes the capture's route budget left out (a browser capture's default
-  // time budget, as Studio captures) were never imported nor measured: the
-  // verdict cannot accept the site on partial coverage.
-  if (provenance.routesOmitted > 0) report({ stage: 'capture', check: 'capture_routes_omitted', owner_repo: compareClient.owner_repo, subject: 'route_budget', evidence: { routes_omitted: provenance.routesOmitted, route_limit: provenance.captureOptions?.routeLimit ?? null, time_budget_ms: provenance.captureOptions?.timeBudgetMs ?? null } });
+  // DLA records counts in the receipt and the member URLs in its group report.
+  const groupFile = path.join(captureRoot, 'template-groups.json');
+  const templateReport = receipt.templateGroups?.report === 'template-groups.json' && fs.existsSync(groupFile)
+    ? JSON.parse(fs.readFileSync(groupFile, 'utf8')) : null;
+  for (const finding of captureCoverageFindings(receipt, templateReport)) report(finding);
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
@@ -385,7 +445,7 @@ export async function checkImport(args) {
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
     const reportEditor = (finding) => report({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding });
-    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], reportEditor, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot);
+    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], reportEditor, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot, derivedRoutes);
     if (pages.length) measuredCheck('editor');
     else if (!scope) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
     if (!unmeasuredFindings([...findings.values()]).some((f) => f.check === 'theme_checks')) measuredCheck('theme_checks');

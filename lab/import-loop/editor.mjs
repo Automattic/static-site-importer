@@ -33,7 +33,7 @@ const SAVED_IMAGE_PROBES = 5;
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = []) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -62,7 +62,12 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
-    const todo = pages.filter(({ url }) => !cells || cells.some((c) => c.route == null || (c.route === new URL(url).pathname && (c.width == null || c.width === 1440))));
+    const routeKey = (route) => route.replace(/\/$/, '') || '/';
+    const derived = new Set(derivedRoutes.map(routeKey));
+    const todo = pages.filter(({ url }) => {
+      const route = new URL(url).pathname;
+      return !derived.has(routeKey(route)) && (!cells || cells.some((c) => c.route == null || (c.route === route && (c.width == null || c.width === 1440))));
+    });
     const result = new Array(todo.length);
     const checkPage = async (page, { ID, url }) => {
       await page.goto(new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href, { waitUntil: 'load', timeout: 120_000 });

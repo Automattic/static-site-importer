@@ -1,0 +1,21 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "captureOptions": { "routeSelection": "template-coverage", "templateClusters": true, "referenceSample": "all", "routeLimit": 2 },
+  "summary": { "routesCaptured": 3, "routesDerived": 1, "routesOmitted": 1, "routesFailed": 0 },
+  "templateGroups": {
+    "schema": "data-liberation-agent/template-groups/v1",
+    "report": "template-groups.json",
+    "routes": 4,
+    "groups": 2,
+    "selection": { "mode": "template-coverage", "groupsRepresented": 2, "groupsOmitted": 0 }
+  },
+  "routes": [
+    { "url": "https://example.com/", "path": "website/index.html" },
+    { "url": "https://example.com/post/first/", "path": "website/post/first/index.html" },
+    { "url": "https://example.com/post/second/", "path": "website/post/second/index.html" }
+  ],
+  "discoveryDiagnostics": [
+    { "code": "route_template_derived", "url": "https://example.com/post/second/", "reason": "derived from cluster template-2 representative https://example.com/post/first/" },
+    { "code": "route_omitted_by_budget", "url": "https://example.com/post/third/", "reason": "Outside the route budget of 2 routes" }
+  ]
+}

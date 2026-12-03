@@ -8,8 +8,9 @@
 # release asset as `--producer-package`: the capture's receipt records the
 # client that made it (`producer`) and the options it resolved
 # (`captureOptions`), and evaluate, triage and every gate compare with that
-# client. `--reference-sample all --route-limit all` freezes reference evidence
-# for every route, so every route is compared. A pass re-captures when the kept
+# client. Template-cluster capture with no time window freezes reference
+# evidence for every browser-captured template representative; derived members
+# are reported as uncompared scope. A pass re-captures when the kept
 # receipt's `producer.package` is not the latest release, or its
 # `captureOptions` differ from compare-client.json's `capture_options`. Every pass, including the first,
 # re-imports the frozen capture through the latest Static Site Importer release
