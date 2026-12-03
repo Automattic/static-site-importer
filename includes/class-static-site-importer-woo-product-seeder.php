@@ -283,6 +283,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				$report['rollback'][ (int) $existing->ID ] = $before; }
 			$row                  = self::seed_product( $product, $report['rollback']['created_terms'], $before, $args, $report['rollback']['created_attachments'], $report['rollback']['created_product_attributes'], $report['rollback']['created_variations'] );
 			$row['source_route']  = (string) ( $product['source_route'] ?? '/products/' . self::string_value( $product, 'slug' ) );
+			if ( is_scalar( $product['source_id'] ?? null ) && '' !== (string) $product['source_id'] ) {
+				$row['source_id'] = (string) $product['source_id'];
+			}
 			$report['products'][] = $row;
 			$document             = self::whole_page_document( $product, $args );
 			if ( is_array( $document ) && in_array( $row['status'] ?? '', array( 'created', 'updated' ), true ) ) {

@@ -17,8 +17,8 @@ function WC(): object { return (object) array( 'countries' => new class() { publ
 $reset();
 $GLOBALS['saved_products'] = array();
 $catalog = array(
-	array( 'name' => 'Unicode heater', 'slug' => 'miniestufа-electrica-portatil-redondo', 'regular_price' => '15.00' ),
-	array( 'name' => 'Captured', 'slug' => 'captured', 'regular_price' => '12.00' ),
+	array( 'name' => 'Unicode heater', 'slug' => 'miniestufа-electrica-portatil-redondo', 'regular_price' => '15.00', 'source_id' => '101' ),
+	array( 'name' => 'Captured', 'slug' => 'captured', 'regular_price' => '12.00', 'source_id' => '102' ),
 	array( 'name' => 'Shirt', 'slug' => 'shirt', 'regular_price' => '20.00', 'variants' => array(
 		array( 'sku' => 'S', 'regular_price' => '20.00', 'stock_status' => 'instock', 'attributes' => array( $size( 's' ) ) ),
 		array( 'sku' => 'L', 'regular_price' => '25.00', 'stock_status' => 'instock', 'attributes' => array( $size( 'l' ) ) ),
@@ -52,6 +52,8 @@ $result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecyc
 $assert( null === $result['error'], 'Catalog materializes.' );
 $store = array_map( static fn( string $name ) => get_option( $name, '' ), array( 'woocommerce_store_address', 'woocommerce_store_city', 'woocommerce_store_postcode', 'woocommerce_default_country' ) );
 $assert( array( '6701 Parkway Cir Suite 400', 'Brooklyn Center', '55430', 'US:MN' ) === $store, 'The source store\'s declared address becomes the store address, its region the WooCommerce state: ' . json_encode( $store ) );
+$source_ids = array_column( array_merge( ...array_values( array_map( static fn( $report ) => $report['products'] ?? array(), $result['reports'] ?? array() ) ) ), 'source_id', 'slug' );
+$assert( array( 'miniestufа-electrica-portatil-redondo' => '101', 'captured' => '102' ) === $source_ids, 'Seeded products report their source ids, captured or not: ' . json_encode( $source_ids ) );
 $assert( 'PEN' === get_woocommerce_currency(), 'Catalog currency persists as PEN.' );
 $parents = array_filter( $GLOBALS['saved_products'], static fn( $product ) => ! ( $product instanceof WC_Product_Variation ) );
 $by_slug = array();

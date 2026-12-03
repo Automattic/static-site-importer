@@ -1235,6 +1235,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$routes += Static_Site_Importer_Route_Link_Rewriter::product_brand_routes( is_array( $state['args']['product_brands'] ?? null ) ? $state['args']['product_brands'] : array() );
 		// Store page routes without a captured page resolve to the store's own cart and account pages.
 		$routes += Static_Site_Importer_Route_Link_Rewriter::store_page_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array() );
+		// Add-to-cart links naming a product by its source id add the seeded product.
+		$routes += Static_Site_Importer_Route_Link_Rewriter::add_to_cart_routes( is_array( $state['args']['store_pages'] ?? null ) ? $state['args']['store_pages'] : array(), $state['args']['materialized_entity_reports'] ?? array() );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
