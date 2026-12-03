@@ -14,6 +14,8 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-comment-
 class WP_Comment {
 	public function __construct( public int $comment_ID ) {}
 }
+function wp_strip_all_tags( string $text ): string {
+	return strip_tags( $text ); }
 function esc_url_raw( string $url ): string {
 	return $url; }
 function get_date_from_gmt( string $date ): string {

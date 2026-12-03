@@ -100,6 +100,7 @@ $manifest = Static_Site_Importer_Product_Manifest_Validator::validate(
 );
 $assert( '/products/field-kit' === ( $manifest['products'][0]['source_route'] ?? '' ), 'Canonical source route survives manifest validation.' );
 define( 'OBJECT', 'OBJECT' );
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 $seeded = Static_Site_Importer_Woo_Product_Seeder::seed( $manifest );
 $assert( 42 === ( $seeded['products'][0]['id'] ?? 0 ), 'Product materializes.' );

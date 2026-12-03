@@ -212,7 +212,17 @@ final class Static_Site_Importer_TEC_Event_Seeder {
 		}
 		$report['status'] = 'completed';
 		foreach ( $rows as $row ) {
-			$source      = $row['source_path'];
+			$source = $row['source_path'];
+			$name   = sanitize_text_field( $row['name'] );
+			if ( '' === $name ) {
+				$report['events'][] = array(
+					'source_path' => $source,
+					'status'      => 'skipped',
+					'reason'      => 'event_name_empty_after_sanitization',
+				);
+				++$report['counts']['skipped'];
+				continue;
+			}
 			$declaration = (string) ( $args['declaration_reconciliation_identity'] ?? '' );
 			$entity_id   = (string) ( $row['id'] ?? '' );
 			$document    = $args['whole_page_documents'][ $declaration ][ $entity_id ] ?? null;
@@ -260,7 +270,7 @@ final class Static_Site_Importer_TEC_Event_Seeder {
 			// supported timezone even when the producer only supplies an offset.
 			$utc    = new DateTimeZone( 'UTC' );
 			$fields = array(
-				'title'      => $row['name'],
+				'title'      => $name,
 				'content'    => $document['post_content'],
 				'status'     => 'publish',
 				'start_date' => $start->setTimezone( $utc )->format( 'Y-m-d H:i:s' ),
@@ -389,11 +399,11 @@ final class Static_Site_Importer_TEC_Event_Seeder {
 		$venue   = $row['venue'];
 		$address = $venue['address'] ?? array();
 		$fields  = array(
-			'title'  => $venue['name'],
+			'title'  => sanitize_text_field( $venue['name'] ),
 			'status' => 'publish',
 		);
 		if ( is_string( $address ) ) {
-			$fields['address'] = $address;
+			$fields['address'] = sanitize_text_field( $address );
 		}
 		if ( is_array( $address ) ) {
 			foreach ( array(
@@ -404,7 +414,7 @@ final class Static_Site_Importer_TEC_Event_Seeder {
 				'addressCountry'  => 'country',
 			) as $source => $target ) {
 				if ( isset( $address[ $source ] ) ) {
-					$fields[ $target ] = $address[ $source ];
+					$fields[ $target ] = sanitize_text_field( $address[ $source ] );
 				}
 			}
 		}

@@ -568,16 +568,17 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	 */
 	private static function seed_product( array $manifest_product, int $existing_id, array &$created_terms = array(), ?array $before = null, array $args = array(), array &$created_attachments = array(), array &$created_attributes = array(), array &$created_variations = array() ): array {
 		// Keep the producer identity in results so Unicode evidence still matches.
-		$slug      = self::string_value( $manifest_product, 'slug' );
-		$post_slug = sanitize_title( $slug );
-		$name      = self::string_value( $manifest_product, 'name' );
+		$slug         = self::string_value( $manifest_product, 'slug' );
+		$post_slug    = sanitize_title( $slug );
+		$name         = self::string_value( $manifest_product, 'name' );
+		$product_name = sanitize_text_field( $name );
 
-		if ( '' === $post_slug || '' === $name ) {
+		if ( '' === $post_slug || '' === $product_name ) {
 			return array(
 				'slug'   => $slug,
 				'name'   => $name,
 				'status' => 'error',
-				'error'  => 'validated product row is missing slug or name',
+				'error'  => '' === $post_slug ? 'validated product row is missing slug' : 'product name is empty after sanitization',
 			);
 		}
 
@@ -600,7 +601,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		$variation_offset    = count( $created_variations );
 		try {
 			self::apply_sku( $product, $manifest_product, $losses );
-			$product->set_name( $name );
+			$product->set_name( $product_name );
 			$product->set_slug( $post_slug );
 			$product->set_status( self::post_status( $manifest_product ) );
 			$product->set_description( wp_kses_post( self::string_value( $manifest_product, 'description' ) ) );
@@ -621,7 +622,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			$images       = $manifest_product['images'] ?? array();
 			$image_source = $images[0]['src'] ?? self::string_value( $manifest_product, 'image' );
 			if ( '' !== $image_source ) {
-				$attachment_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $name, $args, $created_attachments );
+				$attachment_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $product_name, $args, $created_attachments );
 				if ( $attachment_id > 0 ) {
 					$product->set_image_id( $attachment_id );
 				} else {
@@ -636,7 +637,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			if ( ! empty( $images ) ) {
 				$gallery_ids = array();
 				foreach ( array_slice( $images, 1 ) as $image ) {
-					$id = self::resolve_product_image_attachment( $image['src'], $image['alt'], $name, $args, $created_attachments );
+					$id = self::resolve_product_image_attachment( $image['src'], $image['alt'], $product_name, $args, $created_attachments );
 					if ( $id > 0 ) {
 						$gallery_ids[] = $id;
 					} else {
@@ -770,7 +771,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				self::apply_sku( $variation, $variant, $losses );
 				$source = $variant['image'] ?? '';
 				if ( '' !== $source && $source !== $image_source ) {
-					$id = self::resolve_product_image_attachment( $source, '', $name, $args, $created_attachments );
+					$id = self::resolve_product_image_attachment( $source, '', $product_name, $args, $created_attachments );
 					if ( $id > 0 ) {
 						$variation->set_image_id( $id );
 					} else {
@@ -850,8 +851,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( ! array_key_exists( 'sku', $row ) ) {
 			return;
 		}
+		$sku = function_exists( 'wc_clean' ) ? wc_clean( $row['sku'] ) : sanitize_text_field( $row['sku'] );
 		try {
-			$product->set_sku( $row['sku'] );
+			$product->set_sku( is_string( $sku ) ? $sku : '' );
 		} catch ( WC_Data_Exception $exception ) {
 			if ( 'product_invalid_sku' !== $exception->getErrorCode() ) {
 				throw $exception;

@@ -110,6 +110,7 @@ function delete_option( string $name ): bool {
 	unset( $GLOBALS['options'][ $name ] );
 	return true; }
 
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 $assert = static function ( bool $condition, string $label ): void {
 	if ( ! $condition ) {

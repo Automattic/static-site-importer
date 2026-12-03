@@ -435,6 +435,7 @@
           "tests/smoke-site-plan-materializer-pages.php",
           "tests/smoke-site-plan-materializer-templates.php",
           "tests/smoke-comment-entities.php",
+          "tests/smoke-seeder-plain-text-fields.php",
           "tests/smoke-direct-artifact-recompose.php",
           "tests/smoke-source-route-twins.php",
           "tests/smoke-accent-alias-route.php"

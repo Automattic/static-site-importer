@@ -188,6 +188,7 @@ class WC_Product_Simple {
 function wc_get_product( int $id ): WC_Product_Simple {
 	return new WC_Product_Simple( $id ); }
 
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 
 $assert = static function ( bool $condition, string $label, mixed $detail = null ): void {
