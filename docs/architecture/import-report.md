@@ -76,6 +76,16 @@ The list holds at most 50 rows. When the report has more, rows are kept by tier:
 
 `php tests/smoke-site-plan-materializer-admission.php` runs outside WordPress and verifies that Blocks Engine's direct `ArtifactCompiler` output is consumed through `source_reports.wordpress_site_plan` and materialized into the stable receipt contract.
 
+## Entity rollback
+
+The materialization receipt records `rollback_contract` once as
+`static-site-importer/entity-rollback/v1`. Entity reports under
+`completed.runtime_declarations.entities` identify the registered adapter with
+`adapter_id`; adapters declare their rollback callback, not a separate schema.
+The import report exposes the contract through its embedded materialization receipt.
+Compensation can reuse an earlier result only when the receipt uses the current
+contract and its receipt, lifecycle and provider report identities still match.
+
 ## Retained import evidence
 
 Reports carry `blocks_engine.plan_summary` (identity, counts, asset metadata and

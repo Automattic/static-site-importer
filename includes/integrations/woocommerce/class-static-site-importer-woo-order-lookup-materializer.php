@@ -32,7 +32,6 @@ final class Static_Site_Importer_Woo_Order_Lookup_Materializer {
 			'validator'                => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_order_lookups_manifest' ),
 			'materializer'             => array( self::class, 'materialize' ),
 			'rollback_callback'        => array( self::class, 'rollback' ),
-			'rollback_contract_id'     => 'static-site-importer/woocommerce-order-lookup-rollback/v1',
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
 			'report_callback'          => array( self::class, 'new_report' ),

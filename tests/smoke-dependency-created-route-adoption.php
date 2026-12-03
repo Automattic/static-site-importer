@@ -259,7 +259,6 @@ function ssi_test_dependency_adapter(): array {
 	return array(
 		'id'                    => 'ssi_checkout_fixture',
 		'capability'            => 'checkout_fixture_dependency',
-		'rollback_contract_id'  => 'checkout-fixture/dependency',
 		'materialization_stage' => 'before_pages',
 		'dependencies'          => array(
 			array(

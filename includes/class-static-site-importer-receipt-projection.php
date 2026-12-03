@@ -457,6 +457,7 @@ class Static_Site_Importer_Receipt_Projection {
 	 * @return array<array-key,mixed>
 	 */
 	private static function report_receipt( array $receipt ): array {
+		// Keep rollback_contract on the receipt, not on individual entity reports.
 		unset( $receipt['transaction'], $receipt['plan'] );
 		foreach ( $receipt['completed']['materialized_pages'] ?? array() as $source_path => $page ) {
 			unset( $receipt['completed']['materialized_pages'][ $source_path ]['block_markup'] );

@@ -28,7 +28,6 @@ final class Static_Site_Importer_Woo_Cart_Links_Materializer {
 			'unavailable_label'              => 'WooCommerce',
 			'binding_callback'               => array( self::class, 'binding_block_markup' ),
 			'rollback_callback'              => array( self::class, 'rollback' ),
-			'rollback_contract_id'           => 'static-site-importer/woocommerce-cart-links-rollback/v1',
 			'dependencies'                   => array(),
 		);
 	}

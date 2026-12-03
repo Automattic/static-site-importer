@@ -565,7 +565,6 @@ $deferred_form_lifecycle   = array(
 			'adapter' => array(
 				'capability'        => 'form',
 				'provider'          => 'lifecycle-test',
-				'rollback_contract_id' => 'test/lifecycle-form-rollback/v1',
 				'materializer'      => static function ( array $manifest ) use ( &$provider_materializations ): array {
 					++$provider_materializations;
 					return array( 'status' => 'completed', 'counts' => array( 'created' => count( $manifest['forms'] ?? array() ) ), 'forms' => array_map( static fn( array $form ): array => array_merge( $form, array( 'status' => 'mapped' ) ), $manifest['forms'] ?? array() ) );
@@ -652,26 +651,7 @@ $required_changed_quality_error                              = $final_quality_ga
 	array(),
 	$deferred_entities['reports']
 );
-$required_changed_quality_receipt                            = $nonce_only_quality_receipt;
 $assert( ! is_wp_error( $required_changed_quality_error ) && 0 === $provider_rollbacks, 'a changed lifecycle declaration does not turn quality reporting into compensation' );
-$required_changed_quality_receipt['plan']['quality']     = $deferred_form_receipt['plan']['quality'];
-$required_changed_quality_receipt['plan']['diagnostics'] = $deferred_form_receipt['plan']['diagnostics'];
-$contract_changed_lifecycle                              = $required_changed_lifecycle;
-$contract_changed_lifecycle['entities']['forms']['adapter']['rollback_contract_id'] = 'test/lifecycle-form-rollback/v2';
-$contract_changed_lifecycle['entities']['forms']['adapter']['rollback_callback']    = static function ( array $report ) use ( &$provider_rollbacks ): array {
-	++$provider_rollbacks;
-	return array( 'status' => 'rolled_back', 'contract' => 'v2' );
-};
-$contract_changed_quality_error   = $final_quality_gate->invoke(
-	null,
-	$required_changed_quality_receipt,
-	array( 'fail_on_quality' => true, '_static_site_importer_deferred_form_quality_admission' => true ),
-	$contract_changed_lifecycle,
-	array(),
-	$deferred_entities['reports']
-);
-$contract_changed_quality_receipt = $required_changed_quality_receipt;
-$assert( ! is_wp_error( $contract_changed_quality_error ) && 0 === $provider_rollbacks, 'a changed rollback contract remains irrelevant to non-blocking quality reporting' );
 $ordered_rollback_plan                                     = ( new ArtifactCompiler() )->compile(
 	array(
 		'entrypoint' => 'ordered-rollback/index.html',
@@ -707,10 +687,43 @@ $GLOBALS['ssi_plan_posts'][ $ordered_post_ids[1] ]['post_parent'] = $ordered_pos
 $ordered_provider_calls              = array();
 $ordered_lifecycle                   = array(
 	'entities' => array(
-		'not_materialized' => array( 'adapter' => array( 'provider' => 'not-materialized', 'rollback_contract_id' => 'test/not-materialized/v1', 'rollback_callback' => static function () use ( &$ordered_provider_calls ): array { $ordered_provider_calls[] = 'not_materialized'; return array( 'status' => 'rolled_back' ); } ) ),
-		'skipped'          => array( 'adapter' => array( 'provider' => 'skipped', 'rollback_contract_id' => 'test/skipped/v1', 'rollback_callback' => static function () use ( &$ordered_provider_calls ): array { $ordered_provider_calls[] = 'skipped'; return array( 'status' => 'rolled_back' ); } ) ),
-		'waived'           => array( 'adapter' => array( 'provider' => 'waived', 'rollback_contract_id' => 'test/waived/v1', 'rollback_callback' => static function () use ( &$ordered_provider_calls ): array { $ordered_provider_calls[] = 'waived'; return array( 'status' => 'rolled_back' ); } ) ),
-		'mutated'          => array( 'adapter' => array( 'provider' => 'mutated', 'rollback_contract_id' => 'test/mutated/v1', 'rollback_callback' => static function () use ( &$ordered_provider_calls ): array { $ordered_provider_calls[] = 'mutated'; $GLOBALS['ssi_plan_rollback_events'][] = 'provider:mutated'; return array( 'status' => 'rolled_back' ); } ) ),
+		'not_materialized' => array(
+			'adapter' => array(
+				'provider'          => 'not-materialized',
+				'rollback_callback' => static function () use ( &$ordered_provider_calls ): array {
+					$ordered_provider_calls[] = 'not_materialized';
+					return array( 'status' => 'rolled_back' );
+				},
+			),
+		),
+		'skipped'          => array(
+			'adapter' => array(
+				'provider'          => 'skipped',
+				'rollback_callback' => static function () use ( &$ordered_provider_calls ): array {
+					$ordered_provider_calls[] = 'skipped';
+					return array( 'status' => 'rolled_back' );
+				},
+			),
+		),
+		'waived'           => array(
+			'adapter' => array(
+				'provider'          => 'waived',
+				'rollback_callback' => static function () use ( &$ordered_provider_calls ): array {
+					$ordered_provider_calls[] = 'waived';
+					return array( 'status' => 'rolled_back' );
+				},
+			),
+		),
+		'mutated'          => array(
+			'adapter' => array(
+				'provider'          => 'mutated',
+				'rollback_callback' => static function () use ( &$ordered_provider_calls ): array {
+					$ordered_provider_calls[]               = 'mutated';
+					$GLOBALS['ssi_plan_rollback_events'][] = 'provider:mutated';
+					return array( 'status' => 'rolled_back' );
+				},
+			),
+		),
 	),
 );
 $ordered_reports                     = array(

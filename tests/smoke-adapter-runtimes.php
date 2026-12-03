@@ -51,7 +51,6 @@ add_filter(
 	static function ( array $adapters ): array {
 		$adapters['runtime_smoke'] = array(
 			'id'                   => 'runtime_smoke',
-			'rollback_contract_id' => 'static-site-importer/runtime-smoke/v1',
 			'runtime'              => array(
 				'class'     => Static_Site_Importer_Runtime_Smoke_Adapter::class,
 				'companion' => array(

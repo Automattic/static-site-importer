@@ -14,7 +14,6 @@ function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
 			'provider' => 'fixture-provider',
 			'capability' => 'shop',
 			'entity_collection' => 'products',
-			'rollback_contract_id' => 'fixture/v1',
 			'materializer' => static fn( array $manifest ): array => array( 'products' => $manifest['products'], 'status' => 'completed' ),
 		);
 	}

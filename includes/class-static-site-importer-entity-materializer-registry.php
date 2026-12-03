@@ -275,12 +275,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return is_callable( $rollback ) ? call_user_func( $rollback, $report ) : new WP_Error( 'static_site_importer_entity_rollback_unavailable', 'The selected entity provider does not declare rollback support.' );
 	}
 
-	/** Return a registered immutable identity for the adapter's rollback behavior. */
-	public static function rollback_contract_id( array $adapter ): string {
-		$id = $adapter['rollback_contract_id'] ?? null;
-		return is_string( $id ) && 1 === preg_match( '~^[a-z0-9][a-z0-9._/-]{2,127}$~', $id ) ? $id : '';
-	}
-
 	/** Resolve provider-owned block markup for one canonical entity binding. */
 	public static function binding_block_markup( array $adapter, array $entity, array $result ): string {
 		$callback = $adapter['binding_callback'] ?? null;
@@ -910,8 +904,9 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			if ( ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? '' ) ] ) ) {
 				$reports[ $id ] = array(
-					'status'   => 'waived',
-					'provider' => $adapter['provider'] ?? '',
+					'status'     => 'waived',
+					'provider'   => $adapter['provider'] ?? '',
+					'adapter_id' => $adapter['id'] ?? '',
 				);
 				continue;
 			}
@@ -930,6 +925,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					'status'     => 'error',
 					'reason'     => $report->get_error_code(),
 					'error_data' => $report->get_error_data(),
+					'adapter_id' => $adapter['id'] ?? '',
 				);
 				if ( ! $essential ) {
 					continue;
@@ -943,11 +939,12 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					),
 				);
 			}
-			$report         = self::normalize_failure_rows( $adapter, $prepared['manifest'], $report );
-			$reports[ $id ] = $report;
-			$counts         = is_array( $report['counts'] ?? null ) ? $report['counts'] : array();
-			$collection     = (string) ( $adapter['entity_collection'] ?? '' );
-			$expected       = count( is_array( $prepared['manifest'][ $collection ] ?? null ) ? $prepared['manifest'][ $collection ] : array() );
+			$report               = self::normalize_failure_rows( $adapter, $prepared['manifest'], $report );
+			$report['adapter_id'] = $adapter['id'] ?? '';
+			$reports[ $id ]       = $report;
+			$counts               = is_array( $report['counts'] ?? null ) ? $report['counts'] : array();
+			$collection           = (string) ( $adapter['entity_collection'] ?? '' );
+			$expected             = count( is_array( $prepared['manifest'][ $collection ] ?? null ) ? $prepared['manifest'][ $collection ] : array() );
 			// A provider that declines one entity reports it as skipped. The compiled
 			// source fallback stays at that binding anchor, so the declaration is
 			// accounted for whether or not the entity carries a page binding.
@@ -1450,7 +1447,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			return $adapters;
 		}
 		foreach ( $filtered as $id => $adapter ) {
-			if ( ! is_array( $adapter ) || (string) ( $adapter['id'] ?? '' ) !== (string) $id || '' === self::rollback_contract_id( $adapter ) ) {
+			if ( ! is_array( $adapter ) || (string) ( $adapter['id'] ?? '' ) !== (string) $id ) {
 				unset( $filtered[ $id ] );
 				continue;
 			}

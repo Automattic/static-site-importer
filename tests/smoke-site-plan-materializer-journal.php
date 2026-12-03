@@ -39,8 +39,8 @@ $block_lifecycle                = array(
 	'entities'     => array(
 		'woo'  => array(
 			'adapter'  => array(
+				'id'                => 'woo-fixture',
 				'provider'          => 'woocommerce',
-				'rollback_contract_id' => 'test/woocommerce-rollback/v1',
 				'materializer'      => static fn( array $manifest ): array => array(
 					'status'   => 'completed',
 					'counts'   => array( 'created' => 1 ),
@@ -55,7 +55,6 @@ $block_lifecycle                = array(
 		'form' => array(
 			'adapter'  => array(
 				'provider'          => 'jetpack',
-				'rollback_contract_id' => 'test/jetpack-rollback/v1',
 				'materializer'      => static fn( array $manifest ): array => array(
 					'status' => 'completed',
 					'counts' => array( 'created' => 1 ),
@@ -111,7 +110,6 @@ $deferred_quality_lifecycle    = array(
 		'woo' => array(
 			'adapter'  => array(
 				'provider'          => 'woocommerce-like',
-				'rollback_contract_id' => 'test/woocommerce-like-rollback/v1',
 				'materializer'      => static fn( array $manifest ): array => array( 'status' => 'completed', 'counts' => array( 'created' => 1 ), 'products' => array_map( static fn( array $product ): array => array_merge( $product, array( 'status' => 'created' ) ), $manifest['products'] ), 'rollback' => array( 'existing_product' => array( 'id' => 77, 'name' => 'Before import' ) ) ),
 				'rollback_callback' => static function ( array $report ) use ( &$deferred_rollback_order, &$woo_snapshot_restored ): array {
 					$deferred_rollback_order[] = 'woo';
@@ -124,7 +122,6 @@ $deferred_quality_lifecycle    = array(
 		'form' => array(
 			'adapter'  => array(
 				'provider'          => 'jetpack-like',
-				'rollback_contract_id' => 'test/jetpack-like-rollback/v1',
 				'materializer'      => static fn( array $manifest ): array => array( 'status' => 'completed', 'counts' => array( 'created' => 1 ), 'forms' => array_map( static fn( array $form ): array => array_merge( $form, array( 'status' => 'mapped' ) ), $manifest['forms'] ) ),
 				'rollback_callback' => static function ( array $report ) use ( &$deferred_rollback_order ): array {
 					$deferred_rollback_order[] = 'form';
@@ -147,9 +144,9 @@ $compensation_lifecycle = array(
 	'entities' => array(
 		'first'  => array(
 			'adapter'  => array(
-				'provider'             => 'first-provider',
-				'rollback_contract_id' => 'test/first-provider-rollback/v1',
-				'rollback_callback'    => static function () use ( &$compensation_calls ): array {
+				'id'                => 'first-adapter',
+				'provider'          => 'first-provider',
+				'rollback_callback' => static function () use ( &$compensation_calls ): array {
 					$compensation_calls[] = 'first';
 					return array( 'status' => 'rolled_back' );
 				},
@@ -158,9 +155,9 @@ $compensation_lifecycle = array(
 		),
 		'second' => array(
 			'adapter'  => array(
-				'provider'             => 'second-provider',
-				'rollback_contract_id' => 'test/second-provider-rollback/v1',
-				'rollback_callback'    => static function () use ( &$compensation_calls ): array {
+				'id'                => 'second-adapter',
+				'provider'          => 'second-provider',
+				'rollback_callback' => static function () use ( &$compensation_calls ): array {
 					$compensation_calls[] = 'second';
 					return array( 'status' => 'rolled_back' );
 				},
@@ -193,12 +190,14 @@ $compensation_reports['second']['mutations'][0]['status'] = 'updated';
 Static_Site_Importer_Entity_Compensation::append( $compensation_receipt, $compensation_lifecycle, $compensation_reports, 'test', 'test_failure' );
 $compensation_lifecycle['entities']['second']['manifest']['entities'][0]['id'] = 'second-changed';
 Static_Site_Importer_Entity_Compensation::append( $compensation_receipt, $compensation_lifecycle, $compensation_reports, 'test', 'test_failure' );
-$compensation_lifecycle['entities']['second']['adapter']['rollback_contract_id'] = 'test/second-provider-rollback/v2';
+$compensation_receipt['rollback_contract'] = 'test/unknown-contract/v1';
 Static_Site_Importer_Entity_Compensation::append( $compensation_receipt, $compensation_lifecycle, $compensation_reports, 'test', 'test_failure' );
 $assert(
 	array( 'second', 'first' ) === $matching_compensation_calls
 	&& array( 'second', 'first', 'second', 'first', 'second', 'first', 'second', 'first', 'second', 'first', 'second', 'first' ) === $compensation_calls
-	&& true === ( $compensation_receipt['entity_compensation']['superseded_binding_mismatch'] ?? false ),
+	&& true === ( $compensation_receipt['entity_compensation']['superseded_binding_mismatch'] ?? false )
+	&& 'static-site-importer/entity-rollback/v1' === ( $compensation_receipt['rollback_contract'] ?? '' )
+	&& array( 'second-adapter', 'first-adapter' ) === array_column( $compensation_receipt['entity_compensation']['entities'] ?? array(), 'adapter_id' ),
 	'exact provider compensation bindings suppress duplicate rollback while changed receipt, transaction, report, lifecycle manifest, and rollback contract identities rerun callbacks in reverse order'
 );
 $partial_rollback_plan                  = ( new ArtifactCompiler() )->compile(
@@ -442,6 +441,13 @@ foreach ( array( 'success', 'batch', 'stale_cleanup', 'report_persistence', 'ext
 		$assert( ! isset( $case_receipt['transaction'] ) && count( $GLOBALS['ssi_plan_posts'] ) > 0 && array() === $rollback_order, $projection_case . ' commits only after successful projection without compensating providers' );
 		$assert( ( 'batch' === $projection_case ) === is_file( $case_root . '/prior-owned.txt' ), $projection_case . ' preserves the batch manifest or cleans stale owned files' );
 		$assert( ( 'batch' === $projection_case ) === in_array( 'later.html', array_column( $case_result['source_of_truth']['desired']['pages'], 'source_path' ), true ) && ( 'batch' === $projection_case ) === in_array( 'prior-owned.txt', array_column( $case_result['source_of_truth']['desired']['assets'], 'source_path' ), true ), $projection_case . ' preserves prior batch page and asset declarations only for partial imports' );
+		$report_receipt = $case_result['import_report']['materialization_receipt'];
+		$assert(
+			'static-site-importer/entity-rollback/v1' === ( $report_receipt['rollback_contract'] ?? '' )
+			&& 'woo-fixture' === ( $report_receipt['completed']['runtime_declarations']['entities']['woo']['adapter_id'] ?? '' )
+			&& 1 === substr_count( (string) wp_json_encode( $report_receipt ), 'rollback_contract' ),
+			$projection_case . ' projects the core rollback contract once and preserves the entity adapter identity'
+		);
 		$assert( $case_result['import_report']['owner_handoff_evidence']['materialization_receipt_sha256'] === $case_receipt['receipt_instance_id'], $projection_case . ' binds owner handoff evidence to the exact receipt instance' );
 	}
 	$projection_cases[ $projection_case ] = array(

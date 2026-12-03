@@ -14,16 +14,15 @@ final class Static_Site_Importer_TranslatePress_Materializer {
 
 	public static function adapter(): array {
 		return array(
-			'id'                   => 'translatepress_multilingual',
-			'entity_type'          => 'multilingual',
-			'entity_collection'    => 'multilingual',
-			'capability'           => 'multilingual',
-			'provider'             => 'translatepress-multilingual',
-			'validator'            => array( self::class, 'validate' ),
-			'materializer'         => array( self::class, 'materialize' ),
-			'rollback_callback'    => array( self::class, 'rollback' ),
-			'rollback_contract_id' => 'static-site-importer/translatepress-settings-rollback/v1',
-			'dependencies'         => array(
+			'id'                => 'translatepress_multilingual',
+			'entity_type'       => 'multilingual',
+			'entity_collection' => 'multilingual',
+			'capability'        => 'multilingual',
+			'provider'          => 'translatepress-multilingual',
+			'validator'         => array( self::class, 'validate' ),
+			'materializer'      => array( self::class, 'materialize' ),
+			'rollback_callback' => array( self::class, 'rollback' ),
+			'dependencies'      => array(
 				array(
 					'type'                  => 'wp_org_plugin',
 					'slug'                  => 'translatepress-multilingual',

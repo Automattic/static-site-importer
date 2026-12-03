@@ -25,16 +25,15 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 
 	/** What identifies the script-owned cart view collection this class binds. */
 	private const SPEC = array(
-		'id'                   => 'woocommerce_cart',
-		'owner'                => self::class,
-		'entity_type'          => 'cart',
-		'entity_collection'    => 'carts',
-		'label'                => 'WooCommerce cart',
-		'block'                => 'woocommerce/cart',
-		'shortcode'            => 'woocommerce_cart',
-		'missing_api'          => 'WC_Cart',
-		'validator'            => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_carts_manifest' ),
-		'rollback_contract_id' => 'static-site-importer/woocommerce-cart-rollback/v1',
+		'id'                => 'woocommerce_cart',
+		'owner'             => self::class,
+		'entity_type'       => 'cart',
+		'entity_collection' => 'carts',
+		'label'             => 'WooCommerce cart',
+		'block'             => 'woocommerce/cart',
+		'shortcode'         => 'woocommerce_cart',
+		'missing_api'       => 'WC_Cart',
+		'validator'         => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_carts_manifest' ),
 	);
 
 	public static function adapter(): array {
@@ -57,7 +56,6 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 			'validator'                => $spec['validator'],
 			'materializer'             => array( $owner, 'materialize' ),
 			'rollback_callback'        => array( $owner, 'rollback' ),
-			'rollback_contract_id'     => (string) $spec['rollback_contract_id'],
 			'binding_callback'         => array( $owner, 'binding_block_markup' ),
 			'classic_binding_callback' => array( $owner, 'binding_classic_render' ),
 			'report_callback'          => array( $owner, 'new_report' ),

@@ -10,17 +10,16 @@ final class Static_Site_Importer_TEC_Event_Seeder {
 
 	public static function adapter(): array {
 		return array(
-			'id'                   => 'tec_event',
-			'entity_type'          => 'event',
-			'entity_collection'    => 'events',
-			'capability'           => 'events',
-			'provider'             => 'the-events-calendar',
-			'validator'            => array( self::class, 'validate' ),
-			'materializer'         => array( self::class, 'seed' ),
-			'rollback_callback'    => array( self::class, 'rollback' ),
-			'rollback_contract_id' => 'static-site-importer/tec-event-rollback/v1',
-			'report_callback'      => array( self::class, 'report' ),
-			'dependencies'         => array(
+			'id'                => 'tec_event',
+			'entity_type'       => 'event',
+			'entity_collection' => 'events',
+			'capability'        => 'events',
+			'provider'          => 'the-events-calendar',
+			'validator'         => array( self::class, 'validate' ),
+			'materializer'      => array( self::class, 'seed' ),
+			'rollback_callback' => array( self::class, 'rollback' ),
+			'report_callback'   => array( self::class, 'report' ),
+			'dependencies'      => array(
 				array(
 					'type'                  => 'wp_org_plugin',
 					'slug'                  => 'the-events-calendar',
