@@ -109,6 +109,8 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 				'target_path'             => $path,
 				'source_path'             => 'static-site-importer/classic-scaffold/' . $path,
 				'kind'                    => 'theme_scaffold',
+				'producer'                => 'static-site-importer',
+				'origin'                  => 'generated',
 				'payload'                 => array(
 					'encoding' => 'utf8',
 					'data'     => $content,

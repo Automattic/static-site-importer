@@ -26,7 +26,11 @@ final class Static_Site_Importer_Asset_Publication {
 			if ( ! Static_Site_Importer_Site_Plan_Persistence::safe_destination( $state['theme_dir'], $target ) ) {
 				return new WP_Error( 'static_site_importer_font_materialization_destination_invalid' );
 			}
-			$path = $state['theme_dir'] . '/' . $target;
+			$provenance = array(
+				'producer' => 'static-site-importer',
+				'origin'   => 'generated',
+			);
+			$path       = $state['theme_dir'] . '/' . $target;
 			if ( is_file( $path ) && Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) === hash( 'sha256', $content ) ) {
 				$result    = array(
 					'target_path'             => $target,
@@ -35,7 +39,7 @@ final class Static_Site_Importer_Asset_Publication {
 					'reconciliation_identity' => hash( 'sha256', "font-materialization\n" . $target ),
 					'source_path'             => (string) ( $write['source_path'] ?? $target ),
 					'status'                  => 'already_satisfied',
-				);
+				) + $provenance;
 				$reports[] = $result;
 				$file      = $result;
 				unset( $file['status'] );
@@ -64,7 +68,7 @@ final class Static_Site_Importer_Asset_Publication {
 					),
 					'payload_hash'            => 'base64' === ( $write['encoding'] ?? 'utf8' ) ? hash( 'sha256', (string) base64_decode( (string) ( $write['content'] ?? '' ), true ) ) : hash( 'sha256', (string) ( $write['content'] ?? '' ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Hashes decoded declared font payload bytes.
 					'reconciliation_identity' => hash( 'sha256', "font-materialization\n" . $target ),
-				),
+				) + $provenance,
 				null,
 				null,
 				$state['runtime_asset_tokens'] ?? array()
@@ -72,6 +76,7 @@ final class Static_Site_Importer_Asset_Publication {
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
+			$result               += $provenance;
 			$result['source_path'] = (string) ( $write['source_path'] ?? $target );
 			$reports[]             = $result;
 			$replaced              = false;

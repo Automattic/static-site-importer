@@ -308,8 +308,10 @@ class Static_Site_Importer_Receipt_Projection {
 		// and scaffold writes, which must remain owned rather than becoming stale.
 		$desired_files = array_map(
 			static fn( array $write ): array => array(
-				'path' => $write['target_path'],
-				'kind' => $write['kind'],
+				'path'     => $write['target_path'],
+				'kind'     => $write['kind'],
+				'producer' => $write['producer'] ?? 'static-site-importer',
+				'origin'   => $write['origin'] ?? 'generated',
 			),
 			array_values( array_filter( $plan['writes'] ?? array(), static fn( $write ): bool => is_array( $write ) && is_scalar( $write['target_path'] ?? null ) && is_scalar( $write['kind'] ?? null ) ) )
 		);
@@ -319,8 +321,10 @@ class Static_Site_Importer_Receipt_Projection {
 			if ( '' !== $path && ! isset( $desired_paths[ $path ] ) ) {
 				$desired_paths[ $path ] = true;
 				$desired_files[]        = array(
-					'path' => $path,
-					'kind' => is_scalar( $file['kind'] ?? null ) ? (string) $file['kind'] : 'materialized_theme_file',
+					'path'     => $path,
+					'kind'     => is_scalar( $file['kind'] ?? null ) ? (string) $file['kind'] : 'materialized_theme_file',
+					'producer' => $file['producer'] ?? 'static-site-importer',
+					'origin'   => $file['origin'] ?? 'generated',
 				);
 			}
 		}
@@ -338,8 +342,10 @@ class Static_Site_Importer_Receipt_Projection {
 			if ( '' !== $path && ! isset( $desired_paths[ $path ] ) ) {
 				$desired_paths[ $path ] = true;
 				$desired_files[]        = array(
-					'path' => $path,
-					'kind' => 'font_materialization',
+					'path'     => $path,
+					'kind'     => 'font_materialization',
+					'producer' => $file['producer'] ?? 'static-site-importer',
+					'origin'   => $file['origin'] ?? 'generated',
 				);
 				$desired_assets[]       = array(
 					'source_path' => (string) ( $file['source_path'] ?? 'theme.font_materialization' ),
@@ -364,8 +370,10 @@ class Static_Site_Importer_Receipt_Projection {
 					$desired_files,
 					array(
 						array(
-							'path' => 'static-site-importer-manifest.json',
-							'kind' => 'ssi_manifest',
+							'path'     => 'static-site-importer-manifest.json',
+							'kind'     => 'ssi_manifest',
+							'producer' => 'static-site-importer',
+							'origin'   => 'generated',
 						),
 					)
 				),

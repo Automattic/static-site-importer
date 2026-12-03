@@ -132,6 +132,8 @@ final class Static_Site_Importer_Theme_Screenshot {
 			'target_path'             => 'screenshot.png',
 			'source_path'             => (string) ( $preview['source_path'] ?? 'site-preview.png' ),
 			'kind'                    => 'theme_asset',
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'payload'                 => array(
 				'encoding' => 'base64',
 				'data'     => base64_encode( $bytes ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Binary theme asset.

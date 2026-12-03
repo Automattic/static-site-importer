@@ -1580,6 +1580,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$files[] = array(
 			'target_path'             => $target,
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'hash'                    => self::file_hash( $path ),
 			'payload_hash'            => hash( 'sha256', $content ),
 			'reconciliation_identity' => hash( 'sha256', $target . "\n" . $target ),

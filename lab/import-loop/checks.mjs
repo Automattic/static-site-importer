@@ -9,7 +9,7 @@ import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, UNCHECKED } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
-import { routeDocument } from './lib.mjs';
+import { findingSignature, routeDocument } from './lib.mjs';
 import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
@@ -276,7 +276,7 @@ export async function checkImport(args) {
   const timings = {};
   let mark = Date.now();
   const report = ({ stage, check, owner_repo, subject, evidence, route = null, width = null, severity = null }) => {
-    const signature = createHash('sha1').update(JSON.stringify([stage, check, owner_repo, subject])).digest('hex').slice(0, 12);
+    const signature = findingSignature(stage, check, owner_repo, subject);
     if (scope && !UNCHECKED.has(check) && !scope.some((s) => s.signature === signature)) return;
     if (scope && route != null && !scopedCell(route, width)) return;
     const finding = findings.get(signature) || { signature, severity: severity || severityOf(check), stage, check, owner_repo, subject, evidence, occurrences: [] };
