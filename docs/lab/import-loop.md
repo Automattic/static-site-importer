@@ -16,11 +16,9 @@ A source is accepted when every captured route, at 390, 768 and 1440 px and in t
 
 ## Prerequisites
 
-From the repository root: PHP 8.3+, Node 24, `npm ci` and `npx playwright install chromium` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), plus `git`, `jq` and an authenticated `gh` (`gh auth login`). Every loop site is a [WordPress Studio](https://developer.wordpress.com/studio/) site: you need its `studio` CLI (`wp-studio` 2.4.0 or later). To test an unreleased importer or Blocks Engine change, you also need a local clone of [Blocks Engine](https://github.com/Automattic/blocks-engine) beside this checkout, so `npm run build:dev-package` can package it. Homeboy is not needed. The automated loop never calls a global `studio`: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)).
+Once Node and npm are available (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), run `npm run loop:doctor` first from the repository root. Follow the printed fix commands and rerun it until the required checks pass. The command checks the tools, checkout dependencies and Chromium needed to measure a site and file findings. It uses Homebrew commands for some system tools; use your platform's package manager if you don't use Homebrew.
 
-```sh
-git clone https://github.com/Automattic/blocks-engine ../blocks-engine
-```
+Homeboy, its WordPress extension and the `../blocks-engine` checkout are only needed to [build a candidate package](#2-re-import-a-candidate). Missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)).
 
 Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.42.0 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.42.0, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
 
