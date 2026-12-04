@@ -8,7 +8,7 @@ require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-s
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 function materialize_source_boundaries( string $source ): array {
-	$result = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => '<!doctype html><html><head><style>.title,.required{display:block}</style></head><body><main>' . $source . '</main></body></html>' ) ) )->toArray();
+	$result = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => '<!doctype html><html><head><style>.title,.required{display:block}.choice{display:flex}</style></head><body><main>' . $source . '</main></body></html>' ) ) )->toArray();
 	$plan = $result['source_reports']['wordpress_site_plan'];
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
@@ -36,6 +36,9 @@ $row = materialize_source_boundaries( '<form><label for="first"><span class="tit
 $checks['block marker keeps text boundary'] = str_contains( $row['block_markup'], '"label":"First Name "' );
 $row = materialize_source_boundaries( '<form><label for="note">Note <span aria-hidden="true">*</span></label><input id="note" name="note" required><button>Send</button></form>' );
 $checks['inline source whitespace survives'] = str_contains( $row['block_markup'], '"label":"Note "' );
+// A block-level wrapping label holds its caption and inline marker in one text run (#3555).
+$row = materialize_source_boundaries( '<form><label for="email">Email</label><input id="email" type="email"><label class="choice"><input type="checkbox" required><span>Yes, send me updates.<span aria-hidden="true">*</span></span></label><button type="submit">Send</button></form>' );
+$checks['block label adds no boundary before its inline marker'] = str_contains( $row['block_markup'], '"label":"Yes, send me updates.",' );
 foreach ( $checks as $name => $ok ) {
 	if ( ! $ok ) {
 		fwrite( STDERR, 'FAIL: ' . $name . "\n" );
