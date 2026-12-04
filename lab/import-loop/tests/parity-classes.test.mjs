@@ -87,6 +87,20 @@ test('a cell compare could not prove on the source is unmeasured', () => {
   }
 });
 
+test('a scored profile beside a source-unready profile reports source_unready, not pending_scores (sdnunca /about/@768, #3545)', () => {
+  const reason = 'Error: Source evidence unready: reference observation exceeded its budget';
+  const region = 'pixel region 0,144 96x576 (24 tiles) in div';
+  const pending = { stage: 'materialization', route: '/about/', viewport: 768, state: 'baseline', profile: 'mobile', reason };
+  const reports = parityCellReports(cell([score([region])], { route: '/about/', width: 768, pending: [pending], verified: false }));
+  assert.deepEqual(reports.map((r) => [r.subject, r.measured ?? true]), [['pixel_region:div', true], ['source_unready', false]]);
+  assert.deepEqual(reports[1].evidence, { route: '/about/', reasons: [reason] });
+  // Pending evidence nothing explains still fails closed as pending_scores.
+  const other = { ...pending, reason: 'Error: compare crashed' };
+  const mixed = parityCellReports(cell([score([region])], { route: '/about/', width: 768, pending: [pending, other], verified: false }));
+  assert.deepEqual(mixed.map((r) => r.subject), ['pixel_region:div', 'pending_scores', 'source_unready']);
+  assert.deepEqual(mixed[1].evidence, [other]);
+});
+
 test('per-class signatures are distinct, so each class is measured on its own', () => {
   const signature = (subject, owner) => createHash('sha1').update(JSON.stringify(['materialization', 'visual_parity', owner, subject])).digest('hex').slice(0, 12);
   const subjects = parityCellReports(cell([score([failures.title, failures.link, failures.motion, failures.textPosition])]));

@@ -79,6 +79,9 @@ const findReport = (dir) => {
   return null;
 };
 
+// Pending reasons that name the source side compare could not prove.
+const SOURCE_PENDING = [['source_unobserved', /\bSource observation missing or ambiguous\b/], ['source_unready', /\bSource evidence unready\b/]];
+
 // One per-class report per cell: deduplicated failure strings are the count,
 // so a fix that clears some instances moves the finding before the class is
 // fully gone. A cell with failures but no measured state keeps its classes; a
@@ -107,12 +110,20 @@ export const parityCellReports = (cell) => {
   // materializer cannot prove a cell against nothing.
   // A source replay whose images or fonts never became ready is the same:
   // compare could not prove the reference, so the import is unmeasured there.
-  for (const [subject, pattern] of [['source_unobserved', /\bSource observation missing or ambiguous\b/], ['source_unready', /\bSource evidence unready\b/]]) {
+  const source = SOURCE_PENDING.map(([subject, pattern]) => {
     const reasons = (cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason));
-    if (!classes.size && reasons.length) return [{ measured: false, subject, evidence: { route: cell.route, reasons: [...new Set(reasons)] } }];
-  }
+    return reasons.length ? { measured: false, subject, evidence: { route: cell.route, reasons: [...new Set(reasons)] } } : null;
+  }).filter(Boolean);
+  if (!classes.size && source.length) return [source[0]];
   if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
-  return [...classes.values()].map(({ owner_repo, subject, failures }) => ({ owner_repo, subject, evidence: { count: failures.length, failures } }));
+  const reports = [...classes.values()].map(({ owner_repo, subject, failures }) => ({ owner_repo, subject, evidence: { count: failures.length, failures } }));
+  // A cell where one profile scored (with failures) and another is still
+  // pending keeps its classes. A pending profile whose source side compare
+  // could not prove is unmeasured on the source, for that structural reason;
+  // only pending evidence nothing explains is the cell's pending_scores.
+  const unexplained = (cell.pending || []).filter((p) => !SOURCE_PENDING.some(([, pattern]) => pattern.test(String(p.reason || ''))));
+  if (!cell.verified && unexplained.length) reports.push({ measured: false, subject: 'pending_scores', evidence: unexplained });
+  return [...reports, ...source];
 };
 
 // The routes a capture holds, as the paths compare scores them: the capture
@@ -410,7 +421,6 @@ export async function checkImport(args) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;
     const reports = parityCellReports(cell);
     for (const partial of reports) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: cell.route, width: cell.width });
-    if (!cell.verified && reports.length && reports.every((r) => r.measured !== false && r.subject !== 'route_missing')) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'pending_scores', evidence: cell.pending, route: cell.route, width: cell.width });
   }
 
   if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
