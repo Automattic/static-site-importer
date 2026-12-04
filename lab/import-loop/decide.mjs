@@ -47,7 +47,7 @@ const table = {
     [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
     [toolsFinding, () => ({ type: 'tools_cook', gate: 'tools' })],
     [(_, f) => f.needsInformation, (_, f) => design(`${f.stopped.terminal} without new information`, f)],
-    [(_, f) => f.history.failed >= f.cookCap, (_, f) => design(`${f.history.failed} failed Cooks since guidance`, f)],
+    [(_, f) => f.history.failed >= f.cookCap, (_, f) => design(`${f.history.failed} failed or unimproved merged Cooks since guidance`, f)],
     [() => true, () => ({ type: 'cook' })],
   ],
 };

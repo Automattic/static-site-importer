@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One scoreboard line per pass: what the pass found, what its Cooks did, what
-// it merged, and how long it took. Appended to <runs>/<slug>-scoreboard.jsonl,
+// it merged, how long it took and what it cost. Appended to <runs>/<slug>-scoreboard.jsonl,
 // summarized in <runs>/<slug>-status.md, and printed as one summary line. Never fails the pass: a missing input is
 // recorded as null.
 //
@@ -13,7 +13,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
-import { excess, unmeasuredFindings } from './progress.mjs';
+import { blockerMeasures, excess, unmeasuredFindings } from './progress.mjs';
+import { passCost } from './cost.mjs';
 import { maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
@@ -122,13 +123,15 @@ const line = {
   blockers: now,
   // Measured blockers' value against their limit, so partial progress on
   // one (a share, a weight) shows between passes while its count stays 1.
-  measures: now ? Object.fromEntries(evaluated.findings.filter((f) => f.severity === 'blocker' && f.occurrences.some((o) => o.evidence?.measure)).map((f) => [f.signature, f.occurrences.map((o) => o.evidence?.measure).filter(Boolean).map((m) => ({ value: m.value, limit: m.limit }))[0]])) : null,
+  measures: now ? blockerMeasures(evaluated.findings) : null,
   ...(incomplete.length ? { incomplete } : {}),
   // Against the previous pass on this board: what this pass's import fixed.
   removed: now && previous?.blockers ? Object.keys(previous.blockers).filter((s) => !(s in now)) : null,
   cooks,
   cook_outcomes: cooks.reduce((m, c) => { const k = c.terminal ?? c.outcome; return { ...m, [k]: (m[k] || 0) + 1 }; }, {}),
   cook_failures: cooks.filter((c) => c.failure).reduce((m, c) => ({ ...m, [c.failure]: (m[c.failure] || 0) + 1 }), {}),
+  // What this pass cost, as Homeboy reports it (cost.mjs).
+  cost: passCost(run, cooks),
   tools: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   confirmed: confirm?.confirmed?.map((c) => c.pr) ?? null,
   refuted: confirm?.refuted?.map((c) => c.pr) ?? null,
