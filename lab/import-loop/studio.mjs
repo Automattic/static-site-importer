@@ -22,10 +22,31 @@ export function useStudio(cli = '') {
 }
 useStudio();
 
-export const studio = (...argv) => spawnSync(STUDIO, argv, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
+// The Studio CLI a WP-CLI command runs through, as argv: `<studio> wp` names
+// `<studio>` with any prefix it carries (`studio wp` is the global `studio`,
+// `env HOME=/x studio wp` keeps `env HOME=/x`, `<loop>/studio.sh wp` is this
+// loop's Studio). Split on whitespace, as wordpress.mjs runs it. Any other
+// command (or none) names the loop's Studio.
+export function studioOf(wpCli = STUDIO_WP) {
+  const words = String(wpCli || '').trim().split(/\s+/);
+  return words.length > 1 && words.at(-1) === 'wp' ? words.slice(0, -1) : [STUDIO];
+}
+const run = ([command, ...prefix], argv) => spawnSync(command, [...prefix, ...argv], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 
-// Stop a site's server; Studio keeps the site registered.
-export const stopSite = (site) => studio('site', 'stop', '--path', site);
+export const studio = (...argv) => run([STUDIO], argv);
+
+// Start a site's server (a no-op while it runs) through the Studio `wpCli`
+// names: the one whose registry holds the site. A failed start is reported on
+// stderr; whatever then cannot reach the site records its own blocker.
+export function startSite(site, wpCli) {
+  const started = run(studioOf(wpCli), ['site', 'start', '--path', site, '--skip-browser', '--skip-log-details']);
+  if (started.error || started.status !== 0) process.stderr.write(`studio_start_failed: ${studioOf(wpCli).join(' ')} site start --path ${site} (${started.error?.message || `exit ${started.status}`})\n${started.stderr || ''}`);
+  return started;
+}
+
+// Stop a site's server; Studio keeps the site registered. `wpCli`, when given,
+// names the Studio holding the site (studioOf).
+export const stopSite = (site, wpCli) => run(studioOf(wpCli), ['site', 'stop', '--path', site]);
 
 // Drop a site from Studio and remove its files. Studio's own removal moves the
 // files to the trash, which would keep every pass's site on disk.
