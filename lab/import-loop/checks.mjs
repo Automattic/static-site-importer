@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
@@ -193,14 +194,25 @@ export const unexportedRoutes = (held, parity, url) => {
 
 // Form controls a page renders, counted by tag and type: the exported page
 // renumbers ids, but a field the source rendered is a control either way.
+// Dialog panels the capture injected (hidden, observed states such as a cookie
+// preference panel) are not part of the page at rest the reference froze.
+// Script, style and noscript bodies parse as text and template contents sit
+// outside childNodes, so the walk never counts their markup.
 const formControls = (html) => {
   const counts = new Map();
-  for (const [, tag, attrs] of html.replace(/<(script|style|template|noscript)\b[\s\S]*?<\/\1>/gi, ' ').matchAll(/<(input|select|textarea)\b([^>]*)>/gi)) {
-    const type = (attrs.match(/\btype\s*=\s*["']?([\w-]+)/i)?.[1] || '').toLowerCase();
-    if (type === 'hidden') continue;
-    const key = `${tag.toLowerCase()}${type ? `[type=${type}]` : ''}`;
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
+  const visit = (node) => {
+    const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
+    if ('data-blocks-engine-capture-dialog-panel' in attrs) return;
+    if (['input', 'select', 'textarea'].includes(node.tagName)) {
+      const type = (attrs.type || '').trim().toLowerCase();
+      if (type !== 'hidden') {
+        const key = `${node.tagName}${type ? `[type=${type}]` : ''}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    for (const child of node.childNodes || []) visit(child);
+  };
+  visit(parse(html));
   return counts;
 };
 
