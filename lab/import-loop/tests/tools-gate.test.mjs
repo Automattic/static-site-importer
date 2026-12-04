@@ -28,7 +28,8 @@ for (const [name, base, candidate, pass] of [
   ['not applicable cannot replace a partially measured check', evaluation([gap, failure]), evaluation([failure], [na]), false],
   ['measured failure to unmeasured', evaluation([failure]), evaluation([gap]), false],
   ['identical measured findings', evaluation([failure]), evaluation([failure]), true],
-  ['changed measured evidence', evaluation([failure]), evaluation([{ ...failure, occurrences: [] }]), false],
+  ['changed measured cells', evaluation([failure]), evaluation([{ ...failure, occurrences: [] }]), false],
+  ['same cells with different raw evidence', evaluation([failure]), evaluation([{ ...failure, evidence: { count: 2 }, occurrences: [{ route: '/', evidence: { count: 2 } }] }]), true],
 ]) test(`tools corpus: ${name}`, () => assert.equal(compareToolsCorpus(base, candidate).length === 0, pass));
 
 for (const [name, candidate, pass] of [

@@ -17,10 +17,11 @@
 // reported: more passes on unchanged evidence are not progress. New guidance
 // on one of its issues lifts the halt. A solved site is reported once and left.
 //
-// Usage: supervise.mjs --sites <a,b> --runs <dir> --launcher <program> --repo <tools checkout>
-//          [--transport <id> --route <route>]
-// The launcher starts a chain: `<launcher> <site> <slug>` (run.sh, or a wrapper
-// that sets its environment). Reports go to the transport and route through
+// Usage: supervise.mjs --sites <a,b> --runs <dir> --repo <tools checkout>
+//          [--launcher <program>] [--transport <id> --route <route>]
+// The launcher starts a chain: `<launcher> --by supervisor <site> <slug>`
+// (default ops/launch.sh, which records the relaunch in the interventions
+// ledger as the supervisor's own, not a human intervention). Reports go to the transport and route through
 // report.json; without them they are printed only.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -130,6 +131,7 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   const done = [];
   if (running.length) done.push({ action: 'wait', running });
   else {
+    const launcher = args.launcher || new URL('./ops/launch.sh', import.meta.url).pathname;
     for (const site of args.sites.split(',').filter(Boolean)) {
       const memory = state.sites[site] ?? {};
       const chain = latestChain(site, runs, instances);
@@ -141,7 +143,7 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
         // studio.mjs exports this process's Studio CLI (the supervisor's pin) on
         // load. A chain runs the one its own tools pin, so it is not passed on.
         const { IMPORT_LOOP_STUDIO: _, ...env } = process.env;
-        const run = spawnSync(args.launcher, [site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
+        const run = spawnSync(launcher, ['--by', 'supervisor', site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
         const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
         if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
         else state.sites[site] = memory; // nothing launched: the same decision comes due next tick

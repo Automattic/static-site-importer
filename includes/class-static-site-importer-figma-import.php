@@ -782,7 +782,10 @@ class Static_Site_Importer_Figma_Import {
 			return $results[ $key ];
 		}
 
-		$compressed = hex2bin( '28b52ffd04587100007373692d7a7374642d70726f626554171147' );
+		// Single-segment frame with a declared content size: it carries no window
+		// descriptor, so the decoder's frame preflight bounds it by its 14-byte
+		// content size instead of rejecting a streamed frame's 2 MiB window.
+		$compressed = hex2bin( '28b52ffd240e7100007373692d7a7374642d70726f626554171147' );
 		if ( false === $compressed ) {
 			$results[ $key ] = false;
 			return false;

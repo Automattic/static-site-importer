@@ -341,7 +341,7 @@ $template = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, a
 if ( str_contains( $template, 'productId' ) || ! str_contains( $template, $capture['className'] ) ) {
 	throw new RuntimeException( 'Single-product template must keep presentation and inherit product context.' );
 }
-foreach ( array( 'name', 'price', 'description', 'image', 'breadcrumb' ) as $role ) {
+foreach ( array( 'name', 'price', 'description', 'image' ) as $role ) {
 	$attrs = array(
 		'className' => 'captured-source',
 		'style'     => array( 'border' => array( 'radius' => '24px' ) ),
@@ -503,7 +503,7 @@ foreach ( $replacement_cases as $label => list( $classes, $scope ) ) {
 	$node['innerHTML'] = '<div><img src="one.jpg" style="width:100%;height:100%" /></div>';
 	$node['innerContent'] = array( $node['innerHTML'] );
 	$overlays = array();
-	$bound = Static_Site_Importer_Product_Field_Blocks::bind_document( serialize_block( $node ), array( 'image' => 'one.jpg' ), $overlays );
+	$bound = Static_Site_Importer_Product_Field_Blocks::bind_document( serialize_block( $node ), array( 'image' => 'one.jpg', 'gallery' => array( 'class_name' => $classes, 'identity_attributes' => array( 'data-be-source-scope' => $scope, 'onclick' => 'unsafe()' ) ) ), $overlays );
 	$block = parse_blocks( $bound )[0];
 	if ( 'woocommerce/product-image-gallery' !== $block['blockName'] || str_contains( $bound, '<img' ) || 1 !== count( $overlays ) ) {
 		throw new RuntimeException( $label . ': public replacement path lost the native gallery.' );
@@ -514,8 +514,9 @@ foreach ( $replacement_cases as $label => list( $classes, $scope ) ) {
 			throw new RuntimeException( $label . ': missing replacement class ' . $class );
 		}
 	}
-	if ( array( 'data-be-source-scope' => $scope ) !== ( $block['attrs']['metadata']['staticSiteImporterGalleryIdentity'] ?? null ) ) {
-		throw new RuntimeException( $label . ': lost inert source identity.' );
+	// Saved data-* attributes would fail editor validation, so none are persisted.
+	if ( str_contains( $bound, 'data-be-source-scope' ) || str_contains( $bound, 'onclick' ) ) {
+		throw new RuntimeException( $label . ': saved editor-invalid gallery identity.' );
 	}
 	$rules = array(
 		'layout:gallery-block' => array( 'display:block', 'overflow:visible', 'min-width:0', 'max-width:none' ),

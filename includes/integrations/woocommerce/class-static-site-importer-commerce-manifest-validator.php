@@ -221,12 +221,18 @@ class Static_Site_Importer_Commerce_Manifest_Validator {
 				);
 				continue;
 			}
-			$grids[] = array(
-				'source_path'   => (string) $row['source_path'],
-				'selector'      => (string) $row['selector'],
-				'item_template' => $template,
-				'items'         => $items,
-				'bindings'      => $bindings,
+			$layout       = $row['collection_layout'] ?? null;
+			$expected     = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingQueryPresentation::COLLECTION_WRAPPERS;
+			$classes      = $layout['wrapper_classes'] ?? null;
+			$valid_layout = 'contents' === ( $layout['wrapper_display'] ?? null ) && is_array( $classes )
+				&& array() === array_diff_key( $expected, $classes ) && array_replace( $expected, $classes ) === $expected;
+			$grids[]      = array(
+				'source_path'       => (string) $row['source_path'],
+				'selector'          => (string) $row['selector'],
+				'item_template'     => $template,
+				'collection_layout' => $valid_layout ? $layout : array(),
+				'items'             => $items,
+				'bindings'          => $bindings,
 			);
 		}
 		return array(

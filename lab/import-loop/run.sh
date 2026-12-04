@@ -10,8 +10,9 @@
 # clone there and fetches trunk into it each pass unless LOOP_BLOCKS_ENGINE_SHA
 # pins a commit. LOOP_COOK_PLACEMENT overrides the workflow's default. LOOP_CORPUS (a frozen capture
 # corpus, see corpus.mjs) and LOOP_CORPUS_SITES make confirm refuse any fix that
-# regresses another corpus site. Any further arguments, such as
-# --notification-transport and --notification-route, go to `homeboy workflow run`.
+# regresses another corpus site. LOOP_NOTIFICATION_TRANSPORT and
+# LOOP_NOTIFICATION_ROUTE route the chain's notifications. Any further
+# arguments go to `homeboy workflow run`.
 #
 # The run follows $LOOP_TOOLS_REF (default origin/main) of this checkout: each
 # pass pins that ref's current commit (tools.sh), so merged tool changes reach
@@ -42,6 +43,7 @@ optional=()
 [ -n "${LOOP_COOK_PLACEMENT:-}" ] && optional+=(--input "cook_placement=$LOOP_COOK_PLACEMENT")
 [ -n "${LOOP_CORPUS:-}" ] && optional+=(--input "corpus=$LOOP_CORPUS")
 [ -n "${LOOP_CORPUS_SITES:-}" ] && optional+=(--input "corpus_sites=$LOOP_CORPUS_SITES")
+[ -n "${LOOP_NOTIFICATION_TRANSPORT:-}" ] && optional+=(--notification-transport "$LOOP_NOTIFICATION_TRANSPORT" --notification-route "${LOOP_NOTIFICATION_ROUTE:?set LOOP_NOTIFICATION_ROUTE with LOOP_NOTIFICATION_TRANSPORT}")
 # loop.json admits these, and Homeboy refuses a declared name that is unset.
 # Empty means the default (studio.sh): the pin's Studio CLI and the shared home.
 export IMPORT_LOOP_STUDIO=${IMPORT_LOOP_STUDIO-} IMPORT_LOOP_STUDIO_HOME=${IMPORT_LOOP_STUDIO_HOME-}
