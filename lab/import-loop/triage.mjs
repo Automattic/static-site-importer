@@ -15,7 +15,8 @@ import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { useStudio } from './studio.mjs';
 import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition } from './decide.mjs';
-import { cookOutcomes, stoppedCook, previousRefutations, readJson } from './triage-history.mjs';
+import { cookOutcomes, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
+import { blockerMeasures } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { issueEffects, evidenceText } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
@@ -105,7 +106,9 @@ const regressed = new Set(regressedSignatures(bisect).map((s) => s.signature));
 const { stageTools, acceptanceGate } = cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer });
 
 const cook_items = [];
-// Failed Cooks on one issue, since its last guidance, before the loop stops cooking it.
+// Failed Cooks on one issue, since its last guidance, before the loop stops
+// cooking it. A merged Cook whose blocker the next pass still measures, with no
+// move toward its limit, counts as failed (unimprovedMerges).
 const COOK_CAP = Number(args['cook-cap'] || 2);
 const DESIGN_ROUNDS = Number(args['design-rounds'] || 2);
 // Cooks per pass. Every Cook runs a whole-site acceptance gate, and the next
@@ -285,13 +288,17 @@ const replayBefore = replay && fs.statSync(args['replay-triage']).mtime.toISOStr
 const outcomes = cookOutcomes(runsRoot, args.scoreboard, Number(args.iteration), replayBefore);
 const pass = args.scoreboard?.replace(/-scoreboard\.jsonl$/, '') || (replay ? args['replay-triage'].replace(/-p\d+-triage\/triage\.json$/, '') : args.work.replace(/-p\d+-triage\/?$/, ''));
 const previous = previousRefutations(`${pass}-p${Number(args.iteration) - 1}`);
+// This pass measures whether the last pass's merges held: it joins its chain.
+const thisPass = { at: replayBefore || new Date().toISOString(), blockers: Object.fromEntries(blockers.map((f) => [f.signature, f.occurrences.length])), measures: blockerMeasures(blockers) };
+const merges = unimprovedMerges(scoreboards(runsRoot, args.scoreboard, Number(args.iteration), replayBefore)
+  .map(({ current, lines }) => (current ? [...lines, thisPass] : lines)));
 const evidence = {};
 const skippedHeads = {};
 const archived = new Map([...(replay?.tracked || []), ...(replay?.untracked || [])].map((item) => [item.signature, item]));
 const readHistory = (issue, prs) => {
   const visible = (comments) => replayBefore ? comments.filter((comment) => comment.createdAt < replayBefore) : comments;
   const comments = issue ? visible(commentsOf(issue.url)) : [];
-  const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))));
+  const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : []);
   return { issueComments: comments, comments: notes, history: cookHistory(notes, result.url) };
 };
 function prepare(finding) {

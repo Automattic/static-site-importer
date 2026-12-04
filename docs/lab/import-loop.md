@@ -223,7 +223,11 @@ Each pass:
    for landing. Each Cook's fix
    is confirmed when that Cook settles (a `per_item` step), and open fixes no
    Cook works this pass are confirmed alongside the Cooks;
-7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`, then applies
+7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`, with its
+   `cost` (`cost.mjs`): per-step `wall_ms` and `cpu_seconds` and the pass's
+   `cpu_seconds` from `homeboy runs show <instance>`, and `cook_hours` and
+   `cook_count` from its Cook runs. A value Homeboy does not report is null,
+   never estimated. Scoring then applies
    retention (`retain.mjs`): it stops the slug's Studio sites, drops every
    one except the scored pass's own from Studio and the disk, and prunes each
    check's `source` and every `parity-capture` (keeping
@@ -265,7 +269,9 @@ trusted guidance comment can redirect a site by naming its URL and including
 A new fact is trusted guidance posted after the stop, new bisect attribution,
 a changed measured owner, or a changed base SHA. A design round must narrow
 the problem, change the approach, reroute it, or accept it; it isn't another
-blind retry. Rework still counts toward the issue's Cook cap.
+blind retry. Rework still counts toward the issue's Cook cap, and so does a
+merged Cook whose blocker the next pass still measures, unless that blocker's
+measured value (`measures`) moved toward its limit. Guidance resets the count.
 
 Add `--dry-run` to print decisions and planned Cook items without GitHub
 writes. Use a scratch `--work` directory. To inspect a retained Lab pass
@@ -430,7 +436,9 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
 halted and reported; guidance on one of its issues lifts the halt. State lives
-in `<runs>/.supervisor.json`. Reports go through `report.json`, whose step
+in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
+for the site and for all listed sites: cumulative CPU and Cook hours, blockers
+removed, cost per removed blocker and Cook hours per merged fix. Reports go through `report.json`, whose step
 output carries a `notify` message that Homeboy delivers once to the given
 notification route, one message per decision:
 

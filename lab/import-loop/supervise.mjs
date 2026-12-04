@@ -13,6 +13,9 @@
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
 // - otherwise report, once per stopped chain, why it stopped.
 //
+// Every report ends with what the scoreboards say the site, and all sites
+// together, cost against the blockers removed and fixes merged (cost.mjs).
+//
 // A site whose last two relaunches did not reduce its blockers is halted and
 // reported: more passes on unchanged evidence are not progress. New guidance
 // on one of its issues lifts the halt. A solved site is reported once and left.
@@ -28,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
 import { isEntry } from './entry.mjs';
+import { costSummary, formatCost } from './cost.mjs';
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'budget_exhausted']);
 const FAILED = new Set(['failed', 'budget_exhausted']);
@@ -90,6 +94,16 @@ function latestChain(site, runs, instances) {
   return { slug, n, last, tail: tailOf(last.instance, instances) };
 }
 
+// Every chain's scoreboard lines for each site. A line another chain is still
+// appending is skipped.
+export function siteBoards(sites, runs) {
+  const names = fs.readdirSync(runs);
+  return Object.fromEntries(sites.map((site) => [site, names.filter((name) => new RegExp(`^${site.replace(/[^\w-]/g, '')}-s\\d+-scoreboard\\.jsonl$`).test(name))
+    .flatMap((name) => fs.readFileSync(path.join(runs, name), 'utf8').trim().split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }))]));
+}
+// The cost note every report ends with: this site's, then all listed sites'.
+export const costNote = (summary, site) => `Cost, ${site}: ${formatCost(summary.sites[site])}.\nCost, all sites: ${formatCost(summary.total)}.`;
+
 const issuesOf = (value) => [...new Set(JSON.stringify(value).match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+/g) || [])];
 
 // What changed since the chain's last pass scored.
@@ -117,7 +131,7 @@ function changesSince(chain, runs, repo) {
   return { changes, guided };
 }
 
-function report(message) {
+function send(message) {
   console.log(message);
   if (!args.transport || !args.route) return;
   execFileSync('homeboy', ['workflow', 'run', new URL('./report.json', import.meta.url).pathname, '--input', `message=${message}`, '--notification-transport', args.transport, '--notification-route', args.route], { stdio: 'ignore' });
@@ -130,16 +144,20 @@ if (isEntry(import.meta.url)) {
   const instances = homeboy('runs', 'list', '--kind', 'workflow').data.entities.filter((i) => i.workflow === 'import-findings-loop');
   const running = instances.filter((i) => !TERMINAL.has(i.status)).map((i) => i.instance);
   const done = [];
+  let cost = null;
   if (running.length) done.push({ action: 'wait', running });
   else {
     const launcher = args.launcher || new URL('./ops/launch.sh', import.meta.url).pathname;
-    for (const site of args.sites.split(',').filter(Boolean)) {
+    const sites = args.sites.split(',').filter(Boolean);
+    cost = costSummary(siteBoards(sites, runs));
+    const report = (message, site) => send(`${message}\n${costNote(cost, site)}`);
+    for (const site of sites) {
       const memory = state.sites[site] ?? {};
       const chain = latestChain(site, runs, instances);
       const pending = memory.launched && memory.launched !== chain?.slug ? { slug: memory.launched, tail: tailOf(memory.instance, instances) } : null;
       const decision = decide({ site, chain, pending, ...(!pending && chain && !chain.last.solved ? changesSince(chain, runs, args.repo) : {}), memory });
       if (decision.state) state.sites[site] = decision.state;
-      if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message); state.reported.push(decision.key); }
+      if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message, site); state.reported.push(decision.key); }
       if (decision.action === 'launch') {
         // studio.mjs exports this process's Studio CLI (the supervisor's pin) on
         // load. A chain runs the one its own tools pin, so it is not passed on.
@@ -149,8 +167,8 @@ if (isEntry(import.meta.url)) {
         if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
         else state.sites[site] = memory; // nothing launched: the same decision comes due next tick
         const failure = !instance && `${site}: launching ${decision.slug} failed (exit ${run.status ?? run.signal}).\n${`${run.stdout}\n${run.stderr}`.trim().slice(-1500)}`;
-        if (failure && !state.reported.includes(`${decision.slug}:launch-failed`)) { report(failure); state.reported.push(`${decision.slug}:launch-failed`); }
-        if (instance) report(`${decision.message} Instance: ${instance}.`);
+        if (failure && !state.reported.includes(`${decision.slug}:launch-failed`)) { report(failure, site); state.reported.push(`${decision.slug}:launch-failed`); }
+        if (instance) report(`${decision.message} Instance: ${instance}.`, site);
       }
       done.push({ site, ...decision, state: undefined });
       if (decision.action === 'launch') break;
@@ -158,5 +176,5 @@ if (isEntry(import.meta.url)) {
   }
   state.reported = state.reported.slice(-200);
   fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
-  fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', `${JSON.stringify({ decisions: done })}\n`);
+  fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', `${JSON.stringify({ decisions: done, ...(cost ? { cost } : {}) })}\n`);
 }

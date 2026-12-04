@@ -201,6 +201,12 @@ export const REWORK_NOTE = '<!-- import-loop:rework -->';
 // finding is intermittent, and the Cook it opens counts like a rework.
 export const UNREPRODUCED_NOTE = '<!-- import-loop:unreproduced -->';
 export const CAP_NOTICE = '<!-- import-loop:cook-cap -->';
+// A merged Cook whose blocker the next pass still measured, without its
+// measure moving toward its limit (triage-history.mjs). Never posted: triage
+// reads it from the scoreboards into the issue's history, where it counts
+// toward the cap like a failed Cook.
+export const UNIMPROVED_MERGE = '<!-- import-loop:unimproved-merge -->';
+export const unimprovedMergeNote = ({ pr, at }) => ({ body: `${UNIMPROVED_MERGE}\n${pr} merged and the next pass still measured its blocker.`, createdAt: at, via: 'scoreboard' });
 export const DESIGN_NOTICE = '<!-- import-loop:design -->';
 export const NEAR_MISS = '<!-- import-loop:near-miss -->';
 // A refuted head is a near miss when only collateral refuted it (no failing
@@ -228,8 +234,9 @@ const unrunDesign = (comments, index, site) => {
 // design round's) posts its note there, not on the issue. Its decision still
 // belongs to the issue's history, in time order; triage's rework note on the
 // issue already counts the attempt, so the pull request's note only decides.
-export const withPullRequestNotes = (issueComments, pullRequestComments) => [
+export const withPullRequestNotes = (issueComments, pullRequestComments, merges = []) => [
   ...issueComments,
+  ...merges.map(unimprovedMergeNote),
   ...pullRequestComments.flat().filter(({ body = '' }) => body.startsWith(COOK_NOTE)).map((comment) => ({ ...comment, via: 'pull_request' })),
 ].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
 const rerouteOf = (body) => body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].split('/').pop();
@@ -247,6 +254,7 @@ export const cookHistory = (comments, site) => {
         if (repo) rerouted = { repo, note: body };
       }
     }
+    else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);

@@ -13,6 +13,11 @@ export function excess(finding, cells) {
   const total = inCells(finding, cells).reduce((sum, o) => sum + (o.evidence?.measure ? Math.max(0, o.evidence.measure.value - o.evidence.measure.limit) : 0), 0);
   return Math.round(total * 1000) / 1000;
 }
+// Each measured blocker's first measure ({ value, limit }), keyed by signature:
+// the scoreboard's `measures`.
+export const blockerMeasures = (findings) => Object.fromEntries(findings
+  .filter((f) => f.severity === 'blocker' && f.occurrences.some((o) => o.evidence?.measure))
+  .map((f) => [f.signature, f.occurrences.map((o) => o.evidence?.measure).filter(Boolean).map((m) => ({ value: m.value, limit: m.limit }))[0]]));
 // Fewer occurrences, or as many and less excess past their limits.
 const change = (was, now, wasExcess, nowExcess) => (now !== was ? now - was : Math.sign(nowExcess - wasExcess));
 
