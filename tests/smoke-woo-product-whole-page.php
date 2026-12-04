@@ -190,7 +190,7 @@ $assert( str_contains( $binding, '"productId":' . $id ) && str_contains( $bindin
 foreach ( array(
 	'description' => array( '<!-- wp:paragraph {"className":"copy","style":{"color":{"text":"#123456"}}} --><p>A sturdy mug.</p><!-- /wp:paragraph -->', 'wp:post-content' ),
 	'gallery' => array( '<!-- wp:gallery --><figure><!-- wp:image --><figure><img src="https://example.org/mug.jpg" /></figure><!-- /wp:image --></figure><!-- /wp:gallery -->', 'woocommerce/product-image-gallery' ),
-	'breadcrumb' => array( '<!-- wp:paragraph --><p>Home &gt; Drinkware &gt; Mug</p><!-- /wp:paragraph -->', 'woocommerce/breadcrumbs' ),
+	'breadcrumb' => array( '<!-- wp:breadcrumbs {"separator":"›"} /-->', 'wp:breadcrumbs' ),
 ) as $case => $fixture ) {
 	$data = $row + array( 'images' => array( array( 'src' => 'https://example.org/mug.jpg' ) ), 'categories' => array( 'Drinkware' ) );
 	$converted = Static_Site_Importer_Product_Field_Blocks::bind_document( $fixture[0], $data );

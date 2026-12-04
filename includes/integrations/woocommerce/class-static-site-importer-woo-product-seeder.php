@@ -156,9 +156,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	 *
 	 * @param string $template_markup Inner `product-template` blocks; WooCommerce's
 	 *                                default card when empty.
-	 * @param string $class_name      Class on the collection wrapper of a template loop.
+	 * @param array  $wrapper_classes Plan transport classes keyed by collection, items and item.
 	 */
-	public static function product_collection_block_markup( array $product_ids, int $columns, int $query_id, string $template_markup = '', string $class_name = '' ): string {
+	public static function product_collection_block_markup( array $product_ids, int $columns, int $query_id, string $template_markup = '', array $wrapper_classes = array() ): string {
 		$product_ids = array_values( array_unique( array_filter( array_map( 'intval', $product_ids ), static fn ( int $id ): bool => $id > 0 ) ) );
 		if ( empty( $product_ids ) ) {
 			return '';
@@ -201,8 +201,12 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		$classes = 'wp-block-woocommerce-product-collection alignwide ssi-commerce-control';
 		if ( '' !== $template_markup ) {
 			unset( $attrs['align'] );
-			$attrs['className'] = $class_name;
-			$classes            = trim( 'wp-block-woocommerce-product-collection ' . $class_name );
+			if ( ! empty( $wrapper_classes['collection'] ) ) {
+				$attrs['className'] = $wrapper_classes['collection'];
+				$classes            = 'wp-block-woocommerce-product-collection ' . $wrapper_classes['collection'];
+			} else {
+				$classes = 'wp-block-woocommerce-product-collection';
+			}
 		}
 		if ( '' === $template_markup ) {
 			$template_markup = '<!-- wp:woocommerce/product-image {"showSaleBadge":false,"isDescendentOfQueryLoop":true} /-->'
@@ -218,11 +222,28 @@ class Static_Site_Importer_Woo_Product_Seeder {
 
 		return '<!-- wp:woocommerce/product-collection ' . $attrs_json . ' -->'
 			. '<div class="' . $classes . '">'
-			. '<!-- wp:woocommerce/product-template -->'
-			. $template_markup
-			. '<!-- /wp:woocommerce/product-template -->'
+			. self::product_template_markup( $template_markup, $wrapper_classes )
 			. '</div>'
 			. '<!-- /wp:woocommerce/product-collection -->';
+	}
+
+	/** Save the list and item transport facts on the native template. */
+	public static function product_template_markup( string $card, array $classes ): string {
+		if ( empty( $classes['items'] ) || empty( $classes['item'] ) ) {
+			return '<!-- wp:woocommerce/product-template -->' . $card . '<!-- /wp:woocommerce/product-template -->';
+		}
+		$inner = parse_blocks( $card );
+		return serialize_block(
+			array(
+				'blockName'    => 'woocommerce/product-template',
+				'attrs'        => array(
+					'className' => $classes['items'],
+					'metadata'  => array( 'staticSiteImporterCollectionItemClass' => $classes['item'] ),
+				),
+				'innerBlocks'  => $inner,
+				'innerContent' => array_fill( 0, count( $inner ), null ),
+			)
+		);
 	}
 
 	/**
@@ -619,7 +640,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				$product->set_stock_quantity( max( 0, (int) $manifest_product['stock_quantity'] ) );
 			}
 
-			$images       = $manifest_product['images'] ?? array();
+			$images       = ! empty( $manifest_product['gallery']['images'] ) ? $manifest_product['gallery']['images'] : ( $manifest_product['images'] ?? array() );
 			$image_source = $images[0]['src'] ?? self::string_value( $manifest_product, 'image' );
 			if ( '' !== $image_source ) {
 				$attachment_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $product_name, $args, $created_attachments );
@@ -678,6 +699,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			$product->update_meta_data( '_static_site_importer_source_route', (string) ( $manifest_product['source_route'] ?? '/products/' . $slug ) );
 			// An unpriced product shows its captured label ("Price on request")
 			// where WooCommerce would print the price.
+			if ( isset( $manifest_product['price_presentation'] ) || $existing_id ) {
+				$product->update_meta_data( '_static_site_importer_price_presentation', $manifest_product['price_presentation'] ?? array() );
+			}
 			$price_label = '' === self::price_value( $manifest_product, 'regular_price' ) ? self::string_value( $manifest_product, 'price_label' ) : '';
 			if ( '' !== $price_label || $existing_id ) {
 				// A repriced product clears a label from an earlier import.

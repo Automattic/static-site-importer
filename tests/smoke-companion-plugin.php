@@ -1397,9 +1397,9 @@ $css = implode( '', $GLOBALS['styles'] ?? array() );
 echo json_encode( array(
 	'filters' => count( $GLOBALS['filters']['render_block'] ?? array() ),
 	'slot'    => is_callable( $render ) ? $render( '<p>Template</p>', $slot ) : null,
-	// Loop wrappers are unwrapped at render time by the companion's own copy,
-	// so the layout CSS keeps only the loop root as a contents box.
-	'layout'  => 1 === count( $GLOBALS['filters']['render_block_woocommerce/product-collection'] ?? array() ) && str_contains( $css, 'display:contents' ) && ! str_contains( $css, '.wc-block-product-template' ),
+	// The plan styles the native transport wrappers; the companion's own copy
+	// only tags Woo's item boxes and never rewrites the collection HTML.
+	'layout'  => ! isset( $GLOBALS['filters']['render_block_woocommerce/product-collection'] ) && 1 === count( $GLOBALS['filters']['post_class'] ?? array() ) && ! str_contains( $css, '.wc-block-product-template' ),
 ) );
 PHP;
 $grid_runtime_file = WP_PLUGIN_DIR . '/ssi-example-site/includes/product-grid-runtime.php';
@@ -1423,7 +1423,7 @@ if ( is_resource( $grid_process ) ) {
 $grid_result = json_decode( $grid_output, true );
 $assert( is_file( $grid_runtime_file ), 'install-writes-companion-product-grid-runtime' );
 $assert( 'rendered:<p>Seven</p>' === ( $grid_result['slot'] ?? null ), 'companion-product-grid-runtime-fills-card-slots-without-importer', $grid_output );
-$assert( true === ( $grid_result['layout'] ?? null ), 'companion-product-grid-runtime-lays-cards-out-in-source-grid-without-importer', $grid_output );
+$assert( true === ( $grid_result['layout'] ?? null ), 'companion-product-grid-runtime-tags-plan-item-boxes-without-importer', $grid_output );
 $assert( 1 === ( $grid_result['filters'] ?? null ), 'second-product-grid-runtime-copy-stands-down', $grid_output );
 
 // A current companion owns a versioned copy of the projection runtime. Verify

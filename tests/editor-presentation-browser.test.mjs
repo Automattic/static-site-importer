@@ -83,7 +83,8 @@ test('imported product image links fill source aspect-ratio boxes without affect
     const image = '<img width="256" height="340" alt="Product" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22256%22 height=%22340%22/%3E">';
     // Woo's native linked product-image structure; classes come from the import.
     const box = `<div class="wc-block-components-product-image ${fixture.imageClass}"><a href="/product/">${image}</a></div>`;
-    await page.setContent(`<style>${fixture.css}</style><article class="${fixture.cardClass}">${box}</article><aside>${box}</aside>`);
+    const nativeBox = box.replace(' ssi-item-template-card', '');
+    await page.setContent(`<style>${fixture.css}</style><article>${box}</article><aside>${nativeBox}</aside>`);
     await page.locator('img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
     const geometry = await page.locator('article .card-img').evaluate(box => {
       const rect = node => { const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
