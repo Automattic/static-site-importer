@@ -129,12 +129,22 @@ export async function toolsHead(item, pr, at) {
   } catch (error) { return { pass: false, error: error.message }; }
 }
 
+// The Cook gate for a tools finding. Cook publishes its gate command for
+// review, so machine-local values travel as gate environment (`gate_env`,
+// Homeboy `--gate-env`) and the command names only the variables.
 export function toolsGateCommand(item, at, studio) {
-  const quote = (word) => `'${String(word).replace(/'/g, "'\\''")}'`;
-  const command = [`IMPORT_LOOP_STUDIO=${quote(studio)}`, 'node', quote(fileURLToPath(import.meta.url)), '--candidate . --worktree-only',
-    ...Object.entries({ base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli, signature: item.signature }).flatMap(([key, value]) => value ? [`--${key}`, quote(value)] : []),
-  ].join(' ');
-  return `${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`;
+  const options = { base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli };
+  const env = { IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_TOOLS_GATE: fileURLToPath(import.meta.url) };
+  const args = Object.entries(options).filter(([, value]) => value).map(([key, value]) => {
+    const name = `IMPORT_LOOP_TOOLS_${key.replace(/-/g, '_').toUpperCase()}`;
+    env[name] = value;
+    return `--${key} "$${name}"`;
+  });
+  const command = ['node "$IMPORT_LOOP_TOOLS_GATE" --candidate . --worktree-only', ...args, `--signature ${item.signature}`].join(' ');
+  return {
+    repro: `${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`,
+    gate_env: Object.entries(env).map(([name, value]) => `${name}=${value}`),
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
