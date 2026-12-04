@@ -51,7 +51,7 @@ if ( 'native' === $argv[1] ) {
 		$command,
 		'#!' . PHP_BINARY . "\n<?php\n"
 		. '$input = stream_get_contents( STDIN );' . "\n"
-		. '$probe = base64_decode( \'KLUv/QRYcQAAc3NpLXpzdGQtcHJvYmVUFxFH\', true );' . "\n"
+		. '$probe = base64_decode( \'KLUv/SQOcQAAc3NpLXpzdGQtcHJvYmVUFxFH\', true );' . "\n"
 		. 'fwrite( STDOUT, $input === $probe ? \'ssi-zstd-probe\' : $input );' . "\n"
 	);
 	chmod( $command, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- CLI fixture must be executable.
