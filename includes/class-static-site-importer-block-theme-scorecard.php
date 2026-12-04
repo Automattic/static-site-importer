@@ -42,6 +42,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			$routes[] = array(
 				'route'              => $row['source_path'] ?? (string) $id,
 				'page_type'          => 'post' === $post->post_type ? 'single' : 'page',
+				'post_type'          => (string) $post->post_type,
+				'slug'               => (string) ( $post->post_name ?? '' ),
+				'template'           => function_exists( 'get_page_template_slug' ) ? (string) get_page_template_slug( $id ) : '',
 				'post_content'       => (string) $post->post_content,
 				'editability_report' => $documents[ $row['source_path'] ?? '' ] ?? array(),
 			);
@@ -424,6 +427,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		$required_areas = array_filter( $variants );
+		$source_missing = self::source_missing_shell_templates( $template_blocks, $routes, $context );
 		foreach ( $template_blocks as $slug => $blocks ) {
 			$areas = array();
 			foreach ( self::flatten( $blocks ) as $block ) {
@@ -442,6 +446,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 					$areas[ $area ] = true;
 				}
 			}
+			$areas += $source_missing[ $slug ] ?? array();
 			if ( array_diff_key( $required_areas, $areas ) ) {
 				$missing_shell[] = $slug;
 			}
@@ -510,6 +515,56 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			),
 			! $missing_shell && ! $unreferenced && ! $duplicates && ! $landmarks && ! $retained
 		);
+	}
+
+	/**
+	 * Shell areas each route-specific template may omit because the source
+	 * has none: every route the template serves is one the site plan's shell
+	 * extraction reports as `missing` that area. A page without a header or
+	 * footer in its source must not gain one. Generic templates (`page`,
+	 * `index`) serve content the source never had, so they stay required.
+	 *
+	 * @param array<string,mixed>            $template_blocks Parsed templates by slug.
+	 * @param array<int|string,array<mixed>> $routes          Imported routes.
+	 * @param array<string,mixed>            $context         Scorecard context.
+	 * @return array<string,array<string,true>> Exempt areas by template slug.
+	 */
+	private static function source_missing_shell_templates( array $template_blocks, array $routes, array $context ): array {
+		$missing = array();
+		foreach ( $context['diagnostics'] ?? array() as $diagnostic ) {
+			$area = (string) ( $diagnostic['area'] ?? '' );
+			if ( 'wordpress_site_plan_shell_extracted' !== ( $diagnostic['code'] ?? '' ) || ! in_array( $area, array( 'header', 'footer' ), true ) ) {
+				continue;
+			}
+			foreach ( $diagnostic['exclusions'] ?? array() as $exclusion ) {
+				if ( 'missing' === ( $exclusion['reason'] ?? '' ) && is_string( $exclusion['source_path'] ?? null ) ) {
+					$missing[ $area ][ $exclusion['source_path'] ] = true;
+				}
+			}
+		}
+		if ( ! $missing ) {
+			return array();
+		}
+		$served = array();
+		foreach ( $routes as $key => $route ) {
+			$template = (string) ( $route['template'] ?? '' );
+			if ( '' === $template && '' !== (string) ( $route['slug'] ?? '' ) ) {
+				$type     = (string) ( $route['post_type'] ?? 'page' );
+				$template = ( 'page' === $type ? 'page-' : 'single-' . $type . '-' ) . $route['slug'];
+			}
+			if ( '' !== $template && isset( $template_blocks[ $template ] ) ) {
+				$served[ $template ][] = (string) ( $route['route'] ?? $key );
+			}
+		}
+		$exempt = array();
+		foreach ( $served as $template => $paths ) {
+			foreach ( $missing as $area => $missing_paths ) {
+				if ( ! array_diff_key( array_flip( $paths ), $missing_paths ) ) {
+					$exempt[ $template ][ $area ] = true;
+				}
+			}
+		}
+		return $exempt;
 	}
 
 	/**
