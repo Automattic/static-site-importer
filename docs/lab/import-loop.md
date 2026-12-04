@@ -12,7 +12,7 @@ A source is accepted when the homepage and the captured routes that represent it
 - **visual parity** with the capture at each width;
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`), and selection, List View, saved text and Media Library image replacement work in the editor.
 
-`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A failed render, an absent source route, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
+`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A failed render, an absent source route, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
 ## Prerequisites
 
@@ -28,12 +28,12 @@ To measure a pass by hand, capture the source with the Data Liberation Agent (DL
 
 ### Capture
 
-Capture the homepage and prioritize one representative per discovered template group with the newest DLA release. DLA verifies clusters before deriving their other members and still captures verification routes and routes it cannot safely derive. `--route-limit all` disables the default browser time window; `--reference-sample all` freezes evidence for every browser-captured route. DLA cannot yet enforce exactly one capture per group without a time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). `--producer-package` records the release in the receipt (`producer.package`):
+Capture with the newest DLA release (v0.47.0 or later). `--route-limit templates` renders in the browser only the homepage, the entry navigation targets and each discovered template group's representative plus its verification member, with no time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). DLA derives every other member from its group's template or leaves it out with `route_omitted_by_template_sampling`; both kinds fold into the `capture_routes_uncompared` advisory when their group was captured. `--reference-sample all` freezes evidence for every browser-captured route. `--producer-package` records the release in the receipt (`producer.package`):
 
 ```sh
 dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
 npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
-  --producer-package "$dla" --reference-sample all --route-limit all \
+  --producer-package "$dla" --reference-sample all --route-limit templates \
   --route-selection template-coverage --template-clusters
 ```
 
@@ -293,7 +293,7 @@ bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /t
 Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
 
 1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
-2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all --route-selection template-coverage --template-clusters`), so reference evidence is frozen for every browser-captured route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
+2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit templates --route-selection template-coverage --template-clusters`), so the browser renders one sample per template group and reference evidence is frozen for every browser-captured route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
 3. downloads the newest Static Site Importer release zip and re-imports the capture into a Studio site (`<pass>/site`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`);
 4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
 
