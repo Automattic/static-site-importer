@@ -356,17 +356,17 @@ class Static_Site_Importer_Form_Seeder {
 					// The field-box shell carries the wrapping label's classes.
 					unset( $control['label_class'] );
 				}
-				// A block caption or marker creates a text boundary in the source.
-				// The provider nests the marker inline, so carry that boundary as space.
+				// A block marker creates a text boundary in the source. The
+				// provider nests the marker inline, so carry that boundary as
+				// space. The marker sits inside the label, so the label's own
+				// display wraps both and creates no boundary between them.
 				foreach ( $state->form['presentation_graph']['controls'] ?? array() as $presentation ) {
 					$presentation_index = $presentation['index'] ?? null;
 					if ( $presentation_index !== $control_index || empty( $control['required_text'] ) ) {
 						continue;
 					}
-					foreach ( array( 'label', 'required_marker' ) as $role ) {
-						if ( in_array( $presentation[ $role ]['styles']['display'] ?? '', array( 'block', 'flex', 'grid', 'table' ), true ) ) {
-							$control['label'] = rtrim( (string) ( $control['label'] ?? '' ) ) . ' ';
-						}
+					if ( in_array( $presentation['required_marker']['styles']['display'] ?? '', array( 'block', 'flex', 'grid', 'table' ), true ) ) {
+						$control['label'] = rtrim( (string) ( $control['label'] ?? '' ) ) . ' ';
 					}
 				}
 				self::map_control( $state, $control_index, $control );
