@@ -528,6 +528,19 @@ Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $prep
 $archive = array_values( array_filter( $prepared['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
 $data    = (string) ( $archive[0]['payload']['data'] ?? '' );
 $assert( 1 === count( $archive ) && ! str_contains( $data, 'wp:template-part' ) && str_contains( $data, '<!-- wp:heading -->' ) && str_contains( $data, '<!-- wp:woocommerce/product-collection' ) && ! str_contains( $data, 'wp:post-content' ) && hash( 'sha256', $data ) === $archive[0]['payload_hash'], 'listing-page-is-written-as-the-archive-product-template', $data );
+// A listing of the page's own category titles the archive with the category
+// being shown; the other headings stay.
+$named = $adopted['entities'][ $list_id ];
+$named['manifest']['product_listings'][0]['category'] = array(
+	'name' => 'Shop',
+	'slug' => 'shop',
+);
+$named_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $list_id => $named ) ), array( $list_id => $report ) );
+$named_plan     = $plan;
+Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $named_plan, $named_bindings, $reports, $diagnostics );
+$named_archive = array_values( array_filter( $named_plan['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
+$named_data    = (string) ( $named_archive[0]['payload']['data'] ?? '' );
+$assert( str_contains( $named_data, '<!-- wp:query-title {"type":"archive","showPrefix":false,"level":1} /-->' ) && ! str_contains( $named_data, '>Shop</h1>' ) && str_contains( $named_data, '>Filter</h3>' ), 'archive-titles-itself-with-the-category-it-shows', $named_data );
 
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
