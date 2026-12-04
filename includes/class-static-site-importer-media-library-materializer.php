@@ -627,7 +627,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		require_once __DIR__ . '/class-static-site-importer-image-assets.php';
 		$by_source = array_column( $state['plan']['assets'] ?? array(), null, 'source_path' );
 		foreach ( $state['args']['image_asset_records'] ?? array() as $source => $record ) {
-			if ( Static_Site_Importer_Image_Assets::plan_destination( $record, $by_source[ $source ] ?? array() ) !== ( $by_source[ $source ]['destination'] ?? '' ) ) {
+			if ( Static_Site_Importer_Image_Assets::plan_destination( $record, $by_source[ $source ] ?? array() ) !== ( $by_source[ $source ]['destination'] ?? 'none' ) ) {
 				return new WP_Error( 'image_resource_unresolved', 'The compiler must declare each recorded resource its consumer-owned destination.', array( 'source_path' => $source ) );
 			}
 		}
