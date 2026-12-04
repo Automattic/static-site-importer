@@ -12,7 +12,7 @@
       "required": true
     },
     "launcher": {
-      "required": true
+      "default": ""
     },
     "notification_transport": {
       "default": ""
