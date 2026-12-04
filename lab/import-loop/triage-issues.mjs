@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { captureDir } from './capture-dir.mjs';
 import { gh, predicateEnv, predicateExit, reimportSite, routeDocument, rerouteScope, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 
@@ -42,7 +43,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   const pages = new Map();
   function routePage(route) {
     if (!pages.has(route)) {
-      const website = path.join(args.source, new URL(result.url).hostname, 'website');
+      const website = path.join(captureDir(args.source, result.url), 'website');
       const file = path.join(args.work, 'pages', `${route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'}.html`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       execFileSync('node', [path.join(here, 'inline.mjs'), routeDocument(website, route), file], { stdio: 'ignore' });

@@ -19,7 +19,7 @@ export const releasePackage = ({ name, version }) => `https://github.com/${repos
 
 export function captureProvenance(captureRoot) {
   const file = path.join(captureRoot, 'capture-receipt.json');
-  if (!fs.existsSync(file)) throw new Error(`capture_receipt_missing: ${file} (the capture must hold its capture-receipt.json; --source is the directory holding the capture as <hostname of --url>/)`);
+  if (!fs.existsSync(file)) throw new Error(`capture_receipt_missing: ${file} (the capture must hold its capture-receipt.json; --source is the directory holding the capture where Data Liberation Agent names it, <host and path of --url>/, see capture-dir.mjs)`);
   const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
   const producer = receipt.producer;
   if (!producer || typeof producer !== 'object') {

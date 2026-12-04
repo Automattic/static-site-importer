@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { args } from './lib.mjs';
 import { checkImport } from './checks.mjs';
 import { captureProvenance } from './provenance.mjs';
+import { captureDir } from './capture-dir.mjs';
 import { startSite, stopSite } from './studio.mjs';
 // Workflow pass directories are <slug>-pN-eval. Persist real progress
 // automatically between live imports, including unchanged blocker counts.
@@ -33,7 +34,7 @@ if (args.site && fs.existsSync(path.join(args.site, 'wp-config.php'))) {
 // frozen evidence. When freezing fails, compare retries it in its working
 // copy, and a cell still without reference stays a blocker.
 if (args.source && args.url) {
-  const captureRoot = path.join(args.source, new URL(args.url).hostname);
+  const captureRoot = captureDir(args.source, args.url);
   const stage = path.join(captureRoot, 'reference-stage.json');
   if (fs.existsSync(stage) && JSON.parse(fs.readFileSync(stage, 'utf8')).status === 'pending') {
     const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));

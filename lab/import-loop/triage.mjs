@@ -12,6 +12,7 @@ import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHea
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
+import { captureDir } from './capture-dir.mjs';
 import { useStudio } from './studio.mjs';
 import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition } from './decide.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations, readJson } from './triage-history.mjs';
@@ -44,7 +45,7 @@ const studioVersion = (() => { try { return JSON.parse(fs.readFileSync(path.join
 // step used (--ssi-zip), so a release landing mid-pass cannot split the pass;
 // confirm.mjs and every Cook gate reuse the same capture and zip.
 // The real path: Cook gate inputs refuse symlinks, and the pass links its capture.
-const reimport = replay?.reimport ?? { capture: fs.realpathSync(path.join(args.source, new URL(result.url).hostname)), ssi_zip: args['ssi-zip'] || path.join(args.work, 'static-site-importer.zip'), studio: studioCli };
+const reimport = replay?.reimport ?? { capture: fs.realpathSync(captureDir(args.source, result.url)), ssi_zip: args['ssi-zip'] || path.join(args.work, 'static-site-importer.zip'), studio: studioCli };
 // Predicates compile a page with its capture's evidence when the page alone
 // does not show the defect (predicates/emits.mjs).
 process.env.PREDICATE_CAPTURE = reimport.capture;

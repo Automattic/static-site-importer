@@ -25,7 +25,8 @@
 set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
-host=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$url")
+# The capture's name under a source directory: Data Liberation Agent's <host and path>.
+name=$(node "$here/capture-dir.mjs" "$url")
 mkdir -p "$(dirname "$pass")"
 
 # This slug's earlier passes left their Studio sites running; stop them. Other
@@ -92,7 +93,7 @@ git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 # The newest release whose zip is uploaded: auto-release publishes the tag a
 # few minutes before its asset.
 tag=$(bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
-ln -s "$capture" "$pass/source/$host"
+ln -s "$capture" "$pass/source/$name"
 
 site_url=$(SSI_ZIP="$pass/static-site-importer.zip" node "$here/gate-env.mjs" "$pass" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) ||
   { tail -c 2000 "$pass/reimport.log" >&2; exit 1; }

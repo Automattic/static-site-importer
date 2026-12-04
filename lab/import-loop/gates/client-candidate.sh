@@ -29,7 +29,7 @@ work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 package=$(ls "$work"/*.tgz | head -1)
 capture_args=(); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
 # The client resumes the site directory it names for <url> under --output.
-kept="$work/source/$(node -e 'const u = new URL(process.argv[1]); console.log((u.hostname + u.pathname).toLowerCase().replace(/\/$/, "").replace(/[^a-z0-9.-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""))' "$url")"
+kept="$work/source/$(node "$here/../capture-dir.mjs" "$url")"
 mkdir -p "$work/source"; cp -RL "$base" "$kept"; chmod -R u+w "$kept"; rm -f "$kept/.client.tgz"
 mkdir -p "$(dirname "$capture")"; kept_package="$(cd "$(dirname "$capture")" && pwd)/$(basename "$capture")/.client.tgz"
 npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$work/source" --resume --producer-package "$kept_package" "${capture_args[@]}" >&2 || true
