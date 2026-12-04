@@ -12,6 +12,7 @@ import { mergeRuns, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
+import { isEntry } from './entry.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -198,7 +199,7 @@ async function main() {
   console.log(JSON.stringify(result));
   process.exitCode = result.regressed || result.sites.some(s => s.unmeasured.length) ? 1 : 0;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
+if (isEntry(import.meta.url)) main().catch(error => {
   console.log(JSON.stringify({ sites: [], regressed: false, unmeasured: [error.message] }));
   process.exitCode = 1;
 });

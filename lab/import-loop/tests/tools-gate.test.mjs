@@ -48,3 +48,16 @@ for (const [files, expected] of [
   [[{ path: 'lab/import-loop/checks.mjs', previous_filename: 'lab/elsewhere.mjs' }], false],
   [[], false],
 ]) test(`tools-only scope: ${JSON.stringify(files)}`, () => assert.equal(toolsOnly(files), expected));
+
+// The tools gate imports checks.mjs with `node --input-type=module -e`, which
+// leaves process.argv[1] as the module URL it passes. A module's command line
+// must run only when that module is the entry script (entry.mjs).
+test('importing a module with a URL in process.argv[1] does not run its command line', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const path = await import('node:path');
+  const { pathToFileURL, fileURLToPath } = await import('node:url');
+  const module = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'capture-dir.mjs');
+  const imported = spawnSync(process.execPath, ['--input-type=module', '-e', 'await import(process.argv[1]);', pathToFileURL(module).href], { encoding: 'utf8' });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout, '');
+});

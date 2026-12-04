@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { chromium } from 'playwright';
-import { fileURLToPath } from 'node:url';
 import { collectAuthoringParity } from '../../lib/authoring-parity.mjs';
 import { wordpressRunner } from './wordpress.mjs';
+import { isEntry } from './entry.mjs';
 
 // Only an empty, successful collection can use this exemption. Verify the
 // published inventory, not the number of capture routes or a failed probe.
@@ -20,7 +20,7 @@ export async function authoringParity(site, wpCli) {
   finally { await browser.close(); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const [site, wpCli = 'wp'] = process.argv.slice(2);
   if (!site) throw new Error('Usage: node lab/import-loop/authoring-parity.mjs <site-path> [wp-cli]');
   const evidence = await authoringParity(site, wpCli);

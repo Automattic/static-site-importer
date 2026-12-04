@@ -7,7 +7,7 @@
 // `node capture-dir.mjs <url>` prints it, for the shell steps.
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isEntry } from './entry.mjs';
 
 export function captureName(url) {
   let host;
@@ -29,7 +29,7 @@ export function captureDir(source, url) {
   return !fs.existsSync(named) && fs.existsSync(legacy) ? legacy : named;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+if (isEntry(import.meta.url)) {
   if (!process.argv[2]) throw new Error('usage: capture-dir.mjs <url>');
   console.log(captureName(process.argv[2]));
 }

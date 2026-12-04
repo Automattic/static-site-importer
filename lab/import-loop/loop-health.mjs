@@ -14,8 +14,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gh } from './lib.mjs';
+import { isEntry } from './entry.mjs';
 
 const median = (values) => {
   const sorted = values.filter((v) => typeof v === 'number').sort((a, b) => a - b);
@@ -213,7 +213,7 @@ const historyOf = (url) => {
   } catch { return []; }
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
   const runs = flag('runs');
   if (!runs) throw new Error('loop_health_argument_missing: --runs');
