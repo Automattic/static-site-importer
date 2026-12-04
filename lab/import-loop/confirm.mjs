@@ -148,6 +148,7 @@ function homeboy(argv, timeout) {
 // or blocked (an unfinished child keeps its last observed state on timeout).
 const landingOutcome = (child) => ({ state: child.state, reason: child.operator_reason, timed_out: child.timed_out === true });
 
+const SHIP_SECONDS = 50 * 60;
 const merge = [];
 const landing = [];
 const children = [];
@@ -180,10 +181,13 @@ for (const { pr, head } of confirmed) {
 if (children.length) {
   const transport = args['notification-transport'] ?? process.env.HOMEBOY_NOTIFICATION_TRANSPORT;
   const route = args['notification-route'] ?? process.env.HOMEBOY_NOTIFICATION_ROUTE;
-  const shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT,
+  // Ship reports every child within its own bound; the process limit leaves it
+  // room to write that report (on the Lab, ship ran past its default hour and
+  // the kill lost every child's outcome).
+  const shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT, '--timeout-seconds', String(SHIP_SECONDS),
     ...children.flatMap(({ pr, cook_id }) => ['--child', `${cook_id}=${pr}`]),
     ...(transport && route ? ['--notification-transport', transport, '--notification-route', route] : []),
-  ], 65 * 60_000);
+  ], (SHIP_SECONDS + 15 * 60) * 1000);
   for (const outcome of children) {
     const child = shipped.data?.children?.find((c) => c.pr === outcome.pr && c.cook_id === outcome.cook_id);
     Object.assign(outcome, child ? landingOutcome(child)
