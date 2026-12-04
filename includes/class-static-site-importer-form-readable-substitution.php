@@ -468,6 +468,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			return self::parsed_block( $field );
 		}
+		$member = self::radio_member_slot( $block, $state );
+		if ( null !== $member ) {
+			return self::substitute( $member, $state, $parent_name );
+		}
 		if ( isset( $block['form_control_box'] ) && is_int( $block['form_control_box'] ) ) {
 			return self::control_box_field( $block, $state, $parent_name );
 		}
@@ -479,6 +483,47 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		return self::group_field( $block, $state );
+	}
+
+	/**
+	 * Find the sole option in a wrapping label, without carrying its box onto the field.
+	 * The readable tree can lower a label to a group or shell; topology tells us
+	 * whether the source label actually wraps this control.
+	 *
+	 * @param array<string,mixed>                  $block Readable block.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array<string,mixed>|null
+	 */
+	private static function radio_member_slot( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
+		if ( empty( $state->radio_groups['groups'] ) || 'group' === ( $block['form_field']['kind'] ?? null )
+			|| ( 'core/group' !== ( $block['blockName'] ?? '' ) && ! str_ends_with( (string) ( $block['blockName'] ?? '' ), '/layout-shell' ) ) ) {
+			return null;
+		}
+		$member = null;
+		$copy   = array();
+		foreach ( $block['innerBlocks'] ?? array() as $child ) {
+			if ( isset( $child['form_choice_group_index'] ) ) {
+				return null;
+			}
+			$slot = is_int( $child['form_control_index'] ?? null ) ? $child : self::radio_member_slot( $child, $state );
+			if ( null !== $slot ) {
+				if ( null !== $member ) {
+					return null;
+				}
+				$member = $slot;
+			} elseif ( 'core/paragraph' === ( $child['blockName'] ?? '' ) && empty( $child['innerBlocks'] ) && ! preg_match( '/<a\b/i', $child['innerHTML'] ?? '' ) ) {
+				$copy[] = $child['innerHTML'] ?? '';
+			} elseif ( ! self::is_content_free_decoration( $child ) ) {
+				return null;
+			}
+		}
+		$index = $member['form_control_index'] ?? null;
+		if ( null === $index || ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'radio_group_member' !== ( $state->field_contract[ $index ]['reason_code'] ?? null ) )
+			|| ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $index ) ) {
+			return null;
+		}
+		$text = trim( html_entity_decode( wp_strip_all_tags( implode( ' ', $copy ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		return '' === $text || ( $state->controls[ $index ]['label'] ?? null ) === $text ? $member : null;
 	}
 
 	/**
@@ -1022,16 +1067,30 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * The provider helpText renders after the input, so it cannot own this copy.
 	 * A legend naming exactly one field is its caption, not extra group copy.
 	 *
+	 * @param array<string,mixed>                  $block Readable block.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
 	 * @return array<int|string,true> Consumed child slots and legend flag.
 	 */
 	private static function field_descriptions( array $block, Static_Site_Importer_Form_Plan_State $state ): array {
 		$consumed = array();
 		$indices  = self::control_indices( $block );
 		$legend   = $block['form_field'] ?? array();
+		$radio    = $state->radio_groups['groups'][ $indices[0] ?? -1 ] ?? null;
+		$html     = $legend['label'] ?? '';
+		if ( 'group' === ( $legend['kind'] ?? null ) && is_string( $html ) && is_array( $radio ) && ( $radio['radio_members'] ?? null ) === $indices ) {
+			$index   = $indices[0];
+			$text    = preg_replace( '/\s+/', ' ', trim( html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+			$others  = array_slice( $indices, 1 );
+			$members = array_filter( $others, static fn( int $member ): bool => 'radio_group_member' === ( $state->field_contract[ $member ]['reason_code'] ?? null ) );
+			if ( is_string( $text ) && '' !== $text && ( $radio['label'] ?? null ) === $text && isset( $state->field_blocks[ $index ] ) && $others === $members ) {
+				$attrs                         = is_array( $legend['label_attributes'] ?? null ) ? $legend['label_attributes'] : array();
+				$state->field_blocks[ $index ] = self::with_legend_caption( $state->field_blocks[ $index ], $html, $attrs );
+				$consumed['legend']            = true;
+			}
+		}
 		if ( 1 === count( $indices ) && 'group' === ( $legend['kind'] ?? null ) ) {
 			$index   = $indices[0];
 			$control = $state->form['controls'][ $index ] ?? array();
-			$html    = $legend['label'] ?? '';
 			if ( is_string( $html ) && '' !== $html && isset( $state->field_blocks[ $index ] ) && class_exists( 'DOMDocument' ) ) {
 				$doc      = new DOMDocument();
 				$previous = libxml_use_internal_errors( true );
@@ -1135,10 +1194,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * A legend that captions a single control may frame a title element. That
-	 * title, not the control's empty binding label, owns the caption's classes.
+	 * The source legend, or the title element it frames, owns the caption's presentation.
+	 *
+	 * @param array<string,mixed> $field Provider field.
+	 * @param string              $html Source legend content.
+	 * @param array<string,mixed> $attrs Readable legend presentation, when carried separately.
 	 */
-	private static function with_legend_caption( array $field, string $html ): array {
+	private static function with_legend_caption( array $field, string $html, array $attrs = array() ): array {
 		if ( '' === $html || ! class_exists( 'DOMDocument' ) ) {
 			return $field;
 		}
@@ -1147,12 +1209,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
-		$root  = $doc->getElementsByTagName( 'div' )->item( 0 );
-		$title = $root ? $root->firstElementChild : null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-		if ( ! $title instanceof DOMElement || trim( $title->textContent ) !== trim( $root->textContent ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		$root      = $doc->getElementsByTagName( 'div' )->item( 0 );
+		$title     = $root ? $root->firstElementChild : null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		$has_title = $title instanceof DOMElement && trim( $title->textContent ) === trim( $root->textContent ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		if ( ! $has_title && array() === $attrs ) {
 			return $field;
 		}
-		$class = trim( str_replace( 'blocks-engine-synthetic-paragraph', '', $title->getAttribute( 'class' ) ) );
+		$class = trim( str_replace( 'blocks-engine-synthetic-paragraph', '', ( $attrs['className'] ?? '' ) . ' ' . ( $has_title ? $title->getAttribute( 'class' ) : '' ) ) );
 		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
 			if ( self::provider_markup( 'label' ) !== ( $child['name'] ?? '' ) ) {
 				continue;
@@ -1160,6 +1223,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			unset( $field['innerBlocks'][ $key ]['attrs']['className'] );
 			if ( '' !== $class ) {
 				$field['innerBlocks'][ $key ]['attrs']['className'] = $class;
+			}
+			if ( is_array( $attrs['style'] ?? null ) ) {
+				$field['innerBlocks'][ $key ]['attrs']['style'] = $attrs['style'];
 			}
 		}
 		return $field;
@@ -1552,8 +1618,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * A fieldset group's legend, as copy. A captured choice group carries it as
-	 * the provider field label instead, so only uncaptured groups render it.
+	 * A fieldset group's legend as copy, when not consumed as a field caption.
 	 *
 	 * @param array<string,mixed> $block Readable block.
 	 * @return array<string,mixed>|null

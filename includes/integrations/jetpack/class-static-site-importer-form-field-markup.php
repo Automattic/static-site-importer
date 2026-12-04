@@ -279,7 +279,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			if ( $required ) {
 				$group_control['required'] = true;
 			}
-			$result['groups'][ $members[0] ] = $group_control;
+			$result['groups'][ $members[0] ] = $group_control + array( 'radio_members' => $members );
 			foreach ( array_slice( $members, 1 ) as $control_index ) {
 				$result['suppressed_controls'][ $control_index ] = true;
 			}
