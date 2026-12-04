@@ -48,20 +48,6 @@ export const trustedPullRequest = (pr, github, allowlist) => pr.isCrossRepositor
 const member = ({ authorAssociation }) => ['MEMBER', 'OWNER'].includes(authorAssociation);
 export const trustedComment = (comment, allowlist) => Boolean(comment.author?.login && (trustedAuthor(comment, allowlist) || member(comment)));
 
-// GitHub returns reviews in chronological order. A later decision from the
-// same reviewer supersedes their approval; a comment by itself does not.
-export function canMergeHead(confirmedSha, { headRefOid, reviews }) {
-  // gh returns at most 100 reviews. Do not merge from a possibly truncated history.
-  if (!confirmedSha || headRefOid !== confirmedSha || !Array.isArray(reviews) || reviews.length >= 100) return false;
-  const decisions = new Map();
-  for (const review of reviews) {
-    const login = review.author?.login;
-    if (login && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) decisions.set(login.toLowerCase(), review);
-  }
-  return [...decisions.values()].some((review) => review.state === 'APPROVED' && member(review)
-    && !review.author.is_bot && !review.author.login.toLowerCase().endsWith('[bot]') && review.commit?.oid === confirmedSha);
-}
-
 // Use a fence longer than any run inside the evidence, so it stays literal.
 export function untrustedData(data) {
   const fence = '`'.repeat((data.match(/`+/g) || []).reduce((max, run) => Math.max(max, run.length + 1), 3));

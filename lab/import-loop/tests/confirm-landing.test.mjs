@@ -16,7 +16,7 @@ const head = (n) => String(n).repeat(40);
 
 // Reuse triage's exact-head measurements, just as a pass with unchanged heads
 // does. Run the real confirm CLI; stand in for the remote GitHub/Cook data.
-test('confirm lands only approved confirmed Cook PRs and records partial ship results', (t) => {
+test('confirm lands confirmed Cook PRs and records partial ship results', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const repo of Object.values(repos)) {
@@ -24,7 +24,7 @@ test('confirm lands only approved confirmed Cook PRs and records partial ship re
     fs.mkdirSync(clone, { recursive: true });
     execFileSync('git', ['init', '-q', clone]);
   }
-  const tracked = Array.from({ length: 9 }, (_, i) => {
+  const tracked = Array.from({ length: 8 }, (_, i) => {
     const n = i + 1;
     return {
       signature: `finding-${n}`, issue_url: issue(n), repo: 'static-site-importer', lane: 'tools',
@@ -48,9 +48,7 @@ test('confirm lands only approved confirmed Cook PRs and records partial ship re
     else if (a[0] === 'pr' && a[1] === 'view') {
       const n = Number(a[2].split('/').at(-1));
       const sha = String(n).repeat(40);
-      console.log(JSON.stringify({ headRefOid: n === 9 ? 'moved' : sha, reviews: n === 7 ? [] : [{
-        author: { login: 'reviewer' }, authorAssociation: 'MEMBER', state: 'APPROVED', commit: { oid: sha },
-      }] }));
+      console.log(JSON.stringify({ headRefOid: n === 8 ? 'moved' : sha }));
     } else throw Error(a.join(' '));
   `);
   fake('homeboy', `
@@ -61,7 +59,7 @@ test('confirm lands only approved confirmed Cook PRs and records partial ship re
       const pr = a[a.indexOf('--task-url') + 1];
       const n = Number(pr.split('/').at(-1));
       result({ entries: [{ cook_id: 'targeted-only', pr_url: pr, kind: 'cook', outcome: 'no_change' },
-        ...(n === 8 ? [] : [{ cook_id: 'cook-' + n, pr_url: pr, kind: 'attempt', outcome: 'published' }])] });
+        ...(n === 7 ? [] : [{ cook_id: 'cook-' + n, pr_url: pr, kind: 'attempt', outcome: 'published' }])] });
     } else if (a[0] === 'agent-task' && a[1] === 'ship') {
       const children = a.flatMap((arg, i) => arg === '--child' ? [a[i + 1].split('=')] : []);
       const states = [['merged'], ['waiting', 'checks pending', true], ['repair_requested', 'Rebase onto the PR base', true], ['blocked', 'repair budget exhausted']];
@@ -86,7 +84,7 @@ test('confirm lands only approved confirmed Cook PRs and records partial ship re
   assert.equal(fs.existsSync(homeboyLog), false);
   const output = run('--merge', '1');
   const calls = fs.readFileSync(homeboyLog, 'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.filter((a) => a[1] === 'history').map((a) => a[a.indexOf('--task-url') + 1]), [1, 2, 3, 4, 8].map(pr));
+  assert.deepEqual(calls.filter((a) => a[1] === 'history').map((a) => a[a.indexOf('--task-url') + 1]), [1, 2, 3, 4, 7].map(pr));
   const batches = calls.filter((a) => a[1] === 'ship');
   assert.equal(batches.length, 1);
   const [batch] = batches;
@@ -94,12 +92,12 @@ test('confirm lands only approved confirmed Cook PRs and records partial ship re
   for (const [flag, value] of [['--required-check', 'import-loop/corpus'], ['--notification-transport', 'test.transport'], ['--notification-route', 'test-route']]) {
     assert.equal(batch[batch.indexOf(flag) + 1], value);
   }
-  assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8, 9].map(pr));
+  assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8].map(pr));
   assert.deepEqual(output.refuted.map((v) => v.pr), [pr(5)]);
   assert.deepEqual(output.unconfirmed.map((v) => v.pr), [pr(6)]);
   assert.deepEqual(output.merged, [`${github}#1`]);
   assert.deepEqual(output.landing.map(({ pr, state }) => [pr, state]),
-    [[pr(1), 'merged'], [pr(2), 'waiting'], [pr(3), 'repair_requested'], [pr(4), 'blocked'], [pr(7), 'waiting'], [pr(8), 'blocked'], [pr(9), 'waiting']]);
+    [[pr(1), 'merged'], [pr(2), 'waiting'], [pr(3), 'repair_requested'], [pr(4), 'blocked'], [pr(7), 'blocked'], [pr(8), 'waiting']]);
   assert.equal(output.landing[1].reason, 'checks pending');
   assert.equal(output.landing[2].reason, 'Rebase onto the PR base');
   assert.equal(output.landing[3].reason, 'repair budget exhausted');

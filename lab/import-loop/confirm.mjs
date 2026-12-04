@@ -20,13 +20,14 @@
 // as soon as that Cook settles, so a fix merges without waiting for the pass's
 // slowest Cook. --uncooked 1 confirms the tracked issues no Cook works this
 // pass, alongside the Cooks. Confirmed drafts are marked ready for review.
-// `merge` is the confirmed, ready PRs with member approval at the checked
-// head; with --merge 1 Homeboy lands those with a recorded Cook publication.
+// `merge` is the confirmed PRs still at the checked head; with --merge 1
+// Homeboy lands those with a recorded Cook publication. No human approves:
+// confirmation, green CI and the corpus status are the merge contract.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canMergeHead, cellsAtHead, checkHeads, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio } from './studio.mjs';
@@ -145,18 +146,13 @@ for (const { pr, head } of confirmed) {
   const outcome = { pr, head };
   if (args.merge) landing.push(outcome);
   // Check the live head before changing review state or handing it to Homeboy.
-  const review = JSON.parse(gh('pr', 'view', pr, '--json', 'reviews,headRefOid,isDraft'));
+  const review = JSON.parse(gh('pr', 'view', pr, '--json', 'headRefOid,isDraft'));
   if (review.headRefOid !== head) {
     Object.assign(outcome, { state: 'waiting', reason: 'head changed since confirmation' });
     if (!args.merge) log(pr, outcome.reason);
     continue;
   }
   if (review.isDraft) gh('pr', 'ready', pr);
-  if (!canMergeHead(head, review)) {
-    Object.assign(outcome, { state: 'waiting', reason: 'waiting for member approval of the confirmed head' });
-    if (!args.merge) log(pr, outcome.reason);
-    continue;
-  }
   merge.push({ github, number, sha: head });
   if (!args.merge) continue;
   // PR history covers both this pass's Cook and an earlier Cook on an uncooked

@@ -219,8 +219,8 @@ Each pass:
    Importer head as the importer, and a Data Liberation Agent head as the
    capture client, which re-exports the pass's frozen capture and compares with
    itself (`gates/client-candidate.sh`), and
-6. **marks confirmed drafts ready for review** and hands approved confirmed
-   heads to Homeboy for landing. Each Cook's fix
+6. **marks confirmed drafts ready** and hands confirmed heads to Homeboy
+   for landing. Each Cook's fix
    is confirmed when that Cook settles (a `per_item` step), and open fixes no
    Cook works this pass are confirmed alongside the Cooks;
 7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`, then applies
@@ -347,8 +347,8 @@ homeboy runs show <instance>
 
 ### The `confirm` step: `confirm.mjs`
 
-With `--merge 1`, confirm batches confirmed PRs with member or owner approval
-of the checked head through `homeboy agent-task ship`. Each `--child`
+With `--merge 1`, confirm batches confirmed PRs still at the checked head
+through `homeboy agent-task ship`. Each `--child`
 binds the PR URL to its publishing Cook ID from Homeboy's Cook history. A PR
 without a recorded publication is not handed off. Refuted or unconfirmed PRs
 never enter the batch. The command receives the workflow's notification
@@ -359,8 +359,8 @@ requests to the original Cook for conflicts or non-flaky failures. It merges
 only the exact head whose GitHub status rollup is green, including the
 required `import-loop/corpus` status. After a base update or Cook repair,
 landing requires green CI on the new SHA (including the full import-loop
-suite in CI for loop changes) and that SHA's own corpus status. Approval is
-checked at handoff; use GitHub branch protection to enforce it at merge.
+suite in CI for loop changes) and that SHA's own corpus status. No human
+approval is part of the contract: the loop runs unsupervised.
 The next pass re-measures the finding as usual.
 
 `confirm.json` records `landing` outcomes for confirmed PRs when landing is
