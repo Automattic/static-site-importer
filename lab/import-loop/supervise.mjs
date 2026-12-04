@@ -130,6 +130,10 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   const done = [];
   if (running.length) done.push({ action: 'wait', running });
   else {
+    // The supervisor launches through ops/launch.sh --by supervisor, so its own
+    // relaunches are ledger lines but not interventions. An explicit --launcher
+    // keeps the bare `<launcher> <site> <slug>` contract.
+    const launcher = args.launcher || new URL('./ops/launch.sh', import.meta.url).pathname;
     for (const site of args.sites.split(',').filter(Boolean)) {
       const memory = state.sites[site] ?? {};
       const chain = latestChain(site, runs, instances);
@@ -141,7 +145,7 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
         // studio.mjs exports this process's Studio CLI (the supervisor's pin) on
         // load. A chain runs the one its own tools pin, so it is not passed on.
         const { IMPORT_LOOP_STUDIO: _, ...env } = process.env;
-        const run = spawnSync(args.launcher, [site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
+        const run = spawnSync(launcher, args.launcher ? [site, decision.slug] : ['--by', 'supervisor', site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
         const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
         if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
         else state.sites[site] = memory; // nothing launched: the same decision comes due next tick
