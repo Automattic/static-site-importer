@@ -400,6 +400,7 @@
     { "path": "lab/import-loop/tests/progress.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/workflow-budget.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/confirm-landing.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/gh-retry.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/trust-boundary.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus-trend.test.mjs", "environment": "node" },

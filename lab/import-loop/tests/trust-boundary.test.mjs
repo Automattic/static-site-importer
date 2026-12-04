@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { corpusPullRequests } from '../corpus-pr.mjs';
 import { gateImportEnv } from '../gate-env.mjs';
-import { canMergeHead, issuePullRequests, ownIssue, trustedComment, untrustedData } from '../lib.mjs';
+import { issuePullRequests, ownIssue, trustedComment, untrustedData } from '../lib.mjs';
 
 const github = 'example/importer';
 const allowlist = ['operator', 'loop-bot'];
@@ -39,20 +39,6 @@ test('Cook guidance is limited to allowlisted accounts and repository members or
     ['owner', 'OWNER', true],
     ['outsider', 'CONTRIBUTOR', false],
   ]) assert.equal(trustedComment({ author: { login }, authorAssociation }, allowlist), allowed);
-});
-
-test('merge needs a current approval from a member or owner on the confirmed SHA', () => {
-  const approve = { state: 'APPROVED', authorAssociation: 'MEMBER', author: { login: 'maintainer' }, commit: { oid: 'checked' } };
-  for (const [headRefOid, reviews, allowed] of [
-    ['checked', [], false],
-    ['checked', [{ ...approve, authorAssociation: 'CONTRIBUTOR' }], false],
-    ['checked', [{ ...approve, commit: { oid: 'old' } }], false],
-    ['new', [approve], false],
-    ['checked', [{ ...approve, author: { login: 'review[bot]' } }], false],
-    ['checked', [approve, { ...approve, state: 'CHANGES_REQUESTED' }], false],
-    ['checked', [approve], true],
-    ['checked', [{ ...approve, authorAssociation: 'OWNER' }], true],
-  ]) assert.equal(canMergeHead('checked', { headRefOid, reviews }), allowed);
 });
 
 test('gate imports get a private HOME without inherited GitHub auth settings', () => {
