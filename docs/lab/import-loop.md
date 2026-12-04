@@ -412,14 +412,13 @@ notification route, one message per decision:
 ```sh
 homeboy workflow run lab/import-loop/supervise.json \
   --input sites=base44-imb,lovable-apex --input runs_dir=<runs> \
-  --input tools_repo=<checkout> --input launcher=<program> \
+  --input tools_repo=<checkout> \
   --input notification_transport=discord.run-completion --input notification_route=<route>
 ```
 
-The launcher is called as `<launcher> <site> <slug>`: `run.sh`, or a wrapper
-that sets its environment. With no `launcher` input it defaults to
-`ops/launch.sh --by supervisor`, which records every relaunch in
-`<runs>/interventions.jsonl`. `homeboy workflow cancel import-loop-supervisor`
+The supervisor relaunches through `ops/launch.sh --by supervisor <site> <slug>`
+(a `launcher` input replaces the program), which records every relaunch in
+`<runs>/interventions.jsonl` as the supervisor's own. `homeboy workflow cancel import-loop-supervisor`
 stops the supervisor.
 
 ### Frozen-capture corpus

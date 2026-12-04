@@ -34,7 +34,7 @@ const writeRuns = (root, { chains = {}, confirms = [], ledger = [] }) => {
 };
 
 // GitHub (`gh pr view`) and Homeboy (`agent-task history`, `runs list`,
-// `runs cancel`) as executables on PATH, backed by one JSON fixture each.
+// `runs show`, `workflow cancel`) as executables on PATH, backed by one JSON fixture each.
 const fakeBoundary = (root, github = {}, history = {}, entities = []) => {
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin, { recursive: true });
@@ -58,10 +58,13 @@ if [ "$1 $2" = "agent-task history" ]; then
   exec node -e 'const f = JSON.parse(require("node:fs").readFileSync(process.env.INTERVENTIONS_HOMEBOY, "utf8"));
 console.log(JSON.stringify({ data: { entries: (f.history ?? {})[process.argv[1]] ?? [] } }));' "$url"
 fi
-if [ "$1 $2" = "runs cancel" ]; then
-  instance=
-  for arg in "$@"; do case $arg in wf-*) instance=$arg ;; esac; done
-  printf '%s\n' "$instance" >> "\${INTERVENTIONS_CANCELS:?INTERVENTIONS_CANCELS unset}"
+if [ "$1 $2" = "runs show" ]; then
+  exec node -e 'const f = JSON.parse(require("node:fs").readFileSync(process.env.INTERVENTIONS_HOMEBOY, "utf8")).entities ?? [];
+const run = f.find((e) => e.instance === process.argv[1]) ?? {};
+console.log(JSON.stringify({ data: { status: run.status, inputs: { slug: run.slug }, children: f.filter((e) => e.parent === process.argv[1]).map((e) => e.instance) } }));' "$3"
+fi
+if [ "$1 $2" = "workflow cancel" ]; then
+  printf '%s\n' "$3" >> "\${INTERVENTIONS_CANCELS:?INTERVENTIONS_CANCELS unset}"
   exec node -e 'console.log(JSON.stringify({ data: {} }));'
 fi
 exit 1
@@ -243,21 +246,22 @@ test('ops scripts record launches and cancellations; the supervisor launches thr
     assert.equal(lines().length, 2);
     // Cancel walks to the newest child instance and records it, by chain slug or instance.
     fs.writeFileSync(path.join(root, 'homeboy-fixture.json'), JSON.stringify({ history: {}, entities: [
-      { instance: 'wf-parent', parent: 'wf-import-findings-loop-aaaaaaaaaaaa', status: 'succeeded', workflow: 'import-findings-loop' },
-      { instance: 'wf-child', parent: 'wf-parent', status: 'running', workflow: 'import-findings-loop' },
+      { instance: 'wf-import-findings-loop-aaaaaaaaaaaa', parent: null, status: 'succeeded', workflow: 'import-findings-loop', slug: 'site-one-s1' },
+      { instance: 'wf-parent', parent: 'wf-import-findings-loop-aaaaaaaaaaaa', status: 'succeeded', workflow: 'import-findings-loop', slug: 'site-one-s1' },
+      { instance: 'wf-child', parent: 'wf-parent', status: 'running', workflow: 'import-findings-loop', slug: 'site-one-s1' },
     ] }));
     run('cancel.sh', 'site-one-s1', '2 passes no reduction');
     assert.equal(fs.readFileSync(cancels, 'utf8').trim(), 'wf-child');
     assert.deepEqual({ ...lines()[2], at: '…' }, { at: '…', action: 'cancel', slug: 'site-one-s1', instance: 'wf-child', by: 'human', reason: '2 passes no reduction' });
-    // A workflow instance resolves the chain too.
-    run('cancel.sh', 'wf-import-findings-loop-aaaaaaaaaaaa');
+    // Any instance in the chain resolves it too.
+    run('cancel.sh', 'wf-parent');
     assert.equal(lines()[3].slug, 'site-one-s1');
     assert.equal(lines().length, 4);
     // A chain whose newest instance already ended refuses, with no line.
-    fs.writeFileSync(path.join(root, 'homeboy-fixture.json'), JSON.stringify({ history: {}, entities: [{ instance: 'wf-child', parent: 'wf-import-findings-loop-aaaaaaaaaaaa', status: 'cancelled', workflow: 'import-findings-loop' }] }));
+    fs.writeFileSync(path.join(root, 'homeboy-fixture.json'), JSON.stringify({ history: {}, entities: [{ instance: 'wf-import-findings-loop-aaaaaaaaaaaa', parent: null, status: 'succeeded', slug: 'site-one-s1' }, { instance: 'wf-child', parent: 'wf-import-findings-loop-aaaaaaaaaaaa', status: 'cancelled', workflow: 'import-findings-loop', slug: 'site-one-s1' }] }));
     assert.throws(() => run('cancel.sh', 'site-one-s1'), /already ended/);
     assert.equal(lines().length, 4);
-    // The supervisor, with no launcher given, launches through ops/launch.sh --by supervisor.
+    // The supervisor launches through ops/launch.sh --by supervisor.
     fs.writeFileSync(path.join(root, 'homeboy-fixture.json'), JSON.stringify({ history: {}, entities: [] }));
     fs.writeFileSync(path.join(runs, '.supervisor.json'), JSON.stringify({ sites: { site: { launched: 'site-s9', instance: 'wf-import-findings-loop-ffffffffffff' } }, reported: [] }));
     const out = path.join(root, 'out.json');
