@@ -28,7 +28,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, cellsAtHead, checkHeads, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
-import { corpusCheck, corpusNote } from './corpus-check.mjs';
+import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio } from './studio.mjs';
 import { unchangedRefutation } from './decide.mjs';
@@ -112,6 +112,16 @@ const corpus = corpusCheck({ corpus: args.corpus, sites: args['corpus-sites'], t
     return { verdict: v, key: `${pr.github}#${pr.number}`, ...(at.candidate.slot === 'transformer' ? { transformer: path.join(dir, at.candidate.paths[0]) } : at.candidate.slot === 'importer' ? { transformer: triage.transformer, importer: dir } : { skip: `the frozen corpus does not exercise ${at.candidate.slot} candidates` }) };
   }) });
 const entries = [...verdicts];
+// A head this pass replayed carries its corpus verdict as the required status
+// `import-loop/corpus`, so landing reads it now instead of waiting for the
+// corpus-pr cadence to reach the head. A head whose collateral or own finding
+// already failed was not replayed and keeps whatever status it has.
+for (const [pr, v] of entries) {
+  if (!corpus.summary.heads.some((h) => h.pr === `${v.at?.pr.github}#${v.at?.pr.number}`)) continue;
+  const status = corpusStatus(v, corpus.summary.sites || []);
+  gh('api', `repos/${v.at.pr.github}/statuses/${v.head}`, '-f', `state=${status.state}`, '-f', `context=${CORPUS_CONTEXT}`, '-f', `description=${status.description}`);
+  log(pr, 'corpus status', status.state, status.description);
+}
 const refuted = entries.filter(([, v]) => v.failing.length).map(([pr, v]) => ({ pr, head: v.head, cells: v.failing }));
 const unconfirmed = entries.filter(([, v]) => !v.failing.length && v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, reason: [...new Set(v.reasons)].join("; ") }));
 const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, warnings: [...new Set(v.warnings)] }));

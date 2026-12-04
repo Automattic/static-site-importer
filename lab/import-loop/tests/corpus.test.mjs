@@ -26,7 +26,7 @@ test('a corpus refutation confirm records reworks that head only', async () => {
 });
 
 test('a corpus replay posts failure for regressions, error when unmeasured, success otherwise', async () => {
-  const { corpusStatus } = await import('../corpus-pr.mjs');
+  const { corpusStatus } = await import('../corpus-check.mjs');
   const sites = ['agency', 'bizcasual'];
   assert.deepEqual(corpusStatus({ failing: [{ corpus: [{ site: 'bizcasual', cells: ['/@390', '/@768'] }] }], reasons: [] }, sites), { state: 'failure', description: 'worse on bizcasual (2)' });
   assert.equal(corpusStatus({ failing: [], reasons: ['corpus replay could not measure: x'] }, sites).state, 'error');
@@ -47,7 +47,7 @@ test('an unmeasured corpus replay leaves the pull request pending, not failed', 
 });
 
 test('A pull request is replayed only when it changes a candidate path', async () => {
-  const { touchesCandidate } = await import('../corpus-pr.mjs');
+  const { touchesCandidate } = await import('../corpus-check.mjs');
   const { readFileSync } = await import('node:fs');
   const importer = JSON.parse(readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
   for (const [files, replayed] of [
@@ -67,7 +67,7 @@ async function fixtureCheck(replays) {
   const os = await import('node:os');
   const path = await import('node:path');
   const { corpusCheck } = await import('../corpus-check.mjs');
-  const { corpusStatus } = await import('../corpus-pr.mjs');
+  const { corpusStatus } = await import('../corpus-check.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-check-'));
   const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '' } };
   const baseline = path.join(root, '.baselines', `${'t'.repeat(12)}-v1.0.0`);
@@ -106,7 +106,7 @@ test('a baseline that measures no site errors every head and is announced once, 
   const os = await import('node:os');
   const path = await import('node:path');
   const { corpusCheck } = await import('../corpus-check.mjs');
-  const { corpusStatus, baselineDownNotice } = await import('../corpus-pr.mjs');
+  const { corpusStatus, baselineDownNotice } = await import('../corpus-check.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-down-'));
   const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '' } };
   const why = 'agency: capture_producer_missing: agency/capture/capture-receipt.json records no producer';
