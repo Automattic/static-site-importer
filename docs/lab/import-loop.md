@@ -359,7 +359,10 @@ requests to the original Cook for conflicts or non-flaky failures. It merges
 only the exact head whose GitHub status rollup is green, including the
 required `import-loop/corpus` status. After a base update or Cook repair,
 landing requires green CI on the new SHA (including the full import-loop
-suite in CI for loop changes) and that SHA's own corpus status. No human
+suite in CI for loop changes) and that SHA's own corpus status. Confirm
+posts the corpus verdict it just replayed as each head's `import-loop/corpus`
+status, so a confirmed head reaches landing with its status already set; the
+`corpus-pr` cadence covers new SHAs after a base update or repair. No human
 approval is part of the contract: the loop runs unsupervised.
 The next pass re-measures the finding as usual.
 

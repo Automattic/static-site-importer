@@ -13,25 +13,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { corpusCheck } from './corpus-check.mjs';
+import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { TOOLS_PATH, toolsGate, toolsOnly } from './gates/tools.mjs';
-import { metricSummary } from './corpus-metrics.mjs';
 import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest } from './lib.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
-
-// The status a replay verdict posts: GitHub caps descriptions at 140 characters.
-// Structure and weight that moved against the trunk baseline follow the cell verdict.
-// Cells that flipped between runs (corpus-check.mjs) are counted as flaky, never failing.
-export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, sites) {
-  const regressed = failing.flatMap((f) => f.corpus || []);
-  const moved = structure.length ? `; ${metricSummary(structure)}` : '';
-  const flickered = flaky.length ? ` (${flaky.reduce((n, f) => n + f.cells.length, 0)} flaky: ${flaky.map((f) => f.site).join(', ')})` : '';
-  if (regressed.length) return { state: 'failure', description: `worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}${flickered}${moved}`.slice(0, 140) };
-  if (reasons.length) return { state: 'error', description: reasons[0].slice(0, 140) };
-  return { state: 'success', description: `no regression on ${sites.length} corpus sites${flickered}${moved}`.slice(0, 140) };
-}
 
 // Whether a pull request's changed files reach the candidate the corpus imports with.
 export const touchesCandidate = (files, paths) => (files || []).some(({ path: file }) => paths.some((p) => file === p || file.startsWith(`${p}/`)));

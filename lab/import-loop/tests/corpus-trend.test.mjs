@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeRuns, metricChanges, pageSheets, routeCss } from '../corpus-metrics.mjs';
-import { corpusStatus } from '../corpus-pr.mjs';
+import { corpusStatus } from '../corpus-check.mjs';
 import { corpusOutcome } from '../corpus-check.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'tests', 'fixtures', 'corpus-structure');
