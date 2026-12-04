@@ -106,12 +106,13 @@ test('a route the compare declares but the portable site lost is unexported', ()
   assert.deepEqual(unexportedRoutes(['/', '/about/', '/menu/'], parity, url), []);
 });
 
-test('a reference whose form controls differ from the exported page is drift; renumbered ids are not', () => {
+test('a reference whose form controls differ from the exported page is drift; renumbered ids and capture dialog panels are not', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-drift-'));
   const form = (...fields) => `<form>${fields.join('')}<input type="hidden" name="t"></form><script>"<select>"</script>`;
   const pages = {
     booking: [form('<input id="name">', '<select id="combo"></select>'), form('<input id="n4">')],
     contact: [form('<input id="email" type="email">'), form('<input id="n9" type="email">')],
+    consent: [form('<input type="checkbox">'), form('<input type="checkbox">') + '<div hidden data-blocks-engine-capture-dialog-panel="x"><div><input type="checkbox"></div></div>'],
   };
   fs.mkdirSync(path.join(root, 'reference'));
   const entries = [];
