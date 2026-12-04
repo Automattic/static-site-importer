@@ -8,7 +8,8 @@ import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
-import { mergeRuns, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { mergeRuns, metricRegressions, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { importReceiptLog, importTime, routeWeight } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
@@ -136,7 +137,8 @@ export async function replayCorpus(mode, args, evaluate) {
       // Structure and weight of the import; a failure to measure them never hides the cells.
       try {
         const { stylesheet, ...structure } = await siteStructure(STUDIO_WP, wp);
-        result.metrics = { ...structure, stylesheet, css: await routeCss(url, captureRoutes(capture)) };
+        const receipt = fs.existsSync(importReceiptLog(wp)) ? importTime(fs.readFileSync(importReceiptLog(wp), 'utf8')) : null;
+        result.metrics = { ...structure, stylesheet, css: await routeCss(url, captureRoutes(capture)), page: await routeWeight(url, captureRoutes(capture)), import: receipt };
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
@@ -162,6 +164,8 @@ export async function replayCorpus(mode, args, evaluate) {
         const expected = json(expectedPath(site));
         Object.assign(result, compareCells(expected.cells, result.cells));
         result.baseline_metrics = expected.metrics ?? null;
+        // Page weight and import time worse than the baseline's beyond their noise floor.
+        result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
         result.frozen_unmeasured = result.frozen_unmeasured.filter(c => expected.frozen_unmeasured?.some(e => e.route === c.route && e.width === c.width));
       }
       result.unmeasured = result.unmeasured.filter(key => !result.frozen_unmeasured.some(c => key === `${c.route}@${c.width}`));

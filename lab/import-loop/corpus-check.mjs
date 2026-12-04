@@ -3,7 +3,9 @@
 // A head that passes on the site under repair must also leave every frozen
 // corpus site no worse than the pass's trunk transformer and importer release.
 // The baseline for that trunk and release is recorded once, under a lock, since
-// per-Cook confirms run at once; each head then replays against it. A regressed
+// per-Cook confirms run at once; each head then replays against it. Page
+// weight and import time worse than the baseline's beyond their noise floor
+// (corpus-metrics.mjs METRIC_NOISE) are listed with the regressed cells. A regressed
 // cell is rechecked on the head and on trunk (recheckRegressions): one that
 // flips between runs on either side is flaky, never a regression. Regressions
 // refute the head, and confirm records them on its pull request (CORPUS_NOTE),

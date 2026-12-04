@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mergeRuns, metricChanges, pageSheets, routeCss } from '../corpus-metrics.mjs';
+import { METRIC_KEYS, mergeRuns, metricChanges, metricRegressions, metricSummary, pageSheets, routeCss } from '../corpus-metrics.mjs';
+import { recheckRegressions } from '../corpus-check.mjs';
 import { corpusStatus } from '../corpus-check.mjs';
 import { corpusOutcome } from '../corpus-check.mjs';
 
@@ -60,4 +61,33 @@ test('a pull request head reports its structure against the trunk baseline next 
   assert.deepEqual(metricChanges([{ site: 'x', before: null, after: metrics(1, 1, 1, 1, 1) }]), []);
   assert.deepEqual(corpusStatus({ failing: [], reasons: [], structure: outcome.structure }, ['squarespace-bedford', 'agency']), { state: 'success', description: 'no regression on 2 corpus sites; squarespace-bedford 1-child 576→540' });
   assert.equal(corpusStatus({ failing: [{ corpus: [{ site: 'agency', cells: ['/@390'] }] }], reasons: [], structure: outcome.structure }, []).description, 'worse on agency (1); squarespace-bedford 1-child 576→540');
+});
+
+test('page weight and import time are corpus metrics: the median of repeat recordings, and a regression past the noise floor', () => {
+  for (const key of ['page_bytes_max_route', 'page_requests_max_route', 'import_ms_per_page']) assert.ok(METRIC_KEYS.some(([k]) => k === key), key);
+  const perf = (bytes, requests, ms) => ({ groups: 3, page: { max_route_bytes: bytes, max_route_requests: requests }, import: { pages: 4, ms_per_page: ms } });
+  // Import time is the median over replays; page weight is read once.
+  const runs = [900, 3000, 1000].map((ms) => ({ site: 's', cells: [], unmeasured: [], metrics: perf(9000, 12, ms), seconds: 1 }));
+  assert.equal(mergeRuns(runs).metrics.import.ms_per_page, 1000);
+  assert.deepEqual(mergeRuns(runs).metrics.page, { max_route_bytes: 9000, max_route_requests: 12 });
+
+  const baseline = perf(10000, 12, 1000);
+  // Within the noise floor: 1% more bytes, import 40% slower.
+  assert.deepEqual(metricRegressions(baseline, perf(10100, 12, 1400)), []);
+  // Past it: 5% more bytes, one more request, import twice as slow.
+  assert.deepEqual(metricRegressions(baseline, perf(10500, 13, 2000)), ['page_bytes_max_route', 'page_requests_max_route', 'import_ms_per_page']);
+  // Lighter and faster is never a regression; an unmeasured side is not compared.
+  assert.deepEqual(metricRegressions(baseline, perf(5000, 8, 500)), []);
+  assert.deepEqual(metricRegressions(baseline, { groups: 3 }), []);
+
+  // A replay lists them beside its regressed cells, and they stand only when
+  // the head's recheck repeats them and trunk's does not.
+  const first = [{ site: 'agency', cells: ['/@390', 'import_ms_per_page', 'page_bytes_max_route'] }];
+  assert.deepEqual(recheckRegressions(first, [{ site: 'agency', cells: ['import_ms_per_page', 'page_bytes_max_route'] }], [{ site: 'agency', cells: ['import_ms_per_page'] }]), {
+    regressed: [{ site: 'agency', cells: ['page_bytes_max_route'] }],
+    flaky: [{ site: 'agency', cells: ['/@390', 'import_ms_per_page'] }],
+  });
+  const moved = metricChanges([{ site: 'agency', before: baseline, after: perf(10500, 13, 2000) }]);
+  assert.deepEqual(metricChanges([{ site: 'agency', before: baseline, after: perf(10100, 12, 1400) }]), [], 'movement within the noise floor is not a change');
+  assert.equal(metricSummary(moved), 'agency page max 10000→10500 requests max 12→13 ms/page 1000→2000');
 });
