@@ -14,8 +14,10 @@
 // - otherwise report, once per stopped chain, why it stopped.
 //
 // A site whose last two relaunches did not reduce its blockers is halted and
-// reported: more passes on unchanged evidence are not progress. New guidance
-// on one of its issues lifts the halt. A solved site is reported once and left.
+// reported: more passes on unchanged evidence are not progress. Only measured
+// passes count; a pass with measurement gaps adds no strike. New guidance on one
+// of its issues lifts the halt, and so does a loop tools change while its last
+// pass is unmeasured. A solved site is reported once and left.
 //
 // Usage: supervise.mjs --sites <a,b> --runs <dir> --repo <tools checkout>
 //          [--launcher <program>] [--transport <id> --route <route>]
@@ -39,9 +41,9 @@ export const STRIKES = 2;
 // (final scoreboard line), tail (its newest workflow instance)}. `pending` is a
 // chain this supervisor launched that has not scored yet: {slug, tail}.
 // `changes` lists what changed since `last.at`; `guided` is whether any of that
-// is guidance. `memory` is this site's supervisor state. Pure, so the policy is
-// testable.
-export function decide({ site, chain, pending, changes = [], guided = false, memory = {} }) {
+// is guidance and `tooled` whether the loop's tools changed. `memory` is this
+// site's supervisor state. Pure, so the policy is testable.
+export function decide({ site, chain, pending, changes = [], guided = false, tooled = false, memory = {} }) {
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
     const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
@@ -51,12 +53,14 @@ export function decide({ site, chain, pending, changes = [], guided = false, mem
   if (!chain) return { action: 'none' };
   const { slug, n, last, tail } = chain;
   const { launched, before, ...state } = memory;
-  // Settle the previous relaunch once its chain has scored: did it reduce the blockers?
-  if (launched === slug && before) state.strikes = reduced(before, last) ? 0 : (state.strikes ?? 0) + 1;
-  if (guided) state.strikes = 0;
+  // Settle the previous relaunch once its chain has scored: did it reduce the
+  // blockers? Only two measured passes can tell; a measurement gap is no strike.
+  if (launched === slug && before && measured(before) && measured(last)) state.strikes = reduced(before, last) ? 0 : (state.strikes ?? 0) + 1;
+  // Unmeasured passes are fixed in the loop's tools, so a tools change lifts the halt too.
+  if (guided || (tooled && !measured(last))) state.strikes = 0;
   const strikes = state.strikes ?? 0;
   if (last.solved) return { action: 'report', key: `${slug}:solved`, message: `${site}: solved by ${slug} (pass ${last.iteration}).`, state };
-  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues lifts the halt.`, state };
+  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues${measured(last) ? '' : ' or a loop tools change'} lifts the halt.`, state };
   // A cancelled chain was stopped on purpose; a failed or exhausted one by mechanics.
   const failed = tail && FAILED.has(tail.status) && tail.instance !== state.retried;
   if (changes.length || failed) {
@@ -69,7 +73,8 @@ export function decide({ site, chain, pending, changes = [], guided = false, mem
 
 const pick = (line) => ({ blocker_count: line.blocker_count, occurrences: line.occurrences });
 export const reduced = (before, after) => Boolean(after.solved) || (after.blocker_count ?? Infinity) < (before.blocker_count ?? Infinity) || (after.occurrences ?? Infinity) < (before.occurrences ?? Infinity);
-const summary = (line) => `pass ${line.iteration}, ${line.blocker_count ?? '?'} blocker(s), ${line.occurrences ?? '?'} occurrence(s)${line.excepted?.length ? `, excepted: ${line.excepted.join(' ')}` : ''}`;
+const measured = (line) => line.blocker_count != null;
+const summary = (line) => `pass ${line.iteration}, ${measured(line) ? `${line.blocker_count} blocker(s), ${line.occurrences ?? '?'} occurrence(s)` : 'blocker count unknown (measurement gaps)'}${line.excepted?.length ? `, excepted: ${line.excepted.join(' ')}` : ''}`;
 
 const readLines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const homeboy = (...argv) => JSON.parse(execFileSync('homeboy', argv, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -97,6 +102,7 @@ function changesSince(chain, runs, repo) {
   const since = Date.parse(chain.last.at);
   const changes = [];
   let guided = false;
+  let tooled = false;
   const triage = path.join(runs, `${chain.slug}-p${chain.last.iteration}-triage`, 'triage.json');
   for (const url of fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []) {
     const issue = JSON.parse(gh('issue', 'view', url, '--json', 'state,closedAt,comments'));
@@ -105,7 +111,7 @@ function changesSince(chain, runs, repo) {
   }
   execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
   const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', 'lab/import-loop'], { encoding: 'utf8' }).trim().split(' ');
-  if (Number(tools[0]) * 1000 > since) changes.push(`loop tools changed (${tools[1]})`);
+  if (Number(tools[0]) * 1000 > since) { changes.push(`loop tools changed (${tools[1]})`); tooled = true; }
   const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
   const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;
   const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
@@ -114,7 +120,7 @@ function changesSince(chain, runs, repo) {
   // refused before dispatch) is worth another once it is upgraded.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
   if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`Homeboy upgraded (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
-  return { changes, guided };
+  return { changes, guided, tooled };
 }
 
 function report(message) {
