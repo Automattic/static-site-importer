@@ -240,6 +240,7 @@
         "model": "{{inputs.cook_model}}",
         "acknowledge-model-override": true,
         "max-attempts": 2,
+        "baseline-policy": "require-pass",
         "provider-evidence": "{{item.provider_evidence}}",
         "gate-input": "{{item.gate_inputs}}",
         "gate-env": "{{item.gate_env}}",

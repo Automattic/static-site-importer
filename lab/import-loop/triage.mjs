@@ -239,7 +239,9 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
   // defect already (refuted for CI, a conflict, the corpus or collateral).
   // Acceptance then passes on the base and cannot be the repro: Cook stops
   // before dispatch with `repro_passes_on_base`. A rework's candidate must
-  // still pass acceptance, as a verify gate.
+  // still pass acceptance, as a verify gate. The cook step's `require-pass`
+  // baseline policy keeps a red verify gate failed even when the base fails
+  // the same way: the base still having the defect is no excuse.
   const { repro, pixel_evidence, ...cook } = gate;
   cook_items.push({ ...request, gate_env: [], ...cook, repro: verifyOnly ? [] : [repro], verify: verifyOnly ? [repro] : [] });
 }
