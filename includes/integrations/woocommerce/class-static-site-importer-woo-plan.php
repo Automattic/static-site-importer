@@ -54,9 +54,10 @@ final class Static_Site_Importer_Woo_Plan {
 	 * @param array<string,mixed>                                                $plan    Resolved plan.
 	 * @param int|string                                                         $index   Page index.
 	 * @param array<int,array{offset:int|null,search:string,replacement:string}> $patches Bindings applied to the page.
+	 * @param string                                                             $term    Category the source page lists.
 	 * @throws InvalidArgumentException When archive assets cannot be resolved.
 	 */
-	private static function write_product_archive_template( array &$plan, int|string $index, array $patches ): void {
+	private static function write_product_archive_template( array &$plan, int|string $index, array $patches, string $term = '' ): void {
 		// The plan assigns a template slug; its shell is the `templates/<slug>.html` write.
 		$page            = $plan['pages'][ $index ];
 		$assigned        = (string) ( $page['metadata']['post_meta']['_wp_page_template'] ?? '' );
@@ -80,7 +81,7 @@ final class Static_Site_Importer_Woo_Plan {
 		// resolved through the plan's portable template projection. The page's
 		// resolved markup holds build-host Media Library and theme URLs, which
 		// only the database search-replace rewrites on export.
-		$content = Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches );
+		$content = self::archive_title_markup( Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches ), $term );
 		$count   = 0;
 		$markup  = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
 		if ( 1 !== $count || '' === $content ) {
@@ -127,6 +128,44 @@ final class Static_Site_Importer_Woo_Plan {
 		} else {
 			$plan['writes'][ $existing ] = $write;
 		}
+	}
+
+
+	/**
+	 * Title the archive with the category it shows. The source page's heading
+	 * naming its own category becomes the archive title, keeping the heading's
+	 * level and attributes, so every category and the shop show their own.
+	 *
+	 * @param string $markup Archive page markup.
+	 * @param string $term   Category the source page lists.
+	 */
+	private static function archive_title_markup( string $markup, string $term ): string {
+		$name = strtolower( trim( $term ) );
+		if ( '' === $name ) {
+			return $markup;
+		}
+		return (string) preg_replace_callback(
+			'/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s',
+			static function ( array $matches ) use ( $name ): string {
+				$text = strtolower( trim( html_entity_decode( wp_strip_all_tags( $matches[2] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+				if ( $text !== $name ) {
+					return $matches[0];
+				}
+				$attrs = '' !== $matches[1] ? json_decode( $matches[1], true ) : array();
+				$attrs = array_merge(
+					is_array( $attrs ) ? $attrs : array(),
+					array(
+						'type'       => 'archive',
+						'showPrefix' => false,
+					)
+				);
+				if ( ! isset( $attrs['level'] ) && 1 === preg_match( '/^\s*<h([1-6])\b/i', $matches[2], $level ) ) {
+					$attrs['level'] = (int) $level[1];
+				}
+				return '<!-- wp:query-title ' . serialize_block_attributes( $attrs ) . ' /-->';
+			},
+			$markup
+		);
 	}
 
 
@@ -335,6 +374,7 @@ final class Static_Site_Importer_Woo_Plan {
 				$archive_pages[ $source ] = array(
 					'listing' => ( $archive_pages[ $source ]['listing'] ?? false ) || 'commerce_listing' === $binding['role'],
 					'count'   => max( $archive_pages[ $source ]['count'] ?? 0, (int) ( $binding['archive_product_count'] ?? 0 ) ),
+					'term'    => (string) ( $binding['archive_term_name'] ?? $archive_pages[ $source ]['term'] ?? '' ),
 				);
 			}
 		}
@@ -354,7 +394,7 @@ final class Static_Site_Importer_Woo_Plan {
 		);
 		if ( array() !== $archive_sources ) {
 			$source_path = $archive_sources[0];
-			self::write_product_archive_template( $plan, $documents[ $source_path ]['index'], $page_patches[ $source_path ] );
+			self::write_product_archive_template( $plan, $documents[ $source_path ]['index'], $page_patches[ $source_path ], $archive_pages[ $source_path ]['term'] );
 		}
 		return $plan;
 	}

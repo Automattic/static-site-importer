@@ -80,6 +80,7 @@ final class Static_Site_Importer_WooCommerce_Runtime_Adapter {
 		if ( 'commerce_listing' === $record['role'] ) {
 			$record['archive_replacement_block_markup'] = Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $entity );
 			$record['archive_product_count']            = count( $entity['grid']['items'] ?? array() );
+			$record['archive_term_name']                = (string) ( $entity['category']['name'] ?? '' );
 		}
 		return $record;
 	}
