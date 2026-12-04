@@ -6,17 +6,17 @@ The loop measures; the importer never fails an import on these findings. Import 
 
 ## Acceptance bar
 
-A source is accepted when every captured route, at 390, 768 and 1440 px and in the block editor, has:
+A source is accepted when the homepage and the captured routes that represent its templates, at 390, 768 and 1440 px and in the block editor, have:
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
 - **visual parity** with the capture at each width;
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`), and selection, List View, saved text and Media Library image replacement work in the editor.
 
-`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`.
+`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A failed render, an absent source route, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
 ## Prerequisites
 
-Once Node and npm are available (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), run `npm run loop:doctor` first from the repository root. Follow the printed fix commands and rerun it until the required checks pass. The command checks the tools, checkout dependencies and Chromium needed to measure a site and file findings. It uses Homebrew commands for some system tools; use your platform's package manager if you don't use Homebrew.
+Once Node and npm are available (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), run `npm run loop:doctor` first from the repository root. Follow the printed fix commands and rerun it until the required checks pass. The command checks the tools, checkout dependencies and Chromium needed to measure the homepage and captured template routes and file findings. It uses Homebrew commands for some system tools; use your platform's package manager if you don't use Homebrew.
 
 Homeboy, its WordPress extension and the `../blocks-engine` checkout are only needed to [build a candidate package](#2-re-import-a-candidate). Missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)).
 
@@ -28,12 +28,13 @@ To measure a pass by hand, capture the source with the Data Liberation Agent (DL
 
 ### Capture
 
-Capture every route with the newest DLA release, freezing reference evidence for each one, so every route is compared. `--producer-package` records the release in the receipt (`producer.package`):
+Capture the homepage and prioritize one representative per discovered template group with the newest DLA release. DLA verifies clusters before deriving their other members and still captures verification routes and routes it cannot safely derive. `--route-limit all` disables the default browser time window; `--reference-sample all` freezes evidence for every browser-captured route. DLA cannot yet enforce exactly one capture per group without a time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). `--producer-package` records the release in the receipt (`producer.package`):
 
 ```sh
 dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
 npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
-  --producer-package "$dla" --reference-sample all --route-limit all
+  --producer-package "$dla" --reference-sample all --route-limit all \
+  --route-selection template-coverage --template-clusters
 ```
 
 The capture lands at `/tmp/loop/example-source/<hostname>/`, for example `/tmp/loop/example-source/example.com/`. Keep it: it is frozen, and every later import of it is comparable. These are `lab/import-loop/compare-client.json`'s `capture_args`, so the capture matches what the automated loop measures. The capture and visual parity run in the DLA release's own Playwright; if the capture reports `browser-unavailable`, install that release's Chromium and capture again:
@@ -138,7 +139,7 @@ File one issue in the owning repository. Include the reduced page, the exact pre
 
 In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json`. Then make the smallest fix that turns it green.
 
-## 8. Confirm on every route and width
+## 8. Confirm on every measured route and width
 
 A fix is confirmed only on the whole site, not on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a development package with the Blocks Engine or importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
 
@@ -204,9 +205,9 @@ The resulting `url-loop-handoff.json` records derived SHA256 provenance for the 
 
 Each pass:
 
-1. **imports** the site: the first pass captures every route with the latest released
-   capture client (`compare-client.json`), freezing reference evidence for each
-   one so every route is compared, and every pass re-imports that frozen capture through the latest Static Site
+1. **imports** the site: the first pass uses template-cluster capture with the latest released
+   capture client (`compare-client.json`), freezing reference evidence for every
+   browser-captured route. Every pass re-imports that frozen capture through the latest Static Site
    Importer release with the Blocks Engine transformer at trunk (or a pinned SHA),
    replacing the copy shipped in the release zip;
 2. **evaluates** the import (the checks below) into `findings.json`;
@@ -292,7 +293,7 @@ bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /t
 Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
 
 1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
-2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all`), so reference evidence is frozen for every route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
+2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all --route-selection template-coverage --template-clusters`), so reference evidence is frozen for every browser-captured route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
 3. downloads the newest Static Site Importer release zip and re-imports the capture into a Studio site (`<pass>/site`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`);
 4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureRoutes, foldedRoutes, referenceDrift, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
+import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
 
 test('routes come from the capture receipt for directory and file sites', () => {
@@ -17,6 +17,38 @@ test('routes come from the capture receipt for directory and file sites', () => 
     // Each route reads back the document it was captured from.
     assert.deepEqual(captureRoutes(root).map((route) => path.relative(root, routeDocument(path.join(root, 'website'), route))).sort(), [...paths].sort());
   }
+});
+
+test('template sampling advises only for members with a captured representative', () => {
+  const receipt = JSON.parse(fs.readFileSync(new URL('./fixtures/template-sampled-receipt.json', import.meta.url), 'utf8'));
+  const [home, first, second, third] = ['/', '/post/first/', '/post/second/', '/post/third/'].map((route) => `https://example.com${route}`);
+  const groups = { groups: [
+    { id: 'template-1', representative: home, members: [home] },
+    { id: 'template-2', representative: first, members: [first, second, third] },
+  ] };
+  const findings = captureCoverageFindings(receipt, groups);
+  assert.deepEqual(findings.map(({ check }) => [check, severityOf(check)]), [['capture_routes_uncompared', 'advisory']]);
+  assert.deepEqual(findings[0].evidence, {
+    routes_derived: 1, routes_omitted: 1,
+    routes: [
+      { url: second, template_group: 'template-2', status: 'derived' },
+      { url: third, template_group: 'template-2', status: 'omitted' },
+    ],
+  });
+
+  // The selected representative counts only if it actually made it into the export.
+  const uncovered = { ...receipt, routes: receipt.routes.filter(({ url }) => url !== first) };
+  assert.deepEqual(captureCoverageFindings(uncovered, groups).map(({ check }) => severityOf(check)), ['blocker']);
+
+  const failed = { ...receipt, discoveryDiagnostics: [...receipt.discoveryDiagnostics,
+    { code: 'route_capture_failed', url: third, reason: 'Navigation timed out' },
+    { code: 'route_not_found', url: 'https://example.com/gone', reason: 'HTTP 404' },
+  ] };
+  const failedFindings = captureCoverageFindings(failed, groups);
+  assert.deepEqual(failedFindings.find(({ check }) => check === 'capture_routes_uncompared').evidence.routes.map(({ url }) => url), [second]);
+  const missing = failedFindings.find(({ check }) => check === 'capture_routes_missing');
+  assert.equal(severityOf(missing.check), 'blocker');
+  assert.deepEqual(missing.evidence.routes.map(({ code }) => code), ['route_capture_failed', 'route_not_found']);
 });
 
 test('a WordPress route reads its capture document however the capture saved it', () => {
