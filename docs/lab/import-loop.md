@@ -18,7 +18,7 @@ A source is accepted when the homepage and the captured routes that represent it
 
 Once Node and npm are available (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), run `npm run loop:doctor` first from the repository root. Follow the printed fix commands and rerun it until the required checks pass. The command checks the tools, checkout dependencies and Chromium needed to measure the homepage and captured template routes and file findings. It uses Homebrew commands for some system tools; use your platform's package manager if you don't use Homebrew.
 
-Homeboy, its WordPress extension and the `../blocks-engine` checkout are only needed to [build a candidate package](#2-re-import-a-candidate). Missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)).
+Steps that use a released package need no Homeboy: capture, import, evaluate, and confirming a fix after it is released ([step 2](#2-re-import-a-candidate) and [step 8](#8-confirm-on-every-measured-route-and-width) with the released zip). Building a pre-release candidate package is optional: `npm run build:dev-package` runs `homeboy review --placement local build`, so it needs Homeboy, its WordPress extension, Composer and the `../blocks-engine` checkout. `npm run loop:doctor` reports Homeboy, its WordPress extension and the Blocks Engine checkout as optional tools; missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)).
 
 Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.42.0 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.42.0, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
 
@@ -62,7 +62,7 @@ Studio prints the site's URL (for example `http://localhost:8881`). Feed [step 3
 
 ## 2. Re-import a candidate
 
-To measure an unreleased importer or Blocks Engine change, build a development package and pass it to Studio with `--static-site-importer-path`, importing the same frozen capture into a new site:
+To measure an unreleased importer or Blocks Engine change, build a development package and pass it to Studio with `--static-site-importer-path`, importing the same frozen capture into a new site. Building the package needs Homeboy (see [Prerequisites](#prerequisites)); once the change is released, pass the release zip instead and skip the build:
 
 ```sh
 npm run build:dev-package -- --blocks-engine-path ../blocks-engine
