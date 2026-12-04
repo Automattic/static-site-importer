@@ -89,7 +89,11 @@ function evaluate(repo, inputs, env, lock) {
 
 // Compare both evaluations of each single materialization before deleting it.
 // Use the same output path on both runs: it is part of some check evidence.
-export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out }) {
+// baseCache: a directory keyed by base tools, transformer and importer release
+// (corpus-pr.mjs). The base tree's evaluations of a site are saved there and
+// shared by every tools head, as each head imports the same frozen capture
+// with the same transformer and release.
+export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out, baseCache, replay = replayCorpus }) {
   if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
   try {
@@ -107,9 +111,17 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       site = toolsSiteOutcome(pass, evaluate(tree, args, privateGateEnv(scratch), path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock')), signature);
       if (!site.pass) return { pass: false, site, corpus: [] };
     }
-    const replay = await replayCorpus('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ capture, wp, url, sourceUrl, dir, env }) => {
+    const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ site: name, capture, wp, url, sourceUrl, dir, env }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
-      const before = evaluate(path.resolve(base), args, env);
+      // The base tree's nth evaluation of this site, from baseCache when saved.
+      const baseRun = (n) => {
+        const file = baseCache && path.join(baseCache, `${name}.${n}.json`);
+        if (file && fs.existsSync(file)) return json(file);
+        const result = evaluate(path.resolve(base), args, env);
+        if (file) { fs.mkdirSync(baseCache, { recursive: true }); fs.writeFileSync(file, JSON.stringify(result)); }
+        return result;
+      };
+      const before = baseRun(1);
       const after = evaluate(tree, args, env);
       const differences = compareToolsCorpus(before, after);
       if (!differences.length) return { differences, flaky: [] };
@@ -119,14 +131,14 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       // Evaluate each side again: a difference counts only when it holds for
       // both candidate runs against both base runs; one either side disagrees
       // with itself on is flaky.
-      const again = evaluate(path.resolve(base), args, env);
+      const again = baseRun(2);
       const afterAgain = evaluate(tree, args, env);
       const pairs = [[again, after], [before, afterAgain], [again, afterAgain]].map(([b, c]) => new Set(compareToolsCorpus(b, c)));
       const noise = new Set([[before, again], [again, before], [after, afterAgain], [afterAgain, after]].flatMap(([a, b]) => compareToolsCorpus(a, b)).map(signatureOf));
       const flaky = differences.filter((r) => pairs.some((held) => !held.has(r)) || noise.has(signatureOf(r)));
       return { differences: differences.filter((r) => !flaky.includes(r)), flaky };
     });
-    const results = replay.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [] }));
+    const results = replayed.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [] }));
     return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }

@@ -16,6 +16,9 @@
     },
     "max": {
       "default": "4"
+    },
+    "budget_minutes": {
+      "default": "130"
     }
   },
   "env": {
@@ -70,7 +73,9 @@
           "--sites",
           "{{inputs.sites}}",
           "--max",
-          "{{inputs.max}}"
+          "{{inputs.max}}",
+          "--budget-minutes",
+          "{{inputs.budget_minutes}}"
         ],
         "cwd": "{{steps.tools.output/dir}}"
       },

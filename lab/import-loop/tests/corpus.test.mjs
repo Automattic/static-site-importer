@@ -121,3 +121,20 @@ test('a baseline that measures no site errors every head and is announced once, 
     assert.equal(baselineDownNotice(summary), null);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// SSI#3557: a tools head starts only while its estimated wall time fits the
+// budget; the estimate is the longest head measured so far in the run.
+test('corpus-pr defers a head whose estimated wall time exceeds the remaining budget', async () => {
+  const { admitHeads } = await import('../corpus-pr.mjs');
+  let clock = 0;
+  const started = [];
+  const minutes = (n) => n * 60_000;
+  const { measured, deferred } = await admitHeads(['a', 'b', 'c'], {
+    deadline: minutes(100), defaultMs: minutes(40), now: () => clock,
+    measure: async (head) => { started.push(head); clock += minutes(45); },
+  });
+  // a fits the 40-minute default; b fits a's 45 minutes (45 + 45 <= 100); c does not (90 + 45).
+  assert.deepEqual(started, ['a', 'b']);
+  assert.deepEqual(measured.map((m) => [m.head, m.seconds]), [['a', 2700], ['b', 2700]]);
+  assert.deepEqual(deferred, ['c']);
+});

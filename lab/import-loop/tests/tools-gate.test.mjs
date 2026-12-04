@@ -61,3 +61,40 @@ test('importing a module with a URL in process.argv[1] does not run its command 
   assert.equal(imported.status, 0, imported.stderr);
   assert.equal(imported.stdout, '');
 });
+
+// SSI#3557: every tools head in a corpus-pr run shares the base tree's two
+// evaluations of each site, through toolsGate's baseCache.
+test('tools gate: two heads share one pair of base evaluations per site', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { toolsGate } = await import('../gates/tools.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-base-cache-'));
+  const calls = path.join(root, 'calls.log');
+  // A tree whose checkImport logs its name and reports the given findings.
+  const tree = (name, findings) => {
+    const dir = path.join(root, name, 'lab', 'import-loop');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
+export async function checkImport(inputs) {
+  fs.appendFileSync(process.env.CALLS, '${name}\\n');
+  fs.mkdirSync(inputs.out, { recursive: true });
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(findings)}, coverage: [] }));
+}\n`);
+    return path.join(root, name);
+  };
+  const base = tree('base', []);
+  const candidate = tree('candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }]);
+  // Each head materializes the site anew, as replayCorpus does.
+  const replay = async (mode, args, evaluate) => {
+    const dir = fs.mkdtempSync(path.join(root, 'site-'));
+    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: { ...process.env, CALLS: calls } }) }] };
+  };
+  try {
+    const at = { base, candidate, corpus: root, transformer: root, baseCache: path.join(root, 'cache'), replay };
+    const first = await toolsGate(at), second = await toolsGate(at);
+    for (const result of [first, second]) assert.deepEqual(result.corpus[0].differences, ['x: new finding new without a base measurement gap']);
+    const log = fs.readFileSync(calls, 'utf8').trim().split('\n');
+    assert.deepEqual([log.filter((l) => l === 'base').length, log.filter((l) => l === 'candidate').length], [2, 4]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

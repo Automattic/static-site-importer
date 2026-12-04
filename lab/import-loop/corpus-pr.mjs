@@ -6,8 +6,10 @@
 // `import-loop/corpus`. Run it on a cadence (corpus-pr.json) on the machine
 // that holds the corpus; each head is measured once, and a regressed cell is
 // rechecked on the head and its trunk baseline so flicker is reported as flaky.
+// Tools heads share the base tree's evaluations, and each starts only while
+// its estimated wall time fits --budget-minutes; the rest wait for a later run.
 //
-// Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--dry-run]
+// Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--budget-minutes N] [--dry-run]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,6 +30,25 @@ export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) =>
 
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
+// A tools head's wall time before one is measured in the run: on the Lab one
+// took 65–70 minutes when each head evaluated the base itself.
+export const TOOLS_HEAD_DEFAULT_MS = 75 * 60_000;
+
+// Measure heads in order while each one's estimated wall time fits before the
+// deadline: the longest head measured so far in this run, or defaultMs before
+// any. A head that does not fit is deferred, unstarted.
+export async function admitHeads(heads, { deadline, defaultMs = TOOLS_HEAD_DEFAULT_MS, measure, now = Date.now }) {
+  const measured = [], deferred = [];
+  for (const head of heads) {
+    const estimate = Math.max(0, ...measured.map((m) => m.seconds * 1000)) || defaultMs;
+    if (now() + estimate > deadline) { deferred.push(head); continue; }
+    const start = now();
+    await measure(head);
+    measured.push({ head, seconds: (now() - start) / 1000 });
+  }
+  return { measured, deferred };
+}
+
 // Blocks Engine trunk tip, the latest importer release and a bare WordPress,
 // as the corpus measures every head against them.
 export function trunkSetup(runsDir, workName = 'corpus-pr') {
@@ -47,8 +68,11 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
 }
 
 async function main() {
-  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
-  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--dry-run]');
+  const started = Date.now();
+  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'dry-run': { type: 'boolean' } } });
+  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--budget-minutes N] [--dry-run]');
+  const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;
+  if (Number.isNaN(deadline)) throw new Error('--budget-minutes must be a number');
   const { repos, work, clone, tip, trunk, release, triage } = trunkSetup(args.runs);
 
   // Heads not yet measured, most recently updated first, at most --max per run.
@@ -88,13 +112,33 @@ async function main() {
     if (!fs.existsSync(dir)) { log(pr.url, 'conflicts with its base; skipped'); continue; }
     const verdict = { failing: [], reasons: [] };
     heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir }) });
-    if (!args['dry-run']) gh('api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=pending', '-f', `context=${CONTEXT}`, '-f', 'description=replaying the frozen capture corpus');
   }
-  const { summary } = corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: heads.filter((h) => !h.tools) });
-  for (const head of heads) {
-    if (head.tools) {
+  // A head gets `pending` when its measurement starts, so an unstarted head keeps no stale status.
+  const post = (head, state, description) => { if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`); };
+  const replaying = (head) => post(head, 'pending', 'replaying the frozen capture corpus');
+  const finish = (head, sites) => {
+    head.status = corpusStatus(head.verdict, sites);
+    if (head.tools) head.status.description = `tools: ${head.status.description}`.slice(0, 140);
+    log(head.key, head.status.state, head.status.description);
+    post(head, head.status.state, head.status.description);
+    fs.rmSync(head.dir, { recursive: true, force: true });
+  };
+  // Transformer and importer heads share one corpus check.
+  const shared = heads.filter((h) => !h.tools);
+  shared.forEach(replaying);
+  const sharedStart = Date.now();
+  const { summary } = corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: shared });
+  for (const head of shared) { head.seconds = (Date.now() - sharedStart) / 1000; finish(head, summary.sites || []); }
+  // Tools heads run one by one against the base tools tree this script runs from.
+  const toolsBase = path.resolve(here, '../..');
+  const toolsSha = execFileSync('git', ['-C', toolsBase, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const baseCache = path.join(work, 'tools-base', `${toolsSha.slice(0, 12)}-${trunk.slice(0, 12)}-${release}`);
+  const { measured, deferred } = await admitHeads(heads.filter((h) => h.tools), {
+    deadline,
+    measure: async (head) => {
+      replaying(head);
       try {
-        const result = await toolsGate({ base: path.resolve(here, '../..'), candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip });
+        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, baseCache });
         const failing = result.corpus.filter((r) => r.differences.length).map((r) => ({ site: r.site, cells: r.differences }));
         if (failing.length) head.verdict.failing.push({ corpus: failing });
         for (const { site, cells } of failing) log(head.key, `tools ${site}:`, cells.join('; '));
@@ -105,15 +149,20 @@ async function main() {
         head.toolsSites = result.corpus.map((r) => r.site);
         if (!result.pass && !head.verdict.failing.length && !head.verdict.reasons.length) head.verdict.reasons.push('tools gate did not measure the corpus');
       } catch (error) { head.verdict.reasons.push(error.message); }
-    }
-    head.status = corpusStatus(head.verdict, head.toolsSites || summary.sites || []);
-    if (head.tools) head.status.description = `tools: ${head.status.description}`.slice(0, 140);
-    const status = head.status;
-    log(head.key, status.state, status.description);
-    if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${status.state}`, '-f', `context=${CONTEXT}`, '-f', `description=${status.description}`);
+      finish(head, head.toolsSites || summary.sites || []);
+    },
+  });
+  for (const { head, seconds } of measured) head.seconds = seconds;
+  for (const head of deferred) {
+    log(head.key, 'deferred: its estimated wall time exceeds the remaining budget');
     fs.rmSync(head.dir, { recursive: true, force: true });
   }
-  const output = { trunk, release, pending: pending.length, measured: heads.map((h) => ({ pr: h.key, ...h.status, structure: h.verdict.structure || [] })), corpus: summary };
+  const output = {
+    trunk, release, pending: pending.length,
+    measured: heads.filter((h) => h.status).map((h) => ({ pr: h.key, ...h.status, seconds: h.seconds, structure: h.verdict.structure || [] })),
+    deferred: deferred.map((h) => h.key),
+    corpus: summary,
+  };
   const notify = !args['dry-run'] && baselineDownNotice(summary);
   fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', `${JSON.stringify(notify ? { ...output, notify } : output)}\n`);
 }
