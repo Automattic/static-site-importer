@@ -275,6 +275,27 @@ final class Static_Site_Importer_Product_Manifest_Validator {
 			if ( '' !== $image['alt'] ) {
 				$summary['image_alt'] = $image['alt'];
 			}
+			$affixes = $product['price_presentation'] ?? null;
+			if ( is_array( $affixes ) && is_string( $affixes['prefix'] ?? null ) && is_string( $affixes['suffix'] ?? null ) ) {
+				$summary['price_presentation'] = array_intersect_key(
+					$affixes,
+					array(
+						'prefix' => true,
+						'suffix' => true,
+					)
+				);
+			}
+			if ( is_array( $product['gallery'] ?? null ) ) {
+				$gallery           = array_intersect_key( $product['gallery'], array_flip( array( 'class_name', 'reset_outer_margin', 'main_aspect_ratio', 'thumbnail_hide_query' ) ) );
+				$gallery['images'] = array();
+				foreach ( is_array( $product['gallery']['images'] ?? null ) ? $product['gallery']['images'] : array() as $entry ) {
+					$image_entry = self::manifest_product_image( $entry );
+					if ( ! empty( $image_entry['src'] ) ) {
+						$gallery['images'][] = $image_entry;
+					}
+				}
+				$summary['gallery'] = $gallery;
+			}
 			if ( isset( $product['bindings'] ) ) {
 				if ( ! is_array( $product['bindings'] ) || ! array_is_list( $product['bindings'] ) || empty( $product['bindings'] ) ) {
 					$errors[] = array(

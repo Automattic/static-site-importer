@@ -379,7 +379,7 @@
           "tests/smoke-redirection-routes.php",
           "tests/smoke-route-claim-reserved.php",
           "tests/smoke-content-index-import.php",
-          "tests/smoke-product-grid-runtime-flatten.php",
+          "tests/smoke-product-grid-plan-layout.php",
           "tests/smoke-source-normalizer.php",
           "tests/smoke-submit-caption-color.php",
           "tests/smoke-form-label-gap.php",

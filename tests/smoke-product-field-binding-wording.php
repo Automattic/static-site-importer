@@ -24,14 +24,13 @@ foreach ( array( 'front', 'back' ) as $view ) {
 	$product['images'][] = array( 'src' => '/media/sticker-' . $view . '.jpg' );
 	$images .= '<!-- wp:image --><figure><img src="/media/sticker-' . $view . '.jpg" /></figure><!-- /wp:image -->';
 }
-$breadcrumb = '<!-- wp:group {"tagName":"nav","className":"product-nav","style":{"spacing":{"margin":{"bottom":"20px"}}}} --><nav class="product-nav">'
-	. $paragraph( '<a href="/shop/paper-goods/">Paper goods</a>' ) . $paragraph( '›' ) . $paragraph( '<a href="/products/sticker/">Sticker</a>' ) . '</nav><!-- /wp:group -->';
+$breadcrumb = '<!-- wp:breadcrumbs {"className":"product-nav","separator":"›","metadata":{"blocksEngineBreadcrumbTrail":[{"label":"Paper goods","route":"/shop/paper-goods/"},{"label":"Sticker","route":null}]}} /-->';
 $gallery = '<!-- wp:blocks-engine/authored-carousel {"className":"product-gallery"} --><div>' . $images . '</div><!-- /wp:blocks-engine/authored-carousel -->';
 $markup = $group( 'product-detail', $breadcrumb . '<!-- wp:heading --><h2>Sticker</h2><!-- /wp:heading -->' . $paragraph( 'from $3.50' ) . $gallery . $group( 'gallery-lightbox-wrapper', $group( 'gallery-lightbox-list', $images ) ) );
 $bound = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, $product );
 $assert( $bound === Static_Site_Importer_Product_Field_Blocks::bind_document( $bound, $product ), 'Binding is idempotent' );
 $assert( str_contains( $bound, 'wp:woocommerce/product-price' ) && ! str_contains( $bound, 'from $3.50' ), 'Prefixed price is dynamic' );
-$assert( str_contains( $bound, 'wp:woocommerce/breadcrumbs {"className":"product-nav","style"' ) && ! str_contains( $bound, 'Paper goods' ), 'Multi-node breadcrumb binds with its container presentation' );
+$assert( str_contains( $bound, serialize_block( parse_blocks( $breadcrumb )[0] ) ), 'Engine breadcrumb keeps its source trail and presentation' );
 $assert( ! str_contains( $bound, '/media/' ) && ! str_contains( $bound, 'lightbox' ), 'Gallery owns images and lightbox' );
 foreach ( array( 'price', 'regular_price', 'sale_price' ) as $key ) {
 	$assert( str_contains( Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( '$27.99 USD' ), array( $key => '27.99' ) ), 'woocommerce/product-price' ), $key . ': suffixed price' );

@@ -402,7 +402,8 @@ class Static_Site_Importer_Site_Identity {
 		}
 		// Vote on presentation independently of the home title. Never use inner
 		// page labels as the site's tagline.
-		$votes = array();
+		$votes       = array();
+		$route_order = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
 			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
 				continue;
@@ -411,11 +412,17 @@ class Static_Site_Importer_Site_Identity {
 			if ( $branding ) {
 				$key           = $branding['title_separator'] . (int) $branding['title_brand_last'];
 				$votes[ $key ] = ( $votes[ $key ] ?? 0 ) + 1;
+				if ( self::normalize_route_path( (string) $file['path'] ) !== $entrypoint ) {
+					$route_order[] = $branding['title_brand_last'];
+				}
 			}
 		}
-		$presentation = $front;
+		// Inner routes name the brand first ("Brand - Page") when most of them do.
+		$evidence['title_route_brand_first'] = $route_order && count( array_filter( $route_order ) ) * 2 < count( $route_order );
+		$presentation                        = $front;
 		foreach ( $votes as $key => $count ) {
-			if ( $count >= 2 && $count * 2 > array_sum( $votes ) ) {
+			// A home title without branding leaves the routes as the only evidence.
+			if ( ( $count >= 2 || ! $front ) && $count * 2 > array_sum( $votes ) ) {
 				$presentation = array(
 					'title_separator'  => substr( $key, 0, -1 ),
 					'title_brand_last' => '1' === substr( $key, -1 ),
@@ -486,7 +493,7 @@ class Static_Site_Importer_Site_Identity {
 		// A standalone home title (no `brand SEP tagline` shape) is reproduced
 		// verbatim on the front page; core would render `blogname – tagline`.
 		$standalone_front = empty( $evidence['title_shared'] ) && false === ( $evidence['front_page_title_has_branding'] ?? null ) && '' !== ( $evidence['front_page_title'] ?? '' );
-		if ( $standalone_front || ! empty( $evidence['title_shared'] ) || ! empty( $evidence['title_brand_last'] ) ) {
+		if ( $standalone_front || ! empty( $evidence['title_shared'] ) || ! empty( $evidence['title_brand_last'] ) || ! empty( $evidence['title_route_brand_first'] ) ) {
 			$filters .= "add_filter( 'document_title_parts', static function ( array \$parts ): array {\n";
 			if ( $standalone_front ) {
 				$title    = var_export( $evidence['front_page_title'], true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode source text as a safe PHP literal in the generated theme.
@@ -515,6 +522,10 @@ PHP;
 	}
 
 PHP;
+			}
+			if ( ! empty( $evidence['title_route_brand_first'] ) ) {
+				// Core puts the site last on inner routes; the source led with it.
+				$filters .= "\tif ( isset( \$parts['title'], \$parts['site'] ) ) {\n\t\t\$parts = array( 'site' => \$parts['site'] ) + \$parts;\n\t}\n";
 			}
 			// A route whose source title is the brand alone names the site once.
 			$filters .= "\tif ( isset( \$parts['title'], \$parts['site'] ) && \$parts['title'] === \$parts['site'] ) {\n\t\tunset( \$parts['site'] );\n\t}\n";

@@ -359,7 +359,10 @@ requests to the original Cook for conflicts or non-flaky failures. It merges
 only the exact head whose GitHub status rollup is green, including the
 required `import-loop/corpus` status. After a base update or Cook repair,
 landing requires green CI on the new SHA (including the full import-loop
-suite in CI for loop changes) and that SHA's own corpus status. No human
+suite in CI for loop changes) and that SHA's own corpus status. Confirm
+posts the corpus verdict it just replayed as each head's `import-loop/corpus`
+status, so a confirmed head reaches landing with its status already set; the
+`corpus-pr` cadence covers new SHAs after a base update or repair. No human
 approval is part of the contract: the loop runs unsupervised.
 The next pass re-measures the finding as usual.
 
@@ -434,12 +437,13 @@ notification route, one message per decision:
 ```sh
 homeboy workflow run lab/import-loop/supervise.json \
   --input sites=base44-imb,lovable-apex --input runs_dir=<runs> \
-  --input tools_repo=<checkout> --input launcher=<program> \
+  --input tools_repo=<checkout> \
   --input notification_transport=discord.run-completion --input notification_route=<route>
 ```
 
-The launcher is called as `<launcher> <site> <slug>`: `run.sh`, or a wrapper
-that sets its environment. `homeboy workflow cancel import-loop-supervisor`
+The supervisor relaunches through `ops/launch.sh --by supervisor <site> <slug>`
+(a `launcher` input replaces the program), which records every relaunch in
+`<runs>/interventions.jsonl` as the supervisor's own. `homeboy workflow cancel import-loop-supervisor`
 stops the supervisor.
 
 ### Frozen-capture corpus
@@ -752,3 +756,51 @@ confirm records the loop already writes:
 - Medians for Cook duration, Cook queue wait (Homeboy's `schedule` phase minus its nested `provider` and `stage.dependency_hydration` spans), dependency hydration and pass duration.
 
 Changes to the loop are judged by these numbers.
+
+#### Reliability: zero human interventions per solved site
+
+The loop is reliable when solving a site needs no human hand outside it: every
+launch and cancellation goes through the ops scripts, every fix lands through
+Cook and the loop's own confirm-and-ship, and every pull request head is one
+the loop published. `loop-health.mjs` reports this as `interventions_per_solved_site`
+(and `human_interventions` overall); the target is 0. Each intervention is
+counted once with its evidence:
+
+- `human_merges`: a pull request the loop Cooked that merged without appearing
+  in any confirm record's `merged` list and without a ship landing — a merge
+  done by hand.
+- `human_pushes`: a pull request whose head is neither a Cook publication nor
+  a loop landing (a Homeboy `landing` entry with state `merged`) — commits
+  pushed by hand. Heads the boundary records nothing about are listed under
+  `unverified_heads` instead of counted.
+- `human_launches` and `human_cancels`: entries in `<runs>/interventions.jsonl`
+  with `by: "human"`. A site's first launch is setup, not an intervention; the
+  supervisor's own relaunches record `by: "supervisor"` and never count.
+
+`interventions_per_solved_site` divides `human_interventions` by the sites
+with a solved pass in the window (null when none); `interventions_by_chain`
+and `interventions_by_site` break the counts down, and each `interventions`
+entry carries the evidence line (pull request, head, instance, or ledger
+record) behind it.
+
+### Ops scripts
+
+`lab/import-loop/ops/launch.sh` and `lab/import-loop/ops/cancel.sh` are the
+only hands that start and stop chains, so every intervention leaves a record
+in `<runs>/interventions.jsonl` (`{at, action, slug, instance, by}`):
+
+```sh
+lab/import-loop/ops/launch.sh <site-url-or-slug>           # by: "human"
+lab/import-loop/ops/launch.sh --by supervisor <site> <slug> # the supervisor's own relaunches
+lab/import-loop/ops/cancel.sh <site-url-or-slug> [reason]   # cancels the chain's newest instance
+lab/import-loop/ops/cancel.sh <wf-import-findings-loop-…>   # or resolve the chain from an instance
+```
+
+`launch.sh` refuses while another import-findings-loop instance is running,
+checks out `LOOP_TOOLS_REF` (default `origin/main`) before launching, and
+records the instance `run.sh` started. `cancel.sh` resolves the chain from a
+scoreboard, walks the parent links to the newest instance, refuses to cancel
+one that already ended, and cancels it with `homeboy runs cancel`. Both
+resolve the runs directory from `LOOP_RUNS_DIR` (default `~/loop-runs`); the
+supervisor is wired to launch through `ops/launch.sh --by supervisor`, so a
+relaunch needs no human at the keyboard.

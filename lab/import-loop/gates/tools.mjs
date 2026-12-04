@@ -33,6 +33,14 @@ export function toolsSiteOutcome(base, candidate, signature) {
   return { pass: Boolean(measured && outcome), check, coverage, ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
 }
 
+// A finding's identity: what it measured and where, without its evidence.
+// Evidence carries the measurement's raw output (pixel regions, tile counts),
+// which differs between two evaluations of one materialization.
+const identity = ({ evidence, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, ...cell }) => cell) });
+
+// The finding a difference names; reasons without one name their check.
+const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
+
 export function compareToolsCorpus(base, candidate) {
   const gaps = unmeasuredFindings(base.findings);
   const gapAt = (check, { route, width } = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, { route, width })));
@@ -42,7 +50,7 @@ export function compareToolsCorpus(base, candidate) {
   const measured = new Set([...before.values()].flatMap((f) => [f.check, measurement(f)]));
   for (const c of base.coverage || []) if (c.status === 'measured') measured.add(c.check);
   const reasons = [];
-  for (const [signature, finding] of before) if (!isDeepStrictEqual(finding, after.get(signature))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
+  for (const [signature, finding] of before) if (!after.has(signature) || !isDeepStrictEqual(identity(finding), identity(after.get(signature)))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
   for (const [signature, finding] of after) if (!before.has(signature) && !gapFor(finding)) reasons.push(`${finding.check}: new finding ${signature} without a base measurement gap`);
   for (const finding of unmeasuredFindings(candidate.findings)) if (!gapFor(finding)) reasons.push(`${finding.check}: new measurement gap`);
   for (const entry of base.coverage || []) {
@@ -100,9 +108,20 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     const replay = await replayCorpus('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ capture, wp, url, sourceUrl, dir, env }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
       const before = evaluate(path.resolve(base), args, env);
-      return compareToolsCorpus(before, evaluate(tree, args, env));
+      const after = evaluate(tree, args, env);
+      const differences = compareToolsCorpus(before, after);
+      if (!differences.length) return { differences, flaky: [] };
+      // A finding near its threshold appears in one evaluation and not the next
+      // (on the Lab, agency's visual-parity region did, with no check code
+      // changed). Evaluate the base again: a difference counts only when it
+      // holds against both base runs; one the base runs disagree on is flaky.
+      const again = evaluate(path.resolve(base), args, env);
+      const holds = new Set(compareToolsCorpus(again, after));
+      const noise = new Set([...compareToolsCorpus(before, again), ...compareToolsCorpus(again, before)].map(signatureOf));
+      const flaky = differences.filter((r) => !holds.has(r) || noise.has(signatureOf(r)));
+      return { differences: differences.filter((r) => !flaky.includes(r)), flaky };
     });
-    const results = replay.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation || [] }));
+    const results = replay.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [] }));
     return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }

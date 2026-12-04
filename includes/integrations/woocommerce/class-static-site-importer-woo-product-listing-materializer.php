@@ -460,7 +460,6 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			),
 			'tagName'    => 'div',
 			'collection' => 'woocommerce/product-collection/product-catalog',
-			'className'  => Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS,
 		);
 		if ( ! $page && ! empty( $grid['items'] ) ) {
 			$attrs['query']['perPage'] = count( $grid['items'] );
@@ -486,7 +485,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$attrs['query']['taxQuery']                       = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
 			$attrs['query']['staticSiteImporterListingQuery'] = true;
 		}
-		$opening = '<div class="wp-block-woocommerce-product-collection ' . Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS . '">';
+		$opening = '<div class="wp-block-woocommerce-product-collection">';
 		$content = $listing['innerContent'];
 		$closing = end( $content );
 		// The collection sits inside the region, around its children, so the

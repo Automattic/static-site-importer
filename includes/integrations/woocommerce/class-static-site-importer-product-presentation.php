@@ -714,10 +714,10 @@ final class Static_Site_Importer_Product_Presentation {
 	private static function gallery_declarations( array $styles ): string {
 		$css     = self::declarations( $styles );
 		$allowed = array(
-			'display'        => array( 'flex' ),
+			'display'        => array( 'flex', 'none' ),
 			'flex-direction' => array( 'row', 'column' ),
 			'flex-shrink'    => array( '0' ),
-			'flex'           => array( '1 1 0', '0 0 auto' ),
+			'flex'           => array( '1 1 0', '0 0 auto', '1 1 100%' ),
 			'float'          => array( 'none' ),
 			'order'          => array( '-1', '0' ),
 			'object-fit'     => array( 'contain', 'cover' ),
@@ -728,7 +728,7 @@ final class Static_Site_Importer_Product_Presentation {
 		);
 		foreach ( $allowed as $property => $values ) {
 			$value  = $styles[ $property ] ?? '';
-			$length = in_array( $property, array( 'flex-basis', 'gap', 'margin' ), true ) && self::length( $value );
+			$length = in_array( $property, array( 'flex-basis', 'gap', 'margin' ), true ) && '' !== self::length( $value );
 			$ratio  = 'aspect-ratio' === $property && self::aspect_ratio( $value );
 			if ( is_string( $value ) && ( $length || $ratio || in_array( $value, $values, true ) ) ) {
 				$css .= $property . ':' . $value . ' !important;';
@@ -741,7 +741,8 @@ final class Static_Site_Importer_Product_Presentation {
 	private static function gallery_rules( array $gallery ): array {
 		$width  = self::length( $gallery['main']['width'] ?? '' );
 		$height = self::length( $gallery['main']['height'] ?? '' );
-		$ratio  = self::aspect_ratio( $gallery['main']['aspectRatio'] ?? '' );
+		$ratio  = self::aspect_ratio( $gallery['main_aspect_ratio'] ?? $gallery['main']['aspectRatio'] ?? '' );
+		$plan   = self::gallery_viewport_rules( $gallery, $ratio );
 		// Preserve the source width cascade, but not its carousel-only layout.
 		$wrapper = $gallery ? array(
 			// Keep desktop widths; wrap before the summary becomes unreadable.
@@ -760,12 +761,14 @@ final class Static_Site_Importer_Product_Presentation {
 			) ),
 		) : array();
 		if ( ( ! $width || ! $height ) && ! $ratio ) {
-			return $wrapper ? array_merge( $wrapper, array(
-				'gallery' => self::gallery_declarations( array(
-					'width' => '100%',
-					'float' => 'none',
-				) ),
-			) ) : array();
+			$styles = array(
+				'width' => '100%',
+				'float' => 'none',
+			);
+			if ( true === ( $gallery['reset_outer_margin'] ?? false ) ) {
+				$styles['margin'] = '0';
+			}
+			return $wrapper ? array_merge( $wrapper, array( 'gallery' => self::gallery_declarations( $styles ) ), $plan ) : array();
 		}
 		$side   = in_array( $gallery['position'] ?? '', array( 'left', 'right' ), true );
 		$styles = array(
@@ -833,7 +836,28 @@ final class Static_Site_Importer_Product_Presentation {
 				'object-fit' => 'contain',
 			);
 		}
-		return array_merge( $wrapper, array_map( array( self::class, 'gallery_declarations' ), $styles ) );
+		if ( true === ( $gallery['reset_outer_margin'] ?? false ) ) {
+			$styles['gallery']['margin'] = '0';
+		}
+		return array_merge( $wrapper, array_map( array( self::class, 'gallery_declarations' ), $styles ), $plan );
+	}
+
+	/** Translate the declared thumbnail breakpoint, not the source stylesheet. */
+	private static function gallery_viewport_rules( array $gallery, string $ratio ): array {
+		$query = $gallery['thumbnail_hide_query'] ?? '';
+		if ( ! is_string( $query ) || ! preg_match( '/^\(max-width: \d+(?:\.\d+)?px\)$/D', $query ) ) {
+			return array();
+		}
+		return array(
+			'thumbs@' . $query   => self::gallery_declarations( array( 'display' => 'none' ) ),
+			'viewport@' . $query => self::gallery_declarations( array(
+				'width'        => '100%',
+				'height'       => 'auto',
+				'min-width'    => '0',
+				'flex'         => '1 1 100%',
+				'aspect-ratio' => $ratio,
+			) ),
+		);
 	}
 
 	/** Consume the producer's block-style presentation as well as graph facts. */
@@ -934,7 +958,8 @@ final class Static_Site_Importer_Product_Presentation {
 		foreach ( $overlay['rules'] as $slot => $css ) {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
 			$is_conditional            = '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|submit|submit-layer)$/D', $base_slot );
-			if ( '' !== $media && ( ! ( $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row' ), true ) ) || '' === self::media_query(
+			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
+			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row' ), true ) ) || '' === self::media_query(
 				array(
 					'kind'  => 'media',
 					'query' => $media,
@@ -942,8 +967,7 @@ final class Static_Site_Importer_Product_Presentation {
 			) ) ) {
 				return null;
 			}
-			$is_gallery = in_array( $slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
-			$is_layout  = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
+			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
 			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
 				return null;
 			}

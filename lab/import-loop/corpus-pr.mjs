@@ -13,25 +13,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { corpusCheck } from './corpus-check.mjs';
+import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { TOOLS_PATH, toolsGate, toolsOnly } from './gates/tools.mjs';
-import { metricSummary } from './corpus-metrics.mjs';
 import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest } from './lib.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
-
-// The status a replay verdict posts: GitHub caps descriptions at 140 characters.
-// Structure and weight that moved against the trunk baseline follow the cell verdict.
-// Cells that flipped between runs (corpus-check.mjs) are counted as flaky, never failing.
-export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, sites) {
-  const regressed = failing.flatMap((f) => f.corpus || []);
-  const moved = structure.length ? `; ${metricSummary(structure)}` : '';
-  const flickered = flaky.length ? ` (${flaky.reduce((n, f) => n + f.cells.length, 0)} flaky: ${flaky.map((f) => f.site).join(', ')})` : '';
-  if (regressed.length) return { state: 'failure', description: `worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}${flickered}${moved}`.slice(0, 140) };
-  if (reasons.length) return { state: 'error', description: reasons[0].slice(0, 140) };
-  return { state: 'success', description: `no regression on ${sites.length} corpus sites${flickered}${moved}`.slice(0, 140) };
-}
 
 // Whether a pull request's changed files reach the candidate the corpus imports with.
 export const touchesCandidate = (files, paths) => (files || []).some(({ path: file }) => paths.some((p) => file === p || file.startsWith(`${p}/`)));
@@ -109,6 +96,10 @@ async function main() {
         const result = await toolsGate({ base: path.resolve(here, '../..'), candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip });
         const failing = result.corpus.filter((r) => r.differences.length).map((r) => ({ site: r.site, cells: r.differences }));
         if (failing.length) head.verdict.failing.push({ corpus: failing });
+        for (const { site, cells } of failing) log(head.key, `tools ${site}:`, cells.join('; '));
+        const flaky = result.corpus.filter((r) => r.flaky.length).map((r) => ({ site: r.site, cells: r.flaky }));
+        if (flaky.length) head.verdict.flaky = [...(head.verdict.flaky || []), ...flaky];
+        for (const { site, cells } of flaky) log(head.key, `tools ${site} flaky:`, cells.join('; '));
         for (const r of result.corpus.filter((r) => r.errors.length)) head.verdict.reasons.push(`${r.site}: ${r.errors.join('; ')}`);
         head.toolsSites = result.corpus.map((r) => r.site);
         if (!result.pass && !head.verdict.failing.length && !head.verdict.reasons.length) head.verdict.reasons.push('tools gate did not measure the corpus');
