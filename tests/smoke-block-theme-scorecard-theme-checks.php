@@ -30,7 +30,7 @@ function theme_checks_score( string $dir, array $templates, string $header, arra
 	file_put_contents( $dir . '/parts/footer.html', '<!-- wp:paragraph --><p>Footer</p><!-- /wp:paragraph -->' );
 	$wordpress = array();
 	foreach ( $pages as $index => $page ) {
-		$GLOBALS['scorecard_posts'][ $index + 1 ] = (object) array( 'post_type' => $page['post_type'], 'post_content' => $page['content'] );
+		$GLOBALS['scorecard_posts'][ $index + 1 ] = (object) array( 'post_type' => $page['post_type'], 'post_name' => '', 'post_content' => $page['content'] );
 		$wordpress[] = array( 'id' => $index + 1, 'source_path' => $page['route'] );
 	}
 	$report['source_of_truth']['desired']['pages'] = array_map( static fn( array $page ): array => array( 'route' => $page['route'], 'post_type' => $page['post_type'], 'slug' => $page['slug'] ), $pages );

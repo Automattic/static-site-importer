@@ -43,7 +43,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'route'              => $row['source_path'] ?? (string) $id,
 				'page_type'          => 'post' === $post->post_type ? 'single' : 'page',
 				'post_type'          => (string) $post->post_type,
-				'slug'               => (string) ( $post->post_name ?? '' ),
+				'slug'               => (string) $post->post_name,
 				'template'           => function_exists( 'get_page_template_slug' ) ? (string) get_page_template_slug( $id ) : '',
 				'post_content'       => (string) $post->post_content,
 				'editability_report' => $documents[ $row['source_path'] ?? '' ] ?? array(),

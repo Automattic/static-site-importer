@@ -67,7 +67,7 @@ try {
 		scorecard_assert( 0 === $shell['pass_threshold']['retained_shell_areas'], $name . ': retained shell threshold' );
 		$wordpress = array();
 		foreach ( $shell_routes as $id => $route ) {
-			$GLOBALS['scorecard_posts'][ $id + 1 ] = (object) array( 'post_type' => 'page', 'post_content' => $route['post_content'] );
+			$GLOBALS['scorecard_posts'][ $id + 1 ] = (object) array( 'post_type' => 'page', 'post_name' => '', 'post_content' => $route['post_content'] );
 			$wordpress[] = array( 'id' => $id + 1, 'source_path' => $route['route'] );
 		}
 		$import_shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
