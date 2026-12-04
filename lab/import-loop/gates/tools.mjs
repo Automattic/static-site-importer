@@ -12,6 +12,7 @@ import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP } from '../studio.mjs';
+import { isEntry } from '../entry.mjs';
 
 export const TOOLS_PATH = 'lab/import-loop';
 export const toolsOnly = (files) => Boolean(files?.length && files.every(({ path: file, previous_filename }) => file?.startsWith(`${TOOLS_PATH}/`) && (!previous_filename || previous_filename.startsWith(`${TOOLS_PATH}/`))));
@@ -170,7 +171,7 @@ export function toolsGateCommand(item, at, studio) {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   try {
     const { values: a } = parseArgs({ options: { ...Object.fromEntries(['base', 'candidate', 'corpus', 'sites', 'blocks-engine', 'ssi-zip', 'findings', 'signature', 'capture', 'wp-cli', 'wp-url', 'out'].map((key) => [key, { type: 'string' }])), 'worktree-only': { type: 'boolean' } } });
     if (a['worktree-only']) verifyToolsScope(a.candidate, a.base);

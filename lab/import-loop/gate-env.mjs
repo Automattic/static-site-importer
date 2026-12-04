@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isEntry } from './entry.mjs';
 
 export function gateImportEnv(env, home) {
   return {
@@ -19,7 +19,7 @@ export function privateGateEnv(work, env = process.env) {
 }
 
 // Shell entry points use the same boundary as Node callers.
-if (process.argv[1] && fs.existsSync(process.argv[1]) && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url) {
+if (isEntry(import.meta.url)) {
   const [, , work, command, ...args] = process.argv;
   const run = spawnSync(command, args, { env: privateGateEnv(work), stdio: 'inherit' });
   if (run.error) throw run.error;

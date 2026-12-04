@@ -27,6 +27,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
+import { isEntry } from './entry.mjs';
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'budget_exhausted']);
 const FAILED = new Set(['failed', 'budget_exhausted']);
@@ -122,7 +123,7 @@ function report(message) {
   execFileSync('homeboy', ['workflow', 'run', new URL('./report.json', import.meta.url).pathname, '--input', `message=${message}`, '--notification-transport', args.transport, '--notification-route', args.route], { stdio: 'ignore' });
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   const runs = args.runs;
   const stateFile = path.join(runs, '.supervisor.json');
   const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { sites: {}, reported: [] };
