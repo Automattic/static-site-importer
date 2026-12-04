@@ -117,7 +117,7 @@ const entries = [...verdicts];
 // corpus-pr cadence to reach the head. A head whose collateral or own finding
 // already failed was not replayed and keeps whatever status it has.
 for (const [pr, v] of entries) {
-  if (!corpus.summary.heads.some((h) => h.pr === `${v.at?.pr.github}#${v.at?.pr.number}`)) continue;
+  if (!corpus.summary.heads?.some((h) => h.pr === `${v.at?.pr.github}#${v.at?.pr.number}`)) continue;
   const status = corpusStatus(v, corpus.summary.sites || []);
   gh('api', `repos/${v.at.pr.github}/statuses/${v.head}`, '-f', `state=${status.state}`, '-f', `context=${CORPUS_CONTEXT}`, '-f', `description=${status.description}`);
   log(pr, 'corpus status', status.state, status.description);
