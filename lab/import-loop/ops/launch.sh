@@ -11,16 +11,14 @@
 # $LOOP_TOOLS_REF (default origin/main) in the checkout this script lives in
 # unless it is already there, and starts run.sh with the remaining arguments.
 # A start that fails is still recorded, with `instance: null`. Configuration
-# comes from the environment with the loop's defaults, after sourcing the
-# operator's env file ($LOOP_ENV, default ~/.config/import-loop/env) when it
-# exists: LOOP_RUNS_DIR (default ~/loop-runs) holds the ledger and the runs;
+# comes from the environment, then the operator's env file (ops/env.sh),
+# then the loop's defaults: LOOP_RUNS_DIR (default ~/loop-runs) holds the ledger and the runs;
 # LOOP_TOOLS_REF is both the ref checked out here and the ref the chain
 # follows; run.sh documents the rest (LOOP_COOK_MODEL, LOOP_CORPUS, ...). No
 # site names or paths are hardcoded.
 set -euo pipefail
-env_file=${LOOP_ENV:-$HOME/.config/import-loop/env}
-# shellcheck disable=SC1090 # operator configuration, not part of the repository.
-if [ -f "$env_file" ]; then set -a; . "$env_file"; set +a; fi
+# shellcheck source=lab/import-loop/ops/env.sh
+. "$(dirname "$0")/env.sh"
 by=human
 if [ "${1:-}" = --by ]; then
   case "${2:-}" in

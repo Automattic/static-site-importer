@@ -10,13 +10,11 @@
 # `homeboy workflow cancel`, which stops every step it runs. It refuses when the
 # newest instance already ended: a cancellation that changes nothing is not an
 # intervention. Every line is `by: "human"`. Configuration comes from the
-# environment, after the operator's env file ($LOOP_ENV, default
-# ~/.config/import-loop/env): LOOP_RUNS_DIR (default ~/loop-runs) holds the
-# ledger and the scoreboards.
+# environment, then the operator's env file (ops/env.sh): LOOP_RUNS_DIR
+# (default ~/loop-runs) holds the ledger and the scoreboards.
 set -euo pipefail
-env_file=${LOOP_ENV:-$HOME/.config/import-loop/env}
-# shellcheck disable=SC1090 # operator configuration, not part of the repository.
-if [ -f "$env_file" ]; then set -a; . "$env_file"; set +a; fi
+# shellcheck source=lab/import-loop/ops/env.sh
+. "$(dirname "$0")/env.sh"
 [ $# -ge 1 ] || { echo "usage: cancel.sh <chain slug | workflow instance> [reason ...]" >&2; exit 2; }
 runs=${LOOP_RUNS_DIR:-$HOME/loop-runs}
 arg=$1; shift

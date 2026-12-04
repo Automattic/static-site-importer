@@ -230,7 +230,9 @@ test('ops scripts record launches and cancellations; the supervisor launches thr
     fs.mkdirSync(runs);
     fs.writeFileSync(path.join(runs, 'site-one-s1-scoreboard.jsonl'), `${JSON.stringify(row('2026-12-03T00:00:00Z', 1, { instance: 'wf-import-findings-loop-aaaaaaaaaaaa' }))}\n`);
     const cancels = path.join(root, 'cancels');
-    const env = { ...fakeBoundary(root, {}, {}, []), INTERVENTIONS_CANCELS: cancels, LOOP_RUNS_DIR: runs };
+    const env = { ...fakeBoundary(root, {}, {}, []), INTERVENTIONS_CANCELS: cancels, LOOP_RUNS_DIR: runs, LOOP_ENV: path.join(root, 'env') };
+    // The operator's env file supplies defaults; the environment wins.
+    fs.writeFileSync(path.join(root, 'env'), `LOOP_RUNS_DIR=${path.join(root, 'elsewhere')}\n`);
     const lines = () => fs.readFileSync(path.join(runs, 'interventions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     const run = (script, ...argv) => execFileSync('bash', [path.join(loopDir, 'ops', script), ...argv], { env: { ...process.env, ...env }, encoding: 'utf8' });
     // A human launch records by "human" with the instance it started.
