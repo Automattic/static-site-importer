@@ -468,6 +468,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				$image_sources = array_merge(
 					array( $product['image'] ?? '' ),
 					array_column( $product['images'] ?? array(), 'src' ),
+					array_column( $product['gallery']['images'] ?? array(), 'src' ),
 					array_column( $product['variants'] ?? array(), 'image' )
 				);
 				foreach ( $image_sources as $source ) {

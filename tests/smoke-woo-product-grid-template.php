@@ -18,6 +18,7 @@
  */
 
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
+require_once ABSPATH . 'vendor/autoload.php';
 if ( ! defined( 'OBJECT' ) ) {
 	define( 'OBJECT', 'OBJECT' );
 }
@@ -108,6 +109,10 @@ $controls = static fn( string $id, int $occurrence ): array => array(
 $grid     = array(
 	'source_path'   => 'shop.html',
 	'selector'      => 'main > div:nth-of-type(1)',
+	'collection_layout' => array(
+		'wrapper_display' => 'contents',
+		'wrapper_classes' => \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingQueryPresentation::COLLECTION_WRAPPERS,
+	),
 	'item_template' => array(
 		'schema'       => 'generic/collection-item-template/v1',
 		'block_markup' => $alpha,
@@ -239,7 +244,7 @@ $assert( array( '[data-shop-grid]' ) === ( $record['superseded_runtime_selectors
 $outer = parse_blocks( $markup )[0] ?? array();
 $assert( 'core/group' === ( $outer['blockName'] ?? '' ) && 'grid' === ( $outer['attrs']['className'] ?? '' ) && ! str_contains( (string) $outer['innerContent'][0], 'data-shop-grid' ) && ! isset( $outer['attrs']['metadata']['attributes']['data-shop-grid'] ), 'grid-element-keeps-its-design-without-the-script-hook', (string) wp_json_encode( $outer['attrs'] ?? null ) . ' ' . ( $outer['innerContent'][0] ?? '' ) );
 $loop = $outer['innerBlocks'][0] ?? array();
-$assert( 'woocommerce/product-collection' === ( $loop['blockName'] ?? '' ) && array( 11, 12 ) === ( $loop['attrs']['query']['woocommerceHandPickedProducts'] ?? null ) && 'ssi-item-template-loop' === ( $loop['attrs']['className'] ?? '' ) && ! str_contains( $markup, 'ssi-commerce-control' ), 'loop-hand-picks-the-grid-products-in-source-order', (string) wp_json_encode( $loop['attrs'] ?? null ) );
+$assert( 'woocommerce/product-collection' === ( $loop['blockName'] ?? '' ) && array( 11, 12 ) === ( $loop['attrs']['query']['woocommerceHandPickedProducts'] ?? null ) && 'blocks-engine-collection-transport' === ( $loop['attrs']['className'] ?? '' ) && ! str_contains( $markup, 'ssi-commerce-control' ), 'loop-hand-picks-the-grid-products-in-source-order', (string) wp_json_encode( $loop['attrs'] ?? null ) );
 $template = $loop['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $names    = array_column( $template['innerBlocks'] ?? array(), 'blockName' );
 $assert( 'woocommerce/product-template' === ( $loop['innerBlocks'][0]['blockName'] ?? '' ) && 'card' === ( $template['attrs']['className'] ?? '' ) && ! isset( $template['attrs']['metadata']['name'] ), 'product-template-is-the-source-card', (string) wp_json_encode( $template['attrs'] ?? null ) );
@@ -313,14 +318,13 @@ $assert( 1 === count( $validated['product_grids'] ) && '$.product_grids[0]' === 
 
 // Source aspect-ratio boxes must survive WooCommerce's inserted image link.
 $image = $template['innerBlocks'][5] ?? array();
-$assert( 'card-img' === ( $image['attrs']['className'] ?? '' ) && true === ( $image['attrs']['isLink'] ?? false ), 'imported-image-keeps-source-box-and-native-link' );
+$assert( 'card-img ssi-item-template-card' === ( $image['attrs']['className'] ?? '' ) && true === ( $image['attrs']['isLink'] ?? false ), 'imported-image-keeps-source-box-and-native-link' );
 $css = Static_Site_Importer_Product_Grid_Runtime::layout_css();
-$assert( str_contains( $css, '.ssi-item-template-card.ssi-item-template-card .wc-block-components-product-image > a{display:block;width:100%;height:100%;}' ), 'image-link-fills-box-only-in-imported-cards' );
+$assert( str_contains( $css, '.ssi-item-template-card.ssi-item-template-card.wc-block-components-product-image > a{display:block;width:100%;height:100%;}' ), 'image-link-fills-box-only-in-imported-cards' );
 
 // The browser regression consumes this real materialized grid and runtime CSS.
 if ( in_array( '--image-browser-fixture', $argv, true ) && empty( $failures ) ) {
 	echo wp_json_encode( array(
-		'cardClass' => Static_Site_Importer_Product_Grid_Runtime::CARD_CLASS,
 		'imageClass' => $image['attrs']['className'],
 		'css' => '.card-img{width:279px;aspect-ratio:4/5}.card-img img{width:100%;height:100%;object-fit:cover}' . $css,
 	) );
