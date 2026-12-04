@@ -114,12 +114,15 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       if (!differences.length) return { differences, flaky: [] };
       // A finding near its threshold appears in one evaluation and not the next
       // (on the Lab, agency's visual-parity region did, with no check code
-      // changed). Evaluate the base again: a difference counts only when it
-      // holds against both base runs; one the base runs disagree on is flaky.
+      // changed, and sdnunca's editor block controls did on the candidate side).
+      // Evaluate each side again: a difference counts only when it holds for
+      // both candidate runs against both base runs; one either side disagrees
+      // with itself on is flaky.
       const again = evaluate(path.resolve(base), args, env);
-      const holds = new Set(compareToolsCorpus(again, after));
-      const noise = new Set([...compareToolsCorpus(before, again), ...compareToolsCorpus(again, before)].map(signatureOf));
-      const flaky = differences.filter((r) => !holds.has(r) || noise.has(signatureOf(r)));
+      const afterAgain = evaluate(tree, args, env);
+      const pairs = [[again, after], [before, afterAgain], [again, afterAgain]].map(([b, c]) => new Set(compareToolsCorpus(b, c)));
+      const noise = new Set([[before, again], [again, before], [after, afterAgain], [afterAgain, after]].flatMap(([a, b]) => compareToolsCorpus(a, b)).map(signatureOf));
+      const flaky = differences.filter((r) => pairs.some((held) => !held.has(r)) || noise.has(signatureOf(r)));
       return { differences: differences.filter((r) => !flaky.includes(r)), flaky };
     });
     const results = replay.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [] }));
