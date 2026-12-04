@@ -121,8 +121,8 @@ const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.leng
 // next triage reads it and reworks the head on its branch.
 for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, f.corpus, f.baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `Import loop confirmed this head \`${c.head.slice(0, 8)}\` as incremental progress on ${triage.url}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${c.warnings.map((w) => `- \`${w}\``).join('\n')}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
-// Batch landing returns structured outcomes even when some children did not
-// merge (nonzero exit). Read stdout before treating a command failure as a blocker.
+// `homeboy agent-task ship` returns structured outcomes even when some children
+// did not merge (nonzero exit). Read stdout before treating a command failure as a blocker.
 function homeboy(argv, timeout) {
   const run = spawnSync('homeboy', argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20, timeout });
   try {
@@ -133,21 +133,9 @@ function homeboy(argv, timeout) {
   }
 }
 
-function landingOutcome(child) {
-  if (child.merged === true && child.state === 'merged') return { state: 'merged' };
-  // Homeboy currently ends observation with `blocked` on deadline expiry.
-  // Keep the last observation in that case, and retain the raw terminal reason.
-  const deadline = child.operator_reason === 'landing observation deadline exceeded';
-  const event = child.events?.findLast((e) => ['waiting', 'repair', 'blocked'].includes(e.action)
-    && !(deadline && e.action === 'blocked' && e.detail?.reason === child.operator_reason));
-  if (child.state === 'repair_requested' || (deadline && (event?.action === 'repair' || event?.detail?.reason === 'Cook repair already queued'))) {
-    return { state: 'repair_requested', reason: event?.detail?.feedback ?? event?.detail?.reason ?? child.operator_reason };
-  }
-  if ((deadline && event?.action === 'waiting') || child.state === 'waiting') {
-    return { state: 'waiting', reason: event?.detail?.reason ?? child.operator_reason };
-  }
-  return { state: 'blocked', reason: child.operator_reason ?? 'landing did not report a merge' };
-}
+// Homeboy reports each child's final state: merged, waiting, repair_requested
+// or blocked (an unfinished child keeps its last observed state on timeout).
+const landingOutcome = (child) => ({ state: child.state, reason: child.operator_reason, timed_out: child.timed_out === true });
 
 const merge = [];
 const landing = [];
@@ -186,14 +174,14 @@ for (const { pr, head } of confirmed) {
 if (children.length) {
   const transport = args['notification-transport'] ?? process.env.HOMEBOY_NOTIFICATION_TRANSPORT;
   const route = args['notification-route'] ?? process.env.HOMEBOY_NOTIFICATION_ROUTE;
-  const batch = homeboy(['agent-task', 'batch-land', '--required-check', CORPUS_CONTEXT,
+  const shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT,
     ...children.flatMap(({ pr, cook_id }) => ['--child', `${cook_id}=${pr}`]),
     ...(transport && route ? ['--notification-transport', transport, '--notification-route', route] : []),
   ], 65 * 60_000);
   for (const outcome of children) {
-    const child = batch.data?.children?.find((c) => c.pr === outcome.pr && c.cook_id === outcome.cook_id);
-    Object.assign(outcome, child ? { ...landingOutcome(child), operator_reason: child.operator_reason, events: child.events }
-      : { state: 'blocked', reason: batch.reason ?? 'Homeboy did not report an outcome for this child' });
+    const child = shipped.data?.children?.find((c) => c.pr === outcome.pr && c.cook_id === outcome.cook_id);
+    Object.assign(outcome, child ? landingOutcome(child)
+      : { state: 'blocked', reason: shipped.reason ?? 'Homeboy did not report an outcome for this child' });
   }
 }
 const merged = landing.filter((outcome) => outcome.state === 'merged').map(({ pr }) => {

@@ -16,7 +16,7 @@ const head = (n) => String(n).repeat(40);
 
 // Reuse triage's exact-head measurements, just as a pass with unchanged heads
 // does. Run the real confirm CLI; stand in for the remote GitHub/Cook data.
-test('confirm lands only approved confirmed Cook PRs and records partial batch results', (t) => {
+test('confirm lands only approved confirmed Cook PRs and records partial ship results', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const repo of Object.values(repos)) {
@@ -62,15 +62,11 @@ test('confirm lands only approved confirmed Cook PRs and records partial batch r
       const n = Number(pr.split('/').at(-1));
       result({ entries: [{ cook_id: 'targeted-only', pr_url: pr, kind: 'cook', outcome: 'no_change' },
         ...(n === 8 ? [] : [{ cook_id: 'cook-' + n, pr_url: pr, kind: 'attempt', outcome: 'published' }])] });
-    } else if (a[0] === 'agent-task' && a[1] === 'batch-land') {
+    } else if (a[0] === 'agent-task' && a[1] === 'ship') {
       const children = a.flatMap((arg, i) => arg === '--child' ? [a[i + 1].split('=')] : []);
-      result({ schema: 'homeboy/batch-landing/v1', children: children.map(([cook_id, pr], i) => ({
-        cook_id, pr, merged: i === 0, state: i === 0 ? 'merged' : 'blocked',
-        operator_reason: [null, 'landing observation deadline exceeded', 'landing observation deadline exceeded', 'repair budget exhausted'][i],
-        events: [[{ action: 'merged', detail: {} }], [{ action: 'waiting', detail: { reason: 'checks pending' } }],
-          [{ action: 'repair', detail: { feedback: 'Rebase onto the PR base' } }], []][i].concat(i === 0 ? [] : [{
-            action: 'blocked', detail: { reason: i === 3 ? 'repair budget exhausted' : 'landing observation deadline exceeded' },
-          }]),
+      const states = [['merged'], ['waiting', 'checks pending', true], ['repair_requested', 'Rebase onto the PR base', true], ['blocked', 'repair budget exhausted']];
+      result({ schema: 'homeboy/ship/v1', complete: false, children: children.map(([cook_id, pr], i) => ({
+        cook_id, pr, merged: i === 0, state: states[i][0], operator_reason: states[i][1], ...(states[i][2] ? { timed_out: true } : {}),
       })) });
       process.exitCode = 1;
     } else throw Error(a.join(' '));
@@ -91,7 +87,7 @@ test('confirm lands only approved confirmed Cook PRs and records partial batch r
   const output = run('--merge', '1');
   const calls = fs.readFileSync(homeboyLog, 'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(calls.filter((a) => a[1] === 'history').map((a) => a[a.indexOf('--task-url') + 1]), [1, 2, 3, 4, 8].map(pr));
-  const batches = calls.filter((a) => a[1] === 'batch-land');
+  const batches = calls.filter((a) => a[1] === 'ship');
   assert.equal(batches.length, 1);
   const [batch] = batches;
   assert.deepEqual(batch.flatMap((arg, i) => arg === '--child' ? [batch[i + 1]] : []), [1, 2, 3, 4].map((n) => `cook-${n}=${pr(n)}`));
@@ -107,4 +103,5 @@ test('confirm lands only approved confirmed Cook PRs and records partial batch r
   assert.equal(output.landing[1].reason, 'checks pending');
   assert.equal(output.landing[2].reason, 'Rebase onto the PR base');
   assert.equal(output.landing[3].reason, 'repair budget exhausted');
+  assert.deepEqual(output.landing.slice(0, 4).map(({ timed_out }) => timed_out), [false, true, true, false]);
 });

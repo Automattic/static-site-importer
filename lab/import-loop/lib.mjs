@@ -94,7 +94,7 @@ function knownMergeable(github, { number, mergeable }) {
 }
 
 // A pull request's CI and mergeability at its head, as triage tells a Cook.
-// Landing has its own check policy in `homeboy agent-task batch-land`.
+// Landing has its own check policy in `homeboy agent-task ship`.
 const FAILED = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ERROR', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
 const GREEN = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
 // The frozen-corpus commit status (corpus-pr.mjs). Its `error` means the

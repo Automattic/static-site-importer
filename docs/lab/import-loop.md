@@ -348,7 +348,7 @@ homeboy runs show <instance>
 ### The `confirm` step: `confirm.mjs`
 
 With `--merge 1`, confirm batches confirmed PRs with member or owner approval
-of the checked head through `homeboy agent-task batch-land`. Each `--child`
+of the checked head through `homeboy agent-task ship`. Each `--child`
 binds the PR URL to its publishing Cook ID from Homeboy's Cook history. A PR
 without a recorded publication is not handed off. Refuted or unconfirmed PRs
 never enter the batch. The command receives the workflow's notification
