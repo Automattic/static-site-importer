@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { args } from './lib.mjs';
 import { checkImport } from './checks.mjs';
 import { captureProvenance } from './provenance.mjs';
-import { stopSite, studio } from './studio.mjs';
+import { startSite, stopSite } from './studio.mjs';
 // Workflow pass directories are <slug>-pN-eval. Persist real progress
 // automatically between live imports, including unchanged blocker counts.
 if (!args.before && args.out) {
@@ -16,12 +16,14 @@ if (!args.before && args.out) {
   }
 }
 // The import's server does not outlive a runner restart: start the Studio site
-// again, at the same URL, before measuring it (a no-op while it runs).
+// again, at the same URL, before measuring it (a no-op while it runs). The
+// Studio that serves it is the one --wp-cli names (`studio wp`: the global
+// `studio`; the loop's own `studio.sh wp` by default), whose registry holds it.
 if (args.site && fs.existsSync(path.join(args.site, 'wp-config.php'))) {
   // Studio's server outlives evaluate unless it is stopped explicitly.
-  process.on('exit', () => stopSite(args.site));
+  process.on('exit', () => stopSite(args.site, args['wp-cli']));
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => process.exit(128 + (signal === 'SIGTERM' ? 15 : 2)));
-  studio('site', 'start', '--path', args.site, '--skip-browser', '--skip-log-details');
+  startSite(args.site, args['wp-cli']);
 }
 // A capture that deferred its compare reference (`captureOptions.deferReference`,
 // as Studio captures with `studio create --from … --keep-source`) declares its
