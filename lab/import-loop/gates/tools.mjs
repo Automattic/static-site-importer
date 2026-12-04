@@ -33,6 +33,12 @@ export function toolsSiteOutcome(base, candidate, signature) {
   return { pass: Boolean(measured && outcome), check, coverage, ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
 }
 
+// A finding's identity: what it measured and where, without its evidence.
+// Evidence carries the measurement's raw output (pixel regions, tile counts),
+// which differs between two evaluations of one materialization; on the Lab two
+// runs of the same checks on agency disagreed on one visual-parity region.
+const identity = ({ evidence, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, ...cell }) => cell) });
+
 export function compareToolsCorpus(base, candidate) {
   const gaps = unmeasuredFindings(base.findings);
   const gapAt = (check, { route, width } = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, { route, width })));
@@ -42,7 +48,7 @@ export function compareToolsCorpus(base, candidate) {
   const measured = new Set([...before.values()].flatMap((f) => [f.check, measurement(f)]));
   for (const c of base.coverage || []) if (c.status === 'measured') measured.add(c.check);
   const reasons = [];
-  for (const [signature, finding] of before) if (!isDeepStrictEqual(finding, after.get(signature))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
+  for (const [signature, finding] of before) if (!after.has(signature) || !isDeepStrictEqual(identity(finding), identity(after.get(signature)))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
   for (const [signature, finding] of after) if (!before.has(signature) && !gapFor(finding)) reasons.push(`${finding.check}: new finding ${signature} without a base measurement gap`);
   for (const finding of unmeasuredFindings(candidate.findings)) if (!gapFor(finding)) reasons.push(`${finding.check}: new measurement gap`);
   for (const entry of base.coverage || []) {
