@@ -51,171 +51,33 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				$name = $loop ? 'woocommerce/product-image' : 'woocommerce/product-image-gallery';
 				$own  = $loop ? self::loop_image_attrs( $node ) : array();
 				break;
-			case 'breadcrumb':
-				$name = 'woocommerce/breadcrumbs';
-				break;
 			default:
 				return null;
 		}
-		$attrs = self::presentation_attrs( $node['attrs'] ?? array(), $own );
-		// Of the bound Woo fields, only breadcrumbs declares a block.json fontSize default.
-		if ( 'woocommerce/breadcrumbs' === $name && ! isset( $attrs['fontSize'] ) ) {
-			$attrs['fontSize'] = '';
-		}
-		if ( 'image' === $role && ! $loop ) {
-			$attrs['metadata']['staticSiteImporterFieldPresentation'] = array( 'bound' => true );
-			$query = self::thumbnail_hide_query( $node );
-			if ( '' !== $query ) {
-				$attrs['metadata']['staticSiteImporterFieldPresentation']['thumbnailHideQuery'] = $query;
-				$main  = Static_Site_Importer_Product_Presentation::gallery_attrs( $node )['main'] ?? array();
-				$ratio = $main['aspectRatio'] ?? '';
-				if ( '' === $ratio && preg_match( '/^\d+(?:\.\d+)?px$/D', $main['width'] ?? '' ) && preg_match( '/^\d+(?:\.\d+)?px$/D', $main['height'] ?? '' ) ) {
-					$ratio = (float) $main['width'] . '/' . (float) $main['height'];
-				}
-				$attrs['metadata']['staticSiteImporterFieldPresentation']['mainAspectRatio'] = $ratio;
-			}
-		}
-		if ( 'image' === $role && ! $loop ) {
-			if ( str_ends_with( (string) ( $node['blockName'] ?? '' ), '/authored-carousel' ) ) {
-				$source  = $node['attrs'] ?? array();
-				$classes = preg_split( '/\s+/', trim( ( $attrs['className'] ?? '' ) . ' ' . ( $source['sourcePresentationClasses'] ?? '' ) ), -1, PREG_SPLIT_NO_EMPTY );
-				if ( is_array( $classes ) ) {
-					$attrs['className'] = implode( ' ', array_unique( $classes ) );
-				}
-				foreach ( $source['sourceIdentityAttributes'] ?? array() as $key => $value ) {
-					if ( preg_match( '/^data-(?!wp-)[a-z0-9_-]+$/D', $key ) && is_string( $value ) ) {
-						$attrs['metadata']['staticSiteImporterGalleryIdentity'][ $key ] = $value;
-					}
-				}
-			}
-			$capture = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $node ) ) );
-			if ( $capture ) {
-				$attrs['className'] = trim( ( $attrs['className'] ?? '' ) . ' ' . $capture['className'] );
-			}
-		}
-		return self::dynamic_block( $name, $attrs );
+		return self::dynamic_block( $name, self::presentation_attrs( $node['attrs'] ?? array(), $own ) );
 	}
 
-	/** Read bounded mobile hide evidence before the source gallery subtree is removed. */
-	private static function thumbnail_hide_query( array $node ): string {
-		$css = $node['attrs']['metadata']['staticSiteImporterSourceCSS'] ?? '';
-		if ( ! is_string( $css ) || '' === $css ) {
-			return '';
+	/**
+	 * Save the plan's gallery classes on the provider's live gallery.
+	 *
+	 * Identity `data-*` attributes are not saved: no editor-valid block can carry
+	 * them without a render-time rewrite.
+	 */
+	private static function gallery_block( array $node, array $gallery, ?array &$presentations ): array {
+		$geometry = Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
+		$capture  = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery + $geometry ) );
+		$block    = self::field( $node, 'image' );
+		$attrs    = $block['attrs'];
+		if ( $capture ) {
+			$presentations[] = $capture;
 		}
-		$classes  = preg_split( '/\s+/', trim( ( $node['attrs']['className'] ?? '' ) . ' ' . ( $node['attrs']['sourcePresentationClasses'] ?? '' ) ) );
-		$classes  = is_array( $classes ) ? $classes : array();
-		$rails    = array();
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( '<html><body>' . serialize_block( $node ) . '</body></html>' );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-		foreach ( $document->getElementsByTagName( '*' ) as $element ) {
-			$tokens = preg_split( '/\s+/', trim( $element->getAttribute( 'class' ) ), -1, PREG_SPLIT_NO_EMPTY );
-			$tokens = is_array( $tokens ) ? $tokens : array();
-			foreach ( $tokens as $class ) {
-				if ( ! preg_match( '/(?:thumbs|thumbnails)$/i', $class ) ) {
-					continue;
-				}
-				$rails[] = $class;
-				// Only wrappers below this gallery's root can hide its rail.
-				$wrappers = array();
-				for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-					$parent_classes = preg_split( '/\s+/', trim( $parent->getAttribute( 'class' ) ), -1, PREG_SPLIT_NO_EMPTY );
-					$parent_classes = is_array( $parent_classes ) ? $parent_classes : array();
-					if ( array_intersect( $classes, $parent_classes ) ) {
-						$rails = array_merge( $rails, $wrappers );
-						break;
-					}
-					$wrappers = array_merge( $wrappers, $parent_classes );
-				}
-			}
+		$classes = trim( ( $attrs['className'] ?? '' ) . ' ' . ( is_string( $gallery['class_name'] ?? null ) ? $gallery['class_name'] : '' ) . ' ' . ( $capture['className'] ?? '' ) );
+		$tokens  = preg_split( '/\s+/', $classes, -1, PREG_SPLIT_NO_EMPTY );
+		$classes = false === $tokens ? '' : implode( ' ', array_unique( $tokens ) );
+		if ( '' !== $classes ) {
+			$block['attrs']['className'] = $classes;
 		}
-		// Authored carousels replace the source rail. Its root-qualified rail
-		// selector can still identify that evidence in the captured stylesheet.
-		if ( str_ends_with( (string) ( $node['blockName'] ?? '' ), '/authored-carousel' ) && ! empty( $node['attrs']['thumbnails'] ) ) {
-			foreach ( $classes as $class ) {
-				if ( '' !== $class ) {
-					$rails[] = $class . '-thumbnails';
-				}
-			}
-		}
-		$css = (string) preg_replace( '#/\*.*?\*/#s', '', $css );
-		// Strip at-rule blocks from base evidence, including unsupported/nested
-		// queries. The flat media matcher below intentionally accepts only widths.
-		$base  = '';
-		$depth = 0;
-		$start = 0;
-		for ( $index = 0, $length = strlen( $css ); $index < $length; ++$index ) {
-			if ( '{' === $css[ $index ] ) {
-				++$depth;
-			} elseif ( '}' === $css[ $index ] ) {
-				--$depth;
-				if ( 0 === $depth ) {
-					$rule = substr( $css, $start, $index - $start + 1 );
-					if ( ! str_starts_with( ltrim( $rule ), '@' ) ) {
-						$base .= $rule;
-					}
-					$start = $index + 1;
-				}
-			}
-		}
-		preg_match_all( '/([^{}]+)\{([^{}]*)\}/', $base, $base_rules, PREG_SET_ORDER );
-		$hidden = array();
-		foreach ( $base_rules as $rule ) {
-			if ( preg_match( '/(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/i', $rule[2] ) ) {
-				$hidden = array_merge( $hidden, self::thumbnail_selector_targets( $rule[1], $rails, $classes ) );
-			}
-		}
-		preg_match_all( '/@media\s*(?:screen\s+and\s*)?\((max|min)-width:\s*(\d+(?:\.\d+)?)px\)\s*\{((?:[^{}]+\{[^{}]*\}\s*)+)\}/i', $css, $media, PREG_SET_ORDER );
-		foreach ( $media as $query ) {
-			if ( (float) $query[2] <= 0 ) {
-				continue;
-			}
-			preg_match_all( '/([^{}]+)\{([^{}]*)\}/', $query[3], $rules, PREG_SET_ORDER );
-			foreach ( $rules as $rule ) {
-				$targets = self::thumbnail_selector_targets( $rule[1], $rails, $classes );
-				if ( 'max' === strtolower( $query[1] ) && $targets && preg_match( '/(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/i', $rule[2] ) ) {
-					return '(max-width: ' . $query[2] . 'px)';
-				}
-				if ( 'min' === strtolower( $query[1] ) && array_intersect( $targets, $hidden ) && (float) $query[2] > 0.02 && preg_match( '/(?:^|;)\s*display\s*:\s*(?:block|inline-block|flex|inline-flex|grid|inline-grid|inline|table|flow-root)\s*(?:!important\s*)?(?:;|$)/i', $rule[2] ) ) {
-					return '(max-width: ' . ( (float) $query[2] - 0.02 ) . 'px)';
-				}
-			}
-		}
-		return '';
-	}
-
-	/** Match only a known rail/wrapper, optionally root- or ancestor-attribute-qualified. */
-	private static function thumbnail_selector_targets( string $selectors, array $rails, array $classes ): array {
-		$targets = array();
-		foreach ( explode( ',', $selectors ) as $selector ) {
-			$selector = trim( $selector );
-			// A simple ancestor attribute qualifier is common on mobile-first layouts.
-			$selector = preg_replace( '/^\[[a-zA-Z_][a-zA-Z0-9_-]*=(?:[a-zA-Z0-9_-]+|"[^"\\r\\n]+"|\x27[^\x27\\r\\n]+\x27)\]\s+/', '', $selector );
-			foreach ( array_unique( $rails ) as $rail ) {
-				if ( '.' . $rail === $selector ) {
-					$targets[] = $rail;
-				}
-				foreach ( $classes as $root ) {
-					if ( '' !== $root && preg_match( '/^\.' . preg_quote( $root, '/' ) . '\s+(?:>\s*)?\.' . preg_quote( $rail, '/' ) . '$/D', $selector ) ) {
-						$targets[] = $rail;
-					}
-				}
-			}
-		}
-		return array_unique( $targets );
-	}
-
-	/** Captured author stylesheet writes are the same evidence in preparation and persistence. */
-	public static function source_css( array $state ): string {
-		$css = '';
-		foreach ( $state['resolved']['writes'] ?? array() as $write ) {
-			if ( str_ends_with( (string) ( $write['target_path'] ?? '' ), '.css' ) ) {
-				$css .= Static_Site_Importer_Site_Plan_Persistence::payload_data( $write ) . "\n";
-			}
-		}
-		return $css;
+		return $block;
 	}
 
 	/** Keep the source card crop on WooCommerce's linked loop image. */
@@ -419,52 +281,6 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return array_values( array_diff( array_unique( $known ), $displayed ) );
 	}
 
-	/** Keep wording separate from the currency and live numeric value. */
-	private static function source_field_presentation( array $node, string $role, string $text ): array {
-		if ( 'price' === $role && preg_match( '/^([^\d]*?)[\d]+(?:[,.][\d]+)*([^\d]*)$/u', $text, $parts ) ) {
-			$prefix = preg_replace( '/\p{Sc}\s*$/u', '', $parts[1] );
-			$suffix = preg_replace( '/^\s*\p{Sc}/u', '', $parts[2] );
-			return '' !== trim( $prefix . $suffix ) ? array(
-				'prefix' => $prefix,
-				'suffix' => $suffix,
-			) : array();
-		}
-		if ( 'breadcrumb' !== $role || ! preg_match( '/[>›»\/→]/u', $text, $separator ) ) {
-			return array();
-		}
-		$presentation = array(
-			'separator' => $separator[0],
-			'home'      => (bool) preg_match( '/^Home\s*[>›»\/→]/iu', $text ),
-		);
-		$font_size    = self::source_font_size( $node );
-		if ( '' !== $font_size ) {
-			$presentation['fontSize'] = $font_size;
-		}
-		return $presentation;
-	}
-
-	/** Prefer the container typography, then a captured link's presentation. */
-	private static function source_font_size( array $node ): string {
-		$size = $node['attrs']['style']['typography']['fontSize'] ?? '';
-		if ( is_string( $size ) && '' !== $size ) {
-			return $size;
-		}
-		if ( preg_match_all( '/\bstyle=["\x27]([^"\x27]*)["\x27]/i', $node['innerHTML'] ?? '', $styles ) ) {
-			foreach ( $styles[1] as $style ) {
-				if ( preg_match( '/(?:^|;)\s*font-size\s*:\s*([^;]+)/i', $style, $match ) ) {
-					return trim( $match[1] );
-				}
-			}
-		}
-		foreach ( $node['innerBlocks'] ?? array() as $child ) {
-			$size = self::source_font_size( $child );
-			if ( '' !== $size ) {
-				return $size;
-			}
-		}
-		return '';
-	}
-
 	/** Hidden source roots cannot host the live product gallery. */
 	private static function hidden_root( array $node ): bool {
 		$html = $node['innerHTML'] ?? '';
@@ -481,7 +297,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	}
 
 	/** Bind only fields backed by the admitted producer row. */
-	public static function bind_document( string $markup, array $product, ?array &$presentations = null, array $image_identities = array(), array $undisplayed_images = array(), string $source_css = '' ): string {
+	public static function bind_document( string $markup, array $product, ?array &$presentations = null, array $image_identities = array(), array $undisplayed_images = array() ): string {
 		$identity = static function ( string $url ) use ( $image_identities ): string {
 			$url = html_entity_decode( $url, ENT_QUOTES, 'UTF-8' );
 			if ( isset( $image_identities[ $url ] ) ) {
@@ -505,8 +321,10 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			return $url;
 		};
 		$blocks   = parse_blocks( $markup );
-		$images   = array_column( $product['images'] ?? array(), 'src' );
-		$images[] = $product['image'] ?? '';
+		$images   = array_column( ! empty( $product['gallery']['images'] ) ? $product['gallery']['images'] : ( $product['images'] ?? array() ), 'src' );
+		if ( empty( $product['gallery']['images'] ) ) {
+			$images[] = $product['image'] ?? '';
+		}
 		// Rendered markup is also positive display evidence (older plans may
 		// omit references). Check the whole document, not just the carousel.
 		preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $markup, $displayed_sources );
@@ -539,7 +357,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			}
 		};
 		$select( $blocks );
-		$visit = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $has_gallery, &$presentations, $images, $identity, $source_css ): ?array {
+		$visit = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $has_gallery, &$presentations, $images, $identity ): ?array {
 			if ( ( $has_gallery || null !== $gallery_path ) && ( self::hidden_root( $node ) || preg_match( '/lightbox/i', (string) ( $node['attrs']['className'] ?? '' ) ) ) ) {
 				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', serialize_block( $node ), $sources );
 				if ( $sources[1] && ! array_diff( array_map( $identity, $sources[1] ), $images ) ) {
@@ -547,12 +365,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				}
 			}
 			if ( ! $has_gallery && $path === $gallery_path ) {
-				$capture = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $node ) ) );
-				if ( $capture ) {
-					$presentations[] = $capture;
-				}
-				$node['attrs']['metadata']['staticSiteImporterSourceCSS'] = $source_css;
-				return self::field( $node, 'image' );
+				return self::gallery_block( $node, $product['gallery'] ?? array(), $presentations );
 			}
 			$html = $node['innerHTML'] ?? '';
 			$text = self::text( empty( $node['innerBlocks'] ) ? $html : serialize_block( $node ) );
@@ -573,19 +386,8 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			if ( '' !== $description && $text === $description && empty( $node['innerBlocks'] ) ) {
 				$role = 'description';
 			}
-			$categories = $product['categories'] ?? $product['category_names'] ?? array();
-			foreach ( (array) $categories as $category ) {
-				$category = is_array( $category ) ? (string) ( $category['name'] ?? '' ) : (string) $category;
-				if ( '' !== $name && '' !== $category && preg_match( '/(?:>|›|»|\/|→)/u', $text ) && str_contains( $text, $category ) && str_ends_with( $text, $name ) && ( empty( $node['innerBlocks'] ) || preg_match( '/^(?:Home\s*(?:>|›|»|\/|→)\s*)?' . preg_quote( $category, '/' ) . '\s*(?:>|›|»|\/|→)\s*' . preg_quote( $name, '/' ) . '$/u', $text ) ) ) {
-					$role = 'breadcrumb';
-				}
-			}
 			$replacement = self::field( $node, $role );
 			if ( null !== $replacement ) {
-				$presentation = self::source_field_presentation( $node, $role, $text );
-				if ( $presentation ) {
-					$replacement['attrs']['metadata']['staticSiteImporterFieldPresentation'] = $presentation;
-				}
 				return $replacement;
 			}
 			foreach ( $node['innerBlocks'] ?? array() as $index => $child ) {

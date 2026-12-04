@@ -18,7 +18,7 @@ final class Static_Site_Importer_Woo_Plan {
 			$presentations = array();
 			$page          = $claim['page'];
 			$identities    = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
-			Static_Site_Importer_Product_Field_Blocks::bind_document( (string) ( $page['materialized_block_markup'] ?? $page['resolved_block_markup'] ?? '' ), $claim['result']['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ), Static_Site_Importer_Product_Field_Blocks::source_css( $state ) );
+			Static_Site_Importer_Product_Field_Blocks::bind_document( (string) ( $page['materialized_block_markup'] ?? $page['resolved_block_markup'] ?? '' ), $claim['result']['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ) );
 			foreach ( $presentations as $presentation ) {
 				$state['args']['provider_layout_overlays'][] = $presentation;
 			}
@@ -288,11 +288,11 @@ final class Static_Site_Importer_Woo_Plan {
 			$presentations = array();
 			$identities    = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
 			$original      = $markup;
-			$markup        = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, $page['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ), Static_Site_Importer_Product_Field_Blocks::source_css( $state ) );
+			$markup        = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, $page['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ) );
 			if ( $original !== $markup && str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
 				foreach ( $state['plan']['assets'] ?? array() as $asset ) {
 					$identity          = $identities[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
-					$product_sources   = array_column( $page['product_data']['images'] ?? array(), 'src' );
+					$product_sources   = array_merge( array_column( $page['product_data']['images'] ?? array(), 'src' ), array_column( $page['product_data']['gallery']['images'] ?? array(), 'src' ) );
 					$product_sources[] = $page['product_data']['image'] ?? '';
 					foreach ( $product_sources as $source_url ) {
 						if ( ( $identities[ $source_url ] ?? $source_url ) === $identity ) {

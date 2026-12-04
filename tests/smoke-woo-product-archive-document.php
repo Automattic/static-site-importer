@@ -19,6 +19,11 @@ function get_posts( array $args ): array {
 	return str_repeat( 'b', 64 ) === ( $args['meta_value'] ?? '' ) ? array( 73 ) : array();
 }
 
+/** This archive fixture has no singular queried object. */
+function get_queried_object_id(): int {
+	return 0;
+}
+
 $failures   = array();
 $assertions = 0;
 $assert( 2 === ( $record['archive_product_count'] ?? null ), 'binding-record-counts-adopted-grid-products' );

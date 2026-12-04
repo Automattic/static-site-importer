@@ -280,7 +280,7 @@ foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$assert( 'woocommerce/product-image' === ( $loop_image['blockName'] ?? '' ), $crop_source . ': collection card uses loop image' );
 	$attrs = $loop_image['attrs'] ?? array();
 	$assert( '1.3/1' === ( $attrs['aspectRatio'] ?? '' ) && 'cover' === ( $attrs['scale'] ?? '' ), $crop_source . ': source crop survives portrait replacement' );
-	$assert( true === ( $attrs['isLink'] ?? false ) && true === ( $attrs['isDescendentOfQueryLoop'] ?? false ) && 'card-photo' === ( $attrs['className'] ?? '' ), $crop_source . ': linked image retains class and loop context' );
+	$assert( true === ( $attrs['isLink'] ?? false ) && true === ( $attrs['isDescendentOfQueryLoop'] ?? false ) && 'card-photo ssi-item-template-card' === ( $attrs['className'] ?? '' ), $crop_source . ': linked image retains class and loop context' );
 	$assert( ! str_contains( $output, 'product-image-gallery' ) && ! str_contains( $output, 'woocommerce-product-gallery__trigger' ), $crop_source . ': no single-product gallery or zoom trigger' );
 	$single = Static_Site_Importer_Product_Field_Blocks::field( parse_blocks( $image )[0], 'image' );
 	$assert( 'woocommerce/product-image-gallery' === $single['blockName'], 'single-product gallery mapping unchanged' );

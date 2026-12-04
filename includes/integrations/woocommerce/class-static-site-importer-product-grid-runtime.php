@@ -15,9 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * The product grid materializer saves the card as the loop's product template,
  * marking each template slot with its role. This runtime fills each slot for
- * the product being rendered, and flattens WooCommerce's collection, list and
- * item wrappers so every card is a cell of the source grid element exactly as
- * its static card was.
+ * the product being rendered. The plan owns collection layout.
  *
  * The saved pages depend on it, so it travels with the imported site: this
  * file is self-contained and generated companions ship a renamed copy.
@@ -38,10 +36,10 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Product meta holding the captured label of a product published without a price (written by the product seeder). */
 	public const PRICE_LABEL_META = '_static_site_importer_price_label';
 
-	/** Class on the product collection whose loop wrappers are flattened. */
-	public const LOOP_CLASS = 'ssi-item-template-loop';
+	/** Product meta holding captured affixes, separate from the numeric price. */
+	public const PRICE_PRESENTATION_META = '_static_site_importer_price_presentation';
 
-	/** Class on each imported card that replaced a flattened loop item. */
+	/** Class scoping the imported card image link. */
 	public const CARD_CLASS = 'ssi-item-template-card';
 
 	/** Register the shared runtime hooks once. */
@@ -64,12 +62,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'render_block', array( self::class, 'render_slot' ), 10, 2 );
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
-		add_filter( 'render_block_woocommerce/product-price', array( self::class, 'render_field_presentation' ), 20, 2 );
-		add_filter( 'render_block_woocommerce/breadcrumbs', array( self::class, 'render_field_presentation' ), 20, 2 );
-		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'gallery_identity' ), 10, 2 );
-		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'render_bound_layout' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
-		add_filter( 'render_block_woocommerce/product-collection', array( self::class, 'flatten_collection' ), 10, 2 );
+		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
+		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
 	}
@@ -292,86 +287,6 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return self::variation_wording( $product, $attribute )['label'] ?? $label;
 	}
 
-	/** Apply captured wording only to explicitly bound imported field blocks. */
-	public static function render_field_presentation( string $content, array $block ): string {
-		$source = $block['attrs']['metadata']['staticSiteImporterFieldPresentation'] ?? null;
-		if ( ! is_array( $source ) || ! function_exists( 'wc_get_product' ) ) {
-			return $content;
-		}
-		$product = wc_get_product( get_the_ID() );
-		if ( ! $product instanceof WC_Product ) {
-			return $content;
-		}
-		if ( 'woocommerce/product-price' === ( $block['blockName'] ?? '' ) && isset( $source['prefix'], $source['suffix'] ) && is_string( $source['prefix'] ) && is_string( $source['suffix'] ) ) {
-			$price = $product instanceof WC_Product_Variable ? wc_price( (float) $product->get_variation_price( 'min' ) ) : $product->get_price_html();
-			$price = esc_html( $source['prefix'] ) . $price . esc_html( $source['suffix'] );
-			// Preserve Woo's outer block and its source presentation supports.
-			return self::replace_element_body( $content, $price );
-		}
-		if ( 'woocommerce/breadcrumbs' !== ( $block['blockName'] ?? '' ) || ! in_array( $source['separator'] ?? '', array( '>', '›', '»', '/', '→' ), true ) || ! isset( $source['home'] ) || ! is_bool( $source['home'] ) || ! class_exists( 'WC_Breadcrumb' ) ) {
-			return $content;
-		}
-		$breadcrumb = new WC_Breadcrumb();
-		if ( $source['home'] ) {
-			$breadcrumb->add_crumb( __( 'Home', 'static-site-importer' ), home_url() );
-		}
-		$crumbs = $breadcrumb->generate();
-		$parts  = array();
-		foreach ( $crumbs as $index => $crumb ) {
-			$parts[] = ! empty( $crumb[1] ) && $index < count( $crumbs ) - 1 ? '<a href="' . esc_url( $crumb[1] ) . '">' . esc_html( $crumb[0] ) . '</a>' : esc_html( $crumb[0] );
-		}
-		$body    = implode( ' ' . esc_html( $source['separator'] ) . ' ', $parts );
-		$content = self::replace_element_body( $content, $body, 'NAV' );
-		$size    = $source['fontSize'] ?? '';
-		$tags    = new WP_HTML_Tag_Processor( $content );
-		if ( $tags->next_tag(
-			array(
-				'tag_name'   => 'NAV',
-				'class_name' => 'woocommerce-breadcrumb',
-			)
-		) ) {
-			$style = rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';margin:0';
-			if ( is_string( $size ) && preg_match( '/^\d+(?:\.\d+)?(?:px|rem|em|%)$/D', $size ) ) {
-				$style .= ';font-size:' . $size;
-			}
-			$tags->set_attribute( 'style', $style );
-		}
-		return $tags->get_updated_html();
-	}
-
-	/**
-	 * Splice trusted rendered markup without reserializing the wrapper.
-	 *
-	 * @param string      $html Rendered block.
-	 * @param string      $body Replacement HTML.
-	 * @param string|null $tag  Tag to locate, or null for a single outer wrapper.
-	 */
-	private static function replace_element_body( string $html, string $body, ?string $tag = null ): string {
-		$element = self::first_element_span( $html, $tag );
-		if ( null === $element ) {
-			return $html;
-		}
-		[ $start, $open_end, $close, $end ] = $element;
-		// A price must be a single wrapper; breadcrumbs may have adjacent markup.
-		if ( null === $tag && ( '' !== trim( substr( $html, 0, $start ) ) || '' !== trim( substr( $html, $end ) ) ) ) {
-			return $html;
-		}
-		if ( null === $tag ) {
-			return substr_replace( $html, $body, $open_end, $close - $open_end );
-		}
-		// Replace each breadcrumb body without scanning the replacement markup.
-		$result = '';
-		do {
-			$result .= substr( $html, 0, $open_end ) . $body . substr( $html, $close, $end - $close );
-			$html    = substr( $html, $end );
-			$element = self::first_element_span( $html, $tag );
-			if ( null === $element ) {
-				return $result . $html;
-			}
-			[ , $open_end, $close, $end ] = $element;
-		} while ( true );
-	}
-
 	/**
 	 * Locate an opening tag and its matching closer in the original bytes.
 	 *
@@ -415,48 +330,13 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/** Remove classic Woo outer spacing only inside importer-bound blocks. */
 	public static function render_bound_layout( string $content, array $block ): string {
-		$source = $block['attrs']['metadata']['staticSiteImporterFieldPresentation'] ?? array();
-		$name   = $block['blockName'] ?? '';
-		if ( true !== ( $source['bound'] ?? false ) || ! in_array( $name, array( 'woocommerce/product-image-gallery', 'woocommerce/add-to-cart-form' ), true ) ) {
-			return $content;
-		}
-		$gallery = 'woocommerce/product-image-gallery' === $name;
-		$query   = $source['thumbnailHideQuery'] ?? '';
-		$query   = $gallery && is_string( $query ) && preg_match( '/^\(max-width: \d+(?:\.\d+)?px\)$/D', $query ) ? $query : '';
-		$ratio   = $source['mainAspectRatio'] ?? '';
-		$ratio   = is_string( $ratio ) && preg_match( '/^\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?$/D', $ratio ) ? $ratio : '';
-		$scope   = 'ssi-bound-gallery-' . substr( hash( 'sha256', $query . $ratio ), 0, 12 );
-		$tags    = new WP_HTML_Tag_Processor( $content );
-		while ( $tags->next_tag() ) {
-			$target = $gallery ? $tags->has_class( 'woocommerce-product-gallery' ) : ( ( 'FORM' === $tags->get_tag() && $tags->has_class( 'cart' ) ) || ( 'TABLE' === $tags->get_tag() && $tags->has_class( 'variations' ) ) );
-			if ( $target ) {
-				$tags->set_attribute( 'style', rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';margin:0' );
-				if ( $gallery && '' !== $query ) {
-					$tags->add_class( $scope );
-				}
-			}
-		}
-		$content = $tags->get_updated_html();
-		if ( '' !== $query ) {
-			$selector = '.' . $scope . '.' . $scope . '.' . $scope;
-			$aspect   = '' !== $ratio ? 'height:auto !important;aspect-ratio:' . $ratio . ' !important;' : '';
-			$content .= '<style>@media ' . $query . '{' . $selector . ' .flex-control-thumbs{display:none !important;}' . $selector . ' .flex-viewport{width:100% !important;flex:1 1 100% !important;min-width:0 !important;' . $aspect . '}' . ( '' !== $ratio ? $selector . ' .woocommerce-product-gallery__image img{width:100% !important;' . $aspect . '}' : '' ) . '}</style>';
-		}
-		return $content;
-	}
-
-	/** Restore inert source identity on the native gallery's outer block only. */
-	public static function gallery_identity( string $content, array $block ): string {
-		$identity = $block['attrs']['metadata']['staticSiteImporterGalleryIdentity'] ?? array();
-		if ( ! is_array( $identity ) || ! $identity ) {
+		if ( 'woocommerce/add-to-cart-form' !== ( $block['blockName'] ?? '' ) || true !== ( $block['attrs']['metadata']['staticSiteImporterFieldPresentation']['bound'] ?? false ) ) {
 			return $content;
 		}
 		$tags = new WP_HTML_Tag_Processor( $content );
-		if ( $tags->next_tag() ) {
-			foreach ( $identity as $key => $value ) {
-				if ( preg_match( '/^data-(?!wp-)[a-z0-9_-]+$/D', $key ) && is_string( $value ) ) {
-					$tags->set_attribute( $key, $value );
-				}
+		while ( $tags->next_tag() ) {
+			if ( ( 'FORM' === $tags->get_tag() && $tags->has_class( 'cart' ) ) || ( 'TABLE' === $tags->get_tag() && $tags->has_class( 'variations' ) ) ) {
+				$tags->set_attribute( 'style', rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';margin:0' );
 			}
 		}
 		return $tags->get_updated_html();
@@ -729,116 +609,45 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		);
 	}
 
-	/**
-	 * Unwrap only imported loops, before an HTML tree builder can repair nested
-	 * li cards. Tag Processor deliberately tokenizes the literal WooCommerce
-	 * ProductTemplate.php output, rather than applying HTML's implicit li ends.
-	 * Archive templates can be arbitrarily deep inside the source listing.
-	 *
-	 * @param string              $content Rendered collection.
-	 * @param array<string,mixed> $block Parsed collection block.
-	 */
-	public static function flatten_collection( string $content, array $block ): string {
-		$classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) );
-		if ( ! in_array( self::LOOP_CLASS, $classes ? $classes : array(), true ) ) {
-			return $content;
+	/** Attach a plan item class when Woo constructs its native product box. */
+	public static function item_classes( array $classes, array $requested ): array {
+		$block = class_exists( 'WP_Block_Supports' ) ? WP_Block_Supports::$block_to_render : null;
+		$item  = $block['attrs']['metadata']['staticSiteImporterCollectionItemClass'] ?? null;
+		if ( 'woocommerce/product-template' === ( $block['blockName'] ?? '' ) && in_array( 'wc-block-product', $requested, true ) && is_string( $item ) && preg_match( '/^[-_a-zA-Z][-_a-zA-Z0-9]*$/D', $item ) ) {
+			$classes[] = $item;
 		}
-
-		// Keep this adapter inside the runtime: companions rename only this file's
-		// runtime class. Offsets refer to the original bytes, not a repaired DOM.
-		$tags        = new class( $content ) extends WP_HTML_Tag_Processor {
-			/**
-			 * Current tag's original byte span, via the supported bookmark API.
-			 *
-			 * @return array{int,int} Byte offset and length.
-			 */
-			public function span(): array {
-				$this->set_bookmark( 'ssi-current' );
-				$span = $this->bookmarks['ssi-current'];
-				return array( $span->start, $span->length );
-			}
-		};
-		$edits       = array();
-		$list_depth  = 0;
-		$item_depth  = 0;
-		$item        = null;
-		$needs_card  = false;
-		$direct_list = false;
-		$first       = true;
-		$outer_end   = strrpos( $content, '</div>' );
-		while ( $tags->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
-			$tag   = $tags->get_tag();
-			$close = $tags->is_tag_closer();
-			$span  = $tags->span();
-			if ( $first ) {
-				$first = false;
-				// Hand-picked collections sit *inside* the source grid. Archives
-				// instead wrap the listing, and must keep that outer wrapper.
-				$direct_list = empty( $block['attrs']['query']['inherit'] ) && 'DIV' === $tag && false !== $outer_end;
-				if ( $direct_list ) {
-					$edits[] = array( $span[0], $span[1], '' );
-					$edits[] = array( $outer_end, 6, '' );
-					continue;
-				}
-			}
-			if ( 0 === $list_depth ) {
-				if ( ! $close && 'UL' === $tag && $tags->has_class( 'wc-block-product-template' ) ) {
-					$list_depth = 1;
-					$edits[]    = array( $span[0], $span[1], '' );
-				}
-				continue;
-			}
-			if ( 'UL' === $tag ) {
-				$list_depth += $close ? -1 : 1;
-				if ( 0 === $list_depth ) {
-					$edits[] = array( $span[0], $span[1], '' );
-					continue;
-				}
-			}
-			if ( 0 === $item_depth && ! $close && 'LI' === $tag && $tags->has_class( 'wc-block-product' ) ) {
-				$item = new WP_HTML_Tag_Processor( substr( $content, $span[0], $span[1] ) );
-				$item->next_tag();
-				$item_depth = 1;
-				$needs_card = true;
-				$edits[]    = array( $span[0], $span[1], '' );
-				continue;
-			}
-			if ( $needs_card && ! $close && null !== $item ) {
-				$card = new WP_HTML_Tag_Processor( substr( $content, $span[0], $span[1] ) );
-				$card->next_tag();
-				$card->add_class( self::CARD_CLASS );
-				$product_classes = preg_split( '/\s+/', (string) $item->get_attribute( 'class' ) );
-				foreach ( false === $product_classes ? array() : $product_classes as $class ) {
-					// Retain product/post classes, not the retired layout wrapper class.
-					if ( 'wc-block-product' !== $class && '' !== $class ) {
-						$card->add_class( $class );
-					}
-				}
-				foreach ( $item->get_attribute_names_with_prefix( 'data-wp-' ) ?? array() as $name ) {
-					$card->set_attribute( $name, $item->get_attribute( $name ) );
-				}
-				$edits[]    = array( $span[0], $span[1], $card->get_updated_html() );
-				$needs_card = false;
-			}
-			if ( $item_depth > 0 && 'LI' === $tag ) {
-				$item_depth += $close ? -1 : 1;
-				if ( 0 === $item_depth ) {
-					$edits[] = array( $span[0], $span[1], '' );
-				}
-			}
-		}
-		// Apply backwards so modifying a card cannot invalidate later offsets.
-		usort( $edits, static fn( array $a, array $b ): int => $b[0] <=> $a[0] );
-		foreach ( $edits as $change ) {
-			$content = substr_replace( $content, $change[2], $change[0], $change[1] );
-		}
-		return $content;
+		return $classes;
 	}
 
-	/**
-	 * Attach the layout CSS after WooCommerce's block styles, so the flattening
-	 * follows them in the cascade.
-	 */
+	/** Boxless editor-only scaffolding; the plan styles the native wrappers. */
+	public static function editor_layout_css(): string {
+		return '.block-editor-block-list__layout:has(>.blocks-engine-collection-items-transport),'
+			. '.blocks-engine-collection-items-transport>li.wc-block-product{display:contents!important;}';
+	}
+
+	/** Apply the editor-only rules inside the canvas. */
+	public static function enqueue_editor_layout(): void {
+		if ( is_admin() ) {
+			$handle = 'static-site-importer-product-grid-editor';
+			wp_register_style( $handle, false, array(), '1' );
+			wp_enqueue_style( $handle );
+			wp_add_inline_style( $handle, self::editor_layout_css() );
+		}
+	}
+
+	/** Decorate the provider's live price, leaving numeric and sale data unchanged. */
+	public static function price_affixes( mixed $html, mixed $product ): mixed {
+		if ( ! is_string( $html ) || ! is_object( $product ) || ! method_exists( $product, 'get_meta' ) || ! method_exists( $product, 'get_price' ) ) {
+			return $html;
+		}
+		$affixes = $product->get_meta( self::PRICE_PRESENTATION_META );
+		if ( '' === (string) $product->get_price() || ! is_array( $affixes ) || ! is_string( $affixes['prefix'] ?? null ) || ! is_string( $affixes['suffix'] ?? null ) ) {
+			return $html;
+		}
+		return esc_html( $affixes['prefix'] ) . $html . esc_html( $affixes['suffix'] );
+	}
+
+	/** Layer provider styles and size image links in imported cards. */
 	public static function enqueue_layout(): void {
 		if ( ! class_exists( 'WooCommerce' ) || is_admin() ) {
 			return;
@@ -851,28 +660,6 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		}
 		wp_enqueue_style( $handle );
 		wp_add_inline_style( $handle, self::layout_css() );
-	}
-
-	/** Attach the editor counterpart of the front end loop flattening. */
-	public static function enqueue_editor_layout(): void {
-		if ( ! is_admin() ) {
-			return;
-		}
-		$handle = 'static-site-importer-product-grid-editor';
-		wp_register_style( $handle, false, array(), '1' );
-		wp_enqueue_style( $handle );
-		wp_add_inline_style( $handle, self::editor_layout_css() );
-	}
-
-	/**
-	 * The editor renders the loop's collection, inner block list, product list
-	 * and item boxes that flatten_collection() removes on the front end. Keep
-	 * them boxless there too, so each card stays a cell of the source grid.
-	 */
-	public static function editor_layout_css(): string {
-		$loop = '.' . self::LOOP_CLASS . '.' . self::LOOP_CLASS;
-		return $loop . ',' . $loop . ' .block-editor-block-list__layout:has(>.wc-block-product-template),'
-			. $loop . ' .wc-block-product-template,' . $loop . ' .wc-block-product-template>li{display:contents;}';
 	}
 
 	/**
@@ -936,25 +723,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return str_starts_with( $template, 'woocommerce/woocommerce//' );
 	}
 
-	/**
-	 * WooCommerce wraps a product loop in its own collection, list and item
-	 * elements. A loop that repeats an imported card sits inside the source grid
-	 * element (or, for a store listing, wraps the listing whose grid element
-	 * holds the list), so those wrappers are flattened.
-	 */
+	/** Size native product links relative to the imported image box. */
 	public static function layout_css(): string {
-		// Keep the collection and notices boxless where they wrap the listing.
-		$loop = '.' . self::LOOP_CLASS . '.' . self::LOOP_CLASS;
-		$card = '.' . self::CARD_CLASS . '.' . self::CARD_CLASS;
-		// The card list may sit deeper than the loop: a store listing's loop
-		// wraps the whole listing and the list sits in its grid element.
 		return '.ssi-purchase-quantity-label{display:block;}'
-			. $loop . ',' . $loop . ' > .wc-block-components-notices{display:contents;}'
-			// Woo inserts a link between the source image box and its image.
-			// Keep percentage image sizing relative to that box, only in imported cards.
-			// Hand-picked loops lose their collection wrapper, so scope to the card.
-			. $card . ' .wc-block-components-product-image > a{display:block;width:100%;height:100%;}'
-			// A store notice spans the whole grid row instead of taking a card's cell.
-			. $loop . ' > .wc-block-components-notices > *{grid-column:1/-1;}';
+			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }

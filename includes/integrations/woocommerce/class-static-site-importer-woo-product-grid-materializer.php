@@ -9,6 +9,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-static-site-importer-product-grid-runtime.php';
 require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
+require_once __DIR__ . '/class-static-site-importer-woo-product-seeder.php';
 
 /**
  * Replaces each `generic/product-grids/v1` grid with a WooCommerce product
@@ -28,9 +29,8 @@ require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
  * - every other slot renders the current product's own source block.
  *
  * The source grid wrapper stays, minus the attributes its script used to
- * redraw the cards. `Static_Site_Importer_Product_Grid_Runtime` fills the
- * slots and flattens WooCommerce's list wrappers, so the source grid CSS lays
- * out the cards exactly as before. Products are seeded by the product
+ * redraw the cards. The plan supplies transport classes and CSS for the native
+ * collection wrappers; the runtime fills the live card slots. Products are seeded by the product
  * adapter; this adapter writes nothing.
  */
 final class Static_Site_Importer_Woo_Product_Grid_Materializer {
@@ -237,7 +237,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				max( 1, min( 6, count( $items ) ) ),
 				abs( crc32( (string) ( $entity['source_path'] ?? '' ) . "\n" . (string) ( $entity['selector'] ?? '' ) ) ) % 1000000,
 				$card,
-				Static_Site_Importer_Product_Grid_Runtime::LOOP_CLASS
+				$entity['collection_layout']['wrapper_classes'] ?? array()
 			)
 		);
 		return null === $loop ? '' : self::grid_around( $entity, $loop );
@@ -279,7 +279,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			}
 		}
 		$card = self::card_markup( $entity, $items );
-		return '' === $card ? '' : self::grid_around( $entity, self::single_block( '<!-- wp:woocommerce/product-template -->' . $card . '<!-- /wp:woocommerce/product-template -->' ) );
+		return '' === $card ? '' : self::grid_around( $entity, self::single_block( Static_Site_Importer_Woo_Product_Seeder::product_template_markup( $card, $entity['collection_layout']['wrapper_classes'] ?? array() ) ) );
 	}
 
 	/**
@@ -361,7 +361,18 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				return '';
 			}
 		}
+		self::mark_card_images( $card );
 		return serialize_block( $card );
+	}
+
+	/** Scope link-box sizing to native images inside imported cards. */
+	private static function mark_card_images( array &$block ): void {
+		if ( 'woocommerce/product-image' === $block['blockName'] ) {
+			$block['attrs']['className'] = trim( ( $block['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Product_Grid_Runtime::CARD_CLASS );
+		}
+		foreach ( $block['innerBlocks'] as &$child ) {
+			self::mark_card_images( $child );
+		}
 	}
 
 	/**
