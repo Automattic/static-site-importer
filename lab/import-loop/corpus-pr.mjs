@@ -96,6 +96,10 @@ async function main() {
         const result = await toolsGate({ base: path.resolve(here, '../..'), candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip });
         const failing = result.corpus.filter((r) => r.differences.length).map((r) => ({ site: r.site, cells: r.differences }));
         if (failing.length) head.verdict.failing.push({ corpus: failing });
+        for (const { site, cells } of failing) log(head.key, `tools ${site}:`, cells.join('; '));
+        const flaky = result.corpus.filter((r) => r.flaky.length).map((r) => ({ site: r.site, cells: r.flaky }));
+        if (flaky.length) head.verdict.flaky = [...(head.verdict.flaky || []), ...flaky];
+        for (const { site, cells } of flaky) log(head.key, `tools ${site} flaky:`, cells.join('; '));
         for (const r of result.corpus.filter((r) => r.errors.length)) head.verdict.reasons.push(`${r.site}: ${r.errors.join('; ')}`);
         head.toolsSites = result.corpus.map((r) => r.site);
         if (!result.pass && !head.verdict.failing.length && !head.verdict.reasons.length) head.verdict.reasons.push('tools gate did not measure the corpus');
