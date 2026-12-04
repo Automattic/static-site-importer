@@ -13,6 +13,7 @@ import { findingSignature, routeDocument } from './lib.mjs';
 import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
+import { captureDir } from './capture-dir.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
@@ -315,7 +316,7 @@ export function compareResult(run, reportPath, { timeoutMs, elapsedMs }) {
 export async function checkImport(args) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   fs.mkdirSync(args.out, { recursive: true });
-  const captureRoot = path.join(args.source, new URL(args.url).hostname);
+  const captureRoot = captureDir(args.source, args.url);
   // The release the capture was taken with, from its receipt: compare with the same one.
   const provenance = captureProvenance(captureRoot);
   const capturedWith = provenance.package;

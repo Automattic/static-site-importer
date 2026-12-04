@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { replayCorpus } from '../corpus.mjs';
 import { gh, linkCapture, mergedHead } from '../lib.mjs';
+import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP } from '../studio.mjs';
@@ -95,7 +96,7 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     let site;
     const inputs = ({ capture, site, url, sourceUrl, dir, wp = wpCli }) => {
       const source = path.join(dir, 'source');
-      linkCapture(path.resolve(capture), path.join(source, new URL(sourceUrl).hostname));
+      linkCapture(path.resolve(capture), path.join(source, captureName(sourceUrl)));
       return { url: sourceUrl, 'wp-url': url, site, source, out: path.join(dir, 'checks'), 'wp-cli': wp };
     };
     if (findings) {

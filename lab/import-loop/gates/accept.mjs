@@ -4,12 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, linkCapture } from '../lib.mjs';
+import { captureName } from '../capture-dir.mjs';
 import { checkImport } from '../checks.mjs';
 import { compareImports } from '../progress.mjs';
 import { siteErrorLogs } from '../studio.mjs';
 for (const key of ['base-findings', 'candidate-url', 'candidate-site', 'capture', 'url', 'signature', 'wp-cli', 'out']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
 const source = path.join(args.out, 'source');
-linkCapture(args.capture, path.join(source, new URL(args.url).hostname));
+linkCapture(args.capture, path.join(source, captureName(args.url)));
 const common = { url: args.url, source, 'wp-cli': args['wp-cli'] };
 const before = JSON.parse(fs.readFileSync(args['base-findings'], 'utf8'));
 const after = (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'after') })).result;

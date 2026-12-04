@@ -6,6 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { args, gh, repoClone } from './lib.mjs';
 import { measuredBases } from './bases.mjs';
+import { captureDir } from './capture-dir.mjs';
 import { occurrences } from './progress.mjs';
 import { bisectSearch, bisectDecision } from './bisect-search.mjs';
 
@@ -46,7 +47,7 @@ async function run() {
   try {
     const repos = read(new URL('./repos.json', import.meta.url));
     const source = path.resolve(args.source);
-    const reimport = { capture: fs.realpathSync(path.join(source, new URL(current.url).hostname)), ssi_zip: path.resolve(args['ssi-zip']) };
+    const reimport = { capture: fs.realpathSync(captureDir(source, current.url)), ssi_zip: path.resolve(args['ssi-zip']) };
     const recorded = args.current ? read(args.current).bases : current.bases;
     const currentBases = {
       ...(recorded || measuredBases(args.cur, reimport, repos, read(new URL('./compare-client.json', import.meta.url)))),

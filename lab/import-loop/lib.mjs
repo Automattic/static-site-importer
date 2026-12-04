@@ -13,7 +13,8 @@ export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, valu
 // A loop runs for days: a transient network failure retries with backoff
 // instead of failing the pass. Any other gh error surfaces at once.
 const TRANSIENT = /TLS handshake timeout|i\/o timeout|connection (reset|refused)|unexpected EOF|EOF$|HTTP 50[234]|Gateway Time-?out|timeout awaiting response|no such host/im;
-// A check reads the capture as <source>/<host>, as import-step.sh lays it out:
+// A check reads the capture as <source>/<captureName(url)> (capture-dir.mjs), as
+// import-step.sh lays it out:
 // link it rather than copy it (a capture is hundreds of MB, and every check of
 // every head would hold its own copy). checks.mjs copies what compare may write
 // into its own parity-capture, so the capture itself is never mutated. Copy

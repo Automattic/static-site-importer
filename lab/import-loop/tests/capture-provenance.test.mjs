@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,9 +11,9 @@ import { captureProvenance } from '../provenance.mjs';
 // way Studio's `studio create --from … --keep-source` captures
 // (`captureWebsite({ deferReference: true })`, no producerPackage).
 const receipt = JSON.parse(fs.readFileSync(new URL('./fixtures/studio-capture-receipt.json', import.meta.url), 'utf8'));
-const capture = (edit) => {
+const capture = (edit, name = 'example.com') => {
   const source = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-provenance-'));
-  const root = path.join(source, 'example.com');
+  const root = path.join(source, name);
   fs.mkdirSync(path.join(root, 'website'), { recursive: true });
   fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify(edit(structuredClone(receipt))));
   fs.writeFileSync(path.join(root, 'website', 'index.html'), '<p>Hello</p>');
@@ -49,5 +50,41 @@ test('the capture client and options come from the receipt producer', async (t) 
         return true;
       },
     );
+  });
+});
+
+// Data Liberation Agent names a capture under its --output after the URL's host
+// and path (src/lib/paths.ts siteOutputDir): a free Wix site's capture is
+// <output>/<user>.wixsite.com-<site>/, never <output>/<hostname>/.
+test('a path-scoped source URL reads the capture where Data Liberation Agent names it', async (t) => {
+  const evaluation = (url, source) => checkImport({ url, 'wp-url': 'http://127.0.0.1:1', site: path.join(source, 'site'), source, out: path.join(source, 'eval'), 'wp-cli': 'true' });
+  for (const [url, name] of [
+    ['https://ellenbauer37.wixsite.com/my-site-2/', 'ellenbauer37.wixsite.com-my-site-2'],
+    ['https://Example.com/Shop/', 'example.com-shop'],
+    ['https://example.com/', 'example.com'],
+  ]) {
+    await t.test(`${url} -> ${name}/`, async () => {
+      const { source, root } = capture(({ producer, ...r }) => r, name);
+      await assert.rejects(evaluation(url, source), (error) => {
+        assert.match(error.message, /^capture_producer_missing: /);
+        assert.ok(error.message.includes(path.join(root, 'capture-receipt.json')), error.message);
+        return true;
+      });
+    });
+  }
+
+  await t.test('a capture laid out as <hostname>/ by an earlier pass is still read', async () => {
+    const { source, root } = capture(({ producer, ...r }) => r, 'ellenbauer37.wixsite.com');
+    await assert.rejects(evaluation('https://ellenbauer37.wixsite.com/my-site-2/', source), (error) => {
+      assert.match(error.message, /^capture_producer_missing: /);
+      assert.ok(error.message.includes(path.join(root, 'capture-receipt.json')), error.message);
+      return true;
+    });
+  });
+
+  await t.test('the shell steps link the capture under the same name', () => {
+    const run = spawnSync(process.execPath, [new URL('../capture-dir.mjs', import.meta.url).pathname, 'https://ellenbauer37.wixsite.com/my-site-2/'], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, 'ellenbauer37.wixsite.com-my-site-2\n');
   });
 });
