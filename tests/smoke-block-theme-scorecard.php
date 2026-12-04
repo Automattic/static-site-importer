@@ -12,6 +12,7 @@ require_once __DIR__ . '/../includes/class-static-site-importer-interaction-inve
 require_once __DIR__ . '/../includes/class-static-site-importer-stylesheet-diagnostics.php';
 foreach ( array( 'report-diagnostics', 'diagnostic-loss-classes', 'visual-parity-oracle' ) as $ssi_class ) { require_once __DIR__ . '/../includes/class-static-site-importer-' . $ssi_class . '.php'; }
 function get_post( $id ) { return $GLOBALS['scorecard_posts'][ $id ] ?? null; }
+function get_page_template_slug( $id ) { return $GLOBALS['scorecard_templates'][ $id ] ?? ''; }
 function scorecard_assert( $condition, $message ) { if ( ! $condition ) { throw new RuntimeException( $message ); } }
 $root = sys_get_temp_dir() . '/ssi-scorecard-' . bin2hex( random_bytes( 6 ) );
 $header = '<!-- wp:group --><header><!-- wp:navigation {"ref":7} /--></header><!-- /wp:group -->';
@@ -66,7 +67,7 @@ try {
 		scorecard_assert( 0 === $shell['pass_threshold']['retained_shell_areas'], $name . ': retained shell threshold' );
 		$wordpress = array();
 		foreach ( $shell_routes as $id => $route ) {
-			$GLOBALS['scorecard_posts'][ $id + 1 ] = (object) array( 'post_type' => 'page', 'post_content' => $route['post_content'] );
+			$GLOBALS['scorecard_posts'][ $id + 1 ] = (object) array( 'post_type' => 'page', 'post_name' => '', 'post_content' => $route['post_content'] );
 			$wordpress[] = array( 'id' => $id + 1, 'source_path' => $route['route'] );
 		}
 		$import_shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
@@ -94,6 +95,57 @@ try {
 		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'scorecard_context' => array( 'shell_exclusions' => array( 'header' => array( 'page-excluded' ), 'footer' => array( 'page-excluded' ) ) ) ),
 	) )['checks']['shared_shell'];
 	scorecard_assert( 'pass' === $shell['status'], 'Excluded shell-less template passes' );
+	// Reduced import whose shared shell is kept inline in each route's wrapper:
+	// the plan binds it by source path, so its placement lists no template
+	// exclusions. Two legal pages share header and footer; the sign-in page has
+	// neither in its source and renders from a template of its own. Only the
+	// shell extraction's `missing` exclusions say so.
+	$dir = $root . '/source shell-less'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
+	file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
+	foreach ( array( 'index', 'page' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', $template ); }
+	foreach ( array( 'page-shared-auth', 'page-stray' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', '<!-- wp:post-content /-->' ); }
+	$pages = array(
+		11 => array( 'website/privacy/index.html', 'privacy', '' ),
+		12 => array( 'website/cookies/index.html', 'cookies', '' ),
+		13 => array( 'website/sign-in/index.html', 'sign-in', 'page-shared-auth' ),
+		14 => array( 'website/sign-up/index.html', 'sign-up', 'page-shared-auth' ),
+		15 => array( 'website/stray/index.html', 'stray', 'page-stray' ),
+	);
+	$wordpress = array();
+	foreach ( $pages as $id => list( $source_path, $slug, $page_template ) ) {
+		$GLOBALS['scorecard_posts'][ $id ]     = (object) array( 'post_type' => 'page', 'post_name' => $slug, 'post_content' => '<!-- wp:paragraph --><p>' . $slug . '</p><!-- /wp:paragraph -->' );
+		$GLOBALS['scorecard_templates'][ $id ] = $page_template;
+		$wordpress[]                           = array( 'id' => $id, 'source_path' => $source_path );
+	}
+	$extracted = static fn( string $area, array $missing ): array => array(
+		'code'       => 'wordpress_site_plan_shell_extracted',
+		'area'       => $area,
+		'exclusions' => array_map( static fn( string $path ): array => array( 'source_path' => $path, 'reason' => 'missing' ), $missing ),
+	);
+	foreach ( array(
+		'both sign-in routes lack the shell' => array( array( 'website/sign-in/index.html', 'website/sign-up/index.html' ), array( 'page-stray' ) ),
+		'one sign-in route lacks the shell'  => array( array( 'website/sign-in/index.html' ), array( 'page-shared-auth', 'page-stray' ) ),
+	) as $name => list( $missing, $expected_missing ) ) {
+		$shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
+			'diagnostics'             => array( $extracted( 'header', $missing ), $extracted( 'footer', $missing ) ),
+			'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => $wordpress ),
+		) )['checks']['shared_shell'];
+		scorecard_assert( $expected_missing === $shell['measured']['templates_missing_shell'], $name . ': templates missing shell ' . json_encode( $shell['measured']['templates_missing_shell'] ) );
+		scorecard_assert( 'fail' === $shell['status'], $name . ': a template whose routes carry the shell in source still fails' );
+	}
+	// Only the area the source lacks is exempt.
+	$shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
+		'diagnostics'             => array( $extracted( 'header', array( 'website/sign-in/index.html', 'website/sign-up/index.html' ) ) ),
+		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => $wordpress ),
+	) )['checks']['shared_shell'];
+	scorecard_assert( array( 'page-shared-auth', 'page-stray' ) === $shell['measured']['templates_missing_shell'], 'A source missing only the header still needs the footer' );
+	unlink( $dir . '/templates/page-stray.html' );
+	unset( $pages[15], $wordpress[4] );
+	$shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
+		'diagnostics'             => array( $extracted( 'header', array( 'website/sign-in/index.html', 'website/sign-up/index.html' ) ), $extracted( 'footer', array( 'website/sign-in/index.html', 'website/sign-up/index.html' ) ) ),
+		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => array_values( $wordpress ) ),
+	) )['checks']['shared_shell'];
+	scorecard_assert( 'pass' === $shell['status'], 'A template serving only source shell-less routes passes: ' . json_encode( $shell['measured'] ) );
 	$good = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', $routes, $context );
 	foreach ( $good['checks'] as $name => $check ) { scorecard_assert( 'pass' === $check['status'], 'Good theme: ' . $name ); }
 	scorecard_assert( 1 === $good['checks']['navigation']['measured']['navigation_blocks_with_ref'], 'Navigation in part measured once' );
