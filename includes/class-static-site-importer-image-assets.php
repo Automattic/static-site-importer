@@ -256,8 +256,10 @@ final class Static_Site_Importer_Image_Assets {
 				return 'media_library';
 			}
 		}
-		// The compiler proves a resource no plan member references; it has no write.
-		if ( 'none' === ( $asset['destination'] ?? '' ) && empty( $asset['consumers'] ) ) {
+		// The compiler proves a resource no plan member references; it has no
+		// write. A resource the compiler refuses to carry has no plan row at
+		// all, so nothing in the plan consumes it either.
+		if ( array() === $asset || ( 'none' === ( $asset['destination'] ?? '' ) && empty( $asset['consumers'] ) ) ) {
 			return 'none';
 		}
 		return 'theme';

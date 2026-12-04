@@ -55,6 +55,9 @@ $image = current( array_filter( $extracted['records'], static fn( array $record 
 $font  = current( $fonts );
 foreach ( array(
 	array( $image, array( 'destination' => 'none', 'consumers' => array() ), 'none' ),
+	// A resource the compiler refuses to carry, such as an animated SVG, has no plan row.
+	array( $image, array(), 'none' ),
+	array( $font, array(), 'theme' ),
 	array( $image, array( 'destination' => 'none', 'consumers' => array( array( 'kind' => 'stylesheet' ) ) ), 'theme' ),
 	array( $font, array( 'destination' => 'none', 'consumers' => array() ), 'theme' ),
 ) as [ $record, $asset, $expected ] ) {
