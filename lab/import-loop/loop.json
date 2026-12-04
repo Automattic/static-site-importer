@@ -242,6 +242,7 @@
         "max-attempts": 2,
         "provider-evidence": "{{item.provider_evidence}}",
         "gate-input": "{{item.gate_inputs}}",
+        "gate-env": "{{item.gate_env}}",
         "gate-env-from": "PLAYWRIGHT_BROWSERS_PATH=HOME/.cache/ms-playwright",
         "gate-toolchain": [
           "node",
