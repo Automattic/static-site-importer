@@ -1005,12 +1005,18 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		$updated = wp_update_post( $before['post'], true );
 		if ( is_wp_error( $updated ) ) {
 			$failures[] = 'product_restore_failed'; }
-		foreach ( get_post_meta( $product_id ) as $key => $_ ) {
+		// Only keys whose stored values changed are rewritten; the rest already
+		// hold their snapshot values.
+		$current = get_post_meta( $product_id );
+		foreach ( array_diff_key( $current, $before['meta'] ) as $key => $_ ) {
 			delete_post_meta( $product_id, $key ); }
 		// get_post_meta() returns stored values still serialized; add_post_meta()
 		// would serialize them again, turning array meta such as
 		// `_product_attributes` into a string.
 		foreach ( $before['meta'] as $key => $values ) {
+			if ( ( $current[ $key ] ?? null ) === $values ) {
+				continue; }
+			delete_post_meta( $product_id, $key );
 			foreach ( $values as $value ) {
 				add_post_meta( $product_id, $key, maybe_unserialize( $value ) ); }
 		}
