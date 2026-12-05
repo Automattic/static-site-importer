@@ -42,6 +42,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
 import { isEntry } from './entry.mjs';
+import { TOOLS_PATHS } from './tools-paths.mjs';
 import { costSummary, formatCost } from './cost.mjs';
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'budget_exhausted']);
@@ -142,7 +143,7 @@ function changesSince(chain, runs, repo) {
     if (issue.comments.some((c) => Date.parse(c.createdAt) > since && isGuidance(c.body))) { changes.push(`guidance on ${url}`); guided = true; }
   }
   execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
-  const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', 'lab/import-loop'], { encoding: 'utf8' }).trim().split(' ');
+  const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }).trim().split(' ');
   if (Number(tools[0]) * 1000 > since) { changes.push(`loop tools changed (${tools[1]})`); tooled = true; }
   const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
   const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;

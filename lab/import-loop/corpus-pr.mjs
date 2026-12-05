@@ -16,7 +16,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
-import { TOOLS_PATH, toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
+import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
+import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 
@@ -108,7 +109,7 @@ async function main() {
   for (const { name, repo, pr, tools } of pending) {
     if (heads.length >= max) break;
     const base = name === 'blocks-engine' ? trunk : bases[name];
-    const dir = mergedHead({ repo: name }, pr, { clone: clone(name), candidate: tools ? { paths: [TOOLS_PATH] } : repo.candidate, base, work });
+    const dir = mergedHead({ repo: name }, pr, { clone: clone(name), candidate: tools ? { paths: TOOLS_PATHS } : repo.candidate, base, work });
     // A head that conflicts with its base cannot ship as is; GitHub reports that conflict itself.
     if (!fs.existsSync(dir)) { log(pr.url, 'conflicts with its base; skipped'); continue; }
     const verdict = { failing: [], reasons: [] };
