@@ -389,12 +389,15 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 		foreach ( Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $plan ) as $source_path => $document ) {
 			$page                  = $plan[ $document['group'] ][ $document['index'] ];
 			$pages[ $source_path ] = (string) ( $page['resolved_block_markup'] ?? '' );
-			// A listing page is its product category; a template listing is
-			// the catalog archive itself.
+			// A listing page is its product category, named by the heading it
+			// shows over its products; a template listing is the catalog
+			// archive itself.
 			if ( 'pages' === $document['group'] ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Read the heading in standalone producer consumers too.
+				$heading                    = 1 === preg_match( '/<h1\b[^>]*>(.*?)<\/h1>/is', $pages[ $source_path ], $match ) ? trim( html_entity_decode( strip_tags( $match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '';
 				$categories[ $source_path ] = array(
 					// WordPress term names hold at most 200 characters.
-					'name' => trim( mb_substr( (string) ( $page['title'] ?? '' ), 0, 200 ) ),
+					'name' => trim( mb_substr( '' !== $heading ? $heading : (string) ( $page['title'] ?? '' ), 0, 200 ) ),
 					'slug' => (string) ( $page['slug'] ?? '' ),
 				);
 			}
