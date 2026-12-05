@@ -27,6 +27,17 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	private const COMING_SOON_OPTION = 'woocommerce_coming_soon';
 
 	/**
+	 * Category term IDs resolved during one seed() run, keyed by parent scope and name.
+	 *
+	 * Every term write invalidates the term query cache, so term_exists() reaches the
+	 * database for each product. Its answer is the lowest matching term ID, which later
+	 * inserts cannot change, so a resolved ID holds for the rest of the run.
+	 *
+	 * @var array<string, int>|null
+	 */
+	private static ?array $category_term_ids = null;
+
+	/**
 	 * Return the WooCommerce simple-product adapter definition.
 	 *
 	 * @return array<string,mixed>
@@ -297,67 +308,72 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			),
 		);
 
-		$currencies = array();
-		foreach ( $products as $product ) {
-			$existing = get_page_by_path( sanitize_title( self::string_value( $product, 'slug' ) ), OBJECT, 'product' );
-			if ( $existing instanceof WP_Post && 'product' !== $existing->post_type ) {
-				$existing = null;
-			}
-			$existing_id = $existing instanceof WP_Post ? (int) $existing->ID : 0;
-			$conflict    = $existing_id ? self::ownership_conflict( $existing_id ) : '';
-			if ( '' !== $conflict ) {
-				$row = array(
-					'slug'   => self::string_value( $product, 'slug' ),
-					'name'   => self::string_value( $product, 'name' ),
-					'status' => 'skipped',
-					'reason' => $conflict,
-				);
-			} else {
-				$before = $existing_id ? self::product_state( $existing_id ) : null;
-				if ( is_array( $before ) ) {
-					$report['rollback'][ $existing_id ] = $before;
+		$currencies              = array();
+		self::$category_term_ids = array();
+		try {
+			foreach ( $products as $product ) {
+				$existing = get_page_by_path( sanitize_title( self::string_value( $product, 'slug' ) ), OBJECT, 'product' );
+				if ( $existing instanceof WP_Post && 'product' !== $existing->post_type ) {
+					$existing = null;
 				}
-				$row = self::seed_product( $product, $existing_id, $report['rollback']['created_terms'], $before, $args, $report['rollback']['created_attachments'], $report['rollback']['created_product_attributes'], $report['rollback']['created_variations'] );
-			}
-			$row['source_route'] = (string) ( $product['source_route'] ?? '/products/' . self::string_value( $product, 'slug' ) );
-			if ( is_scalar( $product['source_id'] ?? null ) && '' !== (string) $product['source_id'] ) {
-				$row['source_id'] = (string) $product['source_id'];
-			}
-			$report['products'][] = $row;
-			$document             = self::whole_page_document( $product, $args );
-			if ( is_array( $document ) && in_array( $row['status'] ?? '', array( 'created', 'updated' ), true ) ) {
-				// Include resolved Media Library URLs as well as captured image URLs.
-				$field_data     = $product;
-				$seeded_product = function_exists( 'wc_get_product' ) ? wc_get_product( $row['id'] ) : null;
-				if ( is_object( $seeded_product ) && function_exists( 'wp_get_attachment_url' ) ) {
-					foreach ( array_merge( array( $seeded_product->get_image_id() ), $seeded_product->get_gallery_image_ids() ) as $attachment_id ) {
-						$url = wp_get_attachment_url( $attachment_id );
-						if ( is_string( $url ) && '' !== $url ) {
-							$field_data['images'][] = array( 'src' => $url );
+				$existing_id = $existing instanceof WP_Post ? (int) $existing->ID : 0;
+				$conflict    = $existing_id ? self::ownership_conflict( $existing_id ) : '';
+				if ( '' !== $conflict ) {
+					$row = array(
+						'slug'   => self::string_value( $product, 'slug' ),
+						'name'   => self::string_value( $product, 'name' ),
+						'status' => 'skipped',
+						'reason' => $conflict,
+					);
+				} else {
+					$before = $existing_id ? self::product_state( $existing_id ) : null;
+					if ( is_array( $before ) ) {
+						$report['rollback'][ $existing_id ] = $before;
+					}
+					$row = self::seed_product( $product, $existing_id, $report['rollback']['created_terms'], $before, $args, $report['rollback']['created_attachments'], $report['rollback']['created_product_attributes'], $report['rollback']['created_variations'] );
+				}
+				$row['source_route'] = (string) ( $product['source_route'] ?? '/products/' . self::string_value( $product, 'slug' ) );
+				if ( is_scalar( $product['source_id'] ?? null ) && '' !== (string) $product['source_id'] ) {
+					$row['source_id'] = (string) $product['source_id'];
+				}
+				$report['products'][] = $row;
+				$document             = self::whole_page_document( $product, $args );
+				if ( is_array( $document ) && in_array( $row['status'] ?? '', array( 'created', 'updated' ), true ) ) {
+					// Include resolved Media Library URLs as well as captured image URLs.
+					$field_data     = $product;
+					$seeded_product = function_exists( 'wc_get_product' ) ? wc_get_product( $row['id'] ) : null;
+					if ( is_object( $seeded_product ) && function_exists( 'wp_get_attachment_url' ) ) {
+						foreach ( array_merge( array( $seeded_product->get_image_id() ), $seeded_product->get_gallery_image_ids() ) as $attachment_id ) {
+							$url = wp_get_attachment_url( $attachment_id );
+							if ( is_string( $url ) && '' !== $url ) {
+								$field_data['images'][] = array( 'src' => $url );
+							}
 						}
 					}
+					$claim                          = array_intersect_key( $document, array_flip( array( 'source_path', 'source_route', 'page_reconciliation_identity', 'declaration_reconciliation_identity', 'entity_id' ) ) );
+					$report['whole_page_results'][] = $claim + array(
+						'schema'               => Static_Site_Importer_Whole_Page_Handoff::SCHEMA,
+						'status'               => 'committed',
+						'destination_post_id'  => $row['id'],
+						'post_type'            => 'product',
+						// The product keeps its own description; its single template serves the page.
+						'document_destination' => 'template',
+						'product_data'         => $field_data,
+					);
 				}
-				$claim                          = array_intersect_key( $document, array_flip( array( 'source_path', 'source_route', 'page_reconciliation_identity', 'declaration_reconciliation_identity', 'entity_id' ) ) );
-				$report['whole_page_results'][] = $claim + array(
-					'schema'               => Static_Site_Importer_Whole_Page_Handoff::SCHEMA,
-					'status'               => 'committed',
-					'destination_post_id'  => $row['id'],
-					'post_type'            => 'product',
-					// The product keeps its own description; its single template serves the page.
-					'document_destination' => 'template',
-					'product_data'         => $field_data,
-				);
-			}
 
-			$status = $row['status'] ?? 'error';
-			if ( in_array( $status, array( 'created', 'updated' ), true ) && isset( $product['currency'] ) ) {
-				$currencies[] = self::string_value( $product, 'currency' );
+				$status = $row['status'] ?? 'error';
+				if ( in_array( $status, array( 'created', 'updated' ), true ) && isset( $product['currency'] ) ) {
+					$currencies[] = self::string_value( $product, 'currency' );
+				}
+				if ( isset( $report['counts'][ $status ] ) ) {
+					++$report['counts'][ $status ];
+				} else {
+					++$report['counts']['error'];
+				}
 			}
-			if ( isset( $report['counts'][ $status ] ) ) {
-				++$report['counts'][ $status ];
-			} else {
-				++$report['counts']['error'];
-			}
+		} finally {
+			self::$category_term_ids = null;
 		}
 		if ( $report['counts']['created'] + $report['counts']['updated'] > 0 ) {
 			$report['store_visibility'] = self::publish_fresh_store();
@@ -1448,6 +1464,10 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	 * @return int|WP_Error
 	 */
 	private static function ensure_category_id( string $category_name, array &$created_terms, ?int $parent_id = null ) {
+		$key = ( null === $parent_id ? '*' : (string) $parent_id ) . "\0" . $category_name;
+		if ( isset( self::$category_term_ids[ $key ] ) ) {
+			return self::$category_term_ids[ $key ];
+		}
 		/** @var mixed $term */
 		$term    = null === $parent_id ? term_exists( $category_name, 'product_cat' ) : term_exists( $category_name, 'product_cat', $parent_id );
 		$created = false;
@@ -1459,16 +1479,24 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			}
 		}
 		if ( is_int( $term ) && $term > 0 ) {
-			return $term;
+			return self::remember_category_term_id( $key, $term );
 		}
 		if ( is_array( $term ) && isset( $term['term_id'] ) && is_scalar( $term['term_id'] ) && (int) $term['term_id'] > 0 ) {
 			$term_id = (int) $term['term_id'];
 			if ( $created ) {
 				$created_terms[] = $term_id;
 			}
-			return $term_id;
+			return self::remember_category_term_id( $key, $term_id );
 		}
 		return new WP_Error( 'static_site_importer_product_category_create_failed', 'WooCommerce product category could not be created.' );
+	}
+
+	/** Remember a resolved category term ID while a seed() run is active. */
+	private static function remember_category_term_id( string $key, int $term_id ): int {
+		if ( null !== self::$category_term_ids ) {
+			self::$category_term_ids[ $key ] = $term_id;
+		}
+		return $term_id;
 	}
 
 	/** @return true|WP_Error */
