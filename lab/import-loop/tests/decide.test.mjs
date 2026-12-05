@@ -79,9 +79,9 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     const linking = tools('Closes #3597', [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: `Blocks ${issue.url}.` }]);
     const unrelated = tools('Closes #3590', [{ url: 'https://github.com/Automattic/static-site-importer/issues/3590', body: 'Another check.' }]);
     for (const [name, comments, pulls, expected] of [
-      ['accepted, then a linking tools PR, re-cooks', accepted, [linking], { type: 'cook' }],
+      ['accepted, then a linking tools PR, reopens the design decision', accepted, [linking], { type: 'design', reason: 'a tools fix reopened the design decision', round: 2 }],
       ['accepted, then an unrelated tools PR, stays excepted', accepted, [unrelated], { type: 'except', reason: 'accepted by design round' }],
-      ['failed rounds, then a linking tools PR, re-cooks', failed, [linking], { type: 'cook' }],
+      ['failed rounds, then a linking tools PR, reopens the design decision', failed, [linking], { type: 'design', reason: 'a tools fix reopened the design decision', round: 3 }],
       ['failed rounds, then an unrelated tools PR, stays excepted', failed, [unrelated], { type: 'except', reason: '2 design rounds failed' }],
     ]) await t.test(name, () => {
       const history = cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(issue.url, pulls)), site);

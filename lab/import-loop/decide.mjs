@@ -57,6 +57,8 @@ const table = {
     [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
     [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
     [toolsLane, () => ({ type: 'tools_cook', gate: 'tools' })],
+    // A tools fix reopened a design decision: the next Cook is a design round.
+    [(_, f) => f.history.reopened, (_, f) => design('a tools fix reopened the design decision', f)],
     [(_, f) => f.needsInformation, (_, f) => design(`${f.stopped.terminal} without new information`, f)],
     [(_, f) => f.history.failed >= f.cookCap, (_, f) => design(`${f.history.failed} failed or unimproved merged Cooks since guidance`, f)],
     [() => true, () => ({ type: 'cook' })],

@@ -272,7 +272,7 @@ reroutes to the importer's product lane.
 | Linked PR not refuted | `confirm_existing` |
 | Issue already scheduled or pass Cook budget spent | `wait` |
 | Unmeasured blocker | `tools_cook` with the same-import tools gate |
-| Latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
+| A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
 
 A new fact is trusted guidance posted after the stop, new bisect attribution,
@@ -293,9 +293,14 @@ change counts as guidance for the issues it links: a trusted, same-repository St
 Importer pull request that changed a loop tools path (see
 [Tools self-repair](#tools-self-repair)) and links the excepted
 issue (its URL, `owner/repo#N`, or same-repository `#N`) in its body or in the
-body of an issue it closes. At its merge time the issue's failed-Cook and
-design-round counts reset and any accept or reroute is cleared, so the next
-pass cooks the finding again (`toolsFixNotes` in `lib.mjs`). A tools change
+body of an issue it closes. At its merge time the lift reopens the design
+decision: the issue's failed-Cook count resets and any accept or reroute is
+cleared, but the site's design rounds and their scopes stay
+(`toolsFixNotes` and `cookHistory` in `lib.mjs`). The next pass opens a design
+round on that site (`a tools fix reopened the design decision`) instead of a
+plain Cook, so a Cook that re-checks against the fixed check and still reports
+`Decision: accept` re-establishes the exception at the next triage, and a real
+fix lands as usual. Only guidance resets the design-round count. A tools change
 that links no excepted issue leaves every exception in place, so a fixed check
 re-arms only the findings whose evidence it touched.
 
