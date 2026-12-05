@@ -166,11 +166,14 @@ export function captureCoverageFindings(receipt, templateReport) {
   const missing = (receipt.discoveryDiagnostics || []).filter(({ code }) => missingRouteCodes.has(code));
   const missingKeys = new Set(missing.map(({ url }) => sourceKey(url)));
   const held = new Set((receipt.routes || []).filter(({ url }) => url).map(({ url }) => sourceKey(url)));
+  // A member the capture recorded as a redirect alias is held as its canonical route.
+  const canonicalOf = new Map((receipt.duplicateRoutes || []).filter(({ url, canonicalUrl }) => url && canonicalUrl)
+    .map(({ url, canonicalUrl }) => [sourceKey(url), sourceKey(canonicalUrl)]));
   const groups = templateReport?.groups || [];
   const groupByMember = new Map(groups.flatMap((group) => group.members.map((url) => [sourceKey(url), group])));
   // The receipt's selection counts describe admission, not successful capture.
   const represented = new Set(groups.filter(({ members }) => members.some((url) => {
-    const key = sourceKey(url);
+    const key = canonicalOf.get(sourceKey(url)) ?? sourceKey(url);
     return held.has(key) && !derived.has(key) && !missingKeys.has(key);
   })).map(({ id }) => id));
   const unmatched = [], uncompared = [];

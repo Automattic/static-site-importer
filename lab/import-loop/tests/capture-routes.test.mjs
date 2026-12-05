@@ -40,6 +40,14 @@ test('template sampling advises only for members with a captured representative'
   const uncovered = { ...receipt, routes: receipt.routes.filter(({ url }) => url !== first) };
   assert.deepEqual(captureCoverageFindings(uncovered, groups).map(({ check }) => severityOf(check)), ['blocker']);
 
+  // A representative the capture recorded as a redirect alias is represented by
+  // the canonical route it holds; an alias of a route it does not hold is not.
+  const alias = 'https://example.com/products';
+  const aliased = { ...receipt, routes: receipt.routes.map((row) => (row.url === home ? { ...row, url: alias } : row)), duplicateRoutes: [{ url: home, canonicalUrl: alias, path: 'website/index.html' }] };
+  assert.deepEqual(captureCoverageFindings(aliased, groups).map(({ check }) => check), ['capture_routes_uncompared']);
+  const dangling = { ...aliased, routes: aliased.routes.filter(({ url }) => url !== alias) };
+  assert.deepEqual(captureCoverageFindings(dangling, groups).find(({ check }) => check === 'capture_routes_omitted').evidence.template_groups, ['template-1']);
+
   const failed = { ...receipt, discoveryDiagnostics: [...receipt.discoveryDiagnostics,
     { code: 'route_capture_failed', url: third, reason: 'Navigation timed out' },
     { code: 'route_not_found', url: 'https://example.com/gone', reason: 'HTTP 404' },
