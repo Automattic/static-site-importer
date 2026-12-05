@@ -61,6 +61,17 @@ function checkChromium() {
   }
 }
 
+// The loop never runs a global `studio`: ask studio.sh, which resolves the
+// loop's Studio CLI (IMPORT_LOOP_STUDIO, else <checkout>/.studio-cli) and names
+// the remedy when it is absent.
+function checkStudio() {
+  // --json suppresses Studio's networked update notifier, even for --version.
+  const result = run('bash', [join(root, 'lab/import-loop/studio.sh'), '--version', '--json', '--avoid-telemetry']);
+  const found = result.status === 0 ? `${result.stdout}\n${result.stderr}`.match(versionPattern)?.[1] ?? null : null;
+  const stderr = result.stderr?.trim() || result.error?.message || 'install bash';
+  return reportTool('studio', found, stderr.match(/^studio_missing: [^;]*; (.*)$/m)?.[1] ?? stderr, '2.4.0');
+}
+
 console.log('Required (measure and file findings)');
 const nodeFloor = floor(engines.node) ?? '24';
 const npmVersion = toolVersion('npm');
@@ -69,8 +80,7 @@ const ghAuthenticated = ghVersion && run('gh', ['auth', 'status', '--hostname', 
 const npmInstalled = statSync(join(root, 'node_modules'), { throwIfNoEntry: false })?.isDirectory();
 const composerInstalled = existsSync(join(root, 'vendor/autoload.php'));
 const required = [
-  // --json suppresses Studio's networked update notifier, even for --version.
-  reportTool('studio', toolVersion('studio', ['--version', '--json', '--avoid-telemetry']), 'npm install -g wp-studio', '2.4.0'),
+  checkStudio(),
   reportTool('php', toolVersion('php'), 'brew install php', floor(requirements.php)),
   reportTool('composer', toolVersion('composer', ['--version', '--no-plugins']), 'brew install composer', floor(engines.composer)),
   reportTool('node', process.versions.node, `nvm install ${nodeFloor}`, nodeFloor),
