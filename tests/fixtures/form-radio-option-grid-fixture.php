@@ -20,9 +20,12 @@ if ( ! is_readable( $transformer ) ) {
 }
 require_once $transformer;
 
-// The reduced page, verbatim: a two-track option group whose labels are the choice tiles.
-$css  = 'body{margin:0;font-family:Arial,sans-serif;font-size:16px;line-height:1.5}input,button{font:inherit}'
-	. '.fs{border:0;margin:0;padding:0}.fs legend{font-size:14px;margin-bottom:10px}'
+// The reduced page, verbatim: a two-track option group whose labels are the choice
+// tiles. `boxed` gives the fieldset a box of its own (#3624): the provider fieldset
+// takes the source fieldset's box, so the tiles sit inside it once.
+$fieldset_box = 'boxed' === ( $argv[1] ?? '' ) ? 'border:3px solid #658363;margin:0 0 6px;padding:14px' : 'border:0;margin:0;padding:0';
+$css          = 'body{margin:0;font-family:Arial,sans-serif;font-size:16px;line-height:1.5}input,button{font:inherit}'
+	. '.fs{' . $fieldset_box . '}.fs legend{font-size:14px;margin-bottom:10px}'
 	. '.opts{display:grid;grid-template-columns:1fr 1fr;gap:9px}'
 	. '.opts label{display:flex;align-items:center;gap:9px;min-height:49px;padding:10px 12px;border:1px solid #d1dacc;border-radius:9px;position:relative;color:#53634f}'
 	. '.opts label span{flex:1}.opts label.selected{background:#eaf1e5;border-color:#658363;color:#244e37}'
