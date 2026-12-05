@@ -82,7 +82,10 @@ const findReport = (dir) => {
 };
 
 // Pending reasons that name the source side compare could not prove.
-const SOURCE_PENDING = [['source_unobserved', /\bSource observation missing or ambiguous\b/], ['source_unready', /\bSource evidence unready\b/]];
+const SOURCE_UNOBSERVED = /\bSource observation missing or ambiguous\b/;
+const SOURCE_UNREADY = /\bSource evidence unready\b/;
+const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
+const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
 // One per-class report per cell: deduplicated failure strings are the count,
 // so a fix that clears some instances moves the finding before the class is
@@ -110,20 +113,27 @@ export const parityCellReports = (cell) => {
   // A cell whose source side was never frozen (the capture's reference holds
   // no single observation for it) is unmeasured on the source; the
   // materializer cannot prove a cell against nothing.
-  // A source replay whose images or fonts never became ready is the same:
-  // compare could not prove the reference, so the import is unmeasured there.
-  const source = SOURCE_PENDING.map(([subject, pattern]) => {
-    const reasons = (cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason));
-    return reasons.length ? { measured: false, subject, evidence: { route: cell.route, reasons: [...new Set(reasons)] } } : null;
-  }).filter(Boolean);
-  if (!classes.size && source.length) return [source[0]];
+  const unobservedReasons = pendingReasons(cell, SOURCE_UNOBSERVED);
+  const unobserved = unobservedReasons.length ? { measured: false, subject: 'source_unobserved', evidence: { route: cell.route, reasons: unobservedReasons } } : null;
+  // A source replay compare could not make ready (images or fonts pending,
+  // motion disagreeing with the capture, a reference over its budget) is a
+  // measurement: compare proved the frozen source does not reproduce on that
+  // profile. That is the capture's finding, owned by the compare client and
+  // counted under visual_parity's measurement (sdnunca /about/@768, #3546).
+  const unreadyReasons = pendingReasons(cell, SOURCE_UNREADY);
+  const unready = unreadyReasons.length ? {
+    stage: 'capture', check: 'capture_source_unready', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'source_unready',
+    evidence: { route: cell.route, profiles: [...new Set((cell.pending || []).filter((p) => SOURCE_UNREADY.test(String(p.reason || ''))).map((p) => p.profile ?? null))], reasons: unreadyReasons },
+  } : null;
+  const source = [unobserved, unready].filter(Boolean);
+  if (!classes.size && source.length) return source;
   if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
   const reports = [...classes.values()].map(({ owner_repo, subject, failures }) => ({ owner_repo, subject, evidence: { count: failures.length, failures } }));
   // A cell where one profile scored (with failures) and another is still
   // pending keeps its classes. A pending profile whose source side compare
-  // could not prove is unmeasured on the source, for that structural reason;
-  // only pending evidence nothing explains is the cell's pending_scores.
-  const unexplained = (cell.pending || []).filter((p) => !SOURCE_PENDING.some(([, pattern]) => pattern.test(String(p.reason || ''))));
+  // could not prove carries that structural reason; only pending evidence
+  // nothing explains is the cell's pending_scores.
+  const unexplained = (cell.pending || []).filter((p) => !SOURCE_PENDING.some((pattern) => pattern.test(String(p.reason || ''))));
   if (!cell.verified && unexplained.length) reports.push({ measured: false, subject: 'pending_scores', evidence: unexplained });
   return [...reports, ...source];
 };

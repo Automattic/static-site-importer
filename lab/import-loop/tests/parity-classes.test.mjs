@@ -77,23 +77,34 @@ test('a route the imported site answers with 404 is the importer\'s route_missin
   assert.deepEqual(reports, [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: '/privacy-policy/', reasons: [reason] } }]);
 });
 
-test('a cell compare could not prove on the source is unmeasured', () => {
-  for (const [subject, reason] of [
-    ['source_unobserved', 'Error: Source observation missing or ambiguous'],
-    ['source_unready', 'Error: Source evidence unready: source images pending or failed, source fonts pending or failed'],
-  ]) {
-    const reports = parityCellReports(cell([], { route: '/menu/', pending: [{ state: 'baseline', reason }, { state: 'baseline', reason }] }));
-    assert.deepEqual(reports, [{ measured: false, subject, evidence: { route: '/menu/', reasons: [reason] } }]);
-  }
+test('a cell whose source was never observed is unmeasured', () => {
+  const reason = 'Error: Source observation missing or ambiguous';
+  const reports = parityCellReports(cell([], { route: '/menu/', pending: [{ state: 'baseline', reason }, { state: 'baseline', reason }] }));
+  assert.deepEqual(reports, [{ measured: false, subject: 'source_unobserved', evidence: { route: '/menu/', reasons: [reason] } }]);
 });
 
-test('a scored profile beside a source-unready profile reports source_unready, not pending_scores (sdnunca /about/@768, #3545)', () => {
-  const reason = 'Error: Source evidence unready: reference observation exceeded its budget';
+// Compare proved the source replay does not reproduce the frozen capture: a
+// measured capture finding for the compare client, under visual_parity's
+// measurement, not an unmeasured gap.
+const unready = (route, profiles, reasons) => ({
+  stage: 'capture', check: 'capture_source_unready', measurement: 'visual_parity', owner_repo: 'data-liberation-agent', subject: 'source_unready',
+  evidence: { route, profiles, reasons },
+});
+
+test('a cell compare could not make ready on the source is the capture\'s measured finding', () => {
+  const reason = 'Error: Source evidence unready: source images pending or failed, source fonts pending or failed';
+  const reports = parityCellReports(cell([], { route: '/menu/', pending: [{ state: 'baseline', profile: 'desktop', reason }, { state: 'baseline', profile: 'mobile', reason }] }));
+  assert.deepEqual(reports, [unready('/menu/', ['desktop', 'mobile'], [reason])]);
+  assert.equal(reports.some((r) => r.measured === false), false);
+});
+
+test('a scored profile beside a source-unready profile measures the cell (sdnunca /about/@768, #3545, #3546)', () => {
+  const reason = 'Error: Source evidence unready: source motion disagrees with capture';
   const region = 'pixel region 0,144 96x576 (24 tiles) in div';
   const pending = { stage: 'materialization', route: '/about/', viewport: 768, state: 'baseline', profile: 'mobile', reason };
   const reports = parityCellReports(cell([score([region])], { route: '/about/', width: 768, pending: [pending], verified: false }));
-  assert.deepEqual(reports.map((r) => [r.subject, r.measured ?? true]), [['pixel_region:div', true], ['source_unready', false]]);
-  assert.deepEqual(reports[1].evidence, { route: '/about/', reasons: [reason] });
+  assert.deepEqual(reports.map((r) => [r.subject, r.measured ?? true]), [['pixel_region:div', true], ['source_unready', true]]);
+  assert.deepEqual(reports[1], unready('/about/', ['mobile'], [reason]));
   // Pending evidence nothing explains still fails closed as pending_scores.
   const other = { ...pending, reason: 'Error: compare crashed' };
   const mixed = parityCellReports(cell([score([region])], { route: '/about/', width: 768, pending: [pending, other], verified: false }));
