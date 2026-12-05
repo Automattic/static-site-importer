@@ -1293,7 +1293,56 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$block['innerBlocks']  = $children;
 		$block['innerContent'] = $slots;
 		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
-		return null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
+		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
+		$fieldset              = self::radio_fieldset_wrapper( $block, $state, $source_children );
+		return null === $fieldset ? $block : self::with_saved_class( $block, self::radio_fieldset_wrapper_class( $state->scope, $fieldset ) );
+	}
+
+	/**
+	 * The hook of a preserved group that kept a source fieldset's classes
+	 * around the provider radio field standing for that fieldset. The provider
+	 * fieldset takes the source box, so the group draws none.
+	 */
+	public static function radio_fieldset_wrapper_class( string $scope, string $fieldset ): string {
+		return Static_Site_Importer_Form_Presentation::layout_node_class( $scope, $fieldset ) . '-destination-fieldset';
+	}
+
+	/**
+	 * The source fieldset a preserved group stands for: the lowest readable
+	 * group holding every radio of a provider radio field that stands for that
+	 * fieldset, carrying the fieldset's source classes. A fieldset with no
+	 * classes leaves no group that draws its box.
+	 *
+	 * @param array<string,mixed>                  $block           Substituted readable group.
+	 * @param Static_Site_Importer_Form_Plan_State $state           Plan state.
+	 * @param array<int,array<string,mixed>>       $source_children The group's readable children before substitution.
+	 */
+	private static function radio_fieldset_wrapper( array $block, Static_Site_Importer_Form_Plan_State $state, array $source_children ): ?string {
+		if ( 'core/group' !== ( $block['blockName'] ?? '' ) || ! is_string( $block['innerContent'][0] ?? null ) ) {
+			return null;
+		}
+		$held = array();
+		foreach ( $source_children as $child ) {
+			$held = array_merge( $held, self::control_indices( $child ) );
+		}
+		$block_classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) );
+		foreach ( $state->radio_option_groups as $position => $group ) {
+			if ( null === ( $group['fieldset'] ?? null ) || ! empty( $group['fieldset_wrapper'] ) || array() !== array_diff( $group['controls'], $held ) ) {
+				continue;
+			}
+			$classes = array();
+			foreach ( $state->form['layout_graph']['nodes'] ?? array() as $node ) {
+				if ( is_array( $node ) && ( $node['id'] ?? null ) === $group['fieldset'] ) {
+					$classes = is_array( $node['source']['classes'] ?? null ) ? $node['source']['classes'] : array();
+				}
+			}
+			if ( array() === $classes || false === $block_classes || array() !== array_diff( $classes, $block_classes ) ) {
+				continue;
+			}
+			$state->radio_option_groups[ $position ]['fieldset_wrapper'] = true;
+			return $group['fieldset'];
+		}
+		return null;
 	}
 
 	/**

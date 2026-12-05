@@ -784,6 +784,7 @@ class Static_Site_Importer_Form_Seeder {
 			$state->radio_option_groups[] = array(
 				'controls' => $members,
 				'row'      => $row,
+				'fieldset' => self::radio_group_fieldset( $state->form, $members ),
 			);
 		}
 		unset( $inner );
@@ -828,14 +829,53 @@ class Static_Site_Importer_Form_Seeder {
 			'destinations'       => array(),
 		);
 		foreach ( $state->radio_option_groups as $group ) {
-			$list = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'] );
-			if ( null !== $list ) {
-				$first                        = $group['controls'][0];
+			$first     = $group['controls'][0];
+			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'] );
+			$box       = null === ( $group['fieldset'] ?? null ) ? array() : self::radio_fieldset_box( $state->form, $group['fieldset'] );
+			$container = array_merge( null === $list ? array() : $list['styles'], $box );
+			if ( array() !== $container ) {
 				$out['control_containers'][]  = array(
 					'index'  => $first,
-					'styles' => $list['styles'],
+					'styles' => $container,
 				);
 				$out['descriptors'][ $first ] = $descriptor();
+			}
+			if ( array() !== $box ) {
+				// The provider fieldset is the source fieldset: it takes the source box,
+				// explicit zeros included, over the provider's own fieldset defaults.
+				// The editor renders the field as one box with no fieldset.
+				$field = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $first );
+
+				$out['descriptors'][ $first ]['destinations'][] = array(
+					'part'       => 'radio_fieldset',
+					'role'       => 'control_container',
+					'selector'   => '.' . $state->scope . ' .' . $field . '-wrap > .jetpack-field-multiple__fieldset',
+					'properties' => array_keys( $box ),
+					'resets'     => array(),
+					'priority'   => 'important',
+					'editor'     => array( 'selector' => '{scope} .' . $field . '.jetpack-field-multiple' ),
+				);
+				if ( ! empty( $group['fieldset_wrapper'] ) ) {
+					// The preserved group that kept the source fieldset's classes would
+					// draw the same box around the provider fieldset a second time.
+					$wrapper = Static_Site_Importer_Form_Readable_Substitution::radio_fieldset_wrapper_class( $state->scope, $group['fieldset'] );
+
+					$out['descriptors'][ $first ]['destinations'][] = array(
+						'part'       => 'radio_fieldset_wrapper',
+						'role'       => 'control_container',
+						'selector'   => '.' . $state->scope . ' .' . $wrapper,
+						'properties' => array(),
+						'resets'     => array(
+							'margin'  => '0',
+							'padding' => '0',
+							'border'  => '0',
+						),
+						'priority'   => 'important',
+						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
+					);
+				}
+			}
+			if ( null !== $list ) {
 				$out['descriptors'][ $first ]['destinations'][] = $list['destination'];
 				if ( ! empty( $group['wrapper'] ) ) {
 					// The preserved row wrapper now holds the whole field: its source
@@ -888,6 +928,83 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * The source fieldset the provider radio field stands for: the labelled
+	 * fieldset (its legend names the field) whose only controls are the
+	 * group's radios. The provider renders that fieldset itself, so its box
+	 * belongs on the provider fieldset (radio_fieldset_box()).
+	 *
+	 * @param array<string,mixed> $form    Producer form.
+	 * @param array<int,int>      $members Source radio control indexes.
+	 */
+	private static function radio_group_fieldset( array $form, array $members ): ?string {
+		$nodes    = is_array( $form['control_topology']['nodes'] ?? null ) ? $form['control_topology']['nodes'] : array();
+		$parents  = array();
+		$controls = array();
+		foreach ( $nodes as $node ) {
+			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
+				$parents[ $node['id'] ] = is_string( $node['parent'] ?? null ) ? $node['parent'] : null;
+				if ( 'control' === ( $node['kind'] ?? null ) && is_int( $node['control'] ?? null ) ) {
+					$controls[ $node['id'] ] = $node['control'];
+				}
+			}
+		}
+		$expected = $members;
+		sort( $expected );
+		foreach ( $nodes as $node ) {
+			if ( ! is_array( $node ) || 'wrapper' !== ( $node['kind'] ?? null ) || 'fieldset' !== ( $node['tag'] ?? null ) || 'labelled_group' !== ( $node['fieldset_semantics'] ?? null ) || ! is_string( $node['id'] ?? null ) ) {
+				continue;
+			}
+			$held = array();
+			foreach ( $controls as $id => $index ) {
+				// Bounded walk: a malformed graph with a parent cycle cannot loop forever.
+				for ( $ancestor = $parents[ $id ] ?? null, $depth = 0; null !== $ancestor && $depth < 64; $ancestor = $parents[ $ancestor ] ?? null, $depth++ ) {
+					if ( $ancestor === $node['id'] ) {
+						$held[] = $index;
+						break;
+					}
+				}
+			}
+			sort( $held );
+			if ( $held === $expected ) {
+				return $node['id'];
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The box (margin, padding, border) the producer reports for a source
+	 * fieldset, explicit zeros included: they override the provider fieldset's
+	 * own defaults.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string              $fieldset Layout node id of the source fieldset.
+	 * @return array<string,string>
+	 */
+	private static function radio_fieldset_box( array $form, string $fieldset ): array {
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( ! is_array( $node ) || ( $node['id'] ?? null ) !== $fieldset || 'fieldset' !== ( $node['source']['tag'] ?? null ) ) {
+				continue;
+			}
+			// The element's presentation states the box as authored; the layout
+			// facts carry its margins and padding when no presentation was captured.
+			foreach ( array( $node['presentation']['styles'] ?? null, $node['layout'] ?? null ) as $facts ) {
+				$box = array();
+				foreach ( is_array( $facts ) ? $facts : array() as $property => $value ) {
+					if ( is_string( $property ) && is_string( $value ) && '' !== trim( $value ) && 1 === preg_match( '/^(?:margin|padding|border)(?:_[a-z_]+)?$/D', $property ) ) {
+						$box[ $property ] = trim( $value );
+					}
+				}
+				$box = array_intersect_key( $box, Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map() );
+				if ( array() !== $box ) {
+					return $box;
+				}
+			}
+		}
+		return array();
 	}
 
 	/**

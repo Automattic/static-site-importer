@@ -9,49 +9,88 @@ import { IMPORTED_THEME_LAYOUT_CSS, editorDocument, frontDocument } from './fixt
 // the preserved source row around the provider field lays out nothing, so the
 // tiles sit side by side in their own tracks on the front end and in the
 // editor, as in the source.
+//
+// The provider fieldset stands for the source fieldset (#3624): it takes the
+// source fieldset's box (padding, border, margin, explicit zeros included)
+// over the provider's own fieldset defaults, and the preserved group that kept
+// the source fieldset's classes draws no second box around it.
 const { chromium } = ( await import( 'playwright' ).catch( () => null ) ) ?? {};
 
 const TOLERANCE = 1;
-const TILES = {
-	source: '.opts > label',
-	front: '.wp-block-jetpack-option',
-	editor: '[data-type="jetpack/option"]',
+const SELECTORS = {
+	source: { tiles: '.opts > label', fieldset: 'fieldset.fs', legend: 'fieldset.fs > legend' },
+	front: { tiles: '.wp-block-jetpack-option', fieldset: 'fieldset.jetpack-field-multiple__fieldset', legend: 'fieldset.jetpack-field-multiple__fieldset > legend' },
+	// The editor renders the radio field as one box with no fieldset or legend.
+	editor: { tiles: '[data-type="jetpack/option"]', fieldset: '[data-type="jetpack/field-radio"]', legend: null },
 };
+const BOX = [ 'top', 'right', 'bottom', 'left' ].flatMap( ( side ) => [ `padding-${ side }`, `margin-${ side }`, `border-${ side }-width`, `border-${ side }-style` ] );
 
-test( 'an option-group grid lays out the provider option tiles side by side', async ( t ) => {
-	assert.ok( chromium, 'Playwright is required; run `npm install`' );
-	assert.ok( existsSync( chromium.executablePath() ), `Playwright Chromium is missing at ${ chromium.executablePath() }; run \`npx playwright install chromium\`` );
-	const form = JSON.parse( execFileSync( 'php', [ 'tests/fixtures/form-radio-option-grid-fixture.php' ], { encoding: 'utf8', env: process.env, maxBuffer: 64 * 1024 * 1024 } ) );
-	const documents = {
+function documentsFor( variant ) {
+	const form = JSON.parse( execFileSync( 'php', [ 'tests/fixtures/form-radio-option-grid-fixture.php', ...( variant ? [ variant ] : [] ) ], { encoding: 'utf8', env: process.env, maxBuffer: 64 * 1024 * 1024 } ) );
+	return {
 		source: `<!doctype html><html><body>${ form.sourceHtml }</body></html>`,
 		front: frontDocument( form, { layoutCss: IMPORTED_THEME_LAYOUT_CSS } ),
 		editor: editorDocument( form, { layoutCss: IMPORTED_THEME_LAYOUT_CSS } ),
 	};
+}
+
+async function measure( page, html, selectors ) {
+	await page.setContent( html );
+	return page.evaluate( ( { selectors: s, box } ) => {
+		const rect = ( node ) => {
+			const r = node.getBoundingClientRect();
+			return { left: r.left, top: r.top, width: r.width };
+		};
+		const column = document.querySelector( 'div[style*="width:576px"]' );
+		const fieldset = document.querySelector( s.fieldset );
+		const legend = s.legend ? document.querySelector( s.legend ) : null;
+		const style = fieldset ? getComputedStyle( fieldset ) : null;
+		return {
+			column: column ? rect( column ) : null,
+			tiles: [ ...document.querySelectorAll( s.tiles ) ].map( rect ),
+			legend: legend ? rect( legend ) : null,
+			box: style ? Object.fromEntries( box.map( ( property ) => [ property, style.getPropertyValue( property ) ] ) ) : null,
+		};
+	}, { selectors, box: BOX } );
+}
+
+test( 'an option-group grid lays out the provider option tiles side by side', async ( t ) => {
+	assert.ok( chromium, 'Playwright is required; run `npm install`' );
+	assert.ok( existsSync( chromium.executablePath() ), `Playwright Chromium is missing at ${ chromium.executablePath() }; run \`npx playwright install chromium\`` );
+	const variants = { reduced: documentsFor( null ), boxed: documentsFor( 'boxed' ) };
 	const browser = await chromium.launch();
 	try {
 		const page = await browser.newPage();
-		for ( const width of [ 390, 768, 1440 ] ) {
-			await page.setViewportSize( { width, height: 900 } );
-			const tiles = {};
-			for ( const [ surface, html ] of Object.entries( documents ) ) {
-				await page.setContent( html );
-				tiles[ surface ] = await page.locator( TILES[ surface ] ).evaluateAll( ( nodes ) => nodes.map( ( node ) => {
-					const rect = node.getBoundingClientRect();
-					return { left: rect.left, top: rect.top, width: rect.width };
-				} ) );
-			}
-			await t.test( `${ width }px`, () => {
-				const [ a, b ] = tiles.source;
-				assert.ok( Math.abs( a.top - b.top ) <= TOLERANCE && Math.abs( a.width - 283.5 ) <= TOLERANCE, `source tiles share a row of 1fr tracks: ${ JSON.stringify( tiles.source ) }` );
-				for ( const surface of [ 'front', 'editor' ] ) {
-					const actual = tiles[ surface ];
-					assert.equal( actual.length, 2, `${ surface }: two option tiles` );
-					const [ first, second ] = actual;
-					assert.ok( Math.abs( first.top - second.top ) <= TOLERANCE, `${ surface }: tiles sit side by side: ${ JSON.stringify( actual ) }` );
-					assert.ok( Math.abs( first.width - a.width ) <= TOLERANCE && Math.abs( second.width - b.width ) <= TOLERANCE, `${ surface }: each tile fills its 1fr track: ${ JSON.stringify( actual ) } vs ${ JSON.stringify( tiles.source ) }` );
-					assert.ok( Math.abs( ( second.left - ( first.left + first.width ) ) - ( b.left - ( a.left + a.width ) ) ) <= TOLERANCE, `${ surface }: the source gap separates the tiles: ${ JSON.stringify( actual ) }` );
+		for ( const [ variant, documents ] of Object.entries( variants ) ) {
+			for ( const width of [ 390, 768, 1440 ] ) {
+				await page.setViewportSize( { width, height: 900 } );
+				const measured = {};
+				for ( const [ surface, html ] of Object.entries( documents ) ) {
+					measured[ surface ] = await measure( page, html, SELECTORS[ surface ] );
 				}
-			} );
+				await t.test( `${ variant } ${ width }px`, () => {
+					const [ a, b ] = measured.source.tiles;
+					assert.ok( Math.abs( a.top - b.top ) <= TOLERANCE, `source tiles share a row: ${ JSON.stringify( measured.source.tiles ) }` );
+					if ( 'reduced' === variant ) {
+						assert.ok( Math.abs( a.width - 283.5 ) <= TOLERANCE, `source tiles fill 1fr tracks: ${ JSON.stringify( measured.source.tiles ) }` );
+					}
+					for ( const surface of [ 'front', 'editor' ] ) {
+						const { tiles: actual, box, column } = measured[ surface ];
+						assert.equal( actual.length, 2, `${ surface }: two option tiles` );
+						const [ first, second ] = actual;
+						assert.ok( Math.abs( first.top - second.top ) <= TOLERANCE, `${ surface }: tiles sit side by side: ${ JSON.stringify( actual ) }` );
+						assert.ok( Math.abs( first.width - a.width ) <= TOLERANCE && Math.abs( second.width - b.width ) <= TOLERANCE, `${ surface }: each tile fills its 1fr track: ${ JSON.stringify( actual ) } vs ${ JSON.stringify( measured.source.tiles ) }` );
+						assert.ok( Math.abs( ( second.left - ( first.left + first.width ) ) - ( b.left - ( a.left + a.width ) ) ) <= TOLERANCE, `${ surface }: the source gap separates the tiles: ${ JSON.stringify( actual ) }` );
+						assert.deepEqual( box, measured.source.box, `${ surface }: the provider fieldset carries the source fieldset box` );
+						assert.ok( Math.abs( ( first.left - column.left ) - ( a.left - measured.source.column.left ) ) <= TOLERANCE, `${ surface }: the fieldset box insets the tiles once: ${ first.left - column.left } vs ${ a.left - measured.source.column.left }` );
+					}
+					// The option grid starts below the legend as in the source. The
+					// editor has no legend: the producer reports no presentation for
+					// it, so its caption typography is not compared here.
+					const { tiles: [ first ], legend } = measured.front;
+					assert.ok( Math.abs( ( first.top - legend.top ) - ( a.top - measured.source.legend.top ) ) <= TOLERANCE, `front: tiles start below the legend as in the source: ${ first.top - legend.top } vs ${ a.top - measured.source.legend.top }` );
+				} );
+			}
 		}
 	} finally {
 		await browser.close();
