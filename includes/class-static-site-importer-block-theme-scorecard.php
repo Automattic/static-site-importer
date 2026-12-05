@@ -85,8 +85,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	/**
 	 * The source's page types as the import's site plan materialized them:
 	 * each plan page's route, post type and slug, the taxonomy archives bound
-	 * to native terms, and the listing routes WordPress serves natively (the
-	 * posts index from Reading settings and provider-owned archives).
+	 * to native terms, and the posts index WordPress serves natively from
+	 * Reading settings. A commerce provider removes its store page types,
+	 * which the commerce scorecard grades.
 	 *
 	 * @param array<string,mixed> $report Finalized import report.
 	 * @return array<string,mixed>
@@ -216,7 +217,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * template of its own (more specific `<slug>-*` templates count too), as
 	 * WordPress's template hierarchy resolves each route against the theme's
 	 * templates. A page type whose routes resolve to a generic fallback
-	 * (`index`, or `single` for products) cannot be edited in one place. A
+	 * (`index`, or `single`) cannot be edited in one place. A
 	 * route the site plan does not name is a page.
 	 *
 	 * @param array<string,string> $templates Theme templates keyed by slug.
@@ -237,7 +238,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		$available = array_values( array_unique( array_merge( array_map( 'strval', array_keys( $templates ) ), $context['registered_templates'] ?? array() ) ) );
-		$paths     = array_merge( array_column( $plan['pages'], 'route' ), array_column( $plan['archives'] ?? array(), 'route' ), array_filter( array( $plan['posts_index'] ?? null, $plan['shop'] ?? null ), 'is_string' ) );
+		$paths     = array_merge( array_column( $plan['pages'], 'route' ), array_column( $plan['archives'] ?? array(), 'route' ), array_filter( array( $plan['posts_index'] ?? null ), 'is_string' ) );
 		$types     = array();
 		$seen      = array();
 		foreach ( $paths as $path ) {
@@ -330,13 +331,6 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'page_type' => 'posts_index',
 				'expected'  => $front ? array( 'front-page', 'home' ) : array( 'home' ),
 				'lookups'   => array( array( 'slug' => $front ? 'front-page' : 'home' ) ),
-			);
-		}
-		if ( is_string( $plan['shop'] ?? null ) && self::route_key( $plan['shop'] ) === $key ) {
-			return array(
-				'page_type' => 'shop',
-				'expected'  => array( 'archive-product' ),
-				'lookups'   => array( array( 'slug' => 'archive-product' ) ),
 			);
 		}
 		foreach ( $plan['archives'] ?? array() as $archive ) {

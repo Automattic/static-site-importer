@@ -21,6 +21,19 @@ spl_autoload_register(
 );
 
 require_once __DIR__ . '/fixtures/integration-modules.php';
+// Core's parser classes only: this smoke stubs block-template-utils.php itself.
+$ssi_includes = ( require __DIR__ . '/fixtures/wordpress-core-root.php' ) . '/wp-includes/';
+if ( is_readable( $ssi_includes . 'class-wp-block-processor.php' ) ) {
+	require_once $ssi_includes . 'html-api/class-wp-html-span.php';
+	require_once $ssi_includes . 'class-wp-block-processor.php';
+}
+foreach ( array( 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php' ) as $ssi_file ) {
+	require_once $ssi_includes . $ssi_file;
+}
+/** Core's parse_blocks() without the filter. */
+function parse_blocks( $content ) {
+	return ( new WP_Block_Parser() )->parse( $content );
+}
 
 function sanitize_key( $key ) { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.keyFound
 	return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
@@ -32,7 +45,16 @@ function get_option( $name, $default = false ) {
 	return $default;
 }
 function get_post( $id ) {
-	return null;
+	return $GLOBALS['ssi_posts'][ $id ] ?? null;
+}
+function get_permalink( $id ) {
+	return 'http://shop.test/product/' . ( $GLOBALS['ssi_slugs'][ $id ] ?? $id ) . '/';
+}
+function home_url( $path = '' ) {
+	return 'http://shop.test' . $path;
+}
+function wp_parse_url( $url, $component = -1 ) {
+	return parse_url( $url, $component ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Stand-in for the WordPress wrapper.
 }
 function get_woocommerce_currency(): string {
 	return 'EUR';
@@ -49,8 +71,25 @@ function get_block_templates( $query, $type ): array {
 	return array_map( static fn( string $slug ) => (object) array( 'slug' => $slug, 'source' => 'plugin' ), $GLOBALS['ssi_templates'] );
 }
 
+/** WooCommerce's Product JSON-LD generator, reduced to the fields compared. */
+class WC_Structured_Data {
+	private $data = array();
+	public function generate_product_data( $product ) {
+		$this->data[] = array( '@type' => 'Product', 'name' => $product->get_name(), 'offers' => array( array( '@type' => 'Offer', 'price' => $product->get_price(), 'priceCurrency' => get_woocommerce_currency(), 'availability' => 'https://schema.org/InStock' ) ) );
+	}
+	public function get_data() { return $this->data; }
+}
+
+/** WooCommerce's product base class. */
+class WC_Product {}
+
+/** WordPress's post object. */
+class WP_Post {
+	public $post_content = '';
+}
+
 /** Minimal WC_Product reader surface. */
-class SSI_Scorecard_Product {
+class SSI_Scorecard_Product extends WC_Product {
 	public function __construct( private array $row ) {}
 	public function get_id() { return $this->row['id']; }
 	public function get_name() { return $this->row['name']; }
@@ -140,6 +179,7 @@ $GLOBALS['ssi_products']  = array(
 	array( 'id' => 12, 'name' => 'Collar Luna', 'slug' => 'collar-luna-2', 'price' => '22.50', 'image' => 13 ),
 );
 $GLOBALS['ssi_terms']     = array( 11 => array( 'Aretes' ), 12 => array( 'Aretes' ) );
+$GLOBALS['ssi_slugs']     = array( 11 => 'aretes-colgantes-de-mariposa-dorados', 12 => 'collar-luna-2' );
 $GLOBALS['ssi_templates'] = array( 'single-product', 'archive-product', 'page-cart', 'page-checkout' );
 
 // Pass: every source product exists at its price, matched by slug or by name.
@@ -162,7 +202,7 @@ $assert( array( array( 'product' => 'aretes-colgantes-de-mariposa-dorados', 'sou
 $assert( array( 'collar-luna-2' ) === $parity['measured']['extra'], 'a store product the complete catalog lacks is extra' );
 $assert( array( 'cart', 'checkout' ) === $data['commerce_scorecard']['checks']['template_coverage']['measured']['uncovered'], 'missing cart and checkout templates are uncovered' );
 $packets = array_values( array_filter( $data['finding_packets']['packets'], static fn( array $packet ): bool => 'commerce_scorecard_check' === $packet['type'] ) );
-$assert( array( 'commerce_scorecard_catalog_parity', 'commerce_scorecard_template_coverage' ) === array_map( static fn( array $packet ): string => $packet['observed']['reason_code'], $packets ), 'each failing check is one finding packet' );
+$assert( array( 'commerce_scorecard_catalog_parity', 'commerce_scorecard_template_coverage', 'commerce_scorecard_url_continuity', 'commerce_scorecard_structured_data', 'commerce_scorecard_operator_readiness' ) === array_map( static fn( array $packet ): string => $packet['observed']['reason_code'], $packets ), 'each failing check is one finding packet' );
 $assert( 'static-site-importer' === $packets[0]['owner'] && 1 === $packets[0]['observed']['measured']['missing_count'] && 0 === $packets[0]['expected']['pass_threshold']['missing_count_max'], 'packets route to SSI with measured values and thresholds' );
 
 // A sampled catalog skips the count comparison and cannot pass.
@@ -178,5 +218,87 @@ $assert( 'not_measured' === $invalid['status'] && 'source_catalog_schema' === $i
 
 // A non-commerce import carries no commerce scorecard.
 $assert( array() === ( $report( array(), array() )['commerce_scorecard'] ?? array() ), 'a non-commerce import omits the section' );
+
+// Phase 2 checks through the import path: the materialized page is scanned,
+// Woo's JSON-LD is generated from product data, and readiness projects the
+// storefront receipt.
+$GLOBALS['ssi_posts'][48]               = new WP_Post();
+$GLOBALS['ssi_posts'][48]->post_content = '<!-- wp:paragraph --><p>Aretes colgantes de mariposa dorados: € 15,00</p><!-- /wp:paragraph -->';
+$with_page                = $receipt;
+$with_page['wordpress']   = array( array( 'id' => 48, 'source_path' => 'website/index.html' ) );
+$projection               = Static_Site_Importer_Receipt_Projection::compose( $with_page, $intake( array( $catalog_file( array( $product( 'aretes-colgantes-de-mariposa-dorados', 'Aretes colgantes de mariposa dorados', '15.00' ) ), false ) ) ), $lifecycle, array(), array(), 'commerce-scorecard-smoke', array(), array() );
+$checks                   = json_decode( json_encode( $projection['report']->to_array() ), true )['commerce_scorecard']['checks'];
+$assert( array( 'catalog_parity', 'template_coverage', 'purchase_flow', 'bound_commerce_ui', 'url_continuity', 'structured_data', 'content_ownership', 'operator_readiness' ) === array_keys( $checks ), 'the scorecard carries all eight checks' );
+$assert( 'fail' === $checks['bound_commerce_ui']['status'] && array( 'price_text' => 1 ) === $checks['bound_commerce_ui']['measured']['static_by_kind'], 'a literal price on the imported page is a static lookalike' );
+$assert( array( 'name' => 1, 'price' => 1 ) === $checks['content_ownership']['measured']['by_field'], 'the page hardcodes the product name and price' );
+$assert( 'pass' === $checks['structured_data']['status'] && 1 === $checks['structured_data']['measured']['compared_count'], 'Woo JSON-LD generated at import matches the sampled product' );
+$assert( true === $checks['operator_readiness']['advisory'] && in_array( $checks['operator_readiness']['status'], array( 'pass', 'fail' ), true ), 'readiness projects the storefront receipt as an advisory check: ' . json_encode( $checks['operator_readiness'] ) );
+$assert( 'fail' === $checks['url_continuity']['status'] && '/product/aretes-colgantes-de-mariposa-dorados' === $checks['url_continuity']['measured']['unresolved'][0]['expected'] && 'core_slug_guess_only' === $checks['url_continuity']['measured']['unresolved'][0]['reason'], 'a source /products/ URL that only core\'s 404 slug guess would reach is unresolved: ' . json_encode( $checks['url_continuity'] ) );
+
+// Each check measured directly: pass, fail and not measured.
+$slug    = 'aretes-colgantes-de-mariposa-dorados';
+$catalog = Static_Site_Importer_Commerce_Catalog::normalize( json_decode( $catalog_file( array( $product( $slug, 'Aretes colgantes de mariposa dorados', '15.00' ) ) )['content'], true ) );
+$woo     = array(
+	array( 'id' => 11, 'name' => 'Aretes colgantes de mariposa dorados', 'slug' => $slug, 'price' => '15', 'permalink' => '/product/' . $slug . '/', 'structured_data' => array( 'name' => 'Aretes colgantes de mariposa dorados', 'price' => '15.00', 'currency' => 'EUR', 'availability' => 'InStock' ) ),
+);
+$scan    = static fn( string $markup, array $context = array() ): array => Static_Site_Importer_Commerce_Scorecard::measure( $catalog, $woo, 'EUR', null, $context + array( 'documents' => array( 'templates/archive-product.html' => $markup ) ) )['checks'];
+// A Woo product card whose add-to-cart button SSI binds to the product.
+$bound_card = '<!-- wp:woocommerce/product-collection {"query":{"woocommerceHandPickedProducts":[11]}} --><div><!-- wp:woocommerce/product-template --><!-- wp:post-title /--><!-- wp:woocommerce/product-price /--><!-- wp:buttons {"metadata":{"staticSiteImporterItemSlot":{"role":"add_to_cart"}}} --><div class="wp-block-buttons"><!-- wp:button {"className":"add-to-cart-button"} --><div class="wp-block-button add-to-cart-button"><button>Añadir</button></div><!-- /wp:button --></div><!-- /wp:buttons --><!-- /wp:woocommerce/product-template --></div><!-- /wp:woocommerce/product-collection -->';
+// The same card with the price as paragraph text and an unbound button.
+$static = '<!-- wp:woocommerce/product-collection --><div><!-- wp:woocommerce/product-template --><!-- wp:paragraph --><p><span>€&nbsp;15,00</span></p><!-- /wp:paragraph --><!-- /wp:woocommerce/product-template --></div><!-- /wp:woocommerce/product-collection --><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link">Add to cart</a></div><!-- /wp:button -->';
+
+$ui = $scan( $bound_card )['bound_commerce_ui'];
+$assert( 'pass' === $ui['status'] && array( 'ssi:item_slot:add_to_cart' => 1, 'woocommerce/product-collection' => 1, 'woocommerce/product-price' => 1, 'woocommerce/product-template' => 1 ) === $ui['measured']['bound_by_kind'], 'native and SSI-bound commerce blocks pass: ' . json_encode( $ui ) );
+$ui = $scan( $static, array( 'regions' => array( array( 'document' => 'website/index.html', 'block' => 'product_grids', 'text' => 'skipped' ) ) ) )['bound_commerce_ui'];
+$assert( 'fail' === $ui['status'] && array( 'add_to_cart' => 1, 'price_text' => 1, 'unbound_product_region' => 1 ) === $ui['measured']['static_by_kind'], 'a static price in a product template, an unbound add-to-cart button and an unbound grid are lookalikes: ' . json_encode( $ui['measured'] ) );
+$ui = Static_Site_Importer_Commerce_Scorecard::measure( $catalog, $woo, 'EUR', null )['checks'];
+$assert( 'block_documents_unavailable' === $ui['bound_commerce_ui']['reason'] && 'block_documents_unavailable' === $ui['content_ownership']['reason'], 'without block documents bound UI and content ownership are not measured' );
+
+$owned = $scan( $bound_card )['content_ownership'];
+$assert( 'pass' === $owned['status'] && 'source_catalog' === $owned['measured']['reference'], 'product data rendered by bound blocks passes' );
+$owned = $scan( $static )['content_ownership'];
+$assert( 'fail' === $owned['status'] && array( 'price' => 1 ) === $owned['measured']['by_field'] && 'templates/archive-product.html' === $owned['measured']['hardcoded'][0]['document'], 'a literal catalog price in a template is hardcoded' );
+
+$routes = array(
+	array( 'source' => '/products/' . $slug, 'kind' => 'product', 'label' => $slug, 'expected' => '/product/' . $slug . '/' ),
+	array( 'source' => '/collections/aretes', 'kind' => 'collection', 'label' => '/collections/aretes', 'expected' => '/product-category/aretes/' ),
+);
+$urls = Static_Site_Importer_Commerce_Scorecard::url_continuity( $catalog, $woo, $routes, array( '/products/' . $slug => '/product/' . $slug . '/', '/collections/aretes' => '/product-category/aretes/' ) );
+$assert( 'pass' === $urls['status'] && 2 === $urls['measured']['redirect_count'] && array( 'routes' ) === $urls['measured']['sources'], 'source product and collection URLs redirect to their Woo destinations; the catalog URL is the same route: ' . json_encode( $urls ) );
+$routes[1]['source'] = '/collections/earrings';
+$urls               = Static_Site_Importer_Commerce_Scorecard::url_continuity( null, $woo, $routes, array() );
+$assert( 'fail' === $urls['status'] && array( 'core_slug_guess_only', 'no_redirect' ) === array_column( $urls['measured']['unresolved'], 'reason' ), 'without redirects the source URLs do not resolve: ' . json_encode( $urls['measured']['unresolved'] ) );
+$assert( 'source_catalog_absent_and_no_routes' === Static_Site_Importer_Commerce_Scorecard::url_continuity( null, $woo, array(), array() )['reason'], 'no catalog and no routes is not measured' );
+$listing                              = $catalog;
+$listing['products'][0]['source_url'] = 'https://shop.example/products';
+$assert( 'no_source_commerce_urls' === Static_Site_Importer_Commerce_Scorecard::url_continuity( $listing, $woo, array(), array() )['reason'], 'a catalog URL naming the listing a product was read from is not a product URL' );
+
+$assert( 'pass' === Static_Site_Importer_Commerce_Scorecard::structured_data( $catalog, $woo )['status'], 'JSON-LD matching the catalog passes' );
+$off                                       = $woo;
+$off[0]['structured_data']['currency']     = 'USD';
+$off[0]['structured_data']['availability'] = 'OutOfStock';
+$json                                      = Static_Site_Importer_Commerce_Scorecard::structured_data( $catalog, $off );
+$assert( 'fail' === $json['status'] && array( 'currency' => 1, 'availability' => 1 ) === $json['measured']['by_field'], 'a store currency and stock status unlike the source fail: ' . json_encode( $json ) );
+$bare = $woo;
+unset( $bare[0]['structured_data'] );
+$assert( 'woocommerce_structured_data_unavailable' === Static_Site_Importer_Commerce_Scorecard::structured_data( $catalog, $bare )['reason'] && 'source_catalog_absent' === Static_Site_Importer_Commerce_Scorecard::structured_data( null, $woo )['reason'], 'without Woo structured data or a catalog it is not measured' );
+
+$ready = Static_Site_Importer_Commerce_Scorecard::operator_readiness( array( 'checkout_available' => true, 'payment_ready' => false, 'shipping' => array( 'has_enabled_method' => false ), 'missing_operator_configuration' => array( 'usable_payment_gateway', 'shipping_method' ) ) );
+$assert( 'fail' === $ready['status'] && true === $ready['advisory'] && 2 === $ready['measured']['missing_operator_configuration_count'], 'missing payment and shipping fail the advisory readiness check' );
+$assert( 'info' === Static_Site_Importer_Commerce_Scorecard::findings( array(), array( 'checks' => array( 'operator_readiness' => $ready ) ) )[0]['severity'], 'the readiness finding is informational' );
+$assert( 'pass' === Static_Site_Importer_Commerce_Scorecard::operator_readiness( array( 'checkout_available' => true, 'missing_operator_configuration' => array() ) )['status'], 'a configured store is ready' );
+$card = Static_Site_Importer_Commerce_Scorecard::report_card_rows( '# Report card', array( 'checks' => array( 'operator_readiness' => $ready ) ) );
+$assert( str_contains( $card, '## Commerce scorecard (signals only)' ) && str_contains( $card, '| operator_readiness | fail, advisory |' ), 'the owner report card lists commerce rows' );
+
+// Store page types leave the theme scorecard's template hierarchy.
+$plan = Static_Site_Importer_Woo_Routes::scorecard(
+	array(
+		'pages'    => array( array( 'route' => '/', 'post_type' => 'page' ), array( 'route' => '/products/aretes/', 'post_type' => 'product' ) ),
+		'archives' => array( array( 'route' => '/collections/aretes', 'taxonomy' => 'product_cat', 'slug' => 'aretes' ), array( 'route' => '/blog/news', 'taxonomy' => 'category', 'slug' => 'news' ) ),
+	),
+	array( 'page', 'product' ),
+	static fn( $id ): ?string => null
+);
+$assert( array( '/' ) === array_column( $plan['pages'], 'route' ) && array( 'category' ) === array_column( $plan['archives'], 'taxonomy' ) && ! isset( $plan['shop'] ), 'product pages, product archives and the shop are graded by the commerce scorecard only' );
 
 echo "PASS: commerce scorecard (minimal Woo API stand-ins; no live Woo runtime).\n";

@@ -191,6 +191,7 @@ final class Static_Site_Importer_Diagnostic_Projection {
 		$report['owner_handoff_evidence']   = Static_Site_Importer_Owner_Handoff_Evidence::compose_from_import( $report, $quality );
 		$handoff                            = $report['owner_handoff_evidence'];
 		$handoff['report_card']            .= Static_Site_Importer_Block_Theme_Scorecard::report_card_rows( $report['block_theme_scorecard'] );
+		$handoff['report_card']             = isset( $report['commerce_scorecard'] ) && is_array( $report['commerce_scorecard'] ) && array() !== $report['commerce_scorecard'] ? Static_Site_Importer_Entity_Materializer_Registry::filter( 'commerce_scorecard_report_card', $handoff['report_card'], $report['commerce_scorecard'] ) : $handoff['report_card'];
 		$report['owner_handoff_evidence']   = $handoff;
 
 		if ( $build_fixture && class_exists( 'Static_Site_Importer_Diagnostic_Contract' ) ) {
