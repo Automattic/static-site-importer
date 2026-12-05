@@ -44,8 +44,13 @@ final class Static_Site_Importer_Finding_Packets {
 			$packet['expected']['pass_threshold'] = $finding['pass_threshold'];
 			$packets[]                            = $packet;
 		}
-		$commerce = isset( $report['commerce_scorecard'] ) && is_array( $report['commerce_scorecard'] ) ? $report['commerce_scorecard'] : array();
-		foreach ( empty( $commerce ) ? array() : Static_Site_Importer_Entity_Materializer_Registry::filter( 'commerce_scorecard_findings', array(), $commerce ) as $finding ) {
+		$commerce          = isset( $report['commerce_scorecard'] ) && is_array( $report['commerce_scorecard'] ) ? $report['commerce_scorecard'] : array();
+		$commerce_findings = empty( $commerce ) ? null : Static_Site_Importer_Entity_Materializer_Registry::operation( 'commerce_scorecard_findings' );
+		$commerce_findings = null === $commerce_findings ? array() : $commerce_findings( array(), $commerce );
+		foreach ( is_array( $commerce_findings ) ? $commerce_findings : array() as $finding ) {
+			if ( ! is_array( $finding ) ) {
+				continue;
+			}
 			$packet                               = self::finding_packet_from_diagnostic( $finding, $report );
 			$packet['observed']['measured']       = $finding['measured'];
 			$packet['expected']['pass_threshold'] = $finding['pass_threshold'];

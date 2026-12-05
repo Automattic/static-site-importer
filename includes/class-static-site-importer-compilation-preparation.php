@@ -77,17 +77,19 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$artifact = $redirects['artifact'];
 
 		// The source catalog is scorecard evidence for the commerce module, not a site file.
-		$catalog  = Static_Site_Importer_Entity_Materializer_Registry::filter(
-			'artifact_commerce_catalog',
+		$intake_catalog = Static_Site_Importer_Entity_Materializer_Registry::operation( 'artifact_commerce_catalog' );
+		$catalog        = null === $intake_catalog ? null : $intake_catalog(
 			array(
 				'artifact' => $artifact,
 				'catalog'  => null,
 			),
 			is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null
 		);
-		$artifact = $catalog['artifact'];
-		if ( is_array( $catalog['catalog'] ) ) {
-			$args['commerce_catalog'] = $catalog['catalog'];
+		if ( is_array( $catalog ) && is_array( $catalog['artifact'] ?? null ) ) {
+			$artifact = $catalog['artifact'];
+			if ( is_array( $catalog['catalog'] ?? null ) ) {
+				$args['commerce_catalog'] = $catalog['catalog'];
+			}
 		}
 		// site_title (blogname) intentionally stays restricted to an explicit arg
 		// or a real extracted document title; it never falls back to the host or

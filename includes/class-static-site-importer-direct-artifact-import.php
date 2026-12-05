@@ -115,17 +115,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$artifact = $redirects['artifact'];
 
 		// The source catalog is scorecard evidence for the commerce module, not a site file.
-		$catalog  = Static_Site_Importer_Entity_Materializer_Registry::filter(
-			'artifact_commerce_catalog',
+		$intake_catalog = Static_Site_Importer_Entity_Materializer_Registry::operation( 'artifact_commerce_catalog' );
+		$catalog        = null === $intake_catalog ? null : $intake_catalog(
 			array(
 				'artifact' => $artifact,
 				'catalog'  => null,
 			),
 			$payload_reader
 		);
-		$artifact = $catalog['artifact'];
-		if ( is_array( $catalog['catalog'] ) ) {
-			$args['commerce_catalog'] = $catalog['catalog'];
+		if ( is_array( $catalog ) && is_array( $catalog['artifact'] ?? null ) ) {
+			$artifact = $catalog['artifact'];
+			if ( is_array( $catalog['catalog'] ?? null ) ) {
+				$args['commerce_catalog'] = $catalog['catalog'];
+			}
 		}
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
 		$args['product_categories']   = $content_index['product_categories'];
