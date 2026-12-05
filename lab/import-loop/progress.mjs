@@ -90,7 +90,7 @@ export function compareImports(before, after, signature, cells) {
     const moved = change(was, now, wasExcess, nowExcess);
     blockers[moved < 0 ? 'removed' : moved > 0 ? 'added' : 'unchanged'].push({ signature: key, before: was, after: now, delta: now - was, ...(wasExcess || nowExcess ? { excess: { before: wasExcess, after: nowExcess } } : {}) });
   }
-  const regressions = [], unmeasured = [];
+  const regressions = [], unmeasured = [], newlyMeasured = [];
   const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
   // A cell whose capture reference and export disagree (checks.mjs
   // referenceDrift) measures the copy against a page it was never given: its
@@ -99,11 +99,15 @@ export function compareImports(before, after, signature, cells) {
   for (const v of before.visual || []) {
     const key = `${v.route}@${v.width}`, next = current.get(key);
     // Compare each state/profile, not just route-wide pass/fail. A newly
-    // unmeasured cell is a regression, never an improvement. A cell the
-    // compare could not measure on either side (e.g. no frozen reference for
-    // that route) has nothing to regress from: it is reported, not failed.
+    // unmeasured cell (verified before, not after) is a regression, never an
+    // improvement. A newly measured cell (unverified before, verified after)
+    // has no base score to regress from: it is reported as measured, not
+    // failed; any blocker it exposes still fails through blockers.added. A
+    // cell the compare could not measure on either side (e.g. no frozen
+    // reference for that route) is reported as unmeasured, not failed.
     if ((!v.verified && !next?.verified) || drifted.has(key)) { unmeasured.push(key); continue; }
-    if (!next?.verified || !v.verified) { regressions.push(key); continue; }
+    if (!v.verified) { newlyMeasured.push(key); continue; }
+    if (!next?.verified) { regressions.push(key); continue; }
     for (const score of v.scores) {
       const n = next.scores.find((s) => s.state === score.state && s.profile === score.profile);
       if (!n || visualScoreRegressed(score, n)) regressions.push(key);
@@ -124,5 +128,5 @@ export function compareImports(before, after, signature, cells) {
   const warnings = others.filter((f) => f.before > 0 && f.after === f.before && f.excess);
   const worse = others.filter((f) => !warnings.includes(f));
   const pass = Boolean(signature && change(own.before, own.after, ownExcess.before, ownExcess.after) < 0 && !unchecked.length && !worse.length && !regressions.length && measured && after.visual?.length);
-  return { pass, own, blockers, warnings, new_scope, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured };
+  return { pass, own, blockers, warnings, new_scope, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured };
 }
