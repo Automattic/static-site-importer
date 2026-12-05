@@ -213,6 +213,7 @@
           "tests/smoke-dependency-created-route-adoption.php",
           "tests/form-fallback-contract-equivalence.php",
           "tests/smoke-form-submit-box.php",
+          "tests/smoke-form-submit-font-line-height.php",
           "tests/smoke-form-hidden-controls.php",
           "tests/smoke-form-accepted-provider-loss.php",
           "tests/smoke-form-submit-icon-sides.php",

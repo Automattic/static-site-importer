@@ -1770,7 +1770,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			foreach ( $declarations as $declaration ) {
 				$property = explode( ':', $declaration, 2 )[0];
 				$guard    = '';
-				if ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'font' === $property || str_starts_with( $property, 'font-' ) ) ) {
+				// Every longhand the font shorthand resets shares its guard, so it
+				// follows the leading font reset inside the same rule.
+				if ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'font' === $property || str_starts_with( $property, 'font-' ) || 'line-height' === $property ) ) {
 					$guard = ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])';
 				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'padding' === $property || str_starts_with( $property, 'padding-' ) ) ) {
 					$guard = ':not([style*="padding"])';
