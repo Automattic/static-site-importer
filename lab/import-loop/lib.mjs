@@ -269,6 +269,13 @@ export const linksIssue = (text, issueUrl, fromUrl) => {
 export const toolsFixNotes = (issueUrl, pulls) => pulls
   .filter((pr) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url)))
   .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools' }));
+// The site a cap notice names as excepted (triage's `except` effect).
+const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
+// A design round's decision can live on a pull request the loop then closes,
+// taking its note out of later passes' history. So the loop's own cap notice
+// is the durable record of an exception: one naming this site (accepted by a
+// design round, or design rounds failed) keeps its finding accepted until
+// guidance or a later tools fix. It excepts no other site.
 export const cookHistory = (comments, site) => {
   let failed = 0, designs = 0, accepted = false, rerouted = null;
   const scopes = [];
@@ -293,7 +300,8 @@ export const cookHistory = (comments, site) => {
       scopes.push(scope);
       if (scopes.at(-1).site === site) { failed = 0; designs++; }
     }
-    else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
+    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site) accepted = true; }
+    else if (!body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null;
       // Guidance that names this site and decides a reroute is that decision.
       const target = body.includes(site) && rerouteOf(body);
