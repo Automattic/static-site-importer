@@ -38,6 +38,8 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $choice_pairs;
 	/** @var array<int,array{controls:array<int,int>,row:?string,selected:array<int,?bool>}> Substituted captured choice groups. */
 	public array $choice_groups = array();
+	/** @var array<int,array{controls:array<int,int>,row:?string}> Native radio groups materialized as one provider radio field. */
+	public array $radio_option_groups = array();
 	public array $submit_presentation;
 	public string $submit_text = 'Submit';
 

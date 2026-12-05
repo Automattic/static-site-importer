@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Static_Site_Importer_Form_Fallback_Contract {
 	/** CSS class grammars shared by materialization and the packaged runtime. */
 	public const SCOPE_PATTERN = 'ssi-form-(?:[a-z][a-z0-9-]{0,39}--[0-9]+|[a-f0-9]{12})';
-	public const NODE_PATTERN  = '(?:ssi-node-[a-f0-9]{12}|ssi-form__[a-z][a-z0-9-]{0,39}_[0-9]+__(?:field|submit|wrapper|context|spacer|label|control)-[0-9]+(?:--(?:box|shell|carrier|prefix|primary))?)';
+	public const NODE_PATTERN  = '(?:ssi-node-[a-f0-9]{12}|ssi-form__[a-z][a-z0-9-]{0,39}_[0-9]+__(?:field|submit|wrapper|context|spacer|label|control|option)-[0-9]+(?:--(?:box|shell|carrier|prefix|primary))?)';
 
 	public const CONTROL_FRAME_CLASS = 'ssi-control-frame';
 
