@@ -317,18 +317,31 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	public static function choice_proxy_presentation( array $graph, array $indices ): array {
+		$glyphs = array();
 		foreach ( $graph['controls'] ?? array() as $key => $control ) {
 			if ( isset( $indices[ $control['index'] ?? -1 ] ) ) {
-				$graph['controls'][ $key ]['control'] = $control['control_proxy'];
+				$proxy = $control['control_proxy'];
+				unset( $proxy['glyph'] );
+				$glyph = self::choice_proxy_glyph( $control['control_proxy']['glyph'] ?? null );
+				if ( null !== $glyph ) {
+					$glyphs[ $control['index'] ] = $glyph;
+					// The glyph shows at rest only when the producer says it does.
+					if ( null !== $glyph['rest'] ) {
+						$proxy['styles'] = self::with_glyph_paint( $proxy['styles'], $glyph['rest'], $glyph['size'] );
+					}
+				}
+				$graph['controls'][ $key ]['control'] = $proxy;
 			}
 			unset( $graph['controls'][ $key ]['control_proxy'] );
 		}
 		$variants = array();
+		$checked  = array();
 		foreach ( $graph['variants'] ?? array() as $variant ) {
 			$proxied = isset( $indices[ $variant['index'] ?? -1 ] );
 			if ( 'control_proxy' === ( $variant['role'] ?? null ) ) {
 				if ( $proxied ) {
-					$variants[] = array( 'role' => 'control' ) + $variant;
+					$checked[ $variant['index'] ] = true;
+					$variants[]                   = self::with_checked_glyph( array( 'role' => 'control' ) + $variant, $glyphs[ $variant['index'] ] ?? null );
 				}
 				continue;
 			}
@@ -336,10 +349,132 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$variants[] = $variant;
 			}
 		}
-		if ( isset( $graph['variants'] ) ) {
+		// A checkmark whose proxy reports no other checked paint still has a checked state.
+		foreach ( array_diff_key( $glyphs, $checked ) as $index => $glyph ) {
+			$variant = self::with_checked_glyph(
+				array(
+					'index'       => $index,
+					'role'        => 'control',
+					'condition'   => array(
+						'kind'  => 'state',
+						'state' => 'checked',
+					),
+					'style_patch' => array(),
+					'precedence'  => array(),
+					'provenance'  => array(),
+				),
+				$glyph
+			);
+			if ( array() !== $variant['style_patch'] ) {
+				$variants[] = $variant;
+			}
+		}
+		if ( isset( $graph['variants'] ) || array() !== $variants ) {
 			$graph['variants'] = $variants;
 		}
 		return $graph;
+	}
+
+	/** The glyph paint properties: the image, centred once at the reported size. */
+	private const GLYPH_PAINT = array( 'background_image', 'background_position', 'background_repeat', 'background_size' );
+
+	/**
+	 * A reported proxy glyph as the images it paints in each state: its
+	 * markup with `currentColor` set to that state's reported colour, or null
+	 * where the producer reports it hidden.
+	 *
+	 * @param mixed $glyph Reported `control_proxy.glyph`.
+	 * @return array{size: string, rest: ?string, checked: ?string}|null
+	 */
+	private static function choice_proxy_glyph( mixed $glyph ): ?array {
+		if ( ! is_array( $glyph ) || ! is_string( $glyph['markup'] ?? null ) || ! is_string( $glyph['width'] ?? null ) || ! is_string( $glyph['height'] ?? null ) || ! preg_match( '/^[0-9.]+(?:px|em|rem)$/D', $glyph['width'] ) || ! preg_match( '/^[0-9.]+(?:px|em|rem)$/D', $glyph['height'] ) ) {
+			return null;
+		}
+		$images = array();
+		foreach ( array( 'rest', 'checked' ) as $state ) {
+			$facts            = $glyph[ $state ] ?? null;
+			$images[ $state ] = null;
+			if ( ! is_array( $facts ) || true !== ( $facts['visible'] ?? null ) ) {
+				continue;
+			}
+			$color  = $facts['color'] ?? null;
+			$markup = is_string( $color ) && Static_Site_Importer_Form_Presentation_Overlay::safe_presentation_value( $color ) ? str_ireplace( 'currentColor', $color, $glyph['markup'] ) : $glyph['markup'];
+			$image  = Static_Site_Importer_Form_Presentation_Overlay::glyph_image( $markup );
+			if ( ! Static_Site_Importer_Form_Presentation_Overlay::safe_glyph_image( $image ) ) {
+				return null;
+			}
+			$images[ $state ] = $image;
+		}
+		if ( null === $images['rest'] && null === $images['checked'] ) {
+			return null;
+		}
+		return array(
+			'size'    => $glyph['width'] . ' ' . $glyph['height'],
+			'rest'    => $images['rest'],
+			'checked' => $images['checked'],
+		);
+	}
+
+	/**
+	 * Styles with a glyph image painted over the box.
+	 *
+	 * @param array<string,string> $styles Box styles.
+	 * @param string               $image  Glyph image.
+	 * @param string               $size   Glyph size.
+	 * @return array<string,string>
+	 */
+	private static function with_glyph_paint( array $styles, string $image, string $size ): array {
+		return array_merge(
+			$styles,
+			array(
+				'background_image'    => $image,
+				'background_position' => 'center',
+				'background_repeat'   => 'no-repeat',
+				'background_size'     => $size,
+			)
+		);
+	}
+
+	/**
+	 * The checked patch with the glyph's checked image, or with the resting
+	 * image released when the glyph hides while checked. Glyph facts follow
+	 * the patch's own paint, so a checked `background` shorthand keeps them.
+	 *
+	 * @param array<string,mixed>                                        $variant Checked control variant.
+	 * @param array{size: string, rest: ?string, checked: ?string}|null $glyph   Glyph images.
+	 * @return array<string,mixed>
+	 */
+	private static function with_checked_glyph( array $variant, ?array $glyph ): array {
+		if ( null === $glyph ) {
+			return $variant;
+		}
+		if ( null !== $glyph['checked'] ) {
+			$variant['style_patch'] = self::with_glyph_paint( $variant['style_patch'], $glyph['checked'], $glyph['size'] );
+		} elseif ( null !== $glyph['rest'] ) {
+			$variant['style_patch']['background_image'] = 'none';
+		} else {
+			return $variant;
+		}
+		// Rank the glyph after every checked fact, so no checked shorthand resets it.
+		$last = array(
+			'source_order' => 0,
+			'specificity'  => 0,
+			'important'    => false,
+		);
+		foreach ( $variant['precedence'] ?? array() as $fact ) {
+			if ( is_array( $fact ) ) {
+				$last['source_order'] = max( $last['source_order'], (int) ( $fact['source_order'] ?? 0 ) );
+				$last['specificity']  = max( $last['specificity'], (int) ( $fact['specificity'] ?? 0 ) );
+				$last['important']    = $last['important'] || true === ( $fact['important'] ?? false );
+			}
+		}
+		++$last['source_order'];
+		foreach ( self::GLYPH_PAINT as $property ) {
+			if ( isset( $variant['style_patch'][ $property ] ) ) {
+				$variant['precedence'][ str_replace( '_', '-', $property ) ] = $last;
+			}
+		}
+		return $variant;
 	}
 
 	/**

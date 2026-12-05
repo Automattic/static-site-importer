@@ -10,7 +10,8 @@
  * the input beside its text, and the provider field draws no second fill.
  * When the producer reports the hidden input's visual proxy (the span's
  * resolved box and its checked paint), the provider checkbox input is drawn
- * as that box; nothing is re-derived from source CSS.
+ * as that box, and the span's reported checkmark glyph is painted as a
+ * centred SVG image on the checked input; nothing is re-derived from source CSS.
  */
 // phpcs:ignoreFile -- Standalone CLI regression.
 require_once __DIR__ . '/fixtures/core-html-api.php';
@@ -93,6 +94,20 @@ if ( is_array( $proxy ) ) {
 	$checks['producer reports the proxy box']      = '17px' === ( $proxy['width'] ?? null ) && '1px solid #ffffff40' === ( $proxy['border'] ?? null ) && is_array( $checked );
 	$checks['provider input is drawn as the box']  = $carries( $front_input, $box ) && $carries( $editor_input, $box );
 	$checks['checked input takes the checked paint'] = is_array( $checked ) && $carries( $rule( $front, $prefix . 'input.' . $control . ':checked' ), $decl( $checked['style_patch'] ) );
+	// The proxy's checkmark: painted as the reported glyph, in its reported
+	// checked colour and size, only on the checked input when hidden at rest.
+	$glyph = $facts['control_proxy']['glyph'] ?? null;
+	if ( is_array( $glyph ) ) {
+		$image = 'background-image:url("data:image/svg+xml,' . rawurlencode( str_ireplace( 'currentColor', (string) $glyph['checked']['color'], $glyph['markup'] ) ) . '")';
+		$mark  = array( $image, 'background-position:center', 'background-repeat:no-repeat', 'background-size:' . $glyph['width'] . ' ' . $glyph['height'] );
+		$on    = $rule( $front, $prefix . 'input.' . $control . ':checked' );
+		$checks['producer reports the checkmark glyph']   = false === $glyph['rest']['visible'] && true === $glyph['checked']['visible'] && '#121210' === $glyph['checked']['color'] && '14px' === $glyph['width'];
+		$checks['checked input paints the checkmark']     = $carries( $on, $mark ) && str_contains( $image, rawurlencode( 'stroke="#121210"' ) );
+		// The checked `background` shorthand comes first, so it cannot reset the image.
+		$checks['checkmark follows the checked fill']     = array_search( $image, $on, true ) > array_search( 'background:#d1b879', $on, true );
+		$checks['resting input paints no checkmark']      = ! preg_grep( '/^background-image:url/', $front_input ) && ! preg_grep( '/^background-image:url/', $editor_input );
+		$checks['editor checked input paints the checkmark'] = (bool) preg_match( '/' . preg_quote( $editor_pre . '.' . $control . ' > input.jetpack-field-option__checkbox:checked', '/' ) . '[^{]*\{[^}]*' . preg_quote( $image, '/' ) . '/', $editor );
+	}
 } else {
 	// Never re-derived: an engine that reports no proxy draws no box.
 	$checks['no proxy box without producer facts'] = ! in_array( 'appearance:none', $front_input, true ) && ! preg_grep( '/^(?:width|height):17px$/', $front_input ) && ! str_contains( $front, ':checked' );
@@ -106,4 +121,4 @@ if ( $failed ) {
 	fwrite( STDERR, json_encode( array( 'status' => $row['status'] ?? null, 'errors' => $valid['errors'] ?? null ), JSON_PRETTY_PRINT ) . "\n" . substr( $markup, 0, 2500 ) . "\n---\n" . $front . "\n---\n" . $editor . "\n" );
 	exit( 1 );
 }
-echo 'consent checkbox presentation: ok (' . ( is_array( $proxy ) ? 'proxy box drawn' : 'engine reports no choice proxy' ) . ")\n";
+echo 'consent checkbox presentation: ok (' . ( is_array( $proxy ) ? 'proxy box drawn' . ( isset( $facts['control_proxy']['glyph'] ) ? ' with checkmark' : '' ) : 'engine reports no choice proxy' ) . ")\n";

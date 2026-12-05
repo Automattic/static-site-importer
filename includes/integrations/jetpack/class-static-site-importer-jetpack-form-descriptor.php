@@ -506,11 +506,14 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			// The editor option block carries the control hook on its wrapper,
 			// around the native checkbox. Jetpack's editor nudges that checkbox
 			// down (`translateY(0.15em)`), which its front end does only for
-			// list styles, so the editor releases it.
+			// list styles, so the editor releases it. That checkbox mirrors the
+			// block's checked-by-default setting, so a checked paint the front
+			// end states on `:checked` stays on the editor input's own `:checked`.
 			'checkbox_control'          => array(
-				'replace'    => array( ' input.', ' .' ),
-				'retarget'   => array( '', ' > input.jetpack-field-option__checkbox' ),
-				'add_resets' => array( 'transform' => 'none' ),
+				'replace'       => array( ' input.', ' .' ),
+				'retarget'      => array( '', ' > input.jetpack-field-option__checkbox' ),
+				'add_resets'    => array( 'transform' => 'none' ),
+				'checked_state' => true,
 			),
 			// The submit button.
 			'submit_wrapper'            => array( 'placeholder' => $placeholder ),
@@ -545,7 +548,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * the entry's own `editor` declaration, or else the editor table row.
 	 *
 	 * @param array<string,mixed> $entry A layout target or presentation destination.
-	 * @return array{drop?:bool,selector?:string,priority?:string,checked?:bool,replace?:array{0:string,1:string},retarget?:array{0:string,1:string},unset_resets?:array<int,string>,add_resets?:array<string,string>,split?:array{prefixes:array<int,string>,properties:array<int,string>,resets:array<string,string>},placeholder?:array<string,string>,forced?:array<string,string>,textarea_rows?:bool}
+	 * @return array{drop?:bool,selector?:string,priority?:string,checked?:bool,checked_state?:bool,replace?:array{0:string,1:string},retarget?:array{0:string,1:string},unset_resets?:array<int,string>,add_resets?:array<string,string>,split?:array{prefixes:array<int,string>,properties:array<int,string>,resets:array<string,string>},placeholder?:array<string,string>,forced?:array<string,string>,textarea_rows?:bool}
 	 * @throws LogicException When the part is missing or declares no realisation, or two.
 	 */
 	public static function editor_surface_part( array $entry ): array {
@@ -648,9 +651,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				}
 				$destination['selector'] = self::editor_selector( $destination['selector'], $surface, $scope_selector );
 				// The editor has no checked option: a source-selected choice is painted as the field's default.
+				$front_checked = $destination['checked'] ?? null;
 				unset( $destination['checked'] );
 				if ( true === ( $surface['checked'] ?? false ) ) {
 					$destination['checked'] = $destination['selector'];
+				} elseif ( is_string( $front_checked ) && true === ( $surface['checked_state'] ?? false ) ) {
+					$destination['checked'] = $destination['selector'] . ':checked';
 				}
 				foreach ( $surface['add_resets'] ?? array() as $reset => $value ) {
 					$destination['resets'][ $reset ] = $value;
