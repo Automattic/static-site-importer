@@ -225,8 +225,10 @@ final class Static_Site_Importer_Woo_Plan {
 
 	/**
 	 * Consolidate identical bound documents. The most common layout becomes
-	 * `single-product`; every other repeated layout becomes one assignable
-	 * custom template. Only one-off layouts keep their per-product override.
+	 * `single-product`, even when no layout repeats, so every product the
+	 * capture never visited renders in the site's own chrome. Every other
+	 * repeated layout becomes one assignable custom template. Only the other
+	 * one-off layouts keep their per-product override.
 	 */
 	public static function share_product_templates( array &$state ) {
 		$groups = array();
@@ -242,7 +244,7 @@ final class Static_Site_Importer_Woo_Plan {
 		$layout = 1;
 		foreach ( $groups as $hash => $members ) {
 			if ( 1 === $layout ) {
-				$slug = 1 < count( $members ) || 1 === count( $groups ) ? 'single-product' : null;
+				$slug = 'single-product';
 			} else {
 				$slug = 1 < count( $members ) ? 'single-product-shared-' . substr( $hash, 0, 12 ) : null;
 			}
