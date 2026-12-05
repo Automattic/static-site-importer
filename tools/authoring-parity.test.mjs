@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { ARCHIVE_ITEM_LANDMARKS, authoringParityRuntime, collectAuthoringParity, authoringParityExpression, authoringParityPasses, compareAuthoringLandmarks } from '../lib/authoring-parity.mjs';
 
@@ -151,4 +155,58 @@ test('static front page served through front-page does not set the column author
     assert.equal(authoringParityPasses(recorded), true);
     await page.close();
   } finally { await browser.close(); }
+});
+
+test('encoded titles from the runtime match the rendered heading text', async () => {
+  // Serve the real endpoint with a minimal WordPress stand-in that returns
+  // titles encoded the way WordPress does (wptexturize, sanitized term names).
+  const token = 'b'.repeat(32);
+  const dir = mkdtempSync(join(tmpdir(), 'ssi-authoring-'));
+  writeFileSync(join(dir, 'endpoint.php'), readFileSync(new URL('../lib/authoring-parity-runtime.php', import.meta.url), 'utf8').replaceAll('SSI_AUTHORING_TOKEN', token));
+  writeFileSync(join(dir, 'wp-load.php'), `<?php
+function sanitize_text_field( $v ) { return trim( (string) $v ); }
+function wp_unslash( $v ) { return $v; }
+function is_wp_error( $v ) { return false; }
+function esc_html( $v ) { return $v; }
+function wp_json_encode( $v ) { return json_encode( $v ); }
+function get_post_types( $a = array() ) { return array( 'page' ); }
+function get_posts( $a ) { return array( (object) array( 'ID' => 1, 'post_type' => 'page' ) ); }
+function get_permalink( $p ) { return 'http://parity.test/terms'; }
+function get_the_title( $p ) { return 'Terms &#038; Conditions'; }
+function get_taxonomies( $a, $o ) { return array( (object) array( 'name' => 'category', 'object_type' => array( 'post' ) ) ); }
+function get_terms( $a ) { return array( (object) array( 'term_id' => 2, 'name' => 'Terms &amp; Conditions' ) ); }
+function get_term_link( $t ) { return 'http://parity.test/category/terms'; }
+`);
+  const server = spawn('php', ['-S', '127.0.0.1:0', '-t', dir], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const browser = await chromium.launch();
+  try {
+    const origin = await new Promise((resolve, reject) => {
+      server.on('error', reject);
+      server.stderr.on('data', chunk => { const match = /127\.0\.0\.1:(\d+)/.exec(String(chunk)); if (match) resolve(`http://127.0.0.1:${match[1]}`); });
+    });
+    const listed = await (await fetch(`${origin}/endpoint.php?token=${token}`, { method: 'POST', body: JSON.stringify({ operation: 'list' }) })).json();
+    assert.deepEqual([...listed.posts, ...listed.terms].map(item => item.title), ['Terms & Conditions', 'Terms & Conditions']);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    let recorded;
+    await page.route('http://parity.test/**', async route => {
+      const request = route.request();
+      if (request.method() === 'POST') {
+        const { operation, evidence } = JSON.parse(request.postData());
+        if (operation === 'record') recorded = evidence;
+        const values = { list: { posts: listed.posts, terms: [] }, create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' } };
+        return route.fulfill({ json: values[operation] ?? true });
+      }
+      const title = request.url().endsWith('/probe') ? 'Authoring parity probe' : 'Terms &amp; Conditions';
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="page"><main><h1>${title}</h1><p>Body</p></main>` });
+    });
+    await page.goto('http://parity.test/endpoint');
+    await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+    assert.equal(recorded[0].landmarks.imported.title, 1);
+    assert.equal(recorded[0].pass, true);
+    await page.close();
+  } finally {
+    await browser.close();
+    server.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
