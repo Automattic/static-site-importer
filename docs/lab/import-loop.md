@@ -150,7 +150,7 @@ A fix is confirmed only on the whole site, not on the reduced page. Re-import th
 - no collateral restyling: elements outside the finding render as before;
 - the import still completes.
 
-`progress.mjs` compares block instance counts (not boolean predicate results) and reports `blockers.removed`, `added` and `unchanged` with before/after counts. `gates/accept.mjs` runs the same checks for one signature on chosen cells:
+`progress.mjs` compares block instance counts (not boolean predicate results) and reports `blockers.removed`, `regressed` and `unchanged` with before/after counts. It compares only cells (route × width × check) both passes measured: an occurrence in a cell the previous pass never measured (a route outside its scope, a parity cell it skipped for capture reference drift or left unsampled or unscored, a cell one of its `measured: false` findings covers) is listed under `blockers.newly_measured` with its count. Newly measured blockers are not regressions: they do not fail acceptance, and a merged Cook whose blocker remains only there is not an unimproved merge. Evaluation's `progress_summary` reports them separately, for example `-11 removed, +0 regressed, +94 newly measured`. `gates/accept.mjs` runs the same checks for one signature on chosen cells:
 
 ```sh
 node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/loop/example-source/example.com \
@@ -643,7 +643,7 @@ step output lists every site's `metrics` before and after.
 ### Regression attribution
 
 After evaluation, `bisect.mjs` compares the preceding pass's triage bases with
-this pass's measured commits when `progress.added` is non-empty. It can search
+this pass's measured commits when `progress.regressed` is non-empty. It can search
 Blocks Engine and Static Site Importer. A change to Data Liberation Agent is
 listed in `unprobeable`: these probes reuse the current capture, not the client
 that produced it.
@@ -766,8 +766,8 @@ When the WordPress snapshot fails, the `owner_metadata` finding sets
 `progress.mjs` compares block instance counts (not boolean predicate results).
 Acceptance requires fewer own occurrences in the recorded cells, no growing or
 new unrelated blocker, and no new parity failure or missing evidence. Output
-contains `blockers.removed`, `added`, and `unchanged`, each with before/after
-counts. Reduction predicates are diagnostics, not acceptance gates. The old
+contains `blockers.removed`, `regressed`, and `unchanged`, each with before/after
+counts, and `newly_measured` for cells the previous pass never measured. Reduction predicates are diagnostics, not acceptance gates. The old
 computed-style collateral and report-only editability gates were removed.
 Parity findings are split by the scorer's failure class (title, link, motion,
 text position, and any others it emits), each class its own finding, signature,
@@ -797,7 +797,7 @@ previous `-pN-eval` directory in the workflow's naming convention. Counts are
 included in the workflow's stop-unchanged progress key.
 
 A merged fix is confirmed live by the next pass: `evaluate` compares against
-the previous pass (blockers removed, added, unchanged), and triage reopens a
+the previous pass (blockers removed, regressed, unchanged, newly measured), and triage reopens a
 closed issue whose finding still reproduces.
 
 ### Open limits

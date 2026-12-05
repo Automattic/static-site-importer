@@ -187,7 +187,7 @@ test('Only a closing link or an issue branch makes a pull request the issue\'s f
 
 test('a head refuted only by collateral while its own finding improves is a near miss', () => {
   // base44-imb s10 pass 8: blocks-engine#7508, refuted by one visual cell.
-  const verdict = (own) => [`{"pass":false,"own":${JSON.stringify(own)},"blockers_added":[],"visual_regressions":["/booking/school-catering/@390"]}\n`, ''];
+  const verdict = (own) => [`{"pass":false,"own":${JSON.stringify(own)},"blockers_regressed":[],"visual_regressions":["/booking/school-catering/@390"]}\n`, ''];
   const collateral = { pr: 'pr', head: 'h', cells: [], collateral: verdict({ before: 113, after: 33 }) };
   for (const [refuted, own] of [
     [collateral, { before: 113, after: 33 }],

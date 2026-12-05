@@ -140,7 +140,7 @@ test('fixing the title class moves only its own count (sdnunca / shape)', () => 
   // The title finding is gone entirely, nothing else grew, and no parity
   // failure appeared or was lost: the fix registers as progress.
   assert.deepEqual([progress.pass, progress.own], [true, { before: 1, after: 0 }]);
-  assert.deepEqual(progress.blockers.added, []);
+  assert.deepEqual(progress.blockers.regressed, []);
   const motion = signatureOf('motion');
   const stuck = compareImports({ findings: before, visual: [] }, { findings: after, visual: [] }, motion);
   assert.deepEqual([stuck.pass, stuck.own], [false, { before: 3, after: 3 }]);

@@ -71,24 +71,51 @@ export const visualScoreRegressed = (before, after) => pixelTiles(after.failures
 // A check that could not run: its findings are missing, not fixed.
 export const unmeasuredFindings = (findings) => findings.filter((f) => f.measured === false);
 
-// Blockers are compared on the routes both imports measured. A candidate that
-// changes the capture's scope (a capture client that keeps routes the release
-// folded away) measures routes the base never did: their blockers are newly
-// measured scope, reported in `new_scope`, not a regression. Site-wide
-// occurrences (no route) always count.
-const onRoutes = (finding, routes) => finding && routes ? { ...finding, occurrences: finding.occurrences.filter((o) => o.route == null || routes.has(o.route)) } : finding;
+// Blockers are compared only in the cells (route x width x measurement) both
+// imports measured. A cell the other import did not measure is not a change:
+// a route outside its scope (a capture client that keeps routes the release
+// folded away), a parity cell it never scored or skipped for capture reference
+// drift, or a cell one of its unmeasured findings covers. A defect in a cell
+// only the later import measured existed unseen: it is newly measured, not a
+// regression. Site-wide occurrences (no route) count wherever their check ran.
+// An unmeasured finding is itself the gap, compared as is.
+const covers = (gap, o) => (gap.route == null || gap.route === o.route) && (gap.width == null || gap.width === o.width);
+const measurementOf = (f) => (f.check === 'capture_reference_drift' ? 'visual_parity' : f.measurement ?? f.check);
+function measuredIn(state) {
+  const scored = new Set((state.visual || []).map((v) => `${v.route}@${v.width}`));
+  const gaps = state.findings.filter((f) => f.measured === false || f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => ({ ...o, measurement: measurementOf(f) })));
+  return (finding, o) => {
+    if (finding.measured === false) return true;
+    const measurement = measurementOf(finding);
+    if (state.routes && o.route != null && !state.routes.includes(o.route)) return false;
+    if (measurement === 'visual_parity' && o.width != null && !scored.has(`${o.route}@${o.width}`)) return false;
+    return !gaps.some((gap) => gap.measurement === measurement && covers(gap, o));
+  };
+}
+const inMeasured = (finding, measured, keep = true) => finding && { ...finding, occurrences: finding.occurrences.filter((o) => measured(finding, o) === keep) };
+// Signatures this pass measured only in cells the previous pass did not: a
+// merged fix whose blocker remains only there still cleared what was measured.
+export const newlyMeasuredOnly = (progress) => (progress?.newly_measured || []).map((f) => f.signature)
+  .filter((signature) => ![...(progress.regressed || []), ...(progress.unchanged || []), ...(progress.removed || [])].some((f) => f.signature === signature && f.after > 0));
+// One line per pass: occurrences removed, regressed and newly measured.
+export const progressSummary = (progress) => {
+  const sum = (list, value) => (list || []).reduce((n, f) => n + value(f), 0);
+  return `-${sum(progress.removed, (f) => f.before - f.after)} removed, +${sum(progress.regressed, (f) => Math.max(0, f.delta))} regressed, +${sum(progress.newly_measured, (f) => f.count)} newly measured`;
+};
 
 export function compareImports(before, after, signature, cells) {
-  const blockers = { removed: [], added: [], unchanged: [] };
-  const shared = before.routes && after.routes ? new Set(before.routes.filter((r) => after.routes.includes(r))) : null;
+  const blockers = { removed: [], regressed: [], unchanged: [], newly_measured: [] };
   const a = new Map(before.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const b = new Map(after.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
-  const new_scope = { routes: shared ? after.routes.filter((r) => !shared.has(r)) : [], blockers: shared ? [...b.values()].map((f) => ({ signature: f.signature, count: occurrences(f) - occurrences(onRoutes(f, shared)) })).filter((f) => f.count > 0) : [] };
+  const wasMeasured = measuredIn(before), nowMeasured = measuredIn(after);
   for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const was = occurrences(onRoutes(a.get(key), shared)), now = occurrences(onRoutes(b.get(key), shared));
-    const wasExcess = excess(onRoutes(a.get(key), shared)), nowExcess = excess(onRoutes(b.get(key), shared));
+    const seenBefore = inMeasured(a.get(key), nowMeasured), seenAfter = inMeasured(b.get(key), wasMeasured);
+    const was = occurrences(seenBefore), now = occurrences(seenAfter);
+    const wasExcess = excess(seenBefore), nowExcess = excess(seenAfter);
     const moved = change(was, now, wasExcess, nowExcess);
-    blockers[moved < 0 ? 'removed' : moved > 0 ? 'added' : 'unchanged'].push({ signature: key, before: was, after: now, delta: now - was, ...(wasExcess || nowExcess ? { excess: { before: wasExcess, after: nowExcess } } : {}) });
+    blockers[moved < 0 ? 'removed' : moved > 0 ? 'regressed' : 'unchanged'].push({ signature: key, before: was, after: now, delta: now - was, ...(wasExcess || nowExcess ? { excess: { before: wasExcess, after: nowExcess } } : {}) });
+    const unseen = occurrences(inMeasured(b.get(key), wasMeasured, false));
+    if (unseen) blockers.newly_measured.push({ signature: key, count: unseen });
   }
   const regressions = [], unmeasured = [], newlyMeasured = [];
   const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
@@ -102,7 +129,7 @@ export function compareImports(before, after, signature, cells) {
     // unmeasured cell (verified before, not after) is a regression, never an
     // improvement. A newly measured cell (unverified before, verified after)
     // has no base score to regress from: it is reported as measured, not
-    // failed; any blocker it exposes still fails through blockers.added. A
+    // failed, and the blockers it exposes are blockers.newly_measured. A
     // cell the compare could not measure on either side (e.g. no frozen
     // reference for that route) is reported as unmeasured, not failed.
     if ((!v.verified && !next?.verified) || drifted.has(key)) { unmeasured.push(key); continue; }
@@ -124,9 +151,9 @@ export function compareImports(before, after, signature, cells) {
   // (theme CSS weight, already over budget, grows by a few rules) is a warning:
   // the fix lands, the warning is reported on its pull request, and the finding
   // stays tracked, so the next pass measures and cooks it.
-  const others = blockers.added.filter((f) => f.signature !== signature);
+  const others = blockers.regressed.filter((f) => f.signature !== signature);
   const warnings = others.filter((f) => f.before > 0 && f.after === f.before && f.excess);
   const worse = others.filter((f) => !warnings.includes(f));
   const pass = Boolean(signature && change(own.before, own.after, ownExcess.before, ownExcess.after) < 0 && !unchecked.length && !worse.length && !regressions.length && measured && after.visual?.length);
-  return { pass, own, blockers, warnings, new_scope, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured };
+  return { pass, own, blockers, warnings, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured };
 }
