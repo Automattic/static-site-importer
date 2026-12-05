@@ -110,6 +110,7 @@
     { "path": "tests/form-materializer-smoke.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-readable-substitution.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-radio-choice-control-presentation.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-consent-checkbox-presentation.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-icon-post-content.php", "environment": "standalone-php" },
     { "path": "tests/smoke-fieldset-radio-legend-wrapper.php", "environment": "standalone-php" },
     { "path": "tests/smoke-fieldset-radio-option-wrappers.php", "environment": "standalone-php" },

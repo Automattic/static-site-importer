@@ -1263,6 +1263,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . ':has\(> input:checked\)$/D', $selector ) ) {
 			return true;
 		}
+		// A checkbox input drawn as its source's visual proxy, while checked.
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' input\.' . self::NODE . ':checked$/D', $selector ) ) {
+			return true;
+		}
 		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '::placeholder$/D', $selector ) ) {
 			return true;
 		}
@@ -1820,6 +1824,20 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		return true;
 	}
 
+	/**
+	 * Resets that may only release a source's hiding or a provider default
+	 * back to a plain element's initial box (a checkbox drawn as its source's
+	 * visual proxy), each to its one admitted value.
+	 */
+	private const RELEASE_RESETS = array(
+		'opacity'       => '1',
+		'visibility'    => 'visible',
+		'clip-path'     => 'none',
+		'position'      => 'static',
+		'box-sizing'    => 'content-box',
+		'border-radius' => '0',
+	);
+
 	private static function safe_presentation_resets( mixed $resets ): bool {
 		if ( array(
 			'color'   => 'revert',
@@ -1827,13 +1845,13 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		) === $resets ) {
 			return true;
 		}
-		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
+		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', ...array_keys( self::RELEASE_RESETS ), ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
 			return false;
 		}
 		foreach ( $resets as $property => $value ) {
 			// A transform or word-break reset may only release the provider's own
 			// default, and a colour reset may only defer to the parent's paint.
-			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
+			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
 				return false;
 			}
 		}
