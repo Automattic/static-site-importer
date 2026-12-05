@@ -1289,9 +1289,65 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( 0 < $index && array() === $children ) {
 			return null;
 		}
+		$source_children       = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
 		$block['innerBlocks']  = $children;
 		$block['innerContent'] = $slots;
-		return $block;
+		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
+		return null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
+	}
+
+	/**
+	 * The hook of a source option-group row that now holds only its provider
+	 * radio field. The row's layout lays out the provider option list
+	 * (choice_row_presentation()), so the row itself must lay out nothing:
+	 * its tracks would hold the whole field as one item.
+	 */
+	public static function radio_row_wrapper_class( string $scope, string $row ): string {
+		return Static_Site_Importer_Form_Presentation::layout_node_class( $scope, $row ) . '-destination-row';
+	}
+
+	/**
+	 * The option-group row a preserved wrapper stands for: the wrapper is the
+	 * lowest readable block holding every radio of a provider radio field whose
+	 * options took that row (the layout graph's lowest shared ancestor of the
+	 * radios), and it carries the row's source classes.
+	 *
+	 * @param array<string,mixed>                  $block           Substituted readable group.
+	 * @param Static_Site_Importer_Form_Plan_State $state           Plan state.
+	 * @param array<int,array<string,mixed>>       $source_children The group's readable children before substitution.
+	 */
+	private static function radio_row_wrapper( array $block, Static_Site_Importer_Form_Plan_State $state, array $source_children ): ?string {
+		if ( 'core/group' !== ( $block['blockName'] ?? '' ) || ! is_string( $block['innerContent'][0] ?? null ) ) {
+			return null;
+		}
+		foreach ( $state->radio_option_groups as $position => $group ) {
+			if ( null === $group['row'] || ! empty( $group['wrapper'] ) ) {
+				continue;
+			}
+			$holders = 0;
+			$held    = array();
+			foreach ( $source_children as $child ) {
+				$members  = array_intersect( self::control_indices( $child ), $group['controls'] );
+				$holders += array() === $members ? 0 : 1;
+				$held     = array_merge( $held, $members );
+			}
+			if ( $holders < 2 || array() !== array_diff( $group['controls'], $held ) ) {
+				continue;
+			}
+			$classes = array();
+			foreach ( $state->form['layout_graph']['nodes'] ?? array() as $node ) {
+				if ( is_array( $node ) && ( $node['id'] ?? null ) === $group['row'] ) {
+					$classes = is_array( $node['source']['classes'] ?? null ) ? $node['source']['classes'] : array();
+				}
+			}
+			$block_classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) );
+			if ( false === $block_classes || array() !== array_diff( $classes, $block_classes ) ) {
+				continue;
+			}
+			$state->radio_option_groups[ $position ]['wrapper'] = true;
+			return $group['row'];
+		}
+		return null;
 	}
 
 	/**
@@ -1369,13 +1425,25 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	private static function with_control_frame_marker( array $block ): array {
+		return self::with_saved_class( $block, Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
+	}
+
+	/**
+	 * Add one class to a group's saved class list, in both the block's
+	 * className and its opening fragment.
+	 *
+	 * @param array<string,mixed> $block      Readable group block.
+	 * @param string              $class_name Class to add.
+	 * @return array<string,mixed>
+	 */
+	private static function with_saved_class( array $block, string $class_name ): array {
 		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
 		if ( ! $tag->next_tag() ) {
 			return $block;
 		}
-		$tag->add_class( Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
+		$tag->add_class( $class_name );
 		$block['innerContent'][0]    = $tag->get_updated_html();
-		$block['attrs']['className'] = trim( (string) ( $block['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
+		$block['attrs']['className'] = trim( (string) ( $block['attrs']['className'] ?? '' ) . ' ' . $class_name );
 		return $block;
 	}
 
@@ -1801,30 +1869,45 @@ class Static_Site_Importer_Form_Readable_Substitution {
 
 	/**
 	 * The source row that laid out a choice group's choices, presented on the
-	 * provider's option list. The list is no flex box of its own, so the row
-	 * states the initial values its source flex box leaves implicit.
+	 * provider's option list: a flex row or a grid. The list is neither of its
+	 * own (the provider stacks its options in a flex column), so the row states
+	 * the initial values its source box leaves implicit.
 	 *
 	 * @param mixed $layout The row's captured layout facts.
 	 * @return array{styles:array<string,string>,destination:array<string,mixed>}|null
 	 */
 	public static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id ): ?array {
-		if ( ! is_array( $layout ) || 'flex' !== ( $layout['display'] ?? null ) ) {
+		$display = is_array( $layout ) ? ( $layout['display'] ?? null ) : null;
+		if ( 'flex' === $display ) {
+			$layout    += array(
+				'direction'   => 'row',
+				'wrap'        => 'nowrap',
+				'align_items' => 'stretch',
+			);
+			$properties = array(
+				'display'         => 'display',
+				'direction'       => 'flex_direction',
+				'wrap'            => 'flex_wrap',
+				'gap'             => 'gap',
+				'align_items'     => 'align_items',
+				'justify_content' => 'justify_content',
+			);
+		} elseif ( 'grid' === $display ) {
+			$layout    += array( 'align_items' => 'stretch' );
+			$properties = array(
+				'display'         => 'display',
+				'columns'         => 'grid_template_columns',
+				'rows'            => 'grid_template_rows',
+				'gap'             => 'gap',
+				'row_gap'         => 'row_gap',
+				'column_gap'      => 'column_gap',
+				'align_items'     => 'align_items',
+				'justify_content' => 'justify_content',
+			);
+		} else {
 			return null;
 		}
-		$layout    += array(
-			'direction'   => 'row',
-			'wrap'        => 'nowrap',
-			'align_items' => 'stretch',
-		);
-		$styles     = array();
-		$properties = array(
-			'display'         => 'display',
-			'direction'       => 'flex_direction',
-			'wrap'            => 'flex_wrap',
-			'gap'             => 'gap',
-			'align_items'     => 'align_items',
-			'justify_content' => 'justify_content',
-		);
+		$styles = array();
 		foreach ( $properties as $fact => $property ) {
 			if ( is_string( $layout[ $fact ] ?? null ) && '' !== $layout[ $fact ] ) {
 				$styles[ $property ] = $layout[ $fact ];

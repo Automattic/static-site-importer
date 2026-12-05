@@ -480,7 +480,7 @@ class Static_Site_Importer_Form_Seeder {
 			$radios['controls']
 		);
 		$presentation_form['presentation_graph']['control_containers'] = array_merge(
-			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'] ?? array(), static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
+			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
 		$maps    = self::target_maps( $state, $presentation_form );
@@ -837,6 +837,21 @@ class Static_Site_Importer_Form_Seeder {
 				);
 				$out['descriptors'][ $first ] = $descriptor();
 				$out['descriptors'][ $first ]['destinations'][] = $list['destination'];
+				if ( ! empty( $group['wrapper'] ) ) {
+					// The preserved row wrapper now holds the whole field: its source
+					// row layout would make the field one track, so it lays out nothing.
+					$wrapper = Static_Site_Importer_Form_Readable_Substitution::radio_row_wrapper_class( $state->scope, $group['row'] );
+
+					$out['descriptors'][ $first ]['destinations'][] = array(
+						'part'       => 'choice_row_wrapper',
+						'role'       => 'control_container',
+						'selector'   => '.' . $state->scope . ' .' . $wrapper,
+						'properties' => array(),
+						'resets'     => array( 'display' => 'block' ),
+						'priority'   => 'important',
+						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
+					);
+				}
 			}
 			foreach ( $group['controls'] as $index ) {
 				$row = array_intersect_key( $rows[ $index ] ?? array(), array_flip( array( 'index', 'control', 'label' ) ) );
