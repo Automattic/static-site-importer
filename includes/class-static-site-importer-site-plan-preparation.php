@@ -9,6 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Json_Hash' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-json-hash.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
@@ -1768,9 +1771,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 
 	/** @param array<string,mixed> $plan */
 	public static function hash( array $plan ): string {
-		$context = hash_init( 'sha256' );
-		self::hash_json_value( $context, $plan );
-		return hash_final( $context );
+		return Static_Site_Importer_Json_Hash::sha256( $plan, JSON_UNESCAPED_SLASHES );
 	}
 
 	/** @return array{schema:string,hash:string}|array{} */
@@ -1788,48 +1789,5 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	/** Hash the resolved projection only for prepare-to-write change detection. */
 	public static function prepared_resolved_projection_hash( array $projection ): string {
 		return self::hash( $projection );
-	}
-
-	/** Stream the exact JSON token sequence previously passed to hash(). */
-	public static function hash_json_value( $context, mixed $value ): void {
-		if ( ! is_array( $value ) ) {
-			hash_update( $context, (string) wp_json_encode( $value, JSON_UNESCAPED_SLASHES ) );
-			return;
-		}
-		if ( self::json_list( $value ) ) {
-			hash_update( $context, '[' );
-			foreach ( $value as $index => $item ) {
-				if ( 0 !== $index ) {
-					hash_update( $context, ',' );
-				}
-				self::hash_json_value( $context, $item );
-			}
-			hash_update( $context, ']' );
-			return;
-		}
-		hash_update( $context, '{' );
-		$first = true;
-		foreach ( $value as $key => $item ) {
-			if ( ! $first ) {
-				hash_update( $context, ',' );
-			}
-			$first = false;
-			hash_update( $context, (string) wp_json_encode( (string) $key, JSON_UNESCAPED_SLASHES ) );
-			hash_update( $context, ':' );
-			self::hash_json_value( $context, $item );
-		}
-		hash_update( $context, '}' );
-	}
-
-	/** Match PHP's array-to-JSON list detection without materializing JSON. */
-	public static function json_list( array $value ): bool {
-		$index = 0;
-		foreach ( $value as $key => $_ ) {
-			if ( $key !== $index ) {
-				return false;
-			}
-			++$index;
-		}
-		return true;
 	}
 }
