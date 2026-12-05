@@ -280,9 +280,16 @@ blind retry. Rework still counts toward the issue's Cook cap, and so does a
 merged Cook whose blocker the next pass still measures, unless that blocker's
 measured value (`measures`) moved toward its limit. Guidance resets the count.
 
-An `except` lasts until guidance. A merged loop tools change counts as
-guidance for the issues it links: a trusted, same-repository Static Site
-Importer pull request that changed `lab/import-loop/` and links the excepted
+An `except` posts the loop's `import-loop:cook-cap` notice on the issue,
+naming the site it excepts. That notice is the durable record of the
+exception (`cookHistory` in `lib.mjs`): a design decision a Cook reported on a
+pull request survives after triage closes that pull request, and a notice of
+either kind (accepted by design round, or design rounds exhausted) keeps that
+site's finding excepted on later passes. It excepts no other site. The
+exception lasts until guidance posted after the notice. A merged loop tools
+change counts as guidance for the issues it links: a trusted, same-repository Static Site
+Importer pull request that changed a loop tools path (see
+[Tools self-repair](#tools-self-repair)) and links the excepted
 issue (its URL, `owner/repo#N`, or same-repository `#N`) in its body or in the
 body of an issue it closes. At its merge time the issue's failed-Cook and
 design-round counts reset and any accept or reroute is cleared, so the next
@@ -577,6 +584,24 @@ measured corpus findings must stay identical; new findings are allowed only
 where the base could not measure. A candidate cannot replace a base measurement
 with not-applicable coverage. Tools Cooks require a configured corpus and run
 on the machine that holds the pass and serves it.
+
+The loop's tools are every file its measurement runs, declared once as the
+importer's `tools.paths` in `lab/import-loop/repos.json`: `lab/import-loop` and
+`lib` (`authoring-parity.mjs` loads `lib/authoring-parity-runtime.php` into the
+measured site). They stay disjoint from the importer's `candidate.paths`. Every
+consumer reads that one list (`lab/import-loop/tools-paths.mjs`):
+
+- tools-head classification (`toolsHeadRefusal` in `gates/tools.mjs`, used by
+  `corpus-pr.mjs` and the confirm step): a head is a tools head when it changes
+  (or renames from) a tools path and no importer candidate path; other files,
+  such as docs and tests, ride along;
+- the tools gate overlay: the candidate's tools paths replace the trusted
+  tree's, so a `lib/`-only head is measured with its `lib/` applied;
+- triage's merged tools pull requests (`toolsPulls`), which lift exceptions;
+- the supervisor's "loop tools changed" trigger.
+
+Tools Cooks still land in `lab/import-loop` (`TOOLS_LANE.path`), and their
+worktree gate accepts changes under any tools path.
 
 Tools-only importer PRs use the corpus half of this gate for
 `import-loop/corpus`, even though they change no importer paths.

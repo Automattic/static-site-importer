@@ -41,6 +41,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	private const MAX_OVERLAY_BYTES     = 65536;
 	/** Authored values such as system font stacks exceed a few hundred bytes; bounded like the producer contract. */
 	private const MAX_PRESENTATION_VALUE_BYTES = 1024;
+	/** A choice proxy glyph image: `url("data:image/svg+xml,<percent-encoded standalone SVG>")`. */
+	private const GLYPH_IMAGE           = 'url\("data:image\/svg\+xml,([A-Za-z0-9%._~-]{1,12288})"\)';
+	private const MAX_GLYPH_IMAGE_BYTES = 12320;
 	// A source stylesheet can author a media feature with the legacy `min-width:`/
 	// `max-width:` prefix syntax or the modern comparison range syntax
 	// (`width >= 40rem`) - Tailwind v4 emits every default breakpoint with the
@@ -1103,7 +1106,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return false;
 		}
 		$body = substr( $css, strlen( $header[0] ) );
-		if ( ! str_ends_with( $body, "\n" ) || str_contains( $body, 'url(' ) || str_contains( $body, '@import' ) ) {
+		// The one admitted url() is a choice proxy's inline SVG glyph image.
+		$unglyphed = preg_replace( '/background-image:' . self::GLYPH_IMAGE . '(?=[;}!])/', 'background-image:none', $body ) ?? $body;
+		if ( ! str_ends_with( $body, "\n" ) || str_contains( $unglyphed, 'url(' ) || str_contains( $body, '@import' ) ) {
 			return false;
 		}
 		foreach ( array_filter( explode( "\n", trim( $body ) ) ) as $rule ) {
@@ -1208,7 +1213,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				}
 				continue;
 			}
-			if ( ! preg_match( '/^([a-z-]+):(.+)$/D', $declaration, $parts ) || ( ! in_array( $parts[1], $layout_allowed, true ) && ! in_array( $parts[1], $presentation_allowed, true ) ) || ( in_array( $parts[1], $presentation_allowed, true ) ? ! self::safe_presentation_value( $parts[2] ) : ! self::safe_value( str_replace( array( 'grid-template-columns', 'grid-template-rows', 'flex-direction', 'flex-wrap', 'align-items', 'align-content', 'justify-content', 'align-self', 'justify-self', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-column', 'grid-row', 'grid-area' ), array( 'columns', 'rows', 'direction', 'wrap', 'align_items', 'align_content', 'justify_content', 'align_self', 'justify_self', 'flex_grow', 'flex_shrink', 'flex_basis', 'column', 'row', 'area' ), $parts[1] ), $parts[2] ) ) ) {
+			if ( ! preg_match( '/^([a-z-]+):(.+)$/D', $declaration, $parts ) || ( ! in_array( $parts[1], $layout_allowed, true ) && ! in_array( $parts[1], $presentation_allowed, true ) ) || ( in_array( $parts[1], $presentation_allowed, true ) ? ! ( self::safe_presentation_value( $parts[2] ) || ( 'background-image' === $parts[1] && self::safe_glyph_image( $parts[2] ) ) ) : ! self::safe_value( str_replace( array( 'grid-template-columns', 'grid-template-rows', 'flex-direction', 'flex-wrap', 'align-items', 'align-content', 'justify-content', 'align-self', 'justify-self', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-column', 'grid-row', 'grid-area' ), array( 'columns', 'rows', 'direction', 'wrap', 'align_items', 'align_content', 'justify_content', 'align_self', 'justify_self', 'flex_grow', 'flex_shrink', 'flex_basis', 'column', 'row', 'area' ), $parts[1] ), $parts[2] ) ) ) {
 				return false;
 			}
 		}
@@ -1262,6 +1267,14 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		// A choice option while its own input is checked.
 		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . ':has\(> input:checked\)$/D', $selector ) ) {
 			return true;
+		}
+		// A checkbox input drawn as its source's visual proxy, while checked.
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' input\.' . self::NODE . ':checked$/D', $selector ) ) {
+			return true;
+		}
+		// The same input under the editor's option hook, while checked.
+		if ( preg_match( '/ > input\.[a-z][a-z0-9_-]{0,79}:checked$/D', $selector ) ) {
+			return self::safe_selector( substr( $selector, 0, -strlen( ':checked' ) ), $scope );
 		}
 		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '::placeholder$/D', $selector ) ) {
 			return true;
@@ -1652,7 +1665,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$map          = self::presentation_property_map();
 		$declarations = array();
 		foreach ( $styles as $key => $value ) {
-			if ( ! isset( $map[ $key ] ) || ! self::safe_presentation_value( $value ) ) {
+			if ( ! isset( $map[ $key ] ) || ! ( self::safe_presentation_value( $value ) || ( 'background_image' === $key && self::safe_glyph_image( $value ) ) ) ) {
 				$losses[] = self::presentation_loss( 'unsafe_presentation_value', $index, $role );
 				continue;
 			}
@@ -1820,6 +1833,20 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		return true;
 	}
 
+	/**
+	 * Resets that may only release a source's hiding or a provider default
+	 * back to a plain element's initial box (a checkbox drawn as its source's
+	 * visual proxy), each to its one admitted value.
+	 */
+	private const RELEASE_RESETS = array(
+		'opacity'       => '1',
+		'visibility'    => 'visible',
+		'clip-path'     => 'none',
+		'position'      => 'static',
+		'box-sizing'    => 'content-box',
+		'border-radius' => '0',
+	);
+
 	private static function safe_presentation_resets( mixed $resets ): bool {
 		if ( array(
 			'color'   => 'revert',
@@ -1827,13 +1854,13 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		) === $resets ) {
 			return true;
 		}
-		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
+		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', ...array_keys( self::RELEASE_RESETS ), ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
 			return false;
 		}
 		foreach ( $resets as $property => $value ) {
 			// A transform or word-break reset may only release the provider's own
 			// default, and a colour reset may only defer to the parent's paint.
-			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
+			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
 				return false;
 			}
 		}
@@ -1847,6 +1874,27 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	/** A captured CSS value admitted into provider output must stay a plain declaration value. */
 	public static function safe_presentation_value( mixed $value ): bool {
 		return is_string( $value ) && '' !== trim( $value ) && strlen( $value ) <= self::MAX_PRESENTATION_VALUE_BYTES && ! preg_match( '/(?:url\(|@import|[;{}\\\\]|!important|expression\(|javascript:)/i', $value ) && (bool) preg_match( "~^[a-zA-Z0-9_#%.,()\\s+\\-*/'\"]+$~D", $value );
+	}
+
+	/**
+	 * A choice proxy's glyph painted as an image: a percent-encoded standalone
+	 * SVG data URI and nothing else, so no quote, parenthesis, semicolon or
+	 * brace can leave the value. The decoded document must still be passive SVG.
+	 */
+	public static function safe_glyph_image( mixed $value ): bool {
+		if ( ! is_string( $value ) || strlen( $value ) > self::MAX_GLYPH_IMAGE_BYTES || ! preg_match( '/^' . self::GLYPH_IMAGE . '$/D', $value, $matches ) ) {
+			return false;
+		}
+		$markup = rawurldecode( $matches[1] );
+		if ( ! str_starts_with( $markup, '<svg xmlns="http://www.w3.org/2000/svg"' ) || str_contains( $markup, '<?' ) || preg_match( '/<script|\son[a-z]+\s*=|href\s*=|url\(/i', $markup ) ) {
+			return false;
+		}
+		return ! class_exists( '\\Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\Support\\SourceDom' ) || \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom::isSafeInlineSvgMarkup( $markup );
+	}
+
+	/** The SVG glyph image a choice proxy's checkmark compiles to, for a validated standalone document. */
+	public static function glyph_image( string $markup ): string {
+		return 'url("data:image/svg+xml,' . rawurlencode( $markup ) . '")';
 	}
 
 	private static function presentation_operation( int $index, string $role, string $target, bool $responsive ): array {

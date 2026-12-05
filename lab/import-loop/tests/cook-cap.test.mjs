@@ -89,6 +89,35 @@ test('a merged loop tools change that links an excepted issue lifts its exceptio
   ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(excepted, pulls)), site), history, name);
 });
 
+test('a site\'s cap notice keeps its design-round exception after the pull request carrying the decision closes', () => {
+  const issueUrl = 'https://github.com/Automattic/blocks-engine/issues/7900';
+  const at = (minute, body) => ({ createdAt: `2026-12-05T12:${minute}:00Z`, body });
+  const capNotice = (minute, reason, site) => at(minute, `${CAP_NOTICE}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${site}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.`);
+  const note = (minute) => at(minute, `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request`);
+  const rework = (minute) => at(minute, `${REWORK_NOTE}\nPass 4 on https://a.test/ refuted #7929 at head \`82aa72eb\`.`);
+  const design = at('20', `${DESIGN_NOTICE}\n${designScope({ site: 'https://a.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`);
+  const accept = at('30', `${COOK_NOTE}wf-a-cook-i4-n0-a1 -->\n**Summary:** Decision: accept — the nesting mirrors the source.`);
+  const guidance = at('50', 'Root cause and architectural plan: #6160.');
+  const toolsFix = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3610', mergedAt: '2026-12-05T12:55:00Z', body: `Fixes the check behind ${issueUrl}.`, closes: [] }];
+  const accepted = capNotice('43', 'accepted by design round', 'https://a.test/');
+  const failed = capNotice('43', '2 design rounds failed', 'https://a.test/');
+  const issue = [note('01'), note('02'), design, rework('25')];
+  const excepted = { failed: 1, designs: 1, accepted: true };
+  const rearmed = { failed: 0, designs: 0, accepted: false };
+  for (const [name, comments, pr, site, history, pulls = []] of [
+    ['the open pull request carries the accept', issue, [accept], 'https://a.test/', excepted],
+    ['after the cap notice the closed pull request is no longer read', [...issue, accepted], [], 'https://a.test/', excepted],
+    ['without the cap notice the closed decision is lost', issue, [], 'https://a.test/', { failed: 1, designs: 1, accepted: false }],
+    ['the cap notice excepts only its own site', [...issue, accepted], [], 'https://b.test/', { failed: 3, designs: 0, accepted: false }],
+    ['exhausted design rounds stay excepted', [...issue, failed], [], 'https://a.test/', excepted],
+    ['guidance after the cap notice re-arms an accept', [...issue, accepted, guidance], [], 'https://a.test/', rearmed],
+    ['guidance after the cap notice re-arms exhausted rounds', [...issue, failed, guidance], [], 'https://a.test/', rearmed],
+    ['a tools fix after the cap notice re-arms an accept', [...issue, accepted], [], 'https://a.test/', rearmed, toolsFix],
+    ['a tools fix after the cap notice re-arms exhausted rounds', [...issue, failed], [], 'https://a.test/', rearmed, toolsFix],
+    ['a cap notice after a tools fix excepts again', [...issue, accepted], [], 'https://a.test/', { failed: 0, designs: 0, accepted: true }, [{ ...toolsFix[0], mergedAt: '2026-12-05T12:40:00Z' }]],
+  ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [pr], [], toolsFixNotes(issueUrl, pulls)), site), history, name);
+});
+
 test('linksIssue matches the issue URL, owner/repo#N, and same-repository #N only', () => {
   const issue = 'https://github.com/Automattic/static-site-importer/issues/3597';
   const from = 'https://github.com/Automattic/static-site-importer/pull/3600';

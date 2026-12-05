@@ -413,9 +413,24 @@ class Static_Site_Importer_Form_Seeder {
 		$state->presentation_descriptors         = array_intersect_key( $state->presentation_descriptors, $state->field_blocks );
 		$field_box_labels                        = array();
 		$checkbox_layouts                        = Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form );
+		$choice_proxies                          = array();
 		foreach ( $state->field_blocks as $control_index => $field_block ) {
 			if ( isset( $checkbox_layouts[ $control_index ], $state->presentation_descriptors[ $control_index ] ) ) {
 				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_checkbox_layout( $state->presentation_descriptors[ $control_index ], $state->scope, $control_index, $checkbox_layouts[ $control_index ] );
+			}
+			if ( 'jetpack/field-checkbox' === $field_block['name'] && isset( $state->presentation_descriptors[ $control_index ] ) ) {
+				// A wrapping source `<label>` is the checkbox's field box: the
+				// producer's shell paints it, the provider choice wrap only arranges it.
+				$choice_label = Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $state->form, $control_index );
+				if ( 'label' === ( $choice_label['tag'] ?? null ) && Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+					$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_choice_box_label( $state->presentation_descriptors[ $control_index ] );
+					$field_box_labels[ $control_index ]                = true;
+				}
+				// A source that hides the input behind a drawn box: the provider input is that box.
+				if ( isset( Static_Site_Importer_Form_Readable_Substitution::choice_proxies( $presentation_form['presentation_graph'] )[ $control_index ] ) ) {
+					$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_choice_proxy( $state->presentation_descriptors[ $control_index ] );
+					$choice_proxies[ $control_index ]                  = true;
+				}
 			}
 			if ( 'core/button' === $field_block['name'] && isset( $state->presentation_descriptors[ $control_index ] ) ) {
 				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_source_box_submit_wrapper( $state->presentation_descriptors[ $control_index ] );
@@ -443,6 +458,7 @@ class Static_Site_Importer_Form_Seeder {
 		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_box_destinations( $state->presentation_descriptors, $state->scope, $state->control_box_frames );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_control_box_frames( $presentation_form['presentation_graph'], $state->control_box_frames );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_checkbox_layout_rows( Static_Site_Importer_Form_Readable_Substitution::field_box_presentation( $presentation_form['presentation_graph'], $field_box_labels ), array_intersect_key( $checkbox_layouts, $state->field_blocks ) );
+		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $presentation_form['presentation_graph'], $choice_proxies );
 		$presentation_form['presentation_graph']['controls'] = array_values( array_filter( $presentation_form['presentation_graph']['controls'] ?? array(), static fn( array $control ): bool => isset( $state->field_blocks[ $control['index'] ] ) ) );
 		// Substituted choice groups paint their options and lay out their option list.
 		$choices                         = Static_Site_Importer_Form_Readable_Substitution::choice_presentation( $state, $presentation_form['presentation_graph'] );
@@ -1369,7 +1385,15 @@ class Static_Site_Importer_Form_Seeder {
 					continue;
 				}
 				unset( $row['control'] );
-				if ( isset( $row['label'] ) || isset( $row['required_marker'] ) ) {
+				if ( isset( $row['control_proxy'] ) && 'checkbox' === ( $form['controls'][ $row['index'] ]['type'] ?? null ) ) {
+					// The producer reports the box that sibling paints: the provider
+					// checkbox keeps a control role and is drawn as that box instead.
+					$row['control'] = array(
+						'styles'     => array(),
+						'provenance' => array(),
+					);
+				}
+				if ( isset( $row['label'] ) || isset( $row['required_marker'] ) || isset( $row['control'] ) ) {
 					$kept_controls[] = $row;
 				}
 			}

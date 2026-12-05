@@ -42,19 +42,35 @@ for (const [name, candidate, pass] of [
   ['reports a measured child finding', evaluation([{ ...failure, check: 'layout_cluster', measurement: gap.check }]), true],
 ]) test(`tools site: ${name}`, () => assert.equal(toolsSiteOutcome(evaluation([gap]), candidate, gap.signature).pass, pass));
 
-// One classifier serves the corpus check and the confirm path (toolsHead).
-test('tools head: changes lab/import-loop and no candidate path', async () => {
+// One classifier serves the corpus check and the confirm path (toolsHead). It
+// reads the loop's tools from repos.json `tools.paths` (SSI#3604): the loop
+// directory and the lib/ it loads into the measured site.
+test('tools head: changes a loop tools path and no candidate path', async () => {
   const fs = await import('node:fs');
-  const importer = JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
-  const importerRefusal = 'head changes importer paths', noTools = 'head changes no lab/import-loop path';
+  const { TOOLS_PATHS } = await import('../tools-paths.mjs');
+  const repo = JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'];
+  const importer = repo.candidate.paths;
+  assert.deepEqual(TOOLS_PATHS, repo.tools.paths);
+  assert.deepEqual(TOOLS_PATHS, ['lab/import-loop', 'lib']);
+  // Importer candidate paths stay disjoint from the tools paths.
+  for (const tool of TOOLS_PATHS) for (const p of importer) assert.ok(!(tool === p || tool.startsWith(`${p}/`) || p.startsWith(`${tool}/`)), `${tool} overlaps ${p}`);
+  const importerRefusal = 'head changes importer paths', noTools = 'head changes no loop tools path (lab/import-loop, lib)';
   for (const [files, refusal] of [
     [[{ path: 'lab/import-loop/checks.mjs' }], null],
     [[{ path: 'lab/import-loop/checks.mjs' }, { path: 'docs/lab/import-loop.md' }, { path: 'test-manifest.json' }], null],
     [[{ path: 'lab/elsewhere.mjs', previous_filename: 'lab/import-loop/checks.mjs' }], null],
     [[{ path: 'lab/import-loop/checks.mjs', previous_filename: 'lab/elsewhere.mjs' }], null],
+    // SSI#3603: the authoring-parity runtime fix, with its test.
+    [[{ path: 'lib/authoring-parity-runtime.php' }, { path: 'tools/authoring-parity.test.mjs' }], null],
+    [[{ path: 'lib/authoring-parity-runtime.php' }], null],
+    [[{ path: 'lib/authoring-parity.mjs', previous_filename: 'lib/old-parity.mjs' }], null],
+    [[{ path: 'lib/authoring-parity-runtime.php' }, { path: 'includes/rest.php' }], importerRefusal],
     [[{ path: 'lab/import-loop/checks.mjs' }, { path: 'includes/rest.php' }], importerRefusal],
     [[{ path: 'lab/import-loop/checks.mjs', previous_filename: 'includes/checks.php' }], importerRefusal],
     [[{ path: 'includes/rest.php' }], importerRefusal],
+    [[{ path: 'includes/rest.php' }, { path: 'tools/authoring-parity.test.mjs' }], importerRefusal],
+    [[{ path: 'library/x.mjs' }], noTools],
+    [[{ path: 'tools/authoring-parity.test.mjs' }], noTools],
     [[{ path: 'docs/lab/import-loop.md' }], noTools],
     [[], noTools],
   ]) {
@@ -111,4 +127,88 @@ export async function checkImport(inputs) {
     const log = fs.readFileSync(calls, 'utf8').trim().split('\n');
     assert.deepEqual([log.filter((l) => l === 'base').length, log.filter((l) => l === 'candidate').length], [2, 4]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// SSI#3604: the loop's measurement runs lib/ too, so a lib/-only head is
+// replayed with the candidate's lib/ applied, and nothing else of it.
+test('tools gate: a lib/-only head replays with the candidate lib/', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { toolsGate } = await import('../gates/tools.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-lib-head-'));
+  // One checks.mjs in both trees; its findings come from lib/ and includes/.
+  const tree = (name, findings, includes) => {
+    const loop = path.join(root, name, 'lab', 'import-loop');
+    fs.mkdirSync(loop, { recursive: true });
+    fs.mkdirSync(path.join(root, name, 'lib'));
+    fs.mkdirSync(path.join(root, name, 'includes'));
+    fs.writeFileSync(path.join(loop, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
+import { findings } from '../../lib/findings.mjs';
+export async function checkImport(inputs) {
+  const included = fs.existsSync(new URL('../../includes/findings.json', import.meta.url)) ? JSON.parse(fs.readFileSync(new URL('../../includes/findings.json', import.meta.url), 'utf8')) : [];
+  fs.mkdirSync(inputs.out, { recursive: true });
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: [...findings, ...included], coverage: [] }));
+}\n`);
+    fs.writeFileSync(path.join(root, name, 'lib', 'findings.mjs'), `export const findings = ${JSON.stringify(findings)};\n`);
+    fs.writeFileSync(path.join(root, name, 'includes', 'findings.json'), JSON.stringify(includes));
+    return path.join(root, name);
+  };
+  const base = tree('base', [], []);
+  const candidate = tree('candidate', [{ check: 'lib_check', signature: 'from-lib', occurrences: [{ route: '/' }] }], [{ check: 'importer', signature: 'from-includes', occurrences: [{ route: '/' }] }]);
+  const replay = async (mode, args, evaluate) => {
+    const dir = fs.mkdtempSync(path.join(root, 'site-'));
+    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: process.env }) }] };
+  };
+  try {
+    const result = await toolsGate({ base, candidate, corpus: root, transformer: root, replay });
+    assert.deepEqual(result.corpus[0].differences, ['lib_check: new finding from-lib without a base measurement gap']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// The release archive export-ignores lab/: merging a tools head writes every
+// tools path, lab/import-loop and lib/, from the merged tree.
+test('merge-onto writes every loop tools path of a merged head', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { TOOLS_PATHS } = await import('../tools-paths.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-merge-onto-'));
+  const repo = path.join(root, 'repo');
+  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); };
+  try {
+    fs.mkdirSync(repo);
+    git('init', '-q', '-b', 'main');
+    write('.gitattributes', '/lab export-ignore\n');
+    write('lab/import-loop/checks.mjs', 'base\n');
+    write('lib/authoring-parity-runtime.php', 'base\n');
+    write('includes/rest.php', 'base\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'base');
+    const onto = git('rev-parse', 'HEAD');
+    write('lib/authoring-parity-runtime.php', 'head\n');
+    git('commit', '-q', '-am', 'head');
+    const head = git('rev-parse', 'HEAD');
+    const out = path.join(root, 'out');
+    execFileSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, repo, onto, head, out, ...TOOLS_PATHS]);
+    assert.equal(fs.readFileSync(path.join(out, 'lab/import-loop/checks.mjs'), 'utf8'), 'base\n');
+    assert.equal(fs.readFileSync(path.join(out, 'lib/authoring-parity-runtime.php'), 'utf8'), 'head\n');
+    assert.equal(fs.existsSync(path.join(out, 'includes')), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// Triage's merged tools pull requests (toolsPulls) and the supervisor's
+// "loop tools changed" trigger read the same tools paths.
+test('loop tools paths: one definition for every consumer', async () => {
+  const { isToolsPath } = await import('../tools-paths.mjs');
+  for (const [file, tools] of [
+    ['lab/import-loop/checks.mjs', true],
+    ['lib/authoring-parity-runtime.php', true],
+    ['lib', true],
+    ['library/x.mjs', false],
+    ['lab/elsewhere.mjs', false],
+    ['tools/authoring-parity.test.mjs', false],
+    ['includes/rest.php', false],
+  ]) assert.equal(isToolsPath(file), tools, file);
 });

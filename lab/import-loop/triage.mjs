@@ -20,6 +20,7 @@ import { blockerMeasures } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { issueEffects, evidenceText } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
+import { isToolsPath, TOOLS_PATHS } from './tools-paths.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const dryRun = process.argv.includes('--dry-run');
@@ -91,14 +92,14 @@ const commentsOf = (url) => {
   if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
 };
-// Merged pull requests that changed the loop tools, with the issues they
+// Merged pull requests that changed the loop tools (repos.json `tools.paths`), with the issues they
 // close: one that links an excepted issue lifts its exception (toolsFixNotes).
 let toolsMerges;
 const toolsPulls = () => {
   if (toolsMerges) return toolsMerges;
   const github = repos[TOOLS_LANE.repo].github;
   const prs = JSON.parse(gh('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
-  toolsMerges = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => file.path.startsWith(`${TOOLS_LANE.path}/`)))
+  toolsMerges = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path)))
     .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean).map((url) => {
       const closed = JSON.parse(gh('issue', 'view', url, '--json', 'body,author'));
       return { url, body: trustedAuthor(closed, allowlist) ? closed.body || '' : '' };
@@ -217,7 +218,7 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     'Done looks like:',
     '- The root cause is fixed in the owning code path, not special-cased for the reduced page.',
     ...(tools ? [
-      '- Change only `lab/import-loop/` in static-site-importer. Fix the check so it can measure; do not suppress the finding. A genuinely inapplicable check must record the structural reason in coverage.',
+      `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. Fix the check so it can measure; do not suppress the finding. A genuinely inapplicable check must record the structural reason in coverage.`,
       '- The tools verify gate rechecks the existing served pass (no re-import) and compares base and candidate checks on each frozen corpus import.',
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
     ] : checkable ? [
