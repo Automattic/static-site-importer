@@ -9,6 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Json_Hash' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-json-hash.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Artifact_Run_Workspace' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-artifact-run.php';
 }
@@ -2379,46 +2382,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	private static function hash_json( array $value, bool $canonical ): string {
-		$context = hash_init( 'sha256' );
-		self::hash_json_value( $context, $value, $canonical );
-		return hash_final( $context );
+		return Static_Site_Importer_Json_Hash::sha256( $value, JSON_PRESERVE_ZERO_FRACTION, $canonical );
 	}
-
-	/** Stream JSON tokens so artifact identity never requires an artifact-sized string. */
-	private static function hash_json_value( $context, $value, bool $canonical ): void {
-		if ( ! is_array( $value ) ) {
-			$encoded = wp_json_encode( $value, JSON_PRESERVE_ZERO_FRACTION );
-			hash_update( $context, is_string( $encoded ) ? $encoded : '' );
-			return;
-		}
-		if ( array_is_list( $value ) ) {
-			hash_update( $context, '[' );
-			foreach ( $value as $index => $item ) {
-				if ( 0 !== $index ) {
-					hash_update( $context, ',' );
-				}
-				self::hash_json_value( $context, $item, $canonical );
-			}
-			hash_update( $context, ']' );
-			return;
-		}
-		$keys = array_keys( $value );
-		if ( $canonical ) {
-			sort( $keys, SORT_STRING );
-		}
-		hash_update( $context, '{' );
-		foreach ( $keys as $index => $key ) {
-			if ( 0 !== $index ) {
-				hash_update( $context, ',' );
-			}
-			$encoded_key = wp_json_encode( (string) $key );
-			hash_update( $context, is_string( $encoded_key ) ? $encoded_key : '' );
-			hash_update( $context, ':' );
-			self::hash_json_value( $context, $value[ $key ], $canonical );
-		}
-		hash_update( $context, '}' );
-	}
-
 	private static function canonical( $value ) {
 		if ( ! is_array( $value ) ) {
 			return $value;

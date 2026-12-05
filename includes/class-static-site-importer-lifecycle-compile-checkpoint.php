@@ -3,6 +3,9 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+if ( ! class_exists( 'Static_Site_Importer_Json_Hash' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-json-hash.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Artifact_Run_Workspace' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-artifact-run.php';
 }
@@ -284,40 +287,7 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 
 	/** Stream the request artifact binding without assembling a second artifact-sized JSON string. */
 	private static function hash_json( array $value ): string {
-		$context = hash_init( 'sha256' );
-		self::hash_json_value( $context, $value );
-		return hash_final( $context );
-	}
-
-	private static function hash_json_value( $context, $value ): void {
-		if ( ! is_array( $value ) ) {
-			$encoded = wp_json_encode( $value );
-			hash_update( $context, is_string( $encoded ) ? $encoded : '' );
-			return;
-		}
-		if ( array_is_list( $value ) ) {
-			hash_update( $context, '[' );
-			foreach ( $value as $index => $item ) {
-				if ( 0 !== $index ) {
-					hash_update( $context, ',' );
-				}
-				self::hash_json_value( $context, $item );
-			}
-			hash_update( $context, ']' );
-			return;
-		}
-		hash_update( $context, '{' );
-		$first = true;
-		foreach ( $value as $key => $item ) {
-			if ( ! $first ) {
-				hash_update( $context, ',' );
-			}
-			$first = false;
-			self::hash_json_value( $context, (string) $key );
-			hash_update( $context, ':' );
-			self::hash_json_value( $context, $item );
-		}
-		hash_update( $context, '}' );
+		return Static_Site_Importer_Json_Hash::sha256( $value );
 	}
 
 	private static function implementation_binding(): array {
