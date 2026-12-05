@@ -1785,4 +1785,9 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			'hash'   => $identity['hash'],
 		);
 	}
+
+	/** Hash the resolved projection only for prepare-to-write change detection. */
+	public static function prepared_resolved_projection_hash( array $projection ): string {
+		return self::hash( $projection );
+	}
 }

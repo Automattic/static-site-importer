@@ -21,6 +21,9 @@ final class Static_Site_Importer_Json_Hash {
 	/** Largest subtree, counted recursively, that encodes in one native call. */
 	private const NATIVE_NODES = 256;
 
+	/** Worst-case escaped string and key bytes a native subtree may carry. */
+	private const NATIVE_BYTES = 65536;
+
 	/**
 	 * @param array<mixed> $value     JSON value.
 	 * @param int          $flags     json_encode() flags for scalars and keys.
@@ -35,7 +38,7 @@ final class Static_Site_Importer_Json_Hash {
 	}
 
 	/**
-	 * @param resource $context   Hash context.
+	 * @param HashContext $context   Hash context.
 	 * @param string   $buffer    Pending JSON bytes.
 	 * @param mixed    $value     JSON value.
 	 * @param int      $flags     json_encode() flags.
@@ -86,36 +89,45 @@ final class Static_Site_Importer_Json_Hash {
 		if ( count( $value, COUNT_RECURSIVE ) > self::NATIVE_NODES ) {
 			return null;
 		}
-		if ( $sort_keys ) {
-			$value = self::sorted( $value );
-			if ( null === $value ) {
-				return null;
-			}
+		$budget = self::NATIVE_BYTES;
+		$value  = self::native_copy( $value, $sort_keys, $budget );
+		if ( null === $value ) {
+			return null;
 		}
 		$encoded = json_encode( $value, $flags ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Equals wp_json_encode() on success; failures stream through encode().
 		return false === $encoded ? null : $encoded;
 	}
 
 	/**
-	 * Copy with object keys in string order at every depth; lists keep their order.
-	 * Null when sorting turns an object into a list, which would encode as an array.
+	 * The subtree as native encoding needs it: object keys in string order at
+	 * every depth when sorting, lists in their order. Null when its strings
+	 * exceed the byte budget, or when sorting turns an object into a list,
+	 * which would encode as an array.
 	 *
-	 * @param array<mixed> $value Subtree.
+	 * @param array<mixed> $value     Subtree.
+	 * @param bool         $sort_keys Whether object keys hash in string order.
+	 * @param int          $budget    Remaining escaped-byte budget.
 	 */
-	private static function sorted( array $value ): ?array {
-		if ( ! array_is_list( $value ) ) {
+	private static function native_copy( array $value, bool $sort_keys, int &$budget ): ?array {
+		if ( $sort_keys && ! array_is_list( $value ) ) {
 			ksort( $value, SORT_STRING );
 			if ( array_is_list( $value ) ) {
 				return null;
 			}
 		}
 		foreach ( $value as $key => $item ) {
+			$budget -= 6 * ( strlen( (string) $key ) + ( is_string( $item ) ? strlen( $item ) : 0 ) );
+			if ( $budget < 0 ) {
+				return null;
+			}
 			if ( is_array( $item ) ) {
-				$item = self::sorted( $item );
+				$item = self::native_copy( $item, $sort_keys, $budget );
 				if ( null === $item ) {
 					return null;
 				}
-				$value[ $key ] = $item;
+				if ( $sort_keys ) {
+					$value[ $key ] = $item;
+				}
 			}
 		}
 		return $value;
