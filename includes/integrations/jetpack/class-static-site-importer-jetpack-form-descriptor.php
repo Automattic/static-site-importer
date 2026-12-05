@@ -657,6 +657,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					$destination['checked'] = $destination['selector'];
 				} elseif ( is_string( $front_checked ) && true === ( $surface['checked_state'] ?? false ) ) {
 					$destination['checked'] = $destination['selector'] . ':checked';
+					// Jetpack's editor sizes its checkbox `1em` with `!important`;
+					// a checkbox drawn as the source proxy box keeps that box.
+					$destination['priority'] = 'important';
 				}
 				foreach ( $surface['add_resets'] ?? array() as $reset => $value ) {
 					$destination['resets'][ $reset ] = $value;

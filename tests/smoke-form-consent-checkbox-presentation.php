@@ -93,6 +93,8 @@ if ( is_array( $proxy ) ) {
 	$box                                           = array( 'appearance:none', 'opacity:1', 'position:static', 'border-radius:0', ...$decl( $proxy ) );
 	$checks['producer reports the proxy box']      = '17px' === ( $proxy['width'] ?? null ) && '1px solid #ffffff40' === ( $proxy['border'] ?? null ) && is_array( $checked );
 	$checks['provider input is drawn as the box']  = $carries( $front_input, $box ) && $carries( $editor_input, $box );
+	// Jetpack's editor sizes its checkbox `1em !important`; the editor box outranks it.
+	$checks['editor box outranks the provider size'] = (bool) preg_match( '/' . preg_quote( $editor_pre . '.' . $control . ' > input.jetpack-field-option__checkbox{', '/' ) . '[^}]*width:17px!important/', $editor );
 	$checks['checked input takes the checked paint'] = is_array( $checked ) && $carries( $rule( $front, $prefix . 'input.' . $control . ':checked' ), $decl( $checked['style_patch'] ) );
 	// The proxy's checkmark: painted as the reported glyph, in its reported
 	// checked colour and size, only on the checked input when hidden at rest.
