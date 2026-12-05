@@ -21,6 +21,8 @@ require_once __DIR__ . '/class-static-site-importer-product-fallback-reconciler.
 require_once __DIR__ . '/class-static-site-importer-woo-plan.php';
 require_once __DIR__ . '/class-static-site-importer-woo-routes.php';
 require_once __DIR__ . '/class-static-site-importer-woo-storefront-readiness.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-catalog.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-scorecard.php';
 
 // Preserve the bundled adapter order for presentation and runtime registration.
 add_filter(
@@ -76,6 +78,19 @@ add_filter(
 			'scorecard_listing_routes'   => array( Static_Site_Importer_Woo_Routes::class, 'scorecard' ),
 			'product_collection_block'   => array( Static_Site_Importer_Woo_Plan::class, 'collection_block' ),
 			'companion_inventory_lines'  => array( Static_Site_Importer_Woo_Plan::class, 'inventory_lines' ),
+		);
+	},
+	0
+);
+
+// The commerce scorecard grades a store import against its source catalog.
+add_filter(
+	'static_site_importer_provider_operations',
+	static function ( array $operations ): array {
+		return $operations + array(
+			'artifact_commerce_catalog'   => array( Static_Site_Importer_Commerce_Catalog::class, 'intake' ),
+			'commerce_scorecard'          => array( Static_Site_Importer_Commerce_Scorecard::class, 'from_import' ),
+			'commerce_scorecard_findings' => array( Static_Site_Importer_Commerce_Scorecard::class, 'findings' ),
 		);
 	},
 	0
