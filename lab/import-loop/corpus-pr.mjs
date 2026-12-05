@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
-import { TOOLS_PATH, toolsGate, toolsOnly } from './gates/tools.mjs';
+import { TOOLS_PATH, toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 
@@ -85,9 +85,10 @@ async function main() {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
       // A verdict stands; a replay that could not measure (`error`) runs again.
       // GitHub lists a commit's statuses newest first.
-      const tools = name === 'static-site-importer' && toolsOnly(pr.files);
+      const tools = name === 'static-site-importer' && touchesToolsNotCandidate(pr.files, repo.candidate.paths);
       const prior = statuses.find((s) => s.context === CONTEXT);
-      // Recheck tools heads previously given a no-op importer status.
+      // Recheck tools heads previously given a no-op importer status
+      // ("nothing to replay"), including those that also change docs.
       if (['success', 'failure'].includes(prior?.state) && (!tools || prior.description?.startsWith('tools: '))) continue;
       // A head that changes none of the candidate's paths imports exactly as
       // its base does: a replay measures only noise, so it passes unreplayed.

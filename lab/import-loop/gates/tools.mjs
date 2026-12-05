@@ -15,7 +15,20 @@ import { STUDIO_WP } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
 
 export const TOOLS_PATH = 'lab/import-loop';
-export const toolsOnly = (files) => Boolean(files?.length && files.every(({ path: file, previous_filename }) => file?.startsWith(`${TOOLS_PATH}/`) && (!previous_filename || previous_filename.startsWith(`${TOOLS_PATH}/`))));
+const under = (file, dir) => Boolean(file) && (file === dir || file.startsWith(`${dir}/`));
+// The importer's candidate paths, as the corpus and confirm read them.
+const importerPaths = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
+// Why a head is not a tools head, or null when it is: a tools head changes (or
+// renames from) a lab/import-loop path and no candidate path. Other paths
+// (docs, the test manifest) do not reach the gate, which overlays only
+// lab/import-loop.
+export const toolsHeadRefusal = (files, candidatePaths) => {
+  const paths = (files || []).flatMap(({ path: file, previous_filename }) => [file, previous_filename].filter(Boolean));
+  if (paths.some((file) => candidatePaths.some((p) => under(file, p)))) return 'head changes importer paths';
+  if (!paths.some((file) => under(file, TOOLS_PATH))) return 'head changes no lab/import-loop path';
+  return null;
+};
+export const touchesToolsNotCandidate = (files, candidatePaths) => toolsHeadRefusal(files, candidatePaths) === null;
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const notApplicable = (result) => (result.coverage || []).filter((c) => c.status === 'not_applicable');
 const structural = (entry) => entry.reason && typeof entry.reason === 'object' && !Array.isArray(entry.reason) && Object.values(entry.reason).length > 0 && Object.values(entry.reason).every((v) => typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.trim()));
@@ -157,7 +170,8 @@ export function verifyToolsScope(repo, base) {
 export async function toolsHead(item, pr, at) {
   try {
     const files = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${pr.github}/pulls/${pr.number}/files?per_page=100`)).flat();
-    if (!toolsOnly(files.map(({ filename, previous_filename }) => ({ path: filename, previous_filename })))) return { pass: false, reason: 'head must change only lab/import-loop' };
+    const refusal = toolsHeadRefusal(files.map(({ filename, previous_filename }) => ({ path: filename, previous_filename })), importerPaths());
+    if (refusal) return { pass: false, reason: refusal };
     const base = execFileSync('git', ['-C', at.base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const candidate = mergedHead(item, pr, { ...at, base, candidate: { paths: [TOOLS_PATH] } });
     if (!fs.existsSync(candidate)) return { pass: false, reason: 'head conflicts with the pinned tools' };
