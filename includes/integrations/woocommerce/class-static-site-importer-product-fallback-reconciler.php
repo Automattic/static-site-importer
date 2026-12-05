@@ -393,7 +393,8 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 			// shows over its products; a template listing is the catalog
 			// archive itself.
 			if ( 'pages' === $document['group'] ) {
-				$heading                    = 1 === preg_match( '/<h1\b[^>]*>(.*?)<\/h1>/is', $pages[ $source_path ], $match ) ? trim( html_entity_decode( wp_strip_all_tags( $match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '';
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Read the heading in standalone producer consumers too.
+				$heading                    = 1 === preg_match( '/<h1\b[^>]*>(.*?)<\/h1>/is', $pages[ $source_path ], $match ) ? trim( html_entity_decode( strip_tags( $match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '';
 				$categories[ $source_path ] = array(
 					// WordPress term names hold at most 200 characters.
 					'name' => trim( mb_substr( '' !== $heading ? $heading : (string) ( $page['title'] ?? '' ), 0, 200 ) ),
