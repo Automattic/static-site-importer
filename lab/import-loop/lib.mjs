@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { STUDIO_WP, stopSite, useStudio } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
+import { TOOLS_LANE } from './decide.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
@@ -234,12 +235,40 @@ const unrunDesign = (comments, index, site) => {
 // design round's) posts its note there, not on the issue. Its decision still
 // belongs to the issue's history, in time order; triage's rework note on the
 // issue already counts the attempt, so the pull request's note only decides.
-export const withPullRequestNotes = (issueComments, pullRequestComments, merges = []) => [
+export const withPullRequestNotes = (issueComments, pullRequestComments, merges = [], toolsFixes = []) => [
   ...issueComments,
   ...merges.map(unimprovedMergeNote),
+  ...toolsFixes,
   ...pullRequestComments.flat().filter(({ body = '' }) => body.startsWith(COOK_NOTE)).map((comment) => ({ ...comment, via: 'pull_request' })),
 ].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-const rerouteOf = (body) => body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].split('/').pop();
+// The repository a reroute decision names (`Decision: reroute <repo>`, an
+// `owner/repo` taking its name). The loop's own tools
+// (`static-site-importer/lab/import-loop`, or `lab/import-loop`) reroute to
+// the tools lane.
+const rerouteOf = (body) => {
+  const target = body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].replace(/[./]+$/, '');
+  if (!target) return null;
+  if (/(?:^|\/)import-loop$/.test(target)) return { ...TOOLS_LANE };
+  return { repo: target.split('/').pop() };
+};
+// A merged loop tools change that links an excepted issue lifts its exception
+// like guidance: the check the exception's evidence came from may be what it
+// fixed. A link is the issue's URL, `owner/repo#N`, or `#N` from the same
+// repository, in the pull request's body or in the body of an issue it closes;
+// a tools change that names no excepted issue lifts nothing.
+export const TOOLS_FIX = '<!-- import-loop:tools-fix -->';
+const issueRef = (url) => { const [, owner, name, , number] = new URL(url).pathname.split('/'); return { github: `${owner}/${name}`.toLowerCase(), number }; };
+export const linksIssue = (text, issueUrl, fromUrl) => {
+  const { github, number } = issueRef(issueUrl);
+  const body = String(text || '').toLowerCase();
+  const escaped = github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`github\\.com/${escaped}/issues/${number}(?!\\d)|(?<![\\w/.-])${escaped}#${number}(?!\\d)`).test(body)
+    || (Boolean(fromUrl) && issueRef(fromUrl).github === github && new RegExp(`(?<![\\w/#-])#${number}(?!\\d)`).test(body));
+};
+// `pulls`: merged tools pull requests, `{ url, mergedAt, body, closes: [{ url, body }] }`.
+export const toolsFixNotes = (issueUrl, pulls) => pulls
+  .filter((pr) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url)))
+  .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools' }));
 export const cookHistory = (comments, site) => {
   let failed = 0, designs = 0, accepted = false, rerouted = null;
   const scopes = [];
@@ -250,11 +279,13 @@ export const cookHistory = (comments, site) => {
       if (!via && (!designs || !scope || scope.site === site)) failed++;
       if (designs && scope?.site === site) {
         if (/Decision:\W*accept/i.test(body)) accepted = true;
-        const repo = rerouteOf(body);
-        if (repo) rerouted = { repo, note: body };
+        const target = rerouteOf(body);
+        if (target) rerouted = { ...target, note: body };
       }
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
+    // A merged tools change linking the issue re-arms it like guidance.
+    else if (body.startsWith(TOOLS_FIX)) { failed = 0; designs = 0; accepted = false; rerouted = null; }
     else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
@@ -265,8 +296,8 @@ export const cookHistory = (comments, site) => {
     else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null;
       // Guidance that names this site and decides a reroute is that decision.
-      const repo = body.includes(site) && rerouteOf(body);
-      if (repo) rerouted = { repo, note: body };
+      const target = body.includes(site) && rerouteOf(body);
+      if (target) rerouted = { ...target, note: body };
     }
   }
   return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}) };

@@ -15,12 +15,12 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   const reducer = path.join(here, '..', 'reduce-finding.mjs');
   // A measurement, bisect or design round placed the defect in another
   // repository on this site: file it there, scoped to this site.
-  function reroute(finding, issue, { repo: name, note, measured = false }) {
+  function reroute(finding, issue, { repo: name, note, measured = false, path: lane }) {
     const start = note.search(/Decision:/i);
     const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
     const basis = measured ? 'the measured stylesheet provenance' : 'an attribution';
     const body = [
-      rerouteScope({ site: result.url, from: issue.url }),
+      rerouteScope({ site: result.url, from: issue.url, ...(lane ? { path: lane } : {}) }),
       '## Rerouted',
       '',
       `Rerouted from ${issue.url} for ${result.url} based on ${basis}:`,
@@ -33,7 +33,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     ].join('\n');
     const entry = fileIssue(finding, repos[name], body, { rerouted_from: issue.url });
     if (entry.status === 'tracked') {
-      if (!dryRun) gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
+      if (!dryRun) gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}${lane ? ` (${lane})` : ''}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
       log(`rerouted ${issue.url} -> ${entry.issue_url} for ${result.url}`);
     }
     return entry;

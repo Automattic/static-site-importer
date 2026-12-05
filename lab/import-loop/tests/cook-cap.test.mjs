@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { collateralResult, cookHistory, withPullRequestNotes, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, linksIssue, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };
@@ -60,6 +60,65 @@ test('a design round reworking a refuted fix decides through the note its Cook p
   const decision = at('40', `${COOK_NOTE}wf-a-cook-i7-n0-a1 -->\n**Summary:** Decision: reroute static-site-importer — the opaque classes are the importer's.`);
   const pr = [at('05', 'Draft fix.'), at('30', `${COOK_NOTE}wf-z-cook-i6-n0-a1 -->\nstopped`), decision];
   assert.deepEqual(cookHistory(withPullRequestNotes(issue, [pr]), 'https://a.test/'), { failed: 0, designs: 1, accepted: false, rerouted: { repo: 'static-site-importer', note: decision.body } });
+});
+
+test('a merged loop tools change that links an excepted issue lifts its exception like guidance', () => {
+  const site = 'https://a.test/';
+  const excepted = 'https://github.com/Automattic/blocks-engine/issues/6975';
+  const at = (minute, body) => ({ createdAt: `2026-12-05T09:${minute}:00Z`, body });
+  const comments = [
+    at('01', `${COOK_NOTE}wf-x -->\nstopped`),
+    at('02', `${COOK_NOTE}wf-x -->\nstopped`),
+    at('03', `${DESIGN_NOTICE}\n${designScope({ site, instance: 'wf-a' })}\nDesign round 1 of 2.`),
+    at('04', `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\n**Summary:** Decision: accept — one template cannot satisfy every cluster.`),
+    at('05', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue.`),
+  ];
+  const tools = (n, body, closes = []) => ({ url: `https://github.com/Automattic/static-site-importer/pull/${n}`, mergedAt: '2026-12-05T10:00:00Z', body, closes });
+  const closes = (n, body) => [{ url: `https://github.com/Automattic/static-site-importer/issues/${n}`, body }];
+  const accepted = { failed: 1, designs: 1, accepted: true };
+  const recooks = { failed: 0, designs: 0, accepted: false };
+  for (const [name, pulls, history] of [
+    ['no tools change keeps the exception', [], accepted],
+    ['a tools PR linking the issue by URL re-cooks', [tools(3601, `Fixes the authoring parity title match. Lifts ${excepted}.`)], recooks],
+    ['a tools PR linking the issue as owner/repo#N re-cooks', [tools(3602, 'Evidence: Automattic/blocks-engine#6975.')], recooks],
+    ['a tools PR closing an issue that links the excepted issue re-cooks', [tools(3603, 'Closes #3597', closes(3597, `Seen on ${excepted} and 6976.`))], recooks],
+    ['an unrelated tools PR stays excepted', [tools(3604, 'Closes #3590', closes(3590, 'Unrelated check timeout.'))], accepted],
+    ['a same-number reference in another repository stays excepted', [tools(3605, 'Fixes #6975 and Automattic/data-liberation-agent#6975.')], accepted],
+    ['a longer issue number stays excepted', [tools(3606, `${excepted}0`)], accepted],
+    ['a tools PR merged before the exception lifts nothing', [{ ...tools(3607, excepted), mergedAt: '2026-12-05T08:00:00Z' }], accepted],
+  ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(excepted, pulls)), site), history, name);
+});
+
+test('linksIssue matches the issue URL, owner/repo#N, and same-repository #N only', () => {
+  const issue = 'https://github.com/Automattic/static-site-importer/issues/3597';
+  const from = 'https://github.com/Automattic/static-site-importer/pull/3600';
+  for (const [text, linked] of [
+    [issue, true],
+    ['automattic/static-site-importer#3597', true],
+    ['Closes #3597.', true],
+    ['#35970', false],
+    ['Automattic/blocks-engine#3597', false],
+    ['https://github.com/Automattic/static-site-importer/pull/3597', false],
+  ]) assert.equal(linksIssue(text, issue, from), linked, text);
+  assert.equal(linksIssue('Closes #3597', issue, 'https://github.com/Automattic/blocks-engine/pull/1'), false);
+});
+
+test('reroute decisions parse, and the loop tools reroute to the tools lane', () => {
+  const site = 'https://a.test/';
+  const design = { body: `${DESIGN_NOTICE}\n${designScope({ site, instance: 'wf-a' })}\nDesign round 1 of 2.` };
+  const decided = (summary) => ({ body: `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\n**Summary:** ${summary}` });
+  for (const [summary, rerouted] of [
+    ['Decision: reroute static-site-importer — the importer owns it.', { repo: 'static-site-importer' }],
+    ['Decision: reroute `Automattic/static-site-importer`.', { repo: 'static-site-importer' }],
+    ['Decision: reroute static-site-importer/lab/import-loop — the parity check never matches `&` titles.', { repo: 'static-site-importer', path: 'lab/import-loop' }],
+    ['Decision: reroute lab/import-loop.', { repo: 'static-site-importer', path: 'lab/import-loop' }],
+    ['Decision: reroute blocks-engine.', { repo: 'blocks-engine' }],
+    ['Decision this round: reroute, no patch', null],
+  ]) {
+    const note = decided(summary);
+    const history = cookHistory([design, note], site);
+    assert.deepEqual(history.rerouted ?? null, rerouted && { ...rerouted, note: note.body }, summary);
+  }
 });
 
 test('A site tracks a finding on its own rerouted issue, else the shared one', () => {
