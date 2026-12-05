@@ -22,6 +22,15 @@
 // of its issues lifts the halt, and so does a loop tools change while its last
 // pass is unmeasured. A solved site is reported once and left.
 //
+// A chain whose last pass is unmeasured may still have its own fix open: a
+// loop-published pull request, tracked for one of its unmeasured findings,
+// that no pass has refuted at its current head. Nothing merges it while the
+// chain is stopped, and only a merged tools change would lift the stop. So the
+// supervisor relaunches the chain (halted or not) once per such head: the new
+// pass's triage confirms the open fix and lands it through confirm.mjs and
+// `homeboy agent-task ship`, the one landing path. Without such a fix the
+// chain stays stopped.
+//
 // Usage: supervise.mjs --sites <a,b> --runs <dir> --repo <tools checkout>
 //          [--launcher <program>] [--transport <id> --route <route>]
 // The launcher starts a chain: `<launcher> --by supervisor <site> <slug>`
@@ -45,9 +54,11 @@ export const STRIKES = 2;
 // (final scoreboard line), tail (its newest workflow instance)}. `pending` is a
 // chain this supervisor launched that has not scored yet: {slug, tail}.
 // `changes` lists what changed since `last.at`; `guided` is whether any of that
-// is guidance and `tooled` whether the loop's tools changed. `memory` is this
-// site's supervisor state. Pure, so the policy is testable.
-export function decide({ site, chain, pending, changes = [], guided = false, tooled = false, memory = {} }) {
+// is guidance and `tooled` whether the loop's tools changed. `fixes` lists the
+// confirmable open fix pull requests for the last pass's unmeasured findings:
+// [{pr, head}]. `memory` is this site's supervisor state. Pure, so the policy
+// is testable.
+export function decide({ site, chain, pending, changes = [], guided = false, tooled = false, fixes = [], memory = {} }) {
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
     const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
@@ -64,6 +75,13 @@ export function decide({ site, chain, pending, changes = [], guided = false, too
   if (guided || (tooled && !measured(last))) state.strikes = 0;
   const strikes = state.strikes ?? 0;
   if (last.solved) return { action: 'report', key: `${slug}:solved`, message: `${site}: solved by ${slug} (pass ${last.iteration}).`, state };
+  // An unmeasured chain's own open fix: relaunch once per head so the next pass confirms and lands it.
+  const landing = measured(last) ? [] : fixes.filter((fix) => !(state.landing ?? []).includes(`${fix.pr}@${fix.head}`));
+  if (landing.length) {
+    const next = `${site}-s${n + 1}`;
+    return { action: 'launch', slug: next, land: landing.map((fix) => fix.pr), message: `${site}: relaunching as ${next} to confirm and land its open fix ${landing.map((fix) => fix.pr).join(' ')}. ${slug} stopped at ${summary(last)}.`,
+      state: { ...state, strikes: 0, landing: [...(state.landing ?? []), ...landing.map((fix) => `${fix.pr}@${fix.head}`)].slice(-50), launched: next, before: pick(last) } };
+  }
   if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues${measured(last) ? '' : ' or a loop tools change'} lifts the halt.`, state };
   // A cancelled chain was stopped on purpose; a failed or exhausted one by mechanics.
   const failed = tail && FAILED.has(tail.status) && tail.instance !== state.retried;
@@ -134,7 +152,21 @@ function changesSince(chain, runs, repo) {
   // refused before dispatch) is worth another once it is upgraded.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
   if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`Homeboy upgraded (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
-  return { changes, guided, tooled };
+  return { changes, guided, tooled, fixes: openFixes(chain, runs) };
+}
+
+// The last pass's open fixes for its unmeasured findings (the tools lane):
+// triage recorded each from the loop's trusted publications. One a pass
+// refuted at its current head is not confirmable.
+function openFixes(chain, runs) {
+  const triage = path.join(runs, `${chain.slug}-p${chain.last.iteration}-triage`, 'triage.json');
+  if (measured(chain.last) || !fs.existsSync(triage)) return [];
+  const items = (JSON.parse(fs.readFileSync(triage, 'utf8')).tracked || []).filter((item) => item.lane === 'tools' && item.open_pr && !item.excepted);
+  return items.flatMap((item) => {
+    const pr = JSON.parse(gh('pr', 'view', item.open_pr, '--json', 'state,headRefOid'));
+    if (pr.state !== 'OPEN' || (item.refuted?.pr === item.open_pr && item.refuted.head === pr.headRefOid)) return [];
+    return [{ pr: item.open_pr, head: pr.headRefOid }];
+  });
 }
 
 function send(message) {
