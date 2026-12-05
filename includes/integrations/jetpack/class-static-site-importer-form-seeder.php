@@ -814,12 +814,13 @@ class Static_Site_Importer_Form_Seeder {
 		foreach ( $state->radio_option_groups as $group ) {
 			$list = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'] );
 			if ( null !== $list ) {
-				$out['control_containers'][]                                        = array(
-					'index'  => $group['controls'][0],
+				$first                        = $group['controls'][0];
+				$out['control_containers'][]  = array(
+					'index'  => $first,
 					'styles' => $list['styles'],
 				);
-				$out['descriptors'][ $group['controls'][0] ]                        = $descriptor();
-				$out['descriptors'][ $group['controls'][0] ]['destinations'][]      = $list['destination'];
+				$out['descriptors'][ $first ] = $descriptor();
+				$out['descriptors'][ $first ]['destinations'][] = $list['destination'];
 			}
 			foreach ( $group['controls'] as $index ) {
 				$row = array_intersect_key( $rows[ $index ] ?? array(), array_flip( array( 'index', 'control', 'label' ) ) );
@@ -880,7 +881,8 @@ class Static_Site_Importer_Form_Seeder {
 				return null;
 			}
 			$chain = array();
-			for ( $ancestor = $parents[ $id ]; null !== $ancestor && count( $chain ) < 64; $ancestor = $parents[ $ancestor ] ?? null ) {
+			// Bounded walk: a malformed graph with a parent cycle cannot loop forever.
+			for ( $ancestor = $parents[ $id ], $depth = 0; null !== $ancestor && $depth < 64; $ancestor = $parents[ $ancestor ] ?? null, $depth++ ) {
 				$chain[] = $ancestor;
 			}
 			$shared = null === $shared ? $chain : array_values( array_intersect( $shared, $chain ) );
