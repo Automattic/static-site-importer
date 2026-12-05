@@ -230,7 +230,8 @@ $assert( 3 === substr_count( $written, '<img ' ), 'The 27 gallery images and nin
 $assert( count( $fixture['plan_assets'] ) + 1 <= count( $plan['assets'] ), 'Real photo assets participate in materialization.' );
 $draft_routes = array_filter( $GLOBALS['ssi_plan_posts'], static fn( array $post ): bool => 'page' === $post['post_type'] && 'draft' === $post['post_status'] );
 $assert( array() === $draft_routes, 'Nested whole-page handoffs leave no empty synthetic draft parent pages.' );
-$other_written = file_get_contents( $GLOBALS['ssi_plan_root'] . '/real-gallery/templates/single-product-other.html' );
+// With two one-off layouts, the first in source order serves as the default single-product template.
+$other_written = file_get_contents( $GLOBALS['ssi_plan_root'] . '/real-gallery/templates/single-product.html' );
 $assert( 1 === substr_count( $other_written, 'wp:woocommerce/product-image-gallery' ) && ! preg_match( '~<!-- wp:[^\s]+/authored-carousel\b~', $other_written ), 'Shared-photo product also persists exactly one gallery.' );
 foreach ( $plan['assets'] as $asset ) {
 	if ( str_starts_with( $asset['source_path'], 'media/asset-' ) ) {

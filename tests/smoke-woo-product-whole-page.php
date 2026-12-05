@@ -300,9 +300,9 @@ foreach ( array( 'gallery only' => false, 'shared design reference' => true ) as
 }
 $unknown = '<!-- wp:paragraph --><p>Unbacked promotion</p><!-- /wp:paragraph -->';
 $assert( $unknown === Static_Site_Importer_Product_Field_Blocks::bind_document( $unknown, $row ), 'Unbacked source stays editable source markup' );
-// Table: one shared layout, a one-off outlier, and a repeated second layout.
-foreach ( array( 'single-image-duplicates' => array( 'cup', 'plate' ), 'same-layout' => array( 'cup', 'plate' ), 'structural-outlier' => array( 'cup', 'plate', 'bowl' ), 'repeated-layout' => array( 'cup', 'plate', 'bowl', 'saucer' ) ) as $case => $slugs ) {
-	$outlier = 2 < count( $slugs );
+// Table: one shared layout, a one-off outlier, only one-off layouts, and a repeated second layout.
+foreach ( array( 'single-image-duplicates' => array( 'cup', 'plate' ), 'same-layout' => array( 'cup', 'plate' ), 'structural-outlier' => array( 'cup', 'plate', 'bowl' ), 'one-off-layouts' => array( 'cup', 'plate' ), 'repeated-layout' => array( 'cup', 'plate', 'bowl', 'saucer' ) ) as $case => $slugs ) {
+	$outlier = 2 < count( $slugs ) || 'one-off-layouts' === $case;
 	$rows = array();
 	$documents = array();
 	$assets = array();
@@ -324,7 +324,7 @@ foreach ( array( 'single-image-duplicates' => array( 'cup', 'plate' ), 'same-lay
 				. '<!-- wp:group {"className":"product-image-zoom-duplicate"} --><div aria-hidden="true">' . $image . '</div><!-- /wp:group -->'
 				. '<!-- wp:group {"className":"gallery-lightbox"} --><div>' . $image . '</div><!-- /wp:group -->';
 		}
-		if ( 2 <= $index ) { $body .= '<!-- wp:paragraph --><p>Special layout</p><!-- /wp:paragraph -->'; }
+		if ( 2 <= $index || ( 'one-off-layouts' === $case && 1 === $index ) ) { $body .= '<!-- wp:paragraph --><p>Special layout</p><!-- /wp:paragraph -->'; }
 		$documents[] = array( 'source_path' => $product['source_path'], 'route' => array( 'path' => $product['source_route'] ), 'reconciliation_identity' => $slug, 'post_type' => 'page', 'resolved_block_markup' => $body );
 		$rows[] = $product;
 	}
@@ -371,7 +371,7 @@ foreach ( array( 'single-image-duplicates' => array( 'cup', 'plate' ), 'same-lay
 		$assert( '' !== $alternate && array( '', '', $alternate, $alternate ) === $assigned, $case . ': repeated layout is one assigned template' );
 		$assert( str_contains( $theme_json, '{"name":"' . $alternate . '","title":"Product layout 2","postTypes":["product"]}' ) && str_contains( $theme_json, '"elements":{}' ), $case . ': layout registered in theme.json' );
 	} else {
-		$assert( ! $outlier || is_file( $probe['theme_dir'] . '/templates/single-product-bowl.html' ), 'Outlier retains its template' );
+		$assert( ! $outlier || is_file( $probe['theme_dir'] . '/templates/single-product-' . end( $slugs ) . '.html' ), $case . ': outlier retains its template' );
 		$assert( ! str_contains( $theme_json, 'customTemplates' ), $case . ': no custom template registered' );
 	}
 	foreach ( $files as $file ) { unlink( $file ); }
