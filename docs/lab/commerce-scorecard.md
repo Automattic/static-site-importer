@@ -25,7 +25,7 @@ Checks follow the [block theme scorecard](block-theme-scorecard.md) contract: ea
           "currencies": { "source": ["EUR"], "woo": "EUR" },
           "currency_mismatch": false
         },
-        "pass_threshold": { "missing_count_max": 0, "price_mismatch_count_max": 0 },
+        "pass_threshold": { "missing_count_max": 0, "price_mismatch_count_max": 0, "category_mismatch_count_max": 0, "currency_mismatch_count_max": 0 },
         "status": "fail"
       }
     }
@@ -35,10 +35,10 @@ Checks follow the [block theme scorecard](block-theme-scorecard.md) contract: ea
 
 ## Checks in phase 1
 
-**`catalog_parity`** (measured at import). The capture producer writes `commerce-catalog.json` (schema `data-liberation/commerce-catalog/v1`; SSI accepts any producer's `<producer>/commerce-catalog/v1`) beside `capture-receipt.json` in the capture root and declares it in the receipt's `reports`. Intake takes it out of the artifact before compilation (`artifact_commerce_catalog` operation), so it never becomes a site file, and keeps the compared fields as the `commerce_catalog` import arg. After materialization the scorecard compares it with the store's published WooCommerce products. Each source product matches by slug, then by normalized name (case, accents and punctuation ignored). Prices compare as two-place decimals.
+**`catalog_parity`** (measured at import). The capture producer writes `commerce-catalog.json` (schema `data-liberation/commerce-catalog/v1`; SSI accepts any producer's `<producer>/commerce-catalog/v1`) beside `capture-receipt.json` in the capture root and declares it in the receipt's `reports`. Intake takes it out of the artifact before compilation (`artifact_commerce_catalog` operation), so it never becomes a site file, and keeps the compared fields as the `commerce_catalog` import arg. The catalog is also the import's product evidence: see [Source commerce catalog](../guides/woocommerce.md#source-commerce-catalog). After materialization the scorecard compares it with the store's published WooCommerce products. Each source product matches by slug, then by normalized name (case, accents and punctuation ignored). Prices compare as two-place decimals.
 
 - `measured`: `source_count`, `sampled_count`, `woo_count`, `matched`, plus `missing`, `price_mismatches` (current price), `sale_price_mismatches`, `image_missing`, `variant_mismatches` (source variants, where a single variant is a simple product, against Woo variations) and `category_mismatches`. Each list is capped at 20 entries and has a `<list>_count` beside it. It also records `extra` (store products the source does not sell), `currencies` and `currency_mismatch`.
-- `pass_threshold`: `missing_count_max: 0`, `price_mismatch_count_max: 0`.
+- `pass_threshold`: `missing_count_max: 0`, `price_mismatch_count_max: 0`, `category_mismatch_count_max: 0`, `currency_mismatch_count_max: 0` (`currency_mismatch_count` is 1 when the store currency is not the source's single currency).
 - An absent catalog is `not_measured` (`source_catalog_absent`). So is one with another schema (`source_catalog_schema`) or one that can't be read (`source_catalog_unreadable`), and so is a site without WooCommerce (`woocommerce_unavailable`).
 - A catalog with `complete: false` was sampled from captured pages, not fully enumerated. Its sampled products must still exist at their prices, so a miss fails the check. Without a miss it is `not_measured` (`source_catalog_incomplete`), never a pass. `extra` is `null` and `count_comparison` is `skipped_incomplete_catalog`.
 
@@ -56,4 +56,4 @@ Phase 1 covers `catalog_parity`, `template_coverage` and `purchase_flow`. Still 
 
 - `bound_commerce_ui`, `url_continuity`, `structured_data`, `content_ownership` and `operator_readiness`.
 - The shared header and footer requirement in `template_coverage`, and moving product and shop routes out of the theme scorecard's `template_hierarchy` so they are measured only once.
-- Threshold calibration, including whether `currency_mismatch` and category gaps should fail `catalog_parity`.
+- Threshold calibration on a fixture baseline.

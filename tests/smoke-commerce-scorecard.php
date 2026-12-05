@@ -148,7 +148,7 @@ $assert( 'static-site-importer/commerce-scorecard/v1' === $pass['schema'] && fal
 $parity = $pass['checks']['catalog_parity'];
 $assert( 'pass' === $parity['status'], 'a matching catalog passes: ' . json_encode( $parity ) );
 $assert( 2 === $parity['measured']['matched'] && 0 === $parity['measured']['extra_count'] && false === $parity['measured']['currency_mismatch'], 'both products matched (one by name), none extra, same currency' );
-$assert( array( 'missing_count_max' => 0, 'price_mismatch_count_max' => 0 ) === $parity['pass_threshold'], 'provisional thresholds are visible' );
+$assert( array( 'missing_count_max' => 0, 'price_mismatch_count_max' => 0, 'category_mismatch_count_max' => 0, 'currency_mismatch_count_max' => 0 ) === $parity['pass_threshold'], 'provisional thresholds are visible' );
 $assert( 'pass' === $pass['checks']['template_coverage']['status'] && 'archive-product' === $pass['checks']['template_coverage']['measured']['page_types']['product_category']['resolved'], 'product categories resolve to the archive template through the hierarchy' );
 $assert( 'not_measured' === $pass['checks']['purchase_flow']['status'], 'the purchase flow is measured in the browser, not at import' );
 

@@ -92,8 +92,10 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 */
 	public static function catalog_parity( ?array $catalog, ?array $products, string $currency ): array {
 		$threshold = array(
-			'missing_count_max'        => 0,
-			'price_mismatch_count_max' => 0,
+			'missing_count_max'           => 0,
+			'price_mismatch_count_max'    => 0,
+			'category_mismatch_count_max' => 0,
+			'currency_mismatch_count_max' => 0,
 		);
 		if ( null === $catalog || ! empty( $catalog['invalid'] ) || null === $products ) {
 			return array(
@@ -192,8 +194,10 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			'woo'    => $currency,
 		);
 		$measured['currency_mismatch'] = '' !== $currency && array() !== $source_currencies && array( $currency ) !== $source_currencies;
-		$failed                        = $measured['missing_count'] > 0 || $measured['price_mismatch_count'] > 0;
-		$check                         = array(
+
+		$measured['currency_mismatch_count'] = (int) $measured['currency_mismatch'];
+		$failed                              = $measured['missing_count'] > $threshold['missing_count_max'] || $measured['price_mismatch_count'] > $threshold['price_mismatch_count_max'] || $measured['category_mismatch_count'] > $threshold['category_mismatch_count_max'] || $measured['currency_mismatch_count'] > $threshold['currency_mismatch_count_max'];
+		$check                               = array(
 			'measured'       => $measured,
 			'pass_threshold' => $threshold,
 			'status'         => $failed ? 'fail' : ( $complete ? 'pass' : 'not_measured' ),

@@ -66,6 +66,18 @@ This materializer is intentionally generic: WooCommerce is the first plugin-back
 
 A `content-index.json` product catalog and Blocks Engine product-grid findings are covered in the [product handoff contract](../architecture/product-handoff-contract.md#content-index-product-catalog).
 
+## Source commerce catalog
+
+A capture may carry the source's product catalog as `commerce-catalog.json` (schema `<producer>/commerce-catalog/v1`) beside `capture-receipt.json`. The WooCommerce module's `artifact_commerce_catalog` intake takes it out of the artifact and, unless another producer already declared a product catalog (a platform's `content-index.json` products stay authoritative), maps its products to `generic/products/v1` rows and appends them as the same runtime declaration `content-index.json` products use. Blocks Engine merges those rows with the product cards it detected, the catalog's commerce fields winning, and the product seeder writes them. So the store carries the source's:
+
+- currency (one agreed currency becomes `woocommerce_currency` while the store is on WooCommerce's USD default);
+- categories, as `product_cat` terms;
+- prices: `regular_price` (or the current `price` when the catalog names no regular price) and a lower `sale_price`;
+- SKU, description, and stock (`available: false` becomes `outofstock`);
+- images the capture exported, matched through `image-assets.json` source URLs, as website-root-relative artifact paths.
+
+Catalog variants carry no attribute axes, so they are not seeded as variations. Rows the products-manifest validator rejects (for example an unpriced product) become `commerce_catalog_product_skipped` intake findings, and the outcome is recorded on the `commerce_catalog` arg as `declaration` (`declared` or `skipped`, with counts).
+
 ## Commerce scorecard
 
 Commerce imports also carry `commerce_scorecard` (schema `static-site-importer/commerce-scorecard/v1`, non-gating). It compares the store with the source catalog the capture writes as `commerce-catalog.json` (`catalog_parity`) and checks that store page types resolve to block templates (`template_coverage`). The import loop runs a browser `purchase_flow` against the imported store. See [Commerce scorecard](../lab/commerce-scorecard.md).
