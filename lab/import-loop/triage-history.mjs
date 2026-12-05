@@ -47,9 +47,10 @@ const prRef = (url) => String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]
 
 // Merged Cooks whose blocker the next measured pass of the same chain still
 // had, without its measure moving toward its limit: each counts toward the
-// issue's Cook cap like a failed Cook. `chains` are scoreboard line lists in
-// pass order; the current pass joins its chain as a last line with its own
-// blockers and measures. Pure: [{ issue, signature, pr, at }].
+// issue's Cook cap like a failed Cook. A blocker the next pass found only in
+// cells this pass never measured (`newly_measured`) was not left unimproved.
+// `chains` are scoreboard line lists in pass order; the current pass joins its
+// chain as a last line with its own blockers and measures. Pure: [{ issue, signature, pr, at }].
 export function unimprovedMerges(chains) {
   // A merge names the pull request (`Org/repo#n`); a Cook names its PR URL.
   const cooks = new Map(chains.flat().flatMap((line) => line.cooks || []).filter((c) => c.pr && c.issue && c.signature).map((c) => [prRef(c.pr), c]));
@@ -58,7 +59,7 @@ export function unimprovedMerges(chains) {
     const after = lines.slice(index + 1).find((l) => l.blockers);
     if (!after) return [];
     return (line.merged || []).map((pr) => ({ pr, cook: cooks.get(pr) }))
-      .filter(({ cook }) => cook && cook.signature in after.blockers && !towardLimit(before?.measures?.[cook.signature], after.measures?.[cook.signature]))
+      .filter(({ cook }) => cook && cook.signature in after.blockers && !after.newly_measured?.includes(cook.signature) && !towardLimit(before?.measures?.[cook.signature], after.measures?.[cook.signature]))
       .map(({ pr, cook }) => ({ issue: cook.issue, signature: cook.signature, pr, at: line.at }));
   }));
 }

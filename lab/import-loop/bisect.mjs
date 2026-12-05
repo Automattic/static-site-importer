@@ -23,11 +23,11 @@ const previous = fs.existsSync(previousPath) ? read(previousPath) : null;
 const engine = 'blocks-engine';
 const importer = 'static-site-importer';
 const previousBases = { ...previous?.bases, [engine]: args.prev || previous?.bases?.[engine] };
-const added = current.progress?.added;
+const regressed = current.progress?.regressed;
 
 async function run() {
   const skip = (decision) => write({ prev: previousBases[engine], cur: args.cur, ...decision });
-  if (!added?.length || !previousBases[engine]) return skip(bisectDecision(previousBases, {}, added));
+  if (!regressed?.length || !previousBases[engine]) return skip(bisectDecision(previousBases, {}, regressed));
   let cache;
   const probes = [];
   let signatures = [];
@@ -53,7 +53,7 @@ async function run() {
       ...(recorded || measuredBases(args.cur, reimport, repos, read(new URL('./compare-client.json', import.meta.url)))),
       ...(args.cur ? { [engine]: args.cur } : {}),
     };
-    const decision = bisectDecision(previousBases, currentBases, added);
+    const decision = bisectDecision(previousBases, currentBases, regressed);
     if (decision.status === 'skipped') return skip(decision);
     target = decision.status === 'needs_attribution' ? { unprobeable: decision.unprobeable } : decision;
     const baseKey = (bases) => Object.keys(repos).map((repo) => bases[repo]);
@@ -62,7 +62,7 @@ async function run() {
     if (fs.existsSync(cache)) return write(read(cache));
 
     const before = read(previousFindings);
-    signatures = added.map(({ signature }) => {
+    signatures = regressed.map(({ signature }) => {
       const finding = current.findings.find((f) => f.signature === signature);
       const cells = finding.occurrences.map(({ route, width }) => ({ route, width }));
       return { signature, cells, before: occurrences(before.findings.find((f) => f.signature === signature), cells), after: occurrences(finding, cells) };
@@ -129,7 +129,7 @@ async function run() {
     };
     const [base, head] = await Promise.all([once(prev), once(commits.at(-1))]);
     signatures = signatures.filter((s) => head[s.signature] > base[s.signature]).map((s) => ({ ...s, before: base[s.signature] }));
-    if (!signatures.length) return finish({ status: 'not_reproduced', reason: 'no added signature grows between the range ends on this capture' });
+    if (!signatures.length) return finish({ status: 'not_reproduced', reason: 'no regressed signature grows between the range ends on this capture' });
     const result = await bisectSearch(commits, prev, once, (counts) => signatures.some((s) => counts[s.signature] > s.before), base, (range) => { narrowed = range; });
     let culprit;
     if (result.status === 'complete') {

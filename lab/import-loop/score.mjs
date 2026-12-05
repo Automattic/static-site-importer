@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
-import { blockerMeasures, excess, unmeasuredFindings } from './progress.mjs';
+import { blockerMeasures, excess, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
 import { passCost } from './cost.mjs';
 import { maxAgeDays, retain, sweep } from './retain.mjs';
 
@@ -69,7 +69,7 @@ const explain = (runId, outcome) => {
   const verdict = (data?.gate_failure_outputs || []).join('\n').split('\n').filter((l) => l.startsWith('{"pass":')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).at(-1);
   if (verdict) {
     if ('site' in verdict || 'error' in verdict) return verdict.error || verdict.site?.reason || verdict.corpus?.flatMap((r) => [...r.errors, ...r.differences].map((reason) => `${r.site}: ${reason}`))[0] || 'tools gate failed';
-    const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; added ${verdict.blockers_added?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions`;
+    const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; regressed ${verdict.blockers_regressed?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions`;
     return verdict.pass ? `acceptance passed (${measured})` : measured;
   }
   return data?.root_cause?.message ?? outcome?.error_code ?? outcome?.kind ?? null;
@@ -124,6 +124,8 @@ const line = {
   // Measured blockers' value against their limit, so partial progress on
   // one (a share, a weight) shows between passes while its count stays 1.
   measures: now ? blockerMeasures(evaluated.findings) : null,
+  // Blockers this pass found only in cells the previous pass never measured.
+  newly_measured: now ? newlyMeasuredOnly(evaluated.progress) : null,
   ...(incomplete.length ? { incomplete } : {}),
   // Against the previous pass on this board: what this pass's import fixed.
   removed: now && previous?.blockers ? Object.keys(previous.blockers).filter((s) => !(s in now)) : null,

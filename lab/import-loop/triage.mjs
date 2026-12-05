@@ -16,7 +16,7 @@ import { captureDir } from './capture-dir.mjs';
 import { useStudio } from './studio.mjs';
 import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
-import { blockerMeasures } from './progress.mjs';
+import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { issueEffects, evidenceText } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
@@ -304,7 +304,7 @@ const outcomes = cookOutcomes(runsRoot, args.scoreboard, Number(args.iteration),
 const pass = args.scoreboard?.replace(/-scoreboard\.jsonl$/, '') || (replay ? args['replay-triage'].replace(/-p\d+-triage\/triage\.json$/, '') : args.work.replace(/-p\d+-triage\/?$/, ''));
 const previous = previousRefutations(`${pass}-p${Number(args.iteration) - 1}`);
 // This pass measures whether the last pass's merges held: it joins its chain.
-const thisPass = { at: replayBefore || new Date().toISOString(), blockers: Object.fromEntries(blockers.map((f) => [f.signature, f.occurrences.length])), measures: blockerMeasures(blockers) };
+const thisPass = { at: replayBefore || new Date().toISOString(), blockers: Object.fromEntries(blockers.map((f) => [f.signature, f.occurrences.length])), measures: blockerMeasures(blockers), newly_measured: newlyMeasuredOnly(result.progress) };
 const merges = unimprovedMerges(scoreboards(runsRoot, args.scoreboard, Number(args.iteration), replayBefore)
   .map(({ current, lines }) => (current ? [...lines, thisPass] : lines)));
 const evidence = {};

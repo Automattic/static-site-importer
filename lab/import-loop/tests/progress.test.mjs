@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareImports, occurrences } from '../progress.mjs';
+import { compareImports, occurrences, progressSummary } from '../progress.mjs';
 const finding = (signature, count, route = '/') => ({ signature, severity: 'blocker', occurrences: [{ route, width: 1440, evidence: { count } }] });
 const visual = [{ route: '/', width: 1440, verified: true, scores: [{ state: 'baseline', failures: [] }] }];
 const result = (...findings) => ({ findings, visual });
@@ -58,9 +58,6 @@ test('visual cell transitions: newly measured is reported, newly unmeasured regr
     const v = compareImports({ findings: [finding('a', 7)], visual: [...visual, ...cell(base)] }, { findings: [finding('a', 5)], visual: [...visual, ...cell(after)] }, 'a');
     assert.deepEqual([v.pass, v.visual_regressions, v.visual_unmeasured, v.visual_measured], [pass, regressions, unmeasured, measured], `${base} -> ${after}`);
   }
-  // A blocker the newly measured cell exposes still fails the gate.
-  const exposed = compareImports({ findings: [finding('a', 7)], visual: [...visual, ...cell(false)] }, { findings: [finding('a', 5), finding('b', 1, '/about/')], visual: [...visual, ...cell(true)] }, 'a');
-  assert.deepEqual([exposed.pass, exposed.visual_measured], [false, ['/about/@768']]);
 });
 test('a cell whose capture reference drifted from the export is unmeasured, not a regression', () => {
   const regressed = [{ ...visual[0], scores: [{ state: 'baseline', failures: ['pixel region 0,0 48x48 (9 tiles) in core/group'] }] }];
@@ -80,10 +77,17 @@ test('a threshold blocker passes on less excess at the same count, and fails on 
   assert.deepEqual([grown.pass, grown.warnings.map((w) => w.signature)], [true, ['css']]);
   assert.equal(compareImports(result(finding('a', 7)), result(finding('a', 5), measured('css', 110)), 'a').pass, false);
 });
-test('blockers on routes only the candidate measured are new scope; a shared route still regresses', () => {
-  const was = { routes: ['/'], findings: [finding('folded', 22)], visual };
-  const wider = (b) => ({ routes: ['/', '/about/'], findings: [finding('folded', 0), finding('b', 9, '/about/'), ...(b ? [finding('b', b)] : [])], visual });
-  const v = compareImports(was, wider(0), 'folded');
-  assert.deepEqual([v.pass, v.new_scope], [true, { routes: ['/about/'], blockers: [{ signature: 'b', count: 9 }] }]);
-  assert.equal(compareImports(was, wider(1), 'folded').pass, false);
+test('blockers in cells the base never measured are newly measured, not regressions (asicontaexpert pass 1 -> 2)', () => {
+  const parity = (count, route = '/') => ({ ...finding('p', count, route), check: 'visual_parity' });
+  const drift = { signature: 'd', severity: 'blocker', check: 'capture_reference_drift', occurrences: [{ route: '/', width: 1440 }] };
+  // The base skipped `/` for drift and never captured `/about/`; the
+  // candidate measures both and keeps 3 parity failures on the measured `/x/`.
+  const was = { routes: ['/', '/x/'], findings: [finding('a', 7), drift, parity(3, '/x/')], visual: [...visual, { ...visual[0], route: '/x/' }] };
+  const now = (x) => ({ routes: ['/', '/x/', '/about/'], findings: [finding('a', 5), { ...parity(21), occurrences: [...parity(21).occurrences, ...parity(x, '/x/').occurrences] }, finding('b', 9, '/about/')], visual: [...visual, { ...visual[0], route: '/x/' }] });
+  const v = compareImports(was, now(3), 'a');
+  assert.deepEqual([v.pass, v.blockers.regressed, v.blockers.newly_measured], [true, [], [{ signature: 'p', count: 21 }, { signature: 'b', count: 9 }]]);
+  assert.equal(progressSummary(v.blockers), '-3 removed, +0 regressed, +30 newly measured');
+  // More failures in a cell the base measured still regress.
+  assert.deepEqual(compareImports(was, now(4), 'a').blockers.regressed.map((f) => [f.signature, f.delta]), [['p', 1]]);
+  assert.equal(compareImports(was, now(4), 'a').pass, false);
 });
