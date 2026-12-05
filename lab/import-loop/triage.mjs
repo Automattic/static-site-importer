@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, toolsFixNotes, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -20,7 +20,7 @@ import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { issueEffects, evidenceText } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
-import { isToolsPath, TOOLS_PATHS } from './tools-paths.mjs';
+import { TOOLS_PATHS } from './tools-paths.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const dryRun = process.argv.includes('--dry-run');
@@ -92,20 +92,7 @@ const commentsOf = (url) => {
   if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
 };
-// Merged pull requests that changed the loop tools (repos.json `tools.paths`), with the issues they
-// close: one that links an excepted issue lifts its exception (toolsFixNotes).
-let toolsMerges;
-const toolsPulls = () => {
-  if (toolsMerges) return toolsMerges;
-  const github = repos[TOOLS_LANE.repo].github;
-  const prs = JSON.parse(gh('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
-  toolsMerges = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path)))
-    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean).map((url) => {
-      const closed = JSON.parse(gh('issue', 'view', url, '--json', 'body,author'));
-      return { url, body: trustedAuthor(closed, allowlist) ? closed.body || '' : '' };
-    }) }));
-  return toolsMerges;
-};
+const toolsPulls = () => toolsPullsOf(repos[TOOLS_LANE.repo].github, allowlist);
 const linked = new Map();
 const linkedOf = (url) => {
   if (!linked.has(url)) linked.set(url, linkedPullRequests(url, allowlist));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, linksIssue, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, linksIssue, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };
@@ -116,6 +116,31 @@ test('a site\'s cap notice keeps its design-round exception after the pull reque
     ['a tools fix after the cap notice re-arms exhausted rounds', [...issue, failed], [], 'https://a.test/', rearmed, toolsFix],
     ['a cap notice after a tools fix excepts again', [...issue, accepted], [], 'https://a.test/', { failed: 0, designs: 0, accepted: true }, [{ ...toolsFix[0], mergedAt: '2026-12-05T12:40:00Z' }]],
   ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [pr], [], toolsFixNotes(issueUrl, pulls)), site), history, name);
+});
+
+test('toolsFixesSince: a merged tools fix linking a triage issue after the pass counts', () => {
+  const excepted = 'https://github.com/Automattic/blocks-engine/issues/6975';
+  const other = 'https://github.com/Automattic/blocks-engine/issues/7000';
+  const since = Date.parse('2026-12-05T14:15:00Z');
+  const pr = (n, mergedAt, extra) => ({ url: `https://github.com/Automattic/static-site-importer/pull/${n}`, mergedAt, body: '', closes: [], ...extra });
+  const linking = pr(3603, '2026-12-05T19:07:00Z', { closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: `Root causes: ${excepted}` }] });
+  const unrelated = pr(3604, '2026-12-05T19:10:00Z', { body: 'Refactors checks.mjs.' });
+  const before = pr(3590, '2026-12-05T12:00:00Z', { body: `Fixes ${excepted}` });
+  assert.deepEqual(toolsFixesSince([excepted, other], [linking, unrelated, before], since), [{ pr: linking.url, issue: excepted }]);
+  assert.deepEqual(toolsFixesSince([excepted], [unrelated], since), [], 'an unrelated pull request does not count');
+  assert.deepEqual(toolsFixesSince([excepted], [before], since), [], 'one merged before the pass does not count');
+});
+
+test('toolsPulls lists trusted merged pull requests that changed the loop tools', () => {
+  const github = 'Automattic/static-site-importer';
+  const trusted = { isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, author: { login: 'bot' } };
+  const prs = [
+    { ...trusted, url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', body: 'b', files: [{ path: 'lab/import-loop/checks.mjs' }], closingIssuesReferences: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597' }] },
+    { ...trusted, url: 'u/2', mergedAt: 'x', body: '', files: [{ path: 'includes/rest.php' }] },
+    { ...trusted, author: { login: 'stranger' }, url: 'u/3', mergedAt: 'x', body: '', files: [{ path: 'lab/import-loop/checks.mjs' }] },
+  ];
+  const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? prs : { body: 'links #6975', author: { login: 'bot' } });
+  assert.deepEqual(toolsPulls(github, ['bot'], run), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', body: 'b', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
 });
 
 test('linksIssue matches the issue URL, owner/repo#N, and same-repository #N only', () => {
