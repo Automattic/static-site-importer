@@ -103,13 +103,25 @@ test('a scored profile beside a source-unready profile measures the cell (sdnunc
   const region = 'pixel region 0,144 96x576 (24 tiles) in div';
   const pending = { stage: 'materialization', route: '/about/', viewport: 768, state: 'baseline', profile: 'mobile', reason };
   const reports = parityCellReports(cell([score([region])], { route: '/about/', width: 768, pending: [pending], verified: false }));
-  assert.deepEqual(reports.map((r) => [r.subject, r.measured ?? true]), [['pixel_region:div', true], ['source_unready', true]]);
+  assert.deepEqual(reports.map((r) => [r.subject, r.measured ?? true]), [['first_divergence:div', true], ['source_unready', true]]);
   assert.deepEqual(reports[1], unready('/about/', ['mobile'], [reason]));
   // Pending evidence nothing explains still fails closed as pending_scores.
   const other = { ...pending, reason: 'Error: compare crashed' };
   const mixed = parityCellReports(cell([score([region])], { route: '/about/', width: 768, pending: [pending, other], verified: false }));
-  assert.deepEqual(mixed.map((r) => r.subject), ['pixel_region:div', 'pending_scores', 'source_unready']);
+  assert.deepEqual(mixed.map((r) => r.subject), ['first_divergence:div', 'pending_scores', 'source_unready']);
   assert.deepEqual(mixed[1].evidence, [other]);
+});
+
+test('a cell\'s pixel-level failures are one finding at the first divergence; element failures stay separate (asicontaexpert.ro /@1440, #3607)', () => {
+  const header = 'pixel region 0,96 1440x48 (30 tiles) in header';
+  const regions = [failures.pageHeight, 'pixel region 0,2400 1440x96 (60 tiles) in footer', header, 'pixel region 0,1200 96x48 (2 tiles) in div'];
+  const reports = parityCellReports(cell([score([failures.textContent, ...regions, failures.imageGeometry]), { ...score([failures.textPosition]), profile: 'mobile' }]));
+  assert.deepEqual(reports.map((r) => [r.subject, r.evidence.count]), [['text_content', 1], ['first_divergence:text_position', 5], ['image_geometry', 1]]);
+  const [, grouped] = reports;
+  assert.deepEqual(grouped.evidence.first_divergence, { y: 14, subject: 'text_position', failure: failures.textPosition });
+  assert.deepEqual(Object.keys(grouped.evidence.regions), ['page_height', 'pixel_region:footer', 'pixel_region:header', 'pixel_region:div', 'text_position']);
+  // Without the text run, the earliest region keys the finding.
+  assert.equal(parityCellReports(cell([score(regions)]))[0].subject, 'first_divergence:header');
 });
 
 test('per-class signatures are distinct, so each class is measured on its own', () => {

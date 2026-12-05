@@ -770,11 +770,17 @@ contains `blockers.removed`, `added`, and `unchanged`, each with before/after
 counts. Reduction predicates are diagnostics, not acceptance gates. The old
 computed-style collateral and report-only editability gates were removed.
 Parity findings are split by the scorer's failure class (title, link, motion,
-text position, and any others it emits), each class its own finding, signature,
-and owner — title is the imported site's identity, so it is owned by
-`static-site-importer` while the rest stay with `blocks-engine`. A fix to one
-class moves its own count; a cell without measured scores stays one unverified
-finding.
+text content, image geometry, and any others it emits), each class its own
+finding, signature, and owner — title is the imported site's identity, so it is
+owned by `static-site-importer` while the rest stay with `blocks-engine`. A fix
+to one class moves its own count; a cell without measured scores stays one
+unverified finding. The pixel-level classes (`pixel_region:<tag>`,
+`text_position`, `page_height`) measure drift, not a named element: one upstream
+defect shifts everything below it. Each route × width reports them as one
+blocker, subject `first_divergence:<key>`, keyed by the earliest y where source
+and copy diverge (the region's tag, or `text_position` / `page_height`).
+Evidence keeps every failure (`count`, `failures`), the `first_divergence`
+(`y`, `subject`, `failure`) and each class's failures under `regions`.
 
 Run:
 
