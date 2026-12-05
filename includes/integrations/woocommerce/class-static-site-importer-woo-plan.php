@@ -380,7 +380,8 @@ final class Static_Site_Importer_Woo_Plan {
 				);
 			}
 		}
-		// Prefer listing pages over grid-only pages, then the largest adopted grid
+		// Prefer listing pages over grid-only pages, then pages listing a
+		// category, the archive's own subject, then the largest adopted grid
 		// and first source path, never processing order.
 		$archive_sources = array_keys( $archive_pages );
 		usort(
@@ -389,6 +390,10 @@ final class Static_Site_Importer_Woo_Plan {
 				$listing = $archive_pages[ $right ]['listing'] <=> $archive_pages[ $left ]['listing'];
 				if ( 0 !== $listing ) {
 					return $listing;
+				}
+				$category = ( '' !== $archive_pages[ $right ]['term'] ) <=> ( '' !== $archive_pages[ $left ]['term'] );
+				if ( 0 !== $category ) {
+					return $category;
 				}
 				$count = $archive_pages[ $right ]['count'] <=> $archive_pages[ $left ]['count'];
 				return 0 !== $count ? $count : strcmp( $left, $right );
