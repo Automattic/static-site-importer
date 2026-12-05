@@ -53,6 +53,16 @@ test('the capture client and options come from the receipt producer', async (t) 
   });
 });
 
+test('an unreadable --before stops evaluation before anything is measured', async () => {
+  const source = fs.mkdtempSync(path.join(os.tmpdir(), 'before-'));
+  const before = path.join(source, 'gone', 'findings.json');
+  await assert.rejects(
+    checkImport({ url: 'https://example.com/', 'wp-url': 'http://127.0.0.1:1', site: path.join(source, 'site'), source, out: path.join(source, 'eval'), 'wp-cli': 'true', before }),
+    (error) => error.message.startsWith(`evaluate_before_unreadable: ${before}`),
+  );
+  assert.equal(fs.existsSync(path.join(source, 'eval')), false);
+});
+
 // Data Liberation Agent names a capture under its --output after the URL's host
 // and path (src/lib/paths.ts siteOutputDir): a free Wix site's capture is
 // <output>/<user>.wixsite.com-<site>/, never <output>/<hostname>/.

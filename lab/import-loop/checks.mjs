@@ -336,8 +336,15 @@ export function compareResult(run, reportPath, { timeoutMs, elapsedMs }) {
   }
 }
 
+function readPrevious(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
+}
+
 export async function checkImport(args) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
+  // Read the previous pass before measuring: a missing or unreadable --before
+  // must stop evaluation now, not discard hours of measurement at the end.
+  const previous = args.before ? readPrevious(args.before) : { findings: [], visual: [] };
   fs.mkdirSync(args.out, { recursive: true });
   const captureRoot = captureDir(args.source, args.url);
   // The release the capture was taken with, from its receipt: compare with the same one.
@@ -505,7 +512,6 @@ export async function checkImport(args) {
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
   const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
-  const previous = args.before ? JSON.parse(fs.readFileSync(args.before, 'utf8')) : { findings: [], visual: [] };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));
