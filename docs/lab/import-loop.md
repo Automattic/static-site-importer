@@ -268,6 +268,14 @@ trusted guidance comment can redirect a site by naming its URL and including
 | Latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
 
+An `except` posts the loop's `import-loop:cook-cap` notice on the issue,
+naming the site it excepts. That notice is the durable record of the
+exception (`cookHistory` in `lib.mjs`): a design decision a Cook reported on a
+pull request survives after triage closes that pull request, and a notice of
+either kind (accepted by design round, or design rounds failed) keeps that
+site's finding excepted on later passes, which report it as accepted. It
+excepts no other site. Guidance posted after the notice re-arms the issue.
+
 A new fact is trusted guidance posted after the stop, new bisect attribution,
 a changed measured owner, or a changed base SHA. A design round must narrow
 the problem, change the approach, reroute it, or accept it; it isn't another

@@ -78,6 +78,28 @@ test('A site tracks a finding on its own rerouted issue, else the shared one', (
   ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture'], ['operator']), picked);
 });
 
+test('a site\'s cap notice keeps its design-round exception after the pull request carrying the decision closes', () => {
+  const at = (minute, body) => ({ createdAt: `2026-12-05T12:${minute}:00Z`, body });
+  const capNotice = (minute, reason, site) => at(minute, `${CAP_NOTICE}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${site}'s import. Comment with guidance and the next pass cooks it again.`);
+  const note = (minute) => at(minute, `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request`);
+  const rework = (minute) => at(minute, `${REWORK_NOTE}\nPass 4 on https://a.test/ refuted #7929 at head \`82aa72eb\`.`);
+  const design = at('20', `${DESIGN_NOTICE}\n${designScope({ site: 'https://a.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`);
+  const accept = at('30', `${COOK_NOTE}wf-a-cook-i4-n0-a1 -->\n**Summary:** Decision: accept — the nesting mirrors the source.`);
+  const guidance = at('50', 'Root cause and architectural plan: #6160.');
+  const accepted = capNotice('43', 'accepted by design round', 'https://a.test/');
+  const failed = capNotice('43', '2 design rounds failed', 'https://a.test/');
+  const issue = [note('01'), note('02'), design, rework('25')];
+  for (const [name, comments, pr, site, history] of [
+    ['the open pull request carries the accept', issue, [accept], 'https://a.test/', { failed: 1, designs: 1, accepted: true }],
+    ['after the cap notice the closed pull request is no longer read', [...issue, accepted], [], 'https://a.test/', { failed: 1, designs: 1, accepted: true }],
+    ['without the cap notice the closed decision is lost', issue, [], 'https://a.test/', { failed: 1, designs: 1, accepted: false }],
+    ['the cap notice excepts only its own site', [...issue, accepted], [], 'https://b.test/', { failed: 3, designs: 0, accepted: false }],
+    ['exhausted design rounds stay excepted', [...issue, failed], [], 'https://a.test/', { failed: 1, designs: 1, accepted: true }],
+    ['guidance after the cap notice re-arms an accept', [...issue, accepted, guidance], [], 'https://a.test/', { failed: 0, designs: 0, accepted: false }],
+    ['guidance after the cap notice re-arms exhausted rounds', [...issue, failed, guidance], [], 'https://a.test/', { failed: 0, designs: 0, accepted: false }],
+  ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [pr]), site), history, name);
+});
+
 test('Only a printed verdict refutes a head; a crashed comparison leaves it unconfirmed', () => {
   const run = (code) => spawnSync('node', ['--input-type=module', '-e', code], { encoding: 'utf8' });
   for (const [code, exit] of [

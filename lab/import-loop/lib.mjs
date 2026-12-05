@@ -150,6 +150,12 @@ export const routeDocument = (website, route = '/') => {
 // the finding in that repository with a reroute scope naming the site, and
 // that site's passes track the finding there from then on (ownIssue); every
 // other site keeps the original issue.
+//
+// A design round's decision can live on a pull request the loop then closes,
+// taking its note out of later passes' history. So the loop's own cap notice
+// is the durable record of an exception: one naming a site (either kind,
+// accepted by a design round or design rounds failed) keeps that site's
+// finding accepted until guidance. It names no other site.
 // Gate tools: lab/, tools/ and lib/ in the repository layout, plus the packages the
 // import-loop modules reach (through relative imports) and those packages'
 // own dependencies, so a check that adds an import runs on the runner too.
@@ -240,6 +246,8 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
   ...pullRequestComments.flat().filter(({ body = '' }) => body.startsWith(COOK_NOTE)).map((comment) => ({ ...comment, via: 'pull_request' })),
 ].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
 const rerouteOf = (body) => body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].split('/').pop();
+// The site a cap notice excepts the finding for (triage's `except` effect).
+const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
 export const cookHistory = (comments, site) => {
   let failed = 0, designs = 0, accepted = false, rerouted = null;
   const scopes = [];
@@ -262,6 +270,7 @@ export const cookHistory = (comments, site) => {
       scopes.push(scope);
       if (scopes.at(-1).site === site) { failed = 0; designs++; }
     }
+    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site) accepted = true; }
     else if (!body.startsWith(CAP_NOTICE) && !body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null;
       // Guidance that names this site and decides a reroute is that decision.
