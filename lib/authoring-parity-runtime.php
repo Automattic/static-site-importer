@@ -37,6 +37,18 @@ function ssi_authoring_check( $value ) {
 	return $value;
 }
 /**
+ * Decode a WordPress display title to the text a browser renders.
+ *
+ * Titles and term names carry entities (`&#038;`, `&amp;`); headings expose
+ * decoded `textContent`, so compare decoded text.
+ *
+ * @param string $title Encoded title.
+ * @return string Rendered text.
+ */
+function ssi_authoring_text( $title ) {
+	return html_entity_decode( (string) $title, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+}
+/**
  * Describe an imported or authored post.
  *
  * @param WP_Post $post Post to describe.
@@ -47,7 +59,7 @@ function ssi_authoring_item( $post ) {
 		'id'    => $post->ID,
 		'type'  => $post->post_type,
 		'url'   => get_permalink( $post ),
-		'title' => get_the_title( $post ),
+		'title' => ssi_authoring_text( get_the_title( $post ) ),
 	);
 }
 try {
@@ -84,7 +96,7 @@ try {
 							'taxonomy' => $tax->name,
 							'type'     => $tax->object_type[0],
 							'url'      => $url,
-							'title'    => $term->name,
+							'title'    => ssi_authoring_text( $term->name ),
 						);
 					}
 				}
@@ -127,7 +139,7 @@ try {
 				}
 				$result = array(
 					'url'   => ssi_authoring_check( get_term_link( (int) $term['term_id'], $tax ) ),
-					'title' => $probe_term->name,
+					'title' => ssi_authoring_text( $probe_term->name ),
 				);
 			}
 			break;
