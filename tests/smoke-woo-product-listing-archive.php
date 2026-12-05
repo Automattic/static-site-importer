@@ -541,6 +541,48 @@ Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $name
 $named_archive = array_values( array_filter( $named_plan['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
 $named_data    = (string) ( $named_archive[0]['payload']['data'] ?? '' );
 $assert( str_contains( $named_data, '<!-- wp:query-title {"type":"archive","showPrefix":false,"level":1} /-->' ) && ! str_contains( $named_data, '>Shop</h1>' ) && str_contains( $named_data, '>Filter</h3>' ), 'archive-titles-itself-with-the-category-it-shows', $named_data );
+// A brand listing names no category to title the archive. A category
+// listing designs the archive over a larger brand listing.
+$catalog_page = static fn( string $title ): string => '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">' . $title . '</h1><!-- /wp:heading --><!-- wp:paragraph --><p>listing</p><!-- /wp:paragraph -->';
+$catalog_plan = array(
+	'pages'  => array(
+		array(
+			'source_path'            => 'sun/index.html',
+			'resolved_block_markup'  => $catalog_page( 'Sun' ),
+			'canonical_block_markup' => $catalog_page( 'Sun' ),
+		),
+		array(
+			'source_path'            => 'storage/index.html',
+			'resolved_block_markup'  => $catalog_page( 'Storage' ),
+			'canonical_block_markup' => $catalog_page( 'Storage' ),
+		),
+	),
+	'writes' => array( $plan['writes'][1] ),
+);
+$catalog_listing = static fn( string $source, string $title, int $count, string $term ): array => array(
+	array(
+		'role'                  => 'commerce_listing',
+		'source_path'           => $source,
+		'archive_product_count' => $count,
+		'archive_term_name'     => $term,
+	),
+	'pages',
+	array(
+		'offset'      => strpos( $catalog_page( $title ), '<!-- wp:paragraph' ),
+		'search'      => '<!-- wp:paragraph --><p>listing</p><!-- /wp:paragraph -->',
+		'replacement' => '<!-- wp:paragraph --><p>products</p><!-- /wp:paragraph -->',
+	),
+);
+$catalog_archive = Static_Site_Importer_Woo_Plan::project_archive(
+	$catalog_plan,
+	array(
+		'sun/index.html'     => array( 'index' => 0 ),
+		'storage/index.html' => array( 'index' => 1 ),
+	),
+	array( $catalog_listing( 'sun/index.html', 'Sun', 24, '' ), $catalog_listing( 'storage/index.html', 'Storage', 12, 'Storage' ) )
+);
+$catalog_data = (string) ( array_values( array_filter( $catalog_archive['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) )[0]['payload']['data'] ?? '' );
+$assert( str_contains( $catalog_data, '<!-- wp:query-title {"level":1,"type":"archive","showPrefix":false} /-->' ) && ! str_contains( $catalog_data, '>Sun</h1>' ), 'archive-takes-its-design-from-a-category-listing-over-a-larger-brand-listing', $catalog_data );
 
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
