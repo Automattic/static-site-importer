@@ -87,6 +87,33 @@ const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
+// Pixel-level failures measure where the copy's pixels drift from the source,
+// not which element is wrong: one upstream defect shifts everything below it
+// and fails every region and text run it pushes. A cell's pixel-level classes
+// are one finding, keyed by the first diverging region (the earliest y where
+// source and copy differ), with each class's failures kept as evidence
+// (asicontaexpert.ro, #3607). Element-identifying classes stay separate.
+const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
+const divergenceY = (failure) => {
+  const text = String(failure);
+  const region = text.match(/^pixel region \d+,(\d+)/);
+  if (region) return Number(region[1]);
+  const height = text.match(/^page height (\d+)px !== source (\d+)px/);
+  if (height) return Math.min(Number(height[1]), Number(height[2]));
+  const runs = [...text.matchAll(/(?:source|copy) \(-?\d+(?:\.\d+)?,(-?\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]));
+  return runs.length ? Math.min(...runs) : Infinity;
+};
+const divergenceReport = (classes) => {
+  const failures = classes.flatMap((c) => c.failures);
+  const first = classes.flatMap((c) => c.failures.map((failure) => ({ y: divergenceY(failure), subject: c.subject, failure })))
+    .reduce((best, f) => (f.y < best.y ? f : best));
+  const key = first.subject.startsWith('pixel_region:') ? first.subject.slice('pixel_region:'.length) : first.subject;
+  return {
+    owner_repo: classes[0].owner_repo, subject: `first_divergence:${key}`,
+    evidence: { count: failures.length, failures, first_divergence: { ...first, y: Number.isFinite(first.y) ? first.y : null }, regions: Object.fromEntries(classes.map((c) => [c.subject, c.failures])) },
+  };
+};
+
 // One per-class report per cell: deduplicated failure strings are the count,
 // so a fix that clears some instances moves the finding before the class is
 // fully gone. A cell with failures but no measured state keeps its classes; a
@@ -128,7 +155,11 @@ export const parityCellReports = (cell) => {
   const source = [unobserved, unready].filter(Boolean);
   if (!classes.size && source.length) return source;
   if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
-  const reports = [...classes.values()].map(({ owner_repo, subject, failures }) => ({ owner_repo, subject, evidence: { count: failures.length, failures } }));
+  const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
+  const reports = [...classes.values()].flatMap((c) => {
+    if (!PIXEL_LEVEL.test(c.subject)) return [{ owner_repo: c.owner_repo, subject: c.subject, evidence: { count: c.failures.length, failures: c.failures } }];
+    return c === pixel[0] ? [divergenceReport(pixel)] : [];
+  });
   // A cell where one profile scored (with failures) and another is still
   // pending keeps its classes. A pending profile whose source side compare
   // could not prove carries that structural reason; only pending evidence
