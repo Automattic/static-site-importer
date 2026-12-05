@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unmeasuredFindings } from '../progress.mjs';
-import { compareToolsCorpus, toolsOnly, toolsSiteOutcome } from '../gates/tools.mjs';
+import { compareToolsCorpus, toolsHeadRefusal, toolsSiteOutcome, touchesToolsNotCandidate } from '../gates/tools.mjs';
 
 const failure = { check: 'authoring_parity', signature: 'failure', occurrences: [{ route: '/', evidence: { count: 1 } }] };
 const gap = { ...failure, signature: 'gap', measured: false, occurrences: [{ route: null, width: null }] };
@@ -42,12 +42,26 @@ for (const [name, candidate, pass] of [
   ['reports a measured child finding', evaluation([{ ...failure, check: 'layout_cluster', measurement: gap.check }]), true],
 ]) test(`tools site: ${name}`, () => assert.equal(toolsSiteOutcome(evaluation([gap]), candidate, gap.signature).pass, pass));
 
-for (const [files, expected] of [
-  [[{ path: 'lab/import-loop/checks.mjs' }], true],
-  [[{ path: 'lab/import-loop/checks.mjs' }, { path: 'includes/rest.php' }], false],
-  [[{ path: 'lab/import-loop/checks.mjs', previous_filename: 'lab/elsewhere.mjs' }], false],
-  [[], false],
-]) test(`tools-only scope: ${JSON.stringify(files)}`, () => assert.equal(toolsOnly(files), expected));
+// One classifier serves the corpus check and the confirm path (toolsHead).
+test('tools head: changes lab/import-loop and no candidate path', async () => {
+  const fs = await import('node:fs');
+  const importer = JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
+  const importerRefusal = 'head changes importer paths', noTools = 'head changes no lab/import-loop path';
+  for (const [files, refusal] of [
+    [[{ path: 'lab/import-loop/checks.mjs' }], null],
+    [[{ path: 'lab/import-loop/checks.mjs' }, { path: 'docs/lab/import-loop.md' }, { path: 'test-manifest.json' }], null],
+    [[{ path: 'lab/elsewhere.mjs', previous_filename: 'lab/import-loop/checks.mjs' }], null],
+    [[{ path: 'lab/import-loop/checks.mjs', previous_filename: 'lab/elsewhere.mjs' }], null],
+    [[{ path: 'lab/import-loop/checks.mjs' }, { path: 'includes/rest.php' }], importerRefusal],
+    [[{ path: 'lab/import-loop/checks.mjs', previous_filename: 'includes/checks.php' }], importerRefusal],
+    [[{ path: 'includes/rest.php' }], importerRefusal],
+    [[{ path: 'docs/lab/import-loop.md' }], noTools],
+    [[], noTools],
+  ]) {
+    assert.equal(toolsHeadRefusal(files, importer), refusal, JSON.stringify(files));
+    assert.equal(touchesToolsNotCandidate(files, importer), refusal === null, JSON.stringify(files));
+  }
+});
 
 // The tools gate imports checks.mjs with `node --input-type=module -e`, which
 // leaves process.argv[1] as the module URL it passes. A module's command line
