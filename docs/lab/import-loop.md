@@ -254,7 +254,12 @@ measured owner wins over a completed bisect attribution. Otherwise the
 existing issue owns the default route and a site-scoped design decision can
 redirect it; with no issue, the finding's declared owner is the fallback. A
 trusted guidance comment can redirect a site by naming its URL and including
-`Decision: reroute <repo>`.
+`Decision: reroute <repo>`. The design prompt asks for that exact line;
+`Decision: reroute static-site-importer/lab/import-loop` (or `lab/import-loop`)
+reroutes the finding to the loop's own tools: triage files or tracks it in
+Static Site Importer with `path: lab/import-loop` in its reroute scope, and it
+cooks as `tools_cook` on that site's later passes. Plain `static-site-importer`
+reroutes to the importer's product lane.
 
 | First applicable condition | Action |
 | --- | --- |
@@ -274,6 +279,16 @@ the problem, change the approach, reroute it, or accept it; it isn't another
 blind retry. Rework still counts toward the issue's Cook cap, and so does a
 merged Cook whose blocker the next pass still measures, unless that blocker's
 measured value (`measures`) moved toward its limit. Guidance resets the count.
+
+An `except` lasts until guidance. A merged loop tools change counts as
+guidance for the issues it links: a trusted, same-repository Static Site
+Importer pull request that changed `lab/import-loop/` and links the excepted
+issue (its URL, `owner/repo#N`, or same-repository `#N`) in its body or in the
+body of an issue it closes. At its merge time the issue's failed-Cook and
+design-round counts reset and any accept or reroute is cleared, so the next
+pass cooks the finding again (`toolsFixNotes` in `lib.mjs`). A tools change
+that links no excepted issue leaves every exception in place, so a fixed check
+re-arms only the findings whose evidence it touched.
 
 Add `--dry-run` to print decisions and planned Cook items without GitHub
 writes. Use a scratch `--work` directory. To inspect a retained Lab pass

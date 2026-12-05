@@ -1,6 +1,17 @@
 // All routing policy lives here. The effects shell resolves the destination
 // first so it can prepare acceptance cells and measure the right PRs.
 export const toolsFinding = (finding) => finding.measured === false;
+// The loop's own tools: a finding they cannot measure, or one a design round
+// or guidance rerouted to them (`Decision: reroute static-site-importer/lab/import-loop`),
+// cooks in the tools lane.
+export const TOOLS_LANE = Object.freeze({ repo: 'static-site-importer', path: 'lab/import-loop' });
+// A record a tools reroute filed carries the lane in its reroute scope, so
+// the site's later passes keep cooking it there.
+const toolsRecord = (issue) => {
+  if (issue?.lane === 'tools') return true;
+  try { return JSON.parse(String(issue?.body || '').match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1] || '{}').path === TOOLS_LANE.path; } catch { return false; }
+};
+const toolsLane = (finding, facts) => toolsFinding(finding) || Boolean(facts.path);
 const sameBases = (before, now) => Boolean(before && now && Object.keys(now).length)
   && Object.keys(now).length === Object.keys(before).length
   && Object.entries(now).every(([repo, sha]) => sha && before[repo] === sha);
@@ -22,17 +33,17 @@ const except = (reason, { history }) => ({ type: 'except', reason, failed_cooks:
 
 // Ordered decision table. The destination rows choose the repository and
 // record; the action rows choose the first applicable disposition there.
-const productBlocked = (finding, facts) => !toolsFinding(finding) && facts.repairTools;
+const productBlocked = (finding, facts) => !toolsLane(finding, facts) && facts.repairTools;
 const predicateGap = (_, facts) => facts.predicateGap;
 const table = {
   destination: [
-    [toolsFinding, () => ({ repo: 'static-site-importer', path: 'lab/import-loop' })],
+    [toolsFinding, () => ({ ...TOOLS_LANE })],
     [(_, f) => f.repos.includes(f.measuredOwner), (_, f) => ({ repo: f.measuredOwner, measured: true, note: `The route's stylesheet provenance assigns this finding to ${f.measuredOwner}.` })],
     [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
     // The existing issue owns the default. A site-scoped design decision can
     // redirect that issue only when neither higher-priority attribution exists.
     [(_, f) => f.issue?.state === 'open' && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
-    [(_, f) => f.issue, (_, f) => ({ repo: f.issue.repository.name })],
+    [(_, f) => f.issue, (_, f) => ({ repo: f.issue.repository.name, ...(toolsRecord(f.issue) ? { path: TOOLS_LANE.path } : {}) })],
     [() => true, (finding) => ({ repo: finding.owner_repo })],
   ],
   action: [
@@ -40,12 +51,12 @@ const table = {
     [predicateGap, () => wait('predicate gap')],
     [productBlocked, () => wait('measurement repair pending', { deferred: true })],
     [(_, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases), () => wait('refuted at unchanged head and bases')],
-    [(finding, f) => !toolsFinding(finding) && f.history.accepted, (_, f) => except('accepted by design round', f)],
-    [(finding, f) => !toolsFinding(finding) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
+    [(finding, f) => !toolsLane(finding, f) && f.history.accepted, (_, f) => except('accepted by design round', f)],
+    [(finding, f) => !toolsLane(finding, f) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
     [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
     [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
     [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
-    [toolsFinding, () => ({ type: 'tools_cook', gate: 'tools' })],
+    [toolsLane, () => ({ type: 'tools_cook', gate: 'tools' })],
     [(_, f) => f.needsInformation, (_, f) => design(`${f.stopped.terminal} without new information`, f)],
     [(_, f) => f.history.failed >= f.cookCap, (_, f) => design(`${f.history.failed} failed or unimproved merged Cooks since guidance`, f)],
     [() => true, () => ({ type: 'cook' })],
@@ -60,7 +71,7 @@ export function headPlan(finding, facts, prs, past, checkable) {
   });
   const pr = prs[0];
   if (!pr || predicateGap(finding, facts) || productBlocked(finding, facts) || skipped.some((prior) => prior.pr === pr.url)) return { skipped };
-  return { skipped, measure: toolsFinding(finding) ? 'tools' : checkable ? 'product' : 'health' };
+  return { skipped, measure: toolsLane(finding, facts) ? 'tools' : checkable ? 'product' : 'health' };
 }
 
 const select = (rows, finding, facts) => rows.find(([matches]) => matches(finding, facts))[1](finding, facts);
@@ -68,7 +79,7 @@ const select = (rows, finding, facts) => rows.find(([matches]) => matches(findin
 export function destination(finding, facts) {
   const { repo, path, note, measured } = select(table.destination, finding, facts);
   const issue = facts.byRepo?.[repo] || (toolsFinding(finding) && facts.issue?.repository.name !== repo ? null : facts.issue);
-  const reroute = issue && repo !== issue.repository.name ? { repo, note, measured } : null;
+  const reroute = issue && repo !== issue.repository.name ? { repo, note, measured, ...(path ? { path } : {}) } : null;
   return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : 'reopen' };
 }
 
@@ -77,7 +88,7 @@ export function decide(finding, facts) {
   const { issue, ...record } = route;
   const action = select(table.action, finding, { ...facts, ...route, history: facts.recordHistory ?? facts.history ?? {}, needsInformation: needsInformation(facts) });
   if (!['cook', 'design', 'tools_cook'].includes(action.type)) return { ...record, ...action };
-  const intermittent = !toolsFinding(finding) && !facts.refuted && Boolean(facts.unreproduced);
+  const intermittent = !toolsLane(finding, route) && !facts.refuted && Boolean(facts.unreproduced);
   return { ...record, gate: facts.refuted || intermittent ? 'verify' : 'repro', intermittent,
     task: facts.refuted ? facts.pr.url : route.reroute ? undefined : issue?.url, ...action };
 }

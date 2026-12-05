@@ -7,14 +7,14 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, toolsFixNotes, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { useStudio } from './studio.mjs';
-import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition } from './decide.mjs';
+import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
@@ -91,6 +91,20 @@ const commentsOf = (url) => {
   if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
 };
+// Merged pull requests that changed the loop tools, with the issues they
+// close: one that links an excepted issue lifts its exception (toolsFixNotes).
+let toolsMerges;
+const toolsPulls = () => {
+  if (toolsMerges) return toolsMerges;
+  const github = repos[TOOLS_LANE.repo].github;
+  const prs = JSON.parse(gh('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
+  toolsMerges = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => file.path.startsWith(`${TOOLS_LANE.path}/`)))
+    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean).map((url) => {
+      const closed = JSON.parse(gh('issue', 'view', url, '--json', 'body,author'));
+      return { url, body: trustedAuthor(closed, allowlist) ? closed.body || '' : '' };
+    }) }));
+  return toolsMerges;
+};
 const linked = new Map();
 const linkedOf = (url) => {
   if (!linked.has(url)) linked.set(url, linkedPullRequests(url, allowlist));
@@ -157,8 +171,8 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
       '- **narrow**: fix the part of the finding that has a sound root-cause fix, and say which occurrences remain and why.',
       '- **approach**: the earlier attempts share a wrong approach; fix it a different way and say what changed.',
       '- **accept**: the finding is correct output for this site, or no sound fix exists in any code path; change nothing.',
-      `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== item.repo).map((name) => `\`${name}\``).join(', ')}); change nothing here, and give the evidence that places it there and what the fix there must do.`,
-      'Begin your final summary with `Decision: narrow`, `Decision: approach`, `Decision: accept` or `Decision: reroute <repo>`, followed by the reason in one sentence. The loop reads that line: `accept` ends cooking for this finding, and `reroute` files it in that repository for this site with your summary as its diagnosis, so use them only when the evidence supports it.',
+      `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== item.repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
+      `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
       '',
     ] : []),
     ...(item.intermittent ? [
@@ -277,7 +291,7 @@ const actionEffects = {
     const { reason, failed_cooks, designs } = action;
     item.excepted = { reason, failed_cooks, designs };
     if (!dryRun && !issueComments.at(-1)?.body.startsWith(CAP_NOTICE)) {
-      gh('issue', 'comment', item.issue_url, '--body', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${result.url}'s import. Comment with guidance and the next pass cooks it again.\n\n${disclosure}`);
+      gh('issue', 'comment', item.issue_url, '--body', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${result.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.\n\n${disclosure}`);
     }
   },
 };
@@ -298,12 +312,12 @@ const archived = new Map([...(replay?.tracked || []), ...(replay?.untracked || [
 const readHistory = (issue, prs) => {
   const visible = (comments) => replayBefore ? comments.filter((comment) => comment.createdAt < replayBefore) : comments;
   const comments = issue ? visible(commentsOf(issue.url)) : [];
-  const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : []);
+  const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
   return { issueComments: comments, comments: notes, history: cookHistory(notes, result.url) };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
-  const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened ? 'closed' : 'open', number: saved.number } : null;
+  const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
   const candidates = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   const attribution = bisect?.repo && regressed.has(finding.signature) ? { repo: bisect.repo, commit: bisect.culprit.commit, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` } : null;
@@ -331,7 +345,7 @@ function prepare(finding) {
   }
   facts.predicateGap = item.status !== 'tracked';
   const past = previous.get(item.signature);
-  Object.assign(facts, { pr, previous: past?.get(pr?.url), recordHistory: context.history,
+  Object.assign(facts, { pr, previous: past?.get(pr?.url), recordHistory: context.history, path: route.path,
     ...stoppedCook(outcomes.get(recordIssue?.url), context.comments), unreproduced: unreproduced.has(item.signature) });
   const checkable = Boolean(repos[item.repo]?.candidate && item.cells?.length);
   const measurement = headPlan(finding, facts, prs, past, checkable);

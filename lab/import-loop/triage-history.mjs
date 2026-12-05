@@ -79,7 +79,7 @@ export function stoppedCook(outcome, comments) {
   return {
     stopped: { terminal: outcome.terminal, bases: evidence?.bases ?? prior?.bases,
       attribution, ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
-    guidanceAfterStop: comments.some(({ body, createdAt }) => createdAt > at && !/^<!-- (?:import-loop:|homeboy:key=agent-task-note:)/.test(body)),
+    guidanceAfterStop: comments.some(({ body, createdAt }) => createdAt > at && !/^<!-- (?:import-loop:(?!tools-fix )|homeboy:key=agent-task-note:)/.test(body)),
   };
 }
 

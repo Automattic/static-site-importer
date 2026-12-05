@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { decide, headPlan } from '../decide.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations } from '../triage-history.mjs';
+import { cookHistory, designScope, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
 
 const engine = 'blocks-engine';
 const importer = 'static-site-importer';
@@ -48,6 +49,9 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['intermittent finding verifies instead of reproducing', { unreproduced: true }, { type: 'cook', gate: 'verify' }],
     ['tools ignore competing owners and product design history', { repairTools: true, measuredOwner: engine, history: { accepted: true }, stopped, issue: null }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', gate: 'tools' }, { measured: false }],
     ['tools head goes to confirm', { pr }, { type: 'confirm_existing' }, { measured: false }],
+    ['design reroute to the loop tools files in the tools lane', { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', record: 'reroute', reroute: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop', measured: undefined }, gate: 'tools' }],
+    ['a tools-lane reroute record keeps cooking in the tools lane', { issue: { ...issue, repository: { name: importer }, body: `<!-- import-loop:reroute-scope ${JSON.stringify({ site: 'https://a.test/', from: issue.url, path: 'lab/import-loop' })} -->` } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', record: 'track' }],
+    ['a product reroute record stays in the product lane', { issue: { ...issue, repository: { name: importer }, body: `<!-- import-loop:reroute-scope ${JSON.stringify({ site: 'https://a.test/', from: issue.url })} -->` } }, { type: 'cook', repo: importer, path: undefined }],
   ]) await t.test(name, () => {
     const input = { owner_repo: importer, ...finding };
     const data = { ...facts, ...patch };
@@ -59,6 +63,31 @@ test('triage precedence and what re-arms a Cook', async (t) => {
       assert.equal(measurement.measure, expected.type === 'wait' ? undefined : 'product');
       assert.deepEqual(measurement.skipped, expected.type === 'wait' ? [data.previous] : []);
     }
+  });
+
+  await t.test('a merged tools change linking an excepted issue lifts the exception', async (t) => {
+    const site = 'https://a.test/';
+    const at = (minute, body) => ({ createdAt: `2026-12-05T09:${minute}:00Z`, body });
+    const accepted = [
+      at('01', `${DESIGN_NOTICE}\n${designScope({ site, instance: 'wf-a' })}\nDesign round 1 of 2.`),
+      at('02', `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\nDecision: accept`),
+      at('03', `${CAP_NOTICE}\nStopped.`),
+    ];
+    const failed = [...accepted.slice(0, 1), at('02', `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\nstopped`),
+      at('03', `${DESIGN_NOTICE}\n${designScope({ site, instance: 'wf-b' })}\nDesign round 2 of 2.`), at('04', `${COOK_NOTE}wf-b-cook-i2-n0-a1 -->\nstopped`), at('05', `${COOK_NOTE}wf-b-cook-i3-n0-a1 -->\nstopped`)];
+    const tools = (body, closes = []) => ({ url: 'https://github.com/Automattic/static-site-importer/pull/3600', mergedAt: '2026-12-05T10:00:00Z', body, closes });
+    const linking = tools('Closes #3597', [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: `Blocks ${issue.url}.` }]);
+    const unrelated = tools('Closes #3590', [{ url: 'https://github.com/Automattic/static-site-importer/issues/3590', body: 'Another check.' }]);
+    for (const [name, comments, pulls, expected] of [
+      ['accepted, then a linking tools PR, re-cooks', accepted, [linking], { type: 'cook' }],
+      ['accepted, then an unrelated tools PR, stays excepted', accepted, [unrelated], { type: 'except', reason: 'accepted by design round' }],
+      ['failed rounds, then a linking tools PR, re-cooks', failed, [linking], { type: 'cook' }],
+      ['failed rounds, then an unrelated tools PR, stays excepted', failed, [unrelated], { type: 'except', reason: '2 design rounds failed' }],
+    ]) await t.test(name, () => {
+      const history = cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(issue.url, pulls)), site);
+      const action = decide({ owner_repo: engine }, { ...facts, history });
+      assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected);
+    });
   });
 
   await t.test('retained Cook and confirm facts feed the same rules', (t) => {
@@ -77,6 +106,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     const decision = (extra) => decide({ owner_repo: engine }, { ...facts, ...extra }).type;
     assert.equal(decision(stoppedCook(outcome, [{ body: '<!-- import-loop:regressed-by -->', createdAt: '2026-01-02' }])), 'design');
     assert.equal(decision(stoppedCook(outcome, [{ body: 'Try a smaller fix.', createdAt: '2026-01-02' }])), 'cook');
+    assert.equal(decision(stoppedCook(outcome, toolsFixNotes(issue.url, [{ url: 'https://github.com/Automattic/static-site-importer/pull/9', mergedAt: '2026-01-02', body: issue.url }]))), 'cook');
     const previous = previousRefutations(pass).get('x').get(pr.url);
     assert.equal(decision({ pr, previous }), 'wait');
   });
