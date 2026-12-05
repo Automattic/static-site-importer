@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { wrapperWeight, styleTokens, QUALITY } from './quality.mjs';
 import { captureRoutes } from './checks.mjs';
-import { captureBody, fetchBody, importReceiptLog, importTime, measurePage } from './performance.mjs';
+import { captureBody, fetchBody, measurePage, siteImportTime } from './performance.mjs';
 const { parse } = createRequire(import.meta.url)('@wordpress/block-serialization-default-parser');
 
 const flat = (markup) => {
@@ -67,7 +67,7 @@ async function corpusSite(capture, site, url) {
     if (imported && source) performance.page_weight_ratio.push(+(imported.bytes / Math.max(1, source.bytes)).toFixed(2));
     console.log(`${site} ${route}: imported ${imported ? `${imported.bytes} B / ${imported.requests} requests` : 'unmeasured'}, source ${source ? `${source.bytes} B / ${source.requests} requests` : 'unmeasured'}`);
   }
-  const time = fs.existsSync(importReceiptLog(site)) ? importTime(fs.readFileSync(importReceiptLog(site), 'utf8')) : null;
+  const time = siteImportTime(site);
   if (time) performance.import_ms_per_page.push(time.ms_per_page);
   console.log(`${site}: import ${time ? `${time.ms_per_page} ms/page over ${time.pages} pages` : 'unmeasured'}`);
 }

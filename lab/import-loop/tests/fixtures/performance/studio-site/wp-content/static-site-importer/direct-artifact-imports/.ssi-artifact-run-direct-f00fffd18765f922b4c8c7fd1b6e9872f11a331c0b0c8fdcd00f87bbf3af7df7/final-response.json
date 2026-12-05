@@ -1,0 +1,31 @@
+{
+ "schema": "static-site-importer/direct-artifact-checkpoint/v1",
+ "kind": "final",
+ "import_id": "f00fffd18765f922b4c8c7fd1b6e9872f11a331c0b0c8fdcd00f87bbf3af7df7",
+ "payload": {
+  "response": {
+   "success": true,
+   "artifact_run": {
+    "schema": "static-site-importer/direct-artifact-run-evidence/v1",
+    "state": "completed",
+    "phase": "completed",
+    "artifact_identity": "e29d705f6a21989a716ab29723016c12c13f33935dc30a7ce217d8bb4b905b20",
+    "progress": {
+     "page_count": 3,
+     "prepared_count": 3,
+     "receipt_count": 3,
+     "remaining": 0
+    },
+    "phase_timings": {
+     "freeze_seconds": 1.9396350383758545,
+     "prepare_shared_seconds": 41.71031904220581,
+     "prepare_pages_seconds": 7.452641010284424,
+     "compile_pages_seconds": 45.06859016418457,
+     "compose_seconds": 20.40853786468506,
+     "materialize_seconds": 6.961936950683594
+    }
+   }
+  }
+ },
+ "shards": []
+}
