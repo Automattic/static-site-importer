@@ -135,20 +135,31 @@ final class Static_Site_Importer_Woo_Plan {
 	 * Title the archive with the category it shows. The source page's heading
 	 * naming its own category becomes the archive title, keeping the heading's
 	 * level and attributes, so every category and the shop show their own.
+	 * A page listing no category, such as a brand's products, is titled by
+	 * its page heading, which names what that page lists.
 	 *
 	 * @param string $markup Archive page markup.
 	 * @param string $term   Category the source page lists.
 	 */
 	private static function archive_title_markup( string $markup, string $term ): string {
-		$name = strtolower( trim( $term ) );
+		$pattern = '/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s';
+		$text    = static fn( string $heading ): string => strtolower( trim( html_entity_decode( wp_strip_all_tags( $heading ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		$name    = strtolower( trim( $term ) );
+		if ( '' === $name && preg_match_all( $pattern, $markup, $headings, PREG_SET_ORDER ) ) {
+			foreach ( $headings as $heading ) {
+				if ( 1 === preg_match( '/^\s*<h1\b/i', $heading[2] ) ) {
+					$name = $text( $heading[2] );
+					break;
+				}
+			}
+		}
 		if ( '' === $name ) {
 			return $markup;
 		}
 		return (string) preg_replace_callback(
-			'/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s',
-			static function ( array $matches ) use ( $name ): string {
-				$text = strtolower( trim( html_entity_decode( wp_strip_all_tags( $matches[2] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-				if ( $text !== $name ) {
+			$pattern,
+			static function ( array $matches ) use ( $name, $text ): string {
+				if ( $text( $matches[2] ) !== $name ) {
 					return $matches[0];
 				}
 				$attrs = '' !== $matches[1] ? json_decode( $matches[1], true ) : array();
