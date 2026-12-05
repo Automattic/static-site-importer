@@ -393,10 +393,11 @@ $with_products['entities']['catalog'] = array(
 	),
 );
 $titled                               = $plan;
-$titled['pages'][0]['title']          = 'Shop';
+$titled['pages'][0]['title']          = 'Shop - Hardware & Parts';
 $titled['pages'][0]['slug']           = 'shop';
 $members                              = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $with_products, $titled, array() );
 $category                             = (string) ( $members['entities'][ $list_id ]['manifest']['product_listings'][0]['category']['name'] ?? '' );
+// The listing's category takes the heading the page shows, not its document title.
 // The listing materializer assigns its own category; the page title never becomes a seeded product category.
 $assert( 'Shop' === $category && array( 'Existing' ) === ( $members['entities']['catalog']['manifest']['products'][0]['categories'] ?? null ) && ! isset( $members['entities']['catalog']['manifest']['products'][1]['categories'] ), 'listing-titles-stay-out-of-product-categories', (string) json_encode( $members['entities']['catalog']['manifest']['products'] ) );
 $elsewhere = $plan;
@@ -527,20 +528,9 @@ $diagnostics = array();
 Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $prepared, $bindings, $reports, $diagnostics );
 $archive = array_values( array_filter( $prepared['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
 $data    = (string) ( $archive[0]['payload']['data'] ?? '' );
-$assert( 1 === count( $archive ) && ! str_contains( $data, 'wp:template-part' ) && str_contains( $data, '<!-- wp:heading -->' ) && str_contains( $data, '<!-- wp:woocommerce/product-collection' ) && ! str_contains( $data, 'wp:post-content' ) && hash( 'sha256', $data ) === $archive[0]['payload_hash'], 'listing-page-is-written-as-the-archive-product-template', $data );
-// A listing of the page's own category titles the archive with the category
-// being shown; the other headings stay.
-$named = $adopted['entities'][ $list_id ];
-$named['manifest']['product_listings'][0]['category'] = array(
-	'name' => 'Shop',
-	'slug' => 'shop',
-);
-$named_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $list_id => $named ) ), array( $list_id => $report ) );
-$named_plan     = $plan;
-Static_Site_Importer_Site_Plan_Preparation::apply_runtime_entity_bindings( $named_plan, $named_bindings, $reports, $diagnostics );
-$named_archive = array_values( array_filter( $named_plan['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) );
-$named_data    = (string) ( $named_archive[0]['payload']['data'] ?? '' );
-$assert( str_contains( $named_data, '<!-- wp:query-title {"type":"archive","showPrefix":false,"level":1} /-->' ) && ! str_contains( $named_data, '>Shop</h1>' ) && str_contains( $named_data, '>Filter</h3>' ), 'archive-titles-itself-with-the-category-it-shows', $named_data );
+// The listing page's heading names its category, so the archive titles
+// itself with the category being shown; the other headings stay.
+$assert( 1 === count( $archive ) && ! str_contains( $data, 'wp:template-part' ) && str_contains( $data, '<!-- wp:query-title {"type":"archive","showPrefix":false,"level":1} /-->' ) && ! str_contains( $data, '>Shop</h1>' ) && str_contains( $data, '>Filter</h3>' ) && str_contains( $data, '<!-- wp:woocommerce/product-collection' ) && ! str_contains( $data, 'wp:post-content' ) && hash( 'sha256', $data ) === $archive[0]['payload_hash'], 'listing-page-is-written-as-the-archive-product-template', $data );
 // A brand listing names no category to title the archive. A category
 // listing designs the archive over a larger brand listing.
 $catalog_page = static fn( string $title ): string => '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">' . $title . '</h1><!-- /wp:heading --><!-- wp:paragraph --><p>listing</p><!-- /wp:paragraph -->';
