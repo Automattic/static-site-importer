@@ -91,6 +91,8 @@ jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
+Performance is measured the same way, by `lab/import-loop/performance.mjs`, with stage `performance`. `page_weight` (per route) reads each served imported page and the captured source page with one static reader: the document, linked stylesheets, executable scripts, image sources and fonts (preloaded or declared by `@font-face`), in bytes and requests by type. It fires when the imported page weighs more than `QUALITY.page_weight_ratio` times the source page; evidence is `{ imported, source, largest, by_producer, measured_owner, measure: { value, limit } }`, and the owner is measured as `theme_css_weight`'s is (theme files by the theme manifest's producer, Media Library uploads by the importer). A route either side cannot serve is `measured: false`. `import_time` (per site) reads the import's receipt (`<site>/.studio-import/receipt.log`, the `import-cli-receipt/v1` line): the artifact run's phase wall times over its imported pages, and peak memory when the receipt records it. It fires over `QUALITY.import_ms_per_page`, owned by the layer whose phases took most of the time (Blocks Engine for `compile_pages` and `compose`, the importer for the rest). Both limits are calibrated on the corpus with `node lab/import-loop/calibrate.mjs --corpus <capture> <imported site> <served URL>`, never per site. `findings.json` carries the measures in `performance` (`routes`, `import`).
+
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
@@ -517,7 +519,14 @@ bytes per captured route (`css.max_route`, `css.max_route_bytes`,
 `css.total_bytes` over routes; theme stylesheet files and non-core inline styles,
 as `theme_css_weight` counts them). Record stores them in each baseline beside
 `cells`; replay reports the baseline's as `baseline_metrics`. A failure to
-measure them is `metrics_error`, never a lost cell verdict. The `measure` mode
+measure them is `metrics_error`, never a lost cell verdict. Performance
+metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`
+(the heaviest route, as `page_weight` measures it) and `import.ms_per_page`
+(as `import_time` measures it; with `--repeat N`, the median of the replays).
+Replay lists `page_bytes_max_route`, `page_requests_max_route` and
+`import_ms_per_page` among a site's `regressions` when the head worsens them
+past their noise floor (`METRIC_NOISE` in `corpus-metrics.mjs`), and the
+corpus gate rechecks them as it rechecks cells. The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.

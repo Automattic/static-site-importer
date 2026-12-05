@@ -419,6 +419,7 @@
     { "path": "lab/import-loop/tests/parity-classes.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/quality.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/source-css.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/performance.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/theme-scorecard.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/capture-routes.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/owner-metadata.test.mjs", "environment": "node" },

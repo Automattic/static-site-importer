@@ -15,6 +15,7 @@ import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityF
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
+import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
@@ -472,6 +473,20 @@ export async function checkImport(args) {
   }
 
   timings.import_report = Date.now() - mark; mark = Date.now();
+  // Performance (performance.mjs): each route's page weight against its
+  // captured source page, and the import's wall time per page.
+  const performance = { routes: {}, import: null };
+  try {
+    const weight = await pageWeightFindings({ wpUrl: args['wp-url'], captureRoot, site: args.site, routes });
+    performance.routes = weight.routes;
+    for (const finding of weight.findings) report(finding);
+    if (!weight.findings.some((f) => f.measured === false)) measuredCheck('page_weight');
+  } catch (error) { report({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', evidence: error.message }); }
+  const time = importTimeFindings(args.site);
+  performance.import = time.time;
+  for (const finding of time.findings) report(finding);
+  if (time.time) measuredCheck('import_time');
+  timings.performance = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
     const reportEditor = (finding) => report({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding });
@@ -511,7 +526,7 @@ export async function checkImport(args) {
 
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));

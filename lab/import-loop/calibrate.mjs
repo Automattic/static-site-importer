@@ -4,6 +4,11 @@
 // imported sites, with the measures the loop's checks use.
 //
 //   node calibrate.mjs [--wp-cli <command>] [--site <WordPress dir>]... <theme slug>...
+//   node calibrate.mjs --corpus <capture dir> <imported site dir> <served URL> [--corpus ...]
+//
+// --corpus measures the performance limits on frozen corpus sites: each
+// captured route's imported page weight against its source page, and the
+// import's wall time per page from its receipt (performance.mjs).
 //
 // Each theme's templates and patterns of 25 or more blocks count as pages.
 // Prints, per source, each measure's 50th and 90th percentile and maximum, and
@@ -14,6 +19,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { wrapperWeight, styleTokens, QUALITY } from './quality.mjs';
+import { captureRoutes } from './checks.mjs';
+import { captureBody, fetchBody, importReceiptLog, importTime, measurePage } from './performance.mjs';
 const { parse } = createRequire(import.meta.url)('@wordpress/block-serialization-default-parser');
 
 const flat = (markup) => {
@@ -53,10 +60,24 @@ function summarize(label, markups) {
   for (const key of ['groups_per_leaf', 'depth']) if (pages.length) console.log(`  ${key}: p50 ${percentile(pages.map((p) => p[key]), 0.5)}, p90 ${percentile(pages.map((p) => p[key]), 0.9)}, max ${percentile(pages.map((p) => p[key]), 1)}`);
 }
 
+const performance = { page_weight_ratio: [], import_ms_per_page: [] };
+async function corpusSite(capture, site, url) {
+  for (const route of captureRoutes(capture)) {
+    const [imported, source] = [await measurePage(new URL(route, url).href, fetchBody), await measurePage(new URL(route, 'https://capture.invalid').href, captureBody(capture))];
+    if (imported && source) performance.page_weight_ratio.push(+(imported.bytes / Math.max(1, source.bytes)).toFixed(2));
+    console.log(`${site} ${route}: imported ${imported ? `${imported.bytes} B / ${imported.requests} requests` : 'unmeasured'}, source ${source ? `${source.bytes} B / ${source.requests} requests` : 'unmeasured'}`);
+  }
+  const time = fs.existsSync(importReceiptLog(site)) ? importTime(fs.readFileSync(importReceiptLog(site), 'utf8')) : null;
+  if (time) performance.import_ms_per_page.push(time.ms_per_page);
+  console.log(`${site}: import ${time ? `${time.ms_per_page} ms/page over ${time.pages} pages` : 'unmeasured'}`);
+}
+
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--wp-cli') wpCli = argv[++i].split(' ');
+  else if (argv[i] === '--corpus') { await corpusSite(argv[i + 1], argv[i + 2], argv[i + 3]); i += 3; }
   else if (argv[i] === '--site') summarize(argv[i + 1], siteMarkup(argv[++i]));
   else summarize(argv[i], themeMarkup(argv[i]));
 }
+for (const [key, values] of Object.entries(performance)) if (values.length) console.log(`${key}: p50 ${percentile(values, 0.5)}, p90 ${percentile(values, 0.9)}, max ${percentile(values, 1)} over ${values.length}`);
 console.log(`thresholds: ${JSON.stringify(QUALITY)}`);

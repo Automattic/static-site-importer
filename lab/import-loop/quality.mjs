@@ -13,7 +13,14 @@
 // styles, is 1.5-36 KB across Twenty Twenty-Three to Twenty Twenty-Five, Frost,
 // Spiel, Raft, Spectra One, Ollie, Blockbase and Bricksy, and 85 KB for
 // Extendable: a developer expresses the design in theme.json and blocks.
-export const QUALITY = { min_blocks: 25, groups_per_leaf: 1.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1 };
+//
+// Performance limits sit just past the frozen corpus (calibrate.mjs --corpus).
+// Across 63 routes of agency, bizcasual, bolt-lumen, sdnunca, base44-imb and
+// lovable-apex, an imported page weighs 0.8-2.11 times its captured source page
+// (p50 1.18, p90 1.43). Across 35 import receipts of the same sites, an import
+// takes 0.5-25 s of wall time per page (p50 about 3 s); the slowest are loaded
+// Lab runs, so the limit covers that noise.
+export const QUALITY = { min_blocks: 25, groups_per_leaf: 1.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1, page_weight_ratio: 2.5, import_ms_per_page: 30_000 };
 
 // The stylesheets a rendered page loads, as `{ href, id, bytes }`: a theme
 // stylesheet file or a non-core inline <style> counts toward the theme's CSS.

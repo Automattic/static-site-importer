@@ -4,7 +4,9 @@
 // Structure is WordPress's own count (structure.php: parse_blocks over
 // published pages, templates and template parts). Weight is the theme CSS
 // each captured route loads (quality.mjs themeSheets), its largest route and
-// the sum over routes.
+// the sum over routes, and the heaviest route's page bytes and requests
+// (performance.mjs routeWeight). Import time is the import receipt's wall time
+// per page (performance.mjs importTime).
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,12 +89,14 @@ export function mergeRuns(runs) {
     if (disagree) flaky++;
     return { ...cell, verified, pass: verified && passes.every(Boolean), ...(disagree ? { flaky: true } : {}) };
   });
-  // Structure is read from the import, not the screenshots: any replay that measured it.
+  // Structure is read from the import, not the screenshots: any replay that
+  // measured it. Import time varies between replays: their median.
   const measured = runs.find((r) => r.metrics);
+  const times = runs.map((r) => r.metrics?.import).filter(Boolean).sort((a, b) => a.ms_per_page - b.ms_per_page);
   return {
     ...first,
     cells,
-    metrics: measured?.metrics ?? null,
+    metrics: measured ? { ...measured.metrics, ...(times.length ? { import: times[Math.floor((times.length - 1) / 2)] } : {}) } : null,
     metrics_error: measured ? undefined : first.metrics_error,
     unmeasured: [...new Set(runs.flatMap((r) => r.unmeasured || []))],
     seconds: runs.reduce((n, r) => n + (r.seconds || 0), 0),
@@ -103,16 +107,32 @@ export function mergeRuns(runs) {
 
 // A head's structure and weight against its baseline, per changed site:
 // `{ site, changes: { single_child_groups: [576, 540], ... } }`.
-const METRIC_KEYS = [['groups', (m) => m?.groups], ['single_child_groups', (m) => m?.single_child_groups], ['max_depth', (m) => m?.max_depth], ['css_max_route_bytes', (m) => m?.css?.max_route_bytes], ['css_total_bytes', (m) => m?.css?.total_bytes]];
+export const METRIC_KEYS = [
+  ['groups', (m) => m?.groups], ['single_child_groups', (m) => m?.single_child_groups], ['max_depth', (m) => m?.max_depth],
+  ['css_max_route_bytes', (m) => m?.css?.max_route_bytes], ['css_total_bytes', (m) => m?.css?.total_bytes],
+  ['page_bytes_max_route', (m) => m?.page?.max_route_bytes], ['page_requests_max_route', (m) => m?.page?.max_route_requests],
+  ['import_ms_per_page', (m) => m?.import?.ms_per_page],
+];
+// The performance metrics a head may not worsen, each with its noise floor:
+// the share of growth replays of one import show without any change (page
+// bytes vary with nonces; a request is a request; import time with the
+// machine's load, which the median of repeat recordings already damps).
+export const METRIC_NOISE = { page_bytes_max_route: 0.02, page_requests_max_route: 0, import_ms_per_page: 0.5 };
+// The gated metrics a head worsened beyond their noise floor, as regression
+// keys a replay lists beside its regressed cells (corpus-check.mjs rechecks both).
+export function metricRegressions(before, after) {
+  return METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && get(after) > get(before) * (1 + METRIC_NOISE[key])).map(([key]) => key);
+}
 export function metricChanges(sites) {
   const out = [];
   for (const { site, before, after } of sites) {
     if (!before || !after) continue;
     const changes = {};
-    for (const [key, get] of METRIC_KEYS) if (get(before) != null && get(after) != null && get(before) !== get(after)) changes[key] = [get(before), get(after)];
+    // A gated metric that moved within its noise floor did not change.
+    for (const [key, get] of METRIC_KEYS) if (get(before) != null && get(after) != null && Math.abs(get(after) - get(before)) > get(before) * (METRIC_NOISE[key] ?? 0)) changes[key] = [get(before), get(after)];
     if (Object.keys(changes).length) out.push({ site, changes });
   }
   return out;
 }
-const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css' };
+const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css', page_bytes_max_route: 'page max', page_requests_max_route: 'requests max', import_ms_per_page: 'ms/page' };
 export const metricSummary = (changes) => changes.map(({ site, changes: c }) => `${site} ${Object.entries(c).map(([k, [a, b]]) => `${SHORT[k]} ${a}→${b}`).join(' ')}`).join('; ');

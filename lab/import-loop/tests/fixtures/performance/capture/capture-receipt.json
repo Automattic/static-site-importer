@@ -1,0 +1,12 @@
+{
+  "routes": [
+    {
+      "path": "website/index.html",
+      "url": "https://example.test/"
+    },
+    {
+      "path": "website/about/index.html",
+      "url": "https://example.test/about/"
+    }
+  ]
+}
