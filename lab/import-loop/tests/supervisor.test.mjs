@@ -21,6 +21,8 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     ['guidance lifts the halt', { chain: chain(), changes: ['guidance on x'], guided: true, memory: { strikes: 2 } }, 'launch', 's-s19', 0],
     ['an unknown-count relaunch does not strike', { chain: chain({ blocker_count: null, occurrences: null }), changes: ['x closed'], memory: { ...relaunched, strikes: 1 } }, 'launch', 's-s19', 1],
     ['a measured relaunch with no reduction strikes', { chain: chain(), changes: ['x closed'], memory: { ...relaunched, strikes: 0 } }, 'launch', 's-s19', 1],
+    ['a linking tools fix lifts a measured halt', { chain: chain(), changes: ['loop tools changed (abc)', 'tools fix https://github.com/Automattic/static-site-importer/pull/3603 links https://github.com/Automattic/blocks-engine/issues/6975'], guided: true, tooled: true, memory: { strikes: 2 } }, 'launch', 's-s19', 0],
+    ['an unrelated tools change keeps a measured halt', { chain: chain(), changes: ['loop tools changed (abc)'], tooled: true, memory: { strikes: 2 } }, 'report', undefined, 2],
     ['a tools change on an unmeasured, halted site relaunches', { chain: chain({ blocker_count: null }), changes: ['loop tools changed (abc)'], tooled: true, memory: { strikes: 2 } }, 'launch', 's-s19', 0],
     ['a launch that never scored is retried once', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19' } }, 'launch', 's-s19'],
     ['and then reported', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19', retried: 'wf-c' } }, 'report'],

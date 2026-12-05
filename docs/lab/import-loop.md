@@ -454,7 +454,9 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 
 - relaunches it as `<site>-s<N+1>` when something its last pass depended on
   changed since that pass scored: one of its triage issues closed or got
-  guidance (a trusted comment that is not one of the loop's own notes), the loop's
+  guidance (a trusted comment that is not one of the loop's own notes, or a
+  trusted merged loop tools pull request, merged after the pass, that links it:
+  change `tools fix <PR> links <issue>`), the loop's
   tools changed on `origin/main`, the capture client was released, or Homeboy
   was upgraded (its binary is newer than the pass);
 - relaunches it, halted or not, when its last pass is unmeasured (blocker
@@ -468,8 +470,11 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
-halted and reported; guidance on one of its issues lifts the halt, and so do a
-loop tools change or an open fix as above while its last pass is unmeasured. State lives
+halted and reported; guidance on one of its issues lifts the halt, measured or
+not. A merged loop tools fix that links one of its triage issues counts as
+guidance, by the same match triage uses to lift that issue's exception
+(`toolsPulls` and `toolsFixNotes` in `lib.mjs`), so the next pass can lift it.
+An unrelated loop tools change or an open fix as above lifts the halt only while its last pass is unmeasured. State lives
 in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
 for the site and for all listed sites: cumulative CPU and Cook hours, blockers
 removed, cost per removed blocker and Cook hours per merged fix. Reports go through `report.json`, whose step

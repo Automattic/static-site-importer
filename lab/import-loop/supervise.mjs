@@ -19,7 +19,7 @@
 // A site whose last two relaunches did not reduce its blockers is halted and
 // reported: more passes on unchanged evidence are not progress. Only measured
 // passes count; a pass with measurement gaps adds no strike. New guidance on one
-// of its issues lifts the halt, and so does a loop tools change while its last
+// of its issues lifts the halt (a merged loop tools fix linking it counts), and so does a loop tools change while its last
 // pass is unmeasured. A solved site is reported once and left.
 //
 // A chain whose last pass is unmeasured may still have its own fix open: a
@@ -40,7 +40,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE } from './lib.mjs';
+import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
+import { TOOLS_LANE } from './decide.mjs';
 import { isEntry } from './entry.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { costSummary, formatCost } from './cost.mjs';
@@ -83,7 +84,7 @@ export function decide({ site, chain, pending, changes = [], guided = false, too
     return { action: 'launch', slug: next, land: landing.map((fix) => fix.pr), message: `${site}: relaunching as ${next} to confirm and land its open fix ${landing.map((fix) => fix.pr).join(' ')}. ${slug} stopped at ${summary(last)}.`,
       state: { ...state, strikes: 0, landing: [...(state.landing ?? []), ...landing.map((fix) => `${fix.pr}@${fix.head}`)].slice(-50), launched: next, before: pick(last) } };
   }
-  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues${measured(last) ? '' : ' or a loop tools change'} lifts the halt.`, state };
+  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues (a merged loop tools fix that links one counts)${measured(last) ? '' : ' or any loop tools change'} lifts the halt.`, state };
   // A cancelled chain was stopped on purpose; a failed or exhausted one by mechanics.
   const failed = tail && FAILED.has(tail.status) && tail.instance !== state.retried;
   if (changes.length || failed) {
@@ -137,10 +138,17 @@ function changesSince(chain, runs, repo) {
   let guided = false;
   let tooled = false;
   const triage = path.join(runs, `${chain.slug}-p${chain.last.iteration}-triage`, 'triage.json');
-  for (const url of fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []) {
+  const issues = fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : [];
+  for (const url of issues) {
     const issue = JSON.parse(gh('issue', 'view', url, '--json', 'state,closedAt,comments'));
     if (issue.state === 'CLOSED' && Date.parse(issue.closedAt) > since) changes.push(`${url} closed`);
     if (issue.comments.some((c) => Date.parse(c.createdAt) > since && isGuidance(c.body))) { changes.push(`guidance on ${url}`); guided = true; }
+  }
+  // A merged loop tools fix that links one of those issues is guidance on it:
+  // triage lifts the issue's exception (toolsFixNotes), but only on a new pass.
+  if (issues.length) {
+    const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
+    for (const { pr, issue } of toolsFixesSince(issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts()), since)) { changes.push(`tools fix ${pr} links ${issue}`); guided = true; }
   }
   execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
   const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }).trim().split(' ');

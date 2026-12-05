@@ -8,6 +8,7 @@ import path from 'node:path';
 import { STUDIO_WP, stopSite, useStudio } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
+import { isToolsPath } from './tools-paths.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
@@ -265,10 +266,33 @@ export const linksIssue = (text, issueUrl, fromUrl) => {
   return new RegExp(`github\\.com/${escaped}/issues/${number}(?!\\d)|(?<![\\w/.-])${escaped}#${number}(?!\\d)`).test(body)
     || (Boolean(fromUrl) && issueRef(fromUrl).github === github && new RegExp(`(?<![\\w/#-])#${number}(?!\\d)`).test(body));
 };
-// `pulls`: merged tools pull requests, `{ url, mergedAt, body, closes: [{ url, body }] }`.
+// Trusted merged pull requests on `github` that changed the loop tools
+// (repos.json `tools.paths`), with the issues they close:
+// `{ url, mergedAt, body, closes: [{ url, body }] }`. Triage reads them to lift
+// exceptions (toolsFixNotes); the supervisor to relaunch the site that held them
+// (toolsFixesSince). A closed issue's body counts only from a trusted author.
+const toolsMerges = new Map();
+export function toolsPulls(github, allowlist, run = gh) {
+  if (toolsMerges.has(github)) return toolsMerges.get(github);
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
+  const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path)))
+    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean).map((url) => {
+      const closed = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
+      return { url, body: trustedAuthor(closed, allowlist) ? closed.body || '' : '' };
+    }) }));
+  toolsMerges.set(github, pulls);
+  return pulls;
+}
+const linksPull = (pr, issueUrl) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url));
+// `pulls`: merged tools pull requests (toolsPulls).
 export const toolsFixNotes = (issueUrl, pulls) => pulls
-  .filter((pr) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url)))
+  .filter((pr) => linksPull(pr, issueUrl))
   .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools' }));
+// The tools fixes merged after `since` (ms) that link one of `issueUrls`, by the
+// same rule as toolsFixNotes: `[{ pr, issue }]`.
+export const toolsFixesSince = (issueUrls, pulls, since) => pulls
+  .filter((pr) => Date.parse(pr.mergedAt) > since)
+  .flatMap((pr) => issueUrls.filter((issue) => linksPull(pr, issue)).map((issue) => ({ pr: pr.url, issue })));
 // The site a cap notice names as excepted (triage's `except` effect).
 const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
 // A design round's decision can live on a pull request the loop then closes,
