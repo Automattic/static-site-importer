@@ -66,6 +66,10 @@ This materializer is intentionally generic: WooCommerce is the first plugin-back
 
 A `content-index.json` product catalog and Blocks Engine product-grid findings are covered in the [product handoff contract](../architecture/product-handoff-contract.md#content-index-product-catalog).
 
+## Commerce scorecard
+
+Commerce imports also carry `commerce_scorecard` (schema `static-site-importer/commerce-scorecard/v1`, non-gating). It compares the store with the source catalog the capture writes as `commerce-catalog.json` (`catalog_parity`) and checks that store page types resolve to block templates (`template_coverage`). The import loop runs a browser `purchase_flow` against the imported store. See [Commerce scorecard](../lab/commerce-scorecard.md).
+
 ## Storefront readiness report
 
 Imports with a WooCommerce adapter add `commerce.storefront` to the conversion

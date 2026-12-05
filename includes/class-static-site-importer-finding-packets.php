@@ -44,6 +44,13 @@ final class Static_Site_Importer_Finding_Packets {
 			$packet['expected']['pass_threshold'] = $finding['pass_threshold'];
 			$packets[]                            = $packet;
 		}
+		$commerce = isset( $report['commerce_scorecard'] ) && is_array( $report['commerce_scorecard'] ) ? $report['commerce_scorecard'] : array();
+		foreach ( empty( $commerce ) ? array() : Static_Site_Importer_Entity_Materializer_Registry::filter( 'commerce_scorecard_findings', array(), $commerce ) as $finding ) {
+			$packet                               = self::finding_packet_from_diagnostic( $finding, $report );
+			$packet['observed']['measured']       = $finding['measured'];
+			$packet['expected']['pass_threshold'] = $finding['pass_threshold'];
+			$packets[]                            = $packet;
+		}
 
 		return array(
 			'schema'        => 'blocks-engine/finding-packets/v1',
@@ -195,6 +202,9 @@ final class Static_Site_Importer_Finding_Packets {
 	 * @return string
 	 */
 	public static function finding_expected_outcome( array $diagnostic ): string {
+		if ( isset( $diagnostic['expected_outcome'] ) && is_string( $diagnostic['expected_outcome'] ) && '' !== $diagnostic['expected_outcome'] ) {
+			return $diagnostic['expected_outcome'];
+		}
 		$type = isset( $diagnostic['type'] ) && is_scalar( $diagnostic['type'] ) ? (string) $diagnostic['type'] : '';
 		if ( in_array( $type, array( 'unsupported_html_fallback', 'core_html_block', 'freeform_block' ), true ) ) {
 			return 'Generate first-class WordPress block markup without fallback core/html or core/freeform output.';

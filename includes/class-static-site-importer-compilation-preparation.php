@@ -24,6 +24,7 @@ foreach ( array(
 	'Static_Site_Importer_Stylesheet_Diagnostics'         => 'class-static-site-importer-stylesheet-diagnostics.php',
 	'Static_Site_Importer_Companion_Plugin'               => 'class-static-site-importer-companion-plugin.php',
 	'Static_Site_Importer_Build_Provenance'               => 'class-static-site-importer-build-provenance.php',
+	'Static_Site_Importer_Entity_Materializer_Registry'   => 'class-static-site-importer-entity-materializer-registry.php',
 ) as $class => $file ) {
 	if ( ! class_exists( $class ) ) {
 		require_once __DIR__ . '/' . $file;
@@ -74,6 +75,20 @@ final class Static_Site_Importer_Compilation_Preparation {
 			return $redirects;
 		}
 		$artifact = $redirects['artifact'];
+
+		// The source catalog is scorecard evidence for the commerce module, not a site file.
+		$catalog  = Static_Site_Importer_Entity_Materializer_Registry::filter(
+			'artifact_commerce_catalog',
+			array(
+				'artifact' => $artifact,
+				'catalog'  => null,
+			),
+			is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null
+		);
+		$artifact = $catalog['artifact'];
+		if ( is_array( $catalog['catalog'] ) ) {
+			$args['commerce_catalog'] = $catalog['catalog'];
+		}
 		// site_title (blogname) intentionally stays restricted to an explicit arg
 		// or a real extracted document title; it never falls back to the host or
 		// generic constant the way the theme name/slug do.

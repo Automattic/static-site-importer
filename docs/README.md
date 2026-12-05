@@ -61,6 +61,7 @@ Measuring and improving import quality.
 - [Host acceptance runtime](lab/host-acceptance-runtime.md): the published host acceptance API.
 - [Figma acceptance provider](lab/fig-acceptance-provider.md): the Blocks Engine provider for the three-Fig fixture run.
 - [Block theme scorecard](lab/block-theme-scorecard.md): the `block_theme_scorecard` report measuring the generated theme.
+- [Commerce scorecard](lab/commerce-scorecard.md): the `commerce_scorecard` report grading a store import's catalog, templates and purchase flow.
 - [Gutenberg incompatibility registry](lab/gutenberg-incompatibility-registry.md): recurring patterns core blocks cannot preserve, and when they earn a companion block.
 
 ## Other

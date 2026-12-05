@@ -16,6 +16,7 @@ import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
+import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 export { WIDTHS } from './visual.mjs';
@@ -72,6 +73,21 @@ export const scorecardFindings = (importReport) => (importReport?.finding_packet
     const measure = scorecardMeasure(measured, pass_threshold);
     return { stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } };
   });
+
+// The commerce scorecard (Static_Site_Importer_Commerce_Scorecard, in the
+// WooCommerce module) writes one finding packet per failing check, type
+// `commerce_scorecard_check`; each is a finding `commerce_scorecard_<check>`
+// owned by SSI, which writes the store. Every commerce check is a blocker;
+// operator_readiness (store setup, not import quality) will be advisory.
+export const commerceScorecardFindings = (importReport) => (importReport?.finding_packets?.packets || [])
+  .filter((packet) => packet?.type === 'commerce_scorecard_check')
+  .map((packet) => {
+    const check = String(packet.observed?.reason_code || '').replace(/^commerce_scorecard_/, '');
+    const measured = packet.observed?.measured ?? null, pass_threshold = packet.expected?.pass_threshold ?? null;
+    const measure = scorecardMeasure(measured, pass_threshold);
+    return { stage: 'commerce', check: `commerce_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'static-site-importer', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } };
+  });
+advisory.add('commerce_scorecard_operator_readiness');
 const findReport = (dir) => {
   for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
     const full = path.join(dir, entry.name);
@@ -508,6 +524,7 @@ export async function checkImport(args) {
       measuredCheck('owner_metadata');
     } catch (error) { report({ stage: 'owner_metadata', check: 'owner_metadata', measured: false, subject: 'wordpress_snapshot', evidence: error.message }); }
     for (const finding of scorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
+    for (const finding of commerceScorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
     for (const finding of coreHtmlFindings(imported, routes)) report({ ...finding, measurement: 'import_report' });
     const metrics = imported.design_system?.metrics || {};
     if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', measurement: 'import_report', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
@@ -567,10 +584,23 @@ export async function checkImport(args) {
     for (const row of authoring.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
   } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
+  // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
+  // published product. Sites without WooCommerce or products have no flow.
+  let purchase = null;
+  if (!scope || scope.some((s) => s.signature === findingSignature('commerce', 'commerce_scorecard_purchase_flow', 'static-site-importer', 'purchase_flow'))) {
+    try {
+      purchase = await purchaseFlow({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'] });
+      if (purchase.status === 'not_applicable') coverage.push({ check: 'commerce_scorecard_purchase_flow', status: 'not_applicable', reason: purchase.reason });
+      else measuredCheck('commerce_scorecard_purchase_flow');
+      const finding = purchaseFlowFinding(purchase);
+      if (finding) report(finding);
+    } catch (error) { report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message }); }
+  }
+  timings.purchase_flow = Date.now() - mark; mark = Date.now();
 
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));

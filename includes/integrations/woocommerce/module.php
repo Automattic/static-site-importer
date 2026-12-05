@@ -21,6 +21,8 @@ require_once __DIR__ . '/class-static-site-importer-product-fallback-reconciler.
 require_once __DIR__ . '/class-static-site-importer-woo-plan.php';
 require_once __DIR__ . '/class-static-site-importer-woo-routes.php';
 require_once __DIR__ . '/class-static-site-importer-woo-storefront-readiness.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-catalog.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-scorecard.php';
 
 // Preserve the bundled adapter order for presentation and runtime registration.
 add_filter(
@@ -61,21 +63,24 @@ add_filter(
 	'static_site_importer_provider_operations',
 	static function ( array $operations ): array {
 		return $operations + array(
-			'adopt_provider_regions'     => array( Static_Site_Importer_Product_Fallback_Reconciler::class, 'with_adopted_product_regions' ),
-			'bind_provider_fallbacks'    => array( Static_Site_Importer_Product_Fallback_Reconciler::class, 'with_product_form_bindings' ),
-			'capture_page_presentations' => array( Static_Site_Importer_Woo_Plan::class, 'capture_product_presentations' ),
-			'bound_document_projection'  => array( Static_Site_Importer_Woo_Plan::class, 'project_archive' ),
-			'prune_replaced_assets'      => array( Static_Site_Importer_Woo_Plan::class, 'prune_replaced_product_photos' ),
-			'share_page_templates'       => array( Static_Site_Importer_Woo_Plan::class, 'share_product_templates' ),
-			'whole_page_markup'          => array( Static_Site_Importer_Woo_Plan::class, 'bind_document' ),
-			'persisted_binding_fragment' => array( Static_Site_Importer_Woo_Plan::class, 'match_fragment' ),
-			'provider_listing_routes'    => array( Static_Site_Importer_Woo_Routes::class, 'listing_routes' ),
-			'provider_action_routes'     => array( Static_Site_Importer_Woo_Routes::class, 'action_routes' ),
-			'route_destination'          => array( Static_Site_Importer_Woo_Routes::class, 'destination' ),
-			'storefront_receipt'         => array( Static_Site_Importer_Woo_Storefront_Readiness::class, 'receipt' ),
-			'scorecard_listing_routes'   => array( Static_Site_Importer_Woo_Routes::class, 'scorecard' ),
-			'product_collection_block'   => array( Static_Site_Importer_Woo_Plan::class, 'collection_block' ),
-			'companion_inventory_lines'  => array( Static_Site_Importer_Woo_Plan::class, 'inventory_lines' ),
+			'adopt_provider_regions'      => array( Static_Site_Importer_Product_Fallback_Reconciler::class, 'with_adopted_product_regions' ),
+			'bind_provider_fallbacks'     => array( Static_Site_Importer_Product_Fallback_Reconciler::class, 'with_product_form_bindings' ),
+			'capture_page_presentations'  => array( Static_Site_Importer_Woo_Plan::class, 'capture_product_presentations' ),
+			'bound_document_projection'   => array( Static_Site_Importer_Woo_Plan::class, 'project_archive' ),
+			'prune_replaced_assets'       => array( Static_Site_Importer_Woo_Plan::class, 'prune_replaced_product_photos' ),
+			'share_page_templates'        => array( Static_Site_Importer_Woo_Plan::class, 'share_product_templates' ),
+			'whole_page_markup'           => array( Static_Site_Importer_Woo_Plan::class, 'bind_document' ),
+			'persisted_binding_fragment'  => array( Static_Site_Importer_Woo_Plan::class, 'match_fragment' ),
+			'provider_listing_routes'     => array( Static_Site_Importer_Woo_Routes::class, 'listing_routes' ),
+			'provider_action_routes'      => array( Static_Site_Importer_Woo_Routes::class, 'action_routes' ),
+			'route_destination'           => array( Static_Site_Importer_Woo_Routes::class, 'destination' ),
+			'storefront_receipt'          => array( Static_Site_Importer_Woo_Storefront_Readiness::class, 'receipt' ),
+			'artifact_commerce_catalog'   => array( Static_Site_Importer_Commerce_Catalog::class, 'intake' ),
+			'commerce_scorecard'          => array( Static_Site_Importer_Commerce_Scorecard::class, 'from_import' ),
+			'commerce_scorecard_findings' => array( Static_Site_Importer_Commerce_Scorecard::class, 'findings' ),
+			'scorecard_listing_routes'    => array( Static_Site_Importer_Woo_Routes::class, 'scorecard' ),
+			'product_collection_block'    => array( Static_Site_Importer_Woo_Plan::class, 'collection_block' ),
+			'companion_inventory_lines'   => array( Static_Site_Importer_Woo_Plan::class, 'inventory_lines' ),
 		);
 	},
 	0

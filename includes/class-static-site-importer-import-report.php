@@ -34,6 +34,7 @@ final class Static_Site_Importer_Import_Report implements ArrayAccess, JsonSeria
 		'client_script_policy',
 		'commerce',
 		'commerce_context',
+		'commerce_scorecard',
 		'compact_summary',
 		'companion_plugin_materialization',
 		'theme_runtime',

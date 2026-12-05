@@ -21,6 +21,9 @@ if ( ! class_exists( 'Static_Site_Importer_Run_Storage' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Content_Policy' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-content-policy.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-client-script-policy.php';
 }
@@ -109,7 +112,21 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$workspace->purge();
 			return $redirects;
 		}
-		$artifact                     = $redirects['artifact'];
+		$artifact = $redirects['artifact'];
+
+		// The source catalog is scorecard evidence for the commerce module, not a site file.
+		$catalog  = Static_Site_Importer_Entity_Materializer_Registry::filter(
+			'artifact_commerce_catalog',
+			array(
+				'artifact' => $artifact,
+				'catalog'  => null,
+			),
+			$payload_reader
+		);
+		$artifact = $catalog['artifact'];
+		if ( is_array( $catalog['catalog'] ) ) {
+			$args['commerce_catalog'] = $catalog['catalog'];
+		}
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
 		$args['product_categories']   = $content_index['product_categories'];
 		$args['store_pages']          = $content_index['store_pages'];
@@ -2259,7 +2276,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	private static function binding_args( array $args ): array {
-		unset( $args['native_site_identity_evidence'], $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['import_run_id'], $args['source_route_aliases'], $args['product_categories'], $args['store_pages'], $args['store_address'], $args['product_brands'], $args['image_asset_records'], $args['consent_banner'] );
+		unset( $args['native_site_identity_evidence'], $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['import_run_id'], $args['source_route_aliases'], $args['product_categories'], $args['store_pages'], $args['store_address'], $args['product_brands'], $args['image_asset_records'], $args['consent_banner'], $args['commerce_catalog'] );
 		if ( is_array( $args['source_metadata']['collection'] ?? null ) ) {
 			unset( $args['source_metadata']['collection']['script_policy'] );
 			if ( empty( $args['source_metadata']['collection'] ) ) {
