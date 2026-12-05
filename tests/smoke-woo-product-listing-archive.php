@@ -573,6 +573,11 @@ $catalog_archive = Static_Site_Importer_Woo_Plan::project_archive(
 );
 $catalog_data = (string) ( array_values( array_filter( $catalog_archive['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) )[0]['payload']['data'] ?? '' );
 $assert( str_contains( $catalog_data, '<!-- wp:query-title {"level":1,"type":"archive","showPrefix":false} /-->' ) && ! str_contains( $catalog_data, '>Sun</h1>' ), 'archive-takes-its-design-from-a-category-listing-over-a-larger-brand-listing', $catalog_data );
+// An archive designed from a brand listing alone titles itself in place of
+// the brand's page heading.
+$brand_archive = Static_Site_Importer_Woo_Plan::project_archive( $catalog_plan, array( 'sun/index.html' => array( 'index' => 0 ) ), array( $catalog_listing( 'sun/index.html', 'Sun', 24, '' ) ) );
+$brand_data    = (string) ( array_values( array_filter( $brand_archive['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) )[0]['payload']['data'] ?? '' );
+$assert( str_contains( $brand_data, '<!-- wp:query-title {"level":1,"type":"archive","showPrefix":false} /-->' ) && ! str_contains( $brand_data, '>Sun</h1>' ), 'archive-from-a-brand-listing-titles-itself-in-place-of-the-brand-heading', $brand_data );
 
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
