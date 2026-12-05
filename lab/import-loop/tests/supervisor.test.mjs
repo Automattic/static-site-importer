@@ -32,3 +32,25 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
   }
 });
 
+
+test('a halted, unmeasured chain with its own open fix relaunches to confirm and land it; without one it stays stopped', () => {
+  const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: null, occurrences: null };
+  const chain = { slug: 's-s18', n: 18, last, tail: { instance: 'wf-a', status: 'succeeded' } };
+  const fix = { pr: 'https://github.com/Automattic/static-site-importer/pull/1', head: 'abc' };
+  const halted = { strikes: 2 };
+
+  const land = decide({ site: 's', chain, fixes: [fix], memory: halted });
+  assert.equal(land.action, 'launch');
+  assert.equal(land.slug, 's-s19');
+  assert.deepEqual(land.land, [fix.pr]);
+  assert.equal(land.state.strikes, 0);
+
+  assert.equal(decide({ site: 's', chain, memory: halted }).action, 'report', 'halted, no fix');
+  assert.match(decide({ site: 's', chain }).message, /nothing it depends on has changed/, 'stopped, no fix');
+  // Once per head: the same head does not relaunch again; a new head does.
+  const settled = { ...land.state, launched: undefined, before: undefined, strikes: 2 };
+  assert.equal(decide({ site: 's', chain, fixes: [fix], memory: settled }).action, 'report');
+  assert.equal(decide({ site: 's', chain, fixes: [{ ...fix, head: 'def' }], memory: settled }).action, 'launch');
+  // A measured pass lands through its own chain; the fix list is not consulted.
+  assert.equal(decide({ site: 's', chain: { ...chain, last: { ...last, blocker_count: 1, occurrences: 3 } }, fixes: [fix] }).action, 'report');
+});

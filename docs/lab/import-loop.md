@@ -431,11 +431,19 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   guidance (a trusted comment that is not one of the loop's own notes), the loop's
   tools changed on `origin/main`, the capture client was released, or Homeboy
   was upgraded (its binary is newer than the pass);
+- relaunches it, halted or not, when its last pass is unmeasured (blocker
+  count unknown) and one of that pass's unmeasured (tools-lane) findings has
+  an open loop-published fix that no pass refuted at its current head. Nothing
+  else would merge that fix while the chain is stopped, so the new pass's
+  triage confirms it and lands it through `confirm.mjs` and
+  `homeboy agent-task ship`, the same landing path as every fix. This happens
+  once per fix head; without such a fix the chain stays stopped;
 - retries once a chain whose pass failed or ran out of budget;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
-halted and reported; guidance on one of its issues lifts the halt. State lives
+halted and reported; guidance on one of its issues lifts the halt, and so do a
+loop tools change or an open fix as above while its last pass is unmeasured. State lives
 in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
 for the site and for all listed sites: cumulative CPU and Cook hours, blockers
 removed, cost per removed blocker and Cook hours per merged fix. Reports go through `report.json`, whose step
