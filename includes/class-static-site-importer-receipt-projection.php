@@ -140,7 +140,7 @@ class Static_Site_Importer_Receipt_Projection {
 		$omitted_paths             = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics, array_column( $plan['pages'], 'source_path' ) );
 		$project_storefront        = Static_Site_Importer_Entity_Materializer_Registry::operation( 'storefront_receipt' );
 		$storefront                = null === $project_storefront ? array() : $project_storefront( array(), $lifecycle, $entities, $receipt );
-		$commerce_scorecard        = Static_Site_Importer_Entity_Materializer_Registry::filter( 'commerce_scorecard', array(), $storefront, $args );
+		$commerce_scorecard        = Static_Site_Importer_Entity_Materializer_Registry::filter( 'commerce_scorecard', array(), $storefront, $args, $receipt, $entities );
 		$report                    = Static_Site_Importer_Import_Report::from_array(
 			array(
 				'schema'                           => Static_Site_Importer_Import_Report::SCHEMA,

@@ -88,9 +88,10 @@ add_filter(
 	'static_site_importer_provider_operations',
 	static function ( array $operations ): array {
 		return $operations + array(
-			'artifact_commerce_catalog'   => array( Static_Site_Importer_Commerce_Catalog::class, 'intake' ),
-			'commerce_scorecard'          => array( Static_Site_Importer_Commerce_Scorecard::class, 'from_import' ),
-			'commerce_scorecard_findings' => array( Static_Site_Importer_Commerce_Scorecard::class, 'findings' ),
+			'artifact_commerce_catalog'      => array( Static_Site_Importer_Commerce_Catalog::class, 'intake' ),
+			'commerce_scorecard'             => array( Static_Site_Importer_Commerce_Scorecard::class, 'from_import' ),
+			'commerce_scorecard_findings'    => array( Static_Site_Importer_Commerce_Scorecard::class, 'findings' ),
+			'commerce_scorecard_report_card' => array( Static_Site_Importer_Commerce_Scorecard::class, 'report_card_rows' ),
 		);
 	},
 	0

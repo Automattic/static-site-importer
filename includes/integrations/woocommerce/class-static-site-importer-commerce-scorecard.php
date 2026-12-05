@@ -16,6 +16,23 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	public const SCHEMA       = 'static-site-importer/commerce-scorecard/v1';
 	public const FINDING_TYPE = 'commerce_scorecard_check';
 
+	/** Block metadata SSI writes on core blocks it binds to the store at render. */
+	private const BOUND_METADATA = array(
+		'staticSiteImporterItemSlot'       => 'item_slot',
+		'staticSiteImporterCartLink'       => 'cart_link',
+		'staticSiteImporterListingControl' => 'listing_control',
+		'staticSiteImporterListingQuery'   => 'listing_query',
+	);
+
+	/** Currency markers a price figure sits beside (heuristic). */
+	private const CURRENCY = '(?:US\$|R\$|C\$|A\$|[$€£¥₹₩₽]|\b(?:USD|EUR|GBP|CAD|AUD|MXN|BRL|JPY|CHF|ARS|COP|CLP|PEN|INR)\b)';
+
+	/** A price figure: grouped thousands and up to two decimals, either convention. */
+	private const FIGURE = '(\d{1,3}(?:[.,\x{00A0} ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)';
+
+	/** Add-to-cart wording in the languages the corpus sells in (heuristic). */
+	private const ADD_TO_CART = '/(?:add to (?:cart|bag|basket)|buy now|añadir|agregar al carrito|comprar|ajouter au panier|in den warenkorb|aggiungi al carrello|adicionar ao carrinho|in winkelwagen)/iu';
+
 	/** Longest list a measurement keeps. */
 	private const LIST_CAP = 20;
 
@@ -40,39 +57,57 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 * @param array<string,mixed> $section    Section so far (empty).
 	 * @param array<string,mixed> $storefront `commerce.storefront` receipt.
 	 * @param array<string,mixed> $args       Import args (`commerce_catalog`).
+	 * @param array<string,mixed> $receipt    Materialization receipt.
+	 * @param array<string,mixed> $entities   Materialized entity reports.
 	 * @return array<string,mixed>
 	 */
-	public static function from_import( array $section, array $storefront, array $args ): array {
+	public static function from_import( array $section, array $storefront, array $args, array $receipt = array(), array $entities = array() ): array {
 		$catalog = is_array( $args['commerce_catalog'] ?? null ) ? $args['commerce_catalog'] : null;
 		if ( empty( $storefront ) && null === $catalog ) {
 			return $section;
 		}
-		$woo = function_exists( 'wc_get_products' );
-		return self::measure( $catalog, $woo ? self::woo_products() : null, $woo && function_exists( 'get_woocommerce_currency' ) ? (string) get_woocommerce_currency() : '', self::template_slugs() );
+		$woo     = function_exists( 'wc_get_products' );
+		$context = array(
+			'documents'  => self::documents( $receipt ),
+			'storefront' => $storefront,
+			'regions'    => self::unbound_regions( $receipt, $entities ),
+			'routes'     => $woo ? self::source_routes( $entities, $args ) : array(),
+			'redirects'  => self::redirects(),
+		);
+		return self::measure( $catalog, $woo ? self::woo_products() : null, $woo && function_exists( 'get_woocommerce_currency' ) ? (string) get_woocommerce_currency() : '', self::template_slugs(), $context );
 	}
 
 	/**
 	 * Measure a source catalog and the store's templates against the import.
 	 *
-	 * @param array<string,mixed>|null           $catalog   Normalized source catalog, or null when absent.
+	 * @param array<string,mixed>|null            $catalog   Normalized source catalog, or null when absent.
 	 * @param array<int,array<string,mixed>>|null $products  Published Woo products, or null when Woo is unavailable.
-	 * @param string                             $currency  Store currency.
-	 * @param array<string,string>|null          $templates Block template slug => source, or null when unresolvable.
+	 * @param string                              $currency  Store currency.
+	 * @param array<string,string>|null           $templates Block template slug => source, or null when unresolvable.
+	 * @param array<string,mixed>                 $context   Import evidence: `documents` (path => block markup,
+	 *                                                        or null), `storefront`, `regions`, `routes`, `redirects`.
 	 * @return array<string,mixed>
 	 */
-	public static function measure( ?array $catalog, ?array $products, string $currency, ?array $templates ): array {
+	public static function measure( ?array $catalog, ?array $products, string $currency, ?array $templates, array $context = array() ): array {
+		$documents = is_array( $context['documents'] ?? null ) && function_exists( 'parse_blocks' ) ? array_map( 'parse_blocks', $context['documents'] ) : null;
+		$scan      = null === $documents ? null : self::scan( $documents );
 		return array(
 			'schema' => self::SCHEMA,
 			'gating' => false,
 			'checks' => array(
-				'catalog_parity'    => self::catalog_parity( $catalog, $products, $currency ),
-				'template_coverage' => self::template_coverage( $templates ),
-				'purchase_flow'     => array(
+				'catalog_parity'     => self::catalog_parity( $catalog, $products, $currency ),
+				'template_coverage'  => self::template_coverage( $templates ),
+				'purchase_flow'      => array(
 					'measured'       => array(),
 					'pass_threshold' => array( 'failed_step_count_max' => 0 ),
 					'status'         => 'not_measured',
 					'reason'         => 'measured_in_browser_by_import_loop',
 				),
+				'bound_commerce_ui'  => self::bound_commerce_ui( $scan, is_array( $context['regions'] ?? null ) ? $context['regions'] : array(), $context['storefront'] ?? array() ),
+				'url_continuity'     => self::url_continuity( $catalog, $products, is_array( $context['routes'] ?? null ) ? $context['routes'] : array(), is_array( $context['redirects'] ?? null ) ? $context['redirects'] : array() ),
+				'structured_data'    => self::structured_data( $catalog, $products ),
+				'content_ownership'  => self::content_ownership( $scan, $catalog, $products ),
+				'operator_readiness' => self::operator_readiness( is_array( $context['storefront'] ?? null ) ? $context['storefront'] : array() ),
 			),
 		);
 	}
@@ -255,6 +290,350 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	}
 
 	/**
+	 * Commerce controls in the generated templates, parts and pages: native
+	 * Woo blocks and SSI-bound blocks against static lookalikes.
+	 *
+	 * Bound: every `woocommerce/*` block, and every core block carrying the
+	 * metadata SSI's runtime binds to the store (item slot, cart link,
+	 * listing control or query); a bound block's descendants are its own.
+	 * Static: product regions SSI declared but did not bind (`regions`, from
+	 * the entity reports and runtime bindings), plus two documented
+	 * heuristics outside bound blocks: a block whose own text holds a price
+	 * figure beside a currency marker, and a button worded or classed as
+	 * add to cart.
+	 *
+	 * @param array<string,mixed>|null       $scan       Document scan, or null when unparsed.
+	 * @param array<int,array<string,mixed>> $regions    Unbound product regions.
+	 * @param array<string,mixed>            $storefront `commerce.storefront` receipt.
+	 * @return array<string,mixed>
+	 */
+	public static function bound_commerce_ui( ?array $scan, array $regions, array $storefront ): array {
+		$threshold = array( 'static_lookalike_count_max' => 0 );
+		if ( null === $scan ) {
+			return self::not_measured( $threshold, 'block_documents_unavailable' );
+		}
+		$static = array_merge(
+			array_map( static fn( array $region ): array => array( 'kind' => 'unbound_product_region' ) + $region, $regions ),
+			array_map( static fn( array $text ): array => array( 'kind' => 'price_text' ) + self::locate( $text ), array_values( array_filter( $scan['texts'], static fn( array $text ): bool => array() !== self::figures( $text['text'] ) ) ) ),
+			array_map( static fn( array $button ): array => array( 'kind' => 'add_to_cart' ) + self::locate( $button ), $scan['buttons'] )
+		);
+		$bound  = array_sum( $scan['bound'] );
+		$kinds  = array_count_values( array_column( $static, 'kind' ) );
+		ksort( $kinds );
+		$measured = array(
+			'documents_scanned'      => $scan['documents'],
+			'bound_count'            => $bound,
+			'bound_by_kind'          => $scan['bound'],
+			'static_lookalike_count' => count( $static ),
+			'static_by_kind'         => $kinds,
+			'static_lookalikes'      => array_slice( $static, 0, self::LIST_CAP ),
+			'bound_share'            => $bound + count( $static ) > 0 ? round( $bound / ( $bound + count( $static ) ), 2 ) : null,
+			'binding_count'          => (int) ( $storefront['binding_count'] ?? 0 ),
+		);
+		if ( 0 === $bound + count( $static ) ) {
+			return self::not_measured( $threshold, 'no_commerce_controls', $measured );
+		}
+		return array(
+			'measured'       => $measured,
+			'pass_threshold' => $threshold,
+			'status'         => $static ? 'fail' : 'pass',
+		);
+	}
+
+	/**
+	 * Source product and collection URLs resolve to their Woo destination on
+	 * the imported site, directly or through a redirect SSI registered.
+	 *
+	 * Routes come from SSI evidence: each seeded product's source route and
+	 * each declared category or brand listing. A catalog product's
+	 * `source_url` counts too when its last path segment is the product's
+	 * slug; otherwise it names the page the product was read from (a
+	 * listing) and is skipped. Measured from permalinks and Redirection
+	 * rules, not HTTP. Core's 404 slug guess is not counted: it is a
+	 * fallback (a prefix match on any public post type that a filter can
+	 * turn off), not a mapping; such a route is `core_slug_guess_only`.
+	 *
+	 * @param array<string,mixed>|null            $catalog   Normalized source catalog.
+	 * @param array<int,array<string,mixed>>|null $products  Woo products (`permalink` is site-relative).
+	 * @param array<int,array<string,mixed>>      $routes    Source routes: `source`, `kind`, `label`, `expected`.
+	 * @param array<string,string>                $redirects Site-relative redirect source => target.
+	 * @return array<string,mixed>
+	 */
+	public static function url_continuity( ?array $catalog, ?array $products, array $routes, array $redirects ): array {
+		$threshold = array( 'unresolved_count_max' => 0 );
+		if ( null === $products ) {
+			return self::not_measured( $threshold, 'woocommerce_unavailable' );
+		}
+		$entries = array();
+		foreach ( $routes as $route ) {
+			$entries[ self::path( (string) $route['source'] ) ] = $route + array( 'origin' => 'routes' );
+		}
+		$skipped = 0;
+		$usable  = null !== $catalog && empty( $catalog['invalid'] );
+		if ( $usable ) {
+			$by_slug = array();
+			$by_name = array();
+			foreach ( $products as $index => $product ) {
+				$by_slug[ self::slug( (string) ( $product['slug'] ?? '' ) ) ][] = $index;
+				$by_name[ self::name( (string) ( $product['name'] ?? '' ) ) ][] = $index;
+			}
+			foreach ( $catalog['products'] ?? array() as $source ) {
+				$path     = self::path( (string) preg_replace( '~^[a-z][a-z0-9+.-]*://[^/]*|[?#].*$~is', '', (string) $source['source_url'] ) );
+				$segments = explode( '/', trim( $path, '/' ) );
+				if ( '' === $source['slug'] || self::slug( (string) end( $segments ) ) !== self::slug( $source['slug'] ) ) {
+					++$skipped;
+					continue;
+				}
+				if ( isset( $entries[ $path ] ) ) {
+					continue;
+				}
+				$index            = self::match( $source, $by_slug, $by_name, array() );
+				$entries[ $path ] = array(
+					'source'   => $path,
+					'kind'     => 'product',
+					'label'    => $source['slug'],
+					'expected' => null === $index ? null : (string) ( $products[ $index ]['permalink'] ?? '' ),
+					'origin'   => 'catalog',
+				);
+			}
+		}
+		$resolved   = array(
+			'permalink' => 0,
+			'redirect'  => 0,
+		);
+		$unresolved = array();
+		foreach ( $entries as $path => $entry ) {
+			$expected = null === $entry['expected'] || '' === $entry['expected'] ? null : self::path( (string) $entry['expected'] );
+			$redirect = isset( $redirects[ $path ] ) ? self::path( $redirects[ $path ] ) : null;
+			if ( null !== $expected && $path === $expected ) {
+				++$resolved['permalink'];
+			} elseif ( null !== $expected && $redirect === $expected ) {
+				++$resolved['redirect'];
+			} else {
+				$unresolved[] = array(
+					'source'   => $path,
+					'kind'     => $entry['kind'],
+					'expected' => $expected,
+					'redirect' => $redirect,
+					'reason'   => null === $expected ? 'destination_missing' : ( null !== $redirect ? 'redirect_mismatch' : ( basename( $path ) === basename( $expected ) ? 'core_slug_guess_only' : 'no_redirect' ) ),
+				);
+			}
+		}
+		$measured = array(
+			'sources'                      => array_values( array_unique( array_column( $entries, 'origin' ) ) ),
+			'source_url_count'             => count( $entries ),
+			'by_kind'                      => array_count_values( array_column( $entries, 'kind' ) ),
+			'permalink_count'              => $resolved['permalink'],
+			'redirect_count'               => $resolved['redirect'],
+			'unresolved_count'             => count( $unresolved ),
+			'unresolved'                   => array_slice( $unresolved, 0, self::LIST_CAP ),
+			'skipped_catalog_listing_urls' => $skipped,
+		);
+		if ( array() === $entries ) {
+			return self::not_measured( $threshold, $usable ? 'no_source_commerce_urls' : 'source_catalog_absent_and_no_routes', $measured );
+		}
+		return array(
+			'measured'       => $measured,
+			'pass_threshold' => $threshold,
+			'status'         => $unresolved ? 'fail' : 'pass',
+		);
+	}
+
+	/**
+	 * The Product JSON-LD WooCommerce outputs for each matched product
+	 * (`structured_data`, computed at import through WC_Structured_Data)
+	 * against the source catalog's name, price, currency and availability.
+	 * A sampled catalog grades the products it holds.
+	 *
+	 * @param array<string,mixed>|null            $catalog  Normalized source catalog.
+	 * @param array<int,array<string,mixed>>|null $products Woo products with `structured_data`.
+	 * @return array<string,mixed>
+	 */
+	public static function structured_data( ?array $catalog, ?array $products ): array {
+		$threshold = array( 'mismatch_count_max' => 0 );
+		if ( null === $catalog || ! empty( $catalog['invalid'] ) ) {
+			return self::not_measured( $threshold, null === $catalog ? 'source_catalog_absent' : (string) ( $catalog['reason'] ?? 'source_catalog_invalid' ) );
+		}
+		if ( null === $products || array() === array_filter( $products, static fn( array $product ): bool => array_key_exists( 'structured_data', $product ) ) ) {
+			return self::not_measured( $threshold, null === $products ? 'woocommerce_unavailable' : 'woocommerce_structured_data_unavailable' );
+		}
+		$by_slug = array();
+		$by_name = array();
+		foreach ( $products as $index => $product ) {
+			$by_slug[ self::slug( (string) ( $product['slug'] ?? '' ) ) ][] = $index;
+			$by_name[ self::name( (string) ( $product['name'] ?? '' ) ) ][] = $index;
+		}
+		$claimed    = array();
+		$compared   = 0;
+		$mismatches = array();
+		foreach ( $catalog['products'] ?? array() as $source ) {
+			$index = self::match( $source, $by_slug, $by_name, $claimed );
+			if ( null === $index ) {
+				continue;
+			}
+			$claimed[ $index ] = true;
+			++$compared;
+			$label = '' !== $source['slug'] ? $source['slug'] : $source['name'];
+			$data  = $products[ $index ]['structured_data'] ?? null;
+			if ( ! is_array( $data ) ) {
+				$mismatches[] = array(
+					'product' => $label,
+					'field'   => 'product_markup',
+					'source'  => 'Product',
+					'woo'     => null,
+				);
+				continue;
+			}
+			$fields = array(
+				'name'         => array( self::name( $source['name'] ), self::name( (string) ( $data['name'] ?? '' ) ), $source['name'], $data['name'] ?? null ),
+				'price'        => array( $source['price'], $data['price'] ?? null ),
+				'currency'     => array( '' === $source['currency'] ? null : $source['currency'], '' === $source['currency'] ? null : ( $data['currency'] ?? null ) ),
+				'availability' => array( ( $source['available'] ?? true ) ? 'InStock' : 'OutOfStock', in_array( $data['availability'] ?? '', array( 'InStock', 'BackOrder' ), true ) ? 'InStock' : ( $data['availability'] ?? null ) ),
+			);
+			foreach ( $fields as $field => $pair ) {
+				if ( null !== $pair[0] && $pair[0] !== $pair[1] ) {
+					$mismatches[] = array(
+						'product' => $label,
+						'field'   => $field,
+						'source'  => $pair[2] ?? $pair[0],
+						'woo'     => array_key_exists( 3, $pair ) ? $pair[3] : $pair[1],
+					);
+				}
+			}
+		}
+		$measured = array(
+			'catalog_complete' => ! empty( $catalog['complete'] ),
+			'compared_count'   => $compared,
+			'mismatch_count'   => count( $mismatches ),
+			'by_field'         => array_count_values( array_column( $mismatches, 'field' ) ),
+			'mismatches'       => array_slice( $mismatches, 0, self::LIST_CAP ),
+		);
+		if ( 0 === $compared ) {
+			return self::not_measured( $threshold, 'no_matched_products', $measured );
+		}
+		return array(
+			'measured'       => $measured,
+			'pass_threshold' => $threshold,
+			'status'         => $mismatches ? 'fail' : 'pass',
+		);
+	}
+
+	/**
+	 * Product names, prices and descriptions written as literal text in the
+	 * generated templates, parts and pages instead of coming from product
+	 * data. Searches the text of blocks outside bound blocks (see
+	 * bound_commerce_ui) for each catalog product (Woo products when the
+	 * catalog is absent): its normalized name as whole words, a price figure
+	 * beside a currency marker equal to its price, and the first 80
+	 * characters of a catalog description of at least 24.
+	 *
+	 * @param array<string,mixed>|null            $scan     Document scan, or null when unparsed.
+	 * @param array<string,mixed>|null            $catalog  Normalized source catalog.
+	 * @param array<int,array<string,mixed>>|null $products Woo products.
+	 * @return array<string,mixed>
+	 */
+	public static function content_ownership( ?array $scan, ?array $catalog, ?array $products ): array {
+		$threshold = array( 'hardcoded_count_max' => 0 );
+		if ( null === $scan ) {
+			return self::not_measured( $threshold, 'block_documents_unavailable' );
+		}
+		$usable    = null !== $catalog && empty( $catalog['invalid'] );
+		$reference = $usable ? ( $catalog['products'] ?? array() ) : ( $products ?? array() );
+		if ( array() === $reference ) {
+			return self::not_measured( $threshold, $usable || null !== $products ? 'no_reference_products' : 'source_catalog_absent' );
+		}
+		$texts = array();
+		foreach ( $scan['texts'] as $text ) {
+			$texts[] = array(
+				'at'      => self::locate( $text ),
+				'words'   => ' ' . self::name( $text['text'] ) . ' ',
+				'figures' => self::figures( $text['text'] ),
+			);
+		}
+		$hardcoded = array();
+		foreach ( $reference as $product ) {
+			$label       = (string) ( '' !== (string) ( $product['slug'] ?? '' ) ? $product['slug'] : ( $product['name'] ?? '' ) );
+			$name        = self::name( (string) ( $product['name'] ?? '' ) );
+			$price       = Static_Site_Importer_Commerce_Catalog::decimal( $product['price'] ?? null );
+			$description = self::name( self::text( (string) ( $product['description'] ?? '' ) ) );
+			$description = strlen( $description ) >= 24 ? substr( $description, 0, 80 ) : '';
+			foreach ( $texts as $text ) {
+				$found = array(
+					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ),
+					'price'       => null !== $price && in_array( $price, $text['figures'], true ),
+					'description' => '' !== $description && str_contains( $text['words'], $description ),
+				);
+				foreach ( array_keys( array_filter( $found ) ) as $field ) {
+					$hardcoded[] = array(
+						'product' => $label,
+						'field'   => $field,
+					) + $text['at'];
+				}
+			}
+		}
+		$by_field = array_count_values( array_column( $hardcoded, 'field' ) );
+		ksort( $by_field );
+		return array(
+			'measured'       => array(
+				'reference'         => $usable ? 'source_catalog' : 'woo_products',
+				'products_checked'  => count( $reference ),
+				'documents_scanned' => $scan['documents'],
+				'hardcoded_count'   => count( $hardcoded ),
+				'by_field'          => $by_field,
+				'hardcoded'         => array_slice( $hardcoded, 0, self::LIST_CAP ),
+			),
+			'pass_threshold' => $threshold,
+			'status'         => $hardcoded ? 'fail' : 'pass',
+		);
+	}
+
+	/**
+	 * The store setup an owner completes after import, from the storefront
+	 * receipt. Advisory: it reflects store configuration, not import quality.
+	 *
+	 * @param array<string,mixed> $storefront `commerce.storefront` receipt.
+	 * @return array<string,mixed>
+	 */
+	public static function operator_readiness( array $storefront ): array {
+		$threshold = array( 'missing_operator_configuration_count_max' => 0 );
+		if ( empty( $storefront ) ) {
+			return self::not_measured( $threshold, 'storefront_receipt_absent' );
+		}
+		$missing = array_values( array_map( 'strval', is_array( $storefront['missing_operator_configuration'] ?? null ) ? $storefront['missing_operator_configuration'] : array() ) );
+		return array(
+			'measured'       => array(
+				'checkout_available'                   => ! empty( $storefront['checkout_available'] ),
+				'payment_ready'                        => ! empty( $storefront['payment_ready'] ),
+				'shipping_method'                      => ! empty( $storefront['shipping']['has_enabled_method'] ),
+				'missing_operator_configuration_count' => count( $missing ),
+				'missing_operator_configuration'       => $missing,
+			),
+			'pass_threshold' => $threshold,
+			'advisory'       => true,
+			'status'         => $missing ? 'fail' : 'pass',
+		);
+	}
+
+	/**
+	 * Signals-only report-card rows for the owner handoff.
+	 *
+	 * @param string              $rows      Rows so far.
+	 * @param array<string,mixed> $scorecard `commerce_scorecard` section.
+	 */
+	public static function report_card_rows( string $rows, array $scorecard ): string {
+		if ( empty( $scorecard['checks'] ) || ! is_array( $scorecard['checks'] ) ) {
+			return $rows;
+		}
+		$rows .= "\n\n## Commerce scorecard (signals only)\n\n| Check | Status | Measured | Pass threshold |\n| --- | --- | --- | --- |\n";
+		foreach ( $scorecard['checks'] as $name => $check ) {
+			$status = (string) ( $check['status'] ?? '' ) . ( isset( $check['reason'] ) ? ' (' . $check['reason'] . ')' : '' ) . ( empty( $check['advisory'] ) ? '' : ', advisory' );
+         // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Match the theme scorecard's report-card encoding.
+			$rows .= '| ' . $name . ' | ' . $status . ' | ' . str_replace( '|', '\\|', (string) json_encode( $check['measured'] ?? array() ) ) . ' | ' . str_replace( '|', '\\|', (string) json_encode( $check['pass_threshold'] ?? array() ) ) . " |\n";
+		}
+		return $rows;
+	}
+
+	/**
 	 * One non-gating diagnostic per failing check. The import writes the
 	 * store, so every check routes to SSI.
 	 *
@@ -270,7 +649,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			$findings[] = array(
 				'id'               => 'diag-commerce-scorecard-' . $name,
 				'type'             => self::FINDING_TYPE,
-				'severity'         => 'warning',
+				'severity'         => empty( $check['advisory'] ) ? 'warning' : 'info',
 				'category'         => 'commerce_quality',
 				'loss_class'       => 'native_conversion',
 				'engine'           => 'static-site-importer',
@@ -283,6 +662,297 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			);
 		}
 		return $findings;
+	}
+
+	/**
+	 * A not-measured check.
+	 *
+	 * @param array<string,mixed> $threshold Pass threshold.
+	 * @param string              $reason    Why it was not measured.
+	 * @param array<string,mixed> $measured  What was measured anyway.
+	 * @return array<string,mixed>
+	 */
+	private static function not_measured( array $threshold, string $reason, array $measured = array() ): array {
+		return array(
+			'measured'       => $measured,
+			'pass_threshold' => $threshold,
+			'status'         => 'not_measured',
+			'reason'         => $reason,
+		);
+	}
+
+	/**
+	 * Walk parsed documents once: count bound commerce blocks, and collect
+	 * the own text of every unbound block and every unbound add-to-cart
+	 * button.
+	 *
+	 * @param array<array-key,array<array-key,mixed>> $documents Path => parsed blocks.
+	 * @return array<string,mixed>
+	 */
+	private static function scan( array $documents ): array {
+		$scan = array(
+			'documents' => count( $documents ),
+			'bound'     => array(),
+			'texts'     => array(),
+			'buttons'   => array(),
+		);
+		foreach ( $documents as $path => $blocks ) {
+			self::walk( $blocks, (string) $path, false, $scan );
+		}
+		ksort( $scan['bound'] );
+		return $scan;
+	}
+
+	/**
+	 * One level of the document walk.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @param string                         $path   Document path.
+	 * @param bool                           $bound  Inside a bound block.
+	 * @param array<string,mixed>            $scan   Scan so far.
+	 */
+	private static function walk( array $blocks, string $path, bool $bound, array &$scan ): void {
+		foreach ( $blocks as $block ) {
+			$name = (string) ( $block['blockName'] ?? '' );
+			if ( '' === $name ) {
+				continue;
+			}
+			$kind = str_starts_with( $name, 'woocommerce/' ) ? $name : null;
+			foreach ( self::BOUND_METADATA as $key => $label ) {
+				if ( null === $kind && isset( $block['attrs']['metadata'][ $key ] ) ) {
+					$kind = 'ssi:' . $label . ( 'item_slot' === $label ? ':' . (string) ( $block['attrs']['metadata'][ $key ]['role'] ?? '' ) : '' );
+				}
+			}
+			if ( null !== $kind ) {
+				$scan['bound'][ $kind ] = ( $scan['bound'][ $kind ] ?? 0 ) + 1;
+			}
+			$inside = $bound || ( null !== $kind && ! str_starts_with( $kind, 'woocommerce/product-collection' ) && 'woocommerce/product-template' !== $kind );
+			if ( ! $inside ) {
+				$text = self::text( (string) ( $block['innerHTML'] ?? '' ) );
+				if ( '' !== $text ) {
+					$scan['texts'][] = array(
+						'document' => $path,
+						'block'    => $name,
+						'text'     => $text,
+					);
+				}
+				$class = (string) ( $block['attrs']['className'] ?? '' );
+				if ( 'core/button' === $name && ( ( '' !== $text && strlen( $text ) <= 40 && 1 === preg_match( self::ADD_TO_CART, $text ) ) || 1 === preg_match( '/\badd[-_]to[-_]cart\b/i', $class ) ) ) {
+					$scan['buttons'][] = array(
+						'document' => $path,
+						'block'    => $name,
+						'text'     => $text,
+					);
+				}
+			}
+			self::walk( is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array(), $path, $inside, $scan );
+		}
+	}
+
+	/**
+	 * Where a found block is, with its text shortened.
+	 *
+	 * @param array<string,string> $found Scanned block.
+	 * @return array<string,string>
+	 */
+	private static function locate( array $found ): array {
+		return array(
+			'document' => $found['document'],
+			'block'    => $found['block'],
+			'text'     => function_exists( 'mb_substr' ) ? mb_substr( $found['text'], 0, 80 ) : substr( $found['text'], 0, 80 ),
+		);
+	}
+
+	/** A block's own visible text, tags removed and whitespace collapsed. */
+	private static function text( string $html ): string {
+		$html = (string) preg_replace( '~<(script|style)\b[^>]*>.*?</\1>~is', ' ', $html );
+     // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Script and style bodies are removed above.
+		$text = html_entity_decode( strip_tags( str_replace( '<', ' <', $html ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return trim( (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', $text ) );
+	}
+
+	/**
+	 * The price figures written beside a currency marker in a text, as
+	 * two-place decimals.
+	 *
+	 * @param string $text Visible text.
+	 * @return array<int,string>
+	 */
+	private static function figures( string $text ): array {
+		$figures = array();
+		$pattern = '/' . self::CURRENCY . '[\s\x{00A0}]?' . self::FIGURE . '|' . self::FIGURE . '[\s\x{00A0}]?' . self::CURRENCY . '/u';
+		if ( preg_match_all( $pattern, $text, $matches, PREG_SET_ORDER ) ) {
+			foreach ( $matches as $match ) {
+				$figure = '' !== ( $match[1] ?? '' ) ? $match[1] : ( $match[2] ?? '' );
+				$digits = (string) preg_replace( '/[\s\x{00A0}]/u', '', $figure );
+				$amount = preg_match( '/^(.*)[.,](\d{1,2})$/', $digits, $parts ) ? str_replace( array( '.', ',' ), '', $parts[1] ) . '.' . $parts[2] : str_replace( array( '.', ',' ), '', $digits );
+				$value  = Static_Site_Importer_Commerce_Catalog::decimal( $amount );
+				if ( null !== $value ) {
+					$figures[] = $value;
+				}
+			}
+		}
+		return $figures;
+	}
+
+	/** A site-relative path compared without trailing slash or `index.html`. */
+	private static function path( string $path ): string {
+		$path = (string) preg_replace( '~(^|/)index\.html?$~', '/', rawurldecode( $path ) );
+		return '/' . strtolower( trim( $path, '/' ) );
+	}
+
+	/** A URL's path relative to the site home. */
+	private static function site_path( string $url ): string {
+		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+		$home = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+		return '' !== $home && str_starts_with( $path, $home . '/' ) ? substr( $path, strlen( $home ) ) : $path;
+	}
+
+	/**
+	 * The generated block documents: the theme's templates and parts, and
+	 * each materialized page's stored content.
+	 *
+	 * @param array<string,mixed> $receipt Materialization receipt.
+	 * @return array<string,string>|null Path => block markup, or null when none were materialized.
+	 */
+	private static function documents( array $receipt ): ?array {
+		$documents = array();
+		$dir       = (string) ( $receipt['theme']['dir'] ?? '' );
+		foreach ( array( 'templates', 'parts' ) as $kind ) {
+			$files = '' !== $dir && is_dir( $dir . '/' . $kind ) ? glob( $dir . '/' . $kind . '/*.html' ) : array();
+			foreach ( is_array( $files ) ? $files : array() as $file ) {
+                // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local theme files, not remote URLs.
+				$documents[ $kind . '/' . basename( $file ) ] = (string) file_get_contents( $file );
+			}
+		}
+		foreach ( is_array( $receipt['wordpress'] ?? null ) ? $receipt['wordpress'] : array() as $row ) {
+			$source = (string) ( $row['source_path'] ?? '' );
+			$post   = (int) ( $row['id'] ?? 0 ) > 0 && function_exists( 'get_post' ) ? get_post( (int) $row['id'] ) : null;
+			if ( $post instanceof WP_Post ) {
+				$documents[ 'pages/' . ( '' !== $source ? $source : (string) $row['id'] ) ] = (string) $post->post_content;
+			}
+		}
+		return array() === $documents ? null : $documents;
+	}
+
+	/**
+	 * Product regions SSI declared for the store but did not bind: product
+	 * grid and listing rows not mapped, and Woo runtime bindings not
+	 * completed.
+	 *
+	 * @param array<string,mixed> $receipt  Materialization receipt.
+	 * @param array<string,mixed> $entities Materialized entity reports.
+	 * @return array<int,array<string,string>>
+	 */
+	private static function unbound_regions( array $receipt, array $entities ): array {
+		$regions = array();
+		foreach ( $entities as $report ) {
+			foreach ( array( 'product_grids', 'product_listings' ) as $collection ) {
+				foreach ( is_array( $report[ $collection ] ?? null ) ? $report[ $collection ] : array() as $row ) {
+					if ( is_array( $row ) && ! in_array( $row['status'] ?? '', array( 'mapped', 'completed', 'created', 'updated' ), true ) ) {
+						$regions[] = array(
+							'document' => (string) ( $row['source_path'] ?? '' ),
+							'block'    => $collection,
+							'text'     => (string) ( $row['status'] ?? '' ) . ( isset( $row['reason'] ) ? ': ' . (string) $row['reason'] : '' ),
+						);
+					}
+				}
+			}
+		}
+		foreach ( $receipt['completed']['runtime_declarations']['entity_bindings'] ?? array() as $binding ) {
+			if ( is_array( $binding ) && 'woocommerce' === ( $binding['provider'] ?? '' ) && 'completed' !== ( $binding['status'] ?? '' ) ) {
+				$regions[] = array(
+					'document' => (string) ( $binding['source_path'] ?? '' ),
+					'block'    => (string) ( $binding['role'] ?? 'binding' ),
+					'text'     => (string) ( $binding['status'] ?? '' ),
+				);
+			}
+		}
+		return $regions;
+	}
+
+	/**
+	 * Source routes SSI knows for the store: each seeded product's source
+	 * route and each declared category or brand listing, with the
+	 * site-relative destination each should reach.
+	 *
+	 * @param array<string,mixed> $entities Materialized entity reports.
+	 * @param array<string,mixed> $args     Import args.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function source_routes( array $entities, array $args ): array {
+		$routes = array();
+		foreach ( $entities as $report ) {
+			foreach ( is_array( $report['products'] ?? null ) ? $report['products'] : array() as $product ) {
+				$id = (int) ( $product['id'] ?? 0 );
+				if ( $id > 0 && is_string( $product['source_route'] ?? null ) && '' !== $product['source_route'] ) {
+					$link     = function_exists( 'get_permalink' ) ? get_permalink( $id ) : false;
+					$routes[] = array(
+						'source'   => $product['source_route'],
+						'kind'     => 'product',
+						'label'    => (string) ( $product['slug'] ?? $id ),
+						'expected' => is_string( $link ) && '' !== $link ? self::site_path( $link ) : null,
+					);
+				}
+			}
+		}
+		foreach ( Static_Site_Importer_Woo_Routes::listing_routes( array(), $args ) as $source => $target ) {
+			$routes[] = array(
+				'source'   => (string) $source,
+				'kind'     => 'collection',
+				'label'    => (string) $source,
+				'expected' => self::site_path( (string) $target ),
+			);
+		}
+		return $routes;
+	}
+
+	/**
+	 * Redirection rules SSI owns, site-relative source => target. Paged
+	 * family patterns are not source URLs and are left out.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function redirects(): array {
+		$owned     = function_exists( 'get_option' ) ? get_option( 'static_site_importer_redirect_ownership', array() ) : array();
+		$redirects = array();
+		foreach ( is_array( $owned ) ? $owned : array() as $scope ) {
+			foreach ( is_array( $scope['rules'] ?? null ) ? $scope['rules'] : array() as $from => $rule ) {
+				$data   = $rule['config']['action_data'] ?? '';
+				$target = is_array( $data ) ? (string) ( $data['url'] ?? '' ) : (string) $data;
+				if ( ! str_starts_with( (string) $from, '^' ) && '' !== $target && empty( $rule['config']['regex'] ) ) {
+					$redirects[ self::path( self::site_path( (string) $from ) ) ] = self::site_path( $target );
+				}
+			}
+		}
+		return $redirects;
+	}
+
+	/**
+	 * The Product JSON-LD fields WooCommerce outputs for a product, computed
+	 * the way its single-product page does, or null when it outputs none.
+	 *
+	 * @param WC_Product $product Product.
+	 * @return array<string,mixed>|null
+	 */
+	private static function structured_product( WC_Product $product ): ?array {
+		// The constructor hooks frontend output; generate the markup without it.
+		$generator = ( new ReflectionClass( 'WC_Structured_Data' ) )->newInstanceWithoutConstructor();
+		$generator->generate_product_data( $product );
+		foreach ( array_reverse( (array) $generator->get_data() ) as $markup ) {
+			if ( ! is_array( $markup ) || 'Product' !== ( $markup['@type'] ?? '' ) ) {
+				continue;
+			}
+			$offer = is_array( $markup['offers'][0] ?? null ) ? $markup['offers'][0] : array();
+			$spec  = is_array( $offer['priceSpecification'][0] ?? null ) ? $offer['priceSpecification'][0] : array();
+			return array(
+				'name'         => html_entity_decode( (string) ( $markup['name'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+				'price'        => Static_Site_Importer_Commerce_Catalog::decimal( $offer['price'] ?? $offer['lowPrice'] ?? $spec['price'] ?? null ),
+				'currency'     => (string) ( $offer['priceCurrency'] ?? $spec['priceCurrency'] ?? '' ),
+				'availability' => '' !== (string) ( $offer['availability'] ?? '' ) ? basename( (string) $offer['availability'] ) : null,
+			);
+		}
+		return null;
 	}
 
 	/**
@@ -301,7 +971,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 		foreach ( is_array( $found ) ? $found : array() as $product ) {
 			$id         = (int) $product->get_id();
 			$categories = function_exists( 'wp_get_post_terms' ) ? wp_get_post_terms( $id, 'product_cat', array( 'fields' => 'names' ) ) : array();
-			$products[] = array(
+			$row        = array(
 				'id'              => $id,
 				'name'            => (string) $product->get_name(),
 				'slug'            => (string) $product->get_slug(),
@@ -313,6 +983,14 @@ final class Static_Site_Importer_Commerce_Scorecard {
 				'variation_count' => 'variable' === $product->get_type() ? count( (array) $product->get_children() ) : 0,
 				'categories'      => is_array( $categories ) ? array_map( 'strval', $categories ) : array(),
 			);
+			if ( function_exists( 'get_permalink' ) ) {
+				$link             = get_permalink( $id );
+				$row['permalink'] = is_string( $link ) ? self::site_path( $link ) : '';
+			}
+			if ( class_exists( 'WC_Structured_Data' ) ) {
+				$row['structured_data'] = self::structured_product( $product );
+			}
+			$products[] = $row;
 		}
 		return $products;
 	}
