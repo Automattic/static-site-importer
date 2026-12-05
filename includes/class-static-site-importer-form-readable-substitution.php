@@ -165,6 +165,184 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
+	 * A source `<label>` that wraps its checkbox is the choice field's box,
+	 * which the producer's field-box shell already states with the source
+	 * classes. The provider choice wrap keeps only the label's arrangement
+	 * (the input beside its text), released from any box of its own; the
+	 * provider field draws no container fill. The box's paint stays on the
+	 * shell alone, so the field is one inset row.
+	 *
+	 * @param array<string,mixed> $descriptor Field presentation descriptor.
+	 * @return array<string,mixed>
+	 */
+	public static function with_choice_box_label( array $descriptor ): array {
+		$destinations = array();
+		foreach ( $descriptor['destinations'] as $destination ) {
+			$part = $destination['part'] ?? null;
+			if ( 'control_container' === $part ) {
+				continue;
+			}
+			if ( 'choice_label_box' === $part ) {
+				$destination['properties'] = array_values( array_intersect( $destination['properties'], self::FIELD_BOX_ARRANGEMENT_FACTS ) );
+				$destination['resets']     = array(
+					'margin'     => '0',
+					'padding'    => '0',
+					'border'     => '0',
+					'background' => 'transparent',
+				);
+			}
+			$destinations[] = $destination;
+		}
+		$descriptor['destinations'] = $destinations;
+		return $descriptor;
+	}
+
+	/**
+	 * The paint a custom-drawn checkbox's source hides on its input and draws
+	 * on a sibling proxy instead. The provider has no proxy element, so its own
+	 * checkbox input becomes that box: native appearance and the source's
+	 * hiding released, the proxy's reported box on the input, and its checked
+	 * paint on the input's checked state.
+	 */
+	private const CHOICE_PROXY_RESETS = array(
+		'appearance'    => 'none',
+		'opacity'       => '1',
+		'visibility'    => 'visible',
+		'clip-path'     => 'none',
+		'position'      => 'static',
+		// A proxy element's defaults, which the provider checkbox lacks.
+		'box-sizing'    => 'content-box',
+		'border'        => '0',
+		'border-radius' => '0',
+		'background'    => 'transparent',
+		'margin'        => '0',
+		'padding'       => '0',
+		'min-width'     => '0',
+		'flex'          => 'none',
+	);
+
+	/**
+	 * Draw the provider checkbox input as the source's reported visual proxy.
+	 *
+	 * @param array<string,mixed> $descriptor Field presentation descriptor.
+	 * @return array<string,mixed>
+	 */
+	public static function with_choice_proxy( array $descriptor ): array {
+		foreach ( $descriptor['destinations'] as &$destination ) {
+			if ( 'checkbox_control' !== ( $destination['part'] ?? null ) ) {
+				continue;
+			}
+			// The input is the proxy's box, so it carries the proxy's whole box vocabulary.
+			$destination['properties'] = array_values( array_intersect( self::CHOICE_PROXY_FACTS, array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map() ) ) );
+			$destination['resets']     = self::CHOICE_PROXY_RESETS;
+			$destination['checked']    = $destination['selector'] . ':checked';
+		}
+		unset( $destination );
+		$descriptor['has_presentation'] = true;
+		return $descriptor;
+	}
+
+	/** The proxy box facts the provider input takes. */
+	private const CHOICE_PROXY_FACTS = array(
+		'background',
+		'background_color',
+		'background_image',
+		'background_position',
+		'background_repeat',
+		'background_size',
+		'border',
+		'border_color',
+		'border_style',
+		'border_width',
+		'border_top_color',
+		'border_right_color',
+		'border_bottom_color',
+		'border_left_color',
+		'border_top_style',
+		'border_right_style',
+		'border_bottom_style',
+		'border_left_style',
+		'border_top_width',
+		'border_right_width',
+		'border_bottom_width',
+		'border_left_width',
+		'border_radius',
+		'border_top_left_radius',
+		'border_top_right_radius',
+		'border_bottom_right_radius',
+		'border_bottom_left_radius',
+		'box_sizing',
+		'color',
+		'flex',
+		'flex_shrink',
+		'height',
+		'width',
+		'min_height',
+		'min_width',
+		'margin',
+		'margin_top',
+		'margin_right',
+		'margin_bottom',
+		'margin_left',
+		'margin_block_start',
+		'margin_block_end',
+		'margin_inline_start',
+		'margin_inline_end',
+	);
+
+	/**
+	 * Controls whose source hides the input behind a reported visual proxy.
+	 *
+	 * @param array<string,mixed> $graph Presentation graph.
+	 * @return array<int,true>
+	 */
+	public static function choice_proxies( array $graph ): array {
+		$indices = array();
+		foreach ( $graph['controls'] ?? array() as $control ) {
+			if ( is_int( $control['index'] ?? null ) && is_array( $control['control_proxy']['styles'] ?? null ) && array() !== $control['control_proxy']['styles'] ) {
+				$indices[ $control['index'] ] = true;
+			}
+		}
+		return $indices;
+	}
+
+	/**
+	 * The proxy's facts as the provider input's own: its box is the control
+	 * role, its checked paint the control's checked state. The input's own
+	 * hidden paint and positioning describe an element the provider draws as
+	 * the proxy, so they leave the graph.
+	 *
+	 * @param array<string,mixed> $graph   Presentation graph.
+	 * @param array<int,true>     $indices Controls drawn as their proxy.
+	 * @return array<string,mixed>
+	 */
+	public static function choice_proxy_presentation( array $graph, array $indices ): array {
+		foreach ( $graph['controls'] ?? array() as $key => $control ) {
+			if ( isset( $indices[ $control['index'] ?? -1 ] ) ) {
+				$graph['controls'][ $key ]['control'] = $control['control_proxy'];
+			}
+			unset( $graph['controls'][ $key ]['control_proxy'] );
+		}
+		$variants = array();
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			$proxied = isset( $indices[ $variant['index'] ?? -1 ] );
+			if ( 'control_proxy' === ( $variant['role'] ?? null ) ) {
+				if ( $proxied ) {
+					$variants[] = array( 'role' => 'control' ) + $variant;
+				}
+				continue;
+			}
+			if ( ! $proxied || 'control' !== ( $variant['role'] ?? null ) ) {
+				$variants[] = $variant;
+			}
+		}
+		if ( isset( $graph['variants'] ) ) {
+			$graph['variants'] = $variants;
+		}
+		return $graph;
+	}
+
+	/**
 	 * The provider renders its caption before every control. A source caption
 	 * that follows its control is restored to that place: the field box lays
 	 * its children out in a column, and the caption is ordered after the
@@ -286,6 +464,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		if ( isset( $graph['variants'] ) ) {
 			$graph['variants'] = array_values( $graph['variants'] );
+		}
+		// The label box is the field's container: the shell paints it.
+		if ( isset( $graph['control_containers'] ) ) {
+			$graph['control_containers'] = array_values( array_filter( $graph['control_containers'], static fn( $container ): bool => ! isset( $indices[ is_array( $container ) ? ( $container['index'] ?? -1 ) : -1 ] ) ) );
 		}
 		return $graph;
 	}
