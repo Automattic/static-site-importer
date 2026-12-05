@@ -47,6 +47,21 @@ test('a cell unmeasured on both sides is reported, not a regression; nothing mea
   assert.deepEqual([v.pass, v.visual_regressions, v.visual_unmeasured], [true, [], ['/about/@1440']]);
   assert.equal(compareImports({ findings: [finding('a', 7)], visual: [blind] }, { findings: [finding('a', 5)], visual: [blind] }, 'a').pass, false);
 });
+test('visual cell transitions: newly measured is reported, newly unmeasured regresses', () => {
+  const cell = (verified, failures = []) => [{ route: '/about/', width: 768, verified, scores: verified ? [{ state: 'baseline', failures }] : [] }];
+  for (const [base, after, pass, regressions, unmeasured, measured] of [
+    [false, false, true, [], ['/about/@768'], []],
+    [false, true, true, [], [], ['/about/@768']],
+    [true, false, false, ['/about/@768'], [], []],
+    [true, true, true, [], [], []],
+  ]) {
+    const v = compareImports({ findings: [finding('a', 7)], visual: [...visual, ...cell(base)] }, { findings: [finding('a', 5)], visual: [...visual, ...cell(after)] }, 'a');
+    assert.deepEqual([v.pass, v.visual_regressions, v.visual_unmeasured, v.visual_measured], [pass, regressions, unmeasured, measured], `${base} -> ${after}`);
+  }
+  // A blocker the newly measured cell exposes still fails the gate.
+  const exposed = compareImports({ findings: [finding('a', 7)], visual: [...visual, ...cell(false)] }, { findings: [finding('a', 5), finding('b', 1, '/about/')], visual: [...visual, ...cell(true)] }, 'a');
+  assert.deepEqual([exposed.pass, exposed.visual_measured], [false, ['/about/@768']]);
+});
 test('a cell whose capture reference drifted from the export is unmeasured, not a regression', () => {
   const regressed = [{ ...visual[0], scores: [{ state: 'baseline', failures: ['pixel region 0,0 48x48 (9 tiles) in core/group'] }] }];
   const drift = { signature: 'd', severity: 'blocker', check: 'capture_reference_drift', occurrences: [{ route: '/', width: 1440 }] };
