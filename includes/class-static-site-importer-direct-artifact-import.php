@@ -114,12 +114,13 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		}
 		$artifact = $redirects['artifact'];
 
-		// The source catalog is scorecard evidence for the commerce module, not a site file.
+		// The source catalog is the commerce module's product evidence, not a site file.
 		$intake_catalog = Static_Site_Importer_Entity_Materializer_Registry::operation( 'artifact_commerce_catalog' );
 		$catalog        = null === $intake_catalog ? null : $intake_catalog(
 			array(
-				'artifact' => $artifact,
-				'catalog'  => null,
+				'artifact'            => $artifact,
+				'catalog'             => null,
+				'image_asset_records' => $args['image_asset_records'] ?? array(),
 			),
 			$payload_reader
 		);
@@ -128,6 +129,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			if ( is_array( $catalog['catalog'] ?? null ) ) {
 				$args['commerce_catalog'] = $catalog['catalog'];
 			}
+			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
 		}
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
 		$args['product_categories']   = $content_index['product_categories'];
