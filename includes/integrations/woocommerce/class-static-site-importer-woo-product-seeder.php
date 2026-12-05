@@ -310,6 +310,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 
 		$currencies              = array();
 		self::$category_term_ids = array();
+		$counting                = self::defer_term_counting();
 		try {
 			foreach ( $products as $product ) {
 				$existing = get_page_by_path( sanitize_title( self::string_value( $product, 'slug' ) ), OBJECT, 'product' );
@@ -374,6 +375,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			}
 		} finally {
 			self::$category_term_ids = null;
+			self::resume_term_counting( $counting );
 		}
 		if ( $report['counts']['created'] + $report['counts']['updated'] > 0 ) {
 			$report['store_visibility'] = self::publish_fresh_store();
@@ -513,16 +515,22 @@ class Static_Site_Importer_Woo_Product_Seeder {
 				);
 			}
 		}
-		foreach ( array_reverse( $report['products'] ?? array() ) as $row ) {
-			$id = (int) ( $row['id'] ?? 0 );
-			if ( $id <= 0 || ! empty( $row['compensated'] ) ) {
-				continue; }
-			$result = self::restore_product( $id, $report['rollback'][ $id ] ?? null );
-			if ( ! empty( $result['failures'] ) ) {
-				$failures[] = array(
-					'product_id' => $id,
-					'failures'   => $result['failures'],
-				); }
+		$counting = self::defer_term_counting();
+		try {
+			foreach ( array_reverse( $report['products'] ?? array() ) as $row ) {
+				$id = (int) ( $row['id'] ?? 0 );
+				if ( $id <= 0 || ! empty( $row['compensated'] ) ) {
+					continue; }
+				$result = self::restore_product( $id, $report['rollback'][ $id ] ?? null );
+				if ( ! empty( $result['failures'] ) ) {
+					$failures[] = array(
+						'product_id' => $id,
+						'failures'   => $result['failures'],
+					); }
+			}
+		} finally {
+			// Recount before created terms are deleted below.
+			self::resume_term_counting( $counting );
 		}
 		if ( 'published' === ( $report['store_visibility']['status'] ?? '' ) ) {
 			delete_option( self::COMING_SOON_OPTION );
@@ -540,6 +548,34 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			'term_cleanup_failures'       => $term_failures,
 			'attachment_cleanup_failures' => $attachment_failures,
 		);
+	}
+
+	/**
+	 * Defer term counts for a product batch, as WordPress importers do. Every
+	 * category, tag and brand assignment otherwise recounts its terms at once
+	 * through WooCommerce's `_wc_term_recount`; deferred, each touched term is
+	 * recounted once when the batch resumes counting.
+	 *
+	 * @return bool Whether counting was already deferred by the caller.
+	 */
+	private static function defer_term_counting(): bool {
+		if ( ! function_exists( 'wp_defer_term_counting' ) ) {
+			return true;
+		}
+		$deferred = wp_defer_term_counting();
+		wp_defer_term_counting( true );
+		return $deferred;
+	}
+
+	/**
+	 * Recount the batch's deferred terms unless an outer caller still defers.
+	 *
+	 * @param bool $was_deferred Result of {@see defer_term_counting()}.
+	 */
+	private static function resume_term_counting( bool $was_deferred ): void {
+		if ( ! $was_deferred ) {
+			wp_defer_term_counting( false );
+		}
 	}
 
 	/**
