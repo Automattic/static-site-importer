@@ -23,6 +23,12 @@
         "composer.lock"
       ]
     },
+    "tools": {
+      "paths": [
+        "lab/import-loop",
+        "lib"
+      ]
+    },
     "branch": "main",
     "stage": "import"
   },

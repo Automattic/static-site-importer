@@ -12,15 +12,18 @@ if ! merged=$(git -C "$repo" merge-tree --write-tree --name-only --no-messages "
 fi
 tree=${merged%%$'\n'*}
 mkdir -p "$out"
-if [[ $# == 1 && $1 == lab/import-loop ]]; then
-  # The release archive deliberately export-ignores lab/. Read its merged
-  # files through a private index instead, without touching either checkout.
+lab=0
+for p in "$@"; do [[ $p == lab || $p == lab/* ]] && lab=1; done
+if [[ $lab == 1 ]]; then
+  # The release archive deliberately export-ignores lab/, so the loop tools
+  # (repos.json tools.paths) are read from the merged tree through a private
+  # index instead, without touching either checkout.
   prefix=$(cd "$out" && pwd)/
   index=$(mktemp -d)
   trap 'rm -rf "$index"' EXIT
   export GIT_INDEX_FILE="$index/index"
   git -C "$repo" read-tree "$tree"
-  git -C "$repo" ls-files -z -- "$1/" | git -C "$repo" checkout-index --prefix="$prefix" --stdin -z
+  git -C "$repo" ls-files -z -- "$@" | git -C "$repo" checkout-index --prefix="$prefix" --stdin -z
 else
   git -C "$repo" archive "$tree" "$@" | tar -x -C "$out"
 fi

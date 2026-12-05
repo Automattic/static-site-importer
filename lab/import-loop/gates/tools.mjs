@@ -13,22 +13,22 @@ import { privateGateEnv } from '../gate-env.mjs';
 import { unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
+import { TOOLS_LANE } from '../decide.mjs';
+import { isToolsPath, TOOLS_PATHS, underPath as under } from '../tools-paths.mjs';
 
-export const TOOLS_PATH = 'lab/import-loop';
-const under = (file, dir) => Boolean(file) && (file === dir || file.startsWith(`${dir}/`));
 // The importer's candidate paths, as the corpus and confirm read them.
 const importerPaths = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
 // Why a head is not a tools head, or null when it is: a tools head changes (or
-// renames from) a lab/import-loop path and no candidate path. Other paths
-// (docs, the test manifest) do not reach the gate, which overlays only
-// lab/import-loop.
-export const toolsHeadRefusal = (files, candidatePaths) => {
+// renames from) a tools path (repos.json `tools.paths`) and no candidate path.
+// Other paths (docs, tests, the test manifest) do not reach the gate, which
+// overlays only the tools paths.
+export const toolsHeadRefusal = (files, candidatePaths, toolsPaths = TOOLS_PATHS) => {
   const paths = (files || []).flatMap(({ path: file, previous_filename }) => [file, previous_filename].filter(Boolean));
   if (paths.some((file) => candidatePaths.some((p) => under(file, p)))) return 'head changes importer paths';
-  if (!paths.some((file) => under(file, TOOLS_PATH))) return 'head changes no lab/import-loop path';
+  if (!paths.some((file) => isToolsPath(file, toolsPaths))) return `head changes no loop tools path (${toolsPaths.join(', ')})`;
   return null;
 };
-export const touchesToolsNotCandidate = (files, candidatePaths) => toolsHeadRefusal(files, candidatePaths) === null;
+export const touchesToolsNotCandidate = (files, candidatePaths, toolsPaths = TOOLS_PATHS) => toolsHeadRefusal(files, candidatePaths, toolsPaths) === null;
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const notApplicable = (result) => (result.coverage || []).filter((c) => c.status === 'not_applicable');
 const structural = (entry) => entry.reason && typeof entry.reason === 'object' && !Array.isArray(entry.reason) && Object.values(entry.reason).length > 0 && Object.values(entry.reason).every((v) => typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.trim()));
@@ -77,18 +77,23 @@ export function compareToolsCorpus(base, candidate) {
   return [...new Set(reasons)];
 }
 
-// Use the trusted tree's shared libraries and dependencies. Overlay only the
-// candidate loop directory, so an importer change cannot enter this gate.
-function overlay(base, candidate, out) {
-  fs.mkdirSync(path.join(out, 'lab'), { recursive: true });
-  fs.cpSync(path.join(candidate, TOOLS_PATH), path.join(out, TOOLS_PATH), { recursive: true });
-  for (const dir of ['lib', 'node_modules', 'tools']) fs.symlinkSync(path.join(base, dir), path.join(out, dir));
+// Overlay only the candidate's tools paths (repos.json `tools.paths`), so an
+// importer change cannot enter this gate; every other directory the tools
+// reach (dependencies, the repository's tools/) comes from the trusted tree.
+export function overlay(base, candidate, out, toolsPaths = TOOLS_PATHS) {
+  fs.mkdirSync(out, { recursive: true });
+  for (const dir of toolsPaths) {
+    if (!fs.existsSync(path.join(candidate, dir))) continue;
+    fs.mkdirSync(path.dirname(path.join(out, dir)), { recursive: true });
+    fs.cpSync(path.join(candidate, dir), path.join(out, dir), { recursive: true });
+  }
+  for (const dir of ['lib', 'node_modules', 'tools']) if (!isToolsPath(dir, toolsPaths)) fs.symlinkSync(path.join(base, dir), path.join(out, dir));
   return out;
 }
 
 function evaluate(repo, inputs, env, lock) {
   fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
-  const module = pathToFileURL(path.join(repo, TOOLS_PATH, 'checks.mjs')).href;
+  const module = pathToFileURL(path.join(repo, TOOLS_LANE.path, 'checks.mjs')).href;
   // A separate process also keeps WordPress/Studio environment private per replay.
   const argv = ['--input-type=module', '-e', `const { checkImport } = await import(process.argv[1]); await checkImport(JSON.parse(process.argv[2]));`, module, JSON.stringify(inputs)];
   // Editor and authoring checks temporarily write to WordPress. Parallel Cooks
@@ -164,7 +169,7 @@ export function verifyToolsScope(repo, base) {
   const modified = execFileSync('git', ['-C', repo, 'diff', '--no-renames', '--name-only', '-z', fork], { encoding: 'utf8' });
   const added = execFileSync('git', ['-C', repo, 'ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' });
   const files = `${modified}${added}`.split('\0').filter(Boolean);
-  if (files.some((file) => !file.startsWith(`${TOOLS_PATH}/`))) throw new Error('tools worktree changes paths outside lab/import-loop');
+  if (files.some((file) => !isToolsPath(file))) throw new Error(`tools worktree changes paths outside the loop tools (${TOOLS_PATHS.join(', ')})`);
 }
 
 export async function toolsHead(item, pr, at) {
@@ -173,7 +178,7 @@ export async function toolsHead(item, pr, at) {
     const refusal = toolsHeadRefusal(files.map(({ filename, previous_filename }) => ({ path: filename, previous_filename })), importerPaths());
     if (refusal) return { pass: false, reason: refusal };
     const base = execFileSync('git', ['-C', at.base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const candidate = mergedHead(item, pr, { ...at, base, candidate: { paths: [TOOLS_PATH] } });
+    const candidate = mergedHead(item, pr, { ...at, base, candidate: { paths: TOOLS_PATHS } });
     if (!fs.existsSync(candidate)) return { pass: false, reason: 'head conflicts with the pinned tools' };
     return await toolsGate({ ...at, candidate, signature: item.signature });
   } catch (error) { return { pass: false, error: error.message }; }
