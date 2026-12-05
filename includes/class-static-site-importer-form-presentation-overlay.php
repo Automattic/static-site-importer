@@ -1538,11 +1538,26 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		// The producer reports a control's background longhands alongside its fill
 		// (a `background-image:none` reset, say); url() values stay unsafe values.
 		$keys = array_merge( $keys, array( 'background_image', 'background_position', 'background_repeat', 'background_size' ) );
+		// A radio or checkbox's own paint visibility: a source can hide the native
+		// dot or box and let its label paint the choice (see choice_paint_property_keys()).
+		$keys = array_merge( $keys, self::choice_paint_property_keys() );
 		return array_combine( $keys, array_map( static fn( string $key ): string => str_replace( '_', '-', $key ), $keys ) );
 	}
 
 	public static function presentation_property_keys(): array {
-		return array_diff_key( self::presentation_property_map(), array_flip( array( 'flex_shrink', 'position', 'transform' ) ) );
+		return array_diff_key( self::presentation_property_map(), array_flip( array_merge( array( 'flex_shrink', 'position', 'transform' ), self::choice_paint_property_keys() ) ) );
+	}
+
+	/**
+	 * Paint-visibility facts the producer reports only on a radio or checkbox
+	 * control role. They reach only a destination that renders that choice's own
+	 * native input beside the option that paints it; every other destination
+	 * leaves them out, like the positioned-control properties.
+	 *
+	 * @return array<int,string>
+	 */
+	public static function choice_paint_property_keys(): array {
+		return array( 'opacity', 'visibility', 'clip', 'clip_path' );
 	}
 
 	/** Additional properties are valid only for explicitly declared positioned controls. */

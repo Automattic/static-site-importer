@@ -456,6 +456,17 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'] ?? array(), static fn( array $container ): bool => ! isset( $choices['descriptors'][ $container['index'] ] ) ) ),
 			$choices['control_containers']
 		);
+		// Native radio groups paint their options, and their row lays out the option list.
+		$radios                          = self::radio_group_presentation( $state );
+		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
+		$presentation_form['presentation_graph']['controls']           = array_merge(
+			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
+			$radios['controls']
+		);
+		$presentation_form['presentation_graph']['control_containers'] = array_merge(
+			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'] ?? array(), static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
+			$radios['control_containers']
+		);
 		$maps    = self::target_maps( $state, $presentation_form );
 		$overlay = Static_Site_Importer_Jetpack_Form_Presentation::collapse_inactive_field_errors(
 			// Core's editor does not run the server-side source-class transfer hook,
@@ -733,6 +744,150 @@ class Static_Site_Importer_Form_Seeder {
 		$state->field_blocks[ $control_index ] = Static_Site_Importer_Form_Field_Markup::submit_button_block( $state->submit_text, trim( Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'submit-' . $control_index ) . ' ' . $presentation_class ), $state->submit_presentation );
 	}
 
+	/**
+	 * Hook each provider option of a native radio group to its source radio, and
+	 * the option list to the source row that lays the radios out, so the
+	 * group's presentation reaches the editable options (radio_group_presentation()).
+	 *
+	 * @param array<string,mixed> $field_block Provider radio field block.
+	 * @param array<int,int>      $members     Source radio control indexes, in option order.
+	 */
+	private static function hook_radio_options( Static_Site_Importer_Form_Plan_State $state, array &$field_block, array $members ): void {
+		$row = self::radio_group_row( $state->form, $members );
+		foreach ( $field_block['innerBlocks'] as &$inner ) {
+			if ( 'jetpack/options' !== ( $inner['name'] ?? '' ) || count( $inner['innerBlocks'] ?? array() ) !== count( $members ) ) {
+				continue;
+			}
+			if ( null !== $row ) {
+				$inner['attrs']['className'] = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $row );
+			}
+			foreach ( $inner['innerBlocks'] as $position => &$option ) {
+				$option['attrs']['className'] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $members[ $position ], 'option' );
+			}
+			unset( $option );
+			$state->radio_option_groups[] = array(
+				'controls' => $members,
+				'row'      => $row,
+			);
+		}
+		unset( $inner );
+	}
+
+	/**
+	 * The presentation of each native radio group on its provider options.
+	 *
+	 * The producer reports each source radio's own facts (its control role,
+	 * including paint visibility such as `opacity:0`) and the facts of the label
+	 * that paints the option (its label role, with the text carrier's
+	 * typography). The provider option holds the same input-then-text pair, so
+	 * the control role reaches the option's native input and the label role the
+	 * option itself; the row that laid the radios out lays out the option list.
+	 *
+	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
+	 */
+	private static function radio_group_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
+		$out  = array(
+			'descriptors'        => array(),
+			'controls'           => array(),
+			'control_containers' => array(),
+		);
+		$rows = array();
+		foreach ( $state->form['presentation_graph']['controls'] ?? array() as $row ) {
+			if ( is_array( $row ) && is_int( $row['index'] ?? null ) ) {
+				$rows[ $row['index'] ] = $row;
+			}
+		}
+		$layouts = array();
+		foreach ( $state->form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
+				$layouts[ $node['id'] ] = $node['layout'] ?? null;
+			}
+		}
+		$properties = array_keys( Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() );
+		$descriptor = static fn(): array => array(
+			'has_presentation'   => true,
+			'control_class'      => '',
+			'label_class'        => '',
+			'phone_destinations' => array(),
+			'destinations'       => array(),
+		);
+		foreach ( $state->radio_option_groups as $group ) {
+			$list = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'] );
+			if ( null !== $list ) {
+				$out['control_containers'][]                                        = array(
+					'index'  => $group['controls'][0],
+					'styles' => $list['styles'],
+				);
+				$out['descriptors'][ $group['controls'][0] ]                        = $descriptor();
+				$out['descriptors'][ $group['controls'][0] ]['destinations'][]      = $list['destination'];
+			}
+			foreach ( $group['controls'] as $index ) {
+				$row = array_intersect_key( $rows[ $index ] ?? array(), array_flip( array( 'index', 'control', 'label' ) ) );
+				if ( ! isset( $row['control'] ) && ! isset( $row['label'] ) ) {
+					continue;
+				}
+				$hook                         = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $index, 'option' );
+				$out['descriptors'][ $index ] = $out['descriptors'][ $index ] ?? $descriptor();
+				if ( isset( $row['control'] ) ) {
+					$out['descriptors'][ $index ]['destinations'][] = array(
+						'part'       => 'radio_option_input',
+						'role'       => 'control',
+						'selector'   => '.' . $state->scope . ' .' . $hook . ' > input',
+						'properties' => $properties,
+						'resets'     => array(),
+						'priority'   => 'important',
+						// The editor option renders its stand-in radio first, as the front end does.
+						'editor'     => array( 'selector' => '{scope} .' . $hook . ' > input.jetpack-option__type' ),
+					);
+				}
+				if ( isset( $row['label'] ) ) {
+					$out['descriptors'][ $index ]['destinations'][] = array(
+						'part'       => 'radio_option',
+						'role'       => 'label',
+						'selector'   => '.' . $state->scope . ' .' . $hook,
+						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
+						'resets'     => array(),
+						'priority'   => 'important',
+						// The editor option is the option block, which carries the same class.
+						'editor'     => array( 'selector' => '{scope} .' . $hook ),
+					);
+				}
+				$out['controls'][] = $row;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * The layout node that lays out every radio of a group: the lowest node the
+	 * producer's layout graph places above each radio. Each radio usually sits in
+	 * its own option label, so the row is their shared ancestor, not a parent.
+	 *
+	 * @param array<string,mixed> $form    Producer form.
+	 * @param array<int,int>      $members Source radio control indexes.
+	 */
+	private static function radio_group_row( array $form, array $members ): ?string {
+		$parents = array();
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
+				$parents[ $node['id'] ] = is_string( $node['parent'] ?? null ) ? $node['parent'] : null;
+			}
+		}
+		$shared = null;
+		foreach ( $members as $index ) {
+			$id = 'control-' . $index;
+			if ( ! array_key_exists( $id, $parents ) ) {
+				return null;
+			}
+			$chain = array();
+			for ( $ancestor = $parents[ $id ]; null !== $ancestor && count( $chain ) < 64; $ancestor = $parents[ $ancestor ] ?? null ) {
+				$chain[] = $ancestor;
+			}
+			$shared = null === $shared ? $chain : array_values( array_intersect( $shared, $chain ) );
+		}
+		return is_array( $shared ) && isset( $shared[0] ) && 'form' !== $shared[0] ? $shared[0] : null;
+	}
+
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */
 	private static function control_has_responsive_border( array $variants, int $control_index ): bool {
 		foreach ( $variants as $variant ) {
@@ -756,7 +911,9 @@ class Static_Site_Importer_Form_Seeder {
 			$type,
 			$control,
 			empty( $control_phone_destinations ) ? $presentation_descriptor['control_class'] : '',
-			$choice_box && '' !== $presentation_descriptor['label_class'] ? 'ssi-source-choice-label--' . $presentation_descriptor['label_class'] : $presentation_descriptor['label_class'],
+			// A radio group's caption is its legend; the first option's label
+			// presentation paints that option (radio_group_presentation()).
+			isset( $control['radio_members'] ) ? '' : ( $choice_box && '' !== $presentation_descriptor['label_class'] ? 'ssi-source-choice-label--' . $presentation_descriptor['label_class'] : $presentation_descriptor['label_class'] ),
 			$state->control_presentations[ $control_index ]['control']['styles'] ?? array(),
 			self::control_has_responsive_border( $state->form['presentation_graph']['variants'] ?? array(), $control_index )
 		);
@@ -786,6 +943,9 @@ class Static_Site_Importer_Form_Seeder {
 			$state->control_attribute_losses[] = $loss + array( 'control_index' => $control_index );
 		}
 		unset( $field_block['losses'] );
+		if ( isset( $control['radio_members'] ) && is_array( $control['radio_members'] ) ) {
+			self::hook_radio_options( $state, $field_block, array_values( $control['radio_members'] ) );
+		}
 
 		$source_class                      = isset( $control['class'] ) && is_scalar( $control['class'] ) ? trim( (string) $control['class'] ) : '';
 		$has_provider_input                = (bool) array_filter( $field_block['innerBlocks'] ?? array(), static fn ( array $block ): bool => in_array( $block['name'] ?? '', array( 'jetpack/input', 'jetpack/phone-input' ), true ) );

@@ -105,6 +105,7 @@ function ssi_role_box_render_field( array $block ): string {
 	$input_style = '';
 	$option_cls  = '';
 	$options     = array();
+	$options_cls = '';
 	$show_cc     = ! empty( $attrs['showCountrySelector'] );
 	// Contact_Form_Plugin::block_attributes_to_shortcode_attributes().
 	foreach ( $block['innerBlocks'] as $inner ) {
@@ -122,6 +123,7 @@ function ssi_role_box_render_field( array $block ): string {
 			$option_cls  = trim( 'wp-block-jetpack-option ' . $support['class'] );
 			$required_tx = is_string( $inner['attrs']['requiredText'] ?? null ) ? $inner['attrs']['requiredText'] : $required_tx;
 		} elseif ( 'jetpack/options' === $inner['name'] ) {
+			$options_cls = $support['class'];
 			foreach ( $inner['innerBlocks'] as $option ) {
 				$option_support = ssi_role_box_block_support( $option['attrs'] );
 				$options[]      = array(
@@ -192,7 +194,7 @@ function ssi_role_box_render_field( array $block ): string {
 			break;
 		case 'radio':
 			$legend = $label_shown ? '<legend class="' . ssi_role_box_esc( 'grunion-field-label' . ( '' !== $label_cls ? ' ' . $label_cls : '' ) ) . '"><span class="grunion-label-text">' . $label . '</span>' . ( $required ? '<span class="grunion-label-required">' . $required_tx . '</span>' : '' ) . "</legend>\n" : '';
-			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='grunion-radio-options wp-block-jetpack-options' style=''>";
+			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='" . ssi_role_box_esc( trim( 'grunion-radio-options wp-block-jetpack-options ' . $options_cls ) ) . "' style=''>";
 			foreach ( $options as $option ) {
 				$value = $option['label'];
 				$html .= "<label class='contact-form-field " . ssi_role_box_esc( $option['class'] ) . "'><input id='" . ssi_role_box_esc( $id . '-' . $value ) . "' type='radio' name='" . ssi_role_box_esc( $id ) . "' value='" . ssi_role_box_esc( $value ) . "' " . $field_class . ( $required ? "required aria-required='true'" : '' ) . "/> <span class='grunion-radio-label radio'><span class='grunion-field-text'>" . ssi_role_box_esc( $value ) . '</span></span></label>';

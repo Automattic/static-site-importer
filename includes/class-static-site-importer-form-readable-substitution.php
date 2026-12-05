@@ -1490,7 +1490,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param mixed $layout The row's captured layout facts.
 	 * @return array{styles:array<string,string>,destination:array<string,mixed>}|null
 	 */
-	private static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id ): ?array {
+	public static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id ): ?array {
 		if ( ! is_array( $layout ) || 'flex' !== ( $layout['display'] ?? null ) ) {
 			return null;
 		}
