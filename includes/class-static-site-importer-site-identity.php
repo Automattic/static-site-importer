@@ -289,13 +289,20 @@ class Static_Site_Importer_Site_Identity {
 		$pattern = '/\s+(?:' . implode( '|', array_map( static fn( string $separator ): string => preg_quote( $separator, '/' ), self::TITLE_SEPARATORS ) ) . ')\s+/u';
 		$parts   = preg_split( $pattern, $title );
 		$edges   = is_array( $parts ) && count( $parts ) >= 2 ? array( trim( $parts[0] ), trim( $parts[ count( $parts ) - 1 ] ) ) : array();
+		$seen    = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
 			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
 				continue;
 			}
 			$document_title = self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false );
-			$parts          = preg_split( $pattern, $document_title );
-			$route_edges    = is_array( $parts ) && count( $parts ) >= 2 ? array( trim( $parts[0] ), trim( $parts[ count( $parts ) - 1 ] ) ) : array();
+			// A route repeating a title already counted (a second capture of the
+			// same page) adds no evidence; counting it would tie both edges.
+			if ( isset( $seen[ $document_title ] ) ) {
+				continue;
+			}
+			$seen[ $document_title ] = true;
+			$parts                   = preg_split( $pattern, $document_title );
+			$route_edges             = is_array( $parts ) && count( $parts ) >= 2 ? array( trim( $parts[0] ), trim( $parts[ count( $parts ) - 1 ] ) ) : array();
 			if ( $route_edges ) {
 				++$routes;
 				foreach ( array_unique( $route_edges ) as $segment ) {
@@ -408,11 +415,13 @@ class Static_Site_Importer_Site_Identity {
 			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
 				continue;
 			}
-			$branding = self::title_branding( self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false ), $site_title );
+			$route_title = self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false );
+			$branding    = self::title_branding( $route_title, $site_title );
 			if ( $branding ) {
 				$key           = $branding['title_separator'] . (int) $branding['title_brand_last'];
 				$votes[ $key ] = ( $votes[ $key ] ?? 0 ) + 1;
-				if ( self::normalize_route_path( (string) $file['path'] ) !== $entrypoint ) {
+				// A route repeating the home title says nothing about how inner pages are named.
+				if ( self::normalize_route_path( (string) $file['path'] ) !== $entrypoint && $route_title !== $evidence['front_page_title'] ) {
 					$route_order[] = $branding['title_brand_last'];
 				}
 			}
@@ -491,8 +500,10 @@ class Static_Site_Importer_Site_Identity {
 			$filters .= "add_filter( 'document_title_separator', static fn() => '{$separator}' );\n";
 		}
 		// A standalone home title (no `brand SEP tagline` shape) is reproduced
-		// verbatim on the front page; core would render `blogname – tagline`.
-		$standalone_front = empty( $evidence['title_shared'] ) && false === ( $evidence['front_page_title_has_branding'] ?? null ) && '' !== ( $evidence['front_page_title'] ?? '' );
+		// verbatim on the front page; core would render `blogname – tagline`,
+		// where the tagline may be the front page's meta description. A title
+		// shared by every route is no exception.
+		$standalone_front = false === ( $evidence['front_page_title_has_branding'] ?? null ) && '' !== ( $evidence['front_page_title'] ?? '' );
 		if ( $standalone_front || ! empty( $evidence['title_shared'] ) || ! empty( $evidence['title_brand_last'] ) || ! empty( $evidence['title_route_brand_first'] ) ) {
 			$filters .= "add_filter( 'document_title_parts', static function ( array \$parts ): array {\n";
 			if ( $standalone_front ) {
