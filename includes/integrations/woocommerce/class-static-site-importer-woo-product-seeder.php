@@ -308,7 +308,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			),
 		);
 
-		$currencies = array();
+		$currencies              = array();
 		self::$category_term_ids = array();
 		try {
 			foreach ( $products as $product ) {
