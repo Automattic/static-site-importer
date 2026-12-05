@@ -74,3 +74,19 @@ test('import_time derives wall time per page from a real import receipt', () => 
   const [missing] = importTimeFindings(path.join(fixture, 'capture')).findings;
   assert.equal(missing.measured, false);
 });
+
+test('import_time reads a by-hand Studio import from the final response the import keeps in the site', () => {
+  // ellenbauer's `studio site create --from` import: no reimport.sh receipt, only
+  // the artifact run's retained final-response.json, three pages.
+  const studio = path.join(fixture, 'studio-site');
+  assert.equal(fs.existsSync(path.join(studio, '.studio-import', 'receipt.log')), false);
+  const { findings, time } = importTimeFindings(studio);
+  assert.equal(time.pages, 3);
+  assert.equal(time.wall_ms, 123542);
+  assert.equal(time.ms_per_page, 41181);
+  assert.deepEqual(time.phase_ms, { freeze: 1940, prepare_shared: 41710, prepare_pages: 7453, compile_pages: 45069, compose: 20409, materialize: 6962 });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].measured, undefined, 'measured, not a tools gap');
+  assert.equal(findings[0].owner_repo, 'blocks-engine');
+  assert.deepEqual(findings[0].evidence.measure, { value: 41181, limit: QUALITY.import_ms_per_page });
+});

@@ -165,23 +165,53 @@ export async function routeWeight(url, routes, get = fetchBody) {
   return { max_route_bytes: Math.max(...measured.map((p) => p.bytes)), max_route_requests: Math.max(...measured.map((p) => p.requests)), routes: Object.fromEntries(Object.entries(pages).map(([r, p]) => [r, p && { bytes: p.bytes, requests: p.requests }])) };
 }
 
-// Import time from the import step's own receipt: the `wp static-site-importer
-// import` receipt (static-site-importer/import-cli-receipt/v1) reimport.sh
-// keeps as <site>/.studio-import/receipt.log. Its artifact run records each
-// phase's wall time and the pages it imported; peak memory when it records it.
-export function importTime(log) {
-  const receipt = String(log).split('\n').reverse().map((line) => { try { return JSON.parse(line); } catch { return null; } })
-    .find((entry) => entry?.schema === 'static-site-importer/import-cli-receipt/v1');
-  const run = receipt?.response?.artifact_run;
+// Import time from the import's artifact run: each phase's wall time and the
+// pages it imported; peak memory when it records it.
+const artifactRunTime = (run, peakMemory) => {
   const pages = Number(run?.progress?.page_count) || 0;
   const phases = run?.phase_timings && Object.values(run.phase_timings).filter((s) => typeof s === 'number');
   if (!pages || !phases?.length) return null;
   const wall_ms = Math.round(phases.reduce((n, s) => n + s, 0) * 1000);
-  const peak = Number(run.peak_memory_bytes ?? receipt.peak_memory_bytes);
+  const peak = Number(run.peak_memory_bytes ?? peakMemory);
   return { pages, wall_ms, ms_per_page: Math.round(wall_ms / pages), ...(peak > 0 ? { peak_memory_bytes: peak } : {}), phase_ms: Object.fromEntries(Object.entries(run.phase_timings).map(([k, s]) => [k.replace(/_seconds$/, ''), Math.round(s * 1000)])) };
+};
+
+// The `wp static-site-importer import` receipt
+// (static-site-importer/import-cli-receipt/v1) reimport.sh keeps as
+// <site>/.studio-import/receipt.log.
+export function importTime(log) {
+  const receipt = String(log).split('\n').reverse().map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    .find((entry) => entry?.schema === 'static-site-importer/import-cli-receipt/v1');
+  return artifactRunTime(receipt?.response?.artifact_run, receipt?.peak_memory_bytes);
 }
 
 export const importReceiptLog = (site) => path.join(site, '.studio-import', 'receipt.log');
+
+// Every import, by reimport.sh or a by-hand `studio site create --from`, keeps
+// its artifact run's final response (direct-artifact-checkpoint/v1, kind final)
+// in the site; its artifact_run is the one the receipt prints. The newest
+// completed run is the site's import.
+const artifactRoot = (site) => path.join(site, 'wp-content', 'static-site-importer', 'direct-artifact-imports');
+function finalResponseTime(site) {
+  const root = artifactRoot(site);
+  const runs = fs.existsSync(root) ? fs.readdirSync(root).filter((d) => d.startsWith('.ssi-artifact-run-direct-')).map((d) => path.join(root, d, 'final-response.json')).filter((f) => fs.existsSync(f)) : [];
+  for (const file of runs.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)) {
+    let checkpoint;
+    try { checkpoint = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    const run = checkpoint?.kind === 'final' ? checkpoint.payload?.response?.artifact_run : null;
+    const time = run?.state === 'completed' ? artifactRunTime(run) : null;
+    if (time) return time;
+  }
+  return null;
+}
+
+// A site's import time: reimport.sh's receipt, else the final response the
+// import kept in the site.
+export function siteImportTime(site) {
+  const file = importReceiptLog(site);
+  const time = fs.existsSync(file) ? importTime(fs.readFileSync(file, 'utf8')) : null;
+  return time ?? finalResponseTime(site);
+}
 
 // Blocks Engine compiles pages and composes the site plan; the importer
 // freezes the input, prepares it and materializes the plan.
@@ -195,9 +225,8 @@ export const importTimeOwner = (phaseMs) => {
 // import_time for one imported site, as findings checkImport reports, owned by
 // the layer whose phases took most of the time.
 export function importTimeFindings(site) {
-  const file = importReceiptLog(site);
-  const time = fs.existsSync(file) ? importTime(fs.readFileSync(file, 'utf8')) : null;
-  if (!time) return { findings: [{ stage: 'performance', check: 'import_time', measured: false, subject: 'import_time', evidence: `No import receipt with phase timings at ${file}` }], time };
+  const time = siteImportTime(site);
+  if (!time) return { findings: [{ stage: 'performance', check: 'import_time', measured: false, subject: 'import_time', evidence: `No import receipt with phase timings at ${importReceiptLog(site)} or ${artifactRoot(site)}` }], time };
   const limit = QUALITY.import_ms_per_page;
   const evidence = { ...time, measure: { value: time.ms_per_page, limit } };
   return { findings: time.ms_per_page > limit ? [{ stage: 'performance', check: 'import_time', owner_repo: importTimeOwner(time.phase_ms), subject: 'import_time', evidence }] : [], time };
