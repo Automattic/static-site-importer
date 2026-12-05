@@ -1554,6 +1554,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		// A radio or checkbox's own paint visibility: a source can hide the native
 		// dot or box and let its label paint the choice (see choice_paint_property_keys()).
 		$keys = array_merge( $keys, self::choice_paint_property_keys() );
+		// A choice option list takes the grid its source option group declares
+		// (Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation()).
+		$keys = array_merge( $keys, array( 'grid_template_columns', 'grid_template_rows', 'row_gap' ) );
 		return array_combine( $keys, array_map( static fn( string $key ): string => str_replace( '_', '-', $key ), $keys ) );
 	}
 
