@@ -43,6 +43,9 @@ export const documentTitle = (html) => {
   const [title] = elements(documentOf(html), 'title');
   return title ? normalizeText(textOf(title[0])) : '';
 };
+// Title text as an owner reads it: entities decoded (a <title> is RCDATA, so
+// markup stays literal), as the snapshot decodes post_title.
+const titleText = (value) => documentTitle(`<title>${String(value ?? '')}</title>`);
 
 // Static_Site_Importer_Site_Identity::title_branding: the rest of a title
 // that names the brand at either edge with a separator.
@@ -221,7 +224,7 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
       if (!title) found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_title', route, evidence: { source_path: file, expected: null, actual: post.post_title } });
       continue;
     }
-    const planned = normalizeText(plan?.title);
+    const planned = titleText(plan?.title);
     if (!front && !planned) { found.push({ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route, evidence: { source_path: file, actual: post.post_title } }); continue; }
     const expected = front ? (entryTitle && planned ? planned : 'Home') : planned;
     if (title !== expected) found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_title', route, evidence: { source_path: file, expected, actual: post.post_title } });
