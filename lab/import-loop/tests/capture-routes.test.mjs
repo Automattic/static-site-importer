@@ -49,6 +49,46 @@ test('template sampling advises only for members with a captured representative'
   const missing = failedFindings.find(({ check }) => check === 'capture_routes_missing');
   assert.equal(severityOf(missing.check), 'blocker');
   assert.deepEqual(missing.evidence.routes.map(({ code }) => code), ['route_capture_failed', 'route_not_found']);
+
+  // `--route-limit templates`: members left out of the browser sample of a
+  // represented group advise; a group with no captured member still blocks.
+  const [fourth, tag] = ['/post/fourth/', '/tag/quotes/'].map((route) => `https://example.com${route}`);
+  const sampled = { ...receipt,
+    captureOptions: { ...receipt.captureOptions, routeLimit: 'templates' },
+    summary: { ...receipt.summary, routesOmitted: 2 },
+    discoveryDiagnostics: [...receipt.discoveryDiagnostics.filter(({ code }) => code !== 'route_omitted_by_budget'),
+      { code: 'route_omitted_by_template_sampling', url: third, reason: 'template group already sampled' },
+      { code: 'route_omitted_by_template_sampling', url: fourth, reason: 'template group already sampled' },
+    ] };
+  const sampledGroups = { groups: [...groups.groups.slice(0, 1), { ...groups.groups[1], members: [first, second, third, fourth] }] };
+  const sampledFindings = captureCoverageFindings(sampled, sampledGroups);
+  assert.deepEqual(sampledFindings.map(({ check }) => [check, severityOf(check)]), [['capture_routes_uncompared', 'advisory']]);
+  assert.deepEqual(sampledFindings[0].evidence, {
+    routes_derived: 1, routes_omitted: 2,
+    routes: [
+      { url: second, template_group: 'template-2', status: 'derived' },
+      { url: third, template_group: 'template-2', status: 'omitted' },
+      { url: fourth, template_group: 'template-2', status: 'omitted' },
+    ],
+  });
+
+  const unrepresented = { ...sampled,
+    summary: { ...sampled.summary, routesOmitted: 3 },
+    discoveryDiagnostics: [...sampled.discoveryDiagnostics, { code: 'route_omitted_by_template_sampling', url: tag, reason: 'template group already sampled' }] };
+  const unrepresentedGroups = { groups: [...sampledGroups.groups, { id: 'template-3', representative: tag, members: [tag] }] };
+  const blocked = captureCoverageFindings(unrepresented, unrepresentedGroups).find(({ check }) => check === 'capture_routes_omitted');
+  assert.equal(severityOf(blocked.check), 'blocker');
+  assert.deepEqual(blocked.evidence.template_groups, ['template-3']);
+  assert.equal(blocked.evidence.route_limit, 'templates');
+  assert.deepEqual(blocked.evidence.routes.map(({ url, code }) => [url, code]), [[tag, 'route_omitted_by_template_sampling']]);
+
+  const sampledFailed = { ...sampled, summary: { ...sampled.summary, routesFailed: 1 }, discoveryDiagnostics: [...sampled.discoveryDiagnostics,
+    { code: 'route_capture_failed', url: fourth, reason: 'Navigation timed out' },
+    { code: 'route_not_found', url: 'https://example.com/gone', reason: 'HTTP 404' },
+  ] };
+  const sampledFailedFindings = captureCoverageFindings(sampledFailed, sampledGroups);
+  assert.deepEqual(sampledFailedFindings.find(({ check }) => check === 'capture_routes_uncompared').evidence.routes.map(({ url }) => url), [second, third]);
+  assert.equal(severityOf(sampledFailedFindings.find(({ check }) => check === 'capture_routes_missing').check), 'blocker');
 });
 
 test('a WordPress route reads its capture document however the capture saved it', () => {
