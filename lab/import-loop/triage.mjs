@@ -132,7 +132,10 @@ const unreproduced = new Set((() => {
 // The product gate cannot prove a fix while the base has unchecked findings.
 // Don't spend product attempts (or their caps) until the tools can measure.
 const repairTools = blockers.some(toolsFinding);
-const toolsAt = { base: path.resolve(here, '../..'), clone: clones['static-site-importer'], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer, zip: reimport.ssi_zip, findings: path.resolve(args.findings), capture: reimport.capture, wpCli: args['wp-cli'] };
+// The pinned tools checkout triage runs from. Confirm runs from the staged
+// gate-tools copy, which is not a git checkout, so it reads this from triage.json.
+const toolsBase = path.resolve(here, '../..');
+const toolsAt = { base: toolsBase, clone: clones['static-site-importer'], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer, zip: reimport.ssi_zip, findings: path.resolve(args.findings), capture: reimport.capture, wpCli: args['wp-cli'] };
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: bases[item.repo], transformer, work: args.work, reimport, site: result.site, url: result.url, routes: result.routes, trunk, base_findings: path.resolve(args.findings) });
 const deferred = [];
 const tracked = [];
@@ -441,6 +444,7 @@ const output = {
   repair_tools: repairTools,
   trunk,
   bases,
+  tools_base: toolsBase,
   transformer: path.join(trunkTransformer, 'php-transformer'),
   url: result.url,
   progress: result.progress,

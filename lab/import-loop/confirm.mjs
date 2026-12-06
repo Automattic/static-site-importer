@@ -76,9 +76,13 @@ for (const item of scope) {
     const verdict = verdicts.get(pr.url) || { head: pr.headRefOid, github: pr.github, number: pr.number, failing: [], reasons: [], warnings: [] };
     verdicts.set(pr.url, verdict);
     if (item.lane === 'tools') {
+      const prior = item.tools_check?.head === pr.headRefOid ? item.tools_check.verdict : null;
+      // Confirm runs from the staged gate-tools copy, which is not a git
+      // checkout: the pinned tools commit comes from triage's checkout.
+      if (!prior && !triage.tools_base) { verdict.reasons.push(`triage.json records no tools_base to check ${item.signature} against`); continue; }
       useStudio(triage.reimport.studio);
-      const outcome = item.tools_check?.head === pr.headRefOid ? item.tools_check.verdict : await toolsHead(item, pr, {
-        base: path.resolve(here, '../..'), clone: clones[item.repo], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer: triage.transformer, zip: triage.reimport.ssi_zip, findings: triage.findings_path, capture: triage.reimport.capture, wpCli: triage.wp_cli,
+      const outcome = prior || await toolsHead(item, pr, {
+        base: triage.tools_base, clone: clones[item.repo], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer: triage.transformer, zip: triage.reimport.ssi_zip, findings: triage.findings_path, capture: triage.reimport.capture, wpCli: triage.wp_cli,
       });
       if (!outcome.pass) verdict.failing.push({ signature: item.signature, tools: outcome });
       continue;
