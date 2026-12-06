@@ -50,7 +50,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 			$owned = get_option( self::OWNERSHIP_OPTION, array() );
 			return ! empty( $owned[ (string) ( $args['slug'] ?? '' ) ] );
 		}
-		if ( ! empty( $args['source_route_aliases'] ) || ! empty( $args['product_categories'] ) || ! empty( $args['product_brands'] ) ) {
+		if ( ! empty( $args['source_route_aliases'] ) || ! empty( $args['product_categories'] ) || ! empty( $args['product_brands'] ) || ! empty( $args['product_tags'] ) || in_array( 'shop', array_column( (array) ( $args['store_pages'] ?? array() ), 'role' ), true ) ) {
 			return true; }
 		// Seeded products keep their source route (`/products/<handle>`), which
 		// rarely equals the store's native permalink.
@@ -320,9 +320,9 @@ final class Static_Site_Importer_Redirection_Materializer {
 				return $result;
 			}
 		}
-		// A store's declared category and brand listings that no committed
-		// document claims resolve to their seeded archives, so the old store
-		// URLs keep working (BigCommerce `/categories/storage.html`).
+		// A store's declared category, tag and brand listings that no committed
+		// document claims resolve to their seeded archives (or the shop), so
+		// the old store URLs keep working (BigCommerce `/categories/storage.html`).
 		$listing_routes = Static_Site_Importer_Entity_Materializer_Registry::operation( 'provider_listing_routes' );
 		$listings       = null === $listing_routes ? array() : $listing_routes( array(), $args );
 		foreach ( $listings as $from => $target ) {

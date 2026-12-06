@@ -55,6 +55,52 @@ final class Static_Site_Importer_Woo_Routes {
 
 
 	/**
+	 * Tag listing routes mapped to their seeded `product_tag` archives.
+	 *
+	 * @param array<int,array{name:string,source_route:string}> $tags Declared product tags.
+	 * @return array<string,string>
+	 */
+	public static function product_tag_routes( array $tags ): array {
+		$routes = array();
+		if ( ! function_exists( 'taxonomy_exists' ) || ! taxonomy_exists( 'product_tag' ) ) {
+			return $routes;
+		}
+		foreach ( $tags as $tag ) {
+			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $tag['source_route'] );
+			$term  = '' === $route ? null : term_exists( $tag['name'], 'product_tag' );
+			$link  = is_array( $term ) ? get_term_link( (int) $term['term_id'], 'product_tag' ) : '';
+			if ( is_string( $link ) && '' !== $link ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+	/**
+	 * Store listings declared with the `shop` role (a listing of the whole
+	 * catalog, or one the catalog names no category or tag for) mapped to the
+	 * store's shop page.
+	 *
+	 * @param array<int,array{role:string,route:string}> $pages Declared store pages.
+	 * @return array<string,string>
+	 */
+	public static function shop_routes( array $pages ): array {
+		$routes = array();
+		$shop   = function_exists( 'wc_get_page_id' ) ? (int) wc_get_page_id( 'shop' ) : 0;
+		$link   = $shop > 0 ? get_permalink( $shop ) : '';
+		if ( ! is_string( $link ) || '' === $link ) {
+			return $routes;
+		}
+		foreach ( $pages as $page ) {
+			$route = 'shop' === $page['role'] ? Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $page['route'] ) : '';
+			if ( '' !== $route ) {
+				$routes[ $route ] = wp_make_link_relative( $link );
+			}
+		}
+		return $routes;
+	}
+
+	/**
 	 * Store page routes mapped to the destination store's cart and account pages.
 	 *
 	 * The conventional `/cart` and `/account` routes are always included; a
@@ -77,7 +123,7 @@ final class Static_Site_Importer_Woo_Routes {
 			'route' => '/account',
 		);
 		foreach ( $pages as $page ) {
-			if ( 'add_to_cart' === $page['role'] ) {
+			if ( ! in_array( $page['role'], array( 'cart', 'account' ), true ) ) {
 				continue;
 			}
 			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $page['route'] );
@@ -129,7 +175,9 @@ final class Static_Site_Importer_Woo_Routes {
 	/** Add native listing destinations for captured taxonomy routes. */
 	public static function listing_routes( array $routes, array $args ): array {
 		return $routes + self::product_category_routes( (array) ( $args['product_categories'] ?? array() ) )
-			+ self::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) );
+			+ self::product_brand_routes( (array) ( $args['product_brands'] ?? array() ) )
+			+ self::product_tag_routes( (array) ( $args['product_tags'] ?? array() ) )
+			+ self::shop_routes( (array) ( $args['store_pages'] ?? array() ) );
 	}
 
 	/** Add native store pages and source cart actions. */

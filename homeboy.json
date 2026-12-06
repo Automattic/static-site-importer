@@ -383,6 +383,7 @@
           "tests/smoke-source-findings.php",
           "tests/smoke-redirection-routes.php",
           "tests/smoke-redirection-product-routes.php",
+          "tests/smoke-content-index-commerce-collections.php",
           "tests/smoke-route-claim-reserved.php",
           "tests/smoke-content-index-import.php",
           "tests/smoke-product-grid-plan-layout.php",
