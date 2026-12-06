@@ -45,7 +45,7 @@ final class Static_Site_Importer_Content_Index {
 	 *
 	 * @param array<string,mixed> $artifact       Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string,product_parameter?:string}>,store_address:array<string,string>,product_brands:array<int,array{name:string,source_route:string}>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>,findings:array<int,array<string,mixed>>,product_categories:array<int,array{path:array<int,string>,source_route:string}>,store_pages:array<int,array{role:string,route:string,product_parameter?:string}>,store_address:array<string,string>,product_brands:array<int,array{name:string,source_route:string}>,product_tags:array<int,array{name:string,source_route:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -82,6 +82,7 @@ final class Static_Site_Importer_Content_Index {
 				'store_pages'        => array(),
 				'store_address'      => array(),
 				'product_brands'     => array(),
+				'product_tags'       => array(),
 			);
 		}
 
@@ -131,9 +132,32 @@ final class Static_Site_Importer_Content_Index {
 			}
 			$kept[ $position ]['metadata'] = array_merge( is_array( $kept[ $position ]['metadata'] ?? null ) ? $kept[ $position ]['metadata'] : array(), $metadata );
 		}
+		$validation = null;
+		if ( array_key_exists( 'products', $index ) ) {
+			require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.php';
+			$validation = Static_Site_Importer_Product_Manifest_Validator::validate(
+				array(
+					'schema_version' => 1,
+					'products'       => $index['products'],
+				)
+			);
+		}
+		$catalog         = self::catalog_vocabulary( null === $validation ? array() : $validation['products'] );
+		$post_terms      = array();
 		$term_archives   = array();
 		$archive_targets = array();
 		$removed         = array();
+		$category_routes = array();
+		$tag_routes      = array();
+		$shop_routes     = array();
+		$listing_files   = array();
+		foreach ( $index['posts'] ?? array() as $post ) {
+			foreach ( is_array( $post ) && is_array( $post['terms'] ?? null ) ? $post['terms'] : array() as $label ) {
+				if ( is_string( $label ) ) {
+					$post_terms[ strtolower( trim( $label ) ) ] = true;
+				}
+			}
+		}
 		foreach ( $index['terms'] ?? array() as $term ) {
 			$position = is_array( $term ) && 'term-archive' === ( $term['kind'] ?? null ) && is_string( $term['name'] ?? null ) && '' !== trim( $term['name'] ) ? self::file_position( $term['path'] ?? null, $by_route ) : null;
 			if ( null === $position ) {
@@ -143,7 +167,36 @@ final class Static_Site_Importer_Content_Index {
 			$route  = self::canonical_route( $source );
 			$name   = trim( $term['name'] );
 			$key    = strtolower( $name );
-			$owner  = $term_archives[ $key ] ?? null;
+			// A store's listing (a collection or a filter of the catalog) is
+			// not an editorial label: no post declares it. A generated one,
+			// whose capture is only a placeholder, binds to the store listing
+			// the catalog seeds, else to the shop; a captured one binds when
+			// the catalog seeds its name. Its placeholder or capture never
+			// becomes a page or a post term an alias could reach.
+			$listing = null === $catalog || '' === $source || isset( $post_terms[ $key ] ) ? null : self::store_listing( $name, $route, $catalog );
+			if ( null !== $listing && ( true === ( $term['generated'] ?? null ) || '' !== $listing['taxonomy'] ) ) {
+				if ( 'product_tag' === $listing['taxonomy'] ) {
+					$tag_routes[] = array(
+						'name'         => $listing['path'][0],
+						'source_route' => $source,
+					);
+				} elseif ( 'product_cat' === $listing['taxonomy'] ) {
+					$category_routes[] = array(
+						'path'         => $listing['path'],
+						'source_route' => $source,
+					);
+				} else {
+					$shop_routes[] = array(
+						'role'  => 'shop',
+						'route' => $source,
+					);
+				}
+				$listing_files[ self::url_path( $term['path'] ) ] = true;
+				$removed[]                                        = $kept[ $position ];
+				unset( $kept[ $position ] );
+				continue;
+			}
+			$owner = $term_archives[ $key ] ?? null;
 			if ( null !== $owner && $name !== $owner['name'] && $position !== $owner['position'] ) {
 				// Case-variant names identify the same term. Keep one archive
 				// capture, and bind every spelling and file alias to that capture.
@@ -180,7 +233,7 @@ final class Static_Site_Importer_Content_Index {
 			$from = is_array( $redirect ) ? self::url_path( $redirect['from'] ?? null ) : '';
 			$to   = is_array( $redirect ) ? self::url_path( $redirect['to'] ?? null ) : '';
 			$to   = $archive_targets[ $to ] ?? $to;
-			if ( '' !== $from && '' !== $to ) {
+			if ( '' !== $from && '' !== $to && ! isset( $listing_files[ $to ] ) ) {
 				$rules[] = $from . ' ' . $to;
 			}
 		}
@@ -189,14 +242,7 @@ final class Static_Site_Importer_Content_Index {
 			return $kept;
 		}
 		$artifact['files'] = array_values( $kept );
-		if ( array_key_exists( 'products', $index ) ) {
-			require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.php';
-			$validation = Static_Site_Importer_Product_Manifest_Validator::validate(
-				array(
-					'schema_version' => 1,
-					'products'       => $index['products'],
-				)
-			);
+		if ( null !== $validation ) {
 			foreach ( $validation['errors'] as $error ) {
 				$findings[] = array(
 					'code'        => 'content_index_product_skipped',
@@ -227,11 +273,124 @@ final class Static_Site_Importer_Content_Index {
 			// Same-site, de-duplicated and self-redirect-free, like `_redirects`.
 			'aliases'            => Static_Site_Importer_Redirects_Manifest::parse( implode( "\n", $rules ) ),
 			'findings'           => $findings,
-			'product_categories' => self::product_categories( $index['product_categories'] ?? null ),
-			'store_pages'        => self::store_pages( $index['store_pages'] ?? null ),
+			'product_categories' => self::declared_listings( self::product_categories( $index['product_categories'] ?? null ), $category_routes, 'source_route' ),
+			'store_pages'        => self::declared_listings( self::store_pages( $index['store_pages'] ?? null ), $shop_routes, 'route' ),
 			'store_address'      => self::store_address( $index['store_address'] ?? null ),
 			'product_brands'     => self::product_brands( $index['product_brands'] ?? null ),
+			'product_tags'       => self::declared_listings( self::product_tags( $index['product_tags'] ?? null ), $tag_routes, 'source_route' ),
 		);
+	}
+
+	/**
+	 * The product categories and tags a declared catalog seeds, by
+	 * case-folded name, and its categories by the slug of their name.
+	 *
+	 * @param array<int,array<string,mixed>> $products Validated catalog rows.
+	 * @return array{categories:array<string,array<int,string>>,category_slugs:array<string,array<int,string>>,tags:array<string,string>}|null Null without a catalog.
+	 */
+	private static function catalog_vocabulary( array $products ): ?array {
+		if ( array() === $products ) {
+			return null;
+		}
+		$vocabulary = array(
+			'categories'     => array(),
+			'category_slugs' => array(),
+			'tags'           => array(),
+		);
+		foreach ( $products as $product ) {
+			// Each category with the trail seeding nests it under (root first).
+			$trails = array();
+			foreach ( is_array( $product['category_paths'] ?? null ) ? $product['category_paths'] : array() as $path ) {
+				$trail = array();
+				foreach ( is_array( $path ) ? $path : array() as $category ) {
+					$trail[]  = trim( (string) $category );
+					$trails[] = $trail;
+				}
+			}
+			foreach ( is_array( $product['categories'] ?? null ) ? $product['categories'] : array() as $category ) {
+				$trails[] = array( trim( (string) $category ) );
+			}
+			foreach ( $trails as $trail ) {
+				$category = (string) end( $trail );
+				$slug     = self::slug_segment( $category );
+				if ( '' !== $category ) {
+					$vocabulary['categories'][ strtolower( $category ) ] ??= $trail;
+				}
+				if ( '' !== $slug ) {
+					$vocabulary['category_slugs'][ $slug ] ??= $trail;
+				}
+			}
+			foreach ( is_array( $product['tags'] ?? null ) ? $product['tags'] : array() as $tag ) {
+				$tag = is_string( $tag ) ? trim( $tag ) : '';
+				if ( '' !== $tag ) {
+					$vocabulary['tags'][ strtolower( $tag ) ] ??= $tag;
+				}
+			}
+		}
+		return $vocabulary;
+	}
+
+	/**
+	 * The store listing a generated term archive of a commerce source names:
+	 * the product tag or category the catalog seeds under its name, else the
+	 * category whose slug is the listing route's last segment (a collection
+	 * handle), else the shop, which lists the whole catalog.
+	 *
+	 * @param array{categories:array<string,array<int,string>>,category_slugs:array<string,array<int,string>>,tags:array<string,string>} $catalog Catalog vocabulary.
+	 * @return array{taxonomy:string,path:array<int,string>} `product_tag` or `product_cat` and the seeded name (a category's
+	 *                                                      nesting trail, root first); an empty taxonomy names the shop.
+	 */
+	private static function store_listing( string $name, string $route, array $catalog ): array {
+		$key    = strtolower( $name );
+		$handle = '' === $route ? '' : basename( $route );
+		if ( isset( $catalog['tags'][ $key ] ) ) {
+			return array(
+				'taxonomy' => 'product_tag',
+				'path'     => array( $catalog['tags'][ $key ] ),
+			);
+		}
+		$trail = $catalog['categories'][ $key ] ?? ( '' === $handle ? null : ( $catalog['category_slugs'][ $handle ] ?? null ) );
+		return array(
+			'taxonomy' => null === $trail ? '' : 'product_cat',
+			'path'     => $trail ?? array(),
+		);
+	}
+
+	/**
+	 * Producer-declared listings first; store listings read from generated
+	 * term archives add the routes no declaration already names.
+	 *
+	 * @template T of array<string,mixed>
+	 * @param array<int,T> $declared Producer declarations.
+	 * @param array<int,T> $listings Store listings from term archives.
+	 * @param string       $key      Route field.
+	 * @return array<int,T>
+	 */
+	private static function declared_listings( array $declared, array $listings, string $key ): array {
+		$claimed = array();
+		foreach ( $declared as $entry ) {
+			if ( 'add_to_cart' !== ( $entry['role'] ?? '' ) ) {
+				$claimed[ $entry[ $key ] ] = true;
+			}
+		}
+		foreach ( $listings as $entry ) {
+			if ( ! isset( $claimed[ $entry[ $key ] ] ) ) {
+				$claimed[ $entry[ $key ] ] = true;
+				$declared[]                = $entry;
+			}
+		}
+		return $declared;
+	}
+
+	/**
+	 * Catalog tags the producer lists with their source routes, so links to
+	 * tag listings without captured pages reach the seeded product tag.
+	 *
+	 * @param mixed $tags `product_tags` from the content index.
+	 * @return array<int,array{name:string,source_route:string}>
+	 */
+	private static function product_tags( mixed $tags ): array {
+		return self::product_brands( $tags );
 	}
 
 	/**
@@ -298,7 +457,7 @@ final class Static_Site_Importer_Content_Index {
 			if ( ! str_starts_with( $route, '/' ) ) {
 				continue;
 			}
-			if ( in_array( $role, array( 'cart', 'account' ), true ) ) {
+			if ( in_array( $role, array( 'cart', 'account', 'shop' ), true ) ) {
 				$valid[] = array(
 					'role'  => $role,
 					'route' => $route,
@@ -483,17 +642,21 @@ final class Static_Site_Importer_Content_Index {
 			if ( '' === $segment ) {
 				continue;
 			}
-			$segment = rawurldecode( $segment );
-			if ( function_exists( 'remove_accents' ) ) {
-				$segment = remove_accents( $segment );
-			}
-			$segment = trim( substr( trim( (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( $segment ) ), '-' ), 0, 200 ), '-' );
+			$segment = self::slug_segment( rawurldecode( $segment ) );
 			if ( '' === $segment ) {
 				return '';
 			}
 			$segments[] = $segment;
 		}
 		return array() === $segments ? '' : '/' . implode( '/', $segments );
+	}
+
+	/** One route segment or name spelled as a WordPress slug: lowercase `[a-z0-9-]`. */
+	private static function slug_segment( string $segment ): string {
+		if ( function_exists( 'remove_accents' ) ) {
+			$segment = remove_accents( $segment );
+		}
+		return trim( substr( trim( (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( $segment ) ), '-' ), 0, 200 ), '-' );
 	}
 
 	/**

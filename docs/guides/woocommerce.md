@@ -76,6 +76,18 @@ A capture may carry the source's product catalog as `commerce-catalog.json` (sch
 - SKU, description, and stock (`available: false` becomes `outofstock`);
 - images the capture exported, matched through `image-assets.json` source URLs, as website-root-relative artifact paths.
 
+### Collection and filter routes
+
+A `content-index.json` that declares products may also list the store's collections and catalog filters as generated term archives (`kind: term-archive`, `generated: true`, a placeholder page such as `/terms/<hash>.html`). If no post declares one of these terms, it is a store listing, not an editorial label. SSI does not declare it as a `post_tag` archive, and the placeholder page never reaches the plan. Instead, the listing's source route is bound to:
+
+1. the `product_tag` the catalog seeds under the listing's name (a filter such as `/collections/all/Flavor_Lemon`);
+2. otherwise, the `product_cat` the catalog seeds under that name, or whose slug is the route's last segment (the collection handle: `/collections/cookies` binds to the `Cookies` category);
+3. otherwise, the shop page, which lists the whole catalog (`/collections/all`).
+
+A captured (not generated) term archive that no post declares is bound the same way when the catalog seeds a tag or category for it (rules 1 and 2). It never falls back to the shop: a captured archive the catalog names nothing for stays an editorial term archive.
+
+These routes join the producer's own `product_categories`, `product_tags` and `store_pages` (`role: shop`) declarations. Redirection then writes them through the same listing-route path the category and brand routes use (`/collections/cookies` → `/product-category/cookies/`), and in-content links to them are rewritten the same way. No rule targets a generated `/terms/*.html` path. The commerce scorecard's `url_continuity` check measures each of these routes as a `collection` URL.
+
 Catalog variants carry no attribute axes, so they are not seeded as variations. Rows the products-manifest validator rejects (for example an unpriced product) become `commerce_catalog_product_skipped` intake findings, and the outcome is recorded on the `commerce_catalog` arg as `declaration` (`declared` or `skipped`, with counts).
 
 ## Commerce scorecard
