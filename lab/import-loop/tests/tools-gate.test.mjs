@@ -43,6 +43,34 @@ for (const [name, candidate, pass] of [
   ['reports a measured child finding', evaluation([{ ...failure, check: 'layout_cluster', measurement: gap.check }]), true],
 ]) test(`tools site: ${name}`, () => assert.equal(toolsSiteOutcome(evaluation([gap]), candidate, gap.signature).pass, pass));
 
+// SSI#3662: a design round rerouted a measured finding to the tools because
+// the check measures it wrongly. The candidate must change or remove that
+// finding and nothing else.
+const wrong = { check: 'authoring_parity', signature: 'ccda24eed3e8', severity: 'blocker', occurrences: [{ route: '/accessibility/', width: 1280, evidence: { count: 2 } }, { route: '/accessibility/', width: 390, evidence: { count: 1 } }] };
+const over = { check: 'theme_css_weight', signature: 'a1b2c3d4e5f6', severity: 'blocker', occurrences: [{ route: '/', evidence: { measure: { value: 125, limit: 90 } } }] };
+const other = { check: 'visual_parity', signature: '0f0e0d0c0b0a', severity: 'blocker', occurrences: [{ route: '/', width: 1280 }] };
+const measuredCoverage = { check: 'authoring_parity', status: 'measured' };
+for (const [name, target, base, candidate, pass] of [
+  ['measured target removed, nothing else changed', wrong, evaluation([wrong, other], [measuredCoverage]), evaluation([other], [measuredCoverage]), true],
+  ['measured target with fewer occurrences', wrong, evaluation([wrong, other]), evaluation([{ ...wrong, occurrences: [wrong.occurrences[1]] }, other]), true],
+  ['measured target with a smaller count', wrong, evaluation([wrong]), evaluation([{ ...wrong, occurrences: [{ ...wrong.occurrences[0], evidence: { count: 1 } }, wrong.occurrences[1]] }]), true],
+  ['measured target with less excess', over, evaluation([over]), evaluation([{ ...over, occurrences: [{ route: '/', evidence: { measure: { value: 100, limit: 90 } } }] }]), true],
+  ['measured target unchanged', wrong, evaluation([wrong, other]), evaluation([wrong, other]), false],
+  ['measured target with the same cells and different raw evidence', wrong, evaluation([wrong]), evaluation([{ ...wrong, evidence: { note: 'x' } }]), false],
+  ['measured target grows', wrong, evaluation([wrong]), evaluation([{ ...wrong, occurrences: [...wrong.occurrences, { route: '/', width: 1280 }] }]), false],
+  ['measured target with more excess', over, evaluation([over]), evaluation([{ ...over, occurrences: [{ route: '/', evidence: { measure: { value: 130, limit: 90 } } }] }]), false],
+  ['measured target removed but another finding changed', wrong, evaluation([wrong, other]), evaluation([{ ...other, occurrences: [] }]), false],
+  ['measured target removed but another finding removed', wrong, evaluation([wrong, other]), evaluation(), false],
+  ['measured target removed with a new finding', wrong, evaluation([wrong]), evaluation([other]), false],
+  ['measured target removed with measured coverage lost', wrong, evaluation([wrong], [measuredCoverage]), evaluation(), false],
+  ['measured target turned unmeasured', wrong, evaluation([wrong]), evaluation([{ ...wrong, measured: false }]), false],
+  ['measured target replaced by not-applicable coverage', wrong, evaluation([wrong]), evaluation([], [na]), false],
+  ['target missing from the pass', wrong, evaluation([other]), evaluation([other]), false],
+]) test(`tools site, measured target: ${name}`, () => {
+  const outcome = toolsSiteOutcome(base, candidate, target.signature);
+  assert.equal(outcome.pass, pass, JSON.stringify(outcome));
+});
+
 // SSI#3641: purchase_flow's not_applicable, as checks.mjs copies it into coverage.
 const purchaseCoverage = async (inventory) => {
   const { status, reason } = await purchaseFlow({ inventory });
