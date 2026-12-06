@@ -20,7 +20,7 @@
 // `staleDays`: a chain that was cancelled or crashed never scores its last pass.
 // Then an age backstop removes every top-level entry of the runs directory
 // untouched for `maxAgeDays` (old passes, bisect caches, corpus snapshots),
-// except the long-lived roots (PROTECTED), the scoreboards and status pages,
+// except the long-lived roots (PROTECTED), the scoreboards, status pages and import ledgers,
 // and any entry holding a site Studio reports running. Before an entry goes,
 // every Studio site registered under it is deleted from Studio, so no stale
 // registration outlives its files.
@@ -94,7 +94,7 @@ export function retain(runs, slug, keep) {
 // Roots the loop keeps across passes: the loop checkouts, the corpus and the
 // repository clones. The age backstop never removes them.
 export const PROTECTED = new Set(['loops', 'corpus', 'clones']);
-const RECORD = /-(scoreboard\.jsonl|status\.md)$/;
+const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 
 // LOOP_RUNS_MAX_AGE_DAYS (or score.mjs --max-age-days, from loop.json's
