@@ -305,6 +305,37 @@ $linked_item = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer:
 $linked_img  = $linked_item['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $assert( str_starts_with( (string) ( $linked_item['innerContent'][0] ?? '' ), '<a class="item"' ), 'linked card keeps its source anchor' );
 $assert( 'woocommerce/product-image' === ( $linked_img['blockName'] ?? '' ) && false === ( $linked_img['attrs']['isLink'] ?? null ), 'loop image inside a linked card does not link again' );
+// A locale-formatted card price (ponte-bonita018.rdi.store) lives in a styled
+// inline element inside an unstyled carrier paragraph. The live price keeps
+// that element's typography; a non-price number in the card stays literal.
+$price_span   = '<span data-v-96b9e5e1="" class="text-lg font-bold leading-[27px] sm:text-[22px] text-pickled-bluewood">€ 15,00</span>';
+$locale_card  = '<!-- wp:group --><div class="wp-block-group card"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">Aretes colgantes de mariposa dorados</h3><!-- /wp:heading --><!-- wp:paragraph {"className":"reviews"} --><p class="reviews">15 opiniones</p><!-- /wp:paragraph --><!-- wp:group {"className":"mt-auto flex flex-col"} --><div class="wp-block-group mt-auto flex flex-col"><!-- wp:paragraph {"className":"blocks-engine-inline-layout-carrier"} --><p class="blocks-engine-inline-layout-carrier">' . $price_span . '</p><!-- /wp:paragraph --></div><!-- /wp:group --></div><!-- /wp:group -->';
+$locale_grid  = array(
+	'source_path'   => 'website/index.html',
+	'selector'      => '.grid',
+	'bindings'      => array( array( 'search_block_markup' => '<!-- wp:group --><div class="grid">' . $locale_card . '</div><!-- /wp:group -->' ) ),
+	'items'         => array( array( 'product' => 'aretes-colgantes-de-mariposa-dorados' ) ),
+	'item_template' => array(
+		'block_markup' => $locale_card,
+		'slots'        => array(
+			array(
+				'id'   => 'name',
+				'role' => 'name',
+				'path' => array( 0 ),
+			),
+			array(
+				'id'   => 'price',
+				'role' => 'price',
+				'path' => array( 2, 0 ),
+			),
+		),
+	),
+);
+$locale_item  = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $locale_grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0] ?? array();
+$locale_price = $locale_item['innerBlocks'][2]['innerBlocks'][0] ?? array();
+$assert( 'woocommerce/product-price' === ( $locale_price['blockName'] ?? '' ) && true === ( $locale_price['attrs']['isDescendentOfQueryLoop'] ?? null ), 'locale card price binds to the live product price' );
+$assert( 'blocks-engine-inline-layout-carrier text-lg font-bold leading-[27px] sm:text-[22px] text-pickled-bluewood' === ( $locale_price['attrs']['className'] ?? '' ), 'live price keeps the source price element typography: ' . ( $locale_price['attrs']['className'] ?? '' ) );
+$assert( 'core/paragraph' === ( $locale_item['innerBlocks'][1]['blockName'] ?? '' ) && str_contains( (string) ( $locale_item['innerBlocks'][1]['innerHTML'] ?? '' ), '15 opiniones' ), 'non-price numeric text stays a literal paragraph' );
 if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
