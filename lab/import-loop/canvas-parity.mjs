@@ -9,18 +9,24 @@
 // footer, lost that same chrome past the cut. A block present on both sides
 // was then reported as missing from the front end.
 
-// Runs in the page: every visible heading, paragraph and figure image under
-// `root`, in document order.
+// Runs in the page: every visible heading, paragraph, label and figure image
+// under `root`, in document order.
 export function sampleCanvas(root) {
-  return [...root.querySelectorAll('h1,h2,p,figure img')]
+  return [...root.querySelectorAll('h1,h2,p,label,figure img')]
     .filter((e) => e.getBoundingClientRect().width > 0)
     .map((e) => ({ text: e.textContent.trim(), tag: e.tagName, color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
 }
 
-const same = (a, b) => a.tag === b.tag && a.text === b.text && a.color === b.color && a.font === b.font;
+// A paragraph and a label are the same line of text to a visitor. Blocks
+// Engine imports a `<label for>` as a core paragraph, which the editor shows
+// as `<p>` and the theme publishes back as `<label for>` (blocks-engine#7976,
+// issue #3649): only the tag differs. Headings and images still need their
+// own tag.
+const role = (tag) => (tag === 'LABEL' ? 'P' : tag);
+const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font;
 
-// Editor elements with no front-end element of the same tag, text, color and
-// font. An empty editor sample is itself a mismatch: the canvas shows nothing.
+// Editor elements with no front-end element of the same tag (a paragraph and
+// a label count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
 export function canvasParityMismatches(editor, frontend) {
   if (!editor.length) return [{ reason: 'empty_editor_canvas' }];
   return editor.filter((e) => !frontend.some((f) => same(e, f)));

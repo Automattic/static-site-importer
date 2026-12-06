@@ -880,7 +880,11 @@ its merged fix (until then it is `awaiting_release`).
 ### Open limits
 
 - Canvas parity compares the text, color and font an editor sees with the
-  front end, not a screenshot (editor chrome would dominate one).
+  front end, not a screenshot (editor chrome would dominate one). It samples
+  headings, paragraphs, labels and figure images, and treats a paragraph and a
+  label as the same element: Blocks Engine imports a `<label for>` as a
+  paragraph that the editor shows as `<p>` and the front end publishes as
+  `<label>`, with the same text the visitor reads.
 - The editor smoke test covers each check once, on one known-good and one
   broken page, not every block control.
 
