@@ -93,11 +93,17 @@ class Static_Site_Importer_Commerce_Manifest_Validator {
 				);
 				continue;
 			}
-			$views[] = array(
+			$view = array(
 				'source_path' => (string) $row['source_path'],
 				'selector'    => (string) $row['selector'],
 				'bindings'    => $bindings,
 			);
+			// A producer-marked drawer (`site_chrome`) lowers to the provider's
+			// drawer surface wherever it is compiled; see surface_binding_block_markup().
+			if ( Static_Site_Importer_Entity_Materializer_Registry::SITE_CHROME_PLACEMENT === ( $row['placement'] ?? null ) ) {
+				$view['placement'] = Static_Site_Importer_Entity_Materializer_Registry::SITE_CHROME_PLACEMENT;
+			}
+			$views[] = $view;
 		}
 		return array( $views, $errors );
 	}

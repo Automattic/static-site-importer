@@ -244,3 +244,51 @@ test('loop tools paths: one definition for every consumer', async () => {
     ['includes/rest.php', false],
   ]) assert.equal(isToolsPath(file), tools, file);
 });
+
+// The scope check counts only the candidate's own changes: importer commits
+// that landed upstream between the pass's tools pin and the Cook base are not
+// the candidate's (issue 3652).
+test('tools scope: upstream commits after the pin are not candidate changes', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { verifyToolsScope } = await import('../gates/tools.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-scope-'));
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  const write = (dir, file, text) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); };
+  const upstream = path.join(root, 'upstream');
+  const pin = path.join(root, 'pin');
+  const cook = path.join(root, 'cook');
+  try {
+    fs.mkdirSync(upstream);
+    git(upstream, 'init', '-q', '-b', 'main');
+    write(upstream, 'lab/import-loop/checks.mjs', 'a\n');
+    write(upstream, 'includes/rest.php', 'a\n');
+    git(upstream, 'add', '-A'); git(upstream, 'commit', '-q', '-m', 'A');
+    // The pass pins its tools at A.
+    execFileSync('git', ['clone', '-q', upstream, pin]);
+    // Importer commit B lands upstream after the pin.
+    write(upstream, 'includes/rest.php', 'b\n');
+    write(upstream, 'tests/smoke-b.php', 'b\n');
+    git(upstream, 'add', '-A'); git(upstream, 'commit', '-q', '-m', 'B');
+    // The Cook worktree starts from B and changes only the loop tools.
+    execFileSync('git', ['clone', '-q', upstream, cook]);
+    write(cook, 'lab/import-loop/checks.mjs', 'candidate\n');
+    write(cook, 'lab/import-loop/new-check.mjs', 'candidate\n');
+    assert.doesNotThrow(() => verifyToolsScope(cook, pin));
+    // Committed on a candidate branch, the same change still passes.
+    git(cook, 'checkout', '-q', '-b', 'candidate'); git(cook, 'add', '-A'); git(cook, 'commit', '-q', '-m', 'candidate');
+    assert.doesNotThrow(() => verifyToolsScope(cook, pin));
+    // An empty candidate passes too.
+    const empty = path.join(root, 'empty');
+    execFileSync('git', ['clone', '-q', upstream, empty]);
+    assert.doesNotThrow(() => verifyToolsScope(empty, pin));
+    // The candidate also changing importer code fails, tracked or untracked.
+    write(cook, 'includes/rest.php', 'candidate\n');
+    assert.throws(() => verifyToolsScope(cook, pin), /outside the loop tools.*includes\/rest\.php/);
+    git(cook, 'checkout', '-q', '--', 'includes/rest.php');
+    write(cook, 'includes/new.php', 'candidate\n');
+    assert.throws(() => verifyToolsScope(cook, pin), /outside the loop tools.*includes\/new\.php/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -1116,9 +1116,15 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	/** Block documents shared across routes (site chrome), where a page-scoped provider view must not land. */
 	public const SHARED_BINDING_SURFACES = array( 'template_parts', 'synced_patterns' );
 
+	/** Producer placement of an entity that is site chrome (a cart drawer) wherever it is compiled. */
+	public const SITE_CHROME_PLACEMENT = 'site_chrome';
+
 	/**
 	 * Resolve provider-owned block markup for one binding, honoring the
-	 * adapter's shared-surface variant when the binding lands in site chrome.
+	 * adapter's shared-surface variant when the binding lands in site chrome:
+	 * a shared surface document, or an entity the producer marks
+	 * `placement: site_chrome` (a drawer compiled inline into a page or route
+	 * template rather than into the shared header).
 	 *
 	 * @param array<string,mixed> $adapter Adapter definition.
 	 * @param array<string,mixed> $entity  Entity the binding belongs to.
@@ -1127,7 +1133,8 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 */
 	public static function surface_binding_block_markup( array $adapter, array $entity, array $result, string $surface ): string {
 		$shared = $adapter['shared_surface_binding_callback'] ?? null;
-		if ( is_callable( $shared ) && in_array( $surface, self::SHARED_BINDING_SURFACES, true ) ) {
+		$chrome = in_array( $surface, self::SHARED_BINDING_SURFACES, true ) || self::SITE_CHROME_PLACEMENT === ( $entity['placement'] ?? null );
+		if ( is_callable( $shared ) && $chrome ) {
 			$markup = call_user_func( $shared, $entity, $result );
 			return is_string( $markup ) ? trim( $markup ) : '';
 		}

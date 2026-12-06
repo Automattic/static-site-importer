@@ -622,7 +622,13 @@ consumer reads that one list (`lab/import-loop/tools-paths.mjs`):
 - the supervisor's "loop tools changed" trigger.
 
 Tools Cooks still land in `lab/import-loop` (`TOOLS_LANE.path`), and their
-worktree gate accepts changes under any tools path.
+worktree gate accepts changes under any tools path. The gate's scope check
+(`verifyToolsScope`) reads only the candidate's own changes: the files that
+differ from the commit the Cook worktree started from (the newest of its
+merge-bases with the pinned tools and the upstream branch), plus untracked
+files. Upstream commits that landed after the pass pinned its tools are in the
+Cook base and never count. The measurement still compares against the pinned
+tools.
 
 Tools-only importer PRs use the corpus half of this gate for
 `import-loop/corpus`, even though they change no importer paths.

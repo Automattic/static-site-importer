@@ -178,13 +178,31 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
 
 // A tools Cook needs access to the live pass and its corpus, so it runs locally.
 // Do not fall back to a different import or a remote runner with missing inputs.
-export function verifyToolsScope(repo, base) {
+// The scope is the candidate's own changes, measured from the commit the Cook
+// worktree started from, plus untracked files. The pass's pinned tools commit
+// is usually older: importer commits that merged upstream after the pin are
+// already in the Cook base and are not the candidate's. The Cook base is the
+// newest of HEAD's merge-bases with the pin and with the upstream branch
+// (`@{upstream}`, `origin/HEAD`, `origin/main`): a Cook branches from the
+// up-to-date upstream, so that merge-base is where it started, and the pin
+// keeps the check working where no upstream ref exists. The measurement still
+// compares against the pinned tools (`toolsGate` with `base`).
+export function cookBase(repo, base) {
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
   const pinned = execFileSync('git', ['-C', base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const fork = execFileSync('git', ['-C', repo, 'merge-base', 'HEAD', pinned], { encoding: 'utf8' }).trim();
+  const refs = [pinned, '@{upstream}', 'origin/HEAD', 'origin/main'];
+  const forks = [...new Set(refs.map((ref) => git('merge-base', 'HEAD', ref)).filter((r) => r.status === 0).map((r) => r.stdout.trim()).filter(Boolean))];
+  if (!forks.length) throw new Error(`tools worktree shares no history with the pinned tools ${pinned}`);
+  return forks.find((fork) => forks.every((other) => other === fork || git('merge-base', '--is-ancestor', other, fork).status === 0)) || forks[0];
+}
+
+export function verifyToolsScope(repo, base) {
+  const fork = cookBase(repo, base);
   const modified = execFileSync('git', ['-C', repo, 'diff', '--no-renames', '--name-only', '-z', fork], { encoding: 'utf8' });
   const added = execFileSync('git', ['-C', repo, 'ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' });
   const files = `${modified}${added}`.split('\0').filter(Boolean);
-  if (files.some((file) => !isToolsPath(file))) throw new Error(`tools worktree changes paths outside the loop tools (${TOOLS_PATHS.join(', ')})`);
+  const outside = files.filter((file) => !isToolsPath(file));
+  if (outside.length) throw new Error(`tools worktree changes paths outside the loop tools (${TOOLS_PATHS.join(', ')}): ${outside.join(', ')}`);
 }
 
 export async function toolsHead(item, pr, at) {

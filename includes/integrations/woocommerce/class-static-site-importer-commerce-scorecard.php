@@ -591,7 +591,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			$description = strlen( $description ) >= 24 ? substr( $description, 0, 80 ) : '';
 			foreach ( $texts as $text ) {
 				$found = array(
-					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ),
+					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ) && ! self::labels_other_destination( $text['scanned'], $product ),
 					'price'       => null !== $price && in_array( $price, $text['figures'], true ) && self::priced_product_text( $text['scanned'], $names ),
 					'description' => '' !== $description && str_contains( $text['words'], $description ),
 				);
@@ -778,6 +778,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 						'block'    => $name,
 						'text'     => $text,
 						'context'  => $product ? 'product_template' : null,
+						'links'    => self::link_targets( (string) ( $block['innerHTML'] ?? '' ) ),
 					);
 				}
 				$class = (string) ( $block['attrs']['className'] ?? '' );
@@ -867,6 +868,63 @@ final class Static_Site_Importer_Commerce_Scorecard {
 		$words   = '' === $name ? $words : str_replace( ' ' . $name . ' ', ' ', ' ' . $words . ' ' );
 		$residue = array_diff( array_filter( explode( ' ', $words ), static fn( string $word ): bool => '' !== $word ), self::PRICE_LABELS );
 		return count( $residue ) <= self::PRODUCT_TEXT_RESIDUE;
+	}
+
+	/**
+	 * Whether a scanned text is wholly the label of links that lead
+	 * somewhere other than the product: a collection, a term archive or a
+	 * page. The text names its destination, so it is navigation, not a copy
+	 * of product data; renaming the product must not rename it. A link
+	 * counts as the product's when its last path segment is the product slug
+	 * or its path is the product's source URL or permalink. A link without a
+	 * destination path (`#`, `/`, `javascript:`) proves nothing.
+	 *
+	 * @param array<string,mixed> $text    Scanned text.
+	 * @param array<string,mixed> $product Reference product.
+	 */
+	private static function labels_other_destination( array $text, array $product ): bool {
+		$links = is_array( $text['links'] ?? null ) ? $text['links'] : array();
+		if ( array() === $links ) {
+			return false;
+		}
+		$slug  = self::slug( (string) ( $product['slug'] ?? '' ) );
+		$paths = array();
+		foreach ( array( 'source_url', 'permalink' ) as $field ) {
+			$url = (string) ( $product[ $field ] ?? '' );
+			if ( '' !== $url ) {
+				$paths[] = self::path( self::site_path( $url ) );
+			}
+		}
+		foreach ( $links as $href ) {
+			$path = self::site_path( (string) $href );
+			if ( '' === trim( $path, '/' ) || 1 === preg_match( '~^\s*javascript:~i', (string) $href ) ) {
+				return false;
+			}
+			if ( ( '' !== $slug && self::slug( basename( $path ) ) === $slug ) || in_array( self::path( $path ), $paths, true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The link destinations of a block whose visible text is entirely link
+	 * text; empty when any text sits outside a link.
+	 *
+	 * @param string $html Block inner HTML.
+	 * @return array<int,string>
+	 */
+	private static function link_targets( string $html ): array {
+		if ( ! preg_match_all( '~<a\b([^>]*)>(.*?)</a\s*>~is', $html, $links, PREG_SET_ORDER ) || '' !== self::text( (string) preg_replace( '~<a\b[^>]*>.*?</a\s*>~is', ' ', $html ) ) ) {
+			return array();
+		}
+		$targets = array();
+		foreach ( $links as $link ) {
+			if ( '' !== self::text( $link[2] ) ) {
+				$targets[] = 1 === preg_match( '~\bhref\s*=\s*(["\'])(.*?)\1~is', $link[1], $href ) ? html_entity_decode( $href[2], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
+			}
+		}
+		return $targets;
 	}
 
 	/**
