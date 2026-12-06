@@ -185,6 +185,45 @@ $assert( 'commerce_cart' === ( $chrome_record['role'] ?? '' ) && array( 'cart-dr
 $synced_documents = array( $header_path => array( 'group' => 'synced_patterns', 'index' => 0 ) ) + $documents;
 $synced_bindings  = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $cart_id => $chrome_prepared ) ), array( $cart_id => $chrome_mapped ), $synced_documents );
 $assert( '<!-- wp:woocommerce/mini-cart /-->' === ( array_column( is_array( $synced_bindings ) ? $synced_bindings : array(), 'replacement_block_markup', 'source_path' )[ $header_path ] ?? '' ), 'synced-pattern-cart-drawer-becomes-the-mini-cart' );
+
+// --- 3c. A drawer the producer marks `placement: site_chrome` is the mini-cart in any document.
+// Some routes compile the Shopify drawer inline in their own page or route template
+// rather than in the shared header (Automattic/blocks-engine#8011). The producer's
+// placement, not the binding's document, then tells the drawer from the cart page.
+$inline_drawer              = $drawer_cart;
+$inline_drawer['source_path'] = 'pages/press/index.html';
+$inline_drawer['placement']   = 'site_chrome';
+$inline_drawer['bindings'][0]['source_path'] = 'pages/press/index.html';
+$templated_drawer              = $inline_drawer;
+$templated_drawer['source_path'] = 'collections/all/no_purchase/index.html';
+$templated_drawer['selector']    = 'cart-drawer > div > div:nth-of-type(2)';
+$templated_drawer['bindings'][0]['source_path'] = 'collections/all/no_purchase/index.html';
+$placement_plan = $plan;
+$placement_plan['runtime_declarations'][2]['payload']['entities'] = array( $cart, $inline_drawer, $templated_drawer );
+$placement_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $placement_plan, array() );
+$placement_prepared  = is_wp_error( $placement_lifecycle ) ? array() : ( $placement_lifecycle['entities'][ $cart_id ] ?? array() );
+$assert( array( '', 'site_chrome', 'site_chrome' ) === array_map( static fn( array $view ): string => (string) ( $view['placement'] ?? '' ), $placement_prepared['manifest']['carts'] ?? array() ), 'validated-cart-manifest-keeps-the-site-chrome-placement', (string) wp_json_encode( $placement_prepared['manifest']['carts'] ?? array() ) );
+$placement_mapped    = Static_Site_Importer_Entity_Materializer_Registry::materialize( $carts, $placement_prepared['manifest'] ?? array() );
+$placement_documents = array(
+	'cart.html'                              => array(
+		'group' => 'pages',
+		'index' => 0,
+	),
+	'pages/press/index.html'                 => array(
+		'group' => 'pages',
+		'index' => 1,
+	),
+	'collections/all/no_purchase/index.html' => array(
+		'group' => 'templates',
+		'index' => 0,
+	),
+);
+$placement_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $cart_id => $placement_prepared ) ), array( $cart_id => $placement_mapped ), $placement_documents );
+$placed_by_path     = is_array( $placement_bindings ) ? array_column( $placement_bindings, 'replacement_block_markup', 'source_path' ) : array();
+$assert( 3 === count( $placed_by_path ), 'page-cart-and-both-inline-drawers-bind', (string) wp_json_encode( $placement_bindings ) );
+$assert( str_starts_with( (string) ( $placed_by_path['cart.html'] ?? '' ), '<!-- wp:woocommerce/cart -->' ), 'unplaced-cart-page-view-keeps-the-full-cart-block', (string) ( $placed_by_path['cart.html'] ?? '' ) );
+$assert( '<!-- wp:woocommerce/mini-cart /-->' === ( $placed_by_path['pages/press/index.html'] ?? '' ), 'site-chrome-drawer-in-page-content-becomes-the-mini-cart', (string) ( $placed_by_path['pages/press/index.html'] ?? '' ) );
+$assert( '<!-- wp:woocommerce/mini-cart /-->' === ( $placed_by_path['collections/all/no_purchase/index.html'] ?? '' ), 'site-chrome-drawer-in-a-route-template-becomes-the-mini-cart', (string) ( $placed_by_path['collections/all/no_purchase/index.html'] ?? '' ) );
 $checkouts = Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( 'shop', 'checkouts' );
 $assert( ! isset( $checkouts['shared_surface_binding_callback'] ), 'checkout-view-has-no-chrome-variant' );
 
