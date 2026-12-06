@@ -189,6 +189,26 @@ $collect_labels( parse_blocks( $cells_row['block_markup'] ?? '' ) );
 $checks['sibling cell labels: form maps'] = 'mapped' === $cells_row['status'];
 $checks['sibling cell labels: one label per field'] = array( 'First name', 'Last name', 'Fields marked * are required' ) === $cells_labels;
 $checks['sibling cell labels: unowned label stays authored'] = 1 === preg_match( '/authored-label \{"htmlFor":"nowhere"/', $cells_row['block_markup'] ?? '' );
+// A captured text-entry control lowers to a core block, so the producer
+// lowers its sibling-cell label to a core paragraph that records the control
+// it names (`metadata.blocksEngineLabelFor`). The provider field still renders
+// that label, so it consumes the paragraph exactly like an authored label.
+$captured_result      = ( new ArtifactCompiler() )->compile( array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/form-sibling-cell-labels-captured.html' ) ),
+) )->toArray();
+$captured_plan        = $captured_result['source_reports']['wordpress_site_plan'];
+$captured_declaration = current( array_filter( $captured_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
+$captured_entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $captured_declaration['payload']['entities'], $captured_plan );
+$captured_tree        = wp_json_encode( $captured_entities[0]['readable_blocks'] ?? array() );
+$captured_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $captured_entities ) ) )['forms'][0];
+$captured_markup      = $captured_row['block_markup'] ?? '';
+$cells_labels         = array();
+$collect_labels( parse_blocks( $captured_markup ) );
+$checks['captured sibling cell labels: producer lowers them to labelling paragraphs'] = 2 === substr_count( $captured_tree, '"blocksEngineLabelFor"' );
+$checks['captured sibling cell labels: form maps'] = 'mapped' === $captured_row['status'];
+$checks['captured sibling cell labels: one label per field'] = array( 'Name', 'Email', 'Fields marked * are required' ) === $cells_labels;
+$checks['captured sibling cell labels: no paragraph copy of a field label'] = ! str_contains( $captured_markup, 'blocksEngineLabelFor' ) && ! str_contains( $captured_markup, 'id="name-label"' ) && ! str_contains( $captured_markup, 'id="email-label"' );
 // A provider phone field renders its own country selector: the captured
 // listbox trigger it consumes takes the captured listbox panel it opens with
 // it, so the hidden option rows never replay as form copy.

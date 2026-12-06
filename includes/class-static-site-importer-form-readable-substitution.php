@@ -13,6 +13,8 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
+
 /** Native wrappers own topology; the provider owns only field semantics. */
 class Static_Site_Importer_Form_Readable_Substitution {
 	private const LABEL_TEXT_FACTS = array( 'color', 'font', 'font_family', 'font_size', 'font_style', 'font_variant', 'font_weight', 'letter_spacing', 'line_height', 'text_align', 'text_decoration', 'text_transform' );
@@ -1718,17 +1720,24 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * from its control (a grid's label cell beside its input cell) still reaches
 	 * the tree as authored copy, so the field consumes the label that names it:
 	 * by `for` against the control's id, or by the label id the producer bound
-	 * to the control (an `aria-labelledby` label). A label no provider field
-	 * renders stays authored content.
+	 * to the control (an `aria-labelledby` label). The label of a control that
+	 * lowers to a core block reaches the tree as a core paragraph recording the
+	 * control it names (`metadata.blocksEngineLabelFor`, its id as the anchor).
+	 * A label no provider field renders stays authored content.
 	 *
 	 * @param array<string,mixed> $block Readable block.
 	 */
 	private static function is_provider_field_label( array $block, Static_Site_Importer_Form_Plan_State $state ): bool {
-		if ( ! str_ends_with( (string) ( $block['blockName'] ?? '' ), '/authored-label' ) ) {
+		$name = (string) ( $block['blockName'] ?? '' );
+		if ( str_ends_with( $name, '/authored-label' ) ) {
+			$for = trim( (string) ( $block['attrs']['htmlFor'] ?? '' ) );
+			$id  = trim( (string) ( $block['attrs']['id'] ?? '' ) );
+		} elseif ( 'core/paragraph' === $name && is_string( $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ?? null ) ) {
+			$for = trim( $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] );
+			$id  = trim( (string) ( $block['attrs']['anchor'] ?? '' ) );
+		} else {
 			return false;
 		}
-		$for = trim( (string) ( $block['attrs']['htmlFor'] ?? '' ) );
-		$id  = trim( (string) ( $block['attrs']['id'] ?? '' ) );
 		if ( '' === $for && '' === $id ) {
 			return false;
 		}
