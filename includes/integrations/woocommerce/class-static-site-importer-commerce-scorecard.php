@@ -841,7 +841,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 
 	/**
 	 * Whether a scanned text stands in for a product field rather than
-	 * mentioning one in prose. It does when it carries the match (`$match`)
+	 * mentioning one in prose. It does when it carries the match (`$found`)
 	 * and either sits in a product context (a Woo product template, or a
 	 * product card: see walk()) with at most PRODUCT_TEXT_WORDS words, or
 	 * is essentially the field alone: once its price figures, the product
@@ -852,12 +852,12 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 * Jan 2027" are prose.
 	 *
 	 * @param array<string,mixed> $text    Scanned text.
-	 * @param bool                $match   The text holds the field looked for.
+	 * @param bool                $found   The text holds the field looked for.
 	 * @param string              $name    Normalized product name matched, or empty.
 	 * @param bool                $context Count a product context (false while detecting cards).
 	 */
-	private static function product_text( array $text, bool $match, string $name, bool $context = true ): bool {
-		if ( ! $match ) {
+	private static function product_text( array $text, bool $found, string $name, bool $context = true ): bool {
+		if ( ! $found ) {
 			return false;
 		}
 		$words = self::name( (string) preg_replace( '/' . self::CURRENCY . '[\s\x{00A0}]?' . self::FIGURE . '|' . self::FIGURE . '[\s\x{00A0}]?' . self::CURRENCY . '/u', ' ', (string) $text['text'] ) );
@@ -865,7 +865,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			return true;
 		}
 		$words   = '' === $name ? $words : str_replace( ' ' . $name . ' ', ' ', ' ' . $words . ' ' );
-		$residue = array_diff( array_filter( explode( ' ', $words ), 'strlen' ), self::PRICE_LABELS );
+		$residue = array_diff( array_filter( explode( ' ', $words ), static fn( string $word ): bool => '' !== $word ), self::PRICE_LABELS );
 		return count( $residue ) <= self::PRODUCT_TEXT_RESIDUE;
 	}
 
