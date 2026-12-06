@@ -37,17 +37,29 @@ const covers = (a, b) => (a.route == null || a.route === b.route) && (a.width ==
 const overlaps = (a, b) => (a.route == null || b.route == null || a.route === b.route) && (a.width == null || b.width == null || a.width === b.width);
 
 // A measured target (a finding a design round rerouted to the tools because
-// the check measures it wrongly) passes when the candidate's re-evaluation of
-// the pass changes or removes it (fewer occurrences, less excess, or gone) and
-// leaves every other finding and coverage entry as compareToolsCorpus reads
-// them: the target's signature is the one allowed difference.
+// the check measures it wrongly) may change in one direction: removed, or with
+// fewer occurrences or less excess than the base's finding with its signature.
+// Returns compareToolsCorpus's differences between base and candidate, less
+// that allowed change, and whether the target changed so. The site check and
+// the corpus replay both read a measured target through this one rule.
+export function measuredTargetDifferences(base, candidate, signature) {
+  const differences = compareToolsCorpus(base, candidate);
+  const was = base.findings.find((f) => f.signature === signature && f.measured !== false);
+  if (!was) return { changed: false, differences };
+  const now = candidate.findings.find((f) => f.signature === signature);
+  const changed = !now || (now.measured !== false && (occurrences(now) < occurrences(was) || (occurrences(now) === occurrences(was) && excess(now) < excess(was))));
+  const allowed = `${was.check}: changed or removed measured finding ${signature}`;
+  return { changed, differences: changed ? differences.filter((reason) => reason !== allowed) : differences };
+}
+
+// The site check for a measured target: the candidate's re-evaluation of the
+// pass changes the target as measuredTargetDifferences allows and leaves every
+// other finding and coverage entry as compareToolsCorpus reads them.
 function measuredTargetOutcome(base, candidate, target) {
   const { signature, check } = target;
-  const now = candidate.findings.find((f) => f.signature === signature);
-  const changed = !now || (now.measured !== false && (occurrences(now) < occurrences(target) || (occurrences(now) === occurrences(target) && excess(now) < excess(target))));
-  const collateral = compareToolsCorpus(base, candidate).filter((reason) => reason !== `${check}: changed or removed measured finding ${signature}`);
+  const { changed, differences: collateral } = measuredTargetDifferences(base, candidate, signature);
   const reason = !changed ? 'measured target is unchanged' : collateral.length ? `measured target changed with other differences: ${collateral.join('; ')}` : null;
-  return { pass: !reason, check, measured: true, ...(reason ? { reason } : {}), ...(collateral.length ? { differences: collateral } : {}) };
+  return { pass: !reason, check, measured: true, ...(reason ? { reason } : {}), ...(changed && collateral.length ? { differences: collateral } : {}) };
 }
 
 export function toolsSiteOutcome(base, candidate, signature) {
@@ -164,6 +176,9 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       site = toolsSiteOutcome(pass, evaluate(tree, args, privateGateEnv(scratch), path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock')), signature);
       if (!site.pass) return { pass: false, site, corpus: [] };
     }
+    // A measured target's allowed change holds on every corpus site, as on the
+    // pass; any other difference, or the target growing, still counts.
+    const target = site?.measured ? signature : null;
     const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ site: name, capture, wp, url, sourceUrl, dir, env }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
       // The base tree's nth evaluation of this site, from baseCache when saved.
@@ -176,7 +191,7 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       };
       const before = baseRun(1);
       const after = evaluate(tree, args, env);
-      const differences = compareToolsCorpus(before, after);
+      const differences = target ? measuredTargetDifferences(before, after, target).differences : compareToolsCorpus(before, after);
       if (!differences.length) return { differences, flaky: [], preexisting: [] };
       // A finding near its threshold appears in one evaluation and not the next
       // (on the Lab, agency's visual-parity region did, with no check code

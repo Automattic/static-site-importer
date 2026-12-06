@@ -226,6 +226,57 @@ export async function checkImport(inputs) {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// SSI#3665: for a measured target, the corpus replay allows the target's change
+// in the allowed direction on every corpus site, as the site check does on the
+// pass. The pass's own site is in the corpus; any other difference still fails.
+for (const [name, corpusAfter, pass, gate = 'measured'] of [
+  ['corpus target removed', [other], true],
+  ['corpus target with fewer occurrences', [{ ...wrong, occurrences: [wrong.occurrences[1]] }, other], true],
+  ['corpus target with a smaller count', [{ ...wrong, occurrences: [{ ...wrong.occurrences[0], evidence: { count: 1 } }, wrong.occurrences[1]] }, other], true],
+  ['corpus target unchanged', [wrong, other], true],
+  ['corpus target grows', [{ ...wrong, occurrences: [...wrong.occurrences, { route: '/', width: 1280 }] }, other], false],
+  ['corpus target turned unmeasured', [{ ...wrong, measured: false }, other], false],
+  ['corpus target removed and another finding removed', [], false],
+  ['corpus target removed with a new finding', [other, over], false],
+  ['corpus target unchanged and another finding changed', [wrong, { ...other, occurrences: [] }], false],
+  ['corpus-only gate: target removed is a difference', [other], false, 'corpus'],
+]) test(`tools gate, measured target: ${name}`, async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { toolsGate } = await import('../gates/tools.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-measured-target-'));
+  const passUrl = 'https://sdnunca.example', corpusUrl = 'https://sdnunca.example/corpus';
+  // Each tree reports findings by the source URL it evaluates: the pass (site
+  // check) or the corpus site (replay).
+  const tree = (name, byUrl) => {
+    const dir = path.join(root, name, 'lab', 'import-loop');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
+export async function checkImport(inputs) {
+  fs.mkdirSync(inputs.out, { recursive: true });
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(byUrl)}[inputs.url], coverage: [] }));
+}\n`);
+    return path.join(root, name);
+  };
+  const base = tree('base', { [passUrl]: [wrong, other], [corpusUrl]: [wrong, other] });
+  const candidate = tree('candidate', { [passUrl]: [other], [corpusUrl]: corpusAfter });
+  fs.mkdirSync(path.join(root, 'pass-site'));
+  fs.mkdirSync(path.join(root, 'capture'));
+  const findings = path.join(root, 'findings.json');
+  fs.writeFileSync(findings, JSON.stringify({ site: path.join(root, 'pass-site'), url: passUrl, wp_url: 'http://localhost', findings: [wrong, other], coverage: [] }));
+  const replay = async (mode, args, evaluate) => {
+    const dir = fs.mkdtempSync(path.join(root, 'site-'));
+    return { sites: [{ site: 'sdnunca', unmeasured: [], evaluation: await evaluate({ site: 'sdnunca', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: corpusUrl, dir, env: process.env }) }] };
+  };
+  try {
+    const site = gate === 'measured' ? { findings, capture: path.join(root, 'capture'), out: path.join(root, 'site-check') } : {};
+    const result = await toolsGate({ base, candidate, corpus: root, transformer: root, signature: wrong.signature, replay, ...site });
+    if (gate === 'measured') assert.deepEqual(result.site, { pass: true, check: wrong.check, measured: true });
+    assert.equal(result.pass, pass, JSON.stringify(result));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 // The release archive export-ignores lab/: merging a tools head writes every
 // tools path, lab/import-loop and lib/, from the merged tree.
 test('merge-onto writes every loop tools path of a merged head', async () => {
