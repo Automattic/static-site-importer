@@ -509,7 +509,12 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   triage confirms it and lands it through `confirm.mjs` and
   `homeboy agent-task ship`, the same landing path as every fix. This happens
   once per fix head; without such a fix the chain stays stopped;
-- retries once a chain whose pass failed or ran out of budget;
+- retries once a chain whose pass failed or ran out of budget, including a
+  relaunch that stopped before its first score. The retry is keyed by the
+  chain's slug, so a chain whose retried relaunch also fails (a new instance
+  of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
+  was stopped on purpose and is never retried, scored or not: the chain is
+  held as stopped and reported once;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is

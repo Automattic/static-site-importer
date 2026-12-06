@@ -48,6 +48,9 @@ import { costSummary, formatCost } from './cost.mjs';
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'budget_exhausted']);
 const FAILED = new Set(['failed', 'budget_exhausted']);
+// A cancelled pass was stopped on purpose; a failed or exhausted one by
+// mechanics. Only the latter is retried, scored or not.
+export const stoppedOnPurpose = (tail) => tail?.status === 'cancelled';
 const LOOP_NOTES = [COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE];
 export const isGuidance = (body = '') => !LOOP_NOTES.some((marker) => body.startsWith(marker)) && !body.includes('<!-- import-loop:');
 export const STRIKES = 2;
@@ -63,9 +66,11 @@ export const STRIKES = 2;
 export function decide({ site, chain, pending, changes = [], guided = false, tooled = false, fixes = [], memory = {} }) {
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
+    if (stoppedOnPurpose(pending.tail)) return { action: 'report', key: `${pending.slug}:${pending.tail.instance}:stopped`, message: `${site}: ${pending.slug} was cancelled before its first score (${pending.tail.instance}). Stopped on purpose; not retrying.`, state: memory };
     const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
-    if (memory.retried && memory.retried === (pending.tail?.instance ?? 'none')) return { action: 'report', key: `${pending.slug}:unscored`, message: `${site}: ${failure} again after a retry. Mechanics failure; not retrying.`, state: memory };
-    return { action: 'launch', slug: pending.slug, message: `${site}: ${failure}. Mechanics failure; retrying once.`, state: { ...memory, retried: pending.tail?.instance ?? 'none' } };
+    // Keyed by slug: the retry launches a new instance of the same chain.
+    if (memory.retried === pending.slug) return { action: 'report', key: `${pending.slug}:unscored`, message: `${site}: ${failure} again after a retry. Mechanics failure; not retrying.`, state: memory };
+    return { action: 'launch', slug: pending.slug, message: `${site}: ${failure}. Mechanics failure; retrying once.`, state: { ...memory, retried: pending.slug } };
   }
   if (!chain) return { action: 'none' };
   const { slug, n, last, tail } = chain;
@@ -85,12 +90,11 @@ export function decide({ site, chain, pending, changes = [], guided = false, too
       state: { ...state, strikes: 0, landing: [...(state.landing ?? []), ...landing.map((fix) => `${fix.pr}@${fix.head}`)].slice(-50), launched: next, before: pick(last) } };
   }
   if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues (a merged loop tools fix that links one counts)${measured(last) ? '' : ' or any loop tools change'} lifts the halt.`, state };
-  // A cancelled chain was stopped on purpose; a failed or exhausted one by mechanics.
-  const failed = tail && FAILED.has(tail.status) && tail.instance !== state.retried;
+  const failed = tail && !stoppedOnPurpose(tail) && FAILED.has(tail.status) && slug !== state.retried;
   if (changes.length || failed) {
     const next = `${site}-s${n + 1}`;
     const why = [...changes, ...(failed ? [`pass ${tail.instance} ended ${tail.status} (mechanics failure)`] : [])];
-    return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${slug} stopped at ${summary(last)}; since then: ${why.join('; ')}.`, state: { ...state, launched: next, before: pick(last), ...(failed ? { retried: tail.instance } : {}) } };
+    return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${slug} stopped at ${summary(last)}; since then: ${why.join('; ')}.`, state: { ...state, launched: next, before: pick(last), ...(failed ? { retried: slug } : {}) } };
   }
   return { action: 'report', key: `${slug}:${tail?.instance ?? last.instance}:stopped`, message: `${site}: ${slug} stopped at ${summary(last)}; nothing it depends on has changed since ${last.at}. Waiting for a fix, a release or guidance.`, state };
 }

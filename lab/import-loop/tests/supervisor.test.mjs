@@ -11,7 +11,8 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     ['stopped, nothing changed', { chain: chain() }, 'report'],
     ['a tracked issue changed', { chain: chain(), changes: ['x closed'] }, 'launch', 's-s19'],
     ['a pass failed on mechanics', { chain: chain({}, { instance: 'wf-b', status: 'failed' }) }, 'launch', 's-s19'],
-    ['the same failure, already retried', { chain: chain({}, { instance: 'wf-b', status: 'failed' }), memory: { retried: 'wf-b' } }, 'report'],
+    ['the same failure, already retried', { chain: chain({}, { instance: 'wf-b', status: 'failed' }), memory: { retried: 's-s18' } }, 'report'],
+    ['a retry of an earlier chain does not use up this chain\'s retry', { chain: chain({}, { instance: 'wf-b', status: 'failed' }), memory: { retried: 's-s17' } }, 'launch', 's-s19'],
     ['cancelled on purpose', { chain: chain({}, { instance: 'wf-b', status: 'cancelled' }) }, 'report'],
     ['solved', { chain: chain({ solved: true, blocker_count: 0 }), changes: ['x closed'] }, 'report'],
     ['a relaunch that reduced blockers', { chain: chain({ occurrences: 12 }), changes: ['x closed'], memory: { ...relaunched, strikes: 1 } }, 'launch', 's-s19', 0],
@@ -25,7 +26,12 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     ['an unrelated tools change keeps a measured halt', { chain: chain(), changes: ['loop tools changed (abc)'], tooled: true, memory: { strikes: 2 } }, 'report', undefined, 2],
     ['a tools change on an unmeasured, halted site relaunches', { chain: chain({ blocker_count: null }), changes: ['loop tools changed (abc)'], tooled: true, memory: { strikes: 2 } }, 'launch', 's-s19', 0],
     ['a launch that never scored is retried once', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19' } }, 'launch', 's-s19'],
-    ['and then reported', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19', retried: 'wf-c' } }, 'report'],
+    ['and then reported', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19', retried: 's-s19' } }, 'report'],
+    ['the relaunched instance of a retried chain failing again is reported', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-d', status: 'failed' } }, memory: { launched: 's-s19', instance: 'wf-d', retried: 's-s19' } }, 'report'],
+    ['a pending chain is retried even after a scored chain\'s retry', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19', retried: 's-s18' } }, 'launch', 's-s19'],
+    ['a launch cancelled before it scored is held as stopped', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s19' } }, 'report'],
+    ['a launch cancelled before any chain scored is held as stopped', { chain: null, pending: { slug: 's-s0', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s0' } }, 'report'],
+    ['a launch that ran out of budget before it scored is retried once', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'budget_exhausted' } }, memory: { launched: 's-s19' } }, 'launch', 's-s19'],
   ]) {
     const decision = decide({ site: 's', ...input });
     assert.equal(decision.action, action, name);
