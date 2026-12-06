@@ -147,11 +147,26 @@ final class Static_Site_Importer_Woo_Routes {
 		return $destination;
 	}
 
-	/** Add the native shop route when the plan materialized products. */
+	/**
+	 * Leave store page types to the commerce scorecard's template_coverage:
+	 * the theme scorecard's template hierarchy drops product pages, product
+	 * taxonomy archives and the shop page, so each is graded once.
+	 *
+	 * @param array<string,mixed> $plan      Theme scorecard site plan.
+	 * @param array<int,string>   $types     Plan post types.
+	 * @param callable            $page_path Page id => site path.
+	 * @return array<string,mixed>
+	 */
 	public static function scorecard( array $plan, array $types, callable $page_path ): array {
-		if ( function_exists( 'get_option' ) && in_array( 'product', $types, true ) ) {
-			$plan['shop'] = $page_path( get_option( 'woocommerce_shop_page_id' ) );
-		}
+		$shop             = function_exists( 'get_option' ) ? $page_path( get_option( 'woocommerce_shop_page_id' ) ) : null;
+		$shop             = is_string( $shop ) && '' !== trim( $shop, '/' ) ? trim( $shop, '/' ) : null;
+		$plan['pages']    = array_values(
+			array_filter(
+				$plan['pages'] ?? array(),
+				static fn( array $page ): bool => 'product' !== ( $page['post_type'] ?? '' ) && ( null === $shop || trim( (string) preg_replace( '~(^|/)index\.html$~', '/', (string) $page['route'] ), '/' ) !== $shop )
+			)
+		);
+		$plan['archives'] = array_values( array_filter( $plan['archives'] ?? array(), static fn( array $archive ): bool => ! in_array( $archive['taxonomy'] ?? '', array( 'product_cat', 'product_tag', 'product_brand' ), true ) ) );
 		return $plan;
 	}
 }

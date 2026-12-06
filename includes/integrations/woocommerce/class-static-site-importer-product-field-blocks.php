@@ -39,7 +39,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				$name = 'woocommerce/product-price';
 				// WooCommerce saves no markup in either context; without one it
 				// expects an `is-loading` wrapper and rejects the dynamic block.
-				$own = $loop ? array( 'isDescendentOfQueryLoop' => true ) : array( 'isDescendentOfSingleProductTemplate' => true );
+				$own = ( $loop ? array( 'isDescendentOfQueryLoop' => true ) : array( 'isDescendentOfSingleProductTemplate' => true ) ) + self::inline_price_class( $node );
 				break;
 			case 'description':
 				if ( $loop ) {
@@ -55,6 +55,36 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				return null;
 		}
 		return self::dynamic_block( $name, self::presentation_attrs( $node['attrs'] ?? array(), $own ) );
+	}
+
+	/**
+	 * Keep the typography of a price drawn by one styled inline element.
+	 *
+	 * A source price is often a styled `<span>` inside an unstyled carrier
+	 * paragraph. The dynamic price renders no saved markup, so the element's
+	 * classes move to the block wrapper, which the price text inherits.
+	 *
+	 * @param array $node Parsed price block.
+	 * @return array{className?: string}
+	 */
+	private static function inline_price_class( array $node ): array {
+		$html = trim( (string) ( $node['innerHTML'] ?? '' ) );
+		if ( ! empty( $node['innerBlocks'] ) || ! preg_match( '/^<(p|div|h[1-6])\b[^>]*>\s*<(span|mark|strong|b|em|small)\b[^>]*>[^<]*<\/\2>\s*<\/\1>$/i', $html ) ) {
+			return array();
+		}
+		$tags = new WP_HTML_Tag_Processor( $html );
+		$tags->next_tag();
+		$tags->next_tag();
+		$inline = array();
+		foreach ( $tags->class_list() as $class ) {
+			$inline[] = $class;
+		}
+		if ( ! $inline ) {
+			return array();
+		}
+		$own     = preg_split( '/\s+/', (string) ( $node['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		$classes = array_values( array_unique( array_merge( false === $own ? array() : $own, $inline ) ) );
+		return array( 'className' => implode( ' ', $classes ) );
 	}
 
 	/**

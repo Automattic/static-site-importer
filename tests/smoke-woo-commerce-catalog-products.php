@@ -96,7 +96,7 @@ $catalog = array(
 			'available'     => true,
 		),
 		array(
-			'source_url'    => 'https://shop.example/products/collar-luna',
+			'source_url'    => 'https://shop.example/shop/p/collar-luna?variant=3',
 			'name'          => 'Collar Luna',
 			'slug'          => 'collar-luna',
 			'price'         => '22.50',
@@ -184,6 +184,13 @@ foreach ( $GLOBALS['saved_products'] as $id => $product ) {
 	$by_slug[ $product->data['set_slug'] ] = array( $id, $product->data );
 }
 $assert( array( 'aretes-mariposa', 'collar-luna' ) === array_keys( $by_slug ), 'Every catalog product seeds once, captured on a page or not.', array_keys( $by_slug ) );
+$seeded_routes = array();
+foreach ( $result['reports'] as $report ) {
+	foreach ( $report['products'] ?? array() as $row ) {
+		$seeded_routes[ $row['slug'] ?? '' ] = $row['source_route'] ?? null;
+	}
+}
+$assert( array( 'aretes-mariposa' => '/products/aretes-mariposa', 'collar-luna' => '/shop/p/collar-luna' ) === $seeded_routes, 'Each seeded product keeps its catalog source URL path as its source route.', $seeded_routes );
 $assert( 'EUR' === get_woocommerce_currency(), 'The catalog currency becomes the store currency over the page\'s JSON-LD USD.' );
 $categories = static fn( string $slug ): array => wp_get_post_terms( $by_slug[ $slug ][0], 'product_cat' );
 $assert( array( 'Aretes' ) === $categories( 'aretes-mariposa' ) && array( 'Collares' ) === $categories( 'collar-luna' ), 'Catalog categories become product_cat terms.' );

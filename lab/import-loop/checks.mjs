@@ -78,7 +78,7 @@ export const scorecardFindings = (importReport) => (importReport?.finding_packet
 // WooCommerce module) writes one finding packet per failing check, type
 // `commerce_scorecard_check`; each is a finding `commerce_scorecard_<check>`
 // owned by SSI, which writes the store. Every commerce check is a blocker;
-// operator_readiness (store setup, not import quality) will be advisory.
+// operator_readiness (store setup, not import quality) is advisory.
 export const commerceScorecardFindings = (importReport) => (importReport?.finding_packets?.packets || [])
   .filter((packet) => packet?.type === 'commerce_scorecard_check')
   .map((packet) => {
