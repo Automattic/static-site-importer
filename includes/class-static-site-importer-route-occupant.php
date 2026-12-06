@@ -62,9 +62,11 @@ final class Static_Site_Importer_Route_Occupant {
 	 * @param string $path Home-relative source path.
 	 * @param int    $post_id Destination post ID, if any.
 	 * @param array  $date_query Previously stored date queries can keep their own path.
+	 * @param bool   $exact_only Count only an exact or canonical core route as native, never core's
+	 *                           404 slug guess (a prefix fallback a filter can turn off).
 	 * @return array{diagnostic:array}|array{native:bool}
 	 */
-	public static function source_claim( string $path, int $post_id = 0, array $date_query = array() ): array {
+	public static function source_claim( string $path, int $post_id = 0, array $date_query = array(), bool $exact_only = false ): array {
 		global $wp_rewrite;
 		$first_segment = static fn( string $value ): string => explode( '/', strtolower( trim( rawurldecode( $value ), '/' ) ), 2 )[0];
 		$segment       = $first_segment( $path );
@@ -94,7 +96,7 @@ final class Static_Site_Importer_Route_Occupant {
 			return array( 'diagnostic' => self::claim_diagnostic( $path, 'source_route_reserved', 'WordPress reserves this source path.' ) );
 		}
 
-		$core = self::core_route( $path, $post_id, $date_query );
+		$core = self::core_route( $path, $post_id, $date_query, $exact_only );
 		$id   = $core['id'];
 		if ( $id <= 0 && function_exists( 'sanitize_title_for_query' ) && function_exists( 'get_posts' ) && function_exists( 'get_page_uri' ) ) {
 			$id = (int) ( self::published_route_owner( $path )->ID ?? 0 );
@@ -126,9 +128,10 @@ final class Static_Site_Importer_Route_Occupant {
 	 * @param string $path Home-relative request path.
 	 * @param int    $post_id Destination post ID, if any.
 	 * @param array  $date_query Requested date archive query, if any.
+	 * @param bool   $exact_only Ignore core's 404 slug guess.
 	 * @return array{id:int,occupied:bool,canonical_id:int}
 	 */
-	private static function core_route( string $path, int $post_id, array $date_query ): array {
+	private static function core_route( string $path, int $post_id, array $date_query, bool $exact_only = false ): array {
 		if ( ! class_exists( 'WP' ) || ! class_exists( 'WP_Query' ) ) {
 			// Prefix checks already ran; resolve singular URLs if that API is available.
 			return array(
@@ -191,9 +194,18 @@ final class Static_Site_Importer_Route_Occupant {
 			$occupied = ! $query->is_404() && ! $query->is_singular() && ! $own_date && ( '' !== $rule || '/' === $path );
 			// Loose core 404 guesses are not occupants; they only let us omit a
 			// redirect when core already sends the request to the intended post.
-			$redirect = $post_id > 0 ? redirect_canonical( $url, false ) : false;
-			if ( $post_id > 0 && ! $redirect && $query->is_404() ) {
-				$redirect = redirect_guess_404_permalink();
+			if ( $exact_only ) {
+				add_filter( 'do_redirect_guess_404_permalink', '__return_false', PHP_INT_MAX );
+			}
+			try {
+				$redirect = $post_id > 0 ? redirect_canonical( $url, false ) : false;
+				if ( $post_id > 0 && ! $redirect && $query->is_404() && ! $exact_only ) {
+					$redirect = redirect_guess_404_permalink();
+				}
+			} finally {
+				if ( $exact_only ) {
+					remove_filter( 'do_redirect_guess_404_permalink', '__return_false', PHP_INT_MAX );
+				}
 			}
 			return array(
 				'id'           => 0 < $id ? $id : (int) url_to_postid( $url ),
