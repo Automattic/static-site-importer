@@ -108,10 +108,37 @@
       ]
     },
     {
+      "id": "import_failed",
+      "needs": ["import"],
+      "timeout": "6h",
+      "when": {
+        "step": "import",
+        "output": "/imported",
+        "equals": false
+      },
+      "retry": { "max": 2, "on": ["failed", "timed_out"], "backoff": "2m" },
+      "exec": {
+        "program": "node",
+        "cwd": "{{steps.tools.output/dir}}",
+        "args": [
+          "import-failure.mjs",
+          "route",
+          "--failure", "{{steps.import.output/failure}}",
+          "--runs", "{{inputs.runs_dir}}",
+          "--blocks-engine", "{{inputs.blocks_engine}}"
+        ]
+      }
+    },
+    {
       "id": "evaluate",
       "needs": [
         "import"
       ],
+      "when": {
+        "step": "import",
+        "output": "/imported",
+        "equals": true
+      },
       "timeout": "270m",
       "retry": {
         "max": 2,
@@ -351,7 +378,8 @@
       "id": "score",
       "needs": [
         "confirm",
-        "confirm_uncooked"
+        "confirm_uncooked",
+        "import_failed"
       ],
       "always": true,
       "capacity": "none",
