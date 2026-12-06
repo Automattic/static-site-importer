@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from '../canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from '../canvas-parity.mjs';
 
 const el = (text, tag = 'P', color = 'rgb(0, 0, 0)') => ({ text, tag, color, font: 'Inter' });
 
@@ -39,4 +39,25 @@ test('template parts count as rendered only once each has blocks', () => {
     blocks.b.innerBlocks.push({});
     assert.equal(templatePartsRendered(), true);
   } finally { delete globalThis.window; }
+});
+
+// Issue #3649: a `<label for>` the engine lowers to a core paragraph shows as
+// `<p>` in the editor and is published back as `<label>` on the front end.
+// Same text, color and font: the visitor sees the same label.
+test('an editor paragraph published as a label matches the front-end label', () => {
+  const editor = [el('Search a reference'), el('Format')];
+  const frontend = [el('Search a reference', 'LABEL'), el('Format', 'LABEL')];
+  assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+  assert.deepEqual(canvasParityMismatches([el('Format', 'P', 'rgb(1, 2, 3)')], frontend), [el('Format', 'P', 'rgb(1, 2, 3)')]);
+  assert.deepEqual(canvasParityMismatches([el('Format', 'H2')], frontend), [el('Format', 'H2')]);
+});
+
+test('labels are sampled with headings, paragraphs and figure images', () => {
+  const nodes = [];
+  const root = { querySelectorAll: (selector) => { nodes.push(selector); return [{ tagName: 'LABEL', textContent: ' Format ', getBoundingClientRect: () => ({ width: 282 }) }]; } };
+  globalThis.getComputedStyle = () => ({ color: 'rgb(25, 43, 43)', fontFamily: 'Arial' });
+  try {
+    assert.deepEqual(sampleCanvas(root), [{ text: 'Format', tag: 'LABEL', color: 'rgb(25, 43, 43)', font: 'Arial' }]);
+    assert.ok(nodes[0].split(',').includes('label'));
+  } finally { delete globalThis.getComputedStyle; }
 });
