@@ -251,6 +251,13 @@ Cook outcomes from the scoreboards, and the measured base SHAs. The ordered
 rules in `decide.mjs` choose one action per blocker; the shell carries out that
 choice and writes the existing `triage.json` contract.
 
+`triage.json` records `tools_base`, the git checkout of the pinned tools that
+triage runs from. Triage stages a copy of those tools for the Cook gates and
+confirm (`gate-tools`), and that copy is not a git checkout, so confirm reads
+the pinned tools commit from `tools_base` (`git -C <tools_base> rev-parse
+HEAD`) and merges each tools head onto it. The staged copy stays the code
+confirm runs.
+
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins over a completed bisect attribution. Otherwise the
 existing issue owns the default route and a site-scoped design decision can
@@ -401,6 +408,14 @@ homeboy runs show <instance>
 ```
 
 ### The `confirm` step: `confirm.mjs`
+
+Confirm runs from triage's staged `gate-tools` copy. A tools-lane head that
+triage did not already check at that head is merged onto the commit of
+`triage.json` `tools_base`; a `triage.json` without `tools_base` leaves the head
+unconfirmed instead of refuting it. `confirm.json` `progress` is triage's
+`progress`, copied from the pass's evaluation (`--before`, the previous
+`-pN-eval`): on a pass with no previous evaluation every blocker is listed as
+regressed from `before: 0`.
 
 With `--merge 1`, confirm batches confirmed PRs still at the checked head
 through `homeboy agent-task ship`. Each `--child`
