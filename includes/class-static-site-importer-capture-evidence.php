@@ -54,6 +54,23 @@ final class Static_Site_Importer_Capture_Evidence {
 	public const MEMBER_LOGIN_CLASS_PREFIX = 'data-blocks-engine-capture-member-login-';
 
 	/**
+	 * A selector without its zero-specificity device-document gates.
+	 *
+	 * A device capture scopes every rule of a device stylesheet behind
+	 * `:where([data-blocks-engine-capture-device-document="desktop"])`, which
+	 * the imported document keeps on its device wrapper. The gate says which
+	 * document a rule belongs to, not which element it styles, so
+	 * `:where([…="desktop"]) .paint` owns the same subject as `.paint`.
+	 *
+	 * @param string $selector One selector from a rule's selector list.
+	 * @return string
+	 */
+	public static function without_device_document_gate( string $selector ): string {
+		$predicate = '\\[\\s*' . preg_quote( self::DEVICE_DOCUMENT, '/' ) . '\\s*=\\s*(?:"[^"\\r\\n]*"|\'[^\'\\r\\n]*\')\\s*\\]';
+		return trim( (string) preg_replace( '/:where\\(\\s*' . $predicate . '(?:\\s*,\\s*' . $predicate . ')*\\s*\\)\\s*/i', '', $selector ) );
+	}
+
+	/**
 	 * Inline every name this holder defines into PHP source as a literal.
 	 *
 	 * Generated themes and companion plugins carry their own copy of a runtime
