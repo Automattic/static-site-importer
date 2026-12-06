@@ -52,6 +52,13 @@ final class Static_Site_Importer_Redirection_Materializer {
 		}
 		if ( ! empty( $args['source_route_aliases'] ) || ! empty( $args['product_categories'] ) || ! empty( $args['product_brands'] ) ) {
 			return true; }
+		// Seeded products keep their source route (`/products/<handle>`), which
+		// rarely equals the store's native permalink.
+		foreach ( $plan['runtime_declarations'] ?? array() as $declaration ) {
+			if ( is_array( $declaration ) && 'entity_collection' === ( $declaration['kind'] ?? '' ) && 'products' === ( $declaration['type'] ?? '' ) ) {
+				return true;
+			}
+		}
 		foreach ( $plan['pages'] ?? array() as $page ) {
 			// The plan route predicts native page ancestry. Provider-owned pages
 			// may instead land at a provider permalink after commitment.
@@ -299,6 +306,20 @@ final class Static_Site_Importer_Redirection_Materializer {
 				}
 			}
 		}
+		// A seeded product's source route reaches its native permalink, so the
+		// old product URL keeps working (`/products/<handle>` to
+		// `/product/<slug>/`). The product owns its canonical identity even
+		// when a captured page document claimed the same route.
+		foreach ( self::seeded_entity_routes( $receipt ) as $from => $id ) {
+			$target = get_permalink( $id );
+			if ( ! is_string( $target ) || '' === $target ) {
+				continue;
+			}
+			$result = self::add_route( $routes, $diagnostics, $from, $target, $home_path, $id, true );
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+		}
 		// A store's declared category and brand listings that no committed
 		// document claims resolve to their seeded archives, so the old store
 		// URLs keep working (BigCommerce `/categories/storage.html`).
@@ -329,6 +350,28 @@ final class Static_Site_Importer_Redirection_Materializer {
 			}
 		}
 		ksort( $routes, SORT_STRING );
+		return $routes;
+	}
+
+	/**
+	 * Source routes of entities a provider seeded, from the committed entity
+	 * reports: each `products` row with a native id and its `source_route`.
+	 *
+	 * @param array<string,mixed> $receipt Materialized receipt.
+	 * @return array<string,int> Source route => native post id.
+	 */
+	private static function seeded_entity_routes( array $receipt ): array {
+		$routes  = array();
+		$reports = $receipt['completed']['runtime_declarations']['entities'] ?? array();
+		foreach ( is_array( $reports ) ? $reports : array() as $report ) {
+			foreach ( is_array( $report['products'] ?? null ) ? $report['products'] : array() as $row ) {
+				$id    = (int) ( $row['id'] ?? 0 );
+				$route = is_string( $row['source_route'] ?? null ) ? $row['source_route'] : '';
+				if ( $id > 0 && '' !== trim( $route, '/' ) && in_array( $row['status'] ?? '', array( 'created', 'updated' ), true ) ) {
+					$routes[ $route ] = $id;
+				}
+			}
+		}
 		return $routes;
 	}
 
@@ -377,14 +420,16 @@ final class Static_Site_Importer_Redirection_Materializer {
 	}
 
 	/** Apply the same canonical source and collision checks to every native entity. */
-	private static function add_route( array &$routes, array &$diagnostics, string $from, string $target, string $home_path, int $post_id = 0 ) {
+	private static function add_route( array &$routes, array &$diagnostics, string $from, string $target, string $home_path, int $post_id = 0, bool $owns_identity = false ) {
 		$from         = '/' . ltrim( self::canonical_source_route( $from ), '/' );
 		$request_path = $home_path . $from;
 		$target_path  = rawurldecode( (string) wp_parse_url( $target, PHP_URL_PATH ) );
 		if ( trim( $request_path, '/' ) === trim( $target_path, '/' ) ) {
 			return true;
 		}
-		$claim = Static_Site_Importer_Route_Occupant::source_claim( $from, $post_id );
+		// A seeded entity's source route needs a rule even when core's 404 slug
+		// guess happens to reach it: the guess is a fallback, not a mapping.
+		$claim = Static_Site_Importer_Route_Occupant::source_claim( $from, $post_id, array(), $owns_identity );
 		if ( isset( $claim['diagnostic'] ) ) {
 			$diagnostics[ $from ] = $claim['diagnostic'];
 			return true;
@@ -392,7 +437,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 		if ( $claim['native'] ) {
 			return true;
 		}
-		if ( isset( $routes[ $request_path ] ) && $routes[ $request_path ] !== $target ) {
+		if ( isset( $routes[ $request_path ] ) && $routes[ $request_path ] !== $target && ! $owns_identity ) {
 			return new WP_Error( 'static_site_importer_redirect_ambiguous', 'More than one destination claims a source route.', array( 'source_route' => $request_path ) );
 		}
 		$routes[ $request_path ] = $target;

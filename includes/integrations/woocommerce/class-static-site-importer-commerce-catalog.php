@@ -169,10 +169,14 @@ final class Static_Site_Importer_Commerce_Catalog {
 	public static function product_rows( array $products, array $image_paths = array() ): array {
 		$rows = array();
 		foreach ( $products as $product ) {
-			$row     = array(
+			$row   = array(
 				'name' => (string) ( $product['name'] ?? '' ),
 				'slug' => (string) ( $product['slug'] ?? '' ),
 			);
+			$route = self::source_route( (string) ( $product['source_url'] ?? '' ), $row['slug'] );
+			if ( '' !== $route ) {
+				$row['source_route'] = $route;
+			}
 			$regular = $product['regular_price'] ?? null;
 			$regular = null !== $regular ? $regular : ( $product['price'] ?? null );
 			if ( null !== $regular ) {
@@ -209,6 +213,24 @@ final class Static_Site_Importer_Commerce_Catalog {
 			$rows[] = $row;
 		}
 		return $rows;
+	}
+
+	/**
+	 * The product's own source URL path, when its last segment is the
+	 * product's slug (`/products/<handle>`, `/shop/p/<handle>`). Otherwise the
+	 * URL names the listing the product was read from and is not its route.
+	 *
+	 * @param string $url  Catalog `source_url`.
+	 * @param string $slug Catalog slug.
+	 */
+	private static function source_route( string $url, string $slug ): string {
+		$path     = (string) preg_replace( '~^[a-z][a-z0-9+.-]*://[^/]*|[?#].*$~is', '', $url );
+		$segments = explode( '/', trim( $path, '/' ) );
+		$last     = strtolower( rawurldecode( (string) end( $segments ) ) );
+		if ( '' === $slug || '' === $last || strtolower( rawurldecode( $slug ) ) !== $last || ! str_starts_with( $path, '/' ) ) {
+			return '';
+		}
+		return '/' . trim( $path, '/' );
 	}
 
 	/**
