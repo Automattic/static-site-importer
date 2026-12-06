@@ -96,9 +96,14 @@ test('a regression the head repeats while trunk stays put fails the head', async
   assert.deepEqual(status, { state: 'failure', description: 'worse on sdnunca (1)' });
 });
 
-test('a regression trunk also shows on recheck is flicker in the baseline', async () => {
+test('a regression trunk also shows on recheck is pre-existing on trunk, not flaky', async () => {
   const { status } = await fixtureCheck([report(['/@390', '/@768']), { sites: [{ site: 'sdnunca', regressions: ['/@390', '/@768'] }] }, { sites: [{ site: 'sdnunca', regressions: ['/@768'] }] }]);
-  assert.deepEqual(status, { state: 'failure', description: 'worse on sdnunca (1) (1 flaky: sdnunca)' });
+  assert.deepEqual(status, { state: 'failure', description: 'worse on sdnunca (1) (1 pre-existing on trunk: sdnunca)' });
+});
+
+test('a cell that flips and one trunk shows too are both counted, and neither fails the head', async () => {
+  const { status } = await fixtureCheck([report(['/@390', '/@768']), { sites: [{ site: 'sdnunca', regressions: ['/@768'] }] }, { sites: [{ site: 'sdnunca', regressions: ['/@768'] }] }]);
+  assert.deepEqual(status, { state: 'success', description: 'no regression on 2 corpus sites (1 flaky: sdnunca; 1 pre-existing on trunk: sdnunca)' });
 });
 
 test('a baseline that measures no site errors every head and is announced once, with the reason', async () => {

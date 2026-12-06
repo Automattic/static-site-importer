@@ -5,7 +5,8 @@
 // pull requests and posts the verdict as the commit status
 // `import-loop/corpus`. Run it on a cadence (corpus-pr.json) on the machine
 // that holds the corpus; each head is measured once, and a regressed cell is
-// rechecked on the head and its trunk baseline so flicker is reported as flaky.
+// rechecked on the head and its trunk baseline so flicker is reported as flaky
+// and a cell trunk shows too as pre-existing on trunk.
 // Tools heads share the base tree's evaluations, and each starts only while
 // its estimated wall time fits --budget-minutes; the rest wait for a later run.
 //
@@ -147,6 +148,9 @@ async function main() {
         const flaky = result.corpus.filter((r) => r.flaky.length).map((r) => ({ site: r.site, cells: r.flaky }));
         if (flaky.length) head.verdict.flaky = [...(head.verdict.flaky || []), ...flaky];
         for (const { site, cells } of flaky) log(head.key, `tools ${site} flaky:`, cells.join('; '));
+        const preexisting = result.corpus.filter((r) => r.preexisting?.length).map((r) => ({ site: r.site, cells: r.preexisting }));
+        if (preexisting.length) head.verdict.preexisting = [...(head.verdict.preexisting || []), ...preexisting];
+        for (const { site, cells } of preexisting) log(head.key, `tools ${site} pre-existing on trunk:`, cells.join('; '));
         for (const r of result.corpus.filter((r) => r.errors.length)) head.verdict.reasons.push(`${r.site}: ${r.errors.join('; ')}`);
         head.toolsSites = result.corpus.map((r) => r.site);
         if (!result.pass && !head.verdict.failing.length && !head.verdict.reasons.length) head.verdict.reasons.push('tools gate did not measure the corpus');
