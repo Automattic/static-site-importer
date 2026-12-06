@@ -33,6 +33,31 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	/** Add-to-cart wording in the languages the corpus sells in (heuristic). */
 	private const ADD_TO_CART = '/(?:add to (?:cart|bag|basket)|buy now|añadir|agregar al carrito|comprar|ajouter au panier|in den warenkorb|aggiungi al carrello|adicionar ao carrinho|in winkelwagen)/iu';
 
+	/**
+	 * Words that label a price rather than say something about it, in the
+	 * languages the corpus sells in ("Sale price", "From", "Desde"). A text
+	 * left with at most PRODUCT_TEXT_RESIDUE other words once its price
+	 * figures, a product name and these labels are removed is a product
+	 * field, not prose that mentions one.
+	 */
+	private const PRICE_LABELS = array( 'price', 'prices', 'sale', 'regular', 'original', 'current', 'from', 'to', 'was', 'now', 'only', 'each', 'unit', 'per', 'precio', 'oferta', 'desde', 'de', 'a', 'prix', 'dès', 'des', 'ab', 'preis', 'prezzo', 'da', 'preço', 'por', 'van', 'voor', 'vanaf', 'prijs' );
+
+	/** Other words a product field's text may hold (see PRICE_LABELS). */
+	private const PRODUCT_TEXT_RESIDUE = 2;
+
+	/**
+	 * A product card: an unbound container whose subtree holds an image, a
+	 * standalone price and at most this many text blocks. Its short texts
+	 * (at most PRODUCT_TEXT_WORDS words) are product fields.
+	 */
+	private const CARD_TEXTS_MAX = 6;
+
+	/** Longest text, in words, that counts as a product field in a product context. */
+	private const PRODUCT_TEXT_WORDS = 12;
+
+	/** Blocks that render an image, for product card detection. */
+	private const IMAGE_BLOCKS = array( 'core/image', 'core/cover', 'core/media-text', 'core/post-featured-image', 'woocommerce/product-image' );
+
 	/** Longest list a measurement keeps. */
 	private const LIST_CAP = 20;
 
@@ -103,7 +128,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 					'status'         => 'not_measured',
 					'reason'         => 'measured_in_browser_by_import_loop',
 				),
-				'bound_commerce_ui'  => self::bound_commerce_ui( $scan, is_array( $context['regions'] ?? null ) ? $context['regions'] : array(), $context['storefront'] ?? array() ),
+				'bound_commerce_ui'  => self::bound_commerce_ui( $scan, is_array( $context['regions'] ?? null ) ? $context['regions'] : array(), $context['storefront'] ?? array(), self::reference_names( $catalog, $products ) ),
 				'url_continuity'     => self::url_continuity( $catalog, $products, is_array( $context['routes'] ?? null ) ? $context['routes'] : array(), is_array( $context['redirects'] ?? null ) ? $context['redirects'] : array() ),
 				'structured_data'    => self::structured_data( $catalog, $products ),
 				'content_ownership'  => self::content_ownership( $scan, $catalog, $products ),
@@ -298,23 +323,26 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 * listing control or query); a bound block's descendants are its own.
 	 * Static: product regions SSI declared but did not bind (`regions`, from
 	 * the entity reports and runtime bindings), plus two documented
-	 * heuristics outside bound blocks: a block whose own text holds a price
-	 * figure beside a currency marker, and a button worded or classed as
-	 * add to cart.
+	 * heuristics outside bound blocks: a price figure beside a currency
+	 * marker in a product-shaped text (see product_text()), and a button
+	 * worded or classed as add to cart. A price mentioned in prose (a
+	 * sentence, banner copy, a policy clause) is not a lookalike; a price
+	 * beside a product name (`$names`) is.
 	 *
 	 * @param array<string,mixed>|null       $scan       Document scan, or null when unparsed.
 	 * @param array<int,array<string,mixed>> $regions    Unbound product regions.
 	 * @param array<string,mixed>            $storefront `commerce.storefront` receipt.
+	 * @param array<int,string>              $names      Normalized reference product names.
 	 * @return array<string,mixed>
 	 */
-	public static function bound_commerce_ui( ?array $scan, array $regions, array $storefront ): array {
+	public static function bound_commerce_ui( ?array $scan, array $regions, array $storefront, array $names = array() ): array {
 		$threshold = array( 'static_lookalike_count_max' => 0 );
 		if ( null === $scan ) {
 			return self::not_measured( $threshold, 'block_documents_unavailable' );
 		}
 		$static = array_merge(
 			array_map( static fn( array $region ): array => array( 'kind' => 'unbound_product_region' ) + $region, $regions ),
-			array_map( static fn( array $text ): array => array( 'kind' => 'price_text' ) + self::locate( $text ), array_values( array_filter( $scan['texts'], static fn( array $text ): bool => array() !== self::figures( $text['text'] ) ) ) ),
+			array_map( static fn( array $text ): array => array( 'kind' => 'price_text' ) + self::locate( $text ), array_values( array_filter( $scan['texts'], static fn( array $text ): bool => self::priced_product_text( $text, $names ) ) ) ),
 			array_map( static fn( array $button ): array => array( 'kind' => 'add_to_cart' ) + self::locate( $button ), $scan['buttons'] )
 		);
 		$bound  = array_sum( $scan['bound'] );
@@ -523,9 +551,11 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 * generated templates, parts and pages instead of coming from product
 	 * data. Searches the text of blocks outside bound blocks (see
 	 * bound_commerce_ui) for each catalog product (Woo products when the
-	 * catalog is absent): its normalized name as whole words, a price figure
-	 * beside a currency marker equal to its price, and the first 80
-	 * characters of a catalog description of at least 24.
+	 * catalog is absent): its normalized name as whole words and a price
+	 * figure beside a currency marker equal to its price, each only in a
+	 * product-shaped text (see product_text()), and the first 80 characters
+	 * of a catalog description of at least 24. A name or price mentioned in
+	 * prose is editorial text, not a stale copy of product data.
 	 *
 	 * @param array<string,mixed>|null            $scan     Document scan, or null when unparsed.
 	 * @param array<string,mixed>|null            $catalog  Normalized source catalog.
@@ -542,9 +572,11 @@ final class Static_Site_Importer_Commerce_Scorecard {
 		if ( array() === $reference ) {
 			return self::not_measured( $threshold, $usable || null !== $products ? 'no_reference_products' : 'source_catalog_absent' );
 		}
+		$names = self::reference_names( $catalog, $products );
 		$texts = array();
 		foreach ( $scan['texts'] as $text ) {
 			$texts[] = array(
+				'scanned' => $text,
 				'at'      => self::locate( $text ),
 				'words'   => ' ' . self::name( $text['text'] ) . ' ',
 				'figures' => self::figures( $text['text'] ),
@@ -559,8 +591,8 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			$description = strlen( $description ) >= 24 ? substr( $description, 0, 80 ) : '';
 			foreach ( $texts as $text ) {
 				$found = array(
-					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ),
-					'price'       => null !== $price && in_array( $price, $text['figures'], true ),
+					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ),
+					'price'       => null !== $price && in_array( $price, $text['figures'], true ) && self::priced_product_text( $text['scanned'], $names ),
 					'description' => '' !== $description && str_contains( $text['words'], $description ),
 				);
 				foreach ( array_keys( array_filter( $found ) ) as $field ) {
@@ -697,21 +729,29 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			'buttons'   => array(),
 		);
 		foreach ( $documents as $path => $blocks ) {
-			self::walk( $blocks, (string) $path, false, $scan );
+			self::walk( $blocks, (string) $path, false, false, $scan );
 		}
 		ksort( $scan['bound'] );
 		return $scan;
 	}
 
 	/**
-	 * One level of the document walk.
+	 * One level of the document walk. Returns the indexes of the texts it
+	 * scanned and whether it renders an image, so an enclosing container
+	 * can tell it is a product card.
 	 *
-	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
-	 * @param string                         $path   Document path.
-	 * @param bool                           $bound  Inside a bound block.
-	 * @param array<string,mixed>            $scan   Scan so far.
+	 * @param array<int,array<string,mixed>> $blocks  Parsed blocks.
+	 * @param string                         $path    Document path.
+	 * @param bool                           $bound   Inside a bound block.
+	 * @param bool                           $product Inside a Woo product collection or template.
+	 * @param array<string,mixed>            $scan    Scan so far.
+	 * @return array{texts:array<int,int>,image:bool}
 	 */
-	private static function walk( array $blocks, string $path, bool $bound, array &$scan ): void {
+	private static function walk( array $blocks, string $path, bool $bound, bool $product, array &$scan ): array {
+		$level = array(
+			'texts' => array(),
+			'image' => false,
+		);
 		foreach ( $blocks as $block ) {
 			$name = (string) ( $block['blockName'] ?? '' );
 			if ( '' === $name ) {
@@ -726,14 +766,18 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			if ( null !== $kind ) {
 				$scan['bound'][ $kind ] = ( $scan['bound'][ $kind ] ?? 0 ) + 1;
 			}
-			$inside = $bound || ( null !== $kind && ! str_starts_with( $kind, 'woocommerce/product-collection' ) && 'woocommerce/product-template' !== $kind );
+			$listing = null !== $kind && ( str_starts_with( $kind, 'woocommerce/product-collection' ) || 'woocommerce/product-template' === $kind );
+			$inside  = $bound || ( null !== $kind && ! $listing );
+			$own     = array();
 			if ( ! $inside ) {
 				$text = self::text( (string) ( $block['innerHTML'] ?? '' ) );
 				if ( '' !== $text ) {
+					$own[]           = count( $scan['texts'] );
 					$scan['texts'][] = array(
 						'document' => $path,
 						'block'    => $name,
 						'text'     => $text,
+						'context'  => $product ? 'product_template' : null,
 					);
 				}
 				$class = (string) ( $block['attrs']['className'] ?? '' );
@@ -745,8 +789,84 @@ final class Static_Site_Importer_Commerce_Scorecard {
 					);
 				}
 			}
-			self::walk( is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array(), $path, $inside, $scan );
+			$inner   = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
+			$child   = self::walk( $inner, $path, $inside, $product || $listing, $scan );
+			$subtree = array_merge( $own, $child['texts'] );
+			$image   = $child['image'] || in_array( $name, self::IMAGE_BLOCKS, true );
+			if ( ! $inside && ! $product && array() !== $inner && $image && count( $subtree ) <= self::CARD_TEXTS_MAX ) {
+				$priced = array_filter( $subtree, static fn( int $index ): bool => self::product_text( $scan['texts'][ $index ], array() !== self::figures( $scan['texts'][ $index ]['text'] ), '', false ) );
+				foreach ( array() !== $priced ? $subtree : array() as $index ) {
+					$scan['texts'][ $index ]['context'] ??= 'card';
+				}
+			}
+			$level['texts'] = array_merge( $level['texts'], $subtree );
+			$level['image'] = $level['image'] || $image;
 		}
+		return $level;
+	}
+
+	/**
+	 * Whether a scanned text is a product price: a price figure in a
+	 * product-shaped text, alone or beside one of the product names.
+	 *
+	 * @param array<string,mixed> $text  Scanned text.
+	 * @param array<int,string>   $names Normalized reference product names.
+	 */
+	private static function priced_product_text( array $text, array $names ): bool {
+		if ( array() === self::figures( (string) $text['text'] ) ) {
+			return false;
+		}
+		$words = ' ' . self::name( (string) $text['text'] ) . ' ';
+		foreach ( $names as $name ) {
+			if ( str_contains( $words, ' ' . $name . ' ' ) && self::product_text( $text, true, $name ) ) {
+				return true;
+			}
+		}
+		return self::product_text( $text, true, '' );
+	}
+
+	/**
+	 * Normalized names (four characters or more) of the reference products:
+	 * the usable catalog's, else the Woo products'.
+	 *
+	 * @param array<string,mixed>|null            $catalog  Normalized source catalog.
+	 * @param array<int,array<string,mixed>>|null $products Woo products.
+	 * @return array<int,string>
+	 */
+	private static function reference_names( ?array $catalog, ?array $products ): array {
+		$reference = null !== $catalog && empty( $catalog['invalid'] ) ? ( $catalog['products'] ?? array() ) : ( $products ?? array() );
+		$names     = array_map( static fn( $product ): string => is_array( $product ) ? self::name( (string) ( $product['name'] ?? '' ) ) : '', is_array( $reference ) ? $reference : array() );
+		return array_values( array_unique( array_filter( $names, static fn( string $name ): bool => strlen( $name ) >= 4 ) ) );
+	}
+
+	/**
+	 * Whether a scanned text stands in for a product field rather than
+	 * mentioning one in prose. It does when it carries the match (`$match`)
+	 * and either sits in a product context (a Woo product template, or a
+	 * product card: see walk()) with at most PRODUCT_TEXT_WORDS words, or
+	 * is essentially the field alone: once its price figures, the product
+	 * name `$name` (normalized; empty for a price) and price labels are
+	 * removed, at most PRODUCT_TEXT_RESIDUE words remain. "€ 15,00",
+	 * "Sale price $12.00" and "Collar Luna: € 22,50" are product fields;
+	 * "closed a $1M seed round" and "Announcing Collar Luna - Available
+	 * Jan 2027" are prose.
+	 *
+	 * @param array<string,mixed> $text    Scanned text.
+	 * @param bool                $match   The text holds the field looked for.
+	 * @param string              $name    Normalized product name matched, or empty.
+	 * @param bool                $context Count a product context (false while detecting cards).
+	 */
+	private static function product_text( array $text, bool $match, string $name, bool $context = true ): bool {
+		if ( ! $match ) {
+			return false;
+		}
+		$words = self::name( (string) preg_replace( '/' . self::CURRENCY . '[\s\x{00A0}]?' . self::FIGURE . '|' . self::FIGURE . '[\s\x{00A0}]?' . self::CURRENCY . '/u', ' ', (string) $text['text'] ) );
+		if ( $context && null !== ( $text['context'] ?? null ) && count( explode( ' ', self::name( (string) $text['text'] ) ) ) <= self::PRODUCT_TEXT_WORDS ) {
+			return true;
+		}
+		$words   = '' === $name ? $words : str_replace( ' ' . $name . ' ', ' ', ' ' . $words . ' ' );
+		$residue = array_diff( array_filter( explode( ' ', $words ), 'strlen' ), self::PRICE_LABELS );
+		return count( $residue ) <= self::PRODUCT_TEXT_RESIDUE;
 	}
 
 	/**

@@ -259,6 +259,30 @@ $assert( 'pass' === $owned['status'] && 'source_catalog' === $owned['measured'][
 $owned = $scan( $static )['content_ownership'];
 $assert( 'fail' === $owned['status'] && array( 'price' => 1 ) === $owned['measured']['by_field'] && 'templates/archive-product.html' === $owned['measured']['hardcoded'][0]['document'], 'a literal catalog price in a template is hardcoded' );
 
+// Only a product-shaped text counts: the element's text is essentially the
+// price or name, or it sits in a product template or card (image, name and
+// price). A name or price mentioned in prose is editorial copy.
+$paragraph = static fn( string $text ): string => '<!-- wp:paragraph --><p>' . $text . '</p><!-- /wp:paragraph -->';
+$product_shaped = array(
+	'prose: money in a blog sentence'                => array( $paragraph( 'I went to Whole Foods and bought $200 worth of ingredients and started experimenting.' ), array(), array() ),
+	'prose: a policy threshold'                      => array( $paragraph( 'Orders ship via UPS. Shipping is free for orders over €15,00 within the country.' ), array(), array() ),
+	'prose: a short banner with a price'             => array( $paragraph( 'Free shipping on orders over € 15,00' ), array(), array() ),
+	'prose: product name in banner copy'             => array( $paragraph( 'Announcing Aretes colgantes de mariposa dorados™ - Available Jan 2027' ), array(), array() ),
+	'prose: product name in a blog sentence'         => array( $paragraph( 'Our brand new Aretes colgantes de mariposa dorados have arrived, and we love them.' ), array(), array() ),
+	'prose: price and name in a sentence'            => array( $paragraph( 'Last year the Aretes colgantes de mariposa dorados sold for € 15,00 at the spring market in town.' ), array(), array() ),
+	'product: standalone price in product template'  => array( '<!-- wp:woocommerce/product-collection --><div><!-- wp:woocommerce/product-template -->' . $paragraph( '<span>€&nbsp;15,00</span>' ) . '<!-- /wp:woocommerce/product-template --></div><!-- /wp:woocommerce/product-collection -->', array( 'price_text' => 1 ), array( 'price' => 1 ) ),
+	'product: standalone price on a page'            => array( $paragraph( 'Sale price € 15,00' ), array( 'price_text' => 1 ), array( 'price' => 1 ) ),
+	'product: name next to its price'                => array( $paragraph( 'Aretes colgantes de mariposa dorados: € 15,00' ), array( 'price_text' => 1 ), array( 'name' => 1, 'price' => 1 ) ),
+	'product: name alone as a heading'               => array( '<!-- wp:heading --><h2>Aretes colgantes de mariposa dorados</h2><!-- /wp:heading -->', array(), array( 'name' => 1 ) ),
+	'product: card with image, title and price'      => array( '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.webp" alt=""/></figure><!-- /wp:image --><!-- wp:heading --><h3>Aretes colgantes de mariposa dorados – hechos a mano</h3><!-- /wp:heading -->' . $paragraph( '€ 15,00' ) . '</div><!-- /wp:group -->', array( 'price_text' => 1 ), array( 'name' => 1, 'price' => 1 ) ),
+);
+foreach ( $product_shaped as $case => [ $markup, $ui_kinds, $owned_fields ] ) {
+	$checks = $scan( $markup );
+	$kinds  = $checks['bound_commerce_ui']['measured']['static_by_kind'] ?? array();
+	$assert( $ui_kinds === $kinds, $case . ': bound_commerce_ui ' . json_encode( $checks['bound_commerce_ui'] ) );
+	$assert( $owned_fields === $checks['content_ownership']['measured']['by_field'], $case . ': content_ownership ' . json_encode( $checks['content_ownership']['measured'] ) );
+}
+
 $routes = array(
 	array( 'source' => '/products/' . $slug, 'kind' => 'product', 'label' => $slug, 'expected' => '/product/' . $slug . '/' ),
 	array( 'source' => '/collections/aretes', 'kind' => 'collection', 'label' => '/collections/aretes', 'expected' => '/product-category/aretes/' ),

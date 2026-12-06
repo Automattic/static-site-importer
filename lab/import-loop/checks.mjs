@@ -596,7 +596,8 @@ export async function checkImport(args) {
   } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
-  // published product. Sites without WooCommerce or products have no flow.
+  // purchasable, in-stock product priced above zero. Sites without
+  // WooCommerce or such a product have no flow.
   let purchase = null;
   if (!scope || scope.some((s) => s.signature === findingSignature('commerce', 'commerce_scorecard_purchase_flow', 'static-site-importer', 'purchase_flow'))) {
     try {
