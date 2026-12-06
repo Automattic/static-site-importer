@@ -77,13 +77,34 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
       const owned = await front.evaluate(styleOwnership);
       if (owned.total && owned.unowned / owned.total > QUALITY.unowned_style_share) report({ stage: 'theme', check: 'theme_style_ownership', owner_repo: 'blocks-engine', subject: 'theme_style_ownership', route, evidence: { ...owned, measure: { value: Math.round((owned.unowned / owned.total) * 1000) / 1000, limit: QUALITY.unowned_style_share } } });
     }
-    for (let i = 0; i < after.length; i++) {
-      if (after[i][0]?.[0] !== 'rgb(19, 36, 53)' || after[i][0]?.[1] !== 'rgb(225, 210, 195)' || !after[i][0]?.[2].includes('monospace') || JSON.stringify(before[i]) === JSON.stringify(after[i])) fail('theme_live_restyle', { route: routes[i], before: before[i], after: after[i] });
-    }
+    for (const evidence of liveRestyleFailures(routes, before, after)) fail('theme_live_restyle', evidence);
   } finally {
     await api(`/wp/v2/global-styles/${entity.id}`, 'POST', { styles: original.styles, settings: original.settings });
     await frontContext.close();
   }
+}
+
+// Each route's observed [background, color, font] lists, body first, before
+// and after the restyle: a route fails when its body does not take the
+// restyled root values or nothing on it changed.
+//
+// Global Styles states the root design most routes share. A route whose body
+// painted differently before the restyle is a page with its own design, such
+// as a standalone page with its own body rule, which the engine keeps above
+// Global Styles (blocks-engine#7961, issue #3650); visual parity measures
+// whether that design is faithful. Such a route only has to change. Without a
+// body more than half the routes share, every route has to follow.
+export function liveRestyleFailures(routes, before, after) {
+  const counts = new Map();
+  for (const snapshot of before) counts.set(JSON.stringify(snapshot[0]), (counts.get(JSON.stringify(snapshot[0])) ?? 0) + 1);
+  const [shared, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
+  const ownDesign = (i) => count > before.length / 2 && JSON.stringify(before[i][0]) !== shared;
+  const failures = [];
+  for (let i = 0; i < after.length; i++) {
+    const followed = after[i][0]?.[0] === 'rgb(19, 36, 53)' && after[i][0]?.[1] === 'rgb(225, 210, 195)' && after[i][0]?.[2].includes('monospace');
+    if ((!followed && !ownDesign(i)) || JSON.stringify(before[i]) === JSON.stringify(after[i])) failures.push({ route: routes[i], before: before[i], after: after[i] });
+  }
+  return failures;
 }
 
 // Runs in the page after the restyle above. Counts each visible text
