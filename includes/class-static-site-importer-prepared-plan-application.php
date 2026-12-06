@@ -159,7 +159,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				$lifecycle = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
 			}
 		}
-		$bindings = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities );
+		$bindings = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities, Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $prepared['resolved'] ?? array() ) );
 		if ( is_wp_error( $bindings ) ) {
 			return self::lifecycle_failure(
 				array(

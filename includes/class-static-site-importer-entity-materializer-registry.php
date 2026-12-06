@@ -1113,8 +1113,38 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return false;
 	}
 
-	/** Build exact provider-owned block replacements without consulting diagnostics. */
-	public static function block_bindings( array $lifecycle, array $reports ) {
+	/** Block documents shared across routes (site chrome), where a page-scoped provider view must not land. */
+	public const SHARED_BINDING_SURFACES = array( 'template_parts', 'synced_patterns' );
+
+	/**
+	 * Resolve provider-owned block markup for one binding, honoring the
+	 * adapter's shared-surface variant when the binding lands in site chrome.
+	 *
+	 * @param array<string,mixed> $adapter Adapter definition.
+	 * @param array<string,mixed> $entity  Entity the binding belongs to.
+	 * @param array<string,mixed> $result  Provider result row for the entity.
+	 * @param string              $surface Plan document group the binding targets ('' when unknown).
+	 */
+	public static function surface_binding_block_markup( array $adapter, array $entity, array $result, string $surface ): string {
+		$shared = $adapter['shared_surface_binding_callback'] ?? null;
+		if ( is_callable( $shared ) && in_array( $surface, self::SHARED_BINDING_SURFACES, true ) ) {
+			$markup = call_user_func( $shared, $entity, $result );
+			return is_string( $markup ) ? trim( $markup ) : '';
+		}
+		return self::binding_block_markup( $adapter, $entity, $result );
+	}
+
+	/**
+	 * Build exact provider-owned block replacements without consulting diagnostics.
+	 *
+	 * @param array<string,mixed> $lifecycle Planned runtime lifecycle.
+	 * @param array<string,mixed> $reports   Provider reports keyed by declaration id.
+	 * @param array<string,array{group:string,index:int|string}> $documents Plan documents a binding may target, keyed by
+	 *                                                                      source path (see runtime_binding_documents()).
+	 *                                                                      A binding into a shared surface uses the
+	 *                                                                      adapter's shared-surface markup when it has one.
+	 */
+	public static function block_bindings( array $lifecycle, array $reports, array $documents = array() ) {
 		$bindings = array();
 		foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
 			$manifest = is_array( $prepared['manifest'] ?? null ) ? $prepared['manifest'] : array();
@@ -1190,7 +1220,8 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 						if ( is_callable( $prepare ) ) {
 							$entity = $prepare( $entity, $member['binding'] );
 						}
-						$replacement = self::binding_block_markup( $prepared['adapter'], $entity, $member['result'] );
+						$surface     = (string) ( $documents[ (string) ( $member['binding']['source_path'] ?? '' ) ]['group'] ?? '' );
+						$replacement = self::surface_binding_block_markup( $prepared['adapter'], $entity, $member['result'], $surface );
 						if ( '' === $replacement ) {
 							return new WP_Error(
 								'static_site_importer_runtime_binding_unresolved',

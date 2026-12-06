@@ -31,6 +31,7 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 		'entity_collection' => 'carts',
 		'label'             => 'WooCommerce cart',
 		'block'             => 'woocommerce/cart',
+		'chrome_block'      => 'woocommerce/mini-cart',
 		'shortcode'         => 'woocommerce_cart',
 		'missing_api'       => 'WC_Cart',
 		'validator'         => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_carts_manifest' ),
@@ -42,8 +43,8 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 
 	/** The adapter for one script-owned commerce view collection WooCommerce serves. */
 	public static function commerce_view_adapter( array $spec ): array {
-		$owner = (string) $spec['owner'];
-		return array(
+		$owner   = (string) $spec['owner'];
+		$adapter = array(
 			'id'                       => (string) $spec['id'],
 			'entity_type'              => (string) $spec['entity_type'],
 			'entity_collection'        => (string) $spec['entity_collection'],
@@ -69,6 +70,10 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 				),
 			),
 		);
+		if ( isset( $spec['chrome_block'] ) ) {
+			$adapter['shared_surface_binding_callback'] = array( $owner, 'shared_surface_binding_block_markup' );
+		}
+		return $adapter;
 	}
 
 	/** Whether WooCommerce itself serves this view's provider state. */
@@ -151,6 +156,19 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 
 	public static function binding_block_markup( array $entity, array $result ): string {
 		return self::commerce_view_block_markup( self::SPEC, $entity, $result );
+	}
+
+	/**
+	 * A cart view bound into shared site chrome (a header part or synced
+	 * pattern) is a cart drawer or flyout, not the cart page: every route that
+	 * renders the part would otherwise render the full cart, twice on the cart
+	 * page itself. WooCommerce's mini-cart is the provider's drawer surface; it
+	 * carries its own drawer and hides itself on the cart and checkout pages, so
+	 * the full Cart block stays the cart page's alone.
+	 */
+	public static function shared_surface_binding_block_markup( array $entity, array $result ): string {
+		unset( $entity );
+		return 'mapped' === ( $result['status'] ?? '' ) ? '<!-- wp:' . (string) self::SPEC['chrome_block'] . ' /-->' : '';
 	}
 
 	/** Classic themes render these views through WooCommerce's matching shortcode. */
