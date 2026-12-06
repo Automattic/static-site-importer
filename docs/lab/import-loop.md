@@ -641,7 +641,7 @@ signature is the one allowed difference. The corpus replay applies the same
 rule on every corpus site (`measuredTargetDifferences`, shared by both): when
 the site check ran a measured target, a finding with its signature that is
 removed, or has fewer occurrences or less excess than the base evaluation's, is
-not a difference. The target growing, or turning unmeasured, still is. Gates
+not a difference (a corpus-only gate given a target applies it the same way, below). The target growing, or turning unmeasured, still is. Gates
 without a measured target compare the corpus as below. The tools Cook prompt for a measured
 target states that contract: show the check is wrong and fix the measurement,
 not the import. Existing measured corpus findings must stay identical; new findings are allowed only
@@ -680,7 +680,17 @@ Cook base and never count. The measurement still compares against the pinned
 tools.
 
 Tools-only importer PRs use the corpus half of this gate for
-`import-loop/corpus`, even though they change no importer paths.
+`import-loop/corpus`, even though they change no importer paths. A tools head
+that repairs a measured target passes that target to the corpus half:
+`corpus-pr.mjs` reads the `Loop signature` line of the issues the pull request
+closes or links in its body (an issue URL on its repository, or `#N`), only
+from issues a trusted account wrote (`toolsTargetSignature` in `lib.mjs`, the
+same trust rule as `toolsPulls`). When those issues name exactly one signature,
+`toolsGate` gets it as a corpus target without `findings`, and the replay
+applies `measuredTargetDifferences` for it on every corpus site: the target
+removed, or with fewer occurrences or less excess, is not a difference; the
+target growing or turning unmeasured, and any other difference, still are. A
+tools head with no linked target, or several, compares the corpus as below.
 
 #### Corpus no-regression checks
 

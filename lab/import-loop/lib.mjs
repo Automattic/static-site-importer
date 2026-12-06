@@ -272,16 +272,41 @@ export const linksIssue = (text, issueUrl, fromUrl) => {
 // exceptions (toolsFixNotes); the supervisor to relaunch the site that held them
 // (toolsFixesSince). A closed issue's body counts only from a trusted author.
 const toolsMerges = new Map();
+const closingUrls = (pr) => (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean);
+// An issue's body, or '' unless a trusted account wrote it.
+const trustedIssueBody = (url, allowlist, run) => {
+  const issue = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
+  return trustedAuthor(issue, allowlist) ? issue.body || '' : '';
+};
 export function toolsPulls(github, allowlist, run = gh) {
   if (toolsMerges.has(github)) return toolsMerges.get(github);
   const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
   const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path)))
-    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean).map((url) => {
-      const closed = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
-      return { url, body: trustedAuthor(closed, allowlist) ? closed.body || '' : '' };
-    }) }));
+    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
   toolsMerges.set(github, pulls);
   return pulls;
+}
+// The measured target a tools pull request on `github` repairs: the `Loop
+// signature` of the issues it closes (closingIssuesReferences) or links in its
+// body (an issue URL on `github`, or `#N`), read only from an issue a trusted
+// account wrote, as toolsPulls reads closed issues. Returns the signature when
+// those issues name exactly one, else null (the corpus compares as without a
+// target). corpus-pr.mjs passes it to toolsGate as a corpus target.
+export function toolsTargetSignature(pr, github, allowlist, run = gh) {
+  const escaped = github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const body = String(pr.body || '');
+  const linked = [
+    ...[...body.matchAll(new RegExp(`github\\.com/${escaped}/issues/(\\d+)(?!\\d)`, 'gi'))].map((m) => m[1]),
+    ...[...body.matchAll(/(?<![\w/#-])#(\d+)(?!\d)/g)].map((m) => m[1]),
+  ].map((number) => `https://github.com/${github}/issues/${number}`);
+  const signatures = new Set();
+  for (const url of new Set([...closingUrls(pr), ...linked])) {
+    let text;
+    // A `#N` can name a pull request or a missing issue: it links no target.
+    try { text = trustedIssueBody(url, allowlist, run); } catch { continue; }
+    for (const [, signature] of text.matchAll(/Loop signature: `([0-9a-f]{12})`/g)) signatures.add(signature);
+  }
+  return signatures.size === 1 ? [...signatures][0] : null;
 }
 const linksPull = (pr, issueUrl) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url));
 // `pulls`: merged tools pull requests (toolsPulls).
