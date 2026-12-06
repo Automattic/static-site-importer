@@ -17,6 +17,9 @@
     "max": {
       "default": "4"
     },
+    "concurrency": {
+      "default": "2"
+    },
     "budget_minutes": {
       "default": "130"
     }
@@ -74,6 +77,8 @@
           "{{inputs.sites}}",
           "--max",
           "{{inputs.max}}",
+          "--concurrency",
+          "{{inputs.concurrency}}",
           "--budget-minutes",
           "{{inputs.budget_minutes}}"
         ],

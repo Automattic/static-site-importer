@@ -27,7 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, repoClone, trustedAccounts } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, recordLandings, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio } from './studio.mjs';
@@ -105,7 +105,7 @@ for (const item of scope) {
 // must also leave every frozen corpus site no worse than this pass's trunk
 // and release (corpus-check.mjs). Without --corpus the check is reported as
 // not configured; a head it cannot measure stays unconfirmed.
-const corpus = corpusCheck({ corpus: args.corpus, sites: args['corpus-sites'], triage, here, log,
+const corpus = await corpusCheck({ corpus: args.corpus, sites: args['corpus-sites'], triage, here, log,
   heads: [...verdicts.values()].filter((v) => !v.failing.length && !v.reasons.length && v.at).map((v) => {
     const { item, pr, at } = v.at;
     const dir = mergedHead(item, pr, at);
@@ -184,10 +184,15 @@ if (children.length) {
   // Ship reports every child within its own bound; the process limit leaves it
   // room to write that report (on the Lab, ship ran past its default hour and
   // the kill lost every child's outcome).
-  const shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT, '--timeout-seconds', String(SHIP_SECONDS),
-    ...children.flatMap(({ pr, cook_id }) => ['--child', `${cook_id}=${pr}`]),
-    ...(transport && route ? ['--notification-transport', transport, '--notification-route', route] : []),
-  ], (SHIP_SECONDS + 15 * 60) * 1000);
+  // corpus-pr.mjs replays the heads ship waits on first, from these records.
+  const records = recordLandings(runsRoot, children.map(({ pr, head }) => ({ repo: verdicts.get(pr).github, pr, head })));
+  let shipped;
+  try {
+    shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT, '--timeout-seconds', String(SHIP_SECONDS),
+      ...children.flatMap(({ pr, cook_id }) => ['--child', `${cook_id}=${pr}`]),
+      ...(transport && route ? ['--notification-transport', transport, '--notification-route', route] : []),
+    ], (SHIP_SECONDS + 15 * 60) * 1000);
+  } finally { clearLandings(records); }
   for (const outcome of children) {
     const child = shipped.data?.children?.find((c) => c.pr === outcome.pr && c.cook_id === outcome.cook_id);
     Object.assign(outcome, child ? landingOutcome(child)

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { metricChanges, metricSummary } from './corpus-metrics.mjs';
 import { useStudio } from './studio.mjs';
+import { pooled, running } from './lib.mjs';
 
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
 
@@ -117,12 +118,17 @@ function withLock(lock, fn) {
 }
 
 // heads: [{verdict, key, transformer, importer?} | {verdict, key, skip}]
-// runCorpus(mode, args) runs corpus.mjs and returns its parsed report; tests replay fixtures through it.
-export function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus }) {
+// runCorpus(mode, args) runs corpus.mjs and returns (or resolves to) its parsed
+// report; tests replay fixtures through it. Recording the baseline runs alone;
+// head replays then run `concurrency` at a time, each corpus.mjs run in its own
+// scratch directory, and summary.heads keeps the order heads were given in.
+export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1 }) {
   if (!corpus) return { summary: { status: 'not_configured' } };
   const root = path.resolve(corpus);
   const env = { ...process.env, SSI_ZIP: triage.reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(triage.reimport.studio) };
-  const corpusRun = (mode, extra) => (runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', [path.join(here, 'corpus.mjs'), mode, '--corpus', root, ...extra], { env, encoding: 'utf8', maxBuffer: 256 << 20 })));
+  const argv = (mode, extra) => [path.join(here, 'corpus.mjs'), mode, '--corpus', root, ...extra];
+  const recordRun = (mode, extra) => (runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 })));
+  const corpusRun = async (mode, extra) => (runCorpus ? runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env })));
   const measured = heads.filter((h) => !h.skip);
   const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
   if (!measured.length) return { summary };
@@ -133,7 +139,7 @@ export function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus
   withLock(`${baseline}.lock`, () => {
     if (fs.existsSync(recorded)) return;
     const start = Date.now();
-    const result = corpusRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, ...(sites ? ['--sites', sites] : [])]);
+    const result = recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, ...(sites ? ['--sites', sites] : [])]);
     const unmeasured = corpusOutcome(result).unmeasured;
     // A recording that measured no site is retried by the next confirm.
     if (!fs.existsSync(baseline) || !fs.readdirSync(baseline).some((f) => f.endsWith('.json'))) { unrecorded = unmeasured; log(`corpus baseline not recorded: ${unmeasured.join('; ').slice(0, 500)}`); return; }
@@ -142,39 +148,42 @@ export function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus
   // Sites trunk itself cannot measure have no baseline: reported, never dropped silently.
   const baselined = !fs.existsSync(recorded) ? [] : fs.readdirSync(baseline).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -5)).filter((s) => !sites || sites.split(',').includes(s));
   Object.assign(summary, { baseline, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : ['no site measured at trunk'] });
-  // The trunk baseline's own recheck, once per site across every head.
+  // The trunk baseline's own recheck, once per site across every head, even
+  // when heads replaying at once ask for the same site.
   const trunkRechecked = new Map();
-  const trunkRecheck = (on) => {
+  const trunkRecheck = async (on) => {
     const missing = on.filter((s) => !trunkRechecked.has(s));
     if (missing.length) {
-      const again = corpusOutcome(corpusRun('replay', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', missing.join(',')]));
-      for (const s of missing) trunkRechecked.set(s, cellsOf(again.regressed, s));
+      const again = Promise.resolve(corpusRun('replay', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', missing.join(',')])).then(corpusOutcome);
+      for (const s of missing) trunkRechecked.set(s, again.then((o) => cellsOf(o.regressed, s)));
     }
-    return on.map((site) => ({ site, cells: trunkRechecked.get(site) })).filter((r) => r.cells.length);
+    return (await Promise.all(on.map(async (site) => ({ site, cells: await trunkRechecked.get(site) })))).filter((r) => r.cells.length);
   };
-  for (const head of measured) {
-    if (!baselined.length) { head.verdict.reasons.push(`the corpus has no measured baseline at ${path.basename(baseline)}`); continue; }
+  const replayed = new Map();
+  await pooled(measured.map((head) => async () => {
+    if (!baselined.length) { head.verdict.reasons.push(`the corpus has no measured baseline at ${path.basename(baseline)}`); return; }
     const start = Date.now();
-    const replay = (on) => corpusOutcome(corpusRun('replay', ['--blocks-engine', head.transformer, '--baseline', baseline, '--sites', on.join(','), ...(head.importer ? ['--importer-source', head.importer] : [])]));
-    const outcome = replay(baselined);
+    const replay = async (on) => corpusOutcome(await corpusRun('replay', ['--blocks-engine', head.transformer, '--baseline', baseline, '--sites', on.join(','), ...(head.importer ? ['--importer-source', head.importer] : [])]));
+    const outcome = await replay(baselined);
     // A cell can fail one replay on a loaded machine; a regression stands only
     // when a second replay of its sites repeats it and trunk stays put there.
     outcome.flaky = [];
     outcome.preexisting = [];
     if (outcome.regressed.length) {
       const sites = outcome.regressed.map((r) => r.site);
-      const again = replay(sites);
-      Object.assign(outcome, recheckRegressions(outcome.regressed, again.regressed, trunkRecheck(sites)));
+      const again = await replay(sites);
+      Object.assign(outcome, recheckRegressions(outcome.regressed, again.regressed, await trunkRecheck(sites)));
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
     const seconds = (Date.now() - start) / 1000;
     log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on trunk, ${outcome.improved.length} improved, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
-    summary.heads.push({ pr: head.key, seconds, ...outcome });
+    replayed.set(head, { pr: head.key, seconds, ...outcome });
     head.verdict.structure = outcome.structure;
     head.verdict.flaky = outcome.flaky;
     head.verdict.preexisting = outcome.preexisting;
     if (outcome.regressed.length) head.verdict.failing.push({ corpus: outcome.regressed, baseline });
     else if (outcome.unmeasured.length) head.verdict.reasons.push(`corpus replay could not measure: ${outcome.unmeasured.join('; ').slice(0, 500)}`);
-  }
+  }), Math.max(1, Number(concurrency) || 1));
+  for (const head of measured) if (replayed.has(head)) summary.heads.push(replayed.get(head));
   return { summary };
 }
