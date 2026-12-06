@@ -177,8 +177,11 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       if (!site.pass) return { pass: false, site, corpus: [] };
     }
     // A measured target's allowed change holds on every corpus site, as on the
-    // pass; any other difference, or the target growing, still counts.
-    const target = site?.measured ? signature : null;
+    // pass; any other difference, or the target growing, still counts. Without
+    // `findings` (corpus-pr.mjs), `signature` is a corpus target: the tools pull
+    // request's linked issue's (toolsTargetSignature), applied wherever the
+    // base measures it. Without either, the corpus compares as is.
+    const target = findings ? (site.measured ? signature : null) : signature || null;
     const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ site: name, capture, wp, url, sourceUrl, dir, env }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
       // The base tree's nth evaluation of this site, from baseCache when saved.

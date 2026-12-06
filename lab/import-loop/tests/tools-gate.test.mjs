@@ -239,7 +239,19 @@ for (const [name, corpusAfter, pass, gate = 'measured'] of [
   ['corpus target removed and another finding removed', [], false],
   ['corpus target removed with a new finding', [other, over], false],
   ['corpus target unchanged and another finding changed', [wrong, { ...other, occurrences: [] }], false],
-  ['corpus-only gate: target removed is a difference', [other], false, 'corpus'],
+  // SSI#3671: corpus-pr.mjs passes a tools head's linked target to a
+  // corpus-only gate (no findings); the same rule applies on every corpus site.
+  ['corpus-only gate with a target: target removed', [other], true, 'corpus'],
+  ['corpus-only gate with a target: target with fewer occurrences', [{ ...wrong, occurrences: [wrong.occurrences[1]] }, other], true, 'corpus'],
+  ['corpus-only gate with a target: target with a smaller count', [{ ...wrong, occurrences: [{ ...wrong.occurrences[0], evidence: { count: 1 } }, wrong.occurrences[1]] }, other], true, 'corpus'],
+  ['corpus-only gate with a target: target unchanged', [wrong, other], true, 'corpus'],
+  ['corpus-only gate with a target: target grows', [{ ...wrong, occurrences: [...wrong.occurrences, { route: '/', width: 1280 }] }, other], false, 'corpus'],
+  ['corpus-only gate with a target: target turned unmeasured', [{ ...wrong, measured: false }, other], false, 'corpus'],
+  ['corpus-only gate with a target: target removed and another finding removed', [], false, 'corpus'],
+  ['corpus-only gate with a target: target removed with a new finding', [other, over], false, 'corpus'],
+  ['corpus-only gate with a target: another finding changed', [wrong, { ...other, occurrences: [] }], false, 'corpus'],
+  ['corpus-only gate without a target: target removed is a difference', [other], false, 'none'],
+  ['corpus-only gate without a target: target with fewer occurrences is a difference', [{ ...wrong, occurrences: [wrong.occurrences[1]] }, other], false, 'none'],
 ]) test(`tools gate, measured target: ${name}`, async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
@@ -271,10 +283,44 @@ export async function checkImport(inputs) {
   };
   try {
     const site = gate === 'measured' ? { findings, capture: path.join(root, 'capture'), out: path.join(root, 'site-check') } : {};
-    const result = await toolsGate({ base, candidate, corpus: root, transformer: root, signature: wrong.signature, replay, ...site });
+    const target = gate === 'none' ? {} : { signature: wrong.signature };
+    const result = await toolsGate({ base, candidate, corpus: root, transformer: root, replay, ...target, ...site });
     if (gate === 'measured') assert.deepEqual(result.site, { pass: true, check: wrong.check, measured: true });
     assert.equal(result.pass, pass, JSON.stringify(result));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// SSI#3671: a tools head's corpus target is the `Loop signature` of the issue
+// it closes or links, read only from a trusted author's issue.
+test('tools target: the signature of a trusted closed or linked issue', async () => {
+  const { toolsTargetSignature } = await import('../lib.mjs');
+  const github = 'Automattic/static-site-importer', url = (n) => `https://github.com/${github}/issues/${n}`;
+  const issue = (login, sig) => ({ author: { login }, body: `## Finding\n\nLoop signature: \`${sig}\`\n\n---\nFiled by the loop.` });
+  const issues = {
+    [url(3646)]: issue('bot', 'ccda24eed3e8'),
+    [url(3647)]: issue('mallory', 'a1b2c3d4e5f6'),
+    [url(3648)]: issue('bot', 'a1b2c3d4e5f6'),
+    [url(3649)]: { author: { login: 'bot' }, body: 'No loop finding here.' },
+  };
+  const run = (...argv) => {
+    assert.deepEqual([argv[0], argv[1], argv[3], argv[4]], ['issue', 'view', '--json', 'body,author']);
+    if (!issues[argv[2]]) throw new Error('not an issue');
+    return JSON.stringify(issues[argv[2]]);
+  };
+  const closes = (n) => ({ closingIssuesReferences: [{ url: url(n) }] });
+  for (const [name, pr, expected] of [
+    ['closed issue', { body: 'Fixes the check.', ...closes(3646) }, 'ccda24eed3e8'],
+    ['closed issue by repository reference', { closingIssuesReferences: [{ number: 3646, repository: { owner: { login: 'Automattic' }, name: 'static-site-importer' } }] }, 'ccda24eed3e8'],
+    ['linked issue URL', { body: `For ${url(3646)}.` }, 'ccda24eed3e8'],
+    ['linked #N', { body: 'Repairs #3646.' }, 'ccda24eed3e8'],
+    ['closed and linked naming one signature', { body: `See ${url(3646)}.`, ...closes(3646) }, 'ccda24eed3e8'],
+    ['untrusted issue author', { ...closes(3647) }, null],
+    ['issue without a signature', { ...closes(3649) }, null],
+    ['two different signatures', { body: 'And #3648.', ...closes(3646) }, null],
+    ['#N that is not an issue', { body: 'After #9999.' }, null],
+    ['issue URL on another repository', { body: 'https://github.com/Automattic/blocks-engine/issues/3646' }, null],
+    ['no linked issue', { body: 'Tidies the loop.' }, null],
+  ]) assert.equal(toolsTargetSignature(pr, github, ['bot'], run), expected, name);
 });
 
 // The release archive export-ignores lab/: merging a tools head writes every
