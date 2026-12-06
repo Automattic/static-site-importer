@@ -155,7 +155,7 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     regressionNotes.has(item.signature) ? untrustedData(regressionNotes.get(item.signature)) : '',
     '',
     ...(item.design ? [
-      `This is design round ${item.design} of ${DESIGN_ROUNDS} (${action.reason}). The earlier Cook reports are in the filtered comments below. Read those before changing anything, then decide what this finding needs and act on it:`,
+      `This is design round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} (${action.reason}). The earlier Cook reports are in the filtered comments below. Read those before changing anything, then decide what this finding needs and act on it:`,
       '- **narrow**: fix the part of the finding that has a sound root-cause fix, and say which occurrences remain and why.',
       '- **approach**: the earlier attempts share a wrong approach; fix it a different way and say what changed.',
       '- **accept**: the finding is correct output for this site, or no sound fix exists in any code path; change nothing.',
@@ -240,7 +240,7 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
   // issue, where the cap counts it (cookHistory).
   if (item.refuted && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${REWORK_NOTE}\nPass ${args.iteration} on ${result.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.\n\n${disclosure}`);
   if (item.intermittent && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${UNREPRODUCED_NOTE}\nPass ${args.iteration} on ${result.url} did not reproduce on a fresh base capture: the last Cook's acceptance gate passed on base. The finding is intermittent; a Cook fixes it with a deterministic regression test, with acceptance as its verify gate. This counts toward the issue's Cook cap.\n\n${disclosure}`);
-  if (item.design && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${DESIGN_NOTICE}\n${designScope({ site: result.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${item.design} of ${DESIGN_ROUNDS} on ${result.url}: ${action.reason}. The next Cook decides this finding's scope on this site from their reports (narrow, change approach, accept it as correct output, or reroute it to the repository the defect originates in) and acts on it.\n\n${disclosure}`);
+  if (item.design && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${DESIGN_NOTICE}\n${designScope({ site: result.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} on ${result.url}: ${action.reason}. The next Cook decides this finding's scope on this site from their reports (narrow, change approach, accept it as correct output, or reroute it to the repository the defect originates in) and acts on it.\n\n${disclosure}`);
   // A rework starts at its pull request's head, which often clears the
   // defect already (refuted for CI, a conflict, the corpus or collateral).
   // Acceptance then passes on the base and cannot be the repro: Cook stops

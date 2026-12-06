@@ -300,8 +300,15 @@ const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
 // is the durable record of an exception: one naming this site (accepted by a
 // design round, or design rounds failed) keeps its finding accepted until
 // guidance or a later tools fix. It excepts no other site.
+//
+// A merged tools fix linking the issue reopens the design decision rather than
+// re-arming it: it clears the accept, reroute and failed Cooks but keeps the
+// site's design rounds and their scopes, and reports `reopened` until the next
+// design round on this site (or a Cook in one of its scopes) runs. Triage then
+// opens a design round, so that Cook's `Decision: accept` re-establishes the
+// exception instead of the issue escalating from plain Cooks again.
 export const cookHistory = (comments, site) => {
-  let failed = 0, designs = 0, accepted = false, rerouted = null;
+  let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [];
   for (const [index, { body = '', via }] of comments.entries()) {
     if (body.startsWith(COOK_NOTE)) {
@@ -309,30 +316,31 @@ export const cookHistory = (comments, site) => {
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
       if (!via && (!designs || !scope || scope.site === site)) failed++;
       if (designs && scope?.site === site) {
+        reopened = false;
         if (/Decision:\W*accept/i.test(body)) accepted = true;
         const target = rerouteOf(body);
         if (target) rerouted = { ...target, note: body };
       }
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
-    // A merged tools change linking the issue re-arms it like guidance.
-    else if (body.startsWith(TOOLS_FIX)) { failed = 0; designs = 0; accepted = false; rerouted = null; }
+    // A merged tools change linking the issue reopens its design decision.
+    else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; rerouted = null; reopened = designs > 0; }
     else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
       if (!scope || (scope.site === site && unrunDesign(comments, index, site))) continue;
       scopes.push(scope);
-      if (scopes.at(-1).site === site) { failed = 0; designs++; }
+      if (scopes.at(-1).site === site) { failed = 0; designs++; reopened = false; }
     }
-    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site) accepted = true; }
+    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site) { accepted = true; reopened = false; } }
     else if (!body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
-      failed = 0; designs = 0; accepted = false; rerouted = null;
+      failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false;
       // Guidance that names this site and decides a reroute is that decision.
       const target = body.includes(site) && rerouteOf(body);
       if (target) rerouted = { ...target, note: body };
     }
   }
-  return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}) };
+  return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reopened ? { reopened } : {}) };
 };
 
 export const predicateEnv = (subject, cell, site) => ({
