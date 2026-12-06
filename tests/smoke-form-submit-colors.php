@@ -35,7 +35,10 @@ if ( in_array( '--json', $argv, true ) ) {
 }
 // Only independently class-owned facts may leave the overlay. In particular,
 // inline, tag, ancestor-dependent and overlapping shorthand facts stay captured.
-foreach ( array( '.paint' => false, 'button' => true, '[style]' => true, '.ancestor .paint' => true ) as $selector => $retained ) {
+// A device capture gates every rule to its document; the gate is not an
+// ancestor of the subject, so it neither adds nor removes class ownership.
+$gate = ':where([data-blocks-engine-capture-device-document="desktop"]) ';
+foreach ( array( '.paint' => false, 'button' => true, '[style]' => true, '.ancestor .paint' => true, $gate . '.paint' => false, $gate . 'button' => true, $gate . '.ancestor .paint' => true, ':where([data-state="open"]) .paint' => true ) as $selector => $retained ) {
 	$graph = array( 'controls' => array( array( 'index' => 0, 'control' => array(
 		'styles' => array( 'background_color' => '#123456', 'padding' => '12px' ),
 		'provenance' => array( array( 'selector' => $selector, 'properties' => array( 'background-color' ), 'condition' => null ) ),

@@ -11,6 +11,10 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Capture_Evidence' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-capture-evidence.php';
+}
+
 final class Static_Site_Importer_Form_Presentation {
 	/**
 	 * The four physical inset sides.
@@ -63,7 +67,9 @@ final class Static_Site_Importer_Form_Presentation {
 				if ( ! is_array( $row ) || ! in_array( $box[ $fact ], is_array( $row['properties'] ?? null ) ? $row['properties'] : array(), true ) ) {
 					continue;
 				}
-				$parts     = preg_split( '/\s*[\s>+~]\s*/', trim( (string) ( $row['selector'] ?? '' ) ) );
+				// A device-document gate scopes the rule to its document, not to
+				// an ancestor of the subject.
+				$parts     = preg_split( '/\s*[\s>+~]\s*/', Static_Site_Importer_Capture_Evidence::without_device_document_gate( (string) ( $row['selector'] ?? '' ) ) );
 				$rightmost = false === $parts ? '' : (string) end( $parts );
 				if ( ( $subject_only && ( false === $parts || count( $parts ) !== 1 || ! str_starts_with( $rightmost, '.' ) ) ) || null !== ( $row['condition'] ?? null ) || ! preg_match( '/^(?:[a-z][a-z0-9-]*)?((?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/D', $rightmost, $compound ) || array_diff( explode( '.', ltrim( $compound[1], '.' ) ), $class_tokens ) ) {
 					$owners = -1;
