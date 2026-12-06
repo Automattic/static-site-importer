@@ -91,7 +91,7 @@ jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`.
 
-Store quality follows the same pattern. On a commerce import, the commerce scorecard ([commerce-scorecard.md](commerce-scorecard.md)) measures catalog parity against the source's `commerce-catalog.json` and store template coverage, and the import report carries one finding packet per failing check (type `commerce_scorecard_check`). `checks.mjs` (`commerceScorecardFindings`) reports each as stage `commerce`, check `commerce_scorecard_<check>`, owner `static-site-importer`. `lab/import-loop/commerce.mjs` measures `purchase_flow` in the browser (product page, variant, add to cart, cart line and total, checkout) and reports a failure as `commerce_scorecard_purchase_flow`; a site without WooCommerce or products records it as `not_applicable` in `coverage`. Every commerce scorecard finding is a blocker except `commerce_scorecard_operator_readiness`, which is advisory.
+Store quality follows the same pattern. On a commerce import, the commerce scorecard ([commerce-scorecard.md](commerce-scorecard.md)) measures catalog parity against the source's `commerce-catalog.json` and store template coverage, and the import report carries one finding packet per failing check (type `commerce_scorecard_check`). `checks.mjs` (`commerceScorecardFindings`) reports each as stage `commerce`, check `commerce_scorecard_<check>`, owner `static-site-importer`. `lab/import-loop/commerce.mjs` measures `purchase_flow` in the browser (product page, variant, add to cart, cart line and total, checkout) and reports a failure as `commerce_scorecard_purchase_flow`; a site without WooCommerce, products or a purchasable priced product records it as `not_applicable` in `coverage`, with a structural reason (`{ woocommerce_active: false }`, `{ woocommerce_active: true, published_products: 0 }`, or the published and skipped product counts). Every commerce scorecard finding is a blocker except `commerce_scorecard_operator_readiness`, which is advisory.
 
 Performance is measured the same way, by `lab/import-loop/performance.mjs`, with stage `performance`. `page_weight` (per route) reads each served imported page and the captured source page with one static reader: the document, linked stylesheets, executable scripts, image sources and fonts (preloaded or declared by `@font-face`), in bytes and requests by type. It fires when the imported page weighs more than `QUALITY.page_weight_ratio` times the source page; evidence is `{ imported, source, largest, by_producer, measured_owner, measure: { value, limit } }`, and the owner is measured as `theme_css_weight`'s is (theme files by the theme manifest's producer, Media Library uploads by the importer). A route either side cannot serve is `measured: false`. `import_time` (per site) reads the import's receipt (`<site>/.studio-import/receipt.log`, the `import-cli-receipt/v1` line), or, for an import that wrote none such as a by-hand `studio site create --from`, the final response the import keeps in the site (`<site>/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-*/final-response.json`, the newest completed run): the artifact run's phase wall times over its imported pages, and peak memory when the receipt records it. It fires over `QUALITY.import_ms_per_page`, owned by the layer whose phases took most of the time (Blocks Engine for `compile_pages` and `compose`, the importer for the rest). Both limits are calibrated on the corpus with `node lab/import-loop/calibrate.mjs --corpus <capture> <imported site> <served URL>`, never per site. `findings.json` carries the measures in `performance` (`routes`, `import`).
 
@@ -586,7 +586,9 @@ measured findings count as progress. A check that does not apply emits no findin
 structural fact with its value). An empty authoring-parity result earns that
 record only when WordPress confirms the sole published page is its static front
 page. A result whose rows are all WooCommerce-assigned pages (`status:
-"not_applicable"`) records `{ woocommerce_pages: <count> }`. An applicable check with no findings can record `status: "measured"`.
+"not_applicable"`) records `{ woocommerce_pages: <count> }`. A reason must be
+a non-empty object of booleans, finite numbers or strings; a string reason is
+never earned. An applicable check with no findings can record `status: "measured"`.
 
 Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. They do not re-import the site under repair. They also
@@ -595,7 +597,13 @@ importer, then evaluate the same served corpus import with base and candidate
 tools. The target must become measured or structurally inapplicable. Existing
 measured corpus findings must stay identical; new findings are allowed only
 where the base could not measure. A candidate cannot replace a base measurement
-with not-applicable coverage. Tools Cooks require a configured corpus and run
+with not-applicable coverage; it may replace a base not-applicable entry whose
+reason is not structural (a legacy string) with a structural one for the same
+check. Each side is evaluated twice (`classifyToolsDifferences`): a difference
+counts only when it holds for both candidate runs against both base runs. One
+that every self-comparison on both sides reports (each side against its own
+second run) is pre-existing on trunk; one that flips between runs is flaky.
+Neither fails a head, and corpus-pr lists both in the status. Tools Cooks require a configured corpus and run
 on the machine that holds the pass and serves it.
 
 The loop's tools are every file its measurement runs, declared once as the
@@ -624,7 +632,12 @@ Tools-only importer PRs use the corpus half of this gate for
 For product changes both consumers use `corpus-check.mjs`. Each records
 one baseline per Blocks Engine trunk and importer release under
 `<corpus>/.baselines/`, and replays a candidate head against it. A regressed
-site is replayed a second time, and only cells that fail both replays count.
+site is replayed a second time, and trunk is replayed against its own
+recording (`recheckRegressions`). A cell counts only when both head replays
+fail it and trunk's replay does not. A cell both head replays and trunk's
+replay report is pre-existing on trunk; one the head's second replay drops is
+flaky. Neither fails a head; the status counts them, for example
+`no regression on 4 corpus sites (1 flaky: agency; 2 pre-existing on trunk: sdnunca)`.
 
 - **The loop's confirm step** (`LOOP_CORPUS`, `LOOP_CORPUS_SITES` in `run.sh`)
   refutes its own fix when it regresses another site. It records the regressed

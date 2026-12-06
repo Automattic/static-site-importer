@@ -71,10 +71,29 @@ export function compareToolsCorpus(base, candidate) {
   for (const entry of base.coverage || []) {
     if (entry.status === 'measured' && !(candidate.coverage || []).some((c) => c.check === entry.check && c.status === 'measured')) reasons.push(`${entry.check}: lost measured coverage`);
   }
+  // A structural reason earns not_applicable where the base had a gap, the
+  // same entry, or the same check with a legacy (non-structural) reason.
+  const earnedOnBase = (entry) => notApplicable(base).some((c) => isDeepStrictEqual(c, entry) || (c.check === entry.check && !structural(c)));
   for (const entry of notApplicable(candidate)) {
-    if (!structural(entry) || measured.has(entry.check) || (!gapAt(entry.check) && !notApplicable(base).some((c) => isDeepStrictEqual(c, entry)))) reasons.push(`${entry.check}: unearned not_applicable`);
+    if (!structural(entry) || measured.has(entry.check) || (!gapAt(entry.check) && !earnedOnBase(entry))) reasons.push(`${entry.check}: unearned not_applicable`);
   }
   return [...new Set(reasons)];
+}
+
+// Splits a site's differences between its two base and two candidate
+// evaluations. A difference counts only when it holds for both candidate runs
+// against both base runs. One that every self-comparison on both sides reports
+// (each side against its own second run) is constant on trunk and on the head:
+// pre-existing on trunk, not flicker. One that some pairing or some
+// self-comparison reports, but not all of them, flips between runs: flaky.
+// Neither fails a head.
+export function classifyToolsDifferences(differences, { before, again, after, afterAgain }) {
+  const pairs = [[again, after], [before, afterAgain], [again, afterAgain]].map(([b, c]) => new Set(compareToolsCorpus(b, c)));
+  const selves = [[before, again], [again, before], [after, afterAgain], [afterAgain, after]].map(([a, b]) => new Set(compareToolsCorpus(a, b).map(signatureOf)));
+  const noise = new Set(selves.flatMap((self) => [...self]));
+  const preexisting = differences.filter((r) => selves.every((self) => self.has(signatureOf(r))));
+  const flaky = differences.filter((r) => !preexisting.includes(r) && (pairs.some((held) => !held.has(r)) || noise.has(signatureOf(r))));
+  return { differences: differences.filter((r) => !flaky.includes(r) && !preexisting.includes(r)), flaky, preexisting };
 }
 
 // Overlay only the candidate's tools paths (repos.json `tools.paths`), so an
@@ -142,21 +161,17 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       const before = baseRun(1);
       const after = evaluate(tree, args, env);
       const differences = compareToolsCorpus(before, after);
-      if (!differences.length) return { differences, flaky: [] };
+      if (!differences.length) return { differences, flaky: [], preexisting: [] };
       // A finding near its threshold appears in one evaluation and not the next
       // (on the Lab, agency's visual-parity region did, with no check code
       // changed, and sdnunca's editor block controls did on the candidate side).
       // Evaluate each side again: a difference counts only when it holds for
-      // both candidate runs against both base runs; one either side disagrees
-      // with itself on is flaky.
+      // both candidate runs against both base runs (classifyToolsDifferences).
       const again = baseRun(2);
       const afterAgain = evaluate(tree, args, env);
-      const pairs = [[again, after], [before, afterAgain], [again, afterAgain]].map(([b, c]) => new Set(compareToolsCorpus(b, c)));
-      const noise = new Set([[before, again], [again, before], [after, afterAgain], [afterAgain, after]].flatMap(([a, b]) => compareToolsCorpus(a, b)).map(signatureOf));
-      const flaky = differences.filter((r) => pairs.some((held) => !held.has(r)) || noise.has(signatureOf(r)));
-      return { differences: differences.filter((r) => !flaky.includes(r)), flaky };
+      return classifyToolsDifferences(differences, { before, again, after, afterAgain });
     });
-    const results = replayed.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [] }));
+    const results = replayed.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [], preexisting: evaluation?.preexisting || [] }));
     return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }

@@ -73,11 +73,12 @@ export const storePrice = (product) => {
 // Store API reports purchasable and in stock, at a price above zero. A free
 // product would let the cart compare $0 with $0. The others are skipped,
 // each with why.
+const skipReason = (product, price) => !product.is_purchasable ? 'not_purchasable' : !product.is_in_stock ? 'out_of_stock' : !(price > 0) ? 'zero_price' : null;
 export function pickProduct(products) {
   const skipped = [];
   for (const product of products || []) {
     const price = storePrice(product);
-    const reason = !product.is_purchasable ? 'not_purchasable' : !product.is_in_stock ? 'out_of_stock' : !(price > 0) ? 'zero_price' : null;
+    const reason = skipReason(product, price);
     if (!reason) {
       return { product: { id: product.id, name: decode(product.name), type: product.type, price: String(price), url: product.permalink }, skipped };
     }
@@ -95,14 +96,29 @@ export const amount = (text) => {
   return Number(decimal ? `${whole}.${decimal[1]}` : whole);
 };
 
-// Run the purchase flow in a browser against the imported site.
+// Why a store has no product to buy, as a structural reason (flat booleans,
+// numbers and strings, which the tools gate accepts as earned): the published
+// count, how many were skipped for each reason, and the skipped products
+// (`slug#id:reason`, as pickProduct lists them).
+export function noPricedProductReason(catalog, skipped) {
+  const reason = { published_products: catalog.length, purchasable_priced_products: 0 };
+  for (const product of catalog) {
+    const why = skipReason(product, storePrice(product));
+    if (why) reason[why] = (reason[why] || 0) + 1;
+  }
+  reason.skipped = skipped.map((s) => `${s.slug ?? ''}#${s.id}:${s.reason}`).join(', ');
+  return reason;
+}
+
+// Run the purchase flow in a browser against the imported site. A store
+// without a flow is not_applicable with a structural reason object.
 export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, browser = null }) {
   const store = inventory || storeInventory(site, wpCli);
-  if (!store.woocommerce) return { status: 'not_applicable', reason: 'woocommerce_inactive' };
+  if (!store.woocommerce) return { status: 'not_applicable', reason: { woocommerce_active: false } };
   const catalog = store.products || await storeProducts(wpUrl);
-  if (!catalog.length) return { status: 'not_applicable', reason: 'no_published_products' };
+  if (!catalog.length) return { status: 'not_applicable', reason: { woocommerce_active: true, published_products: 0 } };
   const { product: picked, skipped } = pickProduct(catalog);
-  if (!picked) return { status: 'not_applicable', reason: 'no_purchasable_priced_product', skipped };
+  if (!picked) return { status: 'not_applicable', reason: noPricedProductReason(catalog, skipped) };
   const steps = [];
   const step = (name, pass, evidence) => { steps.push({ step: name, pass, evidence }); return pass; };
   const owned = !browser;

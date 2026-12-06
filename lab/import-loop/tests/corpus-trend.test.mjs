@@ -81,12 +81,18 @@ test('page weight and import time are corpus metrics: the median of repeat recor
   assert.deepEqual(metricRegressions(baseline, { groups: 3 }), []);
 
   // A replay lists them beside its regressed cells, and they stand only when
-  // the head's recheck repeats them and trunk's does not.
+  // the head's recheck repeats them and trunk's does not. One trunk's own
+  // replay also reports is pre-existing on trunk (SSI#3641); one the head's
+  // recheck drops flipped and is flaky.
   const first = [{ site: 'agency', cells: ['/@390', 'import_ms_per_page', 'page_bytes_max_route'] }];
   assert.deepEqual(recheckRegressions(first, [{ site: 'agency', cells: ['import_ms_per_page', 'page_bytes_max_route'] }], [{ site: 'agency', cells: ['import_ms_per_page'] }]), {
     regressed: [{ site: 'agency', cells: ['page_bytes_max_route'] }],
-    flaky: [{ site: 'agency', cells: ['/@390', 'import_ms_per_page'] }],
+    flaky: [{ site: 'agency', cells: ['/@390'] }],
+    preexisting: [{ site: 'agency', cells: ['import_ms_per_page'] }],
   });
+  // A reason constant on both sides on every site is pre-existing, never flaky.
+  const constant = ['agency', 'bizcasual'].map((site) => ({ site, cells: ['commerce_scorecard_purchase_flow'] }));
+  assert.deepEqual(recheckRegressions(constant, constant, constant), { regressed: [], flaky: [], preexisting: constant });
   const moved = metricChanges([{ site: 'agency', before: baseline, after: perf(10500, 13, 2000) }]);
   assert.deepEqual(metricChanges([{ site: 'agency', before: baseline, after: perf(10100, 12, 1400) }]), [], 'movement within the noise floor is not a change');
   assert.equal(metricSummary(moved), 'agency page max 10000→10500 requests max 12→13 ms/page 1000→2000');

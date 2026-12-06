@@ -6,8 +6,9 @@
 // per-Cook confirms run at once; each head then replays against it. Page
 // weight and import time worse than the baseline's beyond their noise floor
 // (corpus-metrics.mjs METRIC_NOISE) are listed with the regressed cells. A regressed
-// cell is rechecked on the head and on trunk (recheckRegressions): one that
-// flips between runs on either side is flaky, never a regression. Regressions
+// cell is rechecked on the head and on trunk (recheckRegressions): one the
+// head's recheck drops is flaky, and one trunk's own replay also reports is
+// pre-existing on trunk; neither is a regression. Regressions
 // refute the head, and confirm records them on its pull request (CORPUS_NOTE),
 // where the next triage reads them to rework it. A head the corpus could not
 // measure stays unconfirmed.
@@ -46,11 +47,14 @@ export function corpusRefutation(comments, head) {
 
 // The status a replay verdict posts: GitHub caps descriptions at 140 characters.
 // Structure and weight that moved against the trunk baseline follow the cell verdict.
-// Cells that flipped between runs (corpus-check.mjs) are counted as flaky, never failing.
-export function corpusStatus({ failing, reasons, structure = [], flaky = [] }, sites) {
+// Cells that flipped between runs are counted as flaky, and cells trunk shows
+// too as pre-existing on trunk (corpus-check.mjs); neither fails a head.
+const cellCount = (list, label) => list.length ? [`${list.reduce((n, f) => n + f.cells.length, 0)} ${label}: ${list.map((f) => f.site).join(', ')}`] : [];
+export function corpusStatus({ failing, reasons, structure = [], flaky = [], preexisting = [] }, sites) {
   const regressed = failing.flatMap((f) => f.corpus || []);
   const moved = structure.length ? `; ${metricSummary(structure)}` : '';
-  const flickered = flaky.length ? ` (${flaky.reduce((n, f) => n + f.cells.length, 0)} flaky: ${flaky.map((f) => f.site).join(', ')})` : '';
+  const notes = [...cellCount(flaky, 'flaky'), ...cellCount(preexisting, 'pre-existing on trunk')];
+  const flickered = notes.length ? ` (${notes.join('; ')})` : '';
   if (regressed.length) return { state: 'failure', description: `worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}${flickered}${moved}`.slice(0, 140) };
   if (reasons.length) return { state: 'error', description: reasons[0].slice(0, 140) };
   return { state: 'success', description: `no regression on ${sites.length} corpus sites${flickered}${moved}`.slice(0, 140) };
@@ -68,20 +72,24 @@ export const corpusNote = (head, regressed, baseline) => [
 // Cell keys per site, from [{site, cells}].
 const cellsOf = (list, site) => list.find((r) => r.site === site)?.cells || [];
 
-// Separates a regression from flicker. A regressed cell stands only when the
-// head's recheck repeats it and the trunk baseline, replayed again against its
-// own recording, stays put on it; any other first-run regression flipped
-// between runs on one side and is flaky, reported but never failing a head.
+// Separates a regression from flicker and from trunk's own state. A regressed
+// cell stands only when the head's recheck repeats it and the trunk baseline,
+// replayed again against its own recording, stays put on it. One the head
+// repeats and trunk's replay reports too is the same on both sides:
+// pre-existing on trunk. One the head's recheck drops flipped between runs and
+// is flaky. Neither fails a head.
 export function recheckRegressions(first, headAgain, trunkAgain) {
-  const regressed = [], flaky = [];
+  const regressed = [], flaky = [], preexisting = [];
   for (const { site, cells } of first) {
     const repeated = cellsOf(headAgain, site), moved = cellsOf(trunkAgain, site);
     const stands = cells.filter((c) => repeated.includes(c) && !moved.includes(c));
-    const flickered = cells.filter((c) => !stands.includes(c));
+    const onTrunk = cells.filter((c) => repeated.includes(c) && moved.includes(c));
+    const flickered = cells.filter((c) => !repeated.includes(c));
     if (stands.length) regressed.push({ site, cells: stands });
+    if (onTrunk.length) preexisting.push({ site, cells: onTrunk });
     if (flickered.length) flaky.push({ site, cells: flickered });
   }
-  return { regressed, flaky };
+  return { regressed, flaky, preexisting };
 }
 
 const parsed = (run) => {
@@ -152,6 +160,7 @@ export function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus
     // A cell can fail one replay on a loaded machine; a regression stands only
     // when a second replay of its sites repeats it and trunk stays put there.
     outcome.flaky = [];
+    outcome.preexisting = [];
     if (outcome.regressed.length) {
       const sites = outcome.regressed.map((r) => r.site);
       const again = replay(sites);
@@ -159,10 +168,11 @@ export function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
     const seconds = (Date.now() - start) / 1000;
-    log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.improved.length} improved, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
+    log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on trunk, ${outcome.improved.length} improved, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
     summary.heads.push({ pr: head.key, seconds, ...outcome });
     head.verdict.structure = outcome.structure;
     head.verdict.flaky = outcome.flaky;
+    head.verdict.preexisting = outcome.preexisting;
     if (outcome.regressed.length) head.verdict.failing.push({ corpus: outcome.regressed, baseline });
     else if (outcome.unmeasured.length) head.verdict.reasons.push(`corpus replay could not measure: ${outcome.unmeasured.join('; ').slice(0, 500)}`);
   }

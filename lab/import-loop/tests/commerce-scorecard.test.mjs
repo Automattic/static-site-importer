@@ -23,10 +23,15 @@ test('commerce scorecard findings are blockers except operator readiness', () =>
   assert.equal(severityOf('commerce_scorecard_operator_readiness'), 'advisory');
 });
 
+// SSI#3641: each not_applicable states its evidence as a structural reason
+// object (flat booleans, numbers and strings), which the tools gate earns.
 test('a store without WooCommerce or products has no purchase flow to measure', async () => {
-  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: false } }), { status: 'not_applicable', reason: 'woocommerce_inactive' });
-  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, products: [] } }), { status: 'not_applicable', reason: 'no_published_products' });
-  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, products: [storeProduct(14, 'free', '0')] } }), { status: 'not_applicable', reason: 'no_purchasable_priced_product', skipped: [{ id: 14, slug: 'free', reason: 'zero_price' }] });
+  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: false } }), { status: 'not_applicable', reason: { woocommerce_active: false } });
+  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, products: [] } }), { status: 'not_applicable', reason: { woocommerce_active: true, published_products: 0 } });
+  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, products: [storeProduct(14, 'free', '0'), storeProduct(15, 'gone', '500', { inStock: false })] } }), {
+    status: 'not_applicable',
+    reason: { published_products: 2, purchasable_priced_products: 0, zero_price: 1, out_of_stock: 1, skipped: 'free#14:zero_price, gone#15:out_of_stock' },
+  });
 });
 
 // A product as the Store API lists it (wc/store/v1/products).

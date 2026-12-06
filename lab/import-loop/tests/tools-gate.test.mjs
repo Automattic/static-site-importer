@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unmeasuredFindings } from '../progress.mjs';
-import { compareToolsCorpus, toolsHeadRefusal, toolsSiteOutcome, touchesToolsNotCandidate } from '../gates/tools.mjs';
+import { purchaseFlow } from '../commerce.mjs';
+import { classifyToolsDifferences, compareToolsCorpus, toolsHeadRefusal, toolsSiteOutcome, touchesToolsNotCandidate } from '../gates/tools.mjs';
 
 const failure = { check: 'authoring_parity', signature: 'failure', occurrences: [{ route: '/', evidence: { count: 1 } }] };
 const gap = { ...failure, signature: 'gap', measured: false, occurrences: [{ route: null, width: null }] };
@@ -41,6 +42,37 @@ for (const [name, candidate, pass] of [
   ['still unmeasured', evaluation([gap], [na]), false],
   ['reports a measured child finding', evaluation([{ ...failure, check: 'layout_cluster', measurement: gap.check }]), true],
 ]) test(`tools site: ${name}`, () => assert.equal(toolsSiteOutcome(evaluation([gap]), candidate, gap.signature).pass, pass));
+
+// SSI#3641: purchase_flow's not_applicable, as checks.mjs copies it into coverage.
+const purchaseCoverage = async (inventory) => {
+  const { status, reason } = await purchaseFlow({ inventory });
+  return { check: 'commerce_scorecard_purchase_flow', status, reason };
+};
+const legacyPurchase = { check: 'commerce_scorecard_purchase_flow', status: 'not_applicable', reason: 'woocommerce_inactive' };
+
+test('tools corpus: a commerce not_applicable with a structural reason is earned, the old string reason is not', async () => {
+  for (const inventory of [{ woocommerce: false }, { woocommerce: true, products: [] }, { woocommerce: true, products: [{ id: 14, slug: 'free', is_purchasable: true, is_in_stock: true, prices: { price: '0', currency_minor_unit: 2 } }] }]) {
+    const entry = await purchaseCoverage(inventory);
+    assert.deepEqual(compareToolsCorpus(evaluation([], [entry]), evaluation([], [entry])), [], JSON.stringify(entry.reason));
+    // The fix replaces trunk's legacy string reason for the same check.
+    assert.deepEqual(compareToolsCorpus(evaluation([], [legacyPurchase]), evaluation([], [entry])), []);
+    assert.deepEqual(compareToolsCorpus(evaluation([], [{ ...entry, check: 'other_check' }]), evaluation([], [entry])), ['commerce_scorecard_purchase_flow: unearned not_applicable']);
+  }
+  assert.deepEqual(compareToolsCorpus(evaluation([], [legacyPurchase]), evaluation([], [legacyPurchase])), ['commerce_scorecard_purchase_flow: unearned not_applicable']);
+});
+
+test('tools corpus: a difference constant on both sides is pre-existing on trunk, one that flips is flaky', () => {
+  const stuck = evaluation([], [legacyPurchase]);
+  const differences = compareToolsCorpus(stuck, stuck);
+  // Every self-comparison on both sides reports it: trunk has it too.
+  assert.deepEqual(classifyToolsDifferences(differences, { before: stuck, again: stuck, after: stuck, afterAgain: stuck }), { differences: [], flaky: [], preexisting: differences });
+  // A finding one base run has and the other lacks flips between runs.
+  const base = evaluation([failure]), clean = evaluation();
+  const flips = compareToolsCorpus(base, clean);
+  assert.deepEqual(classifyToolsDifferences(flips, { before: base, again: clean, after: clean, afterAgain: clean }), { differences: [], flaky: flips, preexisting: [] });
+  // One every pairing holds and no self-comparison reports is a real difference.
+  assert.deepEqual(classifyToolsDifferences(flips, { before: base, again: base, after: clean, afterAgain: clean }), { differences: flips, flaky: [], preexisting: [] });
+});
 
 // One classifier serves the corpus check and the confirm path (toolsHead). It
 // reads the loop's tools from repos.json `tools.paths` (SSI#3604): the loop
