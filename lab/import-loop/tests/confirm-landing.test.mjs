@@ -61,6 +61,9 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
       result({ entries: [{ cook_id: 'targeted-only', pr_url: pr, kind: 'cook', outcome: 'no_change' },
         ...(n === 7 ? [] : [{ cook_id: 'cook-' + n, pr_url: pr, kind: 'attempt', outcome: 'published' }])] });
     } else if (a[0] === 'agent-task' && a[1] === 'ship') {
+      // SSI#3657: the landings ship waits on are recorded where corpus-pr reads them.
+      const fs = require('node:fs'), dir = ${JSON.stringify(path.join(root, 'landings'))};
+      fs.writeFileSync(${JSON.stringify(path.join(root, 'landings-at-ship.json'))}, JSON.stringify(fs.readdirSync(dir).map((f) => JSON.parse(fs.readFileSync(dir + '/' + f, 'utf8')))));
       const children = a.flatMap((arg, i) => arg === '--child' ? [a[i + 1].split('=')] : []);
       const states = [['merged'], ['waiting', 'checks pending', true], ['repair_requested', 'Rebase onto the PR base', true], ['blocked', 'repair budget exhausted']];
       result({ schema: 'homeboy/ship/v1', complete: false, children: children.map(([cook_id, pr], i) => ({
@@ -92,6 +95,9 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   for (const [flag, value] of [['--required-check', 'import-loop/corpus'], ['--notification-transport', 'test.transport'], ['--notification-route', 'test-route']]) {
     assert.equal(batch[batch.indexOf(flag) + 1], value);
   }
+  const atShip = JSON.parse(fs.readFileSync(path.join(root, 'landings-at-ship.json')));
+  assert.deepEqual(atShip.map(({ repo, pr, head }) => [repo, pr, head]).sort(), [1, 2, 3, 4].map((n) => [github, pr(n), head(n)]));
+  assert.deepEqual(fs.readdirSync(path.join(root, 'landings')), [], 'confirm clears its landings once ship returns');
   assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8].map(pr));
   assert.deepEqual(output.refuted.map((v) => v.pr), [pr(5)]);
   assert.deepEqual(output.unconfirmed.map((v) => v.pr), [pr(6)]);

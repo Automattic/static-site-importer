@@ -7,10 +7,13 @@
 // that holds the corpus; each head is measured once, and a regressed cell is
 // rechecked on the head and its trunk baseline so flicker is reported as flaky
 // and a cell trunk shows too as pre-existing on trunk.
-// Tools heads share the base tree's evaluations, and each starts only while
-// its estimated wall time fits --budget-minutes; the rest wait for a later run.
+// Heads a loop confirm is shipping (lib.mjs waitingLandings) are measured
+// first; transformer and importer heads replay --concurrency at a time.
+// Tools heads share the base tree's evaluations and run one at a time, each
+// starting only while its estimated wall time fits --budget-minutes; the rest
+// wait for a later run.
 //
-// Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--budget-minutes N] [--dry-run]
+// Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--dry-run]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
-import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
@@ -31,6 +34,15 @@ export const touchesCandidate = (files, paths) => (files || []).some(({ path: fi
 export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) => trustedPullRequest(pr, github, allowlist));
 
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
+
+// The order heads are measured in: heads a loop confirm is waiting to ship
+// (landings: [{repo, head}]) first, then the rest; each group most recently
+// updated first. pending: [{repo: {github}, pr: {headRefOid, updatedAt}}].
+export function orderPending(pending, landings = []) {
+  const waiting = new Set(landings.map((l) => `${l.repo}@${l.head}`));
+  const rank = (h) => (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`) ? 0 : 1);
+  return [...pending].sort((a, b) => rank(a) - rank(b) || b.pr.updatedAt.localeCompare(a.pr.updatedAt));
+}
 
 // A tools head's wall time before one is measured in the run: on the Lab one
 // took 65–70 minutes when each head evaluated the base itself.
@@ -71,13 +83,15 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
 
 async function main() {
   const started = Date.now();
-  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'dry-run': { type: 'boolean' } } });
-  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--budget-minutes N] [--dry-run]');
+  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, concurrency: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'dry-run': { type: 'boolean' } } });
+  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--dry-run]');
+  const concurrency = Number(args.concurrency || 2);
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer');
   const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;
   if (Number.isNaN(deadline)) throw new Error('--budget-minutes must be a number');
   const { repos, work, clone, tip, trunk, release, triage } = trunkSetup(args.runs);
 
-  // Heads not yet measured, most recently updated first, at most --max per run.
+  // Heads not yet measured, those a confirm is shipping first, at most --max per run.
   const pending = [];
   const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
@@ -102,12 +116,14 @@ async function main() {
       pending.push({ name, repo, pr, tools });
     }
   }
-  pending.sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt));
+  const landings = waitingLandings(args.runs);
+  const ordered = orderPending(pending, landings);
   const max = Number(args.max || 4);
-  log(`${pending.length} unmeasured heads; measuring up to ${max} at trunk ${trunk.slice(0, 8)} and ${release}`);
+  const shipping = ordered.filter((h) => landings.some((l) => l.repo === h.repo.github && l.head === h.pr.headRefOid)).length;
+  log(`${pending.length} unmeasured heads (${shipping} a confirm is shipping); measuring up to ${max}, ${concurrency} at a time, at trunk ${trunk.slice(0, 8)} and ${release}`);
   const bases = { 'static-site-importer': tip('static-site-importer') };
   const heads = [];
-  for (const { name, repo, pr, tools } of pending) {
+  for (const { name, repo, pr, tools } of ordered) {
     if (heads.length >= max) break;
     const base = name === 'blocks-engine' ? trunk : bases[name];
     const dir = mergedHead({ repo: name }, pr, { clone: clone(name), candidate: tools ? { paths: TOOLS_PATHS } : repo.candidate, base, work });
@@ -126,12 +142,13 @@ async function main() {
     post(head, head.status.state, head.status.description);
     fs.rmSync(head.dir, { recursive: true, force: true });
   };
-  // Transformer and importer heads share one corpus check.
+  // Transformer and importer heads share one corpus check, replaying
+  // --concurrency heads at a time, each from its own merged tree and scratch.
   const shared = heads.filter((h) => !h.tools);
   shared.forEach(replaying);
   const sharedStart = Date.now();
-  const { summary } = corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: shared });
-  for (const head of shared) { head.seconds = (Date.now() - sharedStart) / 1000; finish(head, summary.sites || []); }
+  const { summary } = await corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: shared, concurrency });
+  for (const head of shared) { head.seconds = summary.heads?.find((h) => h.pr === head.key)?.seconds ?? (Date.now() - sharedStart) / 1000; finish(head, summary.sites || []); }
   // Tools heads run one by one against the base tools tree this script runs from.
   const toolsBase = path.resolve(here, '../..');
   const toolsSha = execFileSync('git', ['-C', toolsBase, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();

@@ -354,6 +354,36 @@ export const predicateEnv = (subject, cell, site) => ({
 // A clone of `github` kept beside the passes (`runs`/clones), fetched by the
 // commits each check needs: a repository the loop measures without a caller's
 // checkout.
+// Landings a confirm is shipping, one file each under <runs>/landings/, so
+// corpus-pr.mjs replays the heads `homeboy agent-task ship` waits on first.
+// Confirm writes them before ship and clears them when ship returns; a record
+// whose confirm has exited, or older than LANDING_MAX_AGE_MS, is ignored.
+export const LANDING_MAX_AGE_MS = 2 * 3600_000;
+const landingsDir = (runs) => path.join(path.resolve(runs), 'landings');
+export function recordLandings(runs, landings) {
+  const dir = landingsDir(runs);
+  fs.mkdirSync(dir, { recursive: true });
+  return landings.map(({ repo, pr, head }) => {
+    const file = path.join(dir, `${repo.replace('/', '_')}-${String(pr).split('/').at(-1)}-${head.slice(0, 12)}-${process.pid}.json`);
+    fs.writeFileSync(file, JSON.stringify({ repo, pr, head, pid: process.pid, recorded_at: new Date().toISOString() }));
+    return file;
+  });
+}
+export const clearLandings = (files) => { for (const file of files) fs.rmSync(file, { force: true }); };
+const processAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+export function waitingLandings(runs, now = Date.now()) {
+  const dir = landingsDir(runs);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (!record.repo || !record.head || now - Date.parse(record.recorded_at) > LANDING_MAX_AGE_MS) return [];
+      if (record.pid && !processAlive(record.pid)) return [];
+      return [{ repo: record.repo, pr: record.pr, head: record.head }];
+    } catch { return []; }
+  });
+}
+
 export function repoClone(github, runs) {
   const dir = path.join(runs, 'clones', github.split('/')[1]);
   if (!fs.existsSync(path.join(dir, '.git'))) execFileSync('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
@@ -478,7 +508,7 @@ function compareRun(item, head, { reimport, base_findings, candidate, url }) {
 // slowest one, not for their sum. `checks` is [{item, pr, at}]; afterwards
 // cellsAtHead and collateralAtHead answer from what ran here. Merges run first
 // and in order, since they fetch into the shared clone.
-const running = (command, argv, options = {}) => new Promise((resolve) => {
+export const running = (command, argv, options = {}) => new Promise((resolve) => {
   const child = spawn(command, argv, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
@@ -486,7 +516,7 @@ const running = (command, argv, options = {}) => new Promise((resolve) => {
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   child.on('close', (status) => resolve({ status, stdout, stderr }));
 });
-async function pooled(tasks, width) {
+export async function pooled(tasks, width) {
   const queue = [...tasks];
   await Promise.all(Array.from({ length: Math.min(width, queue.length) }, async () => { while (queue.length) await queue.shift()(); }));
 }

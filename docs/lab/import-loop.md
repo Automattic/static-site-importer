@@ -399,7 +399,12 @@ landing requires green CI on the new SHA (including the full import-loop
 suite in CI for loop changes) and that SHA's own corpus status. Confirm
 posts the corpus verdict it just replayed as each head's `import-loop/corpus`
 status, so a confirmed head reaches landing with its status already set; the
-`corpus-pr` cadence covers new SHAs after a base update or repair. No human
+`corpus-pr` cadence covers new SHAs after a base update or repair. While
+`homeboy agent-task ship` runs, confirm records each landing it waits on
+(repository, PR URL, head SHA) as a file under `<runs>/landings/` and removes
+it when ship returns; `corpus-pr.mjs` replays those heads before any other
+(`orderPending`). A record whose confirm has exited, or older than two hours,
+is ignored. No human
 approval is part of the contract: the loop runs unsupervised.
 The next pass re-measures the finding as usual.
 
@@ -665,7 +670,11 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
-Each head is measured once, most recently updated first, up to `max` per run.
+Each head is measured once, up to `max` per run: heads a confirm is shipping
+first (`<runs>/landings/`), then the rest most recently updated first.
+Transformer and importer heads replay `concurrency` at a time (default 2); each
+replays its own merged tree in its own scratch directory, and the verdicts are
+the same as replaying them one by one. Tools heads still run one at a time.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow
