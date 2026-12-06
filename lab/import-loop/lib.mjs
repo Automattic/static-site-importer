@@ -360,6 +360,36 @@ export function repoClone(github, runs) {
   return dir;
 }
 
+// Whether `base` contains `commit` by git ancestry in `clone`: true, false, or
+// null when either commit cannot be resolved even after fetching it.
+export function containsCommit(clone, base, commit) {
+  const ancestor = () => spawnSync('git', ['-C', clone, 'merge-base', '--is-ancestor', commit, base], { stdio: 'ignore' }).status;
+  let status = ancestor();
+  if (status !== 0 && status !== 1) {
+    spawnSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, commit], { stdio: 'ignore' });
+    status = ancestor();
+  }
+  return status === 0 ? true : status === 1 ? false : null;
+}
+
+// A closed issue whose merged closing pull request the pass's measured base
+// for that pull request's repository does not contain yet: the fix awaits a
+// release (or, for Blocks Engine, the trunk the pass measured). Returns the
+// pending fix, or null when the issue is open, has no merged closing pull
+// request, or every merge is contained (the reopen path applies).
+export function unreleasedFix(issue, bases, clones, { run = gh, contains = containsCommit } = {}) {
+  if (issue?.state?.toLowerCase() !== 'closed') return null;
+  const { closedByPullRequestsReferences: refs = [] } = JSON.parse(run('issue', 'view', issue.url, '--json', 'closedByPullRequestsReferences'));
+  for (const ref of refs) {
+    const repo = ref.repository?.name;
+    if (!bases[repo] || !clones[repo]) continue;
+    const pr = JSON.parse(run('pr', 'view', ref.url, '--json', 'url,state,mergeCommit,mergedAt'));
+    const commit = pr.state === 'MERGED' ? pr.mergeCommit?.oid : null;
+    if (commit && contains(clones[repo], bases[repo], commit) === false) return { pr: pr.url, repo, merge_commit: commit, merged_at: pr.mergedAt, base: bases[repo] };
+  }
+  return null;
+}
+
 // Materialize `capture` through the release importer with the transformer at
 // `transformer` as a Studio site (gates/reimport.sh); predicates given its URL
 // as PREDICATE_SITE_URL check the route the whole import produced. `importer`

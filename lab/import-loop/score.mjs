@@ -140,6 +140,7 @@ const line = {
   merged,
   excepted: triage?.excepted?.map((c) => c.issue_url) ?? [],
   design: triage?.design?.map((c) => c.issue_url) ?? [],
+  awaiting_release: triage?.awaiting_release?.map((c) => ({ issue: c.issue_url, pr: c.pr })) ?? [],
 };
 fs.appendFileSync(board, JSON.stringify(line) + '\n');
 
@@ -150,7 +151,7 @@ const lastCook = Object.fromEntries(cooks.filter((c) => c.signature).map((c) => 
 const rows = Object.entries(now || {}).map(([signature, count]) => {
   const t = tracked[signature] || {};
   const c = lastCook[signature];
-  const cook = t.excepted ? `out of scope: ${t.excepted.reason}` : !c ? 'not cooked this pass' : c.failure ? `${c.failure}: ${c.cause ?? c.outcome}` : c.pr ? `published ${c.pr}` : c.terminal ?? c.outcome;
+  const cook = t.excepted ? `out of scope: ${t.excepted.reason}` : t.awaiting_release ? `awaiting release: ${t.awaiting_release.pr} is not in the measured ${t.awaiting_release.repo} base` : !c ? 'not cooked this pass' : c.failure ? `${c.failure}: ${c.cause ?? c.outcome}` : c.pr ? `published ${c.pr}` : c.terminal ?? c.outcome;
   return `| ${t.check ?? signature} (${t.subject ?? ''}, ${count}) | ${t.issue_url ?? 'untracked'} | ${cook.replace(/\|/g, '/')} |`;
 });
 fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [

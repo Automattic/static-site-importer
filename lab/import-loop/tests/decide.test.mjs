@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { decide, headPlan } from '../decide.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations } from '../triage-history.mjs';
-import { cookHistory, designScope, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
+import { execFileSync } from 'node:child_process';
+import { containsCommit, unreleasedFix, cookHistory, designScope, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
 
 const engine = 'blocks-engine';
 const importer = 'static-site-importer';
@@ -63,6 +64,42 @@ test('triage precedence and what re-arms a Cook', async (t) => {
       assert.equal(measurement.measure, expected.type === 'wait' ? undefined : 'product');
       assert.deepEqual(measurement.skipped, expected.type === 'wait' ? [data.previous] : []);
     }
+  });
+
+  await t.test('a closed issue whose merged fix the measured base lacks awaits release', async (t) => {
+    const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-release-'));
+    t.after(() => fs.rmSync(clone, { recursive: true, force: true }));
+    const git = (...argv) => execFileSync('git', ['-C', clone, '-c', 'user.name=loop', '-c', 'user.email=loop@example.test', '-c', 'commit.gpgsign=false', ...argv], { encoding: 'utf8' }).trim();
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'release');
+    const release = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'merge fix');
+    const merge = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'next release');
+    const next = git('rev-parse', 'HEAD');
+    assert.equal(containsCommit(clone, release, merge), false);
+    assert.equal(containsCommit(clone, next, merge), true);
+    const closed = { url: `https://github.com/Automattic/${client}/issues/2488`, repository: { name: client }, state: 'closed', number: 2488 };
+    const fix = `https://github.com/Automattic/${client}/pull/2491`;
+    const run = (...argv) => JSON.stringify(argv[0] === 'issue'
+      ? { closedByPullRequestsReferences: [{ url: fix, repository: { name: client } }] }
+      : { url: fix, state: 'MERGED', mergeCommit: { oid: merge }, mergedAt: '2026-12-06T06:28:34Z' });
+    for (const [name, base, expected] of [
+      ['release base without the merge: tracked, not reopened, not cooked', release, { type: 'wait', reason: 'awaiting release', record: 'awaiting_release', gate: undefined, task: undefined }],
+      ['base containing the merge: reopens and cooks as before', next, { type: 'cook', record: 'reopen', gate: 'repro', task: closed.url }],
+      ['trunk-measured repository containing the merge reopens', merge, { type: 'cook', record: 'reopen' }],
+    ]) await t.test(name, () => {
+      const measured = { ...bases, [client]: base };
+      const pending = unreleasedFix(closed, measured, { [client]: clone }, { run });
+      const action = decide({ owner_repo: client }, { ...facts, bases: measured, issue: closed, unreleased: pending ? { [closed.url]: pending } : {} });
+      assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected);
+      if (expected.record === 'awaiting_release') assert.deepEqual(action.awaiting_release, { pr: fix, repo: client, merge_commit: merge, merged_at: '2026-12-06T06:28:34Z', base: release });
+    });
+    await t.test('an open issue or an unmerged closing PR keeps the existing record', () => {
+      assert.equal(unreleasedFix({ ...closed, state: 'open' }, { [client]: release }, { [client]: clone }, { run }), null);
+      const unmerged = (...argv) => JSON.stringify(argv[0] === 'issue' ? { closedByPullRequestsReferences: [{ url: fix, repository: { name: client } }] } : { url: fix, state: 'CLOSED', mergeCommit: null });
+      assert.equal(unreleasedFix(closed, { [client]: release }, { [client]: clone }, { run: unmerged }), null);
+    });
   });
 
   await t.test('a merged tools change linking an excepted issue lifts the exception', async (t) => {
