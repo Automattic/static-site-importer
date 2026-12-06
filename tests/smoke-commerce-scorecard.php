@@ -274,6 +274,11 @@ $product_shaped = array(
 	'product: standalone price on a page'            => array( $paragraph( 'Sale price € 15,00' ), array( 'price_text' => 1 ), array( 'price' => 1 ) ),
 	'product: name next to its price'                => array( $paragraph( 'Aretes colgantes de mariposa dorados: € 15,00' ), array( 'price_text' => 1 ), array( 'name' => 1, 'price' => 1 ) ),
 	'product: name alone as a heading'               => array( '<!-- wp:heading --><h2>Aretes colgantes de mariposa dorados</h2><!-- /wp:heading -->', array(), array( 'name' => 1 ) ),
+	'navigation: name linking to a collection'       => array( $paragraph( '<a href="/tag/aretes/">Aretes colgantes de mariposa dorados</a>' ), array(), array() ),
+	'navigation: image tile linking to a collection' => array( '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><a href="/product-category/aretes/"><img src="a.webp" alt=""/></a></figure><!-- /wp:image -->' . $paragraph( '<a href="/product-category/aretes/"><mark>Aretes colgantes de mariposa dorados</mark></a>' ) . '</div><!-- /wp:group -->', array(), array() ),
+	'product: name linking to the product'           => array( '<!-- wp:heading --><h3><a href="/product/aretes-colgantes-de-mariposa-dorados/"> Aretes colgantes de mariposa dorados </a></h3><!-- /wp:heading -->', array(), array( 'name' => 1 ) ),
+	'product: name linking to its source URL'        => array( $paragraph( '<a href="https://shop.example/products/aretes-colgantes-de-mariposa-dorados?variant=1">Aretes colgantes de mariposa dorados</a>' ), array(), array( 'name' => 1 ) ),
+	'product: name beside a collection link'         => array( $paragraph( 'Aretes colgantes de mariposa dorados <a href="/tag/aretes/">Shop</a>' ), array(), array( 'name' => 1 ) ),
 	'product: card with image, title and price'      => array( '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.webp" alt=""/></figure><!-- /wp:image --><!-- wp:heading --><h3>Aretes colgantes de mariposa dorados – hechos a mano</h3><!-- /wp:heading -->' . $paragraph( '€ 15,00' ) . '</div><!-- /wp:group -->', array( 'price_text' => 1 ), array( 'name' => 1, 'price' => 1 ) ),
 );
 foreach ( $product_shaped as $case => [ $markup, $ui_kinds, $owned_fields ] ) {
