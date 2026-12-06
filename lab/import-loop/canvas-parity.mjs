@@ -11,10 +11,26 @@
 
 // Runs in the page: every visible heading, paragraph, label and figure image
 // under `root`, in document order.
+//
+// A label's caption can span siblings. A Jetpack field's editor renders its
+// required marker as a span beside the `<label>` (`<label>Email</label>
+// <span class="required">*</span>`), and the front end renders it inside the
+// label (`<label>Email<span>*</span></label>`). The visitor and the author
+// both read "Email*". So when a label's parent holds nothing but that caption
+// (no form control, no other label and no other sampled element), the label's
+// text is its parent's text. Otherwise it is the label's own text. The page
+// runs this function standalone, so the rule stays inline.
 export function sampleCanvas(root) {
+  const text = (e) => {
+    const parent = e.tagName === 'LABEL' ? e.parentElement : null;
+    const captionOnly = parent && parent !== root
+      && !parent.querySelector('input,select,textarea,button,h1,h2,p,figure img')
+      && parent.querySelectorAll('label').length === 1;
+    return (captionOnly ? parent : e).textContent.trim();
+  };
   return [...root.querySelectorAll('h1,h2,p,label,figure img')]
     .filter((e) => e.getBoundingClientRect().width > 0)
-    .map((e) => ({ text: e.textContent.trim(), tag: e.tagName, color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
+    .map((e) => ({ text: text(e), tag: e.tagName, color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
 }
 
 // A paragraph and a label are the same line of text to a visitor. Blocks
