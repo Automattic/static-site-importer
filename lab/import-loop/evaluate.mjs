@@ -42,5 +42,6 @@ if (args.source && args.url) {
     if (frozen.status !== 0) console.error(`evaluate: freezing the deferred reference of ${captureRoot} failed (${frozen.error?.message || `exit ${frozen.status}`}); compare retries it`);
   }
 }
-const { output } = await checkImport(args);
+// The site was started above (and stops on exit): checkImport does not serve it again.
+const { output } = await checkImport(args, { serve: false });
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify(output));

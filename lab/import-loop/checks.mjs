@@ -20,6 +20,7 @@ import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { startSite, stopSite } from './studio.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
@@ -413,8 +414,31 @@ function readPrevious(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
 }
 
-export async function checkImport(args) {
+const answers = async (url) => {
+  try { await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }); return true; } catch { return false; }
+};
+
+// The import's server does not outlive a runner restart, and a caller of
+// checkImport other than evaluate.mjs (the tools gate re-evaluating a served
+// pass) does not start it. Every check that reads the site over HTTP would
+// then record a measurement gap. Start a Studio site that does not answer at
+// its URL, and stop it again once measured; a running server is left as is.
+// evaluate.mjs starts and stops the site itself and passes { serve: false }:
+// a second start would only wait out a URL that does not answer.
+async function serveSite(args) {
+  if (!fs.existsSync(path.join(args.site, 'wp-config.php')) || await answers(args['wp-url'])) return false;
+  if (startSite(args.site, args['wp-cli']).status !== 0) return false;
+  for (let tries = 0; tries < 30 && !(await answers(args['wp-url'])); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
+  return true;
+}
+
+export async function checkImport(args, { serve = true } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
+  const started = serve && await serveSite(args);
+  try { return await measureImport(args); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+}
+
+async function measureImport(args) {
   // Read the previous pass before measuring: a missing or unreadable --before
   // must stop evaluation now, not discard hours of measurement at the end.
   const previous = args.before ? readPrevious(args.before) : { findings: [], visual: [] };
