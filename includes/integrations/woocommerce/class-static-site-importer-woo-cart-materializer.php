@@ -160,7 +160,8 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 
 	/**
 	 * A cart view bound into shared site chrome (a header part or synced
-	 * pattern) is a cart drawer or flyout, not the cart page: every route that
+	 * pattern), or one the producer marks `placement: site_chrome`, is a cart
+	 * drawer or flyout, not the cart page: every route that
 	 * renders the part would otherwise render the full cart, twice on the cart
 	 * page itself. WooCommerce's mini-cart is the provider's drawer surface; it
 	 * carries its own drawer and hides itself on the cart and checkout pages, so
