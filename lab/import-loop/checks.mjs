@@ -270,11 +270,14 @@ export const unexportedRoutes = (held, parity, url) => {
 // preference panel) are not part of the page at rest the reference froze.
 // Script, style and noscript bodies parse as text and template contents sit
 // outside childNodes, so the walk never counts their markup.
-const formControls = (html) => {
+// An export that ships one document per device shows only one of them at
+// runtime; given that document, the walk skips the other device documents.
+const formControls = (html, shown = null) => {
   const counts = new Map();
   const visit = (node) => {
     const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
     if ('data-blocks-engine-capture-dialog-panel' in attrs) return;
+    if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
       if (type !== 'hidden') {
@@ -313,6 +316,14 @@ const missingRenditions = (captureRoot, referenceHtml, exportedHtml) => {
   }
   return missing;
 };
+// The device document an export shows a capture profile: its visibility
+// stylesheet maps each selected device to the document it displays (a device
+// without its own document falls back, e.g. tablet to desktop), and a device it
+// does not map gets the document shown with no selection.
+const shownDeviceDocument = (html, device) => {
+  const shown = new Map([...html.matchAll(/html\[data-blocks-engine-capture-selected-document="([^"]+)"\]\s+\[data-blocks-engine-capture-device-document="([^"]+)"\]\{display:contents/g)].map(([, selected, document]) => [selected, document]));
+  return shown.get(device) ?? html.match(/html:not\(\[data-blocks-engine-capture-selected-document\]\)\s+\[data-blocks-engine-capture-device-document="([^"]+)"\]/)?.[1] ?? null;
+};
 export const referenceDrift = (captureRoot, url) => {
   const file = path.join(captureRoot, 'fidelity-reference.json');
   if (!fs.existsSync(file)) return [];
@@ -324,7 +335,7 @@ export const referenceDrift = (captureRoot, url) => {
     const exported = route && routeDocument(path.join(captureRoot, 'website'), route);
     if (!reference || !exported || !fs.existsSync(reference) || !fs.existsSync(exported)) continue;
     const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = fs.readFileSync(exported, 'utf8');
-    const want = formControls(referenceHtml), have = formControls(exportedHtml);
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device));
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);
     if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });
