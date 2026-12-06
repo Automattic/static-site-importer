@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commerceScorecardFindings, severityOf } from '../checks.mjs';
-import { amount, purchaseFlow, purchaseFlowFinding } from '../commerce.mjs';
+import { amount, pickProduct, purchaseFlow, purchaseFlowFinding, CART_LINE, CART_TOTAL } from '../commerce.mjs';
 
 // A finding packet as the plugin's projection writes it for a failing
 // catalog_parity check (tests/smoke-commerce-scorecard.php).
@@ -25,7 +25,34 @@ test('commerce scorecard findings are blockers except operator readiness', () =>
 
 test('a store without WooCommerce or products has no purchase flow to measure', async () => {
   assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: false } }), { status: 'not_applicable', reason: 'woocommerce_inactive' });
-  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, product: null } }), { status: 'not_applicable', reason: 'no_published_products' });
+  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, products: [] } }), { status: 'not_applicable', reason: 'no_published_products' });
+  assert.deepEqual(await purchaseFlow({ inventory: { woocommerce: true, products: [storeProduct(14, 'free', '0')] } }), { status: 'not_applicable', reason: 'no_purchasable_priced_product', skipped: [{ id: 14, slug: 'free', reason: 'zero_price' }] });
+});
+
+// A product as the Store API lists it (wc/store/v1/products).
+const storeProduct = (id, slug, price, { purchasable = true, inStock = true, minor = 2 } = {}) => ({ id, slug, name: `${slug} &#8211; Tea &amp; Biscuits`, type: 'simple', permalink: `http://shop.test/product/${slug}/`, is_purchasable: purchasable, is_in_stock: inStock, prices: { price, currency_minor_unit: minor } });
+
+test('the purchase flow buys the first purchasable, in-stock product priced above zero', () => {
+  const cases = [
+    { name: 'a $0 product is skipped', products: [storeProduct(14, 'sparkables', '0'), storeProduct(15, 'cookies', '599')], id: 15, price: '5.99', skipped: ['zero_price'] },
+    { name: 'an out-of-stock product is skipped', products: [storeProduct(14, 'gone', '1500', { inStock: false }), storeProduct(15, 'cookies', '599')], id: 15, price: '5.99', skipped: ['out_of_stock'] },
+    { name: 'an unpurchasable product is skipped', products: [storeProduct(14, 'priceless', '1500', { purchasable: false }), storeProduct(15, 'cookies', '1500')], id: 15, price: '15', skipped: ['not_purchasable'] },
+    { name: 'the currency minor unit scales the price', products: [storeProduct(16, 'yen', '1200', { minor: 0 })], id: 16, price: '1200', skipped: [] },
+    { name: 'no priced product picks none', products: [storeProduct(14, 'free', '0'), storeProduct(15, 'empty', '')], id: null, skipped: ['zero_price', 'zero_price'] },
+  ];
+  for (const { name, products, id, price, skipped } of cases) {
+    const picked = pickProduct(products);
+    assert.equal(picked.product?.id ?? null, id, name);
+    if (id) assert.equal(picked.product.price, price, name);
+    assert.deepEqual(picked.skipped.map((s) => s.reason), skipped, name);
+  }
+  assert.equal(pickProduct([storeProduct(15, 'cookies', '599')]).product.name, 'cookies – Tea & Biscuits', 'the Store API name is decoded');
+});
+
+test('the cart step reads the cart page, not a Cart block in the header or mini-cart drawer', () => {
+  for (const selector of [...CART_LINE.split(', '), ...CART_TOTAL.split(', ')]) {
+    for (const chrome of ['header', 'footer', '.wp-block-template-part', '.wc-block-mini-cart__drawer']) assert.ok(selector.includes(`:not(${chrome} *)`), `${selector} excludes ${chrome}`);
+  }
 });
 
 test('a failed purchase step is one finding naming the failed steps', () => {

@@ -2,8 +2,9 @@
 // The commerce scorecard's browser check (docs/lab/commerce-scorecard.md).
 // The plugin measures catalog parity and template coverage at import; only a
 // browser can prove a shopper can buy, so purchase_flow runs here: open the
-// store's first published product, choose a variant, add it to the cart,
-// check the cart line and total, and reach a rendered checkout. Each step
+// store's first purchasable, in-stock product with a price above zero (from
+// the Store API), choose a variant, add it to the cart, check the cart page's
+// own line and total, and reach a rendered checkout. Each step
 // records its result and evidence. The cart session lives in a throwaway
 // browser context; nothing is ordered.
 import { chromium } from 'playwright';
@@ -20,23 +21,69 @@ const ADD_TO_CART = [
   '.wc-block-components-product-add-to-cart-button',
   'a.add_to_cart_button',
 ].join(', ');
-const CART_LINE = '.wc-block-cart-items .wc-block-components-product-name, .wc-block-cart-item__product .wc-block-components-product-name, .woocommerce-cart-form .cart_item .product-name';
-const CART_TOTAL = '.wc-block-components-totals-footer-item .wc-block-components-totals-item__value, .cart_totals .order-total .amount';
+// The cart page's own cart, not a Cart block in a header, footer or other
+// template part, nor the mini-cart drawer: those render the same session.
+export const OUTSIDE_PAGE_CHROME = ':not(header *):not(footer *):not(.wp-block-template-part *):not(.wc-block-mini-cart *):not(.wc-block-mini-cart__drawer *)';
+const inPage = (selectors) => selectors.map((selector) => `${selector}${OUTSIDE_PAGE_CHROME}`).join(', ');
+export const CART_LINE = inPage(['.wc-block-cart-items .wc-block-components-product-name', '.wc-block-cart-item__product .wc-block-components-product-name', '.woocommerce-cart-form .cart_item .product-name']);
+export const CART_TOTAL = inPage(['.wc-block-components-totals-footer-item .wc-block-components-totals-item__value', '.cart_totals .order-total .amount']);
 const CHECKOUT = '.wp-block-woocommerce-checkout, .wc-block-checkout, form.checkout.woocommerce-checkout';
 
-// The store the import wrote: its first published product and Woo's pages.
+// The store the import wrote: whether Woo runs, and its cart and checkout.
 export function storeInventory(site, wpCli) {
   return JSON.parse(wordpressRunner(site, wpCli)('eval', `
     if ( ! function_exists( 'wc_get_products' ) ) { echo wp_json_encode( array( 'woocommerce' => false ) ); return; }
-    $products = wc_get_products( array( 'status' => 'publish', 'limit' => 1, 'orderby' => 'ID', 'order' => 'ASC' ) );
-    $p = $products[0] ?? null;
     echo wp_json_encode( array(
       'woocommerce' => true,
-      'product' => $p ? array( 'id' => $p->get_id(), 'name' => html_entity_decode( $p->get_name(), ENT_QUOTES ), 'type' => $p->get_type(), 'price' => $p->get_price(), 'url' => get_permalink( $p->get_id() ) ) : null,
       'cart_url' => wc_get_cart_url(),
       'checkout_url' => wc_get_checkout_url(),
     ) );
   `));
+}
+
+// Published products from the Store API, in ID order, a page at a time until
+// one is purchasable (or the pages run out).
+export async function storeProducts(wpUrl, { pages = 10, perPage = 100 } = {}) {
+  const products = [];
+  for (let page = 1; page <= pages; page++) {
+    const url = new URL('/wp-json/wc/store/v1/products', wpUrl);
+    Object.entries({ per_page: perPage, page, orderby: 'id', order: 'asc' }).forEach(([key, value]) => url.searchParams.set(key, value));
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Store API products: HTTP ${response.status} at ${url}`);
+    const batch = await response.json();
+    products.push(...batch);
+    if (batch.length < perPage || pickProduct(products).product) break;
+  }
+  return products;
+}
+
+const decode = (text) => String(text ?? '')
+  .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+  .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+  .replace(/&(amp|quot|apos|lt|gt|nbsp);/g, (_, name) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: '\u00a0' })[name]);
+
+// A Store API product's current price as a number.
+export const storePrice = (product) => {
+  const prices = product?.prices || {};
+  const raw = Number(prices.price);
+  return Number.isFinite(raw) && prices.price !== '' && prices.price != null ? raw / 10 ** (prices.currency_minor_unit ?? 2) : null;
+};
+
+// The product a shopper can actually buy: the first (in ID order) that the
+// Store API reports purchasable and in stock, at a price above zero. A free
+// product would let the cart compare $0 with $0. The others are skipped,
+// each with why.
+export function pickProduct(products) {
+  const skipped = [];
+  for (const product of products || []) {
+    const price = storePrice(product);
+    const reason = !product.is_purchasable ? 'not_purchasable' : !product.is_in_stock ? 'out_of_stock' : !(price > 0) ? 'zero_price' : null;
+    if (!reason) {
+      return { product: { id: product.id, name: decode(product.name), type: product.type, price: String(price), url: product.permalink }, skipped };
+    }
+    if (skipped.length < 20) skipped.push({ id: product.id, slug: product.slug, reason });
+  }
+  return { product: null, skipped };
 }
 
 // A rendered amount ("€ 15,00", "$1,234.50") as a number.
@@ -52,7 +99,10 @@ export const amount = (text) => {
 export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, browser = null }) {
   const store = inventory || storeInventory(site, wpCli);
   if (!store.woocommerce) return { status: 'not_applicable', reason: 'woocommerce_inactive' };
-  if (!store.product) return { status: 'not_applicable', reason: 'no_published_products' };
+  const catalog = store.products || await storeProducts(wpUrl);
+  if (!catalog.length) return { status: 'not_applicable', reason: 'no_published_products' };
+  const { product: picked, skipped } = pickProduct(catalog);
+  if (!picked) return { status: 'not_applicable', reason: 'no_purchasable_priced_product', skipped };
   const steps = [];
   const step = (name, pass, evidence) => { steps.push({ step: name, pass, evidence }); return pass; };
   const owned = !browser;
@@ -64,9 +114,9 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
     return response.ok ? response.json() : { error: response.status };
   }, wpUrl);
   try {
-    const product = store.product;
+    const product = picked;
     const response = await page.goto(product.url, { waitUntil: 'load' });
-    if (!step('product_page', !!response && response.status() < 400, { url: product.url, status: response?.status() ?? null, product: product.name })) return { status: 'fail', product, steps };
+    if (!step('product_page', !!response && response.status() < 400, { url: product.url, status: response?.status() ?? null, product: product.name, skipped_products: skipped.length })) return { status: 'fail', product, skipped, steps };
     // Choose the first option of every variation select (classic form).
     const selects = page.locator('form.variations_form select');
     const chosen = [];
@@ -75,9 +125,15 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
       const value = await select.evaluate((el) => [...el.options].find((o) => o.value)?.value || '');
       if (value) { await select.selectOption(value); chosen.push({ name: await select.getAttribute('name'), value }); }
     }
-    if (product.type === 'variable') step('choose_variant', chosen.length > 0, { chosen });
+    // Woo's variation script resolves the choice to a variation and enables
+    // the button asynchronously; clicking before then adds nothing.
+    const variation = chosen.length ? await page.waitForFunction(() => {
+      const id = document.querySelector('form.variations_form input[name="variation_id"]')?.value;
+      return id && id !== '0' ? id : null;
+    }, null, { timeout: 5_000 }).then((handle) => handle.jsonValue(), () => null) : null;
+    if (product.type === 'variable') step('choose_variant', chosen.length > 0, { chosen, variation_id: variation });
     const button = page.locator(ADD_TO_CART).first();
-    if (!await button.count()) { step('add_to_cart', false, { reason: 'no add-to-cart control', selectors: ADD_TO_CART }); return { status: 'fail', product, steps }; }
+    if (!await button.count()) { step('add_to_cart', false, { reason: 'no add-to-cart control', selectors: ADD_TO_CART }); return { status: 'fail', product, skipped, steps }; }
     const control = await button.evaluate((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`);
     await Promise.all([page.waitForLoadState('networkidle').catch(() => {}), button.click()]);
     let cart = await cartApi();
@@ -94,7 +150,7 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
     const checkout = await page.goto(store.checkout_url, { waitUntil: 'load' });
     const form = await page.locator(CHECKOUT).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
     step('checkout', !!checkout && checkout.status() < 400 && form, { url: store.checkout_url, status: checkout?.status() ?? null, checkout_form: form });
-    return { status: steps.every((s) => s.pass) ? 'pass' : 'fail', product, steps };
+    return { status: steps.every((s) => s.pass) ? 'pass' : 'fail', product, skipped, steps };
   } finally {
     await context.close();
     if (owned) await browser.close();
