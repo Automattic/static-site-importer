@@ -11,6 +11,11 @@
 //   comment that is not one of the loop's own notes (guidance), the loop's tools
 //   changed, the capture client was released, or Homeboy was upgraded;
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
+// - wait on the issue a deterministic import failure was routed to
+//   (`import_failed` on the scoreboard line, import-failure.mjs): relaunch only
+//   when that issue closes or gets guidance, a tools fix links it, or a capture
+//   client or importer release changes an input; an unrelated tools change or
+//   a Homeboy upgrade cannot fix the crash;
 // - otherwise report, once per stopped chain, why it stopped.
 //
 // Every report ends with what the scoreboards say the site, and all sites
@@ -51,6 +56,11 @@ const FAILED = new Set(['failed', 'budget_exhausted']);
 const LOOP_NOTES = [COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE];
 export const isGuidance = (body = '') => !LOOP_NOTES.some((marker) => body.startsWith(marker)) && !body.includes('<!-- import-loop:');
 export const STRIKES = 2;
+export const TOOLS_CHANGED = 'loop tools changed';
+export const HOMEBOY_UPGRADED = 'Homeboy upgraded';
+// Changes that cannot touch a deterministic import failure: only its issue and
+// the import's own inputs can.
+const IMPORT_UNRELATED = [TOOLS_CHANGED, HOMEBOY_UPGRADED];
 
 // What to do with one site. `chain` is its latest scored chain: {slug, n, last
 // (final scoreboard line), tail (its newest workflow instance)}. `pending` is a
@@ -74,9 +84,19 @@ export function decide({ site, chain, pending, changes = [], guided = false, too
   // blockers? Only two measured passes can tell; a measurement gap is no strike.
   if (launched === slug && before && measured(before) && measured(last)) state.strikes = reduced(before, last) ? 0 : (state.strikes ?? 0) + 1;
   // Unmeasured passes are fixed in the loop's tools, so a tools change lifts the halt too.
-  if (guided || (tooled && !measured(last))) state.strikes = 0;
+  if (guided || (tooled && !measured(last) && !last.import_failed)) state.strikes = 0;
   const strikes = state.strikes ?? 0;
   if (last.solved) return { action: 'report', key: `${slug}:solved`, message: `${site}: solved by ${slug} (pass ${last.iteration}).`, state };
+  if (last.import_failed) {
+    const failure = last.import_failed;
+    const relevant = changes.filter((change) => !IMPORT_UNRELATED.some((prefix) => change.startsWith(prefix)));
+    const what = `${slug} pass ${last.iteration}: the import failed deterministically (${failure.subject}), tracked at ${failure.issue_url ?? 'no issue'}`;
+    if (relevant.length) {
+      const next = `${site}-s${n + 1}`;
+      return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${what}; since then: ${relevant.join('; ')}.`, state: { ...state, launched: next, before: pick(last) } };
+    }
+    return { action: 'report', key: `${slug}:${last.instance}:import_failed`, message: `${site}: ${what}. Waiting on that issue (a fix closing it, guidance, or a tools fix linking it) or a capture client or importer release.`, state };
+  }
   // An unmeasured chain's own open fix: relaunch once per head so the next pass confirms and lands it.
   const landing = measured(last) ? [] : fixes.filter((fix) => !(state.landing ?? []).includes(`${fix.pr}@${fix.head}`));
   if (landing.length) {
@@ -138,7 +158,8 @@ function changesSince(chain, runs, repo) {
   let guided = false;
   let tooled = false;
   const triage = path.join(runs, `${chain.slug}-p${chain.last.iteration}-triage`, 'triage.json');
-  const issues = fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : [];
+  // A routed import failure has no triage: its one issue is on the scoreboard line.
+  const issues = [...new Set([...(fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []), ...(chain.last.import_failed?.issue_url?.startsWith('https://') ? [chain.last.import_failed.issue_url] : [])])];
   for (const url of issues) {
     const issue = JSON.parse(gh('issue', 'view', url, '--json', 'state,closedAt,comments'));
     if (issue.state === 'CLOSED' && Date.parse(issue.closedAt) > since) changes.push(`${url} closed`);
@@ -152,15 +173,20 @@ function changesSince(chain, runs, repo) {
   }
   execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
   const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }).trim().split(' ');
-  if (Number(tools[0]) * 1000 > since) { changes.push(`loop tools changed (${tools[1]})`); tooled = true; }
+  if (Number(tools[0]) * 1000 > since) { changes.push(`${TOOLS_CHANGED} (${tools[1]})`); tooled = true; }
   const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
   const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;
   const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
   if (release && Date.parse(release.publishedAt) > since) changes.push(`capture client ${release.tagName} released`);
+  // The importer release is an input of the failed import too.
+  if (chain.last.import_failed) {
+    const importer = JSON.parse(gh('release', 'view', '-R', JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))['static-site-importer'].github, '--json', 'tagName,publishedAt'));
+    if (Date.parse(importer.publishedAt) > since && importer.tagName !== chain.last.import_failed.inputs?.importer) changes.push(`importer ${importer.tagName} released`);
+  }
   // Homeboy runs every step and Cook, so a pass its mechanics failed (a Cook
   // refused before dispatch) is worth another once it is upgraded.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
-  if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`Homeboy upgraded (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
+  if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`${HOMEBOY_UPGRADED} (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
   return { changes, guided, tooled, fixes: openFixes(chain, runs) };
 }
 

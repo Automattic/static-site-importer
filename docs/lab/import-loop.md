@@ -239,7 +239,7 @@ Each pass:
    findings, compare logs, prompts and logs stay. Any top-level entry of
    `<runs>` untouched for `runs_max_age_days` (default 7, or
    `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
-   `clones/`, scoreboards, status pages and entries holding a site Studio
+   `clones/`, scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
    reports running (`studio site list`); every Studio site registered under a
    removed entry is deleted from Studio first. When Studio cannot be listed,
    entries holding a site are kept.
@@ -365,6 +365,59 @@ Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), t
   "log": "…", "blocks_engine": "<sha>", "ssi_zip": "…", "ssi_release": "v…" }
 ```
 
+#### A deterministic import failure (`import-failure.mjs`)
+
+An import that fails is recorded under `<pass>-import-failure/attempts.jsonl`
+with its error signature and its inputs: the capture (the SHA-256 of its
+`capture-receipt.json` and the client release that made it), the Static Site
+Importer release and the Blocks Engine commit. The error signature is the
+error line (a PHP fatal or uncaught error, else the importer's reason codes,
+else the log's last line) without what varies between identical runs:
+timestamps, sizes, line numbers and temporary directories. The step prints the
+signature and the inputs on stderr.
+
+The first failure exits 1 and Homeboy retries the step. When a later attempt
+fails with the same error signature on identical inputs, the failure is
+deterministic. The step writes `failure.json`, prints
+`{ "imported": false, "failure": "<pass>-import-failure/failure.json", ... }`
+and exits 0, so Homeboy stops retrying. `evaluate` runs only on
+`imported: true`, so it and the steps after it are skipped. The
+`import_failed` step routes the failure, and `score` records it.
+
+Every import that succeeds appends its inputs to `<runs>/<site>-imports.jsonl`
+(`<site>` is the slug without its `-s<N>` chain suffix). When a newer client
+captures the site again, the capture it replaces is kept as
+`<capture>-previous`. The `import_failed` step (`import-failure.mjs route`)
+then:
+
+1. Bisects against the last import on the site whose inputs differ. Starting
+   from those inputs, it swaps in one changed input at a time, in this order:
+   capture, importer release, transformer commit. Each swap is re-imported with
+   `gates/reimport.sh`. The first input whose swap fails with the same error
+   signature is the culprit. An earlier input that is no longer on disk is
+   reported `unavailable`; a missing release zip is downloaded again. If no
+   earlier import exists or no input changed, the bisect is `skipped`. If no
+   single swap reproduces the failure, it is `inconclusive`.
+2. Picks the owner: the repository whose code the error names
+   (`blocks-engine-php-transformer/` is Blocks Engine, `static-site-importer/`
+   is the importer). If the error names neither, a transformer culprit routes
+   to Blocks Engine and anything else to Static Site Importer.
+3. Files or tracks an issue titled `import failed: <error>` with the error, the
+   inputs on both sides, the bisect table, a repro command and
+   `Loop signature: <findingSignature('import', 'import_failed', owner, error)>`.
+   It uses triage's machinery: the same signature search (`signatureHits`,
+   `ownIssue`), filing (`fileIssue` in `triage-issues.mjs`) and closed-issue
+   rule. An open issue is tracked. A closed issue whose merged fix the failing
+   inputs don't contain yet is tracked as `awaiting_release` (`unreleasedFix`).
+   Any other closed issue is reopened with an `import-loop:import-failed` note.
+4. Writes `<pass>-import-failure/import-failed.json`. `score.mjs` copies it
+   onto the scoreboard line as `import_failed`
+   (`signature`, `owner_repo`, `issue_url`, `subject`, `culprit`, `inputs`), and
+   the status page names the issue.
+
+Add `--dry-run` to `route` to bisect and print the decision without GitHub
+writes.
+
 The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import-step.sh` again:
 
 ```sh
@@ -375,7 +428,7 @@ npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. Homeboy's `next_pass` starts the next pass while triage reports work to continue, for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue, for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 
@@ -509,6 +562,12 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   triage confirms it and lands it through `confirm.mjs` and
   `homeboy agent-task ship`, the same landing path as every fix. This happens
   once per fix head; without such a fix the chain stays stopped;
+- waits on the issue a deterministic import failure was routed to (the last
+  scoreboard line's `import_failed`). It relaunches only when that issue closes
+  or gets guidance, a merged loop tools fix links it, the capture client is
+  released, or the importer is released. An unrelated loop tools change or a
+  Homeboy upgrade can't fix the crash, so neither relaunches the site or lifts
+  its halt;
 - retries once a chain whose pass failed or ran out of budget;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 

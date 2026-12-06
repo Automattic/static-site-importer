@@ -177,5 +177,5 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  return { reroute, reduceAndFile, siteFinding, acceptanceCells };
+  return { reroute, reduceAndFile, siteFinding, acceptanceCells, fileIssue };
 }

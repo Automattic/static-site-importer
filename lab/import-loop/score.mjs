@@ -32,6 +32,9 @@ const evaluated = read(`${pass}-eval/findings.json`);
 const incomplete = evaluated ? [...new Set(unmeasuredFindings(evaluated.findings).map((f) => f.check))] : [];
 const now = incomplete.length ? null : blockers(evaluated);
 const triage = read(`${pass}-triage/triage.json`);
+// A deterministic import failure the import_failed step routed (import-failure.mjs):
+// the supervisor waits on its issue.
+const importFailed = read(`${pass}-import-failure/import-failed.json`);
 // One confirm per Cook and one for the issues no Cook worked: each wrote its
 // verdicts and merges under the pass's confirm directory.
 const confirms = fs.existsSync(`${pass}-confirm`) ? fs.readdirSync(`${pass}-confirm`).map((dir) => read(`${pass}-confirm/${dir}/confirm.json`)).filter(Boolean) : [];
@@ -141,6 +144,7 @@ const line = {
   excepted: triage?.excepted?.map((c) => c.issue_url) ?? [],
   design: triage?.design?.map((c) => c.issue_url) ?? [],
   awaiting_release: triage?.awaiting_release?.map((c) => ({ issue: c.issue_url, pr: c.pr })) ?? [],
+  ...(importFailed ? { import_failed: { signature: importFailed.signature, owner_repo: importFailed.owner_repo, issue_url: importFailed.issue_url, subject: importFailed.subject, culprit: importFailed.bisect?.culprit ?? null, inputs: Object.fromEntries(Object.entries(importFailed.inputs).map(([axis, input]) => [axis, input.id])) } } : {}),
 };
 fs.appendFileSync(board, JSON.stringify(line) + '\n');
 
@@ -159,7 +163,7 @@ fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [
   '',
   `${evaluated?.url ?? triage?.url ?? ''} · ${line.at} · tools ${line.tools.slice(0, 12)} · ${line.minutes ?? '?'} min this pass · merged ${merged.length ? merged.join(' ') : 'none'}`,
   '',
-  line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${triage.excepted.map((e) => e.issue_url).join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
+  importFailed ? `Import failed deterministically: ${importFailed.subject}. Tracked at ${importFailed.issue_url ?? 'untracked'} (${importFailed.owner_repo}${importFailed.bisect?.culprit ? `; the ${importFailed.bisect.culprit.axis} change reproduces it` : `; bisect ${importFailed.bisect?.status}`}). The supervisor waits on that issue.` : line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${triage.excepted.map((e) => e.issue_url).join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
   '',
 ].join('\n'));
 const delta = previous?.occurrences != null && line.occurrences != null ? ` (${line.occurrences - previous.occurrences >= 0 ? '+' : ''}${line.occurrences - previous.occurrences})` : '';
