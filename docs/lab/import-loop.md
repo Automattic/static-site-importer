@@ -594,8 +594,14 @@ Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
-tools. The target must become measured or structurally inapplicable. Existing
-measured corpus findings must stay identical; new findings are allowed only
+tools. An unmeasured target must become measured or structurally inapplicable.
+A measured target (a design round rerouted it to the tools because the check
+measures it wrongly) must change or disappear on the re-evaluation of the pass:
+fewer occurrences, less excess, or gone. Every other finding and coverage entry
+on the pass must stay as the corpus comparison below reads it, so the target's
+signature is the one allowed difference. The tools Cook prompt for a measured
+target states that contract: show the check is wrong and fix the measurement,
+not the import. Existing measured corpus findings must stay identical; new findings are allowed only
 where the base could not measure. A candidate cannot replace a base measurement
 with not-applicable coverage; it may replace a base not-applicable entry whose
 reason is not structural (a legacy string) with a structural one for the same

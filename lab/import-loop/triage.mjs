@@ -140,6 +140,10 @@ const untracked = [];
 const decisions = [];
 const regressionNotes = new Map();
 
+// A tools-lane item on a finding the pass measured: a design round rerouted it
+// because the check measures it wrongly (the tools gate's measured-target mode).
+const measuredTarget = (item) => result.findings.some((f) => f.signature === item.signature && f.measured !== false);
+
 function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, checkable }, action) {
   const tools = action.type === 'tools_cook';
   if (action.intermittent) item.intermittent = true;
@@ -204,7 +208,11 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     '',
     'Done looks like:',
     '- The root cause is fixed in the owning code path, not special-cased for the reduced page.',
-    ...(tools ? [
+    ...(tools && measuredTarget(item) ? [
+      `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. This finding is measured, and it was rerouted here because the check measures it wrongly: show that the check is wrong and fix the measurement, not the import.`,
+      '- The tools verify gate re-evaluates the existing served pass (no re-import) with your tools. It passes only when that re-evaluation changes or removes this finding (fewer occurrences, less excess, or gone) and leaves every other finding and coverage entry unchanged, and the frozen corpus imports compare the same under base and candidate checks. Say in your summary which evidence shows the old measurement was wrong and what the corrected check reports.',
+      ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
+    ] : tools ? [
       `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. Fix the check so it can measure; do not suppress the finding. A genuinely inapplicable check must record the structural reason in coverage.`,
       '- The tools verify gate rechecks the existing served pass (no re-import) and compares base and candidate checks on each frozen corpus import.',
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),

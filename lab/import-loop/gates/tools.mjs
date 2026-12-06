@@ -10,7 +10,7 @@ import { replayCorpus } from '../corpus.mjs';
 import { gh, linkCapture, mergedHead } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
-import { unmeasuredFindings } from '../progress.mjs';
+import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
 import { TOOLS_LANE } from '../decide.mjs';
@@ -36,9 +36,25 @@ const measurement = (finding) => finding.measurement || finding.check;
 const covers = (a, b) => (a.route == null || a.route === b.route) && (a.width == null || a.width === b.width);
 const overlaps = (a, b) => (a.route == null || b.route == null || a.route === b.route) && (a.width == null || b.width == null || a.width === b.width);
 
+// A measured target (a finding a design round rerouted to the tools because
+// the check measures it wrongly) passes when the candidate's re-evaluation of
+// the pass changes or removes it (fewer occurrences, less excess, or gone) and
+// leaves every other finding and coverage entry as compareToolsCorpus reads
+// them: the target's signature is the one allowed difference.
+function measuredTargetOutcome(base, candidate, target) {
+  const { signature, check } = target;
+  const now = candidate.findings.find((f) => f.signature === signature);
+  const changed = !now || (now.measured !== false && (occurrences(now) < occurrences(target) || (occurrences(now) === occurrences(target) && excess(now) < excess(target))));
+  const collateral = compareToolsCorpus(base, candidate).filter((reason) => reason !== `${check}: changed or removed measured finding ${signature}`);
+  const reason = !changed ? 'measured target is unchanged' : collateral.length ? `measured target changed with other differences: ${collateral.join('; ')}` : null;
+  return { pass: !reason, check, measured: true, ...(reason ? { reason } : {}), ...(collateral.length ? { differences: collateral } : {}) };
+}
+
 export function toolsSiteOutcome(base, candidate, signature) {
-  const target = unmeasuredFindings(base.findings).find((f) => f.signature === signature);
-  if (!target) return { pass: false, reason: 'target is not an unmeasured finding on the pass' };
+  const found = base.findings.find((f) => f.signature === signature);
+  if (!found) return { pass: false, reason: 'target is not a finding on the pass' };
+  if (found.measured !== false) return measuredTargetOutcome(base, candidate, found);
+  const target = found;
   const check = measurement(target);
   const coverage = (candidate.coverage || []).find((c) => c.check === check);
   const matches = (f) => measurement(f) === check && f.occurrences.some((o) => target.occurrences.some((t) => overlaps(t, o)));
