@@ -622,7 +622,12 @@ A measured target (a design round rerouted it to the tools because the check
 measures it wrongly) must change or disappear on the re-evaluation of the pass:
 fewer occurrences, less excess, or gone. Every other finding and coverage entry
 on the pass must stay as the corpus comparison below reads it, so the target's
-signature is the one allowed difference. The tools Cook prompt for a measured
+signature is the one allowed difference. The corpus replay applies the same
+rule on every corpus site (`measuredTargetDifferences`, shared by both): when
+the site check ran a measured target, a finding with its signature that is
+removed, or has fewer occurrences or less excess than the base evaluation's, is
+not a difference. The target growing, or turning unmeasured, still is. Gates
+without a measured target compare the corpus as below. The tools Cook prompt for a measured
 target states that contract: show the check is wrong and fix the measurement,
 not the import. Existing measured corpus findings must stay identical; new findings are allowed only
 where the base could not measure. A candidate cannot replace a base measurement
