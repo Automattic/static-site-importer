@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -270,7 +270,12 @@ function reopenRecord(finding, issue) {
 function trackRecord(_finding, issue) {
   return { status: 'tracked', issue_url: issue.url, number: issue.number, filed: false };
 }
-const recordEffects = { track: trackRecord, reopen: reopenRecord, file: reduceAndFile, reroute };
+// Tracked, not reopened: the merged fix is not in the inputs this pass measured.
+function awaitingReleaseRecord(finding, issue, pending) {
+  log(finding.signature, `awaiting release of ${pending.pr} (\`${pending.merge_commit.slice(0, 12)}\` not in ${pending.repo} base \`${pending.base.slice(0, 12)}\`)`);
+  return { ...trackRecord(finding, issue), awaiting_release: pending };
+}
+const recordEffects = { track: trackRecord, reopen: reopenRecord, file: reduceAndFile, reroute, awaiting_release: awaitingReleaseRecord };
 const actionEffects = {
   cook: queueCook,
   tools_cook: queueCook,
@@ -313,11 +318,18 @@ const readHistory = (issue, prs) => {
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
-  const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
+  const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened || saved.awaiting_release ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
   const candidates = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   const attribution = bisect?.repo && regressed.has(finding.signature) ? { repo: bisect.repo, commit: bisect.culprit.commit, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` } : null;
-  const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, repairTools, cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS };
+  // A closed record whose merged fix this pass's measured base does not
+  // contain waits for the release instead of reopening (unreleasedFix).
+  const closedRecords = [...new Map([candidates.issue, ...Object.values(candidates.byRepo || {})].filter((issue) => issue?.state === 'closed').map((issue) => [issue.url, issue])).values()];
+  const unreleased = Object.fromEntries(closedRecords.flatMap((issue) => {
+    const pending = replay ? saved?.awaiting_release : unreleasedFix(issue, bases, clones);
+    return pending ? [[issue.url, pending]] : [];
+  }));
+  const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, repairTools, cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
   const selected = destination(finding, facts);
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
   const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
@@ -329,7 +341,7 @@ function prepare(finding) {
   const context = recordIssue === selected.issue ? initial : readHistory(recordIssue, prs);
   const owned = { ...finding, owner_repo: route.repo };
   const entry = replay ? (saved || { status: 'untracked', reason: 'no retained measurement' })
-    : repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute) : { status: 'untracked', reason: `no repository config for ${route.repo}` };
+    : repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` };
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
@@ -442,6 +454,8 @@ const output = {
   deferred,
   excepted: tracked.filter((item) => item.excepted).map(({ issue_url, excepted, near_miss }) => ({ issue_url, ...excepted, ...(near_miss ? { near_miss } : {}) })),
   design: tracked.filter((item) => item.design).map(({ issue_url, design }) => ({ issue_url, round: design })),
+  // Closed issues whose merged fix this pass's measured bases do not contain.
+  awaiting_release: tracked.filter((item) => item.awaiting_release).map(({ issue_url, awaiting_release }) => ({ issue_url, ...awaiting_release })),
   rerouted: tracked.filter((item) => item.rerouted_from).map(({ issue_url, rerouted_from }) => ({ issue_url, from: rerouted_from })),
   // Continue only while there's a tracked blocker to work on.
   continue: tracked.some((item) => !item.excepted),
@@ -458,4 +472,4 @@ fs.writeFileSync(triagePath, JSON.stringify(output, null, 2));
 const { tracked: _tracked, untracked: _untracked, ...routed } = output;
 if (dryRun) console.log(JSON.stringify({ decisions, cook_items }, null, 2));
 else fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify({ ...routed, triage_path: triagePath }));
-log(`blockers=${blockers.length} tracked=${tracked.length} untracked=${untracked.length} cook=${cook_items.length} deferred=${deferred.length} design=${output.design.length} excepted=${output.excepted.length}`);
+log(`blockers=${blockers.length} tracked=${tracked.length} untracked=${untracked.length} cook=${cook_items.length} deferred=${deferred.length} design=${output.design.length} excepted=${output.excepted.length} awaiting_release=${output.awaiting_release.length}${output.awaiting_release.length ? ` (${output.awaiting_release.map((a) => `${a.issue_url} <- ${a.pr}`).join(' ')})` : ''}`);

@@ -263,9 +263,27 @@ Static Site Importer with `path: lab/import-loop` in its reroute scope, and it
 cooks as `tools_cook` on that site's later passes. Plain `static-site-importer`
 reroutes to the importer's product lane.
 
+The destination's issue record decides what triage does to the issue itself:
+
+| Destination issue | Record |
+| --- | --- |
+| Rerouted to another repository | `reroute`: files or tracks it there for this site |
+| None | `file` |
+| Open | `track` |
+| Closed, a merged closing PR whose merge commit the pass's measured base for that PR's repository doesn't contain | `awaiting_release`: tracked, not reopened and not cooked; named in `triage.json` `awaiting_release`, the scoreboard line and the status page |
+| Closed otherwise | `reopen` |
+
+The measured base is `bases[repo]`: the commit of the importer release the
+pass imported through, the commit of the capture client release it captured
+with, and Blocks Engine's pass `trunk`. Containment is git ancestry of the
+merge commit against that base (`containsCommit` and `unreleasedFix` in
+`lib.mjs`). When a later pass measures a base that contains the merge, the
+finding takes the `reopen` path.
+
 | First applicable condition | Action |
 | --- | --- |
 | No configured owner or no faithful acceptance cells | `wait` |
+| Record is `awaiting_release` | `wait` (`awaiting release`) |
 | Product measurement blocked by a tools finding | `wait` |
 | Linked PR already refuted at the same head and measured bases | `wait`; neither triage nor confirm remeasures it |
 | Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
@@ -851,7 +869,8 @@ included in the workflow's stop-unchanged progress key.
 
 A merged fix is confirmed live by the next pass: `evaluate` compares against
 the previous pass (blockers removed, regressed, unchanged, newly measured), and triage reopens a
-closed issue whose finding still reproduces.
+closed issue whose finding still reproduces once the measured inputs contain
+its merged fix (until then it is `awaiting_release`).
 
 ### Open limits
 

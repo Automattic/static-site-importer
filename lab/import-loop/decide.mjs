@@ -48,6 +48,9 @@ const table = {
   ],
   action: [
     [(_, f) => !f.repos.includes(f.repo), () => wait('no repository config')],
+    // A closed issue whose merged fix the measured base does not contain yet:
+    // keep tracking it, without reopening or cooking, until a pass measures it.
+    [(_, f) => f.record === 'awaiting_release', (_, f) => wait('awaiting release', { awaiting_release: f.unreleased[f.issue.url] })],
     [predicateGap, () => wait('predicate gap')],
     [productBlocked, () => wait('measurement repair pending', { deferred: true })],
     [(_, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases), () => wait('refuted at unchanged head and bases')],
@@ -82,7 +85,8 @@ export function destination(finding, facts) {
   const { repo, path, note, measured } = select(table.destination, finding, facts);
   const issue = facts.byRepo?.[repo] || (toolsFinding(finding) && facts.issue?.repository.name !== repo ? null : facts.issue);
   const reroute = issue && repo !== issue.repository.name ? { repo, note, measured, ...(path ? { path } : {}) } : null;
-  return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : 'reopen' };
+  const closed = () => (facts.unreleased?.[issue.url] ? 'awaiting_release' : 'reopen');
+  return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : closed() };
 }
 
 export function decide(finding, facts) {
