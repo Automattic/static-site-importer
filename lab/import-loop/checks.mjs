@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
+import { notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, progressSummary, unmeasuredFindings } from './progress.mjs';
@@ -587,12 +588,16 @@ export async function checkImport(args) {
   try {
     authoring = await authoringParity(args.site, args['wp-cli']);
     if (!Array.isArray(authoring)) throw new Error('No authoring parity evidence');
-    if (!authoring.length) {
-      const reason = frontPageOnly(args.site, args['wp-cli']);
+    // WooCommerce-assigned pages come back as not-applicable rows with their
+    // reason; only compared clusters are measured or can fail.
+    const compared = authoring.filter(row => !notApplicable(row));
+    const woocommercePages = authoring.length - compared.length;
+    if (!compared.length) {
+      const reason = woocommercePages ? { woocommerce_pages: woocommercePages } : frontPageOnly(args.site, args['wp-cli']);
       if (!reason) throw new Error('No imported layout clusters');
       coverage.push({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else measuredCheck('authoring_parity');
-    for (const row of authoring.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
+    for (const row of compared.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
   } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first

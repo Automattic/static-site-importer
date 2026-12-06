@@ -585,7 +585,8 @@ measured findings count as progress. A check that does not apply emits no findin
 `{ check, status: "not_applicable", reason: { pages: 1 } }` (or another
 structural fact with its value). An empty authoring-parity result earns that
 record only when WordPress confirms the sole published page is its static front
-page. An applicable check with no findings can record `status: "measured"`.
+page. A result whose rows are all WooCommerce-assigned pages (`status:
+"not_applicable"`) records `{ woocommerce_pages: <count> }`. An applicable check with no findings can record `status: "measured"`.
 
 Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. They do not re-import the site under repair. They also

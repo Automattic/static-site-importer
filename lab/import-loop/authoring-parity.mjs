@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { chromium } from 'playwright';
-import { collectAuthoringParity } from '../../lib/authoring-parity.mjs';
+import { collectAuthoringParity, notApplicable } from '../../lib/authoring-parity.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { isEntry } from './entry.mjs';
 
@@ -25,5 +25,6 @@ if (isEntry(import.meta.url)) {
   if (!site) throw new Error('Usage: node lab/import-loop/authoring-parity.mjs <site-path> [wp-cli]');
   const evidence = await authoringParity(site, wpCli);
   console.log(JSON.stringify(evidence, null, 2));
-  process.exitCode = evidence.length && evidence.every(row => row.pass) ? 0 : 1;
+  const compared = evidence.filter(row => !notApplicable(row));
+  process.exitCode = compared.length && compared.every(row => row.pass) ? 0 : 1;
 }

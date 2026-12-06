@@ -65,6 +65,18 @@ function ssi_authoring_item( $post ) {
 try {
 	switch ( $input['operation'] ?? '' ) {
 		case 'list':
+			// Pages WooCommerce serves by ID (woocommerce_*_page_id): their
+			// role travels with the item so the probe records them as not
+			// applicable rather than comparing an ordinary page.
+			$woo_pages = array();
+			if ( function_exists( 'wc_get_page_id' ) ) {
+				foreach ( array( 'shop', 'cart', 'checkout', 'myaccount' ) as $woo_page ) {
+					$woo_id = (int) wc_get_page_id( $woo_page );
+					if ( $woo_id > 0 ) {
+						$woo_pages[ $woo_id ] = $woo_page;
+					}
+				}
+			}
 			$posts = array();
 			foreach ( get_posts(
 				array(
@@ -76,7 +88,11 @@ try {
 				)
 			) as $post ) {
 				if ( 'attachment' !== $post->post_type ) {
-					$posts[] = ssi_authoring_item( $post );
+					$item = ssi_authoring_item( $post );
+					if ( isset( $woo_pages[ $post->ID ] ) ) {
+						$item['woocommerce_page'] = $woo_pages[ $post->ID ];
+					}
+					$posts[] = $item;
 				}
 			}
 			$terms = array();
