@@ -516,4 +516,92 @@ $defaulted_route = Static_Site_Importer_Document_Type_Classifier::classify(
 );
 $assert( 'post' === $defaulted_route['post_type'] && 'dated_route' === $defaulted_route['signal'], 'defaulted producer page still infers a dated route as a post' );
 
+// Author attribution never refuses an import: memberships that did not
+// materialize as a post or page, or that another author already owns, are
+// dropped with a diagnostic, and an entity that breaks the contract is skipped.
+{
+	if ( ! function_exists( 'get_users' ) ) {
+		function get_users( array $args ): array {
+			$found = array_keys( $GLOBALS['ssi_author_user_meta'] ?? array(), $args['meta_value'] ?? null, true );
+			return array_slice( $found, 0, (int) ( $args['number'] ?? 1 ) );
+		}
+		function wp_insert_user( array $data ) {
+			$GLOBALS['ssi_author_next_user'] = ( $GLOBALS['ssi_author_next_user'] ?? 500 ) + 1;
+			$GLOBALS['ssi_author_inserted'][ $GLOBALS['ssi_author_next_user'] ] = $data;
+			return $GLOBALS['ssi_author_next_user'];
+		}
+		function add_user_meta( int $user_id, string $key, $value, bool $unique = false ): bool {
+			$GLOBALS['ssi_author_user_meta'][ $user_id ] = $value;
+			return true;
+		}
+		function wp_generate_password(): string {
+			return 'generated-password';
+		}
+		function sanitize_user( string $login, bool $strict = false ): string {
+			return $login;
+		}
+	}
+	$byline = static fn( string $slug, array $paths ): array => array(
+		'kind'                    => 'author',
+		'slug'                    => $slug,
+		'name'                    => ucfirst( $slug ),
+		'membership_source_paths' => $paths,
+		'evidence'                => array( 'membership' => true, 'name' => true ),
+	);
+	$author_pages = array(
+		array( 'source_path' => 'blog/story.html', 'post_type' => 'post' ),
+		array( 'source_path' => 'about.html', 'post_type' => 'page' ),
+		array( 'source_path' => 'products/hat.html', 'post_type' => 'product' ),
+		array( 'source_path' => 'shop.html', 'post_type' => 'page', 'skip_materialization' => true, 'provider_owned' => true ),
+	);
+	$author_cases = array(
+		'unmaterialized'  => array(
+			'entities'    => array( $byline( 'ada', array( 'about.html', 'blog/story.html', 'products/hat.html', 'shop.html' ) ) ),
+			'mapping'     => array( 'about.html' => 'ada', 'blog/story.html' => 'ada' ),
+			'diagnostics' => array(
+				array( 'author_membership_unmaterialized', 'ada', 'products/hat.html', 'post_type_product' ),
+				array( 'author_membership_unmaterialized', 'ada', 'shop.html', 'provider_owned' ),
+			),
+			'applied'     => array( 'ada' => array( 'about.html', 'blog/story.html' ) ),
+		),
+		'duplicate'       => array(
+			'entities'    => array( $byline( 'ada', array( 'blog/story.html' ) ), $byline( 'grace', array( 'about.html', 'blog/story.html' ) ) ),
+			'mapping'     => array( 'blog/story.html' => 'ada', 'about.html' => 'grace' ),
+			'diagnostics' => array( array( 'author_membership_duplicate', 'grace', 'blog/story.html', null ) ),
+			'applied'     => array( 'ada' => array( 'blog/story.html' ), 'grace' => array( 'about.html' ) ),
+		),
+		'contract'        => array(
+			'entities'    => array( array_merge( $byline( 'ada', array( 'blog/story.html' ) ), array( 'evidence' => array( 'name' => true ) ) ), $byline( 'grace', array( 'about.html' ) ) ),
+			'mapping'     => array( 'about.html' => 'grace' ),
+			'diagnostics' => array( array( 'author_entity_contract_invalid', 'ada', null, null ) ),
+			'applied'     => array( 'grace' => array( 'about.html' ) ),
+		),
+		'nothing_remains' => array(
+			'entities'    => array( $byline( 'ada', array( 'products/hat.html' ) ) ),
+			'mapping'     => array(),
+			'diagnostics' => array( array( 'author_membership_unmaterialized', 'ada', 'products/hat.html', 'post_type_product' ) ),
+			'applied'     => array(),
+		),
+	);
+	foreach ( $author_cases as $case_name => $case ) {
+		$GLOBALS['ssi_author_user_meta'] = array();
+		$GLOBALS['ssi_author_inserted']  = array();
+		$author_state                    = array(
+			'plan'          => array( 'author_entities' => $case['entities'] ),
+			'ordered_pages' => $author_pages,
+			'diagnostics'   => array(),
+			'rollback'      => array(),
+			'args'          => array( 'artifact_provenance' => array( 'source_url' => 'https://source.example/' ) ),
+		);
+		$author_mapping = Static_Site_Importer_Editorial_Entity_Materializer::materialize_author_entities( $author_state );
+		$assert( ! is_wp_error( $author_mapping ), 'Author case ' . $case_name . ' never fails the import: ' . ( is_wp_error( $author_mapping ) ? $author_mapping->get_error_code() : '' ) );
+		$slugs_by_user = array_column( $author_state['applied']['author_entities'] ?? array(), 'slug', 'user_id' );
+		$assert( $case['mapping'] === array_map( static fn( $user_id ) => $slugs_by_user[ $user_id ] ?? '', $author_mapping ), 'Author case ' . $case_name . ' keeps valid memberships: ' . wp_json_encode( $author_mapping ) );
+		$diagnostics = array_map( static fn( array $row ): array => array( $row['reason_code'], $row['slug'], $row['source_path'] ?? null, $row['reason'] ?? null ), $author_state['diagnostics'] );
+		$assert( $case['diagnostics'] === $diagnostics, 'Author case ' . $case_name . ' reports each dropped membership: ' . wp_json_encode( $author_state['diagnostics'] ) );
+		$applied = array_column( $author_state['applied']['author_entities'] ?? array(), 'membership_source_paths', 'slug' );
+		$assert( $case['applied'] === $applied && count( $case['applied'] ) === count( $GLOBALS['ssi_author_inserted'] ) && array( 'created' ) === array_values( array_unique( array_column( $author_state['applied']['author_entities'] ?? array( array( 'status' => 'created' ) ), 'status' ) ) ), 'Author case ' . $case_name . ' still creates its users: ' . wp_json_encode( $author_state['applied'] ?? array() ) );
+	}
+}
+
 echo "Site plan materializer editorial smoke passed.\n";
