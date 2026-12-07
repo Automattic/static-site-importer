@@ -64,3 +64,33 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     assert.match(result.stderr, /site start refused/);
   });
 });
+
+// The tools gate re-evaluates a served pass through checkImport, not
+// evaluate.mjs: a pass site whose server stopped (a runner restart) left every
+// HTTP check unmeasured. checkImport serves a site that does not answer, and
+// stops it again; a site that answers is left alone.
+test('checkImport serves a stopped Studio site while it measures it', async (t) => {
+  const http = await import('node:http');
+  const { checkImport } = await import('../checks.mjs');
+  const measure = async (answering) => {
+    const { dir, bin, site, calls } = fakeStudio();
+    const server = http.createServer((req, res) => res.end('ok'));
+    const port = await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
+    const listen = () => new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+    if (answering) await listen();
+    // The fake Studio's start brings the server up, as Studio's would.
+    const watch = setInterval(() => { if (!server.listening && calls().some((c) => c.includes('site start'))) listen(); }, 20);
+    try {
+      // No capture under --source: measuring stops at its first read, after the start.
+      await assert.rejects(checkImport({ url: 'https://example.test/', 'wp-url': `http://127.0.0.1:${port}`, site, source: path.join(dir, 'source'), out: path.join(dir, 'checks'), 'wp-cli': `${bin} wp` }));
+      return { site, calls: calls() };
+    } finally { clearInterval(watch); await new Promise((resolve) => (server.listening ? server.close(resolve) : resolve())); }
+  };
+  await t.test('a site that does not answer is started, then stopped', async () => {
+    const { site, calls } = await measure(false);
+    assert.deepEqual(calls, [`plain site start --path ${site} --skip-browser --skip-log-details`, `plain site stop --path ${site}`]);
+  });
+  await t.test('a site that answers is left running', async () => {
+    assert.deepEqual((await measure(true)).calls, []);
+  });
+});
