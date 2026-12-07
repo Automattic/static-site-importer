@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide } from '../supervise.mjs';
+import { decide, resolvePending } from '../supervise.mjs';
 
 test('the supervisor relaunches a stopped chain only on change, and stops after two relaunches without progress', () => {
   const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: 1, occurrences: 20 };
@@ -31,13 +31,36 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     ['a pending chain is retried even after a scored chain\'s retry', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19', retried: 's-s18' } }, 'launch', 's-s19'],
     ['a launch cancelled before it scored is held as stopped', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s19' } }, 'report'],
     ['a launch cancelled before any chain scored is held as stopped', { chain: null, pending: { slug: 's-s0', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s0' } }, 'report'],
+    ['a newer scored chain supersedes a pending one', { chain: chain(), pending: { slug: 's-s12', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s12', instance: 'wf-c' } }, 'report'],
+    ['a newer running launch supersedes a pending one', { chain: null, pending: { slug: 's-s12', tail: { instance: 'wf-c', status: 'cancelled' } }, newer: { slug: 's-s13', tail: { instance: 'wf-e', status: 'running' } }, memory: { launched: 's-s12', instance: 'wf-c' } }, 'none'],
     ['a launch that ran out of budget before it scored is retried once', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'budget_exhausted' } }, memory: { launched: 's-s19' } }, 'launch', 's-s19'],
   ]) {
     const decision = decide({ site: 's', ...input });
     assert.equal(decision.action, action, name);
     if (slug) assert.equal(decision.slug, slug, name);
     if (strikes !== undefined) assert.equal(decision.state.strikes, strikes, name);
+    if (/supersedes/.test(name)) {
+      assert.doesNotMatch(decision.message ?? '', /s-s12/, name);
+      assert.notEqual(decision.state.launched, 's-s12', name);
+    }
   }
+});
+
+test('a pending chain superseded by a newer chain is dropped and the newer chain followed', () => {
+  const pending = { slug: 's-s12', tail: { instance: 'wf-c', status: 'cancelled' } };
+  const memory = { launched: 's-s12', instance: 'wf-c', before: { blocker_count: 1 }, strikes: 1 };
+  const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: 1, occurrences: 20 };
+  const scored = decide({ site: 's', chain: { slug: 's-s13', n: 13, last, tail: { instance: 'wf-a', status: 'succeeded' } }, pending, changes: ['x closed'], memory });
+  assert.equal(scored.action, 'launch');
+  assert.equal(scored.slug, 's-s14');
+  assert.equal(scored.state.strikes, 1, 'a chain the supervisor did not launch settles no strike');
+  const running = resolvePending({ chain: null, pending, newer: { slug: 's-s13', tail: { instance: 'wf-e', status: 'running' } }, memory });
+  assert.deepEqual(running, { pending: null, memory: { strikes: 1 }, wait: true });
+  const failed = resolvePending({ chain: null, pending, newer: { slug: 's-s13', tail: { instance: 'wf-e', status: 'failed' } }, memory });
+  assert.deepEqual(failed.pending, { slug: 's-s13', tail: { instance: 'wf-e', status: 'failed' } });
+  assert.equal(failed.memory.launched, 's-s13');
+  const older = resolvePending({ chain: null, pending, newer: { slug: 's-s11', tail: { instance: 'wf-e', status: 'failed' } }, memory });
+  assert.equal(older.pending, pending, 'an older launch does not supersede');
 });
 
 

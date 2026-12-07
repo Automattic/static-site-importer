@@ -590,6 +590,14 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
   was stopped on purpose and is never retried, scored or not: the chain is
   held as stopped and reported once;
+- drops a relaunch it is still waiting on (pending: launched, not yet scored)
+  once a newer chain for the site exists: a scored chain with a higher
+  `-s<N>`, or a newer launch in `<runs>/interventions.jsonl`, by a human or
+  by the supervisor. It clears that pending memory, reports nothing about the
+  superseded chain and follows the newer one: a running newer launch is waited
+  on, an unscored one that stopped becomes the pending chain (retried once if
+  it failed), and a scored one is handled as the site's latest chain. A
+  superseded relaunch settles no strike;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
