@@ -793,6 +793,11 @@ final class Static_Site_Importer_Form_Field_Markup {
 			'className' => $class_name,
 			'metadata'  => array( 'name' => 'Submit button' ),
 		);
+		// A text colour the source states plainly is the button's own setting,
+		// which core saves on the link and the editor's colour control edits.
+		if ( isset( $presentation['text_color'] ) && is_string( $presentation['text_color'] ) && 1 === preg_match( '/^#[0-9a-f]{6}$/D', $presentation['text_color'] ) ) {
+			$attrs['style'] = array( 'color' => array( 'text' => $presentation['text_color'] ) );
+		}
 		// The source governs this button through its own classes and stylesheet,
 		// so the block does not claim those styles as attributes. Claiming them
 		// made the saved markup disagree with core's save() output, which is
@@ -1140,7 +1145,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$type       = 'submit' === $wrapper ? 'submit' : 'button';
 			$icon       = self::icon_markup( $block['icon'] ?? null );
 			$icon_after = self::icon_markup( $block['icon_after'] ?? null );
-			$prefix     = "\n<div class=\"" . self::escape_attribute( $classes ) . '"><button type="' . $type . '" class="wp-block-button__link wp-element-button">' . $icon . self::rich_text_markup( $content, $label ) . $icon_after . "</button></div>\n";
+			// Core's button save() puts its colour support on the link.
+			$text_color = isset( $attrs['style']['color']['text'] ) && is_string( $attrs['style']['color']['text'] ) ? $attrs['style']['color']['text'] : '';
+			$link_paint = '' !== $text_color ? ' has-text-color wp-element-button" style="color:' . self::escape_attribute( $text_color ) : ' wp-element-button';
+			$prefix     = "\n<div class=\"" . self::escape_attribute( $classes ) . '"><button type="' . $type . '" class="wp-block-button__link' . $link_paint . '">' . $icon . self::rich_text_markup( $content, $label ) . $icon_after . "</button></div>\n";
 		} elseif ( 'heading' === $wrapper ) {
 			$level   = min( 6, max( 1, (int) ( $attrs['level'] ?? 2 ) ) );
 			$classes = self::saved_element_classes( $attrs, array( 'wp-block-heading', is_scalar( $attrs['className'] ?? null ) ? trim( (string) $attrs['className'] ) : '' ) );

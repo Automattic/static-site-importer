@@ -73,7 +73,9 @@ $presentation_graph = array(
 );
 $compiled           = Static_Site_Importer_Form_Presentation_Overlay::compile( $graph, $map, $presentation_graph );
 $css                = $compiled['css'];
-$assert( 1 === preg_match( '/' . preg_quote( $caption[0]['selector'], '/' ) . '\{[^}]*color:rgb\(255,255,255\)/', $css ), 'the caption span is painted with the button text colour: ' . $css );
+// The restated colour is the fallback for a colour the button saves itself.
+$guarded            = substr( $caption[0]['selector'], 0, -strlen( ' > span' ) ) . ':not(.has-text-color) > span';
+$assert( 1 === preg_match( '/' . preg_quote( $guarded, '/' ) . '\{[^}]*color:rgb\(255,255,255\)/', $css ), 'the caption span is painted with the button text colour: ' . $css );
 $assert( null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $compiled['overlay'] ), 'the overlay is admitted' );
 
 
