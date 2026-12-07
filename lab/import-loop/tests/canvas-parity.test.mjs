@@ -61,3 +61,31 @@ test('labels are sampled with headings, paragraphs and figure images', () => {
     assert.ok(nodes[0].split(',').includes('label'));
   } finally { delete globalThis.getComputedStyle; }
 });
+
+// A Jetpack required field: the editor renders the marker beside the label,
+// the front end inside it. Both read "Email*", so they match. A label that
+// shares its parent with its control keeps its own text, so a caption only
+// the editor shows is still reported.
+test('a label caption split across siblings in the editor matches the front-end label', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main>${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const editor = await sample('<div class="field"><div class="wp-block-jetpack-label"><label>Email</label><span class="required">*</span></div><input type="email"></div>');
+    const frontend = await sample('<div class="field"><label for="e">Email<span aria-hidden="true">*</span></label><input id="e" type="email"></div>');
+    assert.deepEqual(editor.map((e) => e.text), ['Email*']);
+    assert.deepEqual(frontend.map((e) => e.text), ['Email*']);
+    assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+
+    const extra = await sample('<div class="field"><label>Email</label><span class="hint">only in the editor</span><input type="email"></div>');
+    assert.deepEqual(extra.map((e) => e.text), ['Email']);
+    const pair = await sample('<div><label>First</label><label>Last</label></div>');
+    assert.deepEqual(pair.map((e) => e.text), ['First', 'Last']);
+  } finally {
+    await browser.close();
+  }
+});
