@@ -364,6 +364,8 @@ final class Static_Site_Importer_Import_Command {
 	 *   reports it declares are read;
 	 * - a directory holding a `blocks-engine/php-transformer/site-artifact/v1`
 	 *   `artifact.json`, or a bare `.json` site artifact;
+	 * - a `.zip` of a capture root (`capture-receipt.json` at the zip root):
+	 *   resolved exactly like the capture directory;
 	 * - a `.zip` archive, a single file, or a plain directory.
 	 *
 	 * @param string              $path       Operator-supplied source path.
@@ -418,7 +420,13 @@ final class Static_Site_Importer_Import_Command {
 					return $artifact;
 				}
 			} elseif ( 'zip' === $extension ) {
-				$bundle = 'zip';
+				// A zipped capture root resolves like the capture directory when
+				// the request bundle is prepared.
+				$bundle  = 'zip';
+				$receipt = Static_Site_Importer_Request_Bundle::capture_archive_receipt( $real );
+				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
+					$title = trim( $receipt['title'] );
+				}
 			} elseif ( 'fig' === $extension ) {
 				return new WP_Error( 'static_site_importer_cli_source_unsupported', 'Figma files are imported with --request; see the Figma guide.' );
 			} else {

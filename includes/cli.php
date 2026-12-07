@@ -216,7 +216,21 @@ if ( ! function_exists( 'static_site_importer_cli_capture_receipt' ) ) {
 		if ( '' === $directory || ! is_file( $receipt_path ) || is_link( $receipt_path ) || filesize( $receipt_path ) > 32 * 1024 * 1024 ) {
 			return null;
 		}
-		$receipt = json_decode( (string) file_get_contents( $receipt_path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads a bounded operator-staged capture receipt.
+		return static_site_importer_cli_decode_capture_receipt( (string) file_get_contents( $receipt_path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- CLI reads a bounded operator-staged capture receipt.
+	}
+}
+
+if ( ! function_exists( 'static_site_importer_cli_decode_capture_receipt' ) ) {
+	/**
+	 * Decode capture receipt JSON, or null when it is not a capture receipt.
+	 *
+	 * One schema rule for a capture directory and a zip of one.
+	 *
+	 * @param string $json Receipt JSON.
+	 * @return array<string,mixed>|null
+	 */
+	function static_site_importer_cli_decode_capture_receipt( string $json ): ?array {
+		$receipt = json_decode( $json, true );
 		return is_array( $receipt ) && 'blocks-engine-capture/capture-receipt/v1' === ( $receipt['schema'] ?? null ) ? $receipt : null;
 	}
 }
