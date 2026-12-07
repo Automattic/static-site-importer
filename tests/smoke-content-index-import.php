@@ -97,6 +97,27 @@ try {
 		$assert( array_merge( array( 'slug' => 'post' ), $expected ) === $declared, 'Declared title (' . $case . '): ' . json_encode( $declared ) );
 	}
 
+	// A product's `author` is its store vendor (Shopify exports one per
+	// product), not a byline: the product document declares no author, while
+	// an ordinary page keeps its author.
+	$vendor_index  = array(
+		'schema'   => 'data-liberation-agent/content-index/v1',
+		'posts'    => array(
+			array( 'kind' => 'page', 'path' => '/products/hat/index.html', 'permalink' => 'https://shop.example/products/hat', 'slug' => 'hat', 'title' => 'Hat', 'author' => 'Vendor Co' ),
+			array( 'kind' => 'page', 'path' => '/about/index.html', 'permalink' => 'https://shop.example/about', 'slug' => 'about', 'title' => 'About', 'author' => 'Ada' ),
+		),
+		'products' => array( array( 'name' => 'Hat', 'slug' => 'hat', 'regular_price' => '10.00', 'source_route' => '/products/hat', 'source_path' => '/products/hat/index.html' ) ),
+	);
+	$vendor_result = Static_Site_Importer_Content_Index::extract( array( 'files' => array(
+		array( 'path' => 'website/products/hat/index.html', 'content' => '<h1>Hat</h1>' ),
+		array( 'path' => 'website/about/index.html', 'content' => '<h1>About</h1>' ),
+		array( 'path' => 'website/content-index.json', 'content' => json_encode( $vendor_index ) ),
+	) ) );
+	$vendor_files  = array_column( $vendor_result['artifact']['files'], null, 'path' );
+	$hat_declared  = $vendor_files['website/products/hat/index.html']['metadata']['declared_content'] ?? array();
+	$assert( ! isset( $hat_declared['author'] ) && 'Hat' === ( $hat_declared['title'] ?? null ), 'A product document declares no vendor author: ' . json_encode( $hat_declared ) );
+	$assert( 'Ada' === ( $vendor_files['website/about/index.html']['metadata']['declared_content']['author'] ?? null ), 'A non-product page keeps its declared author.' );
+
 	// Artifacts without a content index pass through unchanged, and a
 	// differently shaped content-index.json is an ordinary asset.
 	$plain = array( 'files' => array_slice( $files, 0, 4 ) );

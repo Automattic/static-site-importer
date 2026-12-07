@@ -95,6 +95,16 @@ final class Static_Site_Importer_Content_Index {
 		$rules    = array();
 		$claimed  = array();
 		$findings = array();
+		// A product's document belongs to the store provider, and a store's
+		// `author` is its vendor, not a byline: declaring it would project an
+		// author whose memberships the provider claims as products.
+		$product_files = array();
+		foreach ( is_array( $index['products'] ?? null ) ? $index['products'] : array() as $product ) {
+			$product_position = is_array( $product ) ? self::file_position( $product['source_path'] ?? null, $by_route ) : null;
+			if ( null !== $product_position ) {
+				$product_files[ $product_position ] = true;
+			}
+		}
 		foreach ( $index['posts'] ?? array() as $post ) {
 			$position = is_array( $post ) ? self::file_position( $post['path'] ?? null, $by_route ) : null;
 			if ( null === $position || ! in_array( $post['kind'] ?? null, array( 'post', 'page' ), true ) ) {
@@ -107,6 +117,9 @@ final class Static_Site_Importer_Content_Index {
 			}
 			$declared = array();
 			foreach ( array( 'slug', 'published', 'updated', 'author' ) as $key ) {
+				if ( 'author' === $key && isset( $product_files[ $position ] ) ) {
+					continue;
+				}
 				if ( is_string( $post[ $key ] ?? null ) && '' !== trim( $post[ $key ] ) ) {
 					$declared[ $key ] = trim( $post[ $key ] );
 				}
