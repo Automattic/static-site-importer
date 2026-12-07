@@ -92,7 +92,8 @@ const commentsOf = (url) => {
   if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
 };
-const toolsPulls = () => toolsPullsOf(repos[TOOLS_LANE.repo].github, allowlist);
+// Only fixes this pass's tools checkout contains (triage.json `tools_base`).
+const toolsPulls = () => toolsPullsOf(repos[TOOLS_LANE.repo].github, allowlist, { clone: toolsBase, base: 'HEAD' });
 const linked = new Map();
 const linkedOf = (url) => {
   if (!linked.has(url)) linked.set(url, linkedPullRequests(url, allowlist));

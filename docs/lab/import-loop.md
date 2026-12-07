@@ -350,7 +350,12 @@ change counts as guidance for the issues it links: a trusted, same-repository St
 Importer pull request that changed a loop tools path (see
 [Tools self-repair](#tools-self-repair)) and links the excepted
 issue (its URL, `owner/repo#N`, or same-repository `#N`) in its body or in the
-body of an issue it closes. At its merge time the lift reopens the design
+body of an issue it closes. It counts only for a pass whose tools base
+contains its merge commit (git ancestry of the tools checkout HEAD, recorded as
+`triage.json` `tools_base`; the supervisor checks `origin/main`, the tools its
+relaunch runs), so a pass measured with tools from before the fix keeps the
+exception (`toolsPulls` in `lib.mjs` decides it once for every consumer). At
+its merge time the lift reopens the design
 decision: the issue's failed-Cook count resets and any accept or reroute is
 cleared, but the site's design rounds and their scopes stay
 (`toolsFixNotes` and `cookHistory` in `lib.mjs`). The next pass opens a design
@@ -620,7 +625,8 @@ A site whose last two relaunches did not reduce its blockers or occurrences is
 halted and reported; guidance on one of its issues lifts the halt, measured or
 not. A merged loop tools fix that links one of its triage issues counts as
 guidance, by the same match triage uses to lift that issue's exception
-(`toolsPulls` and `toolsFixNotes` in `lib.mjs`), so the next pass can lift it.
+(`toolsPulls` and `toolsFixNotes` in `lib.mjs`), once `origin/main` contains
+its merge commit, so the next pass measures with the fix and can lift it.
 An unrelated loop tools change or an open fix as above lifts the halt only while its last pass is unmeasured. State lives
 in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
 for the site and for all listed sites: cumulative CPU and Cook hours, blockers
