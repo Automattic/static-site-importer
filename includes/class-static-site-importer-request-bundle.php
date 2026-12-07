@@ -16,6 +16,9 @@ require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
  */
 final class Static_Site_Importer_Request_Bundle {
 
+	/** Largest capture receipt read from a zip, matching the directory form. */
+	private const CAPTURE_RECEIPT_MAX_BYTES = 32 * 1024 * 1024;
+
 	/** Resolve a request-bundled path without trusting a caller-supplied filesystem path. */
 	public static function path( string $request_path, string $reference ) {
 		$prefix = 'request-bundle:';
@@ -518,6 +521,111 @@ final class Static_Site_Importer_Request_Bundle {
 	}
 
 	/**
+	 * The capture receipt at the root of a zip archive, or null.
+	 *
+	 * A zip whose root holds a `capture-receipt.json` with the capture
+	 * receipt schema is a zipped Data Liberation capture root; any other zip
+	 * is a plain website archive.
+	 *
+	 * @param string $archive Zip path.
+	 * @return array<string,mixed>|null
+	 */
+	public static function capture_archive_receipt( string $archive ): ?array {
+		if ( ! class_exists( 'ZipArchive' ) || ! is_file( $archive ) ) {
+			return null;
+		}
+		$zip = new ZipArchive();
+		if ( true !== $zip->open( $archive ) ) {
+			return null;
+		}
+		$stat = $zip->statName( 'capture-receipt.json' );
+		$json = is_array( $stat ) && (int) $stat['size'] <= self::CAPTURE_RECEIPT_MAX_BYTES ? $zip->getFromName( 'capture-receipt.json' ) : false;
+		$zip->close();
+		return is_string( $json ) ? static_site_importer_cli_decode_capture_receipt( $json ) : null;
+	}
+
+	/**
+	 * Stage a zipped capture root as a capture directory.
+	 *
+	 * Extracts only what the directory form reads: the receipt, the entries
+	 * under its `websiteRoot` and the reports it declares. Evidence trees
+	 * beside them stay in the archive. Entries are bounded by the staged
+	 * archive limits; an entry past a per-entry limit is left out, as zip
+	 * intake skips it, and the total fails closed. The directory is removed
+	 * when the process ends: the import retains every payload it reads.
+	 *
+	 * @param string              $archive Zip path.
+	 * @param array<string,mixed> $receipt Its capture receipt.
+	 * @return string|WP_Error The staged capture directory.
+	 */
+	private static function stage_capture_archive( string $archive, array $receipt ) {
+		if ( ! function_exists( 'static_site_importer_staged_archive_limits' ) ) {
+			return new WP_Error( 'static_site_importer_zip_unavailable', 'ZIP archive extraction is unavailable on this server.' );
+		}
+		$limits  = static_site_importer_staged_archive_limits();
+		$root    = is_string( $receipt['websiteRoot'] ?? null ) ? trim( $receipt['websiteRoot'], '/' ) : 'website';
+		$reports = self::declared_reports( is_array( $receipt['reports'] ?? null ) ? $receipt['reports'] : array() );
+		$zip     = new ZipArchive();
+		if ( true !== $zip->open( $archive ) ) {
+			return new WP_Error( 'static_site_importer_archive_open_failed', 'The ZIP archive could not be opened.' );
+		}
+		$entries = $zip->count();
+		if ( $entries > $limits['max_entries'] ) {
+			$zip->close();
+			return static_site_importer_rest_archive_limit_error( 'entry_count_exceeded' );
+		}
+		$base = tempnam( sys_get_temp_dir(), 'ssi-capture-zip-' );
+		if ( false === $base || ! unlink( $base ) || ! mkdir( $base, 0700 ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- CLI stages a private temp directory.
+			$zip->close();
+			return new WP_Error( 'static_site_importer_archive_tempfile_failed', 'The ZIP archive could not be staged for extraction.' );
+		}
+		$base = (string) realpath( $base );
+		register_shutdown_function( array( self::class, 'remove_tree' ), $base );
+		$total = 0;
+		for ( $i = 0; $i < $entries; $i++ ) {
+			$stat  = $zip->statIndex( $i );
+			$entry = is_array( $stat ) ? (string) $stat['name'] : '';
+			if ( '' === $entry || str_ends_with( $entry, '/' ) || str_contains( $entry, '\\' ) || str_starts_with( $entry, '/' ) || array_intersect( explode( '/', $entry ), array( '', '.', '..' ) ) ) {
+				continue;
+			}
+			$selected = 'capture-receipt.json' === $entry || isset( $reports[ $entry ] ) || ( '' !== $root && str_starts_with( $entry, $root . '/' ) );
+			$size     = (int) $stat['size'];
+			$packed   = (int) $stat['comp_size'];
+			if ( ! $selected || $size > $limits['max_entry_uncompressed_bytes'] || ( 0 === $packed ? $size > 0 : $size / $packed > $limits['max_compression_ratio'] ) ) {
+				continue;
+			}
+			$total += $size;
+			if ( $total > $limits['max_total_uncompressed_bytes'] ) {
+				$zip->close();
+				return static_site_importer_rest_archive_limit_error( 'total_uncompressed_bytes_exceeded' );
+			}
+			$bytes = $zip->getFromIndex( $i );
+			$path  = $base . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $entry );
+			if ( false === $bytes || strlen( $bytes ) !== $size || ( ! is_dir( dirname( $path ) ) && ! mkdir( dirname( $path ), 0700, true ) ) || false === file_put_contents( $path, $bytes ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- CLI stages verified archive entries in its private temp directory.
+				$zip->close();
+				return new WP_Error( 'static_site_importer_archive_entry_read_failed', 'A ZIP archive entry could not be read.' );
+			}
+		}
+		$zip->close();
+		return $base;
+	}
+
+	/**
+	 * Remove a staged directory tree.
+	 *
+	 * @param string $directory Directory this class staged.
+	 */
+	public static function remove_tree( string $directory ): void {
+		if ( ! is_dir( $directory ) ) {
+			return;
+		}
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $directory, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $item ) {
+			$item->isDir() && ! $item->isLink() ? rmdir( $item->getPathname() ) : unlink( $item->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes the CLI's own temp staging.
+		}
+		rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes the CLI's own temp staging.
+	}
+
+	/**
 	 * The capture-root-relative report paths a capture receipt declares.
 	 *
 	 * Returns null when the directory is not a capture or its receipt declares
@@ -567,6 +675,20 @@ final class Static_Site_Importer_Request_Bundle {
 		// `websiteRoot` describes the original capture, not this directory.
 		$receipt_declared = isset( self::declared_reports( isset( $metadata['reports'] ) && is_array( $metadata['reports'] ) ? $metadata['reports'] : array() )['capture-receipt.json'] );
 		$report_root      = '';
+		// A zipped capture root imports exactly like the capture directory: it
+		// is staged as one and resolved through the same capture path below.
+		// A plain website zip stays a staged archive. The prepared request
+		// keeps naming the zip, now as a `files` source, so a continuation
+		// step that prepares it again in a fresh runtime stages its own copy.
+		$capture_receipt = in_array( $type, array( 'zip', 'files' ), true ) && ! $receipt_declared && is_file( $resolved_path ) ? self::capture_archive_receipt( $resolved_path ) : null;
+		if ( null !== $capture_receipt ) {
+			$resolved_path = self::stage_capture_archive( $resolved_path, $capture_receipt );
+			if ( is_wp_error( $resolved_path ) ) {
+				return $resolved_path;
+			}
+			$type                    = 'files';
+			$input['source']['type'] = 'files';
+		}
 		if ( 'files' === $type && is_dir( $resolved_path ) && ! $receipt_declared ) {
 			$capture_root  = (string) realpath( $resolved_path );
 			$resolved_path = self::capture_website_root( $resolved_path );
