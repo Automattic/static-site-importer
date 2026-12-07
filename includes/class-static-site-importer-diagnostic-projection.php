@@ -395,6 +395,14 @@ final class Static_Site_Importer_Diagnostic_Projection {
 		if ( isset( $report['block_theme_scorecard'] ) && is_array( $report['block_theme_scorecard'] ) ) {
 			$summary['block_theme_scorecard'] = Static_Site_Importer_Block_Theme_Scorecard::summary( $report['block_theme_scorecard'] );
 		}
+		// A commerce import's scorecard, summarized by the integration that measures it.
+		$summarize          = isset( $report['commerce_scorecard'] ) && is_array( $report['commerce_scorecard'] ) && array() !== $report['commerce_scorecard']
+			? Static_Site_Importer_Entity_Materializer_Registry::operation( 'commerce_scorecard_summary' )
+			: null;
+		$commerce_scorecard = null === $summarize ? null : $summarize( array(), $report['commerce_scorecard'] );
+		if ( is_array( $commerce_scorecard ) && array() !== $commerce_scorecard ) {
+			$summary['commerce_scorecard'] = $commerce_scorecard;
+		}
 		return $summary;
 	}
 

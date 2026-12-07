@@ -65,6 +65,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      # The container runs as root over a checkout the runner user owns, so git
+      # refuses the repository as dubious ownership; loop code reads the tools
+      # head with git rev-parse.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

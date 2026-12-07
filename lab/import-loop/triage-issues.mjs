@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { captureDir } from './capture-dir.mjs';
-import { gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { checkWrong, gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
+import { TOOLS_LANE } from './decide.mjs';
 
 const failuresOf = (evidence) => [...new Set(evidence?.failures || (evidence?.scores || []).flatMap((score) => score.failures || []))];
 export const evidenceText = (evidence) => {
@@ -14,6 +15,19 @@ export const evidenceText = (evidence) => {
 // The design prompt's ask before a reroute: find an open issue with the same
 // cause in the target repository and name it, so the finding tracks there.
 export const rerouteSearchGuidance = (repos) => `- Before you reroute, search the target repository's open issues for the same cause (for example \`gh issue list -R <owner/repo> --state open --search '<cause keywords>'\`, where \`<owner/repo>\` is one of ${Object.values(repos).map((repo) => `\`${repo.github}\``).join(', ')}), including issues other reroutes filed in this pass. When an open issue there names the same cause, name it in your decision as \`owner/repo#N\` or its URL (for example \`Decision: reroute ${Object.values(repos)[0]?.github ?? 'owner/repo'}#123\`): the loop then tracks this finding on that issue instead of filing a new one. Otherwise name only the repository.`;
+
+// The design round's choices and the decision line it must report, for a
+// finding owned by `repo`. `Decision: check-wrong` routes to the tools lane
+// (lib.mjs `rerouteOf`); `Decision: accept` excepts the finding.
+export const designChoices = (repos, repo) => [
+  '- **narrow**: fix the part of the finding that has a sound root-cause fix, and say which occurrences remain and why.',
+  '- **approach**: the earlier attempts share a wrong approach; fix it a different way and say what changed.',
+  '- **accept**: the output is imperfect and no sound fix exists in any code path; change nothing. The finding stays an exception on this site until guidance arrives.',
+  `- **check-wrong**: the import's output is correct for this site and the loop's check measures it wrongly; change nothing here. Say why the output is correct, what the check should accept instead, and the measured evidence (routes, widths, values). The loop routes it to its tools (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`) like a tools reroute and Cooks the check fix there.`,
+  `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
+  rerouteSearchGuidance(repos),
+  `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\`, \`Decision: check-wrong\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, an open issue in one of them (\`owner/repo#N\` or its URL), or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, \`check-wrong\` files or tracks a loop tools issue linking this one for this site with your summary as its evidence and cooks the check fix there, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (or tracks it on the issue you name) (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
+];
 
 export function issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist = [], run = gh }) {
   const reducer = path.join(here, '..', 'reduce-finding.mjs');
@@ -55,7 +69,8 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   function reroute(finding, issue, { repo: name, note, measured = false, path: lane, issue: named }) {
     const start = note.search(/Decision:/i);
     const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
-    const basis = measured ? 'the measured stylesheet provenance' : 'an attribution';
+    // `Decision: check-wrong`: the output is correct and the check mis-measures it.
+    const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a design round that found the output correct and the check wrong' : 'an attribution';
     const existing = named && namedIssue(named, name);
     if (existing) return trackOn(finding, issue, existing, { name, lane, basis, decision });
     const cause = !measured && !named ? rerouteCause(note) : '';
