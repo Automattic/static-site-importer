@@ -289,7 +289,8 @@ export const linksIssue = (text, issueUrl, fromUrl) => {
 };
 // Trusted merged pull requests on `github` that changed the loop tools
 // (repos.json `tools.paths`) and whose merge commit the tools base contains,
-// with the issues they close: `{ url, mergedAt, body, closes: [{ url, body }] }`.
+// with the issues they close: `{ url, mergedAt, commit, body, closes: [{ url, body }] }`
+// (`commit`: the merge commit).
 // `tools`: `{ clone, base }`, the git checkout and commit-ish the pass measures
 // with (triage: the tools checkout HEAD, recorded as triage.json `tools_base`;
 // the supervisor: origin/main, which the relaunch runs). A fix merged after that
@@ -312,7 +313,7 @@ export function toolsPulls(github, allowlist, tools, run = gh, contains = contai
   // An unknown merge commit or an unresolvable base counts as not contained.
   const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
       && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true)
-    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
+    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, commit: pr.mergeCommit.oid, body: pr.body || '', closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
   toolsMerges.set(key, pulls);
   return pulls;
 }
@@ -340,9 +341,11 @@ export function toolsTargetSignature(pr, github, allowlist, run = gh) {
 }
 const linksPull = (pr, issueUrl) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url));
 // `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
+// A note carries the merge commit, which cookHistory checks a later decision's
+// pass against.
 export const toolsFixNotes = (issueUrl, pulls) => pulls
   .filter((pr) => linksPull(pr, issueUrl))
-  .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools' }));
+  .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools', ...(pr.commit ? { commit: pr.commit } : {}) }));
 // The tools fixes merged after `since` (ms) that link one of `issueUrls`, by the
 // same rule as toolsFixNotes: `[{ pr, issue }]`.
 export const toolsFixesSince = (issueUrls, pulls, since) => pulls
@@ -350,6 +353,10 @@ export const toolsFixesSince = (issueUrls, pulls, since) => pulls
   .flatMap((pr) => issueUrls.filter((issue) => linksPull(pr, issue)).map((issue) => ({ pr: pr.url, issue })));
 // The site a cap notice names as excepted (triage's `except` effect).
 const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
+// The workflow instance (pass) that posted a loop notice, so history can resolve
+// the tools that pass measured with (cookHistory `contains`).
+export const passInstance = (instance) => (instance ? `<!-- import-loop:pass-instance ${JSON.stringify(instance)} -->` : '');
+const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-instance ("[^"]*") -->/)?.[1]; return found ? JSON.parse(found) : null; };
 // A design round's decision can live on a pull request the loop then closes,
 // taking its note out of later passes' history. So the loop's own cap notice
 // is the durable record of an exception: one naming this site (accepted by a
@@ -362,13 +369,28 @@ const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
 // design round on this site (or a Cook in one of its scopes) runs. Triage then
 // opens a design round, so that Cook's `Decision: accept` re-establishes the
 // exception instead of the issue escalating from plain Cooks again.
-export const cookHistory = (comments, site) => {
+//
+// A decision counts against a tools fix only when the deciding pass measured
+// with the fix: `contains(instance, commit)` resolves the pass (a design scope's
+// instance, which its Cooks' note keys start with, or a cap notice's
+// passInstance) to its tools base (triage.json `tools_base`) and answers whether
+// that base contains the fix's merge commit (true, false or null). Until a pass
+// that contains every pending fix decides, its design notice, Cooks and cap
+// notice on this site are ignored and the issue stays reopened. A decision whose
+// pass cannot be resolved, or with no `contains`, is ignored the same way. A fix
+// note without a merge commit is not pending.
+export const cookHistory = (comments, site, contains = null) => {
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [];
-  for (const [index, { body = '', via }] of comments.entries()) {
+  let pending = [];
+  const stale = (instance) => pending.length > 0 && pending.some((commit) => !instance || !contains || contains(instance, commit) !== true);
+  // A decision from a pass with every pending fix consumes them.
+  const decides = (instance) => { if (stale(instance)) return false; pending = []; return true; };
+  for (const [index, { body = '', via, commit }] of comments.entries()) {
     if (body.startsWith(COOK_NOTE)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
+      if (scope?.site === site && designs && !decides(scope.instance)) continue;
       if (!via && (!designs || !scope || scope.site === site)) failed++;
       if (designs && scope?.site === site) {
         reopened = false;
@@ -379,17 +401,17 @@ export const cookHistory = (comments, site) => {
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
-    else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; rerouted = null; reopened = designs > 0; }
+    else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; rerouted = null; reopened = designs > 0; if (commit) pending.push(commit); }
     else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
       if (!scope || (scope.site === site && unrunDesign(comments, index, site))) continue;
       scopes.push(scope);
-      if (scopes.at(-1).site === site) { failed = 0; designs++; reopened = false; }
+      if (scope.site === site && decides(scope.instance)) { failed = 0; designs++; reopened = false; }
     }
-    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site) { accepted = true; reopened = false; } }
+    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site && decides(instanceOf(body))) { accepted = true; reopened = false; } }
     else if (!body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
-      failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false;
+      failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
       const target = body.includes(site) && rerouteOf(body);
       if (target) rerouted = { ...target, note: body };

@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, linksIssue, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, linksIssue, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { passToolsCommit } from '../triage-history.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
   const note = { body: `${COOK_NOTE}wf-x -->\n### Cook stopped without a pull request` };
@@ -168,7 +169,7 @@ test('toolsPulls lists trusted merged pull requests that changed the loop tools'
     { ...trusted, author: { login: 'stranger' }, url: 'u/3', mergedAt: 'x', body: '', files: [{ path: 'lab/import-loop/checks.mjs' }] },
   ];
   const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? prs.map((pr) => ({ ...pr, mergeCommit: { oid: 'abc' } })) : { body: 'links #6975', author: { login: 'bot' } });
-  assert.deepEqual(toolsPulls(github, ['bot'], { clone: '/tools', base: 'HEAD' }, run, () => true), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', body: 'b', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
+  assert.deepEqual(toolsPulls(github, ['bot'], { clone: '/tools', base: 'HEAD' }, run, () => true), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', commit: 'abc', body: 'b', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
 });
 
 test('a tools fix lifts an exception only for a pass whose tools base contains its merge commit', () => {
@@ -203,6 +204,61 @@ test('a tools fix lifts an exception only for a pass whose tools base contains i
     assert.deepEqual(toolsFixesSince([excepted], pulls, since), fixes, name);
   }
   fs.rmSync(clone, { recursive: true, force: true });
+});
+
+test('a decision after a tools fix consumes it only from a pass whose tools base contains the fix', () => {
+  // A real tools checkout: `older` lacks the fix, `fixed` merged it.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-decision-'));
+  const clone = path.join(root, 'tools');
+  fs.mkdirSync(clone);
+  const git = (...argv) => execFileSync('git', ['-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@t', ...argv], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  const older = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'measure the structural checks (#3691)');
+  const fixed = git('rev-parse', 'HEAD');
+  // Each pass's triage.json records its tools; its scoreboard line names its instance.
+  const runs = path.join(root, 'runs');
+  fs.mkdirSync(runs);
+  const passes = [['wf-old', 5, { tools_base: clone, tools_commit: older }], ['wf-new', 7, { tools_base: clone, tools_commit: fixed }], ['wf-legacy', 6, { tools_base: clone }]];
+  for (const [instance, iteration, triage] of passes) {
+    fs.mkdirSync(path.join(runs, `site-p${iteration}-triage`));
+    fs.writeFileSync(path.join(runs, `site-p${iteration}-triage`, 'triage.json'), JSON.stringify(triage));
+  }
+  fs.writeFileSync(path.join(runs, 'site-scoreboard.jsonl'), passes.map(([instance, iteration]) => JSON.stringify({ instance, iteration })).join('\n'));
+  // triage.mjs: resolve the deciding pass's tools, then check ancestry.
+  const passTools = passToolsCommit(runs, { instance: 'wf-current', commit: fixed });
+  const fixInPass = (instance, commit) => { const base = passTools(instance); return base ? containsCommit(clone, base, commit) : null; };
+
+  const site = 'https://a.test/';
+  const excepted = 'https://github.com/Automattic/blocks-engine/issues/7048';
+  const at = (time, body) => ({ createdAt: `2026-12-05T${time}:00Z`, body });
+  const design = (time, instance) => at(time, `${DESIGN_NOTICE}\n${designScope({ site, instance })}\nDesign round.`);
+  const accept = (time, instance) => at(time, `${COOK_NOTE}${instance}-cook-i2-n0-a1 -->\n**Summary:** Decision: accept — still source layout.`);
+  const cap = (time, instance) => at(time, `${CAP_NOTICE}\n${passInstance(instance)}\nThe import loop has stopped cooking this issue: accepted by design round. It counts as an accepted exception to ${site}'s import.`);
+  // Pass 5 (tools without F) opened the design round and accepted.
+  const before = [design('09:03', 'wf-old'), accept('09:04', 'wf-old'), cap('09:05', 'wf-old')];
+  // F merged at t0 = 10:00; the decisions below come at t1 > t0.
+  const fix = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3691', mergedAt: '2026-12-05T10:00:00Z', commit: fixed, body: `Lifts ${excepted}.`, closes: [] }];
+  const reopened = { failed: 0, designs: 1, accepted: false, reopened: true };
+  const excepts = { failed: 1, designs: 1, accepted: true };
+  for (const [name, after, history] of [
+    ['an accept from a pass whose tools lack the fix stays reopened', [accept('11:00', 'wf-old'), cap('11:10', 'wf-old')], reopened],
+    ['a design round and accept from a pass whose tools lack the fix stay reopened', [design('11:00', 'wf-old'), accept('11:30', 'wf-old'), cap('11:40', 'wf-old')], reopened],
+    ['the same decision from a pass whose tools contain the fix excepts', [design('11:00', 'wf-new'), accept('11:30', 'wf-new')], { failed: 1, designs: 2, accepted: true }],
+    ['a cap notice from a pass whose tools contain the fix excepts', [cap('11:40', 'wf-new')], { failed: 0, designs: 1, accepted: true }],
+    ['the running pass with the fix decides', [design('11:00', 'wf-current'), accept('11:30', 'wf-current')], { failed: 1, designs: 2, accepted: true }],
+    ['a pass recorded before tools_commit resolves through its tools_base checkout', [design('11:00', 'wf-legacy'), accept('11:30', 'wf-legacy')], { failed: 1, designs: 2, accepted: true }],
+    ['a pass that cannot be resolved stays reopened', [design('11:00', 'wf-unknown'), accept('11:30', 'wf-unknown')], reopened],
+    ['a cap notice without an instance stays reopened', [at('11:40', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue. It counts as an accepted exception to ${site}'s import.`)], reopened],
+    ['a stale pass, then one with the fix, excepts', [design('11:00', 'wf-old'), accept('11:30', 'wf-old'), design('12:00', 'wf-new'), accept('12:30', 'wf-new')], { failed: 1, designs: 2, accepted: true }],
+  ]) {
+    const notes = withPullRequestNotes([...before, ...after], [], [], toolsFixNotes(excepted, fix));
+    assert.deepEqual(cookHistory(notes, site, fixInPass), history, name);
+  }
+  // Without a fix, the same pass's decisions except as before.
+  assert.deepEqual(cookHistory([...before, accept('11:00', 'wf-old')], site, fixInPass), { failed: 2, designs: 1, accepted: true });
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('linksIssue matches the issue URL, owner/repo#N, and same-repository #N only', () => {

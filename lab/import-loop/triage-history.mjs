@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { regressedSignatures } from './bisect-report.mjs';
@@ -23,6 +24,36 @@ export function scoreboards(runs, scoreboard, iteration, before) {
     }).filter((score) => !(before && score.at >= before) && !(file === current && score.iteration >= iteration)),
   }));
 }
+
+// The tools commit a workflow instance's pass measured with: its triage.json
+// `tools_commit`, or the HEAD of its `tools_base` checkout (a pass triaged
+// before triage recorded the commit). The pass is found through the
+// scoreboard line that names the instance. `current`: the running pass's
+// `{ instance, commit }`, which has no scoreboard line yet. Null when the
+// instance or its tools cannot be resolved.
+export function passToolsCommit(runs, current = {}, revParse = gitHead) {
+  const cache = new Map();
+  return (instance) => {
+    if (!instance) return null;
+    if (instance === current.instance) return current.commit || null;
+    if (!cache.has(instance)) {
+      let commit = null;
+      for (const { file, lines } of scoreboards(runs)) {
+        const line = lines.findLast((score) => score.instance === instance);
+        if (!line) continue;
+        const triage = readJson(`${file.slice(0, -'-scoreboard.jsonl'.length)}-p${line.iteration}-triage/triage.json`);
+        commit = triage?.tools_commit || (triage?.tools_base ? revParse(triage.tools_base) : null);
+        break;
+      }
+      cache.set(instance, commit);
+    }
+    return cache.get(instance);
+  };
+}
+const gitHead = (dir) => {
+  const run = spawnSync('git', ['-C', dir, 'rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' });
+  return run.status === 0 ? run.stdout.trim() : null;
+};
 
 // Score is the source of the structured terminal outcome. Index all retained
 // chains: the same issue may have been Cooked on another site or chain.
