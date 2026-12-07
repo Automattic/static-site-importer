@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, cookHistory, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -15,7 +15,7 @@ import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { useStudio } from './studio.mjs';
 import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, TOOLS_LANE } from './decide.mjs';
-import { cookOutcomes, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
+import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { issueEffects, evidenceText, designChoices } from './triage-issues.mjs';
@@ -136,6 +136,8 @@ const repairTools = blockers.some(toolsFinding);
 // The pinned tools checkout triage runs from. Confirm runs from the staged
 // gate-tools copy, which is not a git checkout, so it reads this from triage.json.
 const toolsBase = path.resolve(here, '../..');
+let toolsCommit = null;
+try { toolsCommit = execFileSync('git', ['-C', toolsBase, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a git checkout: unresolved */ }
 const toolsAt = { base: toolsBase, clone: clones['static-site-importer'], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer, zip: reimport.ssi_zip, findings: path.resolve(args.findings), capture: reimport.capture, wpCli: args['wp-cli'] };
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: bases[item.repo], transformer, work: args.work, reimport, site: result.site, url: result.url, routes: result.routes, trunk, base_findings: path.resolve(args.findings) });
 const deferred = [];
@@ -292,7 +294,7 @@ const actionEffects = {
     const { reason, failed_cooks, designs } = action;
     item.excepted = { reason, failed_cooks, designs };
     if (!dryRun && !issueComments.at(-1)?.body.startsWith(CAP_NOTICE)) {
-      gh('issue', 'comment', item.issue_url, '--body', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${result.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.\n\n${disclosure}`);
+      gh('issue', 'comment', item.issue_url, '--body', `${[CAP_NOTICE, passInstance(process.env.HOMEBOY_WORKFLOW_INSTANCE)].filter(Boolean).join('\n')}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${result.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.\n\n${disclosure}`);
     }
   },
 };
@@ -310,11 +312,17 @@ const merges = unimprovedMerges(scoreboards(runsRoot, args.scoreboard, Number(ar
 const evidence = {};
 const skippedHeads = {};
 const archived = new Map([...(replay?.tracked || []), ...(replay?.untracked || [])].map((item) => [item.signature, item]));
+// Where tools fixes meet history: a design or Cook decision counts against a
+// tools fix only when its pass's tools base contains the fix's merge commit
+// (cookHistory). A pass is its workflow instance, resolved to the tools commit
+// its triage.json records; ancestry is checked in this pass's tools checkout.
+const passTools = passToolsCommit(runsRoot, { instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null, commit: toolsCommit });
+const fixInPass = (instance, commit) => { const base = passTools(instance); return base ? containsCommit(toolsBase, base, commit) : null; };
 const readHistory = (issue, prs) => {
   const visible = (comments) => replayBefore ? comments.filter((comment) => comment.createdAt < replayBefore) : comments;
   const comments = issue ? visible(commentsOf(issue.url)) : [];
   const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
-  return { issueComments: comments, comments: notes, history: cookHistory(notes, result.url) };
+  return { issueComments: comments, comments: notes, history: cookHistory(notes, result.url, fixInPass) };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
@@ -445,6 +453,8 @@ const output = {
   trunk,
   bases,
   tools_base: toolsBase,
+  // The commit tools_base was at: later passes resolve this pass's tools by it.
+  tools_commit: toolsCommit,
   transformer: path.join(trunkTransformer, 'php-transformer'),
   url: result.url,
   progress: result.progress,

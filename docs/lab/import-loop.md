@@ -362,7 +362,15 @@ cleared, but the site's design rounds and their scopes stay
 round on that site (`a tools fix reopened the design decision`) instead of a
 plain Cook, so a Cook that re-checks against the fixed check and still reports
 `Decision: accept` re-establishes the exception at the next triage, and a real
-fix lands as usual. Only guidance resets the design-round count. A tools change
+fix lands as usual. A design round, Cook decision or cap notice counts against
+the fix only when the deciding pass's tools base contains the fix's merge
+commit: triage resolves the pass from its workflow instance (the design scope's
+`instance`, which its Cook note keys start with, or the cap notice's
+`pass-instance`) through that pass's scoreboard line to its `triage.json`
+`tools_commit` (or the HEAD of its `tools_base`), and checks ancestry as above
+(`passToolsCommit` in `triage-history.mjs`, `cookHistory` in `lib.mjs`). A
+decision made with older tools, or whose pass cannot be resolved, leaves the
+issue reopened until a pass with the fix decides. Only guidance resets the design-round count. A tools change
 that links no excepted issue leaves every exception in place, so a fixed check
 re-arms only the findings whose evidence it touched.
 
