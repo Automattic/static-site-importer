@@ -115,24 +115,70 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 		) === ( $entity['evidence'] ?? null ) && ( $entity['archive']['source_route'] ?? '' ) === '/author/' . $entity['slug'];
 	}
 
-	/** Materialize only proven authors; never adopt an unmarked destination user. */
+	/**
+	 * Materialize only proven authors; never adopt an unmarked destination user.
+	 *
+	 * Author attribution is editorial metadata, never a reason to refuse an
+	 * import: an entity that breaks the contract is skipped, and a membership
+	 * whose page did not materialize as a post or page (a provider claimed it,
+	 * or it became another post type) or that another author already owns is
+	 * dropped. Each is reported as a diagnostic.
+	 */
 	public static function materialize_author_entities( array &$state ) {
 		$mapping  = array();
 		$entities = $state['plan']['author_entities'] ?? array();
 		if ( empty( $entities ) ) {
 			return $mapping;
 		}
-		$posts = array();
+		$posts   = array();
+		$skipped = array();
+		$owners  = array();
 		foreach ( $state['ordered_pages'] as $page ) {
 			// A byline proves its author on pages as well as posts.
 			if ( in_array( $page['post_type'] ?? '', array( 'post', 'page' ), true ) && empty( $page['skip_materialization'] ) ) {
 				$posts[ $page['source_path'] ] = true;
+				continue;
 			}
+			$skipped[ (string) ( $page['source_path'] ?? '' ) ] = ! empty( $page['provider_owned'] ) ? 'provider_owned' : ( ! empty( $page['skip_materialization'] ) ? 'skip_materialization' : 'post_type_' . sanitize_key( (string) ( $page['post_type'] ?? '' ) ) );
 		}
 		$allow = apply_filters( 'import_allow_create_users', true );
 		foreach ( $entities as $entity ) {
 			if ( ! is_array( $entity ) || 'author' !== ( $entity['kind'] ?? '' ) || ! is_string( $entity['slug'] ?? null ) || ! preg_match( '/^[a-z0-9][a-z0-9-]{0,49}$/', $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ! self::author_evidence_valid( $entity ) ) {
-				return new WP_Error( 'author_entity_contract_invalid' );
+				$state['diagnostics'][] = array(
+					'reason_code' => 'author_entity_contract_invalid',
+					'slug'        => is_array( $entity ) && is_string( $entity['slug'] ?? null ) ? $entity['slug'] : '',
+				);
+				continue;
+			}
+			$members = array();
+			foreach ( $entity['membership_source_paths'] as $path ) {
+				if ( is_string( $path ) && isset( $owners[ $path ] ) ) {
+					if ( $owners[ $path ] !== $entity['slug'] ) {
+						$state['diagnostics'][] = array(
+							'reason_code' => 'author_membership_duplicate',
+							'slug'        => $entity['slug'],
+							'source_path' => $path,
+							'owner_slug'  => $owners[ $path ],
+						);
+					}
+					continue;
+				}
+				if ( ! is_string( $path ) || ! isset( $posts[ $path ] ) ) {
+					$state['diagnostics'][] = array(
+						'reason_code' => 'author_membership_unmaterialized',
+						'slug'        => $entity['slug'],
+						'source_path' => is_string( $path ) ? $path : '',
+						'reason'      => is_string( $path ) ? ( $skipped[ $path ] ?? 'not_in_plan' ) : 'invalid_path',
+					);
+					continue;
+				}
+				$owners[ $path ] = $entity['slug'];
+				$members[]       = $path;
+			}
+			// A byline-only author with no surviving byline proves nothing; an
+			// archive author still owns its native archive route.
+			if ( array() === $members && ! array_key_exists( 'archive', $entity ) ) {
+				continue;
 			}
 			$identity = hash( 'sha256', Static_Site_Importer_Site_Plan_Persistence::source_origin_url( $state ) . "\n" . $entity['slug'] );
 			$user_id  = (int) get_current_user_id();
@@ -179,17 +225,14 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 					'user_id'     => $user_id,
 				);
 			}
-			foreach ( $entity['membership_source_paths'] as $path ) {
-				if ( ! is_string( $path ) || ! isset( $posts[ $path ] ) || isset( $mapping[ $path ] ) ) {
-					return new WP_Error( 'author_membership_invalid' );
-				}
+			foreach ( $members as $path ) {
 				$mapping[ $path ] = $user_id;
 			}
 			$state['applied']['author_entities'][] = array(
 				'slug'                    => $entity['slug'],
 				'user_id'                 => $user_id,
 				'status'                  => $status,
-				'membership_source_paths' => $entity['membership_source_paths'],
+				'membership_source_paths' => $members,
 			);
 		}
 		return $mapping;

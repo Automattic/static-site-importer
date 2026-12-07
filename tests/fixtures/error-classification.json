@@ -591,8 +591,6 @@
     "synced_pattern_post_type_unavailable": { "class": "operational", "owning_layer": "wordpress" },
     "synced_pattern_reference_invalid": { "class": "integrity", "owning_layer": "blocks-engine" },
     "synced_pattern_reference_undeclared": { "class": "integrity", "owning_layer": "blocks-engine" },
-    "author_entity_contract_invalid": { "class": "integrity", "owning_layer": "static-site-importer" },
-    "author_membership_invalid": { "class": "integrity", "owning_layer": "static-site-importer" },
     "author_ownership_metadata_write_failed": { "class": "operational", "owning_layer": "static-site-importer" },
     "taxonomy_parent_unresolved": { "class": "integrity", "owning_layer": "static-site-importer" },
     "comment_entity_contract_invalid": { "class": "integrity", "owning_layer": "static-site-importer" },
