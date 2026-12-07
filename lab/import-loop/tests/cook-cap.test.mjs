@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, linksIssue, nearMiss, fixesIssue, designScope, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
@@ -164,8 +167,42 @@ test('toolsPulls lists trusted merged pull requests that changed the loop tools'
     { ...trusted, url: 'u/2', mergedAt: 'x', body: '', files: [{ path: 'includes/rest.php' }] },
     { ...trusted, author: { login: 'stranger' }, url: 'u/3', mergedAt: 'x', body: '', files: [{ path: 'lab/import-loop/checks.mjs' }] },
   ];
-  const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? prs : { body: 'links #6975', author: { login: 'bot' } });
-  assert.deepEqual(toolsPulls(github, ['bot'], run), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', body: 'b', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
+  const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? prs.map((pr) => ({ ...pr, mergeCommit: { oid: 'abc' } })) : { body: 'links #6975', author: { login: 'bot' } });
+  assert.deepEqual(toolsPulls(github, ['bot'], { clone: '/tools', base: 'HEAD' }, run, () => true), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', body: 'b', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
+});
+
+test('a tools fix lifts an exception only for a pass whose tools base contains its merge commit', () => {
+  // A real tools checkout: `before` is a base without the fix, `fixed` merged it.
+  const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-base-'));
+  const git = (...argv) => execFileSync('git', ['-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@t', ...argv], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  const before = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'fix the check (#3691)');
+  const fixed = git('rev-parse', 'HEAD');
+  const github = 'Automattic/static-site-importer';
+  const site = 'https://a.test/';
+  const excepted = 'https://github.com/Automattic/blocks-engine/issues/5648';
+  const linking = { isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, author: { login: 'bot' }, url: `https://github.com/${github}/pull/3691`, mergedAt: '2026-12-05T10:00:00Z', mergeCommit: { oid: fixed }, body: `Measures editor_list_view for ${excepted}.`, files: [{ path: 'lab/import-loop/checks.mjs' }] };
+  const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? [linking] : { body: '', author: { login: 'bot' } });
+  const at = (minute, body) => ({ createdAt: `2026-12-05T09:${minute}:00Z`, body });
+  const comments = [
+    at('01', `${COOK_NOTE}wf-x -->\nstopped`),
+    at('03', `${DESIGN_NOTICE}\n${designScope({ site, instance: 'wf-a' })}\nDesign round 1 of 2.`),
+    at('04', `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\n**Summary:** Decision: accept — the source layout.`),
+    at('05', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue.`),
+  ];
+  const since = Date.parse('2026-12-05T09:30:00Z');
+  for (const [name, base, history, fixes] of [
+    ['the merge commit not in the tools base stays excepted', before, { failed: 1, designs: 1, accepted: true }, []],
+    ['the merge commit in the tools base reopens', fixed, { failed: 0, designs: 1, accepted: false, reopened: true }, [{ pr: linking.url, issue: excepted }]],
+    ['an unresolvable tools base stays excepted', 'f'.repeat(40), { failed: 1, designs: 1, accepted: true }, []],
+  ]) {
+    const pulls = toolsPulls(github, ['bot'], { clone, base }, run);
+    assert.deepEqual(cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(excepted, pulls)), site), history, name);
+    assert.deepEqual(toolsFixesSince([excepted], pulls, since), fixes, name);
+  }
+  fs.rmSync(clone, { recursive: true, force: true });
 });
 
 test('linksIssue matches the issue URL, owner/repo#N, and same-repository #N only', () => {

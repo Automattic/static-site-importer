@@ -209,11 +209,12 @@ function changesSince(chain, runs, repo) {
   }
   // A merged loop tools fix that links one of those issues is guidance on it:
   // triage lifts the issue's exception (toolsFixNotes), but only on a new pass.
+  // Only fixes origin/main contains, the tools the relaunch measures with.
+  execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
   if (issues.length) {
     const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
-    for (const { pr, issue } of toolsFixesSince(issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts()), since)) { changes.push(`tools fix ${pr} links ${issue}`); guided = true; }
+    for (const { pr, issue } of toolsFixesSince(issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts(), { clone: repo, base: 'origin/main' }), since)) { changes.push(`tools fix ${pr} links ${issue}`); guided = true; }
   }
-  execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
   const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }).trim().split(' ');
   if (Number(tools[0]) * 1000 > since) { changes.push(`${TOOLS_CHANGED} (${tools[1]})`); tooled = true; }
   const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;

@@ -277,10 +277,15 @@ export const linksIssue = (text, issueUrl, fromUrl) => {
     || (Boolean(fromUrl) && issueRef(fromUrl).github === github && new RegExp(`(?<![\\w/#-])#${number}(?!\\d)`).test(body));
 };
 // Trusted merged pull requests on `github` that changed the loop tools
-// (repos.json `tools.paths`), with the issues they close:
-// `{ url, mergedAt, body, closes: [{ url, body }] }`. Triage reads them to lift
-// exceptions (toolsFixNotes); the supervisor to relaunch the site that held them
-// (toolsFixesSince). A closed issue's body counts only from a trusted author.
+// (repos.json `tools.paths`) and whose merge commit the tools base contains,
+// with the issues they close: `{ url, mergedAt, body, closes: [{ url, body }] }`.
+// `tools`: `{ clone, base }`, the git checkout and commit-ish the pass measures
+// with (triage: the tools checkout HEAD, recorded as triage.json `tools_base`;
+// the supervisor: origin/main, which the relaunch runs). A fix merged after that
+// base did not shape the measurement, so no consumer counts it yet. Triage reads
+// them to lift exceptions (toolsFixNotes); the supervisor to relaunch the site
+// that held them (toolsFixesSince). A closed issue's body counts only from a
+// trusted author.
 const toolsMerges = new Map();
 const closingUrls = (pr) => (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean);
 // An issue's body, or '' unless a trusted account wrote it.
@@ -288,12 +293,16 @@ const trustedIssueBody = (url, allowlist, run) => {
   const issue = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
   return trustedAuthor(issue, allowlist) ? issue.body || '' : '';
 };
-export function toolsPulls(github, allowlist, run = gh) {
-  if (toolsMerges.has(github)) return toolsMerges.get(github);
-  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
-  const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path)))
+export function toolsPulls(github, allowlist, tools, run = gh, contains = containsCommit) {
+  const { clone, base = 'HEAD' } = tools || {};
+  const key = `${github}\0${clone}\0${base}`;
+  if (toolsMerges.has(key)) return toolsMerges.get(key);
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,mergeCommit,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
+  // An unknown merge commit or an unresolvable base counts as not contained.
+  const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
+      && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true)
     .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, body: pr.body || '', closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
-  toolsMerges.set(github, pulls);
+  toolsMerges.set(key, pulls);
   return pulls;
 }
 // The measured target a tools pull request on `github` repairs: the `Loop
@@ -319,7 +328,7 @@ export function toolsTargetSignature(pr, github, allowlist, run = gh) {
   return signatures.size === 1 ? [...signatures][0] : null;
 }
 const linksPull = (pr, issueUrl) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url));
-// `pulls`: merged tools pull requests (toolsPulls).
+// `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
 export const toolsFixNotes = (issueUrl, pulls) => pulls
   .filter((pr) => linksPull(pr, issueUrl))
   .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools' }));
