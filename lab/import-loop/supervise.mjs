@@ -65,15 +65,39 @@ export const HOMEBOY_UPGRADED = 'Homeboy upgraded';
 // the import's own inputs can.
 const IMPORT_UNRELATED = [TOOLS_CHANGED, HOMEBOY_UPGRADED];
 
+const chainNumber = (slug) => Number(slug?.match(/-s(\d+)$/)?.[1] ?? -1);
+
+// Resolve the chain this supervisor launched that has not scored yet. A newer
+// chain for the site supersedes it: a scored chain with a higher slug number,
+// or a newer launch from the interventions ledger (`newer`: {slug, tail}, a
+// human's or the supervisor's own). The pending memory is cleared and the
+// newer chain followed; nothing is reported about the superseded one. A newer
+// launch that has not scored either becomes the pending chain, and while it
+// runs (`wait`) there is nothing to do. Pure and idempotent.
+export function resolvePending({ chain, pending, newer, memory = {} }) {
+  if (!pending) return { pending, memory };
+  const n = chainNumber(pending.slug);
+  const launch = newer && chainNumber(newer.slug) > n && !(chain && chain.n >= chainNumber(newer.slug)) ? newer : null;
+  if (!(chain && chain.n > n) && !launch) return { pending, memory };
+  const { launched: _l, instance: _i, before: _b, ...rest } = memory;
+  if (!launch?.tail) return { pending: null, memory: rest };
+  if (!TERMINAL.has(launch.tail.status)) return { pending: null, memory: rest, wait: true };
+  return { pending: { slug: launch.slug, tail: launch.tail }, memory: { ...rest, launched: launch.slug, instance: launch.tail.instance } };
+}
+
 // What to do with one site. `chain` is its latest scored chain: {slug, n, last
 // (final scoreboard line), tail (its newest workflow instance)}. `pending` is a
-// chain this supervisor launched that has not scored yet: {slug, tail}.
+// chain this supervisor launched that has not scored yet: {slug, tail};
+// `newer` the site's newest ledger launch, which may supersede it
+// (resolvePending).
 // `changes` lists what changed since `last.at`; `guided` is whether any of that
 // is guidance and `tooled` whether the loop's tools changed. `fixes` lists the
 // confirmable open fix pull requests for the last pass's unmeasured findings:
 // [{pr, head}]. `memory` is this site's supervisor state. Pure, so the policy
 // is testable.
-export function decide({ site, chain, pending, changes = [], guided = false, tooled = false, fixes = [], memory = {} }) {
+export function decide({ site, chain, pending: launchedChain, newer, changes = [], guided = false, tooled = false, fixes = [], memory: remembered = {} }) {
+  const { pending, memory, wait } = resolvePending({ chain, pending: launchedChain, newer, memory: remembered });
+  if (wait) return { action: 'none', state: memory };
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
     if (stoppedOnPurpose(pending.tail)) return { action: 'report', key: `${pending.slug}:${pending.tail.instance}:stopped`, message: `${site}: ${pending.slug} was cancelled before its first score (${pending.tail.instance}). Stopped on purpose; not retrying.`, state: memory };
@@ -141,6 +165,20 @@ function latestChain(site, runs, instances) {
   const slug = `${site}-s${n}`;
   const last = readLines(path.join(runs, `${slug}-scoreboard.jsonl`)).at(-1);
   return { slug, n, last, tail: tailOf(last.instance, instances) };
+}
+
+// The site's newest launch in the interventions ledger that started an
+// instance (ops/launch.sh: {action, slug, instance, by}), with that instance's
+// newest descendant.
+function newestLaunch(site, runs, instances) {
+  const file = path.join(runs, 'interventions.jsonl');
+  if (!fs.existsSync(file)) return null;
+  const own = new RegExp(`^${site.replace(/[^\w-]/g, '')}-s\\d+$`);
+  const launches = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
+    .filter((entry) => entry.action === 'launch' && entry.instance && own.test(entry.slug ?? ''));
+  const latest = launches.reduce((best, entry) => (!best || chainNumber(entry.slug) >= chainNumber(best.slug) ? entry : best), null);
+  const tail = latest && tailOf(latest.instance, instances);
+  return tail ? { slug: latest.slug, tail } : null;
 }
 
 // Every chain's scoreboard lines for each site. A line another chain is still
@@ -231,8 +269,10 @@ if (isEntry(import.meta.url)) {
     for (const site of sites) {
       const memory = state.sites[site] ?? {};
       const chain = latestChain(site, runs, instances);
-      const pending = memory.launched && memory.launched !== chain?.slug ? { slug: memory.launched, tail: tailOf(memory.instance, instances) } : null;
-      const decision = decide({ site, chain, pending, ...(!pending && chain && !chain.last.solved ? changesSince(chain, runs, args.repo) : {}), memory });
+      const launched = memory.launched && memory.launched !== chain?.slug ? { slug: memory.launched, tail: tailOf(memory.instance, instances) } : null;
+      const newer = launched && newestLaunch(site, runs, instances);
+      const { pending, memory: resolved, wait } = resolvePending({ chain, pending: launched, newer, memory });
+      const decision = decide({ site, chain, pending, ...(!pending && !wait && chain && !chain.last.solved ? changesSince(chain, runs, args.repo) : {}), memory: resolved, newer });
       if (decision.state) state.sites[site] = decision.state;
       if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message, site); state.reported.push(decision.key); }
       if (decision.action === 'launch') {
