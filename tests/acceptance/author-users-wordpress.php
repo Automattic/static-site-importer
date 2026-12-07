@@ -256,15 +256,17 @@ $assert( 'completed' === $byline['status'] && $byline_user instanceof WP_User &&
 Static_Site_Importer_Persistence_Journal::rollback_receipt( $byline, 'test_byline' );
 $byline_author['archive'] = $author['archive'];
 $plan['author_entities']  = array( $byline_author );
+
 $unproven = $persist( $plan );
 $assert( 'completed' === $unproven['status'] && in_array( 'author_entity_contract_invalid', array_column( $unproven['diagnostics'], 'reason_code' ), true ) && array() === ( $unproven['completed']['author_entities'] ?? array() ) && 1 === (int) get_post_field( 'post_author', $unproven['completed']['pages']['story.html'] ), 'An archive without its archive evidence is skipped and diagnosed; the import still completes.' );
 Static_Site_Importer_Persistence_Journal::rollback_receipt( $unproven, 'test_unproven' );
-$byline_author['archive']               = $author['archive'];
-$byline_author['evidence']['archive']   = true;
+$byline_author['archive']                 = $author['archive'];
+$byline_author['evidence']['archive']     = true;
 $byline_author['membership_source_paths'] = array( 'about.html', 'missing.html', 'story.html' );
-$plan['author_entities']                = array( $byline_author );
-$partial_membership                     = $persist( $plan );
-$partial_user                           = get_user_by( 'login', 'proven-writer' );
-$assert( 'completed' === $partial_membership['status'] && $partial_user instanceof WP_User && (int) $partial_user->ID === (int) get_post_field( 'post_author', $partial_membership['completed']['pages']['story.html'] ) && in_array( 'author_membership_unmaterialized', array_column( $partial_membership['diagnostics'], 'reason_code' ), true ), 'An unmaterialized membership is dropped and diagnosed; valid memberships still apply.' );
+$plan['author_entities']                  = array( $byline_author );
+$partial_membership                       = $persist( $plan );
+$partial_user                             = get_user_by( 'login', 'proven-writer' );
+$partial_story_author                     = (int) get_post_field( 'post_author', $partial_membership['completed']['pages']['story.html'] );
+$assert( 'completed' === $partial_membership['status'] && $partial_user instanceof WP_User && $partial_user->ID === $partial_story_author && in_array( 'author_membership_unmaterialized', array_column( $partial_membership['diagnostics'], 'reason_code' ), true ), 'An unmaterialized membership is dropped and diagnosed; valid memberships still apply.' );
 Static_Site_Importer_Persistence_Journal::rollback_receipt( $partial_membership, 'test_partial_membership' );
 echo "Author users WordPress acceptance passed.\n";
