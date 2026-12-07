@@ -82,9 +82,12 @@ export function headPlan(finding, facts, prs, past, checkable) {
 const select = (rows, finding, facts) => rows.find(([matches]) => matches(finding, facts))[1](finding, facts);
 
 export function destination(finding, facts) {
-  const { repo, path, note, measured } = select(table.destination, finding, facts);
+  const { repo, path, note, measured, issue: named } = select(table.destination, finding, facts);
   const issue = facts.byRepo?.[repo] || (toolsFinding(finding) && facts.issue?.repository.name !== repo ? null : facts.issue);
-  const reroute = issue && repo !== issue.repository.name ? { repo, note, measured, ...(path ? { path } : {}) } : null;
+  // A reroute naming an existing issue moves the record there, even within
+  // the same repository, unless the record already is that issue.
+  const moves = issue && (repo !== issue.repository.name || (named && named !== issue.url));
+  const reroute = moves ? { repo, note, measured, ...(path ? { path } : {}), ...(named ? { issue: named } : {}) } : null;
   const closed = () => (facts.unreleased?.[issue.url] ? 'awaiting_release' : 'reopen');
   return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : closed() };
 }

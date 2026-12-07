@@ -1,0 +1,9 @@
+{
+	"producer": "data-liberation-agent@0.49.4 (capture-receipt producer.version)",
+	"source": "website/privacy-policy/index.html of the frozen sdnunca v0.49.4 capture (Automattic/static-site-importer#3680)",
+	"copied": "the <script data-blocks-engine-capture-device-selection> and <script data-blocks-engine-capture-device-body> elements, byte for byte",
+	"scripts_sha256": {
+		"device-selection": "799d331d40b2443b373fef6061a243f7f4beac6da57bc0dc8a9afcc052c01f1f",
+		"device-body": "f80b0c4d7ec4bc31c5f8a629cf384125771164ecc34ca0a1591e93f02bbf9152"
+	}
+}

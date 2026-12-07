@@ -447,17 +447,27 @@ class Static_Site_Importer_Client_Script_Policy {
 		}
 		$open = '(function(){' . self::device_overlay_runtime();
 		if ( Static_Site_Importer_Capture_Evidence::DEVICE_SELECTION === $marker[1] ) {
-			$config = self::device_script_data( $body, $open . 'var c=', self::device_selection_tail() );
-			return null !== $config && self::is_valid_device_config( $config );
-		}
-		// The body tail embeds the default document key, which the roots data must declare.
-		list( $tail_start, $tail_end ) = self::device_body_tail();
-		$head                          = str_ends_with( $body, $tail_end ) ? substr( $body, 0, -strlen( $tail_end ) ) : '';
-		if ( 1 !== preg_match( '/"([a-z][a-z0-9_-]{0,63})"$/', $head, $default ) ) {
+			foreach ( self::device_selection_tails() as $tail ) {
+				$config = self::device_script_data( $body, $open . 'var c=', $tail );
+				if ( null !== $config ) {
+					return self::is_valid_device_config( $config );
+				}
+			}
 			return false;
 		}
-		$roots = self::device_script_data( substr( $head, 0, -strlen( $default[0] ) ), $open . 'var roots=', $tail_start );
-		return null !== $roots && isset( $roots[ $default[1] ] ) && self::is_valid_device_roots( $roots, null );
+		// The body tail embeds the default document key, which the roots data must declare.
+		foreach ( self::device_body_tails() as list( $tail_start, $tail_end ) ) {
+			if ( ! str_ends_with( $body, $tail_end ) ) {
+				continue;
+			}
+			$head = substr( $body, 0, -strlen( $tail_end ) );
+			if ( 1 !== preg_match( '/"([a-z][a-z0-9_-]{0,63})"$/', $head, $default ) ) {
+				return false;
+			}
+			$roots = self::device_script_data( substr( $head, 0, -strlen( $default[0] ) ), $open . 'var roots=', $tail_start );
+			return null !== $roots && isset( $roots[ $default[1] ] ) && self::is_valid_device_roots( $roots, null );
+		}
+		return false;
 	}
 
 	/**
@@ -592,8 +602,9 @@ class Static_Site_Importer_Client_Script_Policy {
 	 * This is the device-selection contract (docs/contracts/website-artifact-evidence.md, "Device selection
 	 * scripts"): a producer emits these pieces byte for byte, naming attributes from
 	 * {@see Static_Site_Importer_Capture_Evidence}. tests/fixtures/device-selection/index.html is a generated
-	 * two-document page (tools/regenerate-device-selection-fixture.mjs), and the client-script policy smoke
-	 * fails when its scripts differ from these pieces.
+	 * two-document page (tools/regenerate-device-selection-fixture.mjs) from the current producer form,
+	 * tests/fixtures/device-selection-previous/ keeps the previous form, and the client-script policy smoke
+	 * fails when either fixture's scripts differ from these pieces.
 	 */
 	private static function device_overlay_runtime(): string {
 		return implode(
@@ -617,23 +628,45 @@ class Static_Site_Importer_Client_Script_Policy {
 		);
 	}
 
-	/** The selection-script bytes after the embedded config. */
-	private static function device_selection_tail(): string {
-		return ',s=c.selection,ua=navigator.userAgent,key=s.defaultDocument;for(var i=0;i<s.rules.length;i++){var r=s.rules[i];if(new RegExp(r.userAgent,r.flags||\'\').test(ua)){key=r.document;break;}}var root=document.documentElement;root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\',key);var vp=c.viewports[key],meta=document.querySelector(\'meta[name="viewport"]\');meta.removeAttribute(\'content\');meta.removeAttribute(\'id\');if(vp){overlayRoot(root,c.roots,\'html\',key);Object.keys(vp).forEach(function(k){meta.setAttribute(k,vp[k]);});root.removeAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\');}else{root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\',key);}var styles=document.querySelectorAll(\'[' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . ']\');for(var j=0;j<styles.length;j++){var node=styles[j];if(node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\').split(/\\s+/).indexOf(key)===-1)continue;var copy=node.cloneNode(true);copy.setAttribute(\'media\',node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SOURCE_MEDIA . '\'));copy.removeAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\');copy.setAttribute(\'blocking\',\'render\');node.after(copy);}})();';
+	/**
+	 * The accepted selection-script bytes after the embedded config.
+	 *
+	 * Current form first: the activated copy replaces the inert stylesheet
+	 * (`node.parentNode.replaceChild(copy,node)`). The previous form inserts it after the inert one
+	 * (`node.after(copy)`); frozen captures still carry it, so it stays accepted until they are re-captured.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function device_selection_tails(): array {
+		$style = Static_Site_Importer_Capture_Evidence::DEVICE_STYLE;
+		$head  = ',s=c.selection,ua=navigator.userAgent,key=s.defaultDocument;for(var i=0;i<s.rules.length;i++){var r=s.rules[i];if(new RegExp(r.userAgent,r.flags||\'\').test(ua)){key=r.document;break;}}var root=document.documentElement;root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\',key);var vp=c.viewports[key],meta=document.querySelector(\'meta[name="viewport"]\');meta.removeAttribute(\'content\');meta.removeAttribute(\'id\');if(vp){overlayRoot(root,c.roots,\'html\',key);Object.keys(vp).forEach(function(k){meta.setAttribute(k,vp[k]);});root.removeAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\');}else{root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\',key);}var styles=document.querySelectorAll(\'[' . $style . ']\');for(var j=0;j<styles.length;j++){var node=styles[j];if(node.getAttribute(\'' . $style . '\').split(/\\s+/).indexOf(key)===-1)continue;var copy=node.cloneNode(true);copy.setAttribute(\'media\',node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SOURCE_MEDIA . '\'));copy.removeAttribute(\'' . $style . '\');copy.setAttribute(\'blocking\',\'render\');';
+		return array(
+			$head . 'node.parentNode.replaceChild(copy,node);}})();',
+			$head . 'node.after(copy);}})();',
+		);
 	}
 
 	/**
-	 * The body-script bytes after the embedded roots, split around the JSON-encoded default document key.
+	 * The accepted body-script bytes after the embedded roots, each split around the JSON-encoded default document key.
 	 *
-	 * @return array{0:string,1:string}
+	 * Current form first: the script also applies per-device class tokens
+	 * (`data-blocks-engine-capture-device-class`) after the per-device inline styles. The previous form, without
+	 * that step, stays accepted for frozen captures.
+	 *
+	 * @return array<int,array{0:string,1:string}>
 	 */
-	private static function device_body_tail(): array {
+	private static function device_body_tails(): array {
 		$document = Static_Site_Importer_Capture_Evidence::DEVICE_DOCUMENT;
-		// Template bytes only: SSI never reads this attribute, so it is not a capture-evidence name.
-		$inline = 'data-blocks-engine-capture-device-inline';
+		// Template bytes only: SSI never reads these attributes, so they are not capture-evidence names.
+		$inline  = 'data-blocks-engine-capture-device-inline';
+		$class   = 'data-blocks-engine-capture-device-class';
+		$start   = ',key=document.documentElement.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\');overlayRoot(document.body,roots,\'body\',key);document.addEventListener(\'DOMContentLoaded\',function(){var wrapper=document.querySelector(\'[' . $document . '="\'+key+\'"]\')||document.querySelector(\'[' . $document . '="\'+';
+		$inlines = '+\'"]\');if(wrapper)overlayRoot(wrapper,roots,\'body\',key);document.querySelectorAll(\'[' . $inline . ']\').forEach(function(node){var styles=JSON.parse(node.getAttribute(\'' . $inline . '\'));if(Object.prototype.hasOwnProperty.call(styles,key))node.setAttribute(\'style\',styles[key]);});';
+		$classes = 'document.querySelectorAll(\'[' . $class . ']\').forEach(function(node){var classes=JSON.parse(node.getAttribute(\'' . $class . '\')),tokens=function(value){return value.split(/\\s+/).filter(Boolean);};if(!Object.prototype.hasOwnProperty.call(classes,key))return;Object.keys(classes).forEach(function(id){tokens(classes[id]).forEach(function(token){node.classList.remove(token);});});tokens(classes[key]).forEach(function(token){node.classList.add(token);});});';
+		$close   = '});})();';
 		return array(
-			',key=document.documentElement.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\');overlayRoot(document.body,roots,\'body\',key);document.addEventListener(\'DOMContentLoaded\',function(){var wrapper=document.querySelector(\'[' . $document . '="\'+key+\'"]\')||document.querySelector(\'[' . $document . '="\'+',
-			'+\'"]\');if(wrapper)overlayRoot(wrapper,roots,\'body\',key);document.querySelectorAll(\'[' . $inline . ']\').forEach(function(node){var styles=JSON.parse(node.getAttribute(\'' . $inline . '\'));if(Object.prototype.hasOwnProperty.call(styles,key))node.setAttribute(\'style\',styles[key]);});});})();',
+			array( $start, $inlines . $classes . $close ),
+			array( $start, $inlines . $close ),
 		);
 	}
 

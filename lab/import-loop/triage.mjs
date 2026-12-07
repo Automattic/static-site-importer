@@ -18,7 +18,7 @@ import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDi
 import { cookOutcomes, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
-import { issueEffects, evidenceText } from './triage-issues.mjs';
+import { issueEffects, evidenceText, rerouteSearchGuidance } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 
@@ -99,7 +99,7 @@ const linkedOf = (url) => {
   return linked.get(url);
 };
 
-const { reroute, reduceAndFile, siteFinding, acceptanceCells } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure });
+const { reroute, reduceAndFile, siteFinding, acceptanceCells } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist });
 
 // Triage does not wait for bisect: use a complete result from this pass or
 // the previous one, before choosing the issue and destination for each Cook.
@@ -167,7 +167,8 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
       '- **approach**: the earlier attempts share a wrong approach; fix it a different way and say what changed.',
       '- **accept**: the finding is correct output for this site, or no sound fix exists in any code path; change nothing.',
       `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== item.repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
-      `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
+      rerouteSearchGuidance(repos),
+      `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, an open issue in one of them (\`owner/repo#N\` or its URL), or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (or tracks it on the issue you name) (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
       '',
     ] : []),
     ...(item.intermittent ? [
@@ -338,13 +339,16 @@ function prepare(finding) {
   const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
   facts.history = initial.history;
   const route = destination(finding, facts);
-  const recordIssue = route.reroute ? null : route.issue;
-  const prs = pullRequestsFor(recordIssue);
-  const pr = prs[0];
-  const context = recordIssue === selected.issue ? initial : readHistory(recordIssue, prs);
   const owned = { ...finding, owner_repo: route.repo };
   const entry = replay ? (saved || { status: 'untracked', reason: 'no retained measurement' })
     : repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` };
+  // A reroute that tracks an existing issue (named by the decision, or filed
+  // this pass for the same cause) reads that issue's pull requests and history.
+  const recordIssue = !route.reroute ? route.issue
+    : entry.tracks_existing && /^https:/.test(entry.issue_url) ? { url: entry.issue_url, number: entry.number, state: 'open', repository: { name: route.repo } } : null;
+  const prs = pullRequestsFor(recordIssue);
+  const pr = prs[0];
+  const context = recordIssue === selected.issue ? initial : readHistory(recordIssue, prs);
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
