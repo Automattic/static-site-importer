@@ -244,7 +244,7 @@ final class Static_Site_Importer_Form_Presentation {
 				return null;
 			}
 		}
-		$tokens = array_values( array_filter( $tokens, static fn( $token ): bool => is_string( $token ) && '' !== $token ) );
+		$tokens = array_values( array_filter( $tokens, static fn( string $token ): bool => '' !== $token ) );
 		foreach ( is_array( $graph['diagnostics'] ?? null ) ? $graph['diagnostics'] : array() as $diagnostic ) {
 			if ( ! is_string( $diagnostic ) || ! preg_match( '/:(?:hover|focus|focus-within|focus-visible|active)\b/', $diagnostic ) ) {
 				continue;

@@ -74,9 +74,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	/** Capabilities a provider target needs for the overlay to own its full layout. */
 	public const LAYOUT_CAPABILITIES = array( 'container_layout', 'direct_child_layout', 'item_layout', 'responsive_layout' );
 
-	/** Scoped targets available without a provider-specific DOM grammar. */
 	/** Excludes a submit link that saves its own text colour from imported paint. */
 	private const SUBMIT_TEXT_COLOR_GUARD = ':not(.has-text-color)';
+	/** Scoped targets available without a provider-specific DOM grammar. */
 	private const PORTABLE_TARGET = '(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > label| > \.wp-block-button__link(?: > span)?| select)?| \.ssi-source-choice-label--' . self::NODE . ')?';
 
 	/** Front-end and editor field-presentation surfaces. */

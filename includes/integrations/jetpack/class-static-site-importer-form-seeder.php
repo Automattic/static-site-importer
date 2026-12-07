@@ -766,7 +766,7 @@ class Static_Site_Importer_Form_Seeder {
 		$color  = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'control', false === $tokens ? array() : $tokens );
 		unset( $state->submit_presentation['text_color'] );
 		if ( null !== $color ) {
-			$state->submit_presentation['text_color']   = $color;
+			$state->submit_presentation['text_color']    = $color;
 			$state->native_text_colors[ $control_index ] = array( 'control' );
 		}
 		$presentation_class                    = $presentation_descriptor['control_class'];
@@ -1070,7 +1070,7 @@ class Static_Site_Importer_Form_Seeder {
 				continue;
 			}
 			$field_block['innerBlocks'][ $offset ]['attrs']['style']['color']['text'] = $color;
-			$state->native_text_colors[ $control_index ][]                           = 'label';
+			$state->native_text_colors[ $control_index ][]                            = 'label';
 		}
 		return $field_block;
 	}
