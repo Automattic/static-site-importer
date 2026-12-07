@@ -654,7 +654,12 @@ replay replaces `vendor/` with the candidate's locked runtime dependencies
 In both cases, the chosen Blocks Engine transformer replaces the bundled copy after that step.
 The release zip comes from `--ssi-zip <zip>` or `SSI_ZIP` when given, so a gate
 needs no `gh` auth; otherwise `ssi-release.sh` downloads the newest uploaded
-release, as the import step does. The recorded release tag is read from the zip's
+release, as the import step does. Every loop call to GitHub, including that
+release download, goes through `lab/import-loop/gh.mjs` (`lib.mjs`'s `gh`, or
+`node gh.mjs <gh args>` from a shell step): HTTP 5xx, 429 or a secondary rate
+limit, a connection reset, a TLS handshake timeout or an `i/o timeout` retries
+up to five attempts with exponential backoff and then fails with the last error;
+any other error (a 404, an authentication failure) fails at once. The recorded release tag is read from the zip's
 plugin header. Each site is a Studio site (`gates/reimport.sh`, through
 `studio.sh`), dropped after it is measured unless `--out` keeps it. Replay may
 fetch the capture's client package via `npx`, WordPress on Studio's first site,
