@@ -15,8 +15,11 @@
  *
  * While a reservation is active, core treats every planned top-level route
  * slug as a bad attachment slug, so an attachment is suffixed exactly as it
- * would be beside an existing page. Flat post types (posts, products) never
- * share their namespace with attachments, so only hierarchical routes reserve.
+ * would be beside an existing page. Core's suffix loop only checks existing
+ * posts, so a suffixed attachment slug (`project-title-2` for the second image
+ * titled "Project Title") is moved past reserved slugs as well. Flat post
+ * types (posts, products) never share their namespace with attachments, so
+ * only hierarchical routes reserve.
  */
 final class Static_Site_Importer_Route_Slug_Reservation {
 
@@ -59,10 +62,13 @@ final class Static_Site_Importer_Route_Slug_Reservation {
 		if ( empty( $slugs ) || ! function_exists( 'add_filter' ) ) {
 			return static function (): void {};
 		}
-		$filter = static fn( $bad, $slug ): bool => (bool) $bad || isset( $slugs[ (string) $slug ] );
+		$filter   = static fn( $bad, $slug ): bool => (bool) $bad || isset( $slugs[ (string) $slug ] );
+		$suffixed = static fn( $slug, $post_id, $post_status, $post_type, $post_parent, $original ) => 'attachment' === $post_type && isset( $slugs[ (string) $slug ] ) ? self::next_free_suffix( (string) ( $original ?? $slug ), (int) $post_id, $slugs ) : $slug;
 		add_filter( 'wp_unique_post_slug_is_bad_attachment_slug', $filter, 10, 2 );
-		return static function () use ( $filter ): void {
+		add_filter( 'wp_unique_post_slug', $suffixed, 10, 6 );
+		return static function () use ( $filter, $suffixed ): void {
 			remove_filter( 'wp_unique_post_slug_is_bad_attachment_slug', $filter, 10 );
+			remove_filter( 'wp_unique_post_slug', $suffixed, 10 );
 		};
 	}
 
@@ -80,6 +86,22 @@ final class Static_Site_Importer_Route_Slug_Reservation {
 			return $callback();
 		} finally {
 			$release();
+		}
+	}
+
+	/**
+	 * Core's attachment suffix loop (`<slug>-2`, `-3`…) skipping reserved slugs.
+	 *
+	 * @param array<string,true> $reserved Reserved route slugs.
+	 */
+	private static function next_free_suffix( string $slug, int $post_id, array $reserved ): string {
+		global $wpdb;
+		for ( $suffix = 2; ; ++$suffix ) {
+			$candidate = _truncate_post_slug( $slug, 200 - ( strlen( (string) $suffix ) + 1 ) ) . "-$suffix";
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Mirrors core's wp_unique_post_slug() attachment check.
+			if ( ! isset( $reserved[ $candidate ] ) && ! $wpdb->get_var( $wpdb->prepare( "SELECT post_name FROM $wpdb->posts WHERE post_name = %s AND ID != %d LIMIT 1", $candidate, $post_id ) ) ) {
+				return $candidate;
+			}
 		}
 	}
 
