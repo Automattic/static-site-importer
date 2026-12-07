@@ -79,8 +79,9 @@ $resolved = ( new Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordP
 $markup = $resolved['pages'][0]['resolved_block_markup'];
 $assert( str_contains( $markup, '"id":73' ) && str_contains( $markup, 'wp-image-73' ), 'Compiler output must be an attachment-bound native image.' );
 $assert( ! str_contains( $markup, 'srcset' ) && ! str_contains( $markup, 'sizes=' ), 'Generated markup must not carry the captured same-resource srcset.' );
-// A box-tree sidecar binds capture evidence to the exact document bytes, so
-// image intake must leave a bound document untouched for Blocks Engine.
+// A box-tree sidecar binds capture evidence to the exact document bytes. Image
+// intake still drops the captured descriptors from a bound document, and the
+// sidecar moves its binding to the bytes Blocks Engine receives.
 $box_tree_document = str_replace( array( '<main>', '<h1>', '<a href' ), array( '<main data-blocks-engine-node-id="n1">', '<h1 data-blocks-engine-node-id="n2">', '<a data-blocks-engine-node-id="n3" href' ), $artifact['files'][0]['content'] );
 $box_tree_node     = static fn( array $children ): array => array( 'children' => $children, 'viewports' => array( 'desktop' => array( 'border_box' => array( 'x' => 0, 'y' => 0, 'width' => 20, 'height' => 20 ), 'used_styles' => array_fill_keys( Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::PROPERTIES, 'normal' ) ) ) );
 $box_tree          = array( 'schema' => Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::SCHEMA, 'source_path' => 'website/index.html', 'source_hash' => hash( 'sha256', $box_tree_document ), 'viewports' => array( 'desktop' => array( 'width' => 1280, 'height' => 800 ) ), 'nodes' => array( 'n1' => $box_tree_node( array( 'n2', 'n3' ) ), 'n2' => $box_tree_node( array() ), 'n3' => $box_tree_node( array() ) ) );
@@ -90,14 +91,12 @@ $bound['files'][0]['content'] = $box_tree_document;
 $bound['files'][] = $box_tree_sidecar;
 $bound_extracted  = Static_Site_Importer_Image_Assets::extract( $bound );
 $bound_files      = is_array( $bound_extracted ) ? array_column( $bound_extracted['artifact']['files'], null, 'path' ) : array();
-$assert( $box_tree_document === ( $bound_files['website/index.html']['content'] ?? null ), 'A box-tree bound document must keep its captured bytes.' );
-$assert( $box_tree['source_hash'] === hash( 'sha256', $bound_files['website/index.html']['content'] ) && $box_tree_sidecar === ( $bound_files['website/box-tree/index.json'] ?? null ), 'The document must still hash to its untouched box-tree source_hash.' );
+$bound_html       = (string) ( $bound_files['website/index.html']['content'] ?? '' );
+$assert( ! str_contains( $bound_html, 'srcset' ) && str_contains( $bound_html, 'data-blocks-engine-node-id="n2"' ), 'A box-tree bound document drops captured descriptors and keeps its node ids.' );
+$rebound = json_decode( (string) ( $bound_files['website/box-tree/index.json']['content'] ?? '' ), true );
+$assert( hash( 'sha256', $bound_html ) === ( $rebound['source_hash'] ?? null ) && array_diff_key( $box_tree, array( 'source_hash' => true ) ) === array_diff_key( $rebound, array( 'source_hash' => true ) ), 'The sidecar binds the rewritten document and keeps its evidence.' );
 $assert( $record === ( $bound_extracted['records']['website/photo.png'] ?? null ), 'A bound document must still bind its image record.' );
-// Box-tree intake is opt-in in Blocks Engine (blocks-engine#7352); this checks that
-// the bound evidence survives image intake and is accepted when intake is on.
-putenv( 'BLOCKS_ENGINE_BOX_TREE_INTAKE=1' );
 $bound_compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( $bound_extracted['artifact'] )->toArray();
-putenv( 'BLOCKS_ENGINE_BOX_TREE_INTAKE' );
 $assert( ! str_contains( json_encode( $bound_compiled['diagnostics'] ?? array() ), 'box_tree_' ), 'Blocks Engine must accept the bound box-tree evidence.' );
 $stale = $bound;
 $stale['files'][ count( $stale['files'] ) - 1 ]['content'] = json_encode( array_merge( $box_tree, array( 'source_hash' => str_repeat( '0', 64 ) ) ) );

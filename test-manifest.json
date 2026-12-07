@@ -139,6 +139,7 @@
     { "path": "tests/product-loop-editor-layout.test.mjs", "environment": "operator-only", "reason": "Chromium editor product loop layout regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/smoke-option-idempotence.php", "environment": "standalone-php" },
     { "path": "tests/smoke-image-asset-records.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-box-tree-binding.php", "environment": "standalone-php" },
     { "path": "tests/smoke-resource-asset-records.php", "environment": "standalone-php" },
     { "path": "tests/form-hidden-field-mapping.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-mapping-plan.php", "environment": "standalone-php" },

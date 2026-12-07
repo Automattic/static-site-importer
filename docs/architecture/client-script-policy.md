@@ -10,6 +10,8 @@ Every artifact is passed through `client_script_policy` before Blocks Engine com
 
 Reference-backed HTML (a file carrying a `payload_reference` instead of inline content) is read through the run's payload reader and filtered like inline HTML; the filtered text replaces the reference. Under `inert`, a reference-backed document that cannot be read and verified is dropped with an `unreadable_document` row instead of reaching compilation unfiltered.
 
+A capture box-tree sidecar (`box-tree/**.json`) binds its geometry to one document by `source_path` and the SHA-256 of the captured bytes, and Blocks Engine loads it only when that digest matches the document it compiles. When the policy (or the unproven-script drop below, or capture image intake) rewrites a document, the sidecar whose `source_hash` names the exact bytes SSI read is rebound to the rewritten bytes (`Static_Site_Importer_Box_Tree_Binding`). Capture node ids are attributes the rewrite keeps, so the evidence still names the same elements and the evidence-guarded wrapper folds receive it. A sidecar that never matched the captured bytes is left stale.
+
 ## Active documents other than HTML
 
 Theme assets, companion assets and Media Library uploads are static files the web server serves from the site's origin, so a browser opening one runs whatever active document it is. Content admission (`Static_Site_Importer_Content_Policy::admit_artifact()`) therefore publishes no active document, for inline, base64, reference-backed and URL-collected files alike:
