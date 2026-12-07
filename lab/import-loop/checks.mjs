@@ -64,6 +64,21 @@ const scorecardMeasure = (measured, threshold) => {
   return compared ? { value, limit: 0 } : null;
 };
 
+// A route's structural editability findings from the editor's block walk.
+// Each records `evidence.measure` ({ value, limit }) beside its counts, so a
+// fix that only lowers the depth or the wrapper ratio, with the route still
+// failing, scores as progress (#3689): block_nesting_deep measures the max
+// depth against QUALITY.depth, block_wrapper_heavy groups per leaf against
+// QUALITY.groups_per_leaf.
+export function blockStructureFindings(blocks) {
+  const findings = [];
+  const depth = Math.max(0, ...blocks.map((b) => b.depth));
+  if (depth > QUALITY.depth) findings.push({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } } });
+  const weight = wrapperWeight(blocks);
+  if (weight.heavy) findings.push({ stage: 'editability', check: 'block_wrapper_heavy', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } } });
+  return findings;
+}
+
 // The import report writes one finding packet per failing scorecard check
 // (`finding_packets.packets[]`, type `block_theme_scorecard_check`); the
 // check name is the packet's reason code after `block_theme_scorecard_`.
@@ -596,10 +611,7 @@ async function measureImport(args) {
       const cell = { route, width: 1440 };
       for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
       for (const [subject, count] of tally(blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name) && !rawSlugs.has(slugStem(b.name.split('/').pop()))), (b) => blockSubject(slugStem(b.name.split('/').pop()), blockShape(b)))) report({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length }, ...cell });
-      const depth = Math.max(0, ...blocks.map((b) => b.depth));
-      if (depth > QUALITY.depth) report({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } }, ...cell });
-      const weight = wrapperWeight(blocks);
-      if (weight.heavy) report({ stage: 'editability', check: 'block_wrapper_heavy', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } }, ...cell });
+      for (const finding of blockStructureFindings(blocks)) report({ ...finding, ...cell });
       const repeated = repeatedStructures(blocks);
       if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
       for (const finding of duplicatedContentFindings(duplicates, route, [...findings.values()])) report({ ...finding, ...cell });

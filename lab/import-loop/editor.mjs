@@ -10,7 +10,7 @@
 import { wordpressRunner } from './wordpress.mjs';
 import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
-import { listViewEvidence } from './list-view.mjs';
+import { listViewFailure } from './list-view.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
@@ -143,7 +143,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // The fixed evidence string gave an agent no path, counts, or target,
         // so its attempts were blind (issue #2956): report the counts and the
         // deepest chain, whose classNames and anchors map to the capture's DOM.
-        if (blocks.filter((b) => b.name === 'core/group').length > blocks.length / 2 && Math.max(...blocks.map((b) => b.depth)) > 8) throw Object.assign(new Error('List View dominated by deeply nested groups'), { evidence: listViewEvidence(blocks) });
+        // The evidence's `measure` lets a partial simplification count as
+        // progress before the route stops failing (#3689).
+        const failure = listViewFailure(blocks);
+        if (failure) throw Object.assign(new Error(failure.message), { evidence: failure.evidence });
       });
       // Save real edits, then restore the exact original post even on failure.
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
