@@ -77,7 +77,11 @@ try {
 					}
 				}
 			}
-			$posts = array();
+			// The static front page is served by page ID (page_on_front), through
+			// front-page.html or page.html alike. A newly authored page cannot
+			// enter that lifecycle, so the probe does not use it as a baseline.
+			$front_page = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
+			$posts      = array();
 			foreach ( get_posts(
 				array(
 					'post_type'   => get_post_types( array( 'public' => true ) ),
@@ -91,6 +95,9 @@ try {
 					$item = ssi_authoring_item( $post );
 					if ( isset( $woo_pages[ $post->ID ] ) ) {
 						$item['woocommerce_page'] = $woo_pages[ $post->ID ];
+					}
+					if ( $front_page > 0 && $front_page === $post->ID ) {
+						$item['front_page'] = true;
 					}
 					$posts[] = $item;
 				}
