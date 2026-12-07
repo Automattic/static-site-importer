@@ -326,6 +326,21 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return $root && ( $root->hasAttribute( 'hidden' ) || 'true' === strtolower( $root->getAttribute( 'aria-hidden' ) ) );
 	}
 
+	/**
+	 * A lightbox element (overlay, list, item) duplicates the gallery. A class
+	 * that only flags a capability (`can-use-lightbox`, `has-lightbox`) marks
+	 * the visible container that opens one, so it stays a gallery candidate.
+	 */
+	private static function lightbox_root( array $node ): bool {
+		$tokens = preg_split( '/\s+/', (string) ( $node['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		foreach ( false === $tokens ? array() : $tokens as $token ) {
+			if ( false !== stripos( $token, 'lightbox' ) && ! preg_match( '/^(?:can|has|uses?|enabled?|with|allows?|no)(?:[-_]+[a-z0-9]+)*?[-_]+lightbox$/i', $token ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** Bind only fields backed by the admitted producer row. */
 	public static function bind_document( string $markup, array $product, ?array &$presentations = null, array $image_identities = array(), array $undisplayed_images = array() ): string {
 		$identity = static function ( string $url ) use ( $image_identities ): string {
@@ -371,7 +386,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				$path        = $parent_path . '/' . $index;
 				$has_gallery = $has_gallery || 'woocommerce/product-image-gallery' === $node['blockName'];
 				// Hidden roots and overlays are never the primary gallery candidate.
-				if ( self::hidden_root( $node ) || preg_match( '/lightbox/i', (string) ( $node['attrs']['className'] ?? '' ) ) ) {
+				if ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) {
 					continue;
 				}
 				$select( $node['innerBlocks'] ?? array(), $path );
@@ -388,7 +403,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		};
 		$select( $blocks );
 		$visit = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $has_gallery, &$presentations, $images, $identity ): ?array {
-			if ( ( $has_gallery || null !== $gallery_path ) && ( self::hidden_root( $node ) || preg_match( '/lightbox/i', (string) ( $node['attrs']['className'] ?? '' ) ) ) ) {
+			if ( ( $has_gallery || null !== $gallery_path ) && ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) ) {
 				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', serialize_block( $node ), $sources );
 				if ( $sources[1] && ! array_diff( array_map( $identity, $sources[1] ), $images ) ) {
 					return null;

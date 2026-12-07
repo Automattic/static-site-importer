@@ -83,6 +83,18 @@ foreach ( array( '', '(max-width: 768px)', '(max-width: 767.98px)', '(max-width:
 	$assert( $hide === str_contains( $css, '.flex-control-thumbs{display:none !important;}' ) && ( ! $hide || ( str_contains( $css, '@media ' . $query ) && str_contains( $css, 'flex:1 1 100% !important;' ) ) ), 'Only a valid plan breakpoint hides thumbnails' );
 }
 
+// A container whose class only enables a lightbox is the visible gallery; a hidden overlay is still dropped.
+$row   = $validate( array( 'images' => array( array( 'src' => '/media/photo.jpg', 'alt' => 'Photo' ) ) ) );
+$photo = '<!-- wp:image {"id":22} --><figure class="wp-block-image"><img src="/media/photo.jpg" class="wp-image-22"/></figure><!-- /wp:image -->';
+$slide = '<!-- wp:group {"className":"carousel__slide"} --><div class="wp-block-group carousel__slide">' . $photo . '</div><!-- /wp:group -->';
+$carousel = '<!-- wp:group {"className":"carousel__container can-use-lightbox"} --><div class="wp-block-group carousel__container can-use-lightbox">' . $slide . '</div><!-- /wp:group -->';
+$overlay  = '<!-- wp:group {"className":"lightbox-overlay"} --><div class="wp-block-group lightbox-overlay" hidden>' . $photo . '</div><!-- /wp:group -->';
+foreach ( array( $carousel, $carousel . $overlay ) as $source ) {
+	$markup = Static_Site_Importer_Product_Field_Blocks::bind_document( $source, $row );
+	$assert( str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) && str_contains( $markup, 'can-use-lightbox' ), 'A lightbox-enabled carousel hosts the bound gallery' );
+	$assert( ! str_contains( $markup, 'wp-image-22' ) && ! str_contains( $markup, 'lightbox-overlay' ), 'The product photo and its hidden lightbox overlay are not left literal' );
+}
+
 $cart = parse_blocks( Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( array( 'entity_kind' => 'add_to_cart_form' ), array( 'id' => 7 ) ) )[0]['innerBlocks'][0];
 $html = '<div><form class="variations_form cart" style="margin-bottom:2em"><table class="variations" style="margin-bottom:1em"></table></form></div>';
 $hook = 'render_block_woocommerce/add-to-cart-form';
