@@ -330,4 +330,60 @@ $plan = Static_Site_Importer_Woo_Routes::scorecard(
 );
 $assert( array( '/' ) === array_column( $plan['pages'], 'route' ) && array( 'category' ) === array_column( $plan['archives'], 'taxonomy' ) && ! isset( $plan['shop'] ), 'product pages, product archives and the shop are graded by the commerce scorecard only' );
 
+// The import summary carries a compact commerce verdict, parallel to the theme scorecard's.
+$summary_of = static fn( array $statuses ): array => Static_Site_Importer_Commerce_Scorecard::summary(
+	array(),
+	array(
+		'checks' => array_map(
+			static fn( $status ): array => is_array( $status ) ? $status : array( 'status' => $status ),
+			$statuses
+		),
+	)
+);
+$advisory_fail = array(
+	'status'   => 'fail',
+	'advisory' => true,
+);
+$compact       = $summary_of(
+	array(
+		'catalog_parity'     => 'fail',
+		'template_coverage'  => 'pass',
+		'purchase_flow'      => 'not_measured',
+		'operator_readiness' => $advisory_fail,
+	)
+);
+$assert(
+	array(
+		'gating'           => false,
+		'status'           => 'fail',
+		'check_count'      => 4,
+		'failing_checks'   => array( 'catalog_parity' ),
+		'advisory_failing' => array( 'operator_readiness' ),
+		'not_measured'     => array( 'purchase_flow' ),
+	) === $compact,
+	'a failing non-advisory check fails the summary: ' . json_encode( $compact )
+);
+$assert(
+	'pass' === $summary_of(
+		array(
+			'catalog_parity'     => 'pass',
+			'template_coverage'  => 'pass',
+			'operator_readiness' => $advisory_fail,
+		)
+	)['status'],
+	'an advisory failure never fails a summary whose other checks pass'
+);
+$assert( 'not_measured' === $summary_of( array( 'catalog_parity' => 'pass', 'purchase_flow' => 'not_measured' ) )['status'], 'an unmeasured non-advisory check is not a pass' );
+$assert( 'not_measured' === $summary_of( array( 'operator_readiness' => $advisory_fail ) )['status'], 'advisory checks alone measure nothing' );
+$assert( array() === Static_Site_Importer_Commerce_Scorecard::summary( array(), array() ), 'no checks, no summary' );
+$measured_summary = Static_Site_Importer_Commerce_Scorecard::summary( array(), array( 'checks' => $checks ) );
+$assert( count( $checks ) === $measured_summary['check_count'] && in_array( 'purchase_flow', $measured_summary['not_measured'], true ), 'the summary counts every measured check: ' . json_encode( $measured_summary ) );
+
+$projected = Static_Site_Importer_Diagnostic_Projection::import_report_summary(
+	array( 'commerce_scorecard' => array( 'checks' => array( 'catalog_parity' => array( 'status' => 'fail' ) ) ) ),
+	array()
+);
+$assert( 'fail' === ( $projected['commerce_scorecard']['status'] ?? null ) && array( 'catalog_parity' ) === $projected['commerce_scorecard']['failing_checks'], 'import_report_summary carries the module\'s commerce summary: ' . json_encode( $projected['commerce_scorecard'] ?? null ) );
+$assert( ! array_key_exists( 'commerce_scorecard', Static_Site_Importer_Diagnostic_Projection::import_report_summary( array(), array() ) ), 'a non-commerce import summary omits commerce_scorecard' );
+
 echo "PASS: commerce scorecard (minimal Woo API stand-ins; no live Woo runtime).\n";

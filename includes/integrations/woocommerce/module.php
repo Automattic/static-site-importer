@@ -92,6 +92,7 @@ add_filter(
 			'commerce_scorecard'             => array( Static_Site_Importer_Commerce_Scorecard::class, 'from_import' ),
 			'commerce_scorecard_findings'    => array( Static_Site_Importer_Commerce_Scorecard::class, 'findings' ),
 			'commerce_scorecard_report_card' => array( Static_Site_Importer_Commerce_Scorecard::class, 'report_card_rows' ),
+			'commerce_scorecard_summary'     => array( Static_Site_Importer_Commerce_Scorecard::class, 'summary' ),
 		);
 	},
 	0
