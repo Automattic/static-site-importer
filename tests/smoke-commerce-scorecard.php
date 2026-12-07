@@ -190,7 +190,7 @@ $assert( 'pass' === $parity['status'], 'a matching catalog passes: ' . json_enco
 $assert( 2 === $parity['measured']['matched'] && 0 === $parity['measured']['extra_count'] && false === $parity['measured']['currency_mismatch'], 'both products matched (one by name), none extra, same currency' );
 $assert( array( 'missing_count_max' => 0, 'price_mismatch_count_max' => 0, 'category_mismatch_count_max' => 0, 'currency_mismatch_count_max' => 0 ) === $parity['pass_threshold'], 'provisional thresholds are visible' );
 $assert( 'pass' === $pass['checks']['template_coverage']['status'] && 'archive-product' === $pass['checks']['template_coverage']['measured']['page_types']['product_category']['resolved'], 'product categories resolve to the archive template through the hierarchy' );
-$assert( 'not_measured' === $pass['checks']['purchase_flow']['status'], 'the purchase flow is measured in the browser, not at import' );
+$assert( 'not_measured' === $pass['checks']['purchase_flow']['status'] && 'browser' === $pass['checks']['purchase_flow']['measured_by'], 'the purchase flow is measured in the browser, not at import' );
 
 // Fail: a source product the store lacks and a mispriced one each become an SSI finding.
 $GLOBALS['ssi_templates'] = array( 'single-product', 'archive-product' );
@@ -331,7 +331,7 @@ $plan = Static_Site_Importer_Woo_Routes::scorecard(
 $assert( array( '/' ) === array_column( $plan['pages'], 'route' ) && array( 'category' ) === array_column( $plan['archives'], 'taxonomy' ) && ! isset( $plan['shop'] ), 'product pages, product archives and the shop are graded by the commerce scorecard only' );
 
 // The import summary carries a compact commerce verdict, parallel to the theme scorecard's.
-$summary_of = static fn( array $statuses ): array => Static_Site_Importer_Commerce_Scorecard::summary(
+$summary_of    = static fn( array $statuses ): array => Static_Site_Importer_Commerce_Scorecard::summary(
 	array(),
 	array(
 		'checks' => array_map(
@@ -344,11 +344,16 @@ $advisory_fail = array(
 	'status'   => 'fail',
 	'advisory' => true,
 );
+$deferred      = array(
+	'status'      => 'not_measured',
+	'measured_by' => 'browser',
+);
 $compact       = $summary_of(
 	array(
 		'catalog_parity'     => 'fail',
 		'template_coverage'  => 'pass',
-		'purchase_flow'      => 'not_measured',
+		'purchase_flow'      => $deferred,
+		'structured_data'    => 'not_measured',
 		'operator_readiness' => $advisory_fail,
 	)
 );
@@ -356,28 +361,65 @@ $assert(
 	array(
 		'gating'           => false,
 		'status'           => 'fail',
-		'check_count'      => 4,
+		'check_count'      => 5,
 		'failing_checks'   => array( 'catalog_parity' ),
 		'advisory_failing' => array( 'operator_readiness' ),
-		'not_measured'     => array( 'purchase_flow' ),
+		'not_measured'     => array( 'structured_data' ),
+		'deferred'         => array( 'purchase_flow' ),
 	) === $compact,
-	'a failing non-advisory check fails the summary: ' . json_encode( $compact )
+	'a failing non-advisory check fails the summary; a browser-measured check is deferred: ' . json_encode( $compact )
 );
-$assert(
-	'pass' === $summary_of(
+// Status table: checks measured outside the import never decide its status.
+$status_table = array(
+	'all import checks pass, purchase_flow deferred'     => array(
+		array(
+			'catalog_parity'    => 'pass',
+			'template_coverage' => 'pass',
+			'purchase_flow'     => $deferred,
+		),
+		'pass',
+	),
+	'advisory failure beside passing import checks'      => array(
 		array(
 			'catalog_parity'     => 'pass',
 			'template_coverage'  => 'pass',
+			'purchase_flow'      => $deferred,
 			'operator_readiness' => $advisory_fail,
-		)
-	)['status'],
-	'an advisory failure never fails a summary whose other checks pass'
+		),
+		'pass',
+	),
+	'an unmeasured import check is not a pass'           => array(
+		array(
+			'catalog_parity'  => 'pass',
+			'structured_data' => 'not_measured',
+			'purchase_flow'   => $deferred,
+		),
+		'not_measured',
+	),
+	'an unmeasured check without measured_by is not deferred' => array(
+		array(
+			'catalog_parity' => 'pass',
+			'purchase_flow'  => 'not_measured',
+		),
+		'not_measured',
+	),
+	'a failing import check fails beside a deferred one' => array(
+		array(
+			'catalog_parity' => 'fail',
+			'purchase_flow'  => $deferred,
+		),
+		'fail',
+	),
+	'deferred checks alone measure nothing'              => array( array( 'purchase_flow' => $deferred ), 'not_measured' ),
+	'advisory checks alone measure nothing'              => array( array( 'operator_readiness' => $advisory_fail ), 'not_measured' ),
 );
-$assert( 'not_measured' === $summary_of( array( 'catalog_parity' => 'pass', 'purchase_flow' => 'not_measured' ) )['status'], 'an unmeasured non-advisory check is not a pass' );
-$assert( 'not_measured' === $summary_of( array( 'operator_readiness' => $advisory_fail ) )['status'], 'advisory checks alone measure nothing' );
+foreach ( $status_table as $case => list( $statuses, $expected ) ) {
+	$got = $summary_of( $statuses );
+	$assert( $expected === $got['status'], $case . ': expected ' . $expected . ', got ' . json_encode( $got ) );
+}
 $assert( array() === Static_Site_Importer_Commerce_Scorecard::summary( array(), array() ), 'no checks, no summary' );
 $measured_summary = Static_Site_Importer_Commerce_Scorecard::summary( array(), array( 'checks' => $checks ) );
-$assert( count( $checks ) === $measured_summary['check_count'] && in_array( 'purchase_flow', $measured_summary['not_measured'], true ), 'the summary counts every measured check: ' . json_encode( $measured_summary ) );
+$assert( count( $checks ) === $measured_summary['check_count'] && array( 'purchase_flow' ) === $measured_summary['deferred'] && ! in_array( 'purchase_flow', $measured_summary['not_measured'], true ), 'the summary counts every measured check and defers the browser-measured one: ' . json_encode( $measured_summary ) );
 
 $projected = Static_Site_Importer_Diagnostic_Projection::import_report_summary(
 	array( 'commerce_scorecard' => array( 'checks' => array( 'catalog_parity' => array( 'status' => 'fail' ) ) ) ),

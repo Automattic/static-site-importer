@@ -127,6 +127,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 					'pass_threshold' => array( 'failed_step_count_max' => 0 ),
 					'status'         => 'not_measured',
 					'reason'         => 'measured_in_browser_by_import_loop',
+					'measured_by'    => 'browser',
 				),
 				'bound_commerce_ui'  => self::bound_commerce_ui( $scan, is_array( $context['regions'] ?? null ) ? $context['regions'] : array(), $context['storefront'] ?? array(), self::reference_names( $catalog, $products ) ),
 				'url_continuity'     => self::url_continuity( $catalog, $products, is_array( $context['routes'] ?? null ) ? $context['routes'] : array(), is_array( $context['redirects'] ?? null ) ? $context['redirects'] : array() ),
@@ -648,9 +649,13 @@ final class Static_Site_Importer_Commerce_Scorecard {
 
 	/**
 	 * Compact status for the import summary, parallel to the block theme
-	 * scorecard's: `fail` when a non-advisory check fails, `pass` when every
-	 * non-advisory check passes, `not_measured` otherwise. Advisory failures
-	 * (`operator_readiness`) are listed apart and never decide the status.
+	 * scorecard's: `fail` when a non-advisory import check fails, `pass`
+	 * when every non-advisory import check passes, `not_measured` otherwise.
+	 * Advisory failures (`operator_readiness`) are listed apart and never
+	 * decide the status. A check whose definition says it is measured
+	 * outside the import (`measured_by`, e.g. `browser` for
+	 * `purchase_flow`) cannot have a result yet: it is listed in `deferred`
+	 * and never decides the status either.
 	 *
 	 * @param array<string,mixed> $summary   Summary so far (empty).
 	 * @param array<string,mixed> $scorecard `commerce_scorecard` section.
@@ -664,9 +669,17 @@ final class Static_Site_Importer_Commerce_Scorecard {
 		$failing      = array();
 		$advisory     = array();
 		$not_measured = array();
+		$deferred     = array();
 		$passing      = 0;
+		$gated        = 0;
 		foreach ( $checks as $name => $check ) {
-			$status = is_array( $check ) ? (string) ( $check['status'] ?? '' ) : '';
+			$check = is_array( $check ) ? $check : array();
+			if ( self::measured_outside_import( $check ) ) {
+				$deferred[] = (string) $name;
+				continue;
+			}
+			$status = (string) ( $check['status'] ?? '' );
+			$gated += empty( $check['advisory'] ) ? 1 : 0;
 			if ( 'fail' === $status ) {
 				if ( empty( $check['advisory'] ) ) {
 					$failing[] = (string) $name;
@@ -679,7 +692,6 @@ final class Static_Site_Importer_Commerce_Scorecard {
 				$not_measured[] = (string) $name;
 			}
 		}
-		$gated = count( array_filter( $checks, static fn( $check ): bool => ! is_array( $check ) || empty( $check['advisory'] ) ) );
 		return array(
 			'gating'           => false,
 			'status'           => $failing ? 'fail' : ( $gated > 0 && $passing === $gated ? 'pass' : 'not_measured' ),
@@ -687,7 +699,19 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			'failing_checks'   => $failing,
 			'advisory_failing' => $advisory,
 			'not_measured'     => $not_measured,
+			'deferred'         => $deferred,
 		);
+	}
+
+	/**
+	 * Whether a check's definition says something other than the import
+	 * measures it (`measured_by` other than `import`).
+	 *
+	 * @param array<string,mixed> $check Scorecard check.
+	 */
+	private static function measured_outside_import( array $check ): bool {
+		$by = (string) ( $check['measured_by'] ?? 'import' );
+		return '' !== $by && 'import' !== $by;
 	}
 
 	/**
