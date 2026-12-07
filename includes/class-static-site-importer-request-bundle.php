@@ -583,8 +583,11 @@ final class Static_Site_Importer_Request_Bundle {
 		register_shutdown_function( array( self::class, 'remove_tree' ), $base );
 		$total = 0;
 		for ( $i = 0; $i < $entries; $i++ ) {
-			$stat  = $zip->statIndex( $i );
-			$entry = is_array( $stat ) ? (string) $stat['name'] : '';
+			$stat = $zip->statIndex( $i );
+			if ( ! is_array( $stat ) ) {
+				continue;
+			}
+			$entry = (string) $stat['name'];
 			if ( '' === $entry || str_ends_with( $entry, '/' ) || str_contains( $entry, '\\' ) || str_starts_with( $entry, '/' ) || array_intersect( explode( '/', $entry ), array( '', '.', '..' ) ) ) {
 				continue;
 			}
