@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { stageGateTools } from '../lib.mjs';
 
 const loop = new URL('../', import.meta.url);
 const repos = JSON.parse(fs.readFileSync(new URL('repos.json', loop)));
@@ -108,4 +109,81 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   assert.equal(output.landing[2].reason, 'Rebase onto the PR base');
   assert.equal(output.landing[3].reason, 'repair budget exhausted');
   assert.deepEqual(output.landing.slice(0, 4).map(({ timed_out }) => timed_out), [false, true, true, false]);
+});
+
+// SSI#3668: the loop runs confirm from triage's staged gate-tools copy, which is
+// not a git checkout. A tools head is merged onto the pinned tools commit that
+// triage read from its own checkout (`tools_base`), so confirm reaches a verdict.
+test('confirm checks a tools head from the staged copy against triage.tools_base', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-tools-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const staged = path.join(root, 'gate-tools');
+  stageGateTools(fileURLToPath(new URL('../..', loop)), staged);
+  assert.notEqual(spawnSync('git', ['-C', staged, 'rev-parse', 'HEAD']).status, 0, 'the staged copy is not a git checkout');
+  // The pinned tools checkout: trunk and the pull request change the same file.
+  const tools = path.join(root, 'tools');
+  const git = (...a) => execFileSync('git', ['-C', tools, '-c', 'user.name=loop', '-c', 'user.email=loop@example.com', ...a], { encoding: 'utf8' }).trim();
+  const commit = (content, message) => {
+    fs.mkdirSync(path.join(tools, 'lab', 'import-loop'), { recursive: true });
+    fs.writeFileSync(path.join(tools, 'lab', 'import-loop', 'check.mjs'), content);
+    git('add', '-A');
+    git('commit', '-q', '-m', message);
+    return git('rev-parse', 'HEAD');
+  };
+  execFileSync('git', ['init', '-q', '-b', 'trunk', tools]);
+  const root0 = commit('export const limit = 0;\n', 'root');
+  git('checkout', '-q', '-b', 'fix', root0);
+  const prHead = commit('export const limit = 2;\n', 'fix');
+  git('checkout', '-q', 'trunk');
+  commit('export const limit = 1;\n', 'trunk');
+  git('update-ref', 'refs/pull/9/head', prHead);
+  for (const repo of Object.values(repos)) {
+    const clone = path.join(root, 'clones', repo.github.split('/')[1]);
+    execFileSync('git', ['init', '-q', clone]);
+    if (repo.github === github) execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', tools]);
+  }
+  const signature = 'tools-finding';
+  const triage = path.join(root, 'triage.json');
+  fs.writeFileSync(triage, JSON.stringify({ tracked: [{ signature, issue_url: issue(9), repo: 'static-site-importer', lane: 'tools' }], reimport: { capture: root }, tools_base: tools }));
+  fs.writeFileSync(path.join(root, 'gh'), `#!/usr/bin/env node
+    const a = process.argv.slice(2);
+    const login = 'loop-author';
+    if (a[0] === 'api' && a.includes('user')) console.log(login);
+    else if (a[0] === 'api' && a.some((arg) => arg.includes('/pulls/9/files'))) console.log(JSON.stringify([[{ filename: 'lab/import-loop/check.mjs' }]]));
+    else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify([{
+      number: 9, url: ${JSON.stringify(pr(9))}, headRefOid: ${JSON.stringify(prHead)}, headRefName: 'fix-issue-9-loop',
+      mergeable: 'MERGEABLE', author: { login }, isCrossRepository: false, headRepositoryOwner: { login: ${JSON.stringify(github.split('/')[0])} },
+    }]));
+    else throw Error(a.join(' '));
+  `, { mode: 0o755 });
+  const work = path.join(root, 'confirm');
+  const run = spawnSync(process.execPath, [path.join(staged, 'lab', 'import-loop', 'confirm.mjs'), '--triage', triage,
+    '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work],
+  { cwd: path.join(staged, 'lab', 'import-loop'), env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json') }, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const output = JSON.parse(fs.readFileSync(path.join(work, 'confirm.json')));
+  assert.deepEqual(output.refuted, [{ pr: pr(9), head: prHead, cells: [{ signature, tools: { pass: false, reason: 'head conflicts with the pinned tools' } }] }]);
+});
+
+test('confirm leaves a tools head unconfirmed when triage.json records no tools_base', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-tools-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const repo of Object.values(repos)) execFileSync('git', ['init', '-q', path.join(root, 'clones', repo.github.split('/')[1])]);
+  const triage = path.join(root, 'triage.json');
+  fs.writeFileSync(triage, JSON.stringify({ tracked: [{ signature: 'tools-finding', issue_url: issue(9), repo: 'static-site-importer', lane: 'tools' }], reimport: { capture: root } }));
+  fs.writeFileSync(path.join(root, 'gh'), `#!/usr/bin/env node
+    const a = process.argv.slice(2);
+    if (a[0] === 'api' && a.includes('user')) console.log('loop-author');
+    else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify([{
+      number: 9, url: ${JSON.stringify(pr(9))}, headRefOid: ${JSON.stringify(head(9))}, headRefName: 'fix-issue-9-loop',
+      mergeable: 'MERGEABLE', author: { login: 'loop-author' }, isCrossRepository: false, headRepositoryOwner: { login: ${JSON.stringify(github.split('/')[0])} },
+    }]));
+    else throw Error(a.join(' '));
+  `, { mode: 0o755 });
+  const work = path.join(root, 'confirm');
+  execFileSync(process.execPath, [fileURLToPath(new URL('confirm.mjs', loop)), '--triage', triage, '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work],
+    { env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json') }, stdio: 'pipe' });
+  const output = JSON.parse(fs.readFileSync(path.join(work, 'confirm.json')));
+  assert.deepEqual(output.refuted, []);
+  assert.deepEqual(output.unconfirmed, [{ pr: pr(9), head: head(9), reason: 'triage.json records no tools_base to check tools-finding against' }]);
 });

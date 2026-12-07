@@ -239,7 +239,7 @@ Each pass:
    findings, compare logs, prompts and logs stay. Any top-level entry of
    `<runs>` untouched for `runs_max_age_days` (default 7, or
    `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
-   `clones/`, scoreboards, status pages and entries holding a site Studio
+   `clones/`, scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
    reports running (`studio site list`); every Studio site registered under a
    removed entry is deleted from Studio first. When Studio cannot be listed,
    entries holding a site are kept.
@@ -250,6 +250,13 @@ Triage gathers issue records, trusted comments, linked PR heads and verdicts,
 Cook outcomes from the scoreboards, and the measured base SHAs. The ordered
 rules in `decide.mjs` choose one action per blocker; the shell carries out that
 choice and writes the existing `triage.json` contract.
+
+`triage.json` records `tools_base`, the git checkout of the pinned tools that
+triage runs from. Triage stages a copy of those tools for the Cook gates and
+confirm (`gate-tools`), and that copy is not a git checkout, so confirm reads
+the pinned tools commit from `tools_base` (`git -C <tools_base> rev-parse
+HEAD`) and merges each tools head onto it. The staged copy stays the code
+confirm runs.
 
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins over a completed bisect attribution. Otherwise the
@@ -358,6 +365,59 @@ Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), t
   "log": "…", "blocks_engine": "<sha>", "ssi_zip": "…", "ssi_release": "v…" }
 ```
 
+#### A deterministic import failure (`import-failure.mjs`)
+
+An import that fails is recorded under `<pass>-import-failure/attempts.jsonl`
+with its error signature and its inputs: the capture (the SHA-256 of its
+`capture-receipt.json` and the client release that made it), the Static Site
+Importer release and the Blocks Engine commit. The error signature is the
+error line (a PHP fatal or uncaught error, else the importer's reason codes,
+else the log's last line) without what varies between identical runs:
+timestamps, sizes, line numbers and temporary directories. The step prints the
+signature and the inputs on stderr.
+
+The first failure exits 1 and Homeboy retries the step. When a later attempt
+fails with the same error signature on identical inputs, the failure is
+deterministic. The step writes `failure.json`, prints
+`{ "imported": false, "failure": "<pass>-import-failure/failure.json", ... }`
+and exits 0, so Homeboy stops retrying. `evaluate` runs only on
+`imported: true`, so it and the steps after it are skipped. The
+`import_failed` step routes the failure, and `score` records it.
+
+Every import that succeeds appends its inputs to `<runs>/<site>-imports.jsonl`
+(`<site>` is the slug without its `-s<N>` chain suffix). When a newer client
+captures the site again, the capture it replaces is kept as
+`<capture>-previous`. The `import_failed` step (`import-failure.mjs route`)
+then:
+
+1. Bisects against the last import on the site whose inputs differ. Starting
+   from those inputs, it swaps in one changed input at a time, in this order:
+   capture, importer release, transformer commit. Each swap is re-imported with
+   `gates/reimport.sh`. The first input whose swap fails with the same error
+   signature is the culprit. An earlier input that is no longer on disk is
+   reported `unavailable`; a missing release zip is downloaded again. If no
+   earlier import exists or no input changed, the bisect is `skipped`. If no
+   single swap reproduces the failure, it is `inconclusive`.
+2. Picks the owner: the repository whose code the error names
+   (`blocks-engine-php-transformer/` is Blocks Engine, `static-site-importer/`
+   is the importer). If the error names neither, a transformer culprit routes
+   to Blocks Engine and anything else to Static Site Importer.
+3. Files or tracks an issue titled `import failed: <error>` with the error, the
+   inputs on both sides, the bisect table, a repro command and
+   `Loop signature: <findingSignature('import', 'import_failed', owner, error)>`.
+   It uses triage's machinery: the same signature search (`signatureHits`,
+   `ownIssue`), filing (`fileIssue` in `triage-issues.mjs`) and closed-issue
+   rule. An open issue is tracked. A closed issue whose merged fix the failing
+   inputs don't contain yet is tracked as `awaiting_release` (`unreleasedFix`).
+   Any other closed issue is reopened with an `import-loop:import-failed` note.
+4. Writes `<pass>-import-failure/import-failed.json`. `score.mjs` copies it
+   onto the scoreboard line as `import_failed`
+   (`signature`, `owner_repo`, `issue_url`, `subject`, `culprit`, `inputs`), and
+   the status page names the issue.
+
+Add `--dry-run` to `route` to bisect and print the decision without GitHub
+writes.
+
 The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import-step.sh` again:
 
 ```sh
@@ -368,7 +428,7 @@ npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. Homeboy's `next_pass` starts the next pass while triage reports work to continue, for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue, for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 
@@ -401,6 +461,14 @@ homeboy runs show <instance>
 ```
 
 ### The `confirm` step: `confirm.mjs`
+
+Confirm runs from triage's staged `gate-tools` copy. A tools-lane head that
+triage did not already check at that head is merged onto the commit of
+`triage.json` `tools_base`; a `triage.json` without `tools_base` leaves the head
+unconfirmed instead of refuting it. `confirm.json` `progress` is triage's
+`progress`, copied from the pass's evaluation (`--before`, the previous
+`-pN-eval`): on a pass with no previous evaluation every blocker is listed as
+regressed from `before: 0`.
 
 With `--merge 1`, confirm batches confirmed PRs still at the checked head
 through `homeboy agent-task ship`. Each `--child`
@@ -494,7 +562,18 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   triage confirms it and lands it through `confirm.mjs` and
   `homeboy agent-task ship`, the same landing path as every fix. This happens
   once per fix head; without such a fix the chain stays stopped;
-- retries once a chain whose pass failed or ran out of budget;
+- waits on the issue a deterministic import failure was routed to (the last
+  scoreboard line's `import_failed`). It relaunches only when that issue closes
+  or gets guidance, a merged loop tools fix links it, the capture client is
+  released, or the importer is released. An unrelated loop tools change or a
+  Homeboy upgrade can't fix the crash, so neither relaunches the site or lifts
+  its halt;
+- retries once a chain whose pass failed or ran out of budget, including a
+  relaunch that stopped before its first score. The retry is keyed by the
+  chain's slug, so a chain whose retried relaunch also fails (a new instance
+  of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
+  was stopped on purpose and is never retried, scored or not: the chain is
+  held as stopped and reported once;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
@@ -626,7 +705,7 @@ signature is the one allowed difference. The corpus replay applies the same
 rule on every corpus site (`measuredTargetDifferences`, shared by both): when
 the site check ran a measured target, a finding with its signature that is
 removed, or has fewer occurrences or less excess than the base evaluation's, is
-not a difference. The target growing, or turning unmeasured, still is. Gates
+not a difference (a corpus-only gate given a target applies it the same way, below). The target growing, or turning unmeasured, still is. Gates
 without a measured target compare the corpus as below. The tools Cook prompt for a measured
 target states that contract: show the check is wrong and fix the measurement,
 not the import. Existing measured corpus findings must stay identical; new findings are allowed only
@@ -665,7 +744,17 @@ Cook base and never count. The measurement still compares against the pinned
 tools.
 
 Tools-only importer PRs use the corpus half of this gate for
-`import-loop/corpus`, even though they change no importer paths.
+`import-loop/corpus`, even though they change no importer paths. A tools head
+that repairs a measured target passes that target to the corpus half:
+`corpus-pr.mjs` reads the `Loop signature` line of the issues the pull request
+closes or links in its body (an issue URL on its repository, or `#N`), only
+from issues a trusted account wrote (`toolsTargetSignature` in `lib.mjs`, the
+same trust rule as `toolsPulls`). When those issues name exactly one signature,
+`toolsGate` gets it as a corpus target without `findings`, and the replay
+applies `measuredTargetDifferences` for it on every corpus site: the target
+removed, or with fewer occurrences or less excess, is not a difference; the
+target growing or turning unmeasured, and any other difference, still are. A
+tools head with no linked target, or several, compares the corpus as below.
 
 #### Corpus no-regression checks
 
@@ -880,7 +969,11 @@ its merged fix (until then it is `awaiting_release`).
 ### Open limits
 
 - Canvas parity compares the text, color and font an editor sees with the
-  front end, not a screenshot (editor chrome would dominate one).
+  front end, not a screenshot (editor chrome would dominate one). It samples
+  headings, paragraphs, labels and figure images, and treats a paragraph and a
+  label as the same element: Blocks Engine imports a `<label for>` as a
+  paragraph that the editor shows as `<p>` and the front end publishes as
+  `<label>`, with the same text the visitor reads.
 - The editor smoke test covers each check once, on one known-good and one
   broken page, not every block control.
 
