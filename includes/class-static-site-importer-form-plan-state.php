@@ -54,6 +54,8 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $control_attribute_losses = array();
 	/** @var array<int,array{facts:array<string,string>,wrap:bool}> Box facts each substituted control's control-box shell stated, and whether the runtime renders them on a real box around the control (facts land on the control itself when it does not). */
 	public array $control_box_frames = array();
+	/** @var array<int,array<int,string>> Presentation roles per control index whose text colour the provider block saves natively, so the overlay no longer states it. */
+	public array $native_text_colors = array();
 
 	// Field-contract surfaces: every control decides, and nothing decides silently.
 	/**

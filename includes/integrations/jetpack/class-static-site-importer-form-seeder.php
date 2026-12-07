@@ -483,8 +483,11 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
-		$maps    = self::target_maps( $state, $presentation_form );
-		$overlay = Static_Site_Importer_Jetpack_Form_Presentation::collapse_inactive_field_errors(
+		// A colour the provider block saves natively is the editor's to change;
+		// neither surface restates it (Form_Presentation::native_text_color()).
+		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Presentation::without_native_text_colors( $presentation_form['presentation_graph'], $state->native_text_colors );
+		$maps                                    = self::target_maps( $state, $presentation_form );
+		$overlay                                 = Static_Site_Importer_Jetpack_Form_Presentation::collapse_inactive_field_errors(
 			// Core's editor does not run the server-side source-class transfer hook,
 			// so only the front end leaves class-owned submit colours to the live source rules.
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], $presentation_form['presentation_graph'], Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
@@ -755,6 +758,16 @@ class Static_Site_Importer_Form_Seeder {
 			if ( ! isset( $state->submit_presentation[ $key ] ) && ! empty( $parts ) ) {
 				$state->submit_presentation[ $key ] = $parts;
 			}
+		}
+		// The caption's colour is the button's own, so the source classes of
+		// both the button and its caption element decide whether a state rule
+		// still paints it.
+		$tokens = preg_split( '/\s+/', trim( ( is_scalar( $control['class'] ?? null ) ? (string) $control['class'] : '' ) . ' ' . implode( ' ', $state->submit_presentation['label_classes'] ?? array() ) ) );
+		$color  = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'control', false === $tokens ? array() : $tokens );
+		unset( $state->submit_presentation['text_color'] );
+		if ( null !== $color ) {
+			$state->submit_presentation['text_color']    = $color;
+			$state->native_text_colors[ $control_index ] = array( 'control' );
 		}
 		$presentation_class                    = $presentation_descriptor['control_class'];
 		$state->field_blocks[ $control_index ] = Static_Site_Importer_Form_Field_Markup::submit_button_block( $state->submit_text, trim( Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'submit-' . $control_index ) . ' ' . $presentation_class ), $state->submit_presentation );
@@ -1038,6 +1051,30 @@ class Static_Site_Importer_Form_Seeder {
 		return is_array( $shared ) && isset( $shared[0] ) && 'form' !== $shared[0] ? $shared[0] : null;
 	}
 
+	/**
+	 * Save a visible field label's unconditional colour on its `jetpack/label`
+	 * block, so the editor's colour control owns it, and record that the
+	 * overlay no longer states it (Form_Presentation::native_text_color()).
+	 *
+	 * @param array<string,mixed> $field_block Provider field block.
+	 * @return array<string,mixed>
+	 */
+	private static function with_native_label_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $field_block ): array {
+		$tokens = preg_split( '/\s+/', trim( (string) ( is_scalar( $control['label_class'] ?? null ) ? $control['label_class'] : '' ) ) );
+		$color  = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'label', false === $tokens ? array() : $tokens );
+		if ( null === $color ) {
+			return $field_block;
+		}
+		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
+			if ( 'jetpack/label' !== ( $inner_block['name'] ?? '' ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
+				continue;
+			}
+			$field_block['innerBlocks'][ $offset ]['attrs']['style']['color']['text'] = $color;
+			$state->native_text_colors[ $control_index ][]                            = 'label';
+		}
+		return $field_block;
+	}
+
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */
 	private static function control_has_responsive_border( array $variants, int $control_index ): bool {
 		foreach ( $variants as $variant ) {
@@ -1088,6 +1125,9 @@ class Static_Site_Importer_Form_Seeder {
 				}
 			}
 			unset( $inner_block );
+		}
+		if ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+			$field_block = self::with_native_label_color( $state, $control_index, $control, $field_block );
 		}
 		foreach ( $field_block['losses'] ?? array() as $loss ) {
 			$state->control_attribute_losses[] = $loss + array( 'control_index' => $control_index );

@@ -204,6 +204,97 @@ final class Static_Site_Importer_Form_Presentation {
 		return $graph;
 	}
 
+	/**
+	 * The text colour a provider block can own natively for one presentation role.
+	 *
+	 * The editor's colour control only reaches the front end when the block
+	 * saves the colour itself; an overlay literal at scope specificity makes the
+	 * control a no-op. A colour moves onto the block only when the overlay would
+	 * have stated one plain value unconditionally: every source fact for it is
+	 * unconditional, no responsive variant restates it, and no interaction
+	 * state rule addresses the role's own source classes, since a saved inline
+	 * colour would outrank that state's paint. Anything else stays CSS.
+	 *
+	 * @param array<string,mixed> $graph   Presentation graph.
+	 * @param int                 $index   Control index.
+	 * @param string              $role    Presentation role (`label` or `control`).
+	 * @param array<int,string>   $tokens  Source class tokens the role's element carries.
+	 * @return string|null Lowercase hex colour, or null when the colour stays CSS.
+	 * @internal
+	 */
+	public static function native_text_color( array $graph, int $index, string $role, array $tokens ): ?string {
+		$row = null;
+		foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $candidate ) {
+			if ( is_array( $candidate ) && ( $candidate['index'] ?? null ) === $index ) {
+				$row = is_array( $candidate[ $role ] ?? null ) ? $candidate[ $role ] : null;
+				break;
+			}
+		}
+		$color = self::hex_color( $row['styles']['color'] ?? null );
+		if ( null === $color ) {
+			return null;
+		}
+		foreach ( is_array( $row['provenance'] ?? null ) ? $row['provenance'] : array() as $fact ) {
+			if ( is_array( $fact ) && in_array( 'color', (array) ( $fact['properties'] ?? array() ), true ) && null !== ( $fact['condition'] ?? null ) ) {
+				return null;
+			}
+		}
+		foreach ( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array() as $variant ) {
+			if ( is_array( $variant ) && ( $variant['index'] ?? null ) === $index && ( $variant['role'] ?? null ) === $role && array_key_exists( 'color', is_array( $variant['style_patch'] ?? null ) ? $variant['style_patch'] : array() ) ) {
+				return null;
+			}
+		}
+		$tokens = array_values( array_filter( $tokens, static fn( string $token ): bool => '' !== $token ) );
+		foreach ( is_array( $graph['diagnostics'] ?? null ) ? $graph['diagnostics'] : array() as $diagnostic ) {
+			if ( ! is_string( $diagnostic ) || ! preg_match( '/:(?:hover|focus|focus-within|focus-visible|active)\b/', $diagnostic ) ) {
+				continue;
+			}
+			foreach ( $tokens as $token ) {
+				if ( preg_match( '/\.' . preg_quote( $token, '/' ) . '(?![\w-])/', $diagnostic ) ) {
+					return null;
+				}
+			}
+		}
+		return $color;
+	}
+
+	/**
+	 * The presentation graph without the text colour of the roles a provider
+	 * block now owns natively (see native_text_color()).
+	 *
+	 * @param array<string,mixed>      $graph  Presentation graph.
+	 * @param array<int,array<string>> $native Roles per control index whose colour is native.
+	 * @return array<string,mixed>
+	 * @internal
+	 */
+	public static function without_native_text_colors( array $graph, array $native ): array {
+		foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $offset => $row ) {
+			foreach ( $native[ $row['index'] ?? -1 ] ?? array() as $role ) {
+				unset( $graph['controls'][ $offset ][ $role ]['styles']['color'] );
+			}
+		}
+		return $graph;
+	}
+
+	/** A plain opaque CSS colour as lowercase hex, or null. */
+	private static function hex_color( mixed $value ): ?string {
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$value = strtolower( trim( $value ) );
+		if ( preg_match( '/^#([0-9a-f]{3}|[0-9a-f]{6})$/D', $value, $hex ) ) {
+			return 3 === strlen( $hex[1] ) ? '#' . $hex[1][0] . $hex[1][0] . $hex[1][1] . $hex[1][1] . $hex[1][2] . $hex[1][2] : $value;
+		}
+		if ( ! preg_match( '/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(1|1\.0+)\s*)?\)$/D', $value, $rgb ) ) {
+			return null;
+		}
+		$channels = array( (int) $rgb[1], (int) $rgb[2], (int) $rgb[3] );
+		if ( max( $channels ) > 255 ) {
+			return null;
+		}
+		return vsprintf( '#%02x%02x%02x', $channels );
+	}
+
 	/** Return the allocated scope, or a provisional scope for fingerprinting. */
 	public static function layout_scope( array $form ): string {
 		$scope = $form['layout_scope'] ?? null;
