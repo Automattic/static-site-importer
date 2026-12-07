@@ -64,6 +64,27 @@ A text is product-shaped when it stands in for a product field rather than menti
 
 **`operator_readiness`** (advisory, measured at import). Projects the `commerce.storefront` receipt: `checkout_available`, `payment_ready`, `shipping_method` and `missing_operator_configuration`. It fails while the owner still has store setup to do (`missing_operator_configuration_count_max: 0`), carries `advisory: true`, and its finding packet is `info` severity. Without a storefront receipt it is `not_measured`.
 
+## Import summary
+
+The compact import summary (`import_report_summary`, also the CLI result's `result.import_report_summary`) carries `commerce_scorecard`, parallel to the [block theme scorecard's](block-theme-scorecard.md) `block_theme_scorecard` summary, for hosts that forward a verdict without reading the full report. The WooCommerce module builds it through the `commerce_scorecard_summary` provider operation, so core stays integration-agnostic. A non-commerce import omits it.
+
+```json
+{
+  "commerce_scorecard": {
+    "gating": false,
+    "status": "fail",
+    "check_count": 8,
+    "failing_checks": ["bound_commerce_ui"],
+    "advisory_failing": ["operator_readiness"],
+    "not_measured": ["catalog_parity", "purchase_flow", "structured_data"]
+  }
+}
+```
+
+- `status`: `fail` when any non-advisory check fails, `pass` when every non-advisory check passes, `not_measured` otherwise (a non-advisory check was not measured, as `purchase_flow` never is at import). An advisory check never decides it.
+- `failing_checks`: the non-advisory checks with status `fail`. `advisory_failing`: the advisory checks (`operator_readiness`) with status `fail`. `not_measured`: every check with any other status.
+- `check_count`: every check the scorecard carries.
+
 ## How the import loop uses it
 
 The scorecard measures; the import loop decides. The import report carries one finding packet per failing check (type `commerce_scorecard_check`, owner `static-site-importer`). `lab/import-loop/checks.mjs` (`commerceScorecardFindings`) reports each one as stage `commerce`, check `commerce_scorecard_<check>`, with evidence `{ measured, pass_threshold, measure }`. `measure` works as it does for the theme scorecard: the total excess past each `<measure>_max`. The loop runs `purchase_flow` after authoring parity and reports a failure as `commerce_scorecard_purchase_flow`; `measure` is the number of failed steps. A site without WooCommerce or without published products records `coverage` `not_applicable` with the reason `{ woocommerce_active: false }` or `{ woocommerce_active: true, published_products: 0 }`. Every `not_applicable` reason is a structural object (flat booleans, numbers and strings) so the tools gate earns it; a string reason is never earned. Every commerce check is a blocker except `operator_readiness`, which is advisory (it reflects store setup, not import quality).

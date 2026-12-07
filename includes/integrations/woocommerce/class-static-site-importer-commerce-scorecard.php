@@ -647,6 +647,50 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	}
 
 	/**
+	 * Compact status for the import summary, parallel to the block theme
+	 * scorecard's: `fail` when a non-advisory check fails, `pass` when every
+	 * non-advisory check passes, `not_measured` otherwise. Advisory failures
+	 * (`operator_readiness`) are listed apart and never decide the status.
+	 *
+	 * @param array<string,mixed> $summary   Summary so far (empty).
+	 * @param array<string,mixed> $scorecard `commerce_scorecard` section.
+	 * @return array<string,mixed>
+	 */
+	public static function summary( array $summary, array $scorecard ): array {
+		$checks = is_array( $scorecard['checks'] ?? null ) ? $scorecard['checks'] : array();
+		if ( array() === $checks ) {
+			return $summary;
+		}
+		$failing      = array();
+		$advisory     = array();
+		$not_measured = array();
+		$passing      = 0;
+		foreach ( $checks as $name => $check ) {
+			$status = is_array( $check ) ? (string) ( $check['status'] ?? '' ) : '';
+			if ( 'fail' === $status ) {
+				if ( empty( $check['advisory'] ) ) {
+					$failing[] = (string) $name;
+				} else {
+					$advisory[] = (string) $name;
+				}
+			} elseif ( 'pass' === $status ) {
+				$passing += empty( $check['advisory'] ) ? 1 : 0;
+			} else {
+				$not_measured[] = (string) $name;
+			}
+		}
+		$gated = count( array_filter( $checks, static fn( $check ): bool => ! is_array( $check ) || empty( $check['advisory'] ) ) );
+		return array(
+			'gating'           => false,
+			'status'           => $failing ? 'fail' : ( $gated > 0 && $passing === $gated ? 'pass' : 'not_measured' ),
+			'check_count'      => count( $checks ),
+			'failing_checks'   => $failing,
+			'advisory_failing' => $advisory,
+			'not_measured'     => $not_measured,
+		);
+	}
+
+	/**
 	 * Signals-only report-card rows for the owner handoff.
 	 *
 	 * @param string              $rows      Rows so far.

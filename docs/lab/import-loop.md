@@ -898,6 +898,15 @@ named by the image's src path or anchor, so a Replace failure names its image.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
+`block_nesting_deep`, `editor_list_view` and `block_wrapper_heavy` are measured
+checks: each occurrence records `evidence.measure` (`{ value, limit }`), so a
+fix that only lowers depth or folds some wrappers reduces `excess()` and counts
+as progress before the route passes. `block_nesting_deep` measures max depth
+against 10 and `block_wrapper_heavy` groups per leaf against 1.1.
+`editor_list_view` fails only past both depth 8 and a group share of half, so
+its measure is `{ value, limit: 0 }` with value the sum of both normalized
+excesses, `(depth - 8) / 8 + (share - 0.5) / 0.5`; its evidence and message
+also carry `depth` and `group_share`.
 Theme checks run authenticated browser REST requests and render a reversible
 Global Styles restyle; static theme properties come from the scorecard. These are disposable test imports: authentication resets
 the first administrator's password, as the previous editor checker did.
