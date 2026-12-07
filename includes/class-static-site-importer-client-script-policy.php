@@ -19,6 +19,10 @@ if ( ! class_exists( 'Static_Site_Importer_Capture_Evidence' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-capture-evidence.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
+}
+
 /** Applies an explicit, provenance-bound client-script policy before compilation. */
 class Static_Site_Importer_Client_Script_Policy {
 	/**
@@ -46,6 +50,7 @@ class Static_Site_Importer_Client_Script_Policy {
 		);
 		$files          = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
 		$filtered       = array();
+		$rewrites       = array();
 
 		foreach ( $files as $file ) {
 			if ( ! is_array( $file ) ) {
@@ -84,13 +89,15 @@ class Static_Site_Importer_Client_Script_Policy {
 				}
 				$content = self::filter_html( $source, $path, $preserve, $report );
 				if ( ! $preserve && ( ! $referenced || $content !== $source ) ) {
-					$file = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
+					$file              = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
+					$rewrites[ $path ] = array( hash( 'sha256', $source ), hash( 'sha256', $content ) );
 				}
 			}
 			$filtered[] = $file;
 		}
 
-		$artifact['files'] = $filtered;
+		// Capture box-tree evidence follows the inert document Blocks Engine compiles.
+		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $filtered, $rewrites, $payload_reader );
 		return array(
 			'artifact' => $artifact,
 			'report'   => $report->to_array(),
@@ -110,11 +117,12 @@ class Static_Site_Importer_Client_Script_Policy {
 	 * artifact yields a proven plan; proven scripts and every non-script file
 	 * are untouched.
 	 *
-	 * @param array<string,mixed> $artifact Artifact about to be compiled.
-	 * @param array<string,mixed> $plan     Compiled WordPress site plan.
+	 * @param array<string,mixed> $artifact       Artifact about to be compiled.
+	 * @param array<string,mixed> $plan           Compiled WordPress site plan.
+	 * @param object|null         $payload_reader Reader for reference-backed box-tree sidecars.
 	 * @return array{artifact:array<string,mixed>,dropped:array<int,array<string,mixed>>}
 	 */
-	public static function drop_unproven_dynamic_scripts( array $artifact, array $plan ): array {
+	public static function drop_unproven_dynamic_scripts( array $artifact, array $plan, ?object $payload_reader = null ): array {
 		if ( 'not_proven' !== ( $plan['reference_semantics']['dynamic_client_assets']['status'] ?? '' ) || ! is_array( $artifact['files'] ?? null ) ) {
 			return array(
 				'artifact' => $artifact,
@@ -182,11 +190,13 @@ class Static_Site_Importer_Client_Script_Policy {
 			);
 		}
 		$contents = self::artifact_file_contents( $artifact['files'] );
+		$rewrites = array();
 		foreach ( $contents as $path => $content ) {
 			if ( ! self::is_html_path( $path ) ) {
 				continue;
 			}
 			$contents[ $path ] = self::strip_unproven_dynamic_markup( $content, $path, $script_files, $inline_orders[ $path ] ?? array(), $dropped );
+			$rewrites[ $path ] = array( hash( 'sha256', $content ), hash( 'sha256', $contents[ $path ] ) );
 		}
 		foreach ( $dropped as $index => $row ) {
 			if ( 'asset' === $row['type'] ) {
@@ -203,7 +213,7 @@ class Static_Site_Importer_Client_Script_Policy {
 			unset( $contents[ $script_path ] );
 		}
 		return array(
-			'artifact' => array_merge( $artifact, array( 'files' => self::artifact_files_from_contents( $artifact['files'], $contents ) ) ),
+			'artifact' => array_merge( $artifact, array( 'files' => Static_Site_Importer_Box_Tree_Binding::carry( self::artifact_files_from_contents( $artifact['files'], $contents ), $rewrites, $payload_reader ) ) ),
 			'dropped'  => $dropped,
 		);
 	}

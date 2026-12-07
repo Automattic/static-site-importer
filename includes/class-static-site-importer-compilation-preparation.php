@@ -194,7 +194,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 			// already projects. Callers that explicitly require proven dynamic
 			// client assets keep the reject-at-resolution contract.
 			$script_loss = false === ( $args['require_proven_dynamic_client_assets'] ?? true )
-				? Static_Site_Importer_Client_Script_Policy::drop_unproven_dynamic_scripts( $artifact, is_array( $compiled['wordpress_site_plan'] ?? null ) ? $compiled['wordpress_site_plan'] : array() )
+				? Static_Site_Importer_Client_Script_Policy::drop_unproven_dynamic_scripts( $artifact, is_array( $compiled['wordpress_site_plan'] ?? null ) ? $compiled['wordpress_site_plan'] : array(), $payload_reader )
 				: null;
 			if ( null !== $script_loss && array() !== $script_loss['dropped'] ) {
 				$artifact = $script_loss['artifact'];
