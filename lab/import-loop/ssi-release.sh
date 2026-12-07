@@ -6,12 +6,13 @@
 # Prints the release tag, read from the zip's plugin header.
 set -euo pipefail
 out=$1
+here=$(cd "$(dirname "$0")" && pwd)
 if [ -n "${SSI_ZIP:-}" ]; then
   [ -f "$SSI_ZIP" ] || { echo "SSI_ZIP is not a file: $SSI_ZIP" >&2; exit 1; }
   [ "$(realpath "$SSI_ZIP")" = "$(realpath -m "$out")" ] || cp "$SSI_ZIP" "$out"
 else
-  tag=$(gh api 'repos/Automattic/static-site-importer/releases?per_page=10' --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == "static-site-importer.zip" and .state == "uploaded"))][0].tag_name')
-  gh release download "$tag" -R Automattic/static-site-importer -p static-site-importer.zip -O "$out" --clobber
+  tag=$(node "$here/gh.mjs" api 'repos/Automattic/static-site-importer/releases?per_page=10' --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == "static-site-importer.zip" and .state == "uploaded"))][0].tag_name')
+  node "$here/gh.mjs" release download "$tag" -R Automattic/static-site-importer -p static-site-importer.zip -O "$out" --clobber
 fi
 version=$(unzip -p "$out" static-site-importer/static-site-importer.php | sed -n 's/^[[:space:]]*\*[[:space:]]*Version:[[:space:]]*\([^[:space:]]*\).*/\1/p' | head -1)
 [ -n "$version" ] || { echo "no Version header in $out" >&2; exit 1; }

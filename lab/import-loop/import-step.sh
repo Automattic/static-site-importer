@@ -51,7 +51,7 @@ fi
 # The newest release with its package uploaded: auto-release publishes the tag
 # a few minutes before its asset.
 repo=$(jq -r --arg r "$(jq -r .owner_repo "$here/compare-client.json")" '.[$r].github' "$here/repos.json")
-package=$(gh api "repos/$repo/releases?per_page=10" --jq "[.[] | select((.draft or .prerelease) | not) | .assets[] | select(.state == \"uploaded\" and (.name | endswith(\"$(jq -r .asset "$here/compare-client.json")\")))][0].browser_download_url")
+package=$(node "$here/gh.mjs" api "repos/$repo/releases?per_page=10" --jq "[.[] | select((.draft or .prerelease) | not) | .assets[] | select(.state == \"uploaded\" and (.name | endswith(\"$(jq -r .asset "$here/compare-client.json")\")))][0].browser_download_url")
 [ -n "$package" ] || { echo "no released capture client package in $repo" >&2; exit 1; }
 client="$here/compare-client.json"
 # The kept capture is current when its receipt names this release and the

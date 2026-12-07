@@ -9,12 +9,10 @@ import { STUDIO_WP, stopSite, useStudio } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
+import { ghRunner } from './gh.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
-// A loop runs for days: a transient network failure retries with backoff
-// instead of failing the pass. Any other gh error surfaces at once.
-const TRANSIENT = /TLS handshake timeout|i\/o timeout|connection (reset|refused)|unexpected EOF|EOF$|HTTP 50[234]|Gateway Time-?out|timeout awaiting response|no such host/im;
 // A check reads the capture as <source>/<captureName(url)> (capture-dir.mjs), as
 // import-step.sh lays it out:
 // link it rather than copy it (a capture is hundreds of MB, and every check of
@@ -26,16 +24,9 @@ export function linkCapture(capture, dest) {
   fs.rmSync(dest, { recursive: true, force: true });
   try { fs.symlinkSync(path.resolve(capture), dest, 'dir'); } catch { fs.cpSync(capture, dest, { recursive: true }); }
 }
-export const gh = (...argv) => {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return execFileSync('gh', argv, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (error) {
-      if (attempt >= 5 || !TRANSIENT.test(String(error.stderr || error.message))) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000 * 2 ** attempt);
-    }
-  }
-};
+// GitHub through gh.mjs's one retry policy: transient failures retry with
+// bounded backoff, any other gh error surfaces at once.
+export const gh = ghRunner();
 
 // A null config uses the same GitHub identity as the loop's gh commands.
 export function trustedAccounts() {
