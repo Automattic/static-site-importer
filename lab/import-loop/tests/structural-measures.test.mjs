@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { blockStructureFindings } from '../checks.mjs';
+import { listViewFailure } from '../list-view.mjs';
+import { excess, occurrences } from '../progress.mjs';
+
+// Blocks as editor.mjs's walk records them: document order, depth from 1 and a
+// `parent` index. `page(n, p, g)` nests n groups ending in a paragraph (depth
+// n + 1), then g top-level groups of one paragraph and p top-level paragraphs.
+const chain = (groups, start = 0) => [
+  ...Array.from({ length: groups }, (_, i) => ({ name: 'core/group', depth: i + 1, parent: i ? start + i - 1 : -1, valid: true })),
+  { name: 'core/paragraph', depth: groups + 1, parent: start + groups - 1, valid: true },
+];
+const page = (groups, paragraphs, extraGroups = 0) => {
+  const blocks = chain(groups);
+  for (let i = 0; i < extraGroups; i++) {
+    const at = blocks.length;
+    blocks.push({ name: 'core/group', depth: 1, parent: -1, valid: true }, { name: 'core/paragraph', depth: 2, parent: at, valid: true });
+  }
+  for (let i = 0; i < paragraphs; i++) blocks.push({ name: 'core/paragraph', depth: 1, parent: -1, valid: true });
+  return blocks;
+};
+const finding = (check, blocks) => blockStructureFindings(blocks).find((f) => f.check === check) ?? null;
+const listView = (blocks) => { const failure = listViewFailure(blocks); return failure && { check: 'editor_list_view', evidence: failure.evidence }; };
+const asFinding = (found) => ({ occurrences: [{ route: '/', width: 1440, evidence: found.evidence }] });
+
+// Each row: a route past its limit, and the same route after a partial fix
+// that is still past it (fewer levels, or fewer wrappers).
+const table = [
+  { check: 'block_nesting_deep', measure: (b) => finding('block_nesting_deep', b), before: page(16, 20), after: page(12, 20), value: 17, limit: 10 },
+  { check: 'block_wrapper_heavy', measure: (b) => finding('block_wrapper_heavy', b), before: page(10, 2, 20), after: page(6, 2, 20), value: 30 / 23, limit: 1.1 },
+  { check: 'editor_list_view', measure: listView, before: page(14, 5), after: page(11, 5), value: (15 - 8) / 8 + (14 / 20 - 0.5) / 0.5, limit: 0 },
+];
+
+for (const row of table) {
+  test(`${row.check}: a route past its limit carries evidence.measure, and a partial reduction lowers excess at the same count`, () => {
+    const before = row.measure(row.before), after = row.measure(row.after);
+    assert.ok(before, 'the route before the fix fails the check');
+    assert.ok(after, 'the partially fixed route still fails the check');
+    assert.equal(typeof before.evidence.measure.value, 'number');
+    assert.equal(before.evidence.measure.limit, row.limit);
+    assert.ok(Math.abs(before.evidence.measure.value - row.value) < 1e-3, `${before.evidence.measure.value} ≈ ${row.value}`);
+    assert.equal(occurrences(asFinding(after)), occurrences(asFinding(before)));
+    assert.ok(excess(asFinding(after)) < excess(asFinding(before)), `excess ${excess(asFinding(after))} < ${excess(asFinding(before))}`);
+    assert.ok(excess(asFinding(after)) > 0);
+  });
+}
+
+test('block_wrapper_heavy measures groups per leaf against the 1.1 threshold', () => {
+  const found = finding('block_wrapper_heavy', page(10, 2, 20));
+  assert.equal(found.evidence.measure.value, found.evidence.groups / found.evidence.leaves);
+  assert.ok(found.evidence.measure.value > 1.1);
+});
+
+test('editor_list_view records depth and group share in its evidence and message', () => {
+  const failure = listViewFailure(page(14, 5));
+  assert.equal(failure.evidence.depth, 15);
+  assert.equal(failure.evidence.group_share, 0.7);
+  assert.match(failure.message, /depth 15 \(limit 8\), group share 0\.7 \(limit 0\.5\)/);
+});
+
+test('the thresholds are unchanged: shallow or group-light routes do not fail', () => {
+  assert.equal(listViewFailure(page(7, 0)), null, 'depth 8 is at the limit');
+  assert.equal(listViewFailure(page(14, 15)), null, 'half groups or fewer passes');
+  assert.equal(listViewFailure([]), null);
+  assert.equal(finding('block_nesting_deep', page(9, 20)), null, 'depth 10 is at the limit');
+});
