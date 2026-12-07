@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { captureDir } from './capture-dir.mjs';
-import { gh, predicateEnv, predicateExit, reimportSite, routeDocument, rerouteScope, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 
 const failuresOf = (evidence) => [...new Set(evidence?.failures || (evidence?.scores || []).flatMap((score) => score.failures || []))];
@@ -11,14 +11,56 @@ export const evidenceText = (evidence) => {
   return failures.length ? failures.join('; ') : JSON.stringify(evidence);
 };
 
-export function issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure }) {
+// The design prompt's ask before a reroute: find an open issue with the same
+// cause in the target repository and name it, so the finding tracks there.
+export const rerouteSearchGuidance = (repos) => `- Before you reroute, search the target repository's open issues for the same cause (for example \`gh issue list -R <owner/repo> --state open --search '<cause keywords>'\`, where \`<owner/repo>\` is one of ${Object.values(repos).map((repo) => `\`${repo.github}\``).join(', ')}), including issues other reroutes filed in this pass. When an open issue there names the same cause, name it in your decision as \`owner/repo#N\` or its URL (for example \`Decision: reroute ${Object.values(repos)[0]?.github ?? 'owner/repo'}#123\`): the loop then tracks this finding on that issue instead of filing a new one. Otherwise name only the repository.`;
+
+export function issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist = [], run = gh }) {
   const reducer = path.join(here, '..', 'reduce-finding.mjs');
+  // The issue a reroute decision names, when the loop may track there: open,
+  // written by a trusted account, in the loop-owned repository `name`.
+  function namedIssue(url, name) {
+    const [, owner, repo, , number] = new URL(url).pathname.split('/');
+    if (!repos[name] || repos[name].github.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) return null;
+    let issue;
+    try { issue = JSON.parse(run('issue', 'view', url, '--json', 'url,number,state,author,comments')); } catch { return null; }
+    if (String(issue.state).toLowerCase() !== 'open' || !trustedAuthor(issue, allowlist)) return null;
+    return { url: issue.url || url, number: issue.number ?? Number(number), comments: issue.comments || [] };
+  }
+  // Track the finding on an existing issue for this site: a scoped note there,
+  // and the reroute notice on the original. Both are posted once.
+  function trackOn(finding, issue, target, { name, lane, basis, decision }) {
+    const scope = rerouteScope({ site: result.url, from: issue.url, signature: finding.signature, ...(lane ? { path: lane } : {}) });
+    const known = target.comments.some((comment) => String(comment.body || '').includes(scope));
+    if (!known && !dryRun) {
+      run('issue', 'comment', target.url, '--body', [
+        REROUTE_NOTICE, scope,
+        `The import loop tracks ${issue.url} here for ${result.url}, based on ${basis}:`, '',
+        ...decision.split('\n').map((line) => `> ${line}`), '',
+        siteFindingBody(finding),
+      ].join('\n'));
+      run('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}${lane ? ` (${lane})` : ''}, tracked at ${target.url}. Other sites keep this issue.\n\n${disclosure}`);
+    }
+    target.comments.push({ body: scope });
+    log(`rerouted ${issue.url} -> ${target.url} for ${result.url} (existing issue)`);
+    return { status: 'tracked', issue_url: target.url, ...(target.number ? { number: target.number } : {}), filed: false, rerouted_from: issue.url, tracks_existing: true };
+  }
+  // Issues this pass filed for repository-only reroutes, by target, lane, stage and cause.
+  const filedReroutes = new Map();
   // A measurement, bisect or design round placed the defect in another
-  // repository on this site: file it there, scoped to this site.
-  function reroute(finding, issue, { repo: name, note, measured = false, path: lane }) {
+  // repository on this site: file it there, scoped to this site. A decision
+  // naming an open, trusted issue in a loop-owned repository tracks it there
+  // instead, and a repository-only decision giving the same cause as one this
+  // pass already filed tracks that issue.
+  function reroute(finding, issue, { repo: name, note, measured = false, path: lane, issue: named }) {
     const start = note.search(/Decision:/i);
     const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
     const basis = measured ? 'the measured stylesheet provenance' : 'an attribution';
+    const existing = named && namedIssue(named, name);
+    if (existing) return trackOn(finding, issue, existing, { name, lane, basis, decision });
+    const cause = !measured && !named ? rerouteCause(note) : '';
+    const key = cause && JSON.stringify([name, lane || null, finding.stage, cause]);
+    if (key && filedReroutes.has(key)) return trackOn(finding, issue, filedReroutes.get(key), { name, lane, basis, decision });
     const body = [
       rerouteScope({ site: result.url, from: issue.url, ...(lane ? { path: lane } : {}) }),
       '## Rerouted',
@@ -33,7 +75,8 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     ].join('\n');
     const entry = fileIssue(finding, repos[name], body, { rerouted_from: issue.url });
     if (entry.status === 'tracked') {
-      if (!dryRun) gh('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}${lane ? ` (${lane})` : ''}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
+      if (key) filedReroutes.set(key, { url: entry.issue_url, number: entry.number, comments: [] });
+      if (!dryRun) run('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}${lane ? ` (${lane})` : ''}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
       log(`rerouted ${issue.url} -> ${entry.issue_url} for ${result.url}`);
     }
     return entry;
@@ -173,7 +216,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const title = `${finding.check.replace(/_/g, ' ')}: ${finding.subject}`.slice(0, 120);
     fs.writeFileSync(path.join(dir, 'issue.md'), body);
     if (dryRun) return { status: 'tracked', issue_url: `planned:${repo.github}/${finding.signature}`, filed: true, ...extra };
-    const url = gh('issue', 'create', '-R', repo.github, '--title', title, '--body-file', path.join(dir, 'issue.md')).trim();
+    const url = run('issue', 'create', '-R', repo.github, '--title', title, '--body-file', path.join(dir, 'issue.md')).trim();
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }

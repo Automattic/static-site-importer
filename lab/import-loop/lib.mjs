@@ -248,12 +248,28 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
 // The repository a reroute decision names (`Decision: reroute <repo>`, an
 // `owner/repo` taking its name). The loop's own tools
 // (`static-site-importer/lab/import-loop`, or `lab/import-loop`) reroute to
-// the tools lane.
-const rerouteOf = (body) => {
-  const target = body.match(/Decision:\W*reroute\W+(?:to\W+)?([\w./-]+)/i)?.[1].replace(/[./]+$/, '');
+// the tools lane. A decision can name an existing issue instead
+// (`owner/repo#N`, or the issue's URL): `issue` carries its URL, and triage
+// tracks the finding there when that issue is open, trusted and in a
+// loop-owned repository (triage-issues.mjs `reroute`).
+const DECISION_TARGET = /Decision:\W*reroute\W+(?:to\W+)?((?:https?:\/\/github\.com\/)?[\w./-]+(?:#\d+)?)/i;
+export const rerouteOf = (body) => {
+  const target = String(body).match(DECISION_TARGET)?.[1].replace(/[./]+$/, '');
   if (!target) return null;
+  const ref = target.match(/^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+)(?:#|\/issues\/)(\d+)$/i);
+  if (ref) return { repo: ref[2], issue: `https://github.com/${ref[1]}/${ref[2]}/issues/${ref[3]}` };
   if (/(?:^|\/)import-loop$/.test(target)) return { ...TOOLS_LANE };
-  return { repo: target.split('/').pop() };
+  return { repo: target.replace(/#\d+$/, '').split('/').pop() };
+};
+// The cause a reroute decision gives: its first sentence after the target,
+// normalized, or '' when it gives none. Repository-only reroutes in one pass
+// with the same target, stage and cause file one issue.
+export const rerouteCause = (note) => {
+  const text = String(note || '');
+  const start = text.search(DECISION_TARGET);
+  if (start < 0) return '';
+  const rest = text.slice(start).replace(DECISION_TARGET, '');
+  return rest.split(/(?<=[.!?])\s|\n/).map((part) => part.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).find(Boolean) || '';
 };
 // A merged loop tools change that links an excepted issue lifts its exception
 // like guidance: the check the exception's evidence came from may be what it

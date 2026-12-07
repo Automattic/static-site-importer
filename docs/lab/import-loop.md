@@ -270,11 +270,27 @@ Static Site Importer with `path: lab/import-loop` in its reroute scope, and it
 cooks as `tools_cook` on that site's later passes. Plain `static-site-importer`
 reroutes to the importer's product lane.
 
+A reroute decision can name an existing issue instead of a repository:
+`Decision: reroute Automattic/static-site-importer#3680` or the issue's URL
+(`rerouteOf` in `lib.mjs`). Triage's `reroute` effect (`triage-issues.mjs`)
+tracks the finding on that issue when it is open, written by a trusted
+account (the same allowlist as other decisions) and in a loop-owned
+repository (`repos.json`): it posts a site- and finding-scoped
+`import-loop:rerouted` note there and the reroute notice on the original
+issue, once each, files nothing new, and the Cook works that issue. Otherwise
+it files as for a repository-only reroute. The design prompt asks the Cook to
+search the target repository's open issues for the same cause, including
+issues other reroutes filed in the pass, and to name the match in its decision.
+Repository-only decision reroutes in one pass with the same target repository,
+lane, evidence stage and cause (the decision's first sentence after the
+target, normalized; `rerouteCause`) file one issue; the other findings track
+it the same way. Measured and bisect reroutes keep one issue per finding.
+
 The destination's issue record decides what triage does to the issue itself:
 
 | Destination issue | Record |
 | --- | --- |
-| Rerouted to another repository | `reroute`: files or tracks it there for this site |
+| Rerouted to another repository or a named issue | `reroute`: files it there for this site, or tracks the named issue or the issue this pass filed for the same cause |
 | None | `file` |
 | Open | `track` |
 | Closed, a merged closing PR whose merge commit the pass's measured base for that PR's repository doesn't contain | `awaiting_release`: tracked, not reopened and not cooked; named in `triage.json` `awaiting_release`, the scoreboard line and the status page |
