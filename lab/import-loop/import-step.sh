@@ -21,7 +21,10 @@
 # Usage: import-step.sh <url> <pass dir> <capture dir> <blocks-engine clone> [engine SHA]
 # Prints evaluate.mjs's inputs as JSON (source, site, site_url, wp_cli, ...) to
 # $HOMEBOY_STEP_OUTPUT when set, otherwise to stdout; progress goes to stderr.
-# wp_cli is the loop's Studio (`<loop dir>/studio.sh wp`).
+# wp_cli is the loop's Studio (`<loop dir>/studio.sh wp`). A failed re-import
+# exits 1 the first time; when it fails again with the same error on identical
+# inputs, it prints {imported: false, failure, ...} and exits 0 instead
+# (import-failure.mjs), and the import_failed step routes it.
 set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
@@ -81,7 +84,10 @@ if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
     [ "$(missing)" -lt "$before" ] || break
   done
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
-  rm -rf "$capture"; mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"
+  # Keep the capture this one replaces: a later import failure bisects
+  # against the last capture that imported (import-failure.mjs).
+  rm -rf "$capture-previous"; [ -d "$capture" ] && mv "$capture" "$capture-previous"
+  mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"
   rm -rf "$first-source"
 fi
 
@@ -95,11 +101,24 @@ git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 tag=$(bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
 ln -s "$capture" "$pass/source/$name"
 
-site_url=$(SSI_ZIP="$pass/static-site-importer.zip" node "$here/gate-env.mjs" "$pass" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) ||
-  { tail -c 2000 "$pass/reimport.log" >&2; exit 1; }
-[ -n "$site_url" ] || { echo "re-import produced no site URL" >&2; exit 1; }
+# Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
+emit() { if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi; }
+inputs=(--capture "$capture" --importer "$tag" --ssi-zip "$pass/static-site-importer.zip" --transformer "$engine")
+# A failed import records its error signature and inputs. The first failure
+# exits 1 and Homeboy retries; the same error on identical inputs again is
+# deterministic: the step succeeds with `imported: false`, so the retries stop
+# and the import_failed step routes it (import-failure.mjs).
+reimported=0
+site_url=$(SSI_ZIP="$pass/static-site-importer.zip" node "$here/gate-env.mjs" "$pass" bash "$here/gates/reimport.sh" "$pass/php-transformer" "$capture" "$pass/site" 2> "$pass/reimport.log" | tail -1) || reimported=$?
+[ "$reimported" != 0 ] || [ -n "$site_url" ] || { reimported=1; echo "re-import produced no site URL" >> "$pass/reimport.log"; }
+if [ "$reimported" != 0 ]; then
+  tail -c 2000 "$pass/reimport.log" >&2
+  routed=$(node "$here/import-failure.mjs" attempt --dir "$pass-import-failure" --log "$pass/reimport.log" --url "$url" "${inputs[@]}") || exit 1
+  printf '%s\n' "$routed" | emit
+  exit 0
+fi
+# The last pass on this site that imported is what a later failure bisects against.
+node "$here/import-failure.mjs" imported --ledger "$(dirname "$pass")/$(basename "${pass%-p*}" | sed 's/-s[0-9][0-9]*$//')-imports.jsonl" --pass "$pass" "${inputs[@]}"
 jq -n --arg url "$url" --arg site "$pass/site" --arg site_url "$site_url" --arg log "$pass/reimport.log" --arg source "$pass/source" \
   --arg wp_cli "$here/studio.sh wp" --arg blocks_engine "$engine" --arg ssi_zip "$pass/static-site-importer.zip" --arg ssi_release "$tag" \
-  '{url:$url, site:$site, site_url:$site_url, log:$log, source:$source, wp_cli:$wp_cli, blocks_engine:$blocks_engine, ssi_zip:$ssi_zip, ssi_release:$ssi_release}' |
-  # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
-  if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi
+  '{imported:true, url:$url, site:$site, site_url:$site_url, log:$log, source:$source, wp_cli:$wp_cli, blocks_engine:$blocks_engine, ssi_zip:$ssi_zip, ssi_release:$ssi_release}' | emit

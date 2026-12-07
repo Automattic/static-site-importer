@@ -32,7 +32,7 @@ test('import measures merged trunk commits or an explicit SHA with the same SSI 
   mkdirSync(join(dir, 'tools', 'gates'), { recursive: true });
   symlinkSync(join(dir, 'tools'), runner);
   mkdirSync(capture);
-  for (const file of ['import-step.sh', 'gate-env.mjs', 'capture-dir.mjs', 'entry.mjs', 'repos.json', 'compare-client.json']) cpSync(join(tools, file), join(runner, file));
+  for (const file of ['import-step.sh', 'import-failure.mjs', 'gate-env.mjs', 'capture-dir.mjs', 'entry.mjs', 'repos.json', 'compare-client.json']) cpSync(join(tools, file), join(runner, file));
   writeFileSync(join(runner, 'gh'), '#!/bin/bash\ncase "$1" in api) test "$GH_TOKEN" = fixture-token && echo fixture.tgz ;; *) exit 1 ;; esac\n', { mode: 0o755 });
   // A kept capture made by the latest release with compare-client.json's
   // options is current: the import step re-imports it without capturing again.
