@@ -631,7 +631,7 @@ class Static_Site_Importer_Client_Script_Policy {
 	/**
 	 * The accepted selection-script bytes after the embedded config.
 	 *
-	 * Current form first: since data-liberation-agent v0.49.4 the activated copy replaces the inert stylesheet
+	 * Current form first: the activated copy replaces the inert stylesheet
 	 * (`node.parentNode.replaceChild(copy,node)`). The previous form inserts it after the inert one
 	 * (`node.after(copy)`); frozen captures still carry it, so it stays accepted until they are re-captured.
 	 *
@@ -649,7 +649,7 @@ class Static_Site_Importer_Client_Script_Policy {
 	/**
 	 * The accepted body-script bytes after the embedded roots, each split around the JSON-encoded default document key.
 	 *
-	 * Current form first: since data-liberation-agent v0.49.4 the script also applies per-device class tokens
+	 * Current form first: the script also applies per-device class tokens
 	 * (`data-blocks-engine-capture-device-class`) after the per-device inline styles. The previous form, without
 	 * that step, stays accepted for frozen captures.
 	 *
