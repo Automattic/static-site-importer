@@ -270,6 +270,21 @@ Static Site Importer with `path: lab/import-loop` in its reroute scope, and it
 cooks as `tools_cook` on that site's later passes. Plain `static-site-importer`
 reroutes to the importer's product lane.
 
+A design round that finds the import's output correct and the check wrong
+reports `Decision: check-wrong`, followed by why the output is correct, what
+the check should accept instead, and the measured evidence. It is a tools-lane
+reroute (`rerouteOf` reads it as `static-site-importer/lab/import-loop`):
+triage's `reroute` effect files or tracks a Static Site Importer issue with
+`path: lab/import-loop` and `from: <original issue>` in its reroute scope,
+quoting the decision, posts the reroute notice on the original, and the
+site's later passes Cook the check fix there in the tools gate's
+measured-target mode. A merged tools fix that closes that issue links the
+original through its body, so the tools-fix rule below clears the decision on
+the original and the next pass re-measures the finding with the fixed check;
+the corpus replay guards every other site. `Decision: accept` keeps its
+meaning: the output is imperfect and no sound fix exists, and the finding
+stays an exception until guidance arrives.
+
 A reroute decision can name an existing issue instead of a repository:
 `Decision: reroute Automattic/static-site-importer#3680` or the issue's URL
 (`rerouteOf` in `lib.mjs`). Triage's `reroute` effect (`triage-issues.mjs`)
@@ -318,7 +333,8 @@ finding takes the `reopen` path.
 
 A new fact is trusted guidance posted after the stop, new bisect attribution,
 a changed measured owner, or a changed base SHA. A design round must narrow
-the problem, change the approach, reroute it, or accept it; it isn't another
+the problem, change the approach, reroute it, find the check wrong, or accept
+it; it isn't another
 blind retry. Rework still counts toward the issue's Cook cap, and so does a
 merged Cook whose blocker the next pass still measures, unless that blocker's
 measured value (`measures`) moved toward its limit. Guidance resets the count.
