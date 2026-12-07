@@ -226,13 +226,15 @@ $assert( $dynamic_artifact === $proven_plan_input['artifact'] && array() === $pr
 
 // A capture producer that records one document per device keeps every device stylesheet inert and generates two
 // scripts that select the matching device document: one activates its styles, viewport and <html> attributes, the
-// other its <body> attributes. The fixture is a generated two-document page using the Blocks Engine capture
-// vocabulary (Static_Site_Importer_Capture_Evidence); tools/regenerate-device-selection-fixture.mjs regenerates it
-// from a producer's device-selection module.
-$device_page   = (string) file_get_contents( __DIR__ . '/fixtures/device-selection/index.html' );
-$device_source = json_decode( (string) file_get_contents( __DIR__ . '/fixtures/device-selection/source.json' ), true );
-$markers       = array( Static_Site_Importer_Capture_Evidence::DEVICE_SELECTION, Static_Site_Importer_Capture_Evidence::DEVICE_BODY );
-$run_policy    = static function ( string $html ): array {
+// other its <body> attributes. The policy accepts each accepted producer form byte for byte (table below):
+// - current:  tests/fixtures/device-selection/, generated from the current producer by
+//             tools/regenerate-device-selection-fixture.mjs (data-liberation-agent v0.49.4: replaceChild activation and
+//             the device-class step);
+// - previous: tests/fixtures/device-selection-previous/, the earlier generated form (node.after activation, no
+//             device-class step) that frozen corpus captures still contain;
+// - capture:  tests/fixtures/device-selection-capture/, both scripts copied byte for byte from a real v0.49.4 capture.
+$markers      = array( Static_Site_Importer_Capture_Evidence::DEVICE_SELECTION, Static_Site_Importer_Capture_Evidence::DEVICE_BODY );
+$run_policy   = static function ( string $html ): array {
 	$result = Static_Site_Importer_Client_Script_Policy::apply(
 		array(
 			'entrypoint' => 'website/index.html',
@@ -246,8 +248,8 @@ $kept_markers = static function ( string $html ) use ( $markers ): array {
 	return array_values( array_filter( $markers, static fn( string $marker ): bool => str_contains( $html, '<script ' . $marker ) ) );
 };
 $mutate       = static function ( string $html, string $from, string $to ) use ( $assert ): string {
-	$assert( 1 === substr_count( $html, $from ), 'mutation-target-is-unique: ' . substr( $from, 0, 40 ) );
-	return str_replace( $from, $to, $html );
+	$assert( '' !== $from && 1 === substr_count( $html, $from ), 'mutation-target-is-unique: ' . substr( $from, 0, 40 ) );
+	return '' === $from ? $html : str_replace( $from, $to, $html );
 };
 
 // The roots data is embedded in both the selection and the body script; change only the body script's copy.
@@ -256,64 +258,112 @@ $mutate_in_body_script = static function ( string $html, string $from, string $t
 	return substr( $html, 0, $offset ) . $mutate( substr( $html, $offset ), $from, $to );
 };
 
-// Drift guard: the generated scripts must be accepted byte for byte. Changing the template means updating the
-// policy's template pieces and regenerating the fixture together.
-$drift_hint = ' (fixture from ' . ( $device_source['producer'] ?? '?' ) . '; run tools/regenerate-device-selection-fixture.mjs)';
-$assert( 1 === substr_count( $device_page, '<script ' . $markers[0] ) && 1 === substr_count( $device_page, '<script ' . $markers[1] ) && 2 === substr_count( $device_page, '<script' ), 'device-fixture-has-exactly-the-generated-scripts' . $drift_hint );
-
-list( $device_html, $device_report ) = $run_policy( $device_page );
-$assert( $markers === $kept_markers( $device_html ), 'producer-generated-device-scripts-match-the-policy-template' . $drift_hint );
-$assert( $device_page === $device_html, 'device-selection-page-is-unchanged' );
-
-// A retired template (the scalar device-style check from before the token-list marker) is dropped.
-$scalar_check = 'if(node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\')!==key)continue;';
-$token_check  = 'if(node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\').split(/\\s+/).indexOf(key)===-1)continue;';
-list( $scalar_html, $scalar_report ) = $run_policy( $mutate( $device_page, $token_check, $scalar_check ) );
-$assert( array( $markers[1] ) === $kept_markers( $scalar_html ) && 1 === count( $scalar_report['dropped'] ), 'retired-scalar-device-selection-tail-is-dropped' );
-
-// Only the published capture vocabulary is trusted: the same scripts under producer-specific names are dropped.
-list( $foreign_html, $foreign_report ) = $run_policy( str_replace( 'data-blocks-engine-capture-', 'data-producer-', $device_page ) );
-$assert( ! str_contains( $foreign_html, '<script' ) && 2 === count( $foreign_report['dropped'] ), 'device-scripts-under-other-names-are-dropped' );
-$assert( array() === $device_report['dropped'] && array() === $device_report['quarantined'] && 2 === count( $device_report['preserved'] ) && array( 'device_selection' ) === array_values( array_unique( array_column( $device_report['preserved'], 'class' ) ) ), 'device-selection-scripts-are-reported-as-preserved' );
-
-// Every other script on the same page is still dropped, including a marker lookalike.
-list( $mixed_html, $mixed_report ) = $run_policy( str_replace( '</body>', '<script>window.tracker=1;</script><script data-blocks-engine-capture-device-selection="">window.evil=1;</script></body>', $device_page ) );
-$assert( $markers === $kept_markers( $mixed_html ) && ! str_contains( $mixed_html, 'window.tracker' ) && ! str_contains( $mixed_html, 'window.evil' ), 'unrelated-and-marker-lookalike-scripts-are-still-dropped' );
-$assert( 2 === count( $mixed_report['dropped'] ), 'unrelated-and-marker-lookalike-scripts-are-reported-as-dropped' );
-
-// Retired producer templates are not accepted: the pre-#652 styles activator (document.write re-parse) and the
-// pre-#652 selection script without style activation are dropped like any other script.
-$retired_styles = '<script data-blocks-engine-capture-device-styles="">(function(){var node=document.currentScript.previousElementSibling,key=document.documentElement.getAttribute(\'data-blocks-engine-capture-selected-document\');if(node.getAttribute(\'data-blocks-engine-capture-device-style\')!==key)return;var copy=node.cloneNode(true);copy.setAttribute(\'media\',node.getAttribute(\'data-blocks-engine-capture-source-media\'));copy.removeAttribute(\'data-blocks-engine-capture-device-style\');document.write(copy.outerHTML);})();</script>';
-list( $retired_html, $retired_report ) = $run_policy( str_replace( '</head>', $retired_styles . '</head>', $device_page ) );
-$assert( ! str_contains( $retired_html, 'data-blocks-engine-capture-device-styles' ) && ! str_contains( $retired_html, 'document.write' ) && 1 === count( $retired_report['dropped'] ), 'retired-device-styles-script-is-dropped' );
-
-// A near miss of the template, or data outside the allowlist, falls back to dropping the script.
-$selection_tail = 'node.after(copy);}})();</script>';
-$style_start    = (int) strpos( $device_page, 'var styles=document.querySelectorAll' );
-$style_runtime  = substr( $device_page, $style_start, (int) strpos( $device_page, $selection_tail ) + strlen( 'node.after(copy);}' ) - $style_start );
-$rejected       = array(
-	'retired-selection-template-without-style-activation' => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, $style_runtime, '' ) ),
-	'appended-code-after-the-template'                    => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, $selection_tail, "node.after(copy);}fetch('//example.test/x');})();</script>" ) ),
-	'prepended-code-before-the-template'                  => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '<script data-blocks-engine-capture-device-selection="">(function(){', '<script data-blocks-engine-capture-device-selection="">fetch("//example.test/x");(function(){' ) ),
-	'extra-script-attribute'                              => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '<script data-blocks-engine-capture-device-selection="">', '<script data-blocks-engine-capture-device-selection="" type="module">' ) ),
-	'external-source'                                     => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '<script data-blocks-engine-capture-device-selection="">', '<script data-blocks-engine-capture-device-selection="" src="https://example.test/x.js">' ) ),
-	'unknown-top-level-config-key'                        => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '{"selection":', '{"extra":1,"selection":' ) ),
-	'unknown-viewport-attribute-name'                     => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '"id":"mobile-viewport"', '"http-equiv":"refresh"' ) ),
-	'catastrophic-backtracking-pattern'                   => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, 'Mobile|Android|iPhone', '(a+)+$' ) ),
-	'regexp-flag-outside-producer-set'                    => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '"flags":"i"', '"flags":"is"' ) ),
-	'literal-less-than-in-embedded-data'                  => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '"evidence":"neutral fixture"', '"evidence":"<!--<script>"' ) ),
-	'unknown-root-attribute'                              => array( 'data-blocks-engine-capture-device-body', $mutate_in_body_script( $device_page, '"body":{"class":"body-mobile"}', '"body":{"onload":"x"}' ) ),
-	'literal-less-than-in-body-script-data'               => array( 'data-blocks-engine-capture-device-body', $mutate_in_body_script( $device_page, '"body":{"class":"body-mobile"}', '"body":{"class":"<!--"}' ) ),
-	'token-list-tail-near-miss-comparison'                => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '.split(/\\s+/).indexOf(key)===-1', '.split(/\\s+/).indexOf(key)<0' ) ),
-	'token-list-tail-near-miss-regex'                     => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, '.split(/\\s+/).indexOf(key)===-1', '.split(/ +/).indexOf(key)===-1' ) ),
-	'retired-selected-viewport-marker-lookup'                => array( 'data-blocks-engine-capture-device-selection', $mutate( $device_page, 'meta[name="viewport"]', 'meta[data-blocks-engine-capture-selected-viewport]' ) ),
-	'body-default-document-outside-roots'                   => array( 'data-blocks-engine-capture-device-body', $mutate_in_body_script( $device_page, '\'+"desktop"+\'', '\'+"tablet"+\'' ) ),
+$replace_activation = 'node.parentNode.replaceChild(copy,node);}';
+$after_activation   = 'node.after(copy);}';
+$class_step         = 'document.querySelectorAll(\'[data-blocks-engine-capture-device-class]\')';
+$device_forms       = array(
+	'current'  => array(
+		'dir'        => 'device-selection',
+		'activation' => $replace_activation,
+		'class_step' => true,
+		'generated'  => true,
+	),
+	'previous' => array(
+		'dir'        => 'device-selection-previous',
+		'activation' => $after_activation,
+		'class_step' => false,
+		'generated'  => true,
+	),
+	'capture'  => array(
+		'dir'        => 'device-selection-capture',
+		'activation' => $replace_activation,
+		'class_step' => true,
+		'generated'  => false,
+	),
 );
-foreach ( $rejected as $label => $case ) {
-	list( $marker, $html )  = $case;
-	list( $filtered_html )  = $run_policy( $html );
-	$assert( ! in_array( $marker, $kept_markers( $filtered_html ), true ), 'device-script-rejected: ' . $label );
-	$assert( array_values( array_diff( $markers, array( $marker ) ) ) === $kept_markers( $filtered_html ), 'device-script-rejection-is-scoped: ' . $label );
+
+foreach ( $device_forms as $form => $spec ) {
+	$device_page   = (string) file_get_contents( __DIR__ . '/fixtures/' . $spec['dir'] . '/index.html' );
+	$device_source = json_decode( (string) file_get_contents( __DIR__ . '/fixtures/' . $spec['dir'] . '/source.json' ), true );
+	$label         = static fn( string $name ): string => $form . ': ' . $name;
+
+	// Drift guard: the producer's scripts must be accepted byte for byte. Changing the template means updating the
+	// policy's template pieces and regenerating the fixture together.
+	$drift_hint = ' (fixture from ' . ( $device_source['producer'] ?? '?' ) . ( $spec['generated'] ? '; run tools/regenerate-device-selection-fixture.mjs)' : ')' );
+	$assert( 1 === substr_count( $device_page, '<script ' . $markers[0] ) && 1 === substr_count( $device_page, '<script ' . $markers[1] ) && 2 === substr_count( $device_page, '<script' ), $label( 'device-fixture-has-exactly-the-producer-scripts' ) . $drift_hint );
+	$assert( 1 === substr_count( $device_page, $spec['activation'] . '})();</script>' ) && ( $spec['class_step'] ? 1 : 0 ) === substr_count( $device_page, $class_step ), $label( 'device-fixture-is-the-declared-form' ) );
+	if ( ! $spec['generated'] ) {
+		preg_match_all( '#<script data-blocks-engine-capture-device-(selection|body)="">.*?</script>#s', $device_page, $copied );
+		$assert( ( $device_source['scripts_sha256'] ?? null ) === array_combine( array_map( static fn( string $kind ): string => 'device-' . $kind, $copied[1] ), array_map( static fn( string $tag ): string => hash( 'sha256', $tag ), $copied[0] ) ), $label( 'capture-fixture-scripts-match-the-recorded-capture-bytes' ) );
+	}
+
+	list( $device_html, $device_report ) = $run_policy( $device_page );
+	$assert( $markers === $kept_markers( $device_html ), $label( 'producer-device-scripts-match-the-policy-template' ) . $drift_hint );
+	$assert( $device_page === $device_html, $label( 'device-selection-page-is-unchanged' ) );
+	$assert( array() === $device_report['dropped'] && array() === $device_report['quarantined'] && 2 === count( $device_report['preserved'] ) && array( 'device_selection' ) === array_values( array_unique( array_column( $device_report['preserved'], 'class' ) ) ), $label( 'device-selection-scripts-are-reported-as-preserved' ) );
+
+	// A retired template (the scalar device-style check from before the token-list marker) is dropped.
+	$scalar_check                        = 'if(node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\')!==key)continue;';
+	$token_check                         = 'if(node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\').split(/\\s+/).indexOf(key)===-1)continue;';
+	list( $scalar_html, $scalar_report ) = $run_policy( $mutate( $device_page, $token_check, $scalar_check ) );
+	$assert( array( $markers[1] ) === $kept_markers( $scalar_html ) && 1 === count( $scalar_report['dropped'] ), $label( 'retired-scalar-device-selection-tail-is-dropped' ) );
+
+	// Only the published capture vocabulary is trusted: the same scripts under producer-specific names are dropped.
+	list( $foreign_html, $foreign_report ) = $run_policy( str_replace( 'data-blocks-engine-capture-', 'data-producer-', $device_page ) );
+	$assert( ! str_contains( $foreign_html, '<script' ) && 2 === count( $foreign_report['dropped'] ), $label( 'device-scripts-under-other-names-are-dropped' ) );
+
+	// Every other script on the same page is still dropped, including a marker lookalike.
+	list( $mixed_html, $mixed_report ) = $run_policy( str_replace( '</body>', '<script>window.tracker=1;</script><script data-blocks-engine-capture-device-selection="">window.evil=1;</script></body>', $device_page ) );
+	$assert( $markers === $kept_markers( $mixed_html ) && ! str_contains( $mixed_html, 'window.tracker' ) && ! str_contains( $mixed_html, 'window.evil' ), $label( 'unrelated-and-marker-lookalike-scripts-are-still-dropped' ) );
+	$assert( 2 === count( $mixed_report['dropped'] ), $label( 'unrelated-and-marker-lookalike-scripts-are-reported-as-dropped' ) );
+
+	// Retired producer templates are not accepted: the pre-#652 styles activator (document.write re-parse) is dropped.
+	$retired_styles                        = '<script data-blocks-engine-capture-device-styles="">(function(){var node=document.currentScript.previousElementSibling,key=document.documentElement.getAttribute(\'data-blocks-engine-capture-selected-document\');if(node.getAttribute(\'data-blocks-engine-capture-device-style\')!==key)return;var copy=node.cloneNode(true);copy.setAttribute(\'media\',node.getAttribute(\'data-blocks-engine-capture-source-media\'));copy.removeAttribute(\'data-blocks-engine-capture-device-style\');document.write(copy.outerHTML);})();</script>';
+	list( $retired_html, $retired_report ) = $run_policy( str_replace( '</head>', $retired_styles . '</head>', $device_page ) );
+	$assert( ! str_contains( $retired_html, 'data-blocks-engine-capture-device-styles' ) && ! str_contains( $retired_html, 'document.write' ) && 1 === count( $retired_report['dropped'] ), $label( 'retired-device-styles-script-is-dropped' ) );
+
+	// A near miss of the template, or data outside the allowlist, falls back to dropping the script.
+	$selection_tail = $spec['activation'] . '})();</script>';
+	$style_start    = (int) strpos( $device_page, 'var styles=document.querySelectorAll' );
+	$style_runtime  = substr( $device_page, $style_start, (int) strpos( $device_page, $selection_tail ) + strlen( $spec['activation'] ) - $style_start );
+	$selection_open = '<script data-blocks-engine-capture-device-selection="">';
+	$rejected       = array(
+		'retired-selection-template-without-style-activation' => array( $markers[0], $mutate( $device_page, $style_runtime, '' ) ),
+		'appended-code-after-the-template'        => array( $markers[0], $mutate( $device_page, $selection_tail, $spec['activation'] . "fetch('//example.test/x');})();</script>" ) ),
+		'prepended-code-before-the-template'      => array( $markers[0], $mutate( $device_page, $selection_open . '(function(){', $selection_open . 'fetch("//example.test/x");(function(){' ) ),
+		'extra-script-attribute'                  => array( $markers[0], $mutate( $device_page, $selection_open, '<script data-blocks-engine-capture-device-selection="" type="module">' ) ),
+		'external-source'                         => array( $markers[0], $mutate( $device_page, $selection_open, '<script data-blocks-engine-capture-device-selection="" src="https://example.test/x.js">' ) ),
+		'unknown-top-level-config-key'            => array( $markers[0], $mutate( $device_page, '{"selection":', '{"extra":1,"selection":' ) ),
+		'activation-near-miss-argument-order'     => array( $markers[0], $mutate( $device_page, $selection_tail, 'node.parentNode.replaceChild(node,copy);}})();</script>' ) ),
+		'activation-near-miss-insert-before'      => array( $markers[0], $mutate( $device_page, $selection_tail, 'node.before(copy);}})();</script>' ) ),
+		'token-list-tail-near-miss-comparison'    => array( $markers[0], $mutate( $device_page, '.split(/\\s+/).indexOf(key)===-1', '.split(/\\s+/).indexOf(key)<0' ) ),
+		'token-list-tail-near-miss-regex'         => array( $markers[0], $mutate( $device_page, '.split(/\\s+/).indexOf(key)===-1', '.split(/ +/).indexOf(key)===-1' ) ),
+		'retired-selected-viewport-marker-lookup' => array( $markers[0], $mutate( $device_page, 'meta[name="viewport"]', 'meta[data-blocks-engine-capture-selected-viewport]' ) ),
+		'body-default-document-outside-roots'     => array( $markers[1], $mutate_in_body_script( $device_page, '\'+"desktop"+\'', '\'+"tablet"+\'' ) ),
+		'appended-code-after-the-body-template'   => array( $markers[1], $mutate( $device_page, '});})();</script>', "});fetch('//example.test/x');})();</script>" ) ),
+	);
+	if ( $spec['class_step'] ) {
+		$rejected['device-class-step-near-miss-method'] = array( $markers[1], $mutate( $device_page, 'node.classList.add(token);});});});})();', 'node.classList.toggle(token);});});});})();' ) );
+		$rejected['device-class-step-near-miss-guard']  = array( $markers[1], $mutate( $device_page, 'if(!Object.prototype.hasOwnProperty.call(classes,key))return;', '' ) );
+	} else {
+		$rejected['foreign-step-in-place-of-device-class'] = array( $markers[1], $mutate( $device_page, 'node.setAttribute(\'style\',styles[key]);});});})();', 'node.setAttribute(\'style\',styles[key]);});document.body.setAttribute(\'onload\',\'x\');});})();' ) );
+	}
+	if ( $spec['generated'] ) {
+		$rejected += array(
+			'unknown-viewport-attribute-name'       => array( $markers[0], $mutate( $device_page, '"id":"mobile-viewport"', '"http-equiv":"refresh"' ) ),
+			'catastrophic-backtracking-pattern'     => array( $markers[0], $mutate( $device_page, 'Mobile|Android|iPhone', '(a+)+$' ) ),
+			'regexp-flag-outside-producer-set'      => array( $markers[0], $mutate( $device_page, '"flags":"i"', '"flags":"is"' ) ),
+			'literal-less-than-in-embedded-data'    => array( $markers[0], $mutate( $device_page, '"evidence":"neutral fixture"', '"evidence":"<!--<script>"' ) ),
+			'unknown-root-attribute'                => array( $markers[1], $mutate_in_body_script( $device_page, '"body":{"class":"body-mobile"}', '"body":{"onload":"x"}' ) ),
+			'literal-less-than-in-body-script-data' => array( $markers[1], $mutate_in_body_script( $device_page, '"body":{"class":"body-mobile"}', '"body":{"class":"<!--"}' ) ),
+		);
+	}
+	foreach ( $rejected as $case_label => $case ) {
+		list( $marker, $html ) = $case;
+		list( $filtered_html ) = $run_policy( $html );
+		$assert( ! in_array( $marker, $kept_markers( $filtered_html ), true ), $label( 'device-script-rejected: ' . $case_label ) );
+		$assert( array_values( array_diff( $markers, array( $marker ) ) ) === $kept_markers( $filtered_html ), $label( 'device-script-rejection-is-scoped: ' . $case_label ) );
+	}
 }
 
 // A script body larger than PCRE's backtrack limit must not erase the page around it (#2797).
