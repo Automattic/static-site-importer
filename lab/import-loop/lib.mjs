@@ -243,10 +243,20 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
 // (`owner/repo#N`, or the issue's URL): `issue` carries its URL, and triage
 // tracks the finding there when that issue is open, trusted and in a
 // loop-owned repository (triage-issues.mjs `reroute`).
+//
+// `Decision: check-wrong` is a design round finding the import's output
+// correct and the check wrong: it reroutes to the tools lane like
+// `Decision: reroute static-site-importer/lab/import-loop`, so triage files or
+// tracks a tools issue linking the original and Cooks the check fix there. A
+// merged tools fix linking the original then lifts its exception (TOOLS_FIX).
+// `Decision: accept` keeps meaning the output is imperfect and no sound fix
+// exists.
 const DECISION_TARGET = /Decision:\W*reroute\W+(?:to\W+)?((?:https?:\/\/github\.com\/)?[\w./-]+(?:#\d+)?)/i;
+const DECISION_CHECK_WRONG = /Decision:\W*check-wrong\b/i;
+export const checkWrong = (body) => !DECISION_TARGET.test(String(body)) && DECISION_CHECK_WRONG.test(String(body));
 export const rerouteOf = (body) => {
   const target = String(body).match(DECISION_TARGET)?.[1].replace(/[./]+$/, '');
-  if (!target) return null;
+  if (!target) return checkWrong(body) ? { ...TOOLS_LANE } : null;
   const ref = target.match(/^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+)(?:#|\/issues\/)(\d+)$/i);
   if (ref) return { repo: ref[2], issue: `https://github.com/${ref[1]}/${ref[2]}/issues/${ref[3]}` };
   if (/(?:^|\/)import-loop$/.test(target)) return { ...TOOLS_LANE };
@@ -257,9 +267,10 @@ export const rerouteOf = (body) => {
 // with the same target, stage and cause file one issue.
 export const rerouteCause = (note) => {
   const text = String(note || '');
-  const start = text.search(DECISION_TARGET);
+  const decision = checkWrong(text) ? DECISION_CHECK_WRONG : DECISION_TARGET;
+  const start = text.search(decision);
   if (start < 0) return '';
-  const rest = text.slice(start).replace(DECISION_TARGET, '');
+  const rest = text.slice(start).replace(decision, '');
   return rest.split(/(?<=[.!?])\s|\n/).map((part) => part.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).find(Boolean) || '';
 };
 // A merged loop tools change that links an excepted issue lifts its exception

@@ -18,7 +18,7 @@ import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDi
 import { cookOutcomes, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
-import { issueEffects, evidenceText, rerouteSearchGuidance } from './triage-issues.mjs';
+import { issueEffects, evidenceText, designChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 
@@ -163,12 +163,7 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     '',
     ...(item.design ? [
       `This is design round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} (${action.reason}). The earlier Cook reports are in the filtered comments below. Read those before changing anything, then decide what this finding needs and act on it:`,
-      '- **narrow**: fix the part of the finding that has a sound root-cause fix, and say which occurrences remain and why.',
-      '- **approach**: the earlier attempts share a wrong approach; fix it a different way and say what changed.',
-      '- **accept**: the finding is correct output for this site, or no sound fix exists in any code path; change nothing.',
-      `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== item.repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
-      rerouteSearchGuidance(repos),
-      `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, an open issue in one of them (\`owner/repo#N\` or its URL), or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (or tracks it on the issue you name) (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
+      ...designChoices(repos, item.repo),
       '',
     ] : []),
     ...(item.intermittent ? [

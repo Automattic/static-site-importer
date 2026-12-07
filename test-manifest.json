@@ -438,6 +438,7 @@
     { "path": "lab/import-loop/tests/cost.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/decide.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/reroute-issue.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/check-wrong.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/supervisor.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/import-failure.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/retention.test.mjs", "environment": "node" },
