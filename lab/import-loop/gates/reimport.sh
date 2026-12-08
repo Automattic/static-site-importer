@@ -69,10 +69,14 @@ rm -rf "$site"
 
 # Studio's --from enables isolated-preview scripts. Create a blank site and
 # invoke the importer directly with its default inert policy instead.
+# The site is created stopped and has WordPress background updates turned off
+# (no-auto-updates.sh) before it first serves a request or runs the importer:
+# a background core update would write <site>/.maintenance mid-import (#3748).
 log="$work/receipt.log"
 stop() { studio site stop --path "$site" > /dev/null 2>&1 || true; }
 setup() {
-  studio site create --path "$site" --skip-browser --skip-log-details &&
+  studio site create --path "$site" --start=false --skip-browser --skip-log-details &&
+    bash "$here/../no-auto-updates.sh" "$site" &&
     studio wp --path="$site" plugin install "$work/static-site-importer.zip" --activate
 }
 if ! setup > "$log" 2>&1; then tail -c 2000 "$log" >&2; stop; exit 1; fi
@@ -101,11 +105,6 @@ if [ "$imported" = 0 ]; then
   if ! { studio wp --path="$site" plugin deactivate static-site-importer --quiet &&
     studio wp --path="$site" plugin delete static-site-importer --quiet; } >&2; then stop; exit 1; fi
 fi
-# A served gate site must not upgrade itself: a background (cron) upgrade
-# writes <site>/.maintenance and leaves it when interrupted, and every page then
-# serves the Maintenance screen.
-studio wp --path="$site" config set AUTOMATIC_UPDATER_DISABLED true --raw --quiet > /dev/null 2>&1 || true
-
 studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
 url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
 url=${url%/}

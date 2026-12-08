@@ -452,6 +452,7 @@
     { "path": "lab/import-loop/tests/import-failure.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/retention.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/reimport-refusal.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/auto-updates-off.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/gate-tools.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/tools-gate.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/tools-pin.test.mjs", "environment": "node" },
