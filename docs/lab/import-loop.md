@@ -731,8 +731,12 @@ plugin header. Each site is a Studio site (`gates/reimport.sh`, through
 `studio.sh`), dropped after it is measured unless `--out` keeps it. Replay may
 fetch the capture's client package via `npx`, WordPress on Studio's first site,
 and locked Composer packages when rebuilding `vendor/`.
-Record writes each site's `expected.json`, including the transformer SHA, SSI
-release, client package and per-state scores. Replay uses the capture's own client
+Record writes each site's `expected.json` (or `<site>.json` under `--baseline`),
+including the transformer SHA, SSI release, client package, the capture's
+identity (`capture`: the SHA-256 of its `capture-receipt.json`) and per-state
+scores. Replay refuses a baseline recorded from another capture of the site
+(`stale_baseline`, unmeasured); a baseline without `capture` is matched by its
+client package. Replay uses the capture's own client
 package and the loop's compare/report contract, in parallel (default half the
 available CPUs). Each worker stops its own server in `finally`. Original captures
 are never modified; `no-box-tree` imports a working copy with every directory
@@ -785,18 +789,24 @@ the same arguments as the import step's first pass: both go through
 `capture.sh` (`compare-client.json` `capture_args`, resuming missing routes).
 Sites are captured one at a time. A site whose capture receipt already names
 that client package and `capture_options` is reported `current` and left alone.
-Otherwise the site's previous directory (capture and baseline) is kept beside
-it as `<site>.pre-<old client version>`, and `record` records its baseline
-with the given `--blocks-engine` (use a trunk checkout), SSI release
-(`--ssi-zip`, or the newest release) and `--baseline`, `--importer-source` and
-`--repeat` when given. If the new capture fails or `record` cannot measure all
+Otherwise the site's previous directory is kept beside it as
+`<site>.pre-<old client version>`, and `record` records its baseline with the
+given `--blocks-engine` (use a trunk checkout), SSI release (`--ssi-zip`, or
+the newest release), `--importer-source` and `--repeat` when given. The
+baseline goes under `--baseline` when given, otherwise under that trunk and
+release's corpus baseline, `<corpus>/.baselines/<trunk sha>-<release>/<site>.json`,
+the one the corpus check replays against; `before` is that baseline's score
+when it exists. Baselines of other trunks still name the previous capture:
+the next corpus check that uses one records the site again (see Corpus
+no-regression checks). If the new capture fails or `record` cannot measure all
 of it, the site keeps its previous capture and baseline and is reported
 `failed` with the reason. Stdout is one JSON document: the `client_package`
 used and, per site, `status` (`recaptured`, `current` or `failed`),
 `old_client` and `new_client` versions, and the baseline scores `before` and
 `after` (`cells`, `measured`, `passed`). Any failed site exits 1. `--out`
 keeps each site's capture log and record artifacts. A later `replay` measures
-the new capture with its own client, the one its receipt names.
+the new capture with its own client, the one its receipt names. Each run
+reports its `baseline` directory per site.
 
 #### Tools self-repair
 
@@ -894,7 +904,11 @@ tools head with no linked target, or several, compares the corpus as below.
 
 For product changes both consumers use `corpus-check.mjs`. Each records
 one baseline per Blocks Engine trunk and importer release under
-`<corpus>/.baselines/`, and replays a candidate head against it. A regressed
+`<corpus>/.baselines/`, and replays a candidate head against it. Before
+replaying, it records again any site whose baseline names another capture
+than the corpus holds (a recapture since it was recorded). A site that cannot
+be recorded again loses its stale baseline and is listed in `.recorded.json`
+`unmeasured` with the reason; re-recorded sites are listed under `rerecorded`. A regressed
 site is replayed a second time, and trunk is replayed against its own
 recording (`recheckRegressions`). A cell counts only when both head replays
 fail it and trunk's replay does not. A cell both head replays and trunk's
