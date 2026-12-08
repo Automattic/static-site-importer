@@ -424,15 +424,13 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$source_missing = self::source_missing_shell_templates( $template_blocks, $routes, $context );
 		foreach ( $template_blocks as $slug => $blocks ) {
 			$areas = array();
-			foreach ( self::flatten( $blocks ) as $block ) {
-				if ( 'core/template-part' === $block['blockName'] ) {
-					$part                = $block['attrs']['slug'] ?? '';
-					$references[ $part ] = true;
-					$area                = self::part_area( $part, $json, $block['attrs']['area'] ?? '', true );
-					if ( isset( $variants[ $area ] ) && isset( $parts[ $part ] ) ) {
-						$areas[ $area ]             = true;
-						$variants[ $area ][ $part ] = true;
-					}
+			foreach ( self::part_references( $blocks, $parts ) as $block ) {
+				$part                = $block['attrs']['slug'] ?? '';
+				$references[ $part ] = true;
+				$area                = self::part_area( $part, $json, $block['attrs']['area'] ?? '', true );
+				if ( isset( $variants[ $area ] ) && isset( $parts[ $part ] ) ) {
+					$areas[ $area ]             = true;
+					$variants[ $area ][ $part ] = true;
 				}
 			}
 			foreach ( $context['shell_exclusions'] ?? array() as $area => $excluded_slugs ) {
@@ -509,6 +507,32 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			),
 			! $missing_shell && ! $unreferenced && ! $duplicates && ! $landmarks && ! $retained
 		);
+	}
+
+	/**
+	 * Template part references a template renders: its own, and those inside
+	 * the theme parts it references, as WordPress renders a part's nested
+	 * part references in place. A frame layer stored as a part can hold the
+	 * header reference, and the template still renders that header.
+	 *
+	 * @param array<array-key,array<string,mixed>> $blocks Parsed template blocks.
+	 * @param array<string,string>           $parts  Theme part markup keyed by slug.
+	 * @param array<string,bool>             $seen   Parts already expanded on this path.
+	 * @return list<array<string,mixed>>
+	 */
+	private static function part_references( array $blocks, array $parts, array $seen = array() ): array {
+		$references = array();
+		foreach ( self::flatten( $blocks ) as $block ) {
+			if ( 'core/template-part' !== $block['blockName'] ) {
+				continue;
+			}
+			$references[] = $block;
+			$part         = (string) ( $block['attrs']['slug'] ?? '' );
+			if ( isset( $parts[ $part ] ) && ! isset( $seen[ $part ] ) ) {
+				$references = array_merge( $references, self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ) ) );
+			}
+		}
+		return $references;
 	}
 
 	/**

@@ -150,6 +150,7 @@ final class Static_Site_Importer_Template_Writer {
 			}
 		}
 		$target = 'templates/single-' . $post_type . '-' . $slug . '.html';
+		$markup = self::portable_template_markup( $state, $markup, $target );
 		Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
 		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
 			$state['theme_dir'],
@@ -181,6 +182,30 @@ final class Static_Site_Importer_Template_Writer {
 		$page['served_template']     = $target;
 		$persisted                   = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
 		return is_string( $persisted ) && hash_equals( hash( 'sha256', $markup ), hash( 'sha256', $persisted ) ) ? $persisted : new WP_Error( 'whole_page_template_unproven' );
+	}
+
+	/**
+	 * Publish a page document as a theme template the way the plan publishes
+	 * every other template: each asset URL the plan resolved (theme assets and
+	 * plan Media Library attachments) returns to its site-plan token, and
+	 * Media Library images keep their attachment ID. The generated theme
+	 * runtime resolves the tokens on whichever host serves the theme. A page's
+	 * resolved or materialized markup holds absolute build-host URLs, which
+	 * export rewrites only in the database, never in theme files.
+	 *
+	 * @param array<mixed> $state Materialization state.
+	 */
+	public static function portable_template_markup( array $state, string $markup, string $target ): string {
+		$plan        = is_array( $state['resolved'] ?? null ) ? $state['resolved'] : array();
+		$tokens      = is_array( $plan['reference_tokens'] ?? null ) ? $plan['reference_tokens'] : array();
+		$theme_uri   = (string) ( $plan['resolution']['theme_uri'] ?? '' );
+		$attachments = is_array( $plan['resolution']['attachment_resolutions'] ?? null ) ? $plan['resolution']['attachment_resolutions'] : array();
+		if ( array() === $tokens || '' === $theme_uri ) {
+			return $markup;
+		}
+		$references = array_filter( \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::references( $tokens, $theme_uri, $attachments ), static fn( $url ): bool => is_string( $url ) && '' !== $url );
+		$canonical  = strtr( $markup, array_flip( $references ) );
+		return \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::resolveWritePayload( $canonical, $tokens, $theme_uri, $target, $attachments );
 	}
 
 	/** Delegate to Blocks Engine's ThemeBootstrap::templateAssetTokens(), the definition functions.php resolves. */

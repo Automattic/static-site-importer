@@ -74,8 +74,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	/** Capabilities a provider target needs for the overlay to own its full layout. */
 	public const LAYOUT_CAPABILITIES = array( 'container_layout', 'direct_child_layout', 'item_layout', 'responsive_layout' );
 
-	/** Excludes a submit link that saves its own text colour from imported paint. */
-	private const SUBMIT_TEXT_COLOR_GUARD = ':not(.has-text-color)';
+	/** Excludes an element that saves its own text colour (a submit link, a phone input in the editor) from imported colour. */
+	private const TEXT_COLOR_GUARD = ':not(.has-text-color)';
 	/** Scoped targets available without a provider-specific DOM grammar. */
 	private const PORTABLE_TARGET = '(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > label| > \.wp-block-button__link(?: > span)?| select)?| \.ssi-source-choice-label--' . self::NODE . ')?';
 
@@ -1198,7 +1198,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				|| ( in_array( substr( $selector, strlen( $scope ) ), array_filter( array( ' .ssi-native-control-shell', ...( $grammar['native_passthrough'] ?? array() ), self::surface( self::SURFACE_FRONT_END )['container_passthrough'][0]['suffix'] ?? '' ) ), true ) && 'display:contents' === $matches[2] );
 		}
 		$unguarded_selector = preg_replace( '/:not\(:has\(\.' . self::NODE . '(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
-		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])', self::SUBMIT_TEXT_COLOR_GUARD ), '', $unguarded_selector );
+		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])', self::TEXT_COLOR_GUARD ), '', $unguarded_selector );
 		if ( ! preg_match( '/^' . $scope_selector . '$/D', $unguarded_selector ) && ! $native_safe ) {
 			return false;
 		}
@@ -1785,17 +1785,22 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					// Core saves a button's text colour on its link as
 					// `has-text-color`; the imported paint of the link and its
 					// caption element is only the fallback for it.
-					$guard = self::SUBMIT_TEXT_COLOR_GUARD;
+					$guard = self::TEXT_COLOR_GUARD;
+				} elseif ( 'color' === $property && str_starts_with( explode( ':', $declaration, 2 )[1], 'inherit' ) ) {
+					// A colour that defers to the parent's paint never overrides
+					// an element's own saved colour: the editor renders every
+					// phone destination class on the block that saves it.
+					$guard = self::TEXT_COLOR_GUARD;
 				}
 				$groups[ $guard ][] = $declaration;
 			}
 			foreach ( $groups as $guard => $group ) {
 				$selector = self::authoritative_presentation_selector( $destination['selector'] );
-				if ( '' !== $guard && ! str_contains( $destination['selector'], 'wp-block-button__link' ) && ! str_ends_with( $destination['selector'], ' .rich-text' ) ) {
+				if ( '' !== $guard && self::TEXT_COLOR_GUARD !== $guard && ! str_contains( $destination['selector'], 'wp-block-button__link' ) && ! str_ends_with( $destination['selector'], ' .rich-text' ) ) {
 					// Wrapper resets must yield too. Keep the provider's wrapper
 					// target intact and exclude only its explicitly styled instance.
 					$selector = preg_replace( '/^(\\.' . self::SCOPE . ')/', '$1:not(:has(' . substr( $destination['selector'], strpos( $destination['selector'], ' ' ) + 1 ) . ':not(' . $guard . ')))', $selector, 1 );
-				} elseif ( self::SUBMIT_TEXT_COLOR_GUARD === $guard && str_ends_with( $selector, ' > .wp-block-button__link > span' ) ) {
+				} elseif ( self::TEXT_COLOR_GUARD === $guard && str_ends_with( $selector, ' > .wp-block-button__link > span' ) ) {
 					$selector = substr( $selector, 0, -strlen( ' > span' ) ) . $guard . ' > span';
 				} else {
 					$selector .= $guard;
