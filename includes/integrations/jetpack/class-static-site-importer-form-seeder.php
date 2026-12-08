@@ -1075,6 +1075,38 @@ class Static_Site_Importer_Form_Seeder {
 		return $field_block;
 	}
 
+	/**
+	 * Save a country-selector phone field's unconditional text colour on its
+	 * `jetpack/phone-input` block, and record that the overlay no longer states
+	 * it (Form_Presentation::native_text_color()).
+	 *
+	 * Jetpack renders that block's colour setting on the phone shell, and the
+	 * shell's country trigger and number input inherit it, so the editor's
+	 * colour control repaints the whole field, prefix included.
+	 *
+	 * No source class is offered for the interaction-state test: every phone
+	 * destination states its paint with `!important` and receives no state
+	 * patch, so a source `:hover`/`:focus` colour never painted the imported
+	 * field, and an inline colour outranks it exactly as the overlay did.
+	 *
+	 * @param array<string,mixed> $field_block Provider field block.
+	 * @return array<string,mixed>
+	 */
+	private static function with_native_phone_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $field_block ): array {
+		$color = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'control', array() );
+		if ( null === $color ) {
+			return $field_block;
+		}
+		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
+			if ( 'jetpack/phone-input' !== ( $inner_block['name'] ?? '' ) ) {
+				continue;
+			}
+			$field_block['innerBlocks'][ $offset ]['attrs']['style']['color']['text'] = $color;
+			$state->native_text_colors[ $control_index ][]                            = 'control';
+		}
+		return $field_block;
+	}
+
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */
 	private static function control_has_responsive_border( array $variants, int $control_index ): bool {
 		foreach ( $variants as $variant ) {
@@ -1125,6 +1157,7 @@ class Static_Site_Importer_Form_Seeder {
 				}
 			}
 			unset( $inner_block );
+			$field_block = self::with_native_phone_color( $state, $control_index, $field_block );
 		}
 		if ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
 			$field_block = self::with_native_label_color( $state, $control_index, $control, $field_block );

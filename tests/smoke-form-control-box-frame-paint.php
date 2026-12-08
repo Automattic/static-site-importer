@@ -131,7 +131,9 @@ $checks['phone shell carries no frame classes']      = 1 !== preg_match( '/jetpa
 $shell_class = $hook_in( $classes( $phone_html, 'jetpack-field__input-phone-wrapper' ), '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--shell-destination-shell$/D' );
 $shell_rules = '' === $shell_class ? '' : $joined( $rules( $css, $shell_class ) );
 $checks['phone shell fills the box']               = str_contains( $shell_rules, 'flex:1 1 auto!important' );
-$checks['country trigger inherits the field text'] = str_contains( $shell_rules, 'color:#eaea9e!important' ) && str_contains( $shell_rules, 'font-size:16px!important' );
+// The field's text colour is the phone input's own setting, which Jetpack
+// renders on the shell; the shell rule carries the rest of its text paint.
+$checks['country trigger inherits the field text'] = 1 === preg_match( '/<div class="jetpack-field__input-phone-wrapper [^"]*\bhas-text-color\b[^"]*" style="color:#eaea9e;/', $phone_html ) && ! str_contains( $shell_rules, 'color:' ) && str_contains( $shell_rules, 'font-size:16px!important' );
 $checks['rendered keeps no marker copies']         = ! str_contains( $rendered, 'ssi-source-box--' ) && ! str_contains( $rendered, 'ssi-source-prefix--' );
 // The source element that held the trigger inside the frame (its inset from
 // the frame edge is class-owned) is the provider prefix's place.

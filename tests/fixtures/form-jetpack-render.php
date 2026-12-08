@@ -71,11 +71,18 @@ function ssi_role_box_esc( string $value ): string {
 
 /** Block-support classes and inline styles Jetpack derives for an inner block. */
 function ssi_role_box_block_support( array $attrs ): array {
-	$style = '';
+	$style   = '';
+	$classes = array();
+	// Core's colour support: a custom text colour is `has-text-color` plus an
+	// inline `color` (wp_apply_colors_support()).
+	if ( is_string( $attrs['style']['color']['text'] ?? null ) ) {
+		$classes[] = 'has-text-color';
+		$style    .= 'color:' . $attrs['style']['color']['text'] . ';';
+	}
 	if ( is_string( $attrs['style']['border']['style'] ?? null ) ) {
 		$style .= 'border-style:' . $attrs['style']['border']['style'] . ';';
 	}
-	return array( 'class' => trim( (string) ( $attrs['className'] ?? '' ) ), 'style' => $style );
+	return array( 'class' => trim( implode( ' ', $classes ) . ' ' . (string) ( $attrs['className'] ?? '' ) ), 'style' => $style );
 }
 
 /** Jetpack's per-field input error region (get_error_div). */
