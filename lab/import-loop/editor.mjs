@@ -220,10 +220,14 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // CSS that outranks block settings (a class rule on the block or on a
         // span inside it) fails here, so the design is not editable even when
         // the editor opens. Text inside a block with its own color setting
-        // keeps that setting. Each block that fails counts once.
+        // keeps that setting. A block with a link color control gets the
+        // color there too, as an owner recoloring its text would: core's
+        // text color never reaches links, which the global link element
+        // (theme.json `elements.link`) paints. Each block that fails counts once.
         await check('editor_block_controls', async () => {
           const picked = await page.evaluate(({ per }) => {
             const { select, dispatch } = window.wp.data;
+            const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
             // The block editor's own tree: in template mode the post's blocks
             // sit under core/post-content, beside the template's inert blocks.
             const be = select('core/block-editor');
@@ -235,7 +239,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const color = `#0b1c${(16 + i).toString(16)}`;
               const style = b.attributes.style || {};
               // As the inspector does: a custom value replaces the block's preset.
-              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
+              const elements = links(b.name) ? { elements: { ...style.elements, link: { ...style.elements?.link, color: { ...style.elements?.link?.color, text: color } } } } : {};
+              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
           }, { per: BLOCK_CONTROL_PROBES });
