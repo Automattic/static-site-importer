@@ -410,6 +410,7 @@
     { "path": "lab/import-loop/tests/doctor.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/list-view.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/structural-measures.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/flake.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/canvas-parity.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/live-restyle.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/editor-smoke.test.mjs", "environment": "node", "reason": "Creates a Studio site with the loop's Studio CLI (studio.sh) and drives the block editor in Chromium; skips only when the Studio CLI is missing. CI runs it with IMPORT_LOOP_EDITOR_SMOKE=require." },
