@@ -421,6 +421,7 @@
           "tests/smoke-woo-product-whole-page.php",
           "tests/smoke-product-page-binding-proof.php",
           "tests/smoke-woo-product-real-materialization.php",
+          "tests/smoke-woo-single-product-template-portable.php",
           "tests/smoke-content-index-products.php",
           "tests/smoke-woo-commerce-catalog-products.php",
           "tests/smoke-woo-product-shared-media-attachments.php",
