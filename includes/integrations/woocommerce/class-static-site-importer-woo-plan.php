@@ -308,7 +308,7 @@ final class Static_Site_Importer_Woo_Plan {
 		preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $markup, $sources );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Compare text in standalone producer consumers too.
 		$text  = html_entity_decode( strip_tags( str_replace( '<', ' <', preg_replace( '/<!--.*?-->/s', ' ', $markup ) ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$words = preg_split( '/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY );
+		$words = preg_split( '/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY ) ?: array();
 		return array_values( array_unique( array_merge( $words, $sources[1] ) ) );
 	}
 

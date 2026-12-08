@@ -369,7 +369,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		}
 		$tags  = new WP_HTML_Tag_Processor( $html );
 		$found = false;
-		while ( $tags->next_tag( 'img' ) ) {
+		while ( $tags->next_tag( array( 'tag_name' => 'img' ) ) ) {
 			if ( ! in_array( self::text( (string) $tags->get_attribute( 'alt' ) ), $labels, true ) ) {
 				return false;
 			}
@@ -388,7 +388,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			return $html;
 		}
 		$tags = new WP_HTML_Tag_Processor( $html );
-		while ( $tags->next_tag( 'a' ) ) {
+		while ( $tags->next_tag( array( 'tag_name' => 'a' ) ) ) {
 			$href = (string) $tags->get_attribute( 'href' );
 			foreach ( $references as $reference ) {
 				if ( str_contains( $href, $reference ) ) {
