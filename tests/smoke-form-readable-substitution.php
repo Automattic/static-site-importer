@@ -235,6 +235,22 @@ $checks['phone popup: field shows its country selector'] = true === ( $phone_fie
 $checks['phone popup: captured listbox panel is dropped'] = ! str_contains( $phone_markup, 'data-blocks-engine-capture-listbox-panel' ) && ! str_contains( $phone_markup, 'country-panel' ) && ! str_contains( $phone_markup, '_option-' );
 $checks['phone popup: no option rows replay'] = ! str_contains( $phone_markup, 'Andorra' ) && ! str_contains( $phone_markup, '+376' ) && ! str_contains( $phone_markup, 'flags/ad.svg' );
 $checks['phone popup: field box stays'] = str_contains( $phone_markup, 'phone-box' );
+
+// The same picker painting only an icon (no country, no dial code) has no
+// selection to carry: the provider field shows its selector without a default
+// country rather than inventing one the source does not show.
+$icon_result      = ( new ArtifactCompiler() )->compile( array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/form-phone-listbox-icon-trigger.html' ) ),
+) )->toArray();
+$icon_plan        = $icon_result['source_reports']['wordpress_site_plan'];
+$icon_declaration = current( array_filter( $icon_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
+$icon_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $icon_declaration['payload']['entities'], $icon_plan ) ) ) )['forms'][0];
+$phone_fields     = array();
+$collect_phone( parse_blocks( $icon_row['block_markup'] ?? '' ) );
+$checks['icon-only phone picker: form maps'] = 'mapped' === $icon_row['status'] && 1 === count( $phone_fields );
+$checks['icon-only phone picker: selector without an invented country'] = true === ( $phone_fields[0]['attrs']['showCountrySelector'] ?? null ) && ! array_key_exists( 'default', $phone_fields[0]['attrs'] ?? array() );
+$checks['icon-only phone picker: captured listbox panel is dropped'] = ! str_contains( $icon_row['block_markup'] ?? '', 'data-blocks-engine-capture-listbox-panel' ) && ! str_contains( $icon_row['block_markup'] ?? '', '_option-' );
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 foreach ( $failures as $failure ) {
 	fwrite( STDERR, 'FAIL: ' . $failure . "\n" );
