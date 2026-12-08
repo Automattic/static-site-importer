@@ -297,7 +297,7 @@ final class Static_Site_Importer_Woo_Plan {
 		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
 		foreach ( $members as $index ) {
 			$name = trim( (string) ( $state['ordered_pages'][ $index ]['product_data']['name'] ?? '' ) );
-			if ( '' !== $name && ( str_contains( $text, $name ) || str_contains( $text, urlencode( $name ) ) || str_contains( $text, rawurlencode( $name ) ) ) ) {
+			if ( '' !== $name && ( str_contains( $text, $name ) || str_contains( $text, rawurlencode( $name ) ) || str_contains( $text, str_replace( '%20', '+', rawurlencode( $name ) ) ) ) ) {
 				return false;
 			}
 		}
