@@ -515,7 +515,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * part references in place. A frame layer stored as a part can hold the
 	 * header reference, and the template still renders that header.
 	 *
-	 * @param array<int,array<string,mixed>> $blocks Parsed template blocks.
+	 * @param array<array-key,array<string,mixed>> $blocks Parsed template blocks.
 	 * @param array<string,string>           $parts  Theme part markup keyed by slug.
 	 * @param array<string,bool>             $seen   Parts already expanded on this path.
 	 * @return list<array<string,mixed>>
