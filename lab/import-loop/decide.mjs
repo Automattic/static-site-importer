@@ -7,9 +7,24 @@ export const toolsFinding = (finding) => finding.measured === false;
 export const TOOLS_LANE = Object.freeze({ repo: 'static-site-importer', path: 'lab/import-loop' });
 // A record a tools reroute filed carries the lane in its reroute scope, so
 // the site's later passes keep cooking it there.
-const toolsRecord = (issue) => {
-  if (issue?.lane === 'tools') return true;
-  try { return JSON.parse(String(issue?.body || '').match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1] || '{}').path === TOOLS_LANE.path; } catch { return false; }
+const recordScope = (issue) => {
+  try { return JSON.parse(String(issue?.body || '').match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1] || '{}'); } catch { return {}; }
+};
+const toolsRecord = (issue) => issue?.lane === 'tools' || recordScope(issue).path === TOOLS_LANE.path;
+// `Decision: check-right` on a tools record (lib.mjs `rerouteOf`): a tools-lane
+// Cook found the check right on the current tools, so the finding goes back to
+// the owner lane for this site. A named target wins; otherwise the original
+// owner issue the tools record was rerouted from (its scope's `from`). Returns
+// null when neither resolves to a loop-owned repository.
+const ownerIssueRepo = (url) => { try { return new URL(url).pathname.split('/')[2] || null; } catch { return null; } };
+export const checkRightTarget = (facts) => {
+  const decided = facts.history?.rerouted;
+  if (!decided?.checkRight || facts.issue?.state !== 'open' || !toolsRecord(facts.issue)) return null;
+  const { note } = decided;
+  if (decided.repo) return facts.repos.includes(decided.repo) ? { repo: decided.repo, note, ...(decided.issue ? { issue: decided.issue } : {}) } : null;
+  const from = recordScope(facts.issue).from;
+  const repo = from && ownerIssueRepo(from);
+  return repo && facts.repos.includes(repo) ? { repo, note, issue: from } : null;
 };
 const toolsLane = (finding, facts) => toolsFinding(finding) || Boolean(facts.path);
 const sameBases = (before, now) => Boolean(before && now && Object.keys(now).length)
@@ -51,7 +66,10 @@ const table = {
     [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
     // The existing issue owns the default. A site-scoped design decision can
     // redirect that issue only when neither higher-priority attribution exists.
-    [(_, f) => f.issue?.state === 'open' && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
+    // A tools-lane Cook's `Decision: check-right` returns a tools record to
+    // the owner lane for this site (checkRightTarget).
+    [(_, f) => checkRightTarget(f), (_, f) => checkRightTarget(f)],
+    [(_, f) => f.issue?.state === 'open' && !f.history?.rerouted?.checkRight && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
     [(_, f) => f.issue, (_, f) => ({ repo: f.issue.repository.name, ...(toolsRecord(f.issue) ? { path: TOOLS_LANE.path } : {}) })],
     [() => true, (finding) => ({ repo: finding.owner_repo })],
   ],

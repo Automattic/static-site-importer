@@ -298,6 +298,25 @@ the corpus replay guards every other site. `Decision: accept` keeps its
 meaning: the output is imperfect and no sound fix exists, and the finding
 stays an exception until guidance arrives.
 
+`Decision: check-right` is the mirror of `check-wrong`. The tools-lane Cook
+prompt for a measured finding (`toolsChoices` in `triage-issues.mjs`) offers
+it when the check measures the finding correctly on the current tools, so the
+occurrences are real import output and nothing is left to change in the loop
+tools. `rerouteOf` reads it as `{ checkRight: true }`, and `cookHistory` takes
+it from a tools-lane Cook note even without a design round. When the issue is
+an open tools record (`path: lab/import-loop` in its reroute scope), triage
+routes the finding back to the owner lane for that site (`checkRightTarget` in
+`decide.mjs`). By default it goes to the original owner issue named by the
+scope's `from`. `Decision: check-right reroute <owner/repo#N>` (or the issue's
+URL, or a repository name) names a different target. The finding is tracked
+on that issue like a named reroute: triage posts the scoped note there and the
+reroute notice on the tools issue, then Cooks it in the owner lane. If the
+target is the owner repository's own record, triage tracks that record
+directly. A named target that is the loop tools themselves falls back to the
+original owner issue. A target outside the loop-owned repositories is ignored,
+and the finding keeps cooking in the tools lane. Guidance on the tools issue, or a merged tools fix
+linking it, clears the decision like any other.
+
 A reroute decision can name an existing issue instead of a repository:
 `Decision: reroute Automattic/static-site-importer#3680` or the issue's URL
 (`rerouteOf` in `lib.mjs`). Triage's `reroute` effect (`triage-issues.mjs`)
