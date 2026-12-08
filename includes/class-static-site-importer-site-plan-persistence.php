@@ -760,6 +760,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( is_wp_error( $references ) ) {
 			return self::failed_receipt_from_error( $state, $references );
 		}
+		foreach ( self::build_host_theme_files( $state ) as $target ) {
+			$state['diagnostics'][] = array(
+				'reason_code' => 'theme_file_build_host_reference',
+				'severity'    => 'error',
+				'source_path' => $target,
+				'detail'      => 'Theme file ' . $target . ' references this site\'s own URL. Export rewrites URLs only in the database, so the theme would point back at the build host.',
+			);
+		}
 		// Receipt-only materialization has no public report projection. Record
 		// ownership without replacing a previous source-of-truth manifest.
 		if ( ! $projects_manifest && Static_Site_Importer_Import_Destination::GENERATED_THEME === ( $state['destination']['mode'] ?? '' ) && is_dir( $state['theme_dir'] ) ) {
@@ -1509,6 +1517,37 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			);
 		}
 		return null;
+	}
+
+	/**
+	 * Written theme files that reference this site's own origin. Theme files
+	 * travel with an exported site unchanged, so every URL in them must be
+	 * portable: a token the theme runtime resolves, a relative path, or a
+	 * dynamic block. Only database content is search-replaced on export.
+	 *
+	 * @param array<mixed> $state Materialization state.
+	 * @return array<int,string> Target paths, in write order.
+	 */
+	public static function build_host_theme_files( array $state ): array {
+		$home = function_exists( 'home_url' ) ? wp_parse_url( home_url() ) : null;
+		$host = is_array( $home ) ? (string) ( $home['host'] ?? '' ) : '';
+		if ( '' === $host ) {
+			return array();
+		}
+		$origin  = preg_quote( $host . ( isset( $home['port'] ) ? ':' . $home['port'] : '' ), '~' );
+		$pattern = '~(?:\\\\?/){2}' . $origin . '(?![\w.-]|:\d)~i';
+		$found   = array();
+		foreach ( $state['applied']['files'] ?? array() as $file ) {
+			$target = (string) ( $file['target_path'] ?? '' );
+			if ( isset( $found[ $target ] ) || ! in_array( strtolower( pathinfo( $target, PATHINFO_EXTENSION ) ), array( 'html', 'json', 'css', 'php', 'js' ), true ) ) {
+				continue;
+			}
+			$content = is_file( $state['theme_dir'] . '/' . $target ) ? file_get_contents( $state['theme_dir'] . '/' . $target ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify journaled materialization outputs.
+			if ( is_string( $content ) && 1 === preg_match( $pattern, $content ) ) {
+				$found[ $target ] = $target;
+			}
+		}
+		return array_values( $found );
 	}
 
 	/** Final invariant over persisted files and posts, including late mutations. */

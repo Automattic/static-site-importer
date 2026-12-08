@@ -138,25 +138,32 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			// and break fragment identities recorded earlier in this import.
 			$bound     = 0;
 			$error     = null;
-			$rewritten = '';
-			$offset    = 0;
-			// A plain loop, not a callback: the match handler writes the
-			// transaction's attachment journal, which must be $state itself.
-			if ( preg_match_all( '/<!--\s+wp:image(\s+\{.*?\})?\s+-->(.*?)<!--\s+\/wp:image\s+-->/s', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
-				foreach ( $matches as $found ) {
-					$match      = array( $found[0][0], $found[1][0], $found[2][0] );
-					$rewritten .= substr( $content, $offset, $found[0][1] - $offset );
-					$rewritten .= null === $error ? self::bind_image_block( $match, $theme_uri, $theme_dir, $state, $attachments, $by_hash, $report, $bound, $error ) : $match[0];
-					$offset     = $found[0][1] + strlen( $found[0][0] );
+			$rewritten = $content;
+			// A page served by a theme template is a theme file. It keeps the
+			// plan's asset tokens and attachment IDs, which the theme runtime
+			// resolves on the serving host. Binding writes this build host's
+			// Media Library URLs, which export never rewrites in theme files.
+			if ( ! isset( $page['served_template'] ) ) {
+				$rewritten = '';
+				$offset    = 0;
+				// A plain loop, not a callback: the match handler writes the
+				// transaction's attachment journal, which must be $state itself.
+				if ( preg_match_all( '/<!--\s+wp:image(\s+\{.*?\})?\s+-->(.*?)<!--\s+\/wp:image\s+-->/s', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
+					foreach ( $matches as $found ) {
+						$match      = array( $found[0][0], $found[1][0], $found[2][0] );
+						$rewritten .= substr( $content, $offset, $found[0][1] - $offset );
+						$rewritten .= null === $error ? self::bind_image_block( $match, $theme_uri, $theme_dir, $state, $attachments, $by_hash, $report, $bound, $error ) : $match[0];
+						$offset     = $found[0][1] + strlen( $found[0][0] );
+					}
 				}
-			}
-			$rewritten .= substr( $content, $offset );
-			if ( $error instanceof WP_Error ) {
-				return $error;
-			}
-			$rewritten = self::bind_referenced_images( $rewritten, $theme_uri, $theme_dir, $state, $attachments, $by_hash, $report, $bound, $error );
-			if ( $error instanceof WP_Error ) {
-				return $error;
+				$rewritten .= substr( $content, $offset );
+				if ( $error instanceof WP_Error ) {
+					return $error;
+				}
+				$rewritten = self::bind_referenced_images( $rewritten, $theme_uri, $theme_dir, $state, $attachments, $by_hash, $report, $bound, $error );
+				if ( $error instanceof WP_Error ) {
+					return $error;
+				}
 			}
 			if ( '' !== $featured_path ) {
 				// Both featured-image handoffs reuse plan attachments before
