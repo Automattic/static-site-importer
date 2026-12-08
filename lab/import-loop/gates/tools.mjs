@@ -16,8 +16,9 @@ import { isEntry } from '../entry.mjs';
 import { TOOLS_LANE } from '../decide.mjs';
 import { isToolsPath, TOOLS_PATHS, underPath as under } from '../tools-paths.mjs';
 
+const importer = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'];
 // The importer's candidate paths, as the corpus and confirm read them.
-const importerPaths = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
+const importerPaths = () => importer().candidate.paths;
 // Why a head is not a tools head, or null when it is: a tools head changes (or
 // renames from) a tools path (repos.json `tools.paths`) and no candidate path.
 // Other paths (docs, tests, the test manifest) do not reach the gate, which
@@ -257,6 +258,11 @@ export async function toolsHead(item, pr, at) {
 export function toolsGateCommand(item, at, studio) {
   const options = { base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli };
   const env = { IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_TOOLS_GATE: fileURLToPath(import.meta.url) };
+  // The contracts CI runs that the repository's verify does not (repos.json
+  // `contracts`), from the trusted tools, on the candidate's root, as the
+  // importer lane's acceptance gate runs them.
+  const contracts = importer().contracts;
+  if (contracts) env.IMPORT_LOOP_TOOLS_CONTRACTS = fileURLToPath(new URL(`../${contracts}`, import.meta.url));
   const args = Object.entries(options).filter(([, value]) => value).map(([key, value]) => {
     const name = `IMPORT_LOOP_TOOLS_${key.replace(/-/g, '_').toUpperCase()}`;
     env[name] = value;
@@ -264,7 +270,7 @@ export function toolsGateCommand(item, at, studio) {
   });
   const command = ['node "$IMPORT_LOOP_TOOLS_GATE" --candidate . --worktree-only', ...args, `--signature ${item.signature}`].join(' ');
   return {
-    repro: `${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`,
+    repro: `${contracts ? 'bash "$IMPORT_LOOP_TOOLS_CONTRACTS" || exit 1; ' : ''}${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`,
     gate_env: Object.entries(env).map(([name, value]) => `${name}=${value}`),
   };
 }
