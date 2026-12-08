@@ -416,6 +416,7 @@
     { "path": "lab/import-loop/tests/editor-smoke.test.mjs", "environment": "node", "reason": "Creates a Studio site with the loop's Studio CLI (studio.sh) and drives the block editor in Chromium; skips only when the Studio CLI is missing. CI runs it with IMPORT_LOOP_EDITOR_SMOKE=require." },
     { "path": "lab/import-loop/tests/progress.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/corpus.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/corpus-recapture.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/workflow-budget.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/confirm-landing.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/gh-retry.test.mjs", "environment": "node" },

@@ -771,6 +771,33 @@ replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
 
+#### Recapture
+
+When a capture client release adds evidence the transformer consumes, the
+frozen captures must be refreshed, or the corpus keeps measuring the old path:
+
+```sh
+node lab/import-loop/corpus.mjs recapture --corpus /data/corpus --sites agency,bolt-lumen --blocks-engine /src/blocks-engine --ssi-zip /tmp/static-site-importer.zip
+```
+
+Recapture captures each site again with the latest released capture client and
+the same arguments as the import step's first pass: both go through
+`capture.sh` (`compare-client.json` `capture_args`, resuming missing routes).
+Sites are captured one at a time. A site whose capture receipt already names
+that client package and `capture_options` is reported `current` and left alone.
+Otherwise the site's previous directory (capture and baseline) is kept beside
+it as `<site>.pre-<old client version>`, and `record` records its baseline
+with the given `--blocks-engine` (use a trunk checkout), SSI release
+(`--ssi-zip`, or the newest release) and `--baseline`, `--importer-source` and
+`--repeat` when given. If the new capture fails or `record` cannot measure all
+of it, the site keeps its previous capture and baseline and is reported
+`failed` with the reason. Stdout is one JSON document: the `client_package`
+used and, per site, `status` (`recaptured`, `current` or `failed`),
+`old_client` and `new_client` versions, and the baseline scores `before` and
+`after` (`cells`, `measured`, `passed`). Any failed site exits 1. `--out`
+keeps each site's capture log and record artifacts. A later `replay` measures
+the new capture with its own client, the one its receipt names.
+
 #### Tools self-repair
 
 A check that cannot measure records its reason as a finding with `measured: false`,

@@ -196,9 +196,89 @@ export async function replayCorpus(mode, args, evaluate) {
   return { blocks_engine_sha: sha, ssi_release: release, sites: results, regressed };
 }
 
+// A baseline's score: its measured and passing cells.
+export function baselineScore(expected) {
+  if (!expected?.cells) return null;
+  return { cells: expected.cells.length, measured: expected.cells.filter(c => c.verified).length, passed: expected.cells.filter(c => c.pass).length };
+}
+const readJson = file => { try { return json(file); } catch { return null; } };
+const clientVersion = capture => readJson(path.join(capture, 'capture-receipt.json'))?.producer?.version || 'unknown';
+
+// The loop's capture (capture.sh): the latest released client with compare-client.json's arguments.
+export const loopCapture = {
+  package: () => checked('bash', [path.join(here, 'capture.sh'), 'package']),
+  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)]).then(out => out.split('\n').at(-1)),
+};
+
+// Recapture corpus sites with the latest released capture client, one at a
+// time, and record their baselines (`record`). The previous site directory
+// stays beside it as <site>.pre-<old client version>. A site whose new capture
+// fails or cannot be fully recorded keeps its previous capture and baseline.
+export async function recaptureCorpus(args, { capture = loopCapture, record = recordArgs => replayCorpus('record', recordArgs) } = {}) {
+  if (!args.corpus || !args['blocks-engine'] || !args.sites) throw new Error('usage: corpus.mjs recapture --corpus <dir> --sites a,b --blocks-engine <dir> [--importer-source <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--out <dir>]');
+  const corpus = path.resolve(args.corpus);
+  const known = json(path.join(here, 'sites.json'));
+  const sites = args.sites.split(',');
+  if (sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown site selection');
+  const client = json(path.join(here, 'compare-client.json'));
+  const pkg = await capture.package();
+  const expectedPath = site => args.baseline ? path.join(path.resolve(args.baseline), `${site}.json`) : path.join(corpus, site, 'expected.json');
+  const results = [];
+  for (const site of sites) {
+    const siteDir = path.join(corpus, site), old = path.join(siteDir, 'capture');
+    const receipt = readJson(path.join(old, 'capture-receipt.json'));
+    const before = readJson(expectedPath(site));
+    const result = { site, url: known[site].url, old_client: fs.existsSync(old) ? clientVersion(old) : null, new_client: null, before: baselineScore(before), after: null };
+    results.push(result);
+    // Already captured by this release with these options: nothing to refresh.
+    if (receipt?.producer?.package === pkg && Object.entries(client.capture_options).every(([k, v]) => receipt.captureOptions?.[k] === v)) {
+      Object.assign(result, { status: 'current', new_client: result.old_client, after: result.before });
+      continue;
+    }
+    const scratch = fs.mkdtempSync(path.join(corpus, `.recapture-${site}-`));
+    const previous = path.join(corpus, `${site}.pre-${result.old_client || 'none'}`);
+    const baselineText = fs.existsSync(expectedPath(site)) ? fs.readFileSync(expectedPath(site), 'utf8') : null;
+    let moved = false, created = false;
+    try {
+      if (fs.existsSync(siteDir) && fs.existsSync(previous)) throw new Error(`${previous} already exists`);
+      const kept = await capture.run(pkg, known[site].url, path.join(scratch, 'capture'));
+      if (!fs.existsSync(path.join(kept, 'capture-receipt.json'))) throw new Error(`the capture client kept no capture for ${known[site].url}`);
+      result.new_client = clientVersion(kept);
+      // The new site directory: the new capture, and the previous directory's other files.
+      if (fs.existsSync(siteDir)) { fs.renameSync(siteDir, previous); moved = true; }
+      fs.mkdirSync(siteDir, { recursive: true }); created = true;
+      if (moved) for (const entry of fs.readdirSync(previous)) if (entry !== 'capture') fs.cpSync(path.join(previous, entry), path.join(siteDir, entry), { recursive: true });
+      fs.renameSync(kept, path.join(siteDir, 'capture'));
+      const recorded = await record({ ...args, sites: site, jobs: '1' });
+      const measured = recorded.sites?.find(s => s.site === site);
+      const written = fs.existsSync(expectedPath(site)) ? fs.readFileSync(expectedPath(site), 'utf8') : null;
+      if (!measured || measured.unmeasured.length || written === null || written === baselineText) throw new Error(`record could not measure the new capture: ${(measured?.unmeasured ?? recorded.unmeasured ?? ['no result']).join('; ') || 'no baseline written'}`);
+      Object.assign(result, { status: 'recaptured', previous: moved ? previous : null, after: baselineScore(JSON.parse(written)) });
+    } catch (error) {
+      // Keep the previous capture and baseline.
+      if (created) fs.rmSync(siteDir, { recursive: true, force: true });
+      if (moved) fs.renameSync(previous, siteDir);
+      if (baselineText === null) fs.rmSync(expectedPath(site), { force: true });
+      else fs.writeFileSync(expectedPath(site), baselineText);
+      Object.assign(result, { status: 'failed', error: error.message, after: result.before });
+    } finally {
+      // The capture log stays under --out; the scratch capture is otherwise dropped.
+      if (args.out) fs.cpSync(scratch, path.join(path.resolve(args.out), `recapture-${site}`), { recursive: true });
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+  return { client_package: pkg, sites: results, failed: results.some(r => r.status === 'failed') };
+}
+
 async function main() {
   const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat'].map(k => [k, { type: 'string' }])) });
   if (positionals[0] === 'tools') throw new Error('Use gates/tools.mjs for tools replay');
+  if (positionals[0] === 'recapture') {
+    const result = await recaptureCorpus(args);
+    console.log(JSON.stringify(result));
+    process.exitCode = result.failed ? 1 : 0;
+    return;
+  }
   const result = await replayCorpus(positionals[0], args);
   console.log(JSON.stringify(result));
   process.exitCode = result.regressed || result.sites.some(s => s.unmeasured.length) ? 1 : 0;
