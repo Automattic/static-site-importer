@@ -1499,9 +1499,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * Move source descriptions into the provider field between label and input.
-	 * The provider helpText renders after the input, so it cannot own this copy.
-	 * A legend naming exactly one field is its caption, not extra group copy.
+	 * Hand source descriptions to the provider field's native help text.
+	 * Jetpack renders a field from its label and input children only, so copy
+	 * nested in the field never reaches the page; its helpText renders after
+	 * the input. A legend naming exactly one field is its caption, not extra
+	 * group copy, when the field can carry the legend's descriptions.
 	 *
 	 * @param array<string,mixed>                  $block Readable block.
 	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
@@ -1540,12 +1542,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					if ( ! $node instanceof DOMElement || null === $node->parentNode ) {
 						continue;
 					}
-					$descriptions[] = array(
-						'name'    => 'core/paragraph',
-						'attrs'   => array( 'className' => $node->getAttribute( 'class' ) ),
-						'wrapper' => 'paragraph',
-						'content' => $node->textContent,
-					);
+					$descriptions[] = array( trim( $node->textContent ), $node->getAttribute( 'class' ) );
 					$node->parentNode->removeChild( $node );
 				}
 				$text   = trim( $doc->textContent );
@@ -1553,12 +1550,14 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				if ( '' !== $marker && str_ends_with( $text, $marker ) ) {
 					$text = trim( substr( $text, 0, -strlen( $marker ) ) );
 				}
-				if ( '' !== $text && trim( (string) ( $control['label'] ?? '' ) ) === $text ) {
-					$consumed['legend']            = true;
-					$state->field_blocks[ $index ] = self::with_legend_caption( $state->field_blocks[ $index ], $html );
-					foreach ( $descriptions as $description ) {
-						self::insert_description( $state->field_blocks[ $index ], $description );
+				$field = $state->field_blocks[ $index ];
+				if ( '' !== $text && trim( (string) ( $control['label'] ?? '' ) ) === $text && ( array() === $descriptions || Static_Site_Importer_Form_Field_Markup::field_block_renders_help_text( $field ) ) ) {
+					$consumed['legend'] = true;
+					$field              = self::with_legend_caption( $field, $html );
+					if ( array() !== $descriptions ) {
+						$field = self::with_help_text( $field, implode( ' ', array_column( $descriptions, 0 ) ), implode( ' ', array_column( $descriptions, 1 ) ) );
 					}
+					$state->field_blocks[ $index ] = $field;
 				}
 			}
 		}
@@ -1618,13 +1617,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$consumed[ $slot ] = true;
 				continue;
 			}
-			self::insert_description( $state->field_blocks[ $index ], array(
-				'name'    => 'core/paragraph',
-				'attrs'   => $child['attrs'] ?? array(),
-				'wrapper' => 'paragraph',
-				'content' => $text,
-			) );
-			$consumed[ $slot ] = true;
+			// The field already carries this copy as helpText; drop the duplicate.
+			$state->field_blocks[ $index ] = self::with_help_text( $field, $text, (string) ( $child['attrs']['className'] ?? '' ) );
+			$consumed[ $slot ]             = true;
 		}
 		return $consumed;
 	}
@@ -1667,15 +1662,25 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return $field;
 	}
 
-	/** Insert visible description copy immediately after the provider caption. */
-	private static function insert_description( array &$field, array $description ): void {
-		foreach ( $field['innerBlocks'] ?? array() as $index => $child ) {
-			if ( self::provider_markup( 'label' ) === ( $child['name'] ?? '' ) ) {
-				array_splice( $field['innerBlocks'], $index + 1, 0, array( $description ) );
-				unset( $field['attrs']['helpText'] );
-				return;
+	/**
+	 * Set the field's native help text and carry the description's classes
+	 * through the runtime's source-help markers.
+	 *
+	 * @param array<string,mixed> $field      Provider field.
+	 * @param string              $text       Description text.
+	 * @param string              $class_name Description classes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_help_text( array $field, string $text, string $class_name ): array {
+		$field['attrs']['helpText'] = $text;
+		$classes                    = (array) preg_split( '/\s+/', (string) ( $field['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		foreach ( (array) preg_split( '/\s+/', $class_name, -1, PREG_SPLIT_NO_EMPTY ) as $source_class ) {
+			if ( 1 === preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $source_class ) ) {
+				$classes[] = 'ssi-source-help--' . $source_class;
 			}
 		}
+		$field['attrs']['className'] = implode( ' ', array_unique( $classes ) );
+		return $field;
 	}
 
 	/**

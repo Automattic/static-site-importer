@@ -759,6 +759,17 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
+	 * Return whether a mapped Jetpack field block ever displays `helpText`.
+	 *
+	 * @param array<string, mixed> $field Provider field block.
+	 * @return bool
+	 */
+	public static function field_block_renders_help_text( array $field ): bool {
+		$name = (string) ( $field['name'] ?? '' );
+		return str_starts_with( $name, 'jetpack/field-' ) && self::provider_renders_help_text( (string) preg_replace( '/^jetpack\/field-|-multiple$/', '', $name ) );
+	}
+
+	/**
 	 * Build the Jetpack submit button block.
 	 *
 	 * @param string $text Submit button label.
