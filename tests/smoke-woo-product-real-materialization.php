@@ -110,11 +110,13 @@ $responsive_small = $plan['assets'][ array_search( $responsive_paths[100], array
 $markup = str_replace( '{{wordpress-site-plan:asset:' . $responsive_original['token'] . '}}', '{{wordpress-site-plan:asset:' . $responsive_small['token'] . '}}', $markup );
 $assert( str_contains( $markup, '{{wordpress-site-plan:asset:' . $responsive_small['token'] . '}}' ), 'Carousel slides and thumbnails use the 100w rendition.' );
 $index = array_search( $source, array_column( $plan['pages'], 'source_path' ), true );
-$plan['pages'][ $index ]['canonical_block_markup'] = $markup;
-$plan['pages'][ $index ]['content_hash'] = hash( 'sha256', $markup );
+// Copy only this page shows keeps its layout a one-off override.
+$own_markup = $markup . '<!-- wp:paragraph --><p>Care instructions</p><!-- /wp:paragraph -->';
+$plan['pages'][ $index ]['canonical_block_markup'] = $own_markup;
+$plan['pages'][ $index ]['content_hash'] = hash( 'sha256', $own_markup );
 // A producer-generated single template is also a pending canonical write.
 $target = 'templates/single-product-' . $product['slug'] . '.html';
-$plan['writes'][] = array( 'kind' => 'theme_template', 'source_path' => $source, 'target_path' => $target, 'reconciliation_identity' => WordPressSitePlan::identity( 'write', $source, $target ), 'payload' => array( 'encoding' => 'utf8', 'data' => $markup ), 'payload_hash' => hash( 'sha256', $markup ) );
+$plan['writes'][] = array( 'kind' => 'theme_template', 'source_path' => $source, 'target_path' => $target, 'reconciliation_identity' => WordPressSitePlan::identity( 'write', $source, $target ), 'payload' => array( 'encoding' => 'utf8', 'data' => $own_markup ), 'payload_hash' => hash( 'sha256', $own_markup ) );
 $other_index = array_search( $other_source, array_column( $plan['pages'], 'source_path' ), true );
 $other_candidate = $plan['pages'][ $other_index ]['whole_page_candidates'][0];
 $other_markup = $markup . '<!-- wp:paragraph --><p>Other product details</p><!-- /wp:paragraph -->';

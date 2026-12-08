@@ -427,19 +427,24 @@ foreach ( array( 'leaking layout first' => array( true, false ), 'every layout l
 // as its alt text; the description is split across list items with bullets;
 // a section is labelled with the product name; share links embed the product's
 // own URL and name. A catalog-only product renders through the same default.
+// A third page renders the same design in another capture geometry without the
+// share control; the default serves it too. A fourth page adds a section of
+// its own, so it keeps its per-product override.
 $neutral_rows      = array();
 $neutral_documents = array();
 foreach ( array(
-	'field-boots' => array( 'Field Boots', '12.50', array( 'Leather upper', 'Steel toe cap', 'Padded collar' ) ),
-	'work-gloves' => array( 'Work Gloves', '4.20', array( 'Nitrile palm', 'Knitted cuff' ) ),
-) as $slug => list( $name, $price, $features ) ) {
+	'field-boots' => array( 'Field Boots', '12.50', array( 'Leather upper', 'Steel toe cap', 'Padded collar' ), '' ),
+	'work-gloves' => array( 'Work Gloves', '4.20', array( 'Nitrile palm', 'Knitted cuff' ), '' ),
+	'hard-hat'    => array( 'Hard Hat', '9.00', array( 'Vented shell' ), 'variant' ),
+	'hi-vis-vest' => array( 'Hi Vis Vest', '6.75', array( 'Reflective tape' ), 'own-section' ),
+) as $slug => list( $name, $price, $features, $kind ) ) {
 	$url   = 'https://shop.example/product-page/' . $slug;
 	$items = '';
 	foreach ( $features as $feature ) {
 		$items .= '<!-- wp:group {"tagName":"li","className":"feature"} --><li class="wp-block-group feature"><!-- wp:paragraph --><p><mark class="copy">' . $feature . '</mark></p><!-- /wp:paragraph --></li><!-- /wp:group -->';
 	}
 	$body = '<!-- wp:group {"tagName":"section","className":"product-detail","metadata":{"name":"' . $name . '"}} --><section class="wp-block-group product-detail">'
-		. '<!-- wp:group {"className":"media-frame"} --><div class="wp-block-group media-frame">'
+		. ( 'variant' === $kind ? '<!-- wp:group {"className":"media-frame media-frame-geometry-2"} --><div class="wp-block-group media-frame media-frame-geometry-2">' : '<!-- wp:group {"className":"media-frame"} --><div class="wp-block-group media-frame">' )
 		. '<!-- wp:group {"className":"photo-crop"} --><div class="wp-block-group photo-crop"><!-- wp:image {"className":"photo"} --><figure class="wp-block-image photo"><img src="https://example.org/media/' . $slug . '-crop-545.avif" alt="' . $name . '" style="object-fit:cover;width:545px;height:385px"/></figure><!-- /wp:image --></div><!-- /wp:group -->'
 		. '<!-- wp:group {"className":"zoom-button"} --><div class="wp-block-group zoom-button"><!-- wp:image --><figure class="wp-block-image"><img src="https://example.org/media/zoom.svg" alt=""/></figure><!-- /wp:image --></div><!-- /wp:group -->'
 		. '</div><!-- /wp:group -->'
@@ -447,16 +452,17 @@ foreach ( array(
 		. '<!-- wp:paragraph --><p>&pound;' . $price . '</p><!-- /wp:paragraph -->'
 		. '<!-- wp:group {"className":"details"} --><div class="wp-block-group details"><!-- wp:group {"className":"spacer"} --><div class="wp-block-group spacer"></div><!-- /wp:group -->'
 		. '<!-- wp:group {"tagName":"ul","className":"feature-list"} --><ul class="wp-block-group feature-list">' . $items . '</ul><!-- /wp:group --></div><!-- /wp:group -->'
-		. '<!-- wp:paragraph {"className":"share"} --><p class="share"><a href="https://share.example/sharer?u=' . rawurlencode( $url ) . '&amp;title=' . urlencode( $name ) . '" target="_blank"><img src="https://example.org/media/share.svg" alt=""/></a></p><!-- /wp:paragraph -->'
+		. ( 'variant' === $kind ? '' : '<!-- wp:paragraph {"className":"share"} --><p class="share"><a href="https://share.example/sharer?u=' . rawurlencode( $url ) . '&amp;title=' . urlencode( $name ) . '" target="_blank"><img src="https://example.org/media/share.svg" alt=""/></a></p><!-- /wp:paragraph -->' )
+		. ( 'own-section' === $kind ? '<!-- wp:heading --><h2 class="wp-block-heading">Sizing guide</h2><!-- /wp:heading -->' : '' )
 		. '</section><!-- /wp:group -->';
 	$neutral_rows[]      = array_merge( $row, array( 'id' => $slug, 'slug' => $slug, 'name' => $name, 'regular_price' => $price, 'url' => $url, 'description' => '• ' . implode( ' • ', $features ), 'source_path' => 'website/product-page/' . $slug . '/index.html', 'source_route' => '/product-page/' . $slug ) );
 	$neutral_documents[] = array( 'source_path' => 'website/product-page/' . $slug . '/index.html', 'route' => array( 'path' => '/product-page/' . $slug ), 'reconciliation_identity' => $slug, 'post_type' => 'page', 'resolved_block_markup' => $body );
 }
 $neutral_rows[] = array_merge( $row, array( 'id' => 'clear-goggles', 'slug' => 'clear-goggles', 'name' => 'Clear Goggles', 'source_path' => 'website/shop/index.html', 'source_route' => '/products/clear-goggles' ) );
-unset( $neutral_rows[2]['whole_page_candidate'] );
+unset( $neutral_rows[4]['whole_page_candidate'] );
 $neutral_documents = WholePageCandidates::attach( $neutral_documents, array( array( 'kind' => 'entity_collection', 'reconciliation_identity' => 'declaration-products', 'payload' => array( 'entities' => $neutral_rows ) ) ), array() );
 $neutral_seeded    = Static_Site_Importer_Woo_Product_Seeder::seed( array( 'products' => $neutral_rows ), array( 'declaration_reconciliation_identity' => 'declaration-products', 'whole_page_documents' => Static_Site_Importer_Whole_Page_Handoff::documents( $neutral_documents ) ) );
-$assert( 2 === count( $neutral_seeded['whole_page_results'] ), 'shared design: captured product pages hand off' );
+$assert( 4 === count( $neutral_seeded['whole_page_results'] ), 'shared design: captured product pages hand off' );
 // The catalog photo is the seeded attachment, not the page's cropped rendition.
 foreach ( $neutral_seeded['whole_page_results'] as &$result ) {
 	$photo                  = 'https://example.org/media/' . $result['product_data']['slug'] . '.webp';
@@ -475,6 +481,9 @@ foreach ( array( 'wp:post-title', 'wp:woocommerce/product-price', 'wp:woocommerc
 foreach ( array( 'Field Boots', 'Field+Boots', 'field-boots', 'Leather upper', 'crop-545', 'Work Gloves', 'work-gloves', 'Nitrile palm' ) as $needle ) {
 	$assert( ! str_contains( $shared, $needle ), 'shared design: default template carries no product content: ' . $needle );
 }
+$written = array_map( 'basename', glob( $probe['theme_dir'] . '/templates/*.html' ) );
+sort( $written );
+$assert( array( 'single-product-hi-vis-vest.html', 'single-product.html' ) === $written, 'shared design: only the page with a section of its own keeps an override: ' . implode( ', ', $written ) );
 foreach ( glob( $probe['theme_dir'] . '/templates/*.html' ) as $file ) { unlink( $file ); }
 rmdir( $probe['theme_dir'] . '/templates' );
 rmdir( $probe['theme_dir'] );
