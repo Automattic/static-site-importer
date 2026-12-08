@@ -347,7 +347,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * cart, checkout or account page) in a captured product's document context:
 	 * its root classes, stylesheets and scripts. The theme scopes the source
 	 * design, chrome included, to captured documents; store views share the
-	 * product design. The lowest-ID captured product is the representative.
+	 * product design. A product whose source route still names a captured page
+	 * (a seeded product that took over that page's route) is served in that
+	 * page's context. Otherwise the lowest-ID captured product is the
+	 * representative, or, when no product is captured, the source page of the
+	 * lowest-ID product that has one.
 	 *
 	 * @param mixed $id Default document ID.
 	 */
@@ -360,7 +364,14 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			return $id;
 		}
 		// The theme asks once per document-scoped hook; resolve once per request.
+		static $source_pages   = array();
 		static $representative = null;
+		if ( is_singular( 'product' ) ) {
+			$source_pages[ $id ] ??= self::source_page_document( $id );
+			if ( 0 !== $source_pages[ $id ] ) {
+				return $source_pages[ $id ];
+			}
+		}
 		if ( null === $representative ) {
 			$captured       = get_posts(
 				array(
@@ -375,8 +386,69 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 				)
 			);
 			$representative = empty( $captured ) ? 0 : (int) $captured[0];
+			if ( 0 === $representative ) {
+				$products = get_posts(
+					array(
+						'post_type'      => 'product',
+						'post_status'    => 'publish',
+						'posts_per_page' => -1,
+						'orderby'        => 'ID',
+						'order'          => 'ASC',
+						'fields'         => 'ids',
+						'meta_key'       => '_static_site_importer_source_route', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Seeded product source route lookup.
+						'meta_compare'   => 'EXISTS',
+					)
+				);
+				foreach ( $products as $product ) {
+					$source_pages[ (int) $product ] ??= self::source_page_document( (int) $product );
+					if ( 0 !== $source_pages[ (int) $product ] ) {
+						$representative = $source_pages[ (int) $product ];
+						break;
+					}
+				}
+			}
 		}
 		return 0 === $representative ? $id : $representative;
+	}
+
+	/**
+	 * The published imported page captured at a product's source route, or 0.
+	 *
+	 * Pages record the public source path of their captured document
+	 * (`catalog/widget/index.html`); seeded products record the route the
+	 * catalog named (`/catalog/widget`). Both name the same served route once
+	 * the directory default document is dropped.
+	 */
+	private static function source_page_document( int $product ): int {
+		$route = get_post_meta( $product, '_static_site_importer_source_route', true );
+		$route = is_string( $route ) ? trim( (string) preg_replace( '#(^|/)index\.html?$#i', '', trim( $route, '/' ) ), '/' ) : '';
+		if ( '' === $route ) {
+			return 0;
+		}
+		$route = (string) preg_replace( '#\.html?$#i', '', $route );
+		$pages = get_posts(
+			array(
+				'post_type'      => 'page',
+				'post_status'    => 'publish',
+				'posts_per_page' => 1,
+				'orderby'        => 'ID',
+				'order'          => 'ASC',
+				'fields'         => 'ids',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Imported document identity lookup.
+				'meta_query'     => array(
+					array(
+						'key'     => '_static_site_importer_source_route',
+						'value'   => array( $route, $route . '/index.html', $route . '/index.htm', $route . '.html', $route . '.htm' ),
+						'compare' => 'IN',
+					),
+					array(
+						'key'     => '_blocks_engine_reconciliation_identity',
+						'compare' => 'EXISTS',
+					),
+				),
+			)
+		);
+		return empty( $pages ) ? 0 : (int) $pages[0];
 	}
 
 	/**
