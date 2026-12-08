@@ -104,20 +104,41 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * country picker the provider field consumes (is_provider_auxiliary_button()).
 	 *
 	 * Jetpack renders no selected country without a `default`, and its editor
-	 * fills in its own default country whenever the selector is on. The source
-	 * states no country code the provider can read, so the field keeps the
-	 * provider's default: the saved block then renders the selector the editor
-	 * shows.
+	 * fills in its own default country whenever the selector is on. A source
+	 * picker that paints a selection (a dial code or flag caption) states no
+	 * country code the provider can read, so the field keeps the provider's
+	 * default: the saved block then renders the selector the editor shows.
+	 * A picker that paints only an icon has selected no country; a default
+	 * would add a flag and dial code the source does not show, and preset the
+	 * number's country for every visitor, so the field gets none.
 	 *
-	 * @param array<string,mixed> $attrs Telephone field attributes.
+	 * @param array<string,mixed> $attrs   Telephone field attributes.
+	 * @param array<string,mixed> $trigger The consumed source picker control.
 	 * @return array<string,mixed>
 	 */
-	public static function with_country_selector( array $attrs ): array {
+	public static function with_country_selector( array $attrs, array $trigger = array() ): array {
 		$attrs['showCountrySelector'] = true;
-		if ( '' === trim( (string) ( $attrs['default'] ?? '' ) ) ) {
+		if ( '' === trim( (string) ( $attrs['default'] ?? '' ) ) && self::paints_caption( $trigger ) ) {
 			$attrs['default'] = self::PROVIDER_DEFAULT_COUNTRY;
 		}
 		return $attrs;
+	}
+
+	/**
+	 * Whether a source button paints a caption. Blocks Engine publishes
+	 * `visible_text` when the painted caption differs from the accessible name;
+	 * otherwise `text` is the caption only when no authored name (`label`)
+	 * replaced it: a named control with neither paints only its icon.
+	 *
+	 * @param array<string,mixed> $control Source control metadata.
+	 */
+	private static function paints_caption( array $control ): bool {
+		if ( '' !== Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['visible_text'] ?? null ) ) ) {
+			return true;
+		}
+		$name = isset( $control['label'] ) && is_scalar( $control['label'] ) ? trim( (string) $control['label'] ) : '';
+		$text = isset( $control['text'] ) && is_scalar( $control['text'] ) ? trim( (string) $control['text'] ) : '';
+		return '' !== $text && $text !== $name;
 	}
 
 	/**
