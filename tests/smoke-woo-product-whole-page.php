@@ -378,6 +378,49 @@ foreach ( array( 'single-image-duplicates' => array( 'cup', 'plate' ), 'same-lay
 	rmdir( $probe['theme_dir'] . '/templates' );
 	rmdir( $probe['theme_dir'] );
 }
+// The default single-product template serves every other product, including
+// catalog-only products with no captured page. A one-off layout that still
+// names its own product (an unbound photo alt or share link) must not become
+// it, or another product renders that product's photo and description.
+foreach ( array( 'leaking layout first' => array( true, false ), 'every layout leaks' => array( true, true ) ) as $case => $leaks ) {
+	$rows      = array();
+	$documents = array();
+	foreach ( array( 'field-boots' => 'Field Boots', 'work-gloves' => 'Work Gloves' ) as $slug => $name ) {
+		$leak    = $leaks[ count( $rows ) ];
+		$product = array_merge( $row, array( 'id' => $slug, 'slug' => $slug, 'name' => $name, 'description' => 'Catalog copy for ' . $slug . '.', 'source_path' => 'website/product-page/' . $slug . '/index.html', 'source_route' => '/product-page/' . $slug ) );
+		$body    = '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">' . $name . '</h1><!-- /wp:heading -->'
+			. '<!-- wp:paragraph --><p>' . $slug . ' layout</p><!-- /wp:paragraph -->';
+		if ( $leak ) {
+			$body .= '<!-- wp:image --><figure class="wp-block-image"><img src="https://example.org/media/' . $slug . '-side.jpg" alt="' . $name . '"/></figure><!-- /wp:image -->'
+				. '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Rendered copy for ' . $slug . '</li><!-- /wp:list-item --></ul><!-- /wp:list -->'
+				. '<!-- wp:paragraph --><p><a href="https://share.example/?text=' . rawurlencode( $name ) . '">Share</a></p><!-- /wp:paragraph -->';
+		}
+		$documents[] = array( 'source_path' => $product['source_path'], 'route' => array( 'path' => $product['source_route'] ), 'reconciliation_identity' => $slug, 'post_type' => 'page', 'resolved_block_markup' => $body );
+		$rows[]      = $product;
+	}
+	// A catalog-only product has no captured page; it renders through single-product.
+	$rows[]    = array_merge( $row, array( 'id' => 'clear-goggles', 'slug' => 'clear-goggles', 'name' => 'Clear Goggles', 'source_path' => 'website/shop/index.html', 'source_route' => '/products/clear-goggles' ) );
+	unset( $rows[2]['whole_page_candidate'] );
+	$documents = WholePageCandidates::attach( $documents, array( array( 'kind' => 'entity_collection', 'reconciliation_identity' => 'declaration-products', 'payload' => array( 'entities' => $rows ) ) ), array() );
+	$seeded    = Static_Site_Importer_Woo_Product_Seeder::seed( array( 'products' => $rows ), array( 'declaration_reconciliation_identity' => 'declaration-products', 'whole_page_documents' => Static_Site_Importer_Whole_Page_Handoff::documents( $documents ) ) );
+	$assert( 2 === count( $seeded['whole_page_results'] ), $case . ': only captured product pages hand off' );
+	$probe = array( 'resolved' => array( 'writes' => array() ), 'args' => array( 'whole_page_provider_results' => $seeded['whole_page_results'] ), 'ordered_pages' => $documents, 'diagnostics' => array(), 'source_route_aliases' => array(), 'applied' => array( 'runtime_declarations' => array( 'entity_bindings' => array() ) ), 'theme_dir' => sys_get_temp_dir() . '/ssi-neutral-' . uniqid() );
+	$args  = array( &$probe );
+	$assert( true === $apply->invokeArgs( null, $args ), $case . ': commits' );
+	$default = $probe['theme_dir'] . '/templates/single-product.html';
+	$assert( is_file( $probe['theme_dir'] . '/templates/single-product-field-boots.html' ), $case . ': layout naming its product keeps its own template' );
+	if ( $leaks[1] ) {
+		$assert( ! is_file( $default ), $case . ': no product-specific layout becomes the default template' );
+		$assert( is_file( $probe['theme_dir'] . '/templates/single-product-work-gloves.html' ), $case . ': every leaking layout keeps its own template' );
+	} else {
+		$shared = (string) file_get_contents( $default );
+		$assert( str_contains( $shared, 'work-gloves layout' ) && str_contains( $shared, 'wp:post-title' ), $case . ': product-neutral layout becomes the default template' );
+		$assert( ! str_contains( $shared, 'Field Boots' ) && ! str_contains( $shared, 'field-boots' ), $case . ': default template carries no other product content' );
+	}
+	foreach ( glob( $probe['theme_dir'] . '/templates/*.html' ) as $file ) { unlink( $file ); }
+	rmdir( $probe['theme_dir'] . '/templates' );
+	rmdir( $probe['theme_dir'] );
+}
 unset( $row['whole_page_candidate'] );
 $row['slug'] = 'translated-mug';
 $row['description'] = 'Normal description';
