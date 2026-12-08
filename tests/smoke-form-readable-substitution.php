@@ -209,6 +209,35 @@ $checks['captured sibling cell labels: producer lowers them to labelling paragra
 $checks['captured sibling cell labels: form maps'] = 'mapped' === $captured_row['status'];
 $checks['captured sibling cell labels: one label per field'] = array( 'Name', 'Email', 'Fields marked * are required' ) === $cells_labels;
 $checks['captured sibling cell labels: no paragraph copy of a field label'] = ! str_contains( $captured_markup, 'blocksEngineLabelFor' ) && ! str_contains( $captured_markup, 'id="name-label"' ) && ! str_contains( $captured_markup, 'id="email-label"' );
+// The label moves into its provider field, but its cell is still an item of
+// the row's layout: its own box (here a per-device margin that spaces the
+// stacked rows on a phone) keeps applying, so the emptied cell stays.
+$label_box_result      = ( new ArtifactCompiler() )->compile( array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/form-sibling-cell-label-box.html' ) ),
+) )->toArray();
+$label_box_plan        = $label_box_result['source_reports']['wordpress_site_plan'];
+$label_box_declaration = current( array_filter( $label_box_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
+$label_box_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $label_box_declaration['payload']['entities'], $label_box_plan ) ) ) )['forms'][0];
+$label_box_blocks      = parse_blocks( $label_box_row['block_markup'] ?? '' );
+$cells_labels          = array();
+$collect_labels( $label_box_blocks );
+$label_box_cells = array();
+$collect_cells   = static function ( array $blocks ) use ( &$collect_cells, &$label_box_cells ): void {
+	foreach ( $blocks as $block ) {
+		$device = $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['data-blocks-engine-capture-device-inline'] ?? '';
+		if ( 'core/group' === $block['blockName'] && str_contains( $device, 'grid-row:3 / span 1' ) ) {
+			$label_box_cells[] = $block;
+		}
+		$collect_cells( $block['innerBlocks'] );
+	}
+};
+$collect_cells( $label_box_blocks );
+$checks['label cell box: form maps'] = 'mapped' === $label_box_row['status'];
+$checks['label cell box: one label per field'] = array( 'First name', 'Last name' ) === $cells_labels;
+$checks['label cell box: emptied label cell keeps its per-device row spacing'] = 1 === count( $label_box_cells )
+	&& str_contains( $label_box_cells[0]['attrs']['metadata']['blocksEngineRuntimeAttributes']['data-blocks-engine-capture-device-inline'], 'margin-top:var(--row-spacing,24px)' )
+	&& array() === $label_box_cells[0]['innerBlocks'];
 // A provider phone field renders its own country selector: the captured
 // listbox trigger it consumes takes the captured listbox panel it opens with
 // it, so the hidden option rows never replay as form copy.
