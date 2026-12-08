@@ -1,0 +1,17 @@
+{
+  "schema": "homeboy/command-result/v3",
+  "command": "agent-task",
+  "operation": "review",
+  "success": true,
+  "exit_code": 0,
+  "status": "succeeded",
+  "data": {
+    "run_id": "wf-import-findings-loop-c74ac757232e-cook-i1-n0-a1",
+    "review_form": {
+      "completion": "incomplete",
+      "incomplete_reason": "The check measures the finding correctly on the current tools; nothing is left to change in lab/import-loop.",
+      "summary": "Decision: check-right reroute Automattic/blocks-engine#6126 — the remaining list-view nesting is real group nesting (9 and 12 levels) from the wrapper collapse that issue tracks.",
+      "what_changed": []
+    }
+  }
+}

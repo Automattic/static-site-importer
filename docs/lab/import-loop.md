@@ -435,6 +435,34 @@ pass; it does not recreate missing historical GitHub state or build gates.
 It starts the next pass until no blocker is left with an issue to work on,
 the blockers are unchanged for 3 passes, or 60 passes have run.
 
+### The `cook_note` step: `cook-note.mjs`
+
+The loop keeps its own decision record. Homeboy no longer posts a note when a
+Cook ends, so after the `cook` step (every Cook item: plain, design, tools-lane
+and rework Cooks) `cook_note` posts one note per Cook that ended without a pull
+request, on the Cook's task (the issue, or the pull request a rework worked):
+
+```text
+<!-- import-loop:cook-note <cook_id> -->
+<the Cook's review summary>
+```
+
+The summary is `.data.review_form.summary` from `homeboy agent-task review
+<cook_id>` (its `incomplete_reason` when it has none), so a Cook's
+`Decision: accept`, `reroute`, `check-wrong` and `check-right` lines land on
+the issue verbatim. The step reads the Cook ids from `homeboy runs show
+<instance>` and their tasks from `triage.json` `cook_items`, and skips a Cook
+that published a pull request or was superseded by an active Cook. Before
+posting it looks for a trusted note already keyed by that Cook id, the loop's
+or Homeboy's, so a rerun posts nothing new.
+
+This note is the record `cookHistory` (decisions, failed counts, design
+scopes), `triage-history.mjs` (`stoppedCook` and `guidanceAfterStop`) and the
+supervisor's guidance check read. They take it exactly like the
+`<!-- homeboy:key=agent-task-note:<cook_id> -->` notes Homeboy posted before,
+keyed by the same Cook id (`isCookNote` and `cookKey` in `lib.mjs`), and keep
+reading those older notes as history.
+
 ### The `import` step: `import-step.sh`
 
 `lab/import-loop/import-step.sh` is the automated loop's `import` step (`loop.json`). It captures and re-imports in one command into a Studio site. It needs `curl`, `unzip`, `jq` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`).
@@ -524,7 +552,7 @@ npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `cook_note`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 
