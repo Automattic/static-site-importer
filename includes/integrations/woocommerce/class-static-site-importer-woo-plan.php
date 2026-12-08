@@ -240,9 +240,12 @@ final class Static_Site_Importer_Woo_Plan {
 	 * capture never visited renders in the site's own chrome. That default
 	 * serves other products, so a layout that still names one of its own
 	 * products literally (an unbound image alt, description or share link)
-	 * never becomes it. Every other repeated layout becomes one assignable
-	 * custom template. Only the other one-off layouts keep their per-product
-	 * override.
+	 * never becomes it. A one-off layout that is product neutral too and
+	 * shows nothing the default lacks is a rendition of the same design
+	 * (capture geometry, carousel anchors, content-length controls), so the
+	 * default serves its product as well. Every other repeated layout becomes
+	 * one assignable custom template. Only the other one-off layouts keep
+	 * their per-product override.
 	 */
 	public static function share_product_templates( array &$state ) {
 		$groups    = array();
@@ -265,6 +268,15 @@ final class Static_Site_Importer_Woo_Plan {
 				break;
 			}
 		}
+		if ( null !== $default ) {
+			$shown = self::shown_content( $documents[ $default ] );
+			foreach ( $groups as $hash => $members ) {
+				if ( $default !== $hash && 1 === count( $members ) && ! array_diff( self::shown_content( $documents[ $hash ] ), $shown ) && self::is_product_neutral( $state, $members, $documents[ $hash ] ) ) {
+					$groups[ $default ] = array_merge( $groups[ $default ], $members );
+					unset( $groups[ $hash ] );
+				}
+			}
+		}
 		$layout = 1;
 		foreach ( $groups as $hash => $members ) {
 			if ( $default === $hash ) {
@@ -285,6 +297,21 @@ final class Static_Site_Importer_Woo_Plan {
 		return true;
 	}
 
+
+	/**
+	 * Words and image sources a served document shows outside its bound
+	 * product fields, which render as self-closing blocks.
+	 *
+	 * @return string[]
+	 */
+	private static function shown_content( string $markup ): array {
+		preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $markup, $sources );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Compare text in standalone producer consumers too.
+		$text  = html_entity_decode( strip_tags( str_replace( '<', ' <', preg_replace( '/<!--.*?-->/s', ' ', $markup ) ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$words = preg_split( '/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY );
+		$words = false === $words ? array() : $words;
+		return array_values( array_unique( array_merge( $words, $sources[1] ) ) );
+	}
 
 	/**
 	 * Whether a bound document carries none of its products' own names, so it
