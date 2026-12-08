@@ -29,6 +29,7 @@
         "lib"
       ]
     },
+    "contracts": "gates/static-site-importer-contracts.sh",
     "branch": "main",
     "stage": "import"
   },

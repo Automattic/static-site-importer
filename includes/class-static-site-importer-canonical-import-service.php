@@ -1151,9 +1151,14 @@ class Static_Site_Importer_Canonical_Import_Service {
 					// Keep the quality verdict together even when other detail exhausts the shared budget.
 					$quality_verdict = array_intersect_key( $value, array_flip( array( 'quality_pass', 'pass', 'fail_import', 'failure_reasons', 'quality_errors' ) ) );
 					unset( $value['quality_errors'] );
-					if ( 'import_report_summary' === $key && is_array( $value['block_theme_scorecard'] ?? null ) ) {
-						$verdict['block_theme_scorecard'] = $value['block_theme_scorecard'];
-						unset( $value['block_theme_scorecard'] );
+					if ( 'import_report_summary' === $key ) {
+						// Scalar counters and scorecard summaries are fixed-size verdicts hosts read by key.
+						foreach ( $value as $field => $item ) {
+							if ( is_scalar( $item ) || null === $item || ( is_array( $item ) && str_ends_with( (string) $field, '_scorecard' ) ) ) {
+								$verdict[ $field ] = $item;
+								unset( $value[ $field ] );
+							}
+						}
 					}
 				}
 				// Paths are executable handles for CLI callers, not display snippets.

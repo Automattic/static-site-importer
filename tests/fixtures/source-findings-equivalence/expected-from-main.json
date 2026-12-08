@@ -1173,29 +1173,14 @@
             }
         },
         "inline_compact_summary": {
-            "block_theme_scorecard": {
-                "gating": false,
-                "status": "not_measured",
-                "check_count": 0,
-                "failing_checks": []
-            },
             "schema": "static-site-importer/import-metrics/v1",
             "version": 1,
             "report_version": 0,
             "status": "completed",
             "theme_slug": "",
             "entry_file": "",
-            "compiler": {
-                "available": true,
-                "fragment_count": 0,
-                "plan_available": true,
-                "page_count": 2,
-                "block_count": 4,
-                "diagnostic_count": 0
-            },
             "quality_pass": true,
             "fail_import": false,
-            "failure_reasons": [],
             "fallback_count": 0,
             "unsupported_fallback_count": 0,
             "accepted_preserved_runtime_island_count": 0,
@@ -1204,7 +1189,6 @@
             "core_html_block_count": 0,
             "raw_html_companion_block_count": 0,
             "freeform_block_count": 0,
-            "invalid_block_count": 0,
             "invalid_block_document_count": 0,
             "gutenberg_save_validation": "unverified",
             "image_missing_source_count": 0,
@@ -1217,6 +1201,33 @@
             "visual_parity_failure_count": 0,
             "source_document_count": 2,
             "unresolved_link_count": 0,
+            "diagnostic_count": 14,
+            "loss_count": 12,
+            "omitted_page_count": 0,
+            "non_public_theme_file_count": null,
+            "literal_preset_color_count": 0,
+            "empty_asset_count": 0,
+            "unreferenced_engine_class_count": 0,
+            "unnamed_preset_count": 0,
+            "duplicate_preset_name_count": 0,
+            "unused_runtime_file_count": null,
+            "bootstrap_unit_without_feature_count": 0,
+            "engine_class_token_share": 0.4706,
+            "block_theme_scorecard": {
+                "gating": false,
+                "status": "not_measured",
+                "check_count": 0,
+                "failing_checks": []
+            },
+            "compiler": {
+                "available": true,
+                "fragment_count": 0,
+                "plan_available": true,
+                "page_count": 2,
+                "block_count": 4,
+                "diagnostic_count": 0
+            },
+            "failure_reasons": [],
             "commerce": [],
             "commerce_context": [],
             "plugin_materialization": [],
@@ -1302,7 +1313,6 @@
                 "status": "requires_external_render_check",
                 "owner": "benchmark_harness"
             },
-            "diagnostic_count": 14,
             "diagnostic_summary": {
                 "total": 14,
                 "error": 2,
@@ -1330,7 +1340,6 @@
                 "unsupported_loss": 0,
                 "importer_materialization_bug": 0
             },
-            "loss_count": 12,
             "loss_counts": {
                 "page_compile_omitted": 0,
                 "degraded_unit": 5,
@@ -1338,71 +1347,100 @@
                 "unsupported_loss": 0,
                 "importer_materialization_bug": 0
             },
-            "omitted_page_count": 0,
             "warning_summaries": [
                 {
-                    "id": "diag-003-data-liberation-agent-route_capture_degraded-websiteabouthtml",
                     "type": "data-liberation-agent",
                     "loss_class": "degraded_unit",
                     "source": "website/about.html",
                     "message": "mobile/screenshot-scrolled: screenshot timeout"
                 },
                 {
-                    "id": "diag-005-data-liberation-agent-route_path_collision-httpsexampletestahtml",
                     "type": "data-liberation-agent",
                     "loss_class": "omitted_unit",
                     "source": "https://example.test/a.html",
                     "message": "two routes export to a.html"
                 },
                 {
-                    "id": "diag-006-data-liberation-agent-route_off_origin-httpselsewheretestx",
                     "type": "data-liberation-agent",
                     "loss_class": "omitted_unit",
                     "source": "https://elsewhere.test/x/",
                     "message": "route resolves off the capture origin"
                 },
                 {
-                    "id": "diag-008-data-liberation-agent-route_capture_skipped_budget-httpsexampletestarchivepage-9",
                     "type": "data-liberation-agent",
                     "loss_class": "omitted_unit",
                     "source": "https://example.test/archive/page-9/",
                     "message": "capture budget exhausted"
                 },
                 {
-                    "id": "diag-009-data-liberation-agent-asset_exceeds_file_limit-websiteassetstourmp4",
                     "type": "data-liberation-agent",
                     "loss_class": "omitted_unit",
                     "source": "website/assets/tour.mp4",
                     "message": "asset exceeds the per-file limit"
                 },
                 {
-                    "id": "diag-010-data-liberation-agent-stylesheet_unparseable-websiteassetssitecss",
                     "type": "data-liberation-agent",
                     "loss_class": "degraded_unit",
                     "source": "website/assets/site.css",
                     "message": "stylesheet could not be parsed"
                 },
                 {
-                    "id": "diag-011-data-liberation-agent-native_timeline_unproven-websitemotionindexhtml",
                     "type": "data-liberation-agent",
                     "loss_class": "degraded_unit",
                     "source": "website/motion/index.html",
                     "message": "timeline not proven native"
                 },
                 {
-                    "id": "diag-012-data-liberation-agent-disclosure_unrestored-websitefaqindexhtml",
                     "type": "data-liberation-agent",
                     "loss_class": "degraded_unit",
                     "source": "website/faq/index.html",
                     "message": "disclosure state not restored"
                 },
                 {
-                    "id": "diag-013-data-liberation-agent-a_future_capture_code-httpsexampletest",
                     "type": "data-liberation-agent",
                     "loss_class": "degraded_unit",
-                    "source": "https://example.test/"
+                    "source": "https://example.test/",
+                    "message": "a code the importer does not register"
+                },
+                {
+                    "type": "data-liberation-agent",
+                    "loss_class": "omitted_unit",
+                    "source": "https://example.test/slow/",
+                    "message": "desktop/goto: Navigation timeout"
                 }
-            ]
+            ],
+            "error_summaries": [
+                {
+                    "id": "diag-004-data-liberation-agent-route_export_failed-httpsexampletestpricing",
+                    "type": "data-liberation-agent",
+                    "loss_class": "omitted_unit",
+                    "source": "https://example.test/pricing/",
+                    "message": "cannot export Pricing"
+                },
+                {
+                    "id": "diag-007-data-liberation-agent-route_profile_uncaptured-httpsexampletest",
+                    "type": "data-liberation-agent",
+                    "loss_class": "omitted_unit",
+                    "source": "https://example.test/",
+                    "message": "no tablet document"
+                }
+            ],
+            "diagnostics": [
+                {
+                    "id": "diag-001-import_diagnostic-import_diagnostic-",
+                    "code": "wordpress_site_plan_shell_retained_incomplete",
+                    "severity": "info",
+                    "category": "import_quality",
+                    "loss_class": "native_conversion",
+                    "diagnostic_class": "native_conversion",
+                    "acceptability": "acceptable_conversion",
+                    "reason_code": "import_diagnostic",
+                    "suggested_repair_class": "inspect_import_diagnostic",
+                    "repair_class": "inspect_import_diagnostic",
+                    "source_diagnostic": []
+                }
+            ],
+            "quality_errors": []
         }
     },
     "attributes": {

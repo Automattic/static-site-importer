@@ -40,6 +40,7 @@ for (const [name, change, expected] of [
   ['an owner Tagline the import preserved', (s) => { s.wordpress.blogdescription = 'Owner words'; s.import.site_identity.blogdescription = { status: 'preserved_owner_value', source: 'front_page_title' }; }, []],
   // Page identity.
   ['a page title other than the plan names it', (s) => { post(s, 29).post_title = 'About'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/about/' }]],
+  ['a plan title that encodes the saved title as HTML', (s) => { s.import.plan_pages[3].title = 'Wheels &amp; Tyres'; }, []],
   ['a titled front page saved as Home', (s) => { post(s, 28).post_title = 'Home'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/' }]],
   ['a page slug WordPress made unique', (s) => { post(s, 31).post_name = 'cart-2'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
   // WordPress stores a non-ASCII slug percent-encoded and lowercase
