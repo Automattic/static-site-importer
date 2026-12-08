@@ -18,7 +18,7 @@ import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDi
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
-import { issueEffects, evidenceText, designChoices } from './triage-issues.mjs';
+import { issueEffects, evidenceText, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 
@@ -213,6 +213,7 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     ...(tools && measuredTarget(item) ? [
       `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. This finding is measured, and it was rerouted here because the check measures it wrongly: show that the check is wrong and fix the measurement, not the import.`,
       '- The tools verify gate re-evaluates the existing served pass (no re-import) with your tools. It passes only when that re-evaluation changes or removes this finding (fewer occurrences, less excess, or gone) and leaves every other finding and coverage entry unchanged, and the frozen corpus imports compare the same under base and candidate checks. Say in your summary which evidence shows the old measurement was wrong and what the corrected check reports.',
+      ...toolsChoices(repos),
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
     ] : tools ? [
       `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. Fix the check so it can measure; do not suppress the finding. A genuinely inapplicable check must record the structural reason in coverage.`,

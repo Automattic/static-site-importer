@@ -251,23 +251,42 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
 // merged tools fix linking the original then lifts its exception (TOOLS_FIX).
 // `Decision: accept` keeps meaning the output is imperfect and no sound fix
 // exists.
-const DECISION_TARGET = /Decision:\W*reroute\W+(?:to\W+)?((?:https?:\/\/github\.com\/)?[\w./-]+(?:#\d+)?)/i;
+//
+// `Decision: check-right` is its mirror: a tools-lane Cook finding the check
+// correct on the current tools, so the finding is real output. It returns the
+// finding to the owner lane for that site: `{ checkRight: true }` names no
+// target, and triage resolves it to the original owner issue in the tools
+// issue's reroute scope (decide.mjs). `Decision: check-right reroute <repo or
+// issue>` names the target instead, parsed like a reroute's; a target naming
+// the loop tools themselves is ignored.
+const TARGET = '((?:https?:\\/\\/github\\.com\\/)?[\\w./-]+(?:#\\d+)?)';
+const DECISION_TARGET = new RegExp(`Decision:\\W*reroute\\W+(?:to\\W+)?${TARGET}`, 'i');
 const DECISION_CHECK_WRONG = /Decision:\W*check-wrong\b/i;
+const DECISION_CHECK_RIGHT = new RegExp(`Decision:\\W*check-right\\b(?:[\\s\`*_:,;—–-]*reroute\\W+(?:to\\W+)?${TARGET})?`, 'i');
 export const checkWrong = (body) => !DECISION_TARGET.test(String(body)) && DECISION_CHECK_WRONG.test(String(body));
-export const rerouteOf = (body) => {
-  const target = String(body).match(DECISION_TARGET)?.[1].replace(/[./]+$/, '');
-  if (!target) return checkWrong(body) ? { ...TOOLS_LANE } : null;
+export const checkRight = (body) => !DECISION_TARGET.test(String(body)) && DECISION_CHECK_RIGHT.test(String(body));
+const targetOf = (target) => {
   const ref = target.match(/^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+)(?:#|\/issues\/)(\d+)$/i);
   if (ref) return { repo: ref[2], issue: `https://github.com/${ref[1]}/${ref[2]}/issues/${ref[3]}` };
   if (/(?:^|\/)import-loop$/.test(target)) return { ...TOOLS_LANE };
   return { repo: target.replace(/#\d+$/, '').split('/').pop() };
+};
+export const rerouteOf = (body) => {
+  const target = String(body).match(DECISION_TARGET)?.[1].replace(/[./]+$/, '');
+  if (target) return targetOf(target);
+  if (checkRight(body)) {
+    const named = String(body).match(DECISION_CHECK_RIGHT)[1]?.replace(/[./]+$/, '');
+    const parsed = named ? targetOf(named) : null;
+    return { ...(parsed && !parsed.path ? parsed : {}), checkRight: true };
+  }
+  return checkWrong(body) ? { ...TOOLS_LANE } : null;
 };
 // The cause a reroute decision gives: its first sentence after the target,
 // normalized, or '' when it gives none. Repository-only reroutes in one pass
 // with the same target, stage and cause file one issue.
 export const rerouteCause = (note) => {
   const text = String(note || '');
-  const decision = checkWrong(text) ? DECISION_CHECK_WRONG : DECISION_TARGET;
+  const decision = checkWrong(text) ? DECISION_CHECK_WRONG : checkRight(text) ? DECISION_CHECK_RIGHT : DECISION_TARGET;
   const start = text.search(decision);
   if (start < 0) return '';
   const rest = text.slice(start).replace(decision, '');
@@ -398,6 +417,9 @@ export const cookHistory = (comments, site, contains = null) => {
         const target = rerouteOf(body);
         if (target) rerouted = { ...target, note: body };
       }
+      // A tools-lane Cook (no design round) that found the check right hands
+      // the finding back to its owner lane (decide.mjs resolves the target).
+      else if (!scope && checkRight(body)) rerouted = { ...rerouteOf(body), note: body };
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
