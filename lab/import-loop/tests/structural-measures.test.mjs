@@ -29,7 +29,7 @@ const asFinding = (found) => ({ occurrences: [{ route: '/', width: 1440, evidenc
 const table = [
   { check: 'block_nesting_deep', measure: (b) => finding('block_nesting_deep', b), before: page(16, 20), after: page(12, 20), value: 17, limit: 10 },
   { check: 'block_wrapper_heavy', measure: (b) => finding('block_wrapper_heavy', b), before: page(10, 2, 20), after: page(6, 2, 20), value: 30 / 23, limit: 1.1 },
-  { check: 'editor_list_view', measure: listView, before: page(14, 5), after: page(11, 5), value: (15 - 8) / 8 + (14 / 20 - 0.5) / 0.5, limit: 0 },
+  { check: 'editor_list_view', measure: listView, before: page(14, 5), after: page(11, 5), value: (14 - 8) / 8 + (14 / 20 - 0.5) / 0.5, limit: 0 },
 ];
 
 for (const row of table) {
@@ -54,13 +54,14 @@ test('block_wrapper_heavy measures groups per leaf against the 1.1 threshold', (
 
 test('editor_list_view records depth and group share in its evidence and message', () => {
   const failure = listViewFailure(page(14, 5));
-  assert.equal(failure.evidence.depth, 15);
+  assert.equal(failure.evidence.depth, 14);
+  assert.equal(failure.evidence.block_depth, 15);
   assert.equal(failure.evidence.group_share, 0.7);
-  assert.match(failure.message, /depth 15 \(limit 8\), group share 0\.7 \(limit 0\.5\)/);
+  assert.match(failure.message, /depth 14 \(limit 8\), group share 0\.7 \(limit 0\.5\)/);
 });
 
 test('the thresholds are unchanged: shallow or group-light routes do not fail', () => {
-  assert.equal(listViewFailure(page(7, 0)), null, 'depth 8 is at the limit');
+  assert.equal(listViewFailure(page(8, 0)), null, 'eight group levels is at the limit');
   assert.equal(listViewFailure(page(14, 15)), null, 'half groups or fewer passes');
   assert.equal(listViewFailure([]), null);
   assert.equal(finding('block_nesting_deep', page(9, 20)), null, 'depth 10 is at the limit');
