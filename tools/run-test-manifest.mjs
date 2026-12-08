@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url"
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const manifestPath = resolve(root, "test-manifest.json")
-const homeboyPath = resolve(root, "homeboy.json")
 const args = new Set(process.argv.slice(2))
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
 const environments = new Set(["standalone-php", "wordpress-runtime", "node", "browser-wp-codebox", "operator-only"])
@@ -27,7 +26,7 @@ function run() {
   const selectedEnvironments = args.has("--all")
     ? environments
     : new Set(["standalone-php", "node"])
-  const selected = manifest.tests.filter((test) => selectedEnvironments.has(test.environment))
+  const selected = expandManifestTests(manifest.tests).filter((test) => selectedEnvironments.has(test.environment))
   if (selected.some((test) => test.environment === "standalone-php")) {
     execFileSync("bash", [resolve(root, "tools/prepare-wordpress-core-fixture.sh")], { cwd: root, stdio: "inherit", env: process.env })
     process.env.STATIC_SITE_IMPORTER_WP_ROOT ||= resolve(root, "vendor/wordpress-core")
@@ -55,7 +54,7 @@ function run() {
   }
 
   for (const environment of environments) {
-    const count = manifest.tests.filter((test) => test.environment === environment).length
+    const count = expandManifestTests(manifest.tests).filter((test) => test.environment === environment).length
     const selectedCount = selected.filter((test) => test.environment === environment).length
     console.log(`${environment}: ${selectedCount ? `selected ${selectedCount}` : `skipped ${count}`}`)
   }
@@ -81,7 +80,7 @@ export function commandFor(test) {
   return ["node", test.path]
 }
 
-export function validateManifest(candidate = manifest) {
+export function validateManifest(candidate = manifest, directory = root) {
   if (candidate.schema !== "static-site-importer/test-manifest/v1") fail("unexpected manifest schema")
   const declared = new Set()
   for (const test of candidate.tests) {
@@ -89,24 +88,67 @@ export function validateManifest(candidate = manifest) {
       fail(`command for ${test.path} must be a non-empty array of non-empty strings`)
     }
     if (!environments.has(test.environment)) fail(`unknown environment for ${test.path}: ${test.environment}`)
+    if (isPattern(test.path)) {
+      validatePattern(test)
+      const expanded = expandPattern(test.path, directory)
+      if (!expanded.length) fail(`declared test pattern matches no file: ${test.path}`)
+      for (const path of expanded) {
+        if (declared.has(path)) fail(`test is declared more than once: ${path}`)
+        declared.add(path)
+      }
+      continue
+    }
     if (declared.has(test.path)) fail(`test is declared more than once: ${test.path}`)
-    if (!existsSync(resolve(root, test.path))) fail(`declared test does not exist: ${test.path}`)
+    if (!existsSync(resolve(directory, test.path))) fail(`declared test does not exist: ${test.path}`)
     declared.add(test.path)
   }
 
-  const executable = discoverExecutableTests()
+  const executable = discoverExecutableTests(directory)
   const exclusions = Object.keys(candidate.exclusions || {})
   for (const path of executable) {
     if (!declared.has(path) && !exclusions.some((pattern) => matches(pattern, path))) fail(`undeclared executable test: ${path}`)
   }
 
-  const homeboy = JSON.parse(readFileSync(homeboyPath, "utf8"))
+  const homeboy = JSON.parse(readFileSync(resolve(directory, "homeboy.json"), "utf8"))
   const declaredStandalone = [...(homeboy.extensions?.wordpress?.settings?.standalone_php_test_paths ?? [])].sort()
-  const projected = candidate.tests
+  const projected = expandManifestTests(candidate.tests, directory)
     .filter((test) => test.environment === "standalone-php")
     .map((test) => test.path)
     .sort()
   if (JSON.stringify(declaredStandalone) !== JSON.stringify(projected)) fail("homeboy.json standalone_php_test_paths is not the standalone PHP projection of test-manifest.json")
+}
+
+// A pattern entry (`lab/import-loop/tests/*.test.mjs`) stands for every file its
+// single `*` matches within one directory; each match runs with the entry's environment.
+export function expandManifestTests(tests, directory = root) {
+  return tests.flatMap((test) => isPattern(test.path)
+    ? expandPattern(test.path, directory).map((path) => ({ ...test, path }))
+    : [test])
+}
+
+function isPattern(path) {
+  return path.includes("*")
+}
+
+function validatePattern(test) {
+  const slash = test.path.lastIndexOf("/")
+  const name = test.path.slice(slash + 1)
+  if (test.path.slice(0, slash + 1).includes("*") || (name.match(/\*/g) || []).length !== 1) {
+    fail(`test pattern must use a single * in its file name, matched within one directory: ${test.path}`)
+  }
+  if ("command" in test) fail(`test pattern cannot declare an explicit command: ${test.path}`)
+}
+
+function expandPattern(pattern, directory = root) {
+  const slash = pattern.lastIndexOf("/")
+  const folder = pattern.slice(0, slash + 1)
+  const [prefix, suffix] = pattern.slice(slash + 1).split("*")
+  const absolute = resolve(directory, folder || ".")
+  if (!existsSync(absolute)) return []
+  return readdirSync(absolute, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.length >= prefix.length + suffix.length && entry.name.startsWith(prefix) && entry.name.endsWith(suffix))
+    .map((entry) => folder + entry.name)
+    .sort()
 }
 
 export function discoverExecutableTests(directory = root) {

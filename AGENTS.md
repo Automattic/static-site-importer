@@ -46,7 +46,7 @@ Quality gates are report-only. Never make a quality finding reject a materialize
 - Write the test first; it must fail on the bug and pass on the fix.
 - Go through the public interface (ability, CLI, REST, public entry classes).
 - Use real files and real parsers; mock only network or paid services.
-- Declare every new test in `test-manifest.json`; add `standalone-php` tests to `homeboy.json` `standalone_php_test_paths` too.
+- Declare every new test in `test-manifest.json` (a pattern entry such as `lab/import-loop/tests/*.test.mjs` already covers its directory); add `standalone-php` tests to `homeboy.json` `standalone_php_test_paths` too.
 - Register every new `WP_Error`/`throw` in `includes/` in `tests/fixtures/error-classification.json`.
 
 ## From a loop finding to a fix
