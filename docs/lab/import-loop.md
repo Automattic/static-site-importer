@@ -478,7 +478,7 @@ deterministic. The step writes `failure.json`, prints
 `{ "imported": false, "failure": "<pass>-import-failure/failure.json", ... }`
 and exits 0, so Homeboy stops retrying. `evaluate` runs only on
 `imported: true`, so it and the steps after it are skipped. The
-`import_failed` step routes the failure, and `score` records it.
+`import_failed` step routes and Cooks the failure, and `score` records it.
 
 Every import that succeeds appends its inputs to `<runs>/<site>-imports.jsonl`
 (`<site>` is the slug without its `-s<N>` chain suffix). When a newer client
@@ -506,13 +506,57 @@ then:
    rule. An open issue is tracked. A closed issue whose merged fix the failing
    inputs don't contain yet is tracked as `awaiting_release` (`unreleasedFix`).
    Any other closed issue is reopened with an `import-loop:import-failed` note.
-4. Writes `<pass>-import-failure/import-failed.json`. `score.mjs` copies it
-   onto the scoreboard line as `import_failed`
+4. Cooks the failure in the issue's repository, the way triage Cooks findings
+   (`import-failed-cook.mjs`):
+   - It freezes the failing inputs under
+     `<runs>/<site>-import-failed/<signature>/`: the capture (`capture/`), the
+     Static Site Importer release zip (`static-site-importer.zip`) and the
+     Blocks Engine transformer the import ran (`engine/php-transformer`), with
+     `inputs.json` naming them and the issue. A later pass with the same
+     signature on the same open issue reuses them, even when it failed on a
+     newer capture or release. A reopened or newly filed issue freezes again.
+   - It reads the issue's Cook history (filtered issue comments and the Cook
+     notes on its linked pull requests, `cookHistory`) and decides through
+     `decide.mjs` with the same Cook cap (`--cook-cap`, default 2) and design
+     rounds (`--design-rounds`, default 2) as findings. A design round posts
+     the design notice and its Cook gets the design choices. An exception posts
+     the cap notice and Cooks nothing. An open linked fix that still fails the
+     frozen import is refuted: a rework note is posted and its Cook continues
+     on that branch with the repro as a verify gate. An open fix that is not
+     refuted Cooks nothing; confirm judges it. A closed issue awaiting release
+     Cooks nothing.
+   - It queues one Cook item in the issue's repository with a repro gate
+     (`<pass>-import-failure/<signature>.repro.sh`). From Cook's worktree root
+     the gate merges the worktree onto the commit the failing import ran for
+     that repository (the transformer commit for Blocks Engine, the release's
+     commit for the importer, `measuredBases`) with `gates/merge-onto.sh`, lays
+     the candidate over the frozen inputs as confirm does (the candidate
+     `php-transformer` in the release's vendor slot, or the importer's
+     `candidate.paths` as `SSI_SOURCE` on the frozen transformer), and
+     re-imports the frozen capture with `gates/reimport.sh`. It passes only
+     when the import succeeds and the site serves, so it fails on the Cook's
+     base. Its gate inputs (and the agent's provider evidence, under the same
+     ids) are `import-failed-gate`, `import-loop-tools`, `studio-cli`,
+     `capture`, `ssi-zip` and `transformer`. A repository the frozen re-import
+     cannot run (the capture client) or one without a measured commit waits.
+5. Writes `<pass>-import-failure/import-failed.json` (with the decision and the
+   frozen directory under `cook`) and `<pass>-import-failure/triage.json`, a
+   triage-shaped record of the tracked failure (`check: import_failed`, no
+   cells, the frozen inputs as `reimport` and `transformer`). The step output
+   carries `cook_items`, `cook_count`, `tracked` and `triage_path`.
+   `score.mjs` copies the record onto the scoreboard line as `import_failed`
    (`signature`, `owner_repo`, `issue_url`, `subject`, `culprit`, `inputs`), and
    the status page names the issue.
 
+The `cook_import_failed` step Cooks each item like the `cook` step. Then
+`confirm_import_failed` runs `confirm.mjs` on that `triage.json`: each linked
+fix is merged onto the same commit and re-imported on the frozen inputs
+(`importAtHead` in `lib.mjs`), confirmed when it imports and serves, and landed
+through the normal path (the corpus status and `homeboy agent-task ship`). The
+supervisor keeps waiting on the issue until the landed fix closes it.
+
 Add `--dry-run` to `route` to bisect and print the decision without GitHub
-writes.
+writes or head re-imports.
 
 The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import-step.sh` again:
 
@@ -524,7 +568,7 @@ npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `cook_import_failed`, `confirm_import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above), `cook_import_failed` when it queued a Cook and `confirm_import_failed` when it tracks the failure; `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 
@@ -663,7 +707,7 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   triage confirms it and lands it through `confirm.mjs` and
   `homeboy agent-task ship`, the same landing path as every fix. This happens
   once per fix head; without such a fix the chain stays stopped;
-- waits on the issue a deterministic import failure was routed to (the last
+- waits on the issue a deterministic import failure was routed to, whose fix the pass Cooks (the last
   scoreboard line's `import_failed`). It relaunches only when that issue closes
   or gets guidance, a merged loop tools fix links it, the capture client is
   released, or the importer is released. An unrelated loop tools change or a

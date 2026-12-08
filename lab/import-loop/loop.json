@@ -125,7 +125,70 @@
           "route",
           "--failure", "{{steps.import.output/failure}}",
           "--runs", "{{inputs.runs_dir}}",
-          "--blocks-engine", "{{inputs.blocks_engine}}"
+          "--blocks-engine", "{{inputs.blocks_engine}}",
+          "--cook-placement", "{{inputs.cook_placement}}"
+        ]
+      }
+    },
+    {
+      "id": "cook_import_failed",
+      "needs": ["import_failed"],
+      "timeout": "8h",
+      "when": {
+        "step": "import_failed",
+        "output": "/cook_count",
+        "gt": 0
+      },
+      "foreach": "{{steps.import_failed.output/cook_items}}",
+      "join": {
+        "min_succeeded": 0
+      },
+      "cook": {
+        "repo": "{{item.repo}}",
+        "task-url": "{{item.task_url}}",
+        "prompt": "{{item.prompt}}",
+        "repro": "{{item.repro}}",
+        "verify": "{{item.verify}}",
+        "placement": "{{item.placement}}",
+        "priority": "{{inputs.cook_priority}}",
+        "model": "{{inputs.cook_model}}",
+        "acknowledge-model-override": true,
+        "max-attempts": 2,
+        "baseline-policy": "require-pass",
+        "provider-evidence": "{{item.provider_evidence}}",
+        "gate-input": "{{item.gate_inputs}}",
+        "gate-env": "{{item.gate_env}}",
+        "gate-toolchain": [
+          "node",
+          "php"
+        ],
+        "publish-incomplete-draft": true,
+        "timeout-ms": 2400000,
+        "gate-timeout-seconds": "5400"
+      }
+    },
+    {
+      "id": "confirm_import_failed",
+      "needs": ["cook_import_failed"],
+      "always": true,
+      "timeout": "3h",
+      "when": {
+        "step": "import_failed",
+        "output": "/tracked",
+        "equals": true
+      },
+      "retry": { "max": 2, "on": ["failed", "timed_out"], "backoff": "2m" },
+      "exec": {
+        "program": "node",
+        "cwd": "{{steps.tools.output/dir}}",
+        "args": [
+          "confirm.mjs",
+          "--triage", "{{steps.import_failed.output/triage_path}}",
+          "--blocks-engine", "{{inputs.blocks_engine}}",
+          "--work", "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-confirm/import-failed",
+          "--merge", "1",
+          "--corpus", "{{inputs.corpus}}",
+          "--corpus-sites", "{{inputs.corpus_sites}}"
         ]
       }
     },
@@ -379,7 +442,8 @@
       "needs": [
         "confirm",
         "confirm_uncooked",
-        "import_failed"
+        "import_failed",
+        "confirm_import_failed"
       ],
       "always": true,
       "capacity": "none",

@@ -606,6 +606,15 @@ export function cellsAtHead(item, pr, at) {
   return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'imported' }));
 }
 
+// A tracked import failure's fix (import-failed-cook.mjs) on a pull request
+// merged onto its base, re-imported once on the frozen failing inputs
+// (`at.reimport`, `at.transformer`). Returns {exit: 'imported'} when the site
+// imports and serves, else {exit: 'import_failed', reason}.
+export function importAtHead(item, pr, at) {
+  const site = served(mergedHead(item, pr, at), at);
+  return site instanceof Error ? { exit: 'import_failed', reason: site.message } : { exit: 'imported' };
+}
+
 // Restyles outside `item`'s scope on a pull request merged onto its base: its
 // whole import against the pass's evaluation at that trunk, on every route.
 // Returns {exit, report}; exit 0 means none, 2 means it could not be compared.
