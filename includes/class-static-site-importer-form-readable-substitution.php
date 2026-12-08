@@ -1673,8 +1673,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 */
 	private static function with_help_text( array $field, string $text, string $class_name ): array {
 		$field['attrs']['helpText'] = $text;
-		$classes                    = (array) preg_split( '/\s+/', (string) ( $field['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
-		foreach ( (array) preg_split( '/\s+/', $class_name, -1, PREG_SPLIT_NO_EMPTY ) as $source_class ) {
+		$classes                    = preg_split( '/\s+/', (string) ( $field['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY ) ?: array();
+		foreach ( preg_split( '/\s+/', $class_name, -1, PREG_SPLIT_NO_EMPTY ) ?: array() as $source_class ) {
 			if ( 1 === preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $source_class ) ) {
 				$classes[] = 'ssi-source-help--' . $source_class;
 			}
