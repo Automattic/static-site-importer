@@ -16,17 +16,27 @@
 // the excess `progress.mjs` scores, before the route stops failing (#3689).
 export const LIST_VIEW = { depth: 8, group_share: 0.5 };
 const round = (n) => Math.round(n * 10000) / 10000;
+// `depth` is group nesting: the most core/group blocks on one root-to-leaf
+// path. The deepest block's depth counted the leaf a wrapper stack ends in
+// (nine groups around an image read 10) and any non-group nesting as group
+// levels (#3700); that plain depth stays as `block_depth`. The chain runs to
+// the deepest block on the path with the most groups.
 export function listViewEvidence(blocks) {
+  const levels = [];
   let at = 0;
-  for (let i = 1; i < blocks.length; i++) if (blocks[i].depth > blocks[at].depth) at = i;
+  for (let i = 0; i < blocks.length; i++) {
+    const parent = blocks[i].parent;
+    levels[i] = (parent >= 0 && parent < i ? levels[parent] : 0) + (blocks[i].name === 'core/group' ? 1 : 0);
+    if (levels[i] > levels[at] || (levels[i] === levels[at] && blocks[i].depth > blocks[at].depth)) at = i;
+  }
   const chain = [];
   for (let i = at; i >= 0; i = blocks[i].parent) {
     const { name, className, anchor } = blocks[i];
     chain.unshift({ name, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}) });
   }
-  const groups = blocks.filter((b) => b.name === 'core/group').length, depth = blocks[at].depth, group_share = round(groups / blocks.length);
+  const groups = blocks.filter((b) => b.name === 'core/group').length, depth = levels[at], block_depth = blocks[at].depth, group_share = round(groups / blocks.length);
   const value = round(Math.max(0, (depth - LIST_VIEW.depth) / LIST_VIEW.depth) + Math.max(0, (group_share - LIST_VIEW.group_share) / LIST_VIEW.group_share));
-  return { groups, blocks: blocks.length, depth, group_share, threshold: LIST_VIEW, chain, measure: { value, limit: 0 } };
+  return { groups, blocks: blocks.length, depth, block_depth, group_share, threshold: LIST_VIEW, chain, measure: { value, limit: 0 } };
 }
 
 // The failing route's evidence, or null when List View is not dominated by
