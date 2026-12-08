@@ -341,6 +341,67 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return false;
 	}
 
+	/**
+	 * Text of a block tree with block boundaries as word breaks, so copy split
+	 * across sibling blocks reads as one passage.
+	 */
+	private static function block_text( array $node ): string {
+		if ( empty( $node['innerBlocks'] ) ) {
+			return self::text( (string) ( $node['innerHTML'] ?? '' ) );
+		}
+		$parts = array();
+		$index = 0;
+		foreach ( $node['innerContent'] ?? array() as $content ) {
+			$parts[] = null === $content ? self::block_text( $node['innerBlocks'][ $index++ ] ?? array() ) : self::text( $content );
+		}
+		return trim( preg_replace( '/\s+/u', ' ', implode( ' ', $parts ) ) );
+	}
+
+	/** Compare passages without list-marker glyphs that rendered lists draw as bullets. */
+	private static function passage( string $text ): string {
+		return trim( preg_replace( '/\s+/u', ' ', preg_replace( '/[\x{2022}\x{2023}\x{2043}\x{25AA}\x{25CF}\x{25E6}\x{00B7}]/u', ' ', $text ) ) );
+	}
+
+	/** Markup that shows only the product's own photo: every image is labelled with the product and there is no text. */
+	private static function labelled_photo( string $html, array $labels ): bool {
+		if ( ! $labels || '' !== self::text( $html ) ) {
+			return false;
+		}
+		$tags  = new WP_HTML_Tag_Processor( $html );
+		$found = false;
+		while ( $tags->next_tag( 'img' ) ) {
+			if ( ! in_array( self::text( (string) $tags->get_attribute( 'alt' ) ), $labels, true ) ) {
+				return false;
+			}
+			$found = true;
+		}
+		return $found;
+	}
+
+	/**
+	 * A link that embeds the product's own source URL (a share or intent
+	 * link) acts on that one product. No block binds it to the current
+	 * product, so it keeps its content but no longer links.
+	 */
+	private static function unlink_product_references( string $html, array $references ): string {
+		if ( ! $references || ! str_contains( $html, 'href' ) ) {
+			return $html;
+		}
+		$tags = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( 'a' ) ) {
+			$href = (string) $tags->get_attribute( 'href' );
+			foreach ( $references as $reference ) {
+				if ( str_contains( $href, $reference ) ) {
+					foreach ( array( 'href', 'target', 'rel' ) as $attribute ) {
+						$tags->remove_attribute( $attribute );
+					}
+					break;
+				}
+			}
+		}
+		return $tags->get_updated_html();
+	}
+
 	/** Bind only fields backed by the admitted producer row. */
 	public static function bind_document( string $markup, array $product, ?array &$presentations = null, array $image_identities = array(), array $undisplayed_images = array() ): string {
 		$identity = static function ( string $url ) use ( $image_identities ): string {
@@ -402,14 +463,44 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			}
 		};
 		$select( $blocks );
-		$visit = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $has_gallery, &$presentations, $images, $identity ): ?array {
-			if ( ( $has_gallery || null !== $gallery_path ) && ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) ) {
-				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', serialize_block( $node ), $sources );
-				if ( $sources[1] && ! array_diff( array_map( $identity, $sources[1] ), $images ) ) {
+		// A product photo the page shows in another rendition than the catalog
+		// image is the image labelled with the product itself. Each text-free
+		// region showing only that photo hosts the live gallery.
+		$labels      = array_values( array_unique( array_filter( array( self::text( (string) ( $product['image_alt'] ?? '' ) ), self::text( (string) ( $product['name'] ?? '' ) ) ) ) ) );
+		$photo_paths = array();
+		if ( ! $has_gallery && null === $gallery_path ) {
+			$photos = static function ( array $nodes, string $parent_path = '' ) use ( &$photos, &$photo_paths, $labels ): void {
+				foreach ( $nodes as $index => $node ) {
+					$path = $parent_path . '/' . $index;
+					if ( null === $node['blockName'] || self::hidden_root( $node ) || self::lightbox_root( $node ) ) {
+						continue;
+					}
+					if ( self::labelled_photo( serialize_block( $node ), $labels ) ) {
+						$photo_paths[ $path ] = true;
+						continue;
+					}
+					$photos( $node['innerBlocks'] ?? array(), $path );
+				}
+			};
+			$photos( $blocks );
+		}
+		$references = array();
+		foreach ( array( (string) ( $product['url'] ?? '' ), (string) ( $product['source_route'] ?? '' ) ) as $reference ) {
+			if ( 1 < strlen( trim( $reference, '/' ) ) ) {
+				$references[] = rawurlencode( $reference );
+				$references[] = str_contains( $reference, '://' ) ? $reference : '';
+			}
+		}
+		$references = array_values( array_filter( array_unique( $references ) ) );
+		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+			if ( ( $has_gallery || null !== $gallery_path || $photo_paths ) && ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) ) {
+				$html = serialize_block( $node );
+				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $html, $sources );
+				if ( $sources[1] && ( ! array_diff( array_map( $identity, $sources[1] ), $images ) || ( $photo_paths && self::labelled_photo( $html, $labels ) ) ) ) {
 					return null;
 				}
 			}
-			if ( ! $has_gallery && $path === $gallery_path ) {
+			if ( ! $has_gallery && ( $path === $gallery_path || isset( $photo_paths[ $path ] ) ) ) {
 				return self::gallery_block( $node, $product['gallery'] ?? array(), $presentations );
 			}
 			$html = $node['innerHTML'] ?? '';
@@ -427,9 +518,16 @@ final class Static_Site_Importer_Product_Field_Blocks {
 					}
 				}
 			}
-			$description = self::text( (string) ( $product['description'] ?? '' ) );
-			if ( '' !== $description && $text === $description && empty( $node['innerBlocks'] ) ) {
+			// The description may be one block or a list split across blocks;
+			// the innermost block holding the whole passage takes it.
+			$description = self::passage( self::text( (string) ( $product['description'] ?? '' ) ) );
+			if ( '' !== $description && self::passage( self::block_text( $node ) ) === $description ) {
 				$role = 'description';
+				foreach ( $node['innerBlocks'] ?? array() as $child ) {
+					if ( self::passage( self::block_text( $child ) ) === $description ) {
+						$role = '';
+					}
+				}
 			}
 			$replacement = self::field( $node, $role );
 			if ( null !== $replacement ) {
@@ -445,6 +543,19 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				}
 			}
 			$node['innerBlocks'] = array_values( array_filter( $node['innerBlocks'] ?? array() ) );
+			foreach ( $node['innerContent'] ?? array() as $slot => $content ) {
+				if ( is_string( $content ) ) {
+					$node['innerContent'][ $slot ] = self::unlink_product_references( $content, $references );
+				}
+			}
+			$node['innerHTML'] = self::unlink_product_references( (string) ( $node['innerHTML'] ?? '' ), $references );
+			// An editor label naming the captured product is not layout.
+			if ( in_array( self::text( (string) ( $node['attrs']['metadata']['name'] ?? '' ) ), $labels, true ) ) {
+				unset( $node['attrs']['metadata']['name'] );
+				if ( array() === $node['attrs']['metadata'] ) {
+					unset( $node['attrs']['metadata'] );
+				}
+			}
 			// Single-product context must inherit the current product, not the capture.
 			if ( 'woocommerce/single-product' === $node['blockName'] ) {
 				unset( $node['attrs']['productId'] );
