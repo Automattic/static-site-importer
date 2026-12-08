@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { metricChanges, metricSummary } from './corpus-metrics.mjs';
+import { baselineDir, staleBaselines } from './corpus.mjs';
 import { useStudio } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
@@ -115,6 +116,28 @@ function withLock(lock, fn) {
   try { return fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
 }
 
+// A site recaptured since this baseline was recorded (corpus.mjs recapture)
+// has a baseline from its previous capture. It is recorded again from the
+// current capture; one that cannot be is dropped from the baseline and listed
+// with the reason among its unmeasured sites, never replayed against the old
+// capture's cells nor left out silently.
+function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log }) {
+  const listed = fs.readdirSync(baseline).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -5)).filter((s) => !sites || sites.split(',').includes(s));
+  const stale = staleBaselines(root, baseline, listed);
+  if (!stale.length) return;
+  log(`corpus baseline ${path.basename(baseline)}: recaptured since recorded, recording again: ${stale.join(', ')}`);
+  const unmeasured = corpusOutcome(recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', stale.join(',')])).unmeasured;
+  const lost = staleBaselines(root, baseline, stale);
+  for (const site of lost) fs.rmSync(path.join(baseline, `${site}.json`), { force: true });
+  const reason = (site) => unmeasured.filter((u) => u.startsWith(`${site}: `)).map((u) => u.slice(site.length + 2)).join('; ') || 'no baseline written';
+  const prior = JSON.parse(fs.readFileSync(recorded, 'utf8'));
+  fs.writeFileSync(recorded, JSON.stringify({
+    ...prior,
+    unmeasured: [...(prior.unmeasured || []).filter((u) => !stale.some((site) => u.startsWith(`${site}: `))), ...lost.map((site) => `${site}: recaptured, and its baseline could not be recorded again: ${reason(site)}`)],
+    rerecorded: [...(prior.rerecorded || []), ...stale.filter((site) => !lost.includes(site))],
+  }, null, 2));
+}
+
 // heads: [{verdict, key, transformer, importer?} | {verdict, key, skip}]
 // runCorpus(mode, args) runs corpus.mjs and returns (or resolves to) its parsed
 // report; tests replay fixtures through it. Recording the baseline runs alone;
@@ -130,12 +153,12 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
   const measured = heads.filter((h) => !h.skip);
   const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
   if (!measured.length) return { summary };
-  const baseline = path.join(root, '.baselines', `${triage.trunk.slice(0, 12)}-${triage.bases['static-site-importer'].slice(0, 12)}`);
+  const baseline = baselineDir(root, triage.trunk, triage.bases['static-site-importer']);
   const recorded = path.join(baseline, '.recorded.json');
   fs.mkdirSync(path.dirname(baseline), { recursive: true });
   let unrecorded = null;
   withLock(`${baseline}.lock`, () => {
-    if (fs.existsSync(recorded)) return;
+    if (fs.existsSync(recorded)) { rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log }); return; }
     const start = Date.now();
     const result = recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, ...(sites ? ['--sites', sites] : [])]);
     const unmeasured = corpusOutcome(result).unmeasured;
