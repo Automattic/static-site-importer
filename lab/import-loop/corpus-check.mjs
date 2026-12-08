@@ -18,6 +18,7 @@ import path from 'node:path';
 import { metricChanges, metricSummary } from './corpus-metrics.mjs';
 import { useStudio } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
+import { splitFlaky } from './flake.mjs';
 
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
 
@@ -78,17 +79,14 @@ const cellsOf = (list, site) => list.find((r) => r.site === site)?.cells || [];
 // replayed again against its own recording, stays put on it. One the head
 // repeats and trunk's replay reports too is the same on both sides:
 // pre-existing on trunk. One the head's recheck drops flipped between runs and
-// is flaky. Neither fails a head.
+// is flaky. Neither fails a head (splitFlaky, flake.mjs).
 export function recheckRegressions(first, headAgain, trunkAgain) {
   const regressed = [], flaky = [], preexisting = [];
   for (const { site, cells } of first) {
-    const repeated = cellsOf(headAgain, site), moved = cellsOf(trunkAgain, site);
-    const stands = cells.filter((c) => repeated.includes(c) && !moved.includes(c));
-    const onTrunk = cells.filter((c) => repeated.includes(c) && moved.includes(c));
-    const flickered = cells.filter((c) => !repeated.includes(c));
-    if (stands.length) regressed.push({ site, cells: stands });
-    if (onTrunk.length) preexisting.push({ site, cells: onTrunk });
-    if (flickered.length) flaky.push({ site, cells: flickered });
+    const split = splitFlaky(cells, { repeated: cellsOf(headAgain, site), onBase: cellsOf(trunkAgain, site) });
+    if (split.regressed.length) regressed.push({ site, cells: split.regressed });
+    if (split.preexisting.length) preexisting.push({ site, cells: split.preexisting });
+    if (split.flaky.length) flaky.push({ site, cells: split.flaky });
   }
   return { regressed, flaky, preexisting };
 }
