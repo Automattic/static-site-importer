@@ -1400,7 +1400,8 @@
                     "id": "diag-013-data-liberation-agent-a_future_capture_code-httpsexampletest",
                     "type": "data-liberation-agent",
                     "loss_class": "degraded_unit",
-                    "source": "https://example.test/"
+                    "source": "https://example.test/",
+                    "message": "a code the importer does not register"
                 }
             ]
         }
