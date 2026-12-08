@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Keeps import-loop chains going without an operator. A chain stops when its
-// triage has nothing left to cook, when it makes no progress for
+// triage has nothing left to cook, when a pass is idle (nothing to Cook, judge
+// or land; triage.json `idle`), when it makes no progress for
 // `stop_unchanged` passes, or when a pass fails. Each tick (supervise.json,
 // a Homeboy cadence) looks at the latest chain of every site it is given, in
 // order, and does at most one thing:
@@ -10,6 +11,10 @@
 //   since that pass scored: an issue it tracked or excepted was closed or got a
 //   comment that is not one of the loop's own notes (guidance), the loop's tools
 //   changed, the capture client was released, or Homeboy was upgraded;
+// - resume a chain whose last pass was idle (nothing to Cook, judge or land;
+//   triage.json `idle`) when a pull request head it skipped moved or closed, or
+//   a trunk the import depends on moved (Blocks Engine trunk, the importer
+//   release); the tools, capture client and guidance changes above apply too;
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
 // - wait on the issue a deterministic import failure was routed to
 //   (`import_failed` on the scoreboard line, import-failure.mjs): relaunch only
@@ -143,10 +148,31 @@ export function decide({ site, chain, pending: launchedChain, newer, changes = [
   return { action: 'report', key: `${slug}:${tail?.instance ?? last.instance}:stopped`, message: `${site}: ${slug} stopped at ${summary(last)}; nothing it depends on has changed since ${last.at}. Waiting for a fix, a release or guidance.`, state };
 }
 
+// What changed since an idle pass, beyond the changes every stopped chain
+// watches: a head it skipped moved or closed, or a trunk the import depends on
+// moved. `triage` is the pass's triage.json; `live` is { heads: { [pr]: { state,
+// head } }, bases: { [repo]: sha } } as GitHub reports them now. A repository
+// absent from `live.bases` is not compared. Pure.
+export function idleChanges(triage, live = {}) {
+  if (!triage?.idle) return [];
+  const changes = [];
+  for (const { pr, head } of triage.idle.heads || []) {
+    const now = live.heads?.[pr];
+    if (!now) continue;
+    if (now.state && now.state !== 'OPEN') changes.push(`${pr} ${now.state.toLowerCase()}`);
+    else if (now.head && now.head !== head) changes.push(`${pr} head moved (${String(head).slice(0, 8)} -> ${now.head.slice(0, 8)})`);
+  }
+  for (const [repo, sha] of Object.entries(live.bases || {})) {
+    const measured = triage.bases?.[repo];
+    if (sha && measured && sha !== measured) changes.push(`${repo} moved (${measured.slice(0, 8)} -> ${sha.slice(0, 8)})`);
+  }
+  return changes;
+}
+
 const pick = (line) => ({ blocker_count: line.blocker_count, occurrences: line.occurrences });
 export const reduced = (before, after) => Boolean(after.solved) || (after.blocker_count ?? Infinity) < (before.blocker_count ?? Infinity) || (after.occurrences ?? Infinity) < (before.occurrences ?? Infinity);
 const measured = (line) => line.blocker_count != null;
-const summary = (line) => `pass ${line.iteration}, ${measured(line) ? `${line.blocker_count} blocker(s), ${line.occurrences ?? '?'} occurrence(s)` : 'blocker count unknown (measurement gaps)'}${line.excepted?.length ? `, excepted: ${line.excepted.join(' ')}` : ''}`;
+const summary = (line) => `pass ${line.iteration}, ${measured(line) ? `${line.blocker_count} blocker(s), ${line.occurrences ?? '?'} occurrence(s)` : 'blocker count unknown (measurement gaps)'}${line.idle ? ', idle (nothing to Cook, judge or land)' : ''}${line.excepted?.length ? `, excepted: ${line.excepted.join(' ')}` : ''}`;
 
 const readLines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const homeboy = (...argv) => JSON.parse(execFileSync('homeboy', argv, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -226,11 +252,31 @@ function changesSince(chain, runs, repo) {
     const importer = JSON.parse(gh('release', 'view', '-R', JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))['static-site-importer'].github, '--json', 'tagName,publishedAt'));
     if (Date.parse(importer.publishedAt) > since && importer.tagName !== chain.last.import_failed.inputs?.importer) changes.push(`importer ${importer.tagName} released`);
   }
+  // An idle pass stopped the chain with work still tracked: it resumes when
+  // a head it skipped or a trunk the import depends on moves.
+  const record = fs.existsSync(triage) ? JSON.parse(fs.readFileSync(triage, 'utf8')) : null;
+  if (record?.idle) changes.push(...idleChanges(record, liveInputs(record)));
   // Homeboy runs every step and Cook, so a pass its mechanics failed (a Cook
   // refused before dispatch) is worth another once it is upgraded.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
   if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`${HOMEBOY_UPGRADED} (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
   return { changes, guided, tooled, fixes: openFixes(chain, runs) };
+}
+
+// What an idle pass's inputs are now: each skipped head's state and commit,
+// Blocks Engine's trunk head and the commit of the latest importer release.
+function liveInputs(triage) {
+  const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
+  const heads = Object.fromEntries((triage.idle.heads || []).map(({ pr }) => {
+    const view = JSON.parse(gh('pr', 'view', pr, '--json', 'state,headRefOid'));
+    return [pr, { state: view.state, head: view.headRefOid }];
+  }));
+  const engine = repos['blocks-engine'];
+  const trunk = execFileSync('git', ['ls-remote', `https://github.com/${engine.github}.git`, `refs/heads/${engine.branch}`], { encoding: 'utf8' }).split(/\s/)[0] || null;
+  const importer = repos['static-site-importer'].github;
+  const tag = JSON.parse(gh('release', 'view', '-R', importer, '--json', 'tagName')).tagName;
+  const release = gh('api', `repos/${importer}/commits/${tag}`, '--jq', '.sha').trim() || null;
+  return { heads, bases: { 'blocks-engine': trunk, 'static-site-importer': release } };
 }
 
 // The last pass's open fixes for its unmeasured findings (the tools lane):

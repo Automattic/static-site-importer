@@ -56,9 +56,10 @@ const allowlist = trustedAccounts();
 const skippedHeads = readJson(path.join(path.dirname(args.triage), 'skipped-heads.json')) || {};
 const linked = new Map(triage.tracked.map((item) => [item, linkedPullRequests(item.issue_url, allowlist)]));
 // A skipped finding must also veto measuring/merging that head through
-// another linked finding. A Cook that advances the head invalidates the skip.
+// another linked finding. A Cook that advances the head invalidates the skip,
+// and a tools-lane skip holds only for the tools commit it was judged with.
 const skipped = new Set(triage.tracked.flatMap((item) => linked.get(item)
-  .filter((pr) => skippedHeads[item.signature]?.some((prior) => unchangedRefutation(pr, prior, triage.bases)))
+  .filter((pr) => skippedHeads[item.signature]?.some((prior) => unchangedRefutation(pr, prior, triage.bases, item.lane === 'tools' ? triage.tools_commit ?? null : undefined)))
   .map((pr) => pr.url)));
 for (const [item, prs] of linked) linked.set(item, prs.filter((pr) => !skipped.has(pr.url)));
 const eligible = triage.tracked.filter((item) => !triage.repair_tools || item.lane === 'tools');

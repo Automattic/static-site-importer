@@ -7,14 +7,14 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { useStudio } from './studio.mjs';
-import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, TOOLS_LANE } from './decide.mjs';
+import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
@@ -338,7 +338,7 @@ function prepare(finding) {
     const pending = replay ? saved?.awaiting_release : unreleasedFix(issue, bases, clones);
     return pending ? [[issue.url, pending]] : [];
   }));
-  const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, repairTools, cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
+  const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, repairTools, cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
   const selected = destination(finding, facts);
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
   const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
@@ -443,6 +443,14 @@ if (!dryRun) {
   }
 }
 
+// Nothing to Cook, judge or land: this pass ends the chain's work for now
+// (decide.mjs idlePass). The heads it skipped are what the supervisor watches.
+const heads = contexts.filter(({ item }) => item.status === 'tracked')
+  .flatMap(({ prs, measurement }) => prs.map((pr) => ({ pr: pr.url, head: pr.headRefOid, skipped: measurement.skipped.some((prior) => prior.pr === pr.url) })));
+const idle = tracked.some((item) => !item.excepted) && idlePass({ cooks: cook_items.length, decisions, heads, landings: replay ? 0 : waitingLandings(cloneRoot).length })
+  ? { heads: heads.map(({ pr, head }) => ({ pr, head })) } : null;
+if (idle) log(`idle: nothing to Cook, judge or land; the chain stops until a tracked head, the tools, a trunk the import depends on or an exception changes`);
+
 const output = {
   iteration: Number(args.iteration),
   site: result.site,
@@ -472,8 +480,11 @@ const output = {
   // Closed issues whose merged fix this pass's measured bases do not contain.
   awaiting_release: tracked.filter((item) => item.awaiting_release).map(({ issue_url, awaiting_release }) => ({ issue_url, ...awaiting_release })),
   rerouted: tracked.filter((item) => item.rerouted_from).map(({ issue_url, rerouted_from }) => ({ issue_url, from: rerouted_from })),
-  // Continue only while there's a tracked blocker to work on.
-  continue: tracked.some((item) => !item.excepted),
+  // Set when this pass had nothing to Cook, judge or land: { heads: [{ pr, head }] }.
+  idle,
+  // Continue only while there's a tracked blocker to work on and this pass
+  // was not idle: an idle pass's successor would re-import an unchanged site.
+  continue: tracked.some((item) => !item.excepted) && !idle,
 };
 const triagePath = path.join(args.work, 'triage.json');
 fs.writeFileSync(path.join(args.work, 'decision-evidence.json'), JSON.stringify(evidence));

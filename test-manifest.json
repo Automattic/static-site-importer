@@ -444,6 +444,7 @@
     { "path": "lab/import-loop/tests/merge-cap.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/cost.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/decide.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/idle-pass.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/reroute-issue.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/check-right.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/check-wrong.test.mjs", "environment": "node" },
