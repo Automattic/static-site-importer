@@ -775,7 +775,16 @@ check. Each side is evaluated twice (`classifyToolsDifferences`): a difference
 counts only when it holds for both candidate runs against both base runs. One
 that every self-comparison on both sides reports (each side against its own
 second run) is pre-existing on trunk; one that flips between runs is flaky.
-Neither fails a head, and corpus-pr lists both in the status. Tools Cooks require a configured corpus and run
+Neither fails a head, and corpus-pr lists both in the status. The site check
+for a measured target takes the same second sample: when the target changed
+alongside other differences, the base tools and the candidate tools each
+re-evaluate the pass once (`recheckToolsSite`). A non-target difference that
+flips between base runs, or that the candidate's rerun drops, is reported as
+`flaky` on the site verdict and does not fail it; one the candidate repeats
+while the base stays steady still fails. Both halves of the tools gate and the
+corpus no-regression check below apply one flake rule (`splitFlaky` in
+`lab/import-loop/flake.mjs`): a difference that flips between runs, or that
+trunk or the base shows too, is not a regression. Tools Cooks require a configured corpus and run
 on the machine that holds the pass and serves it.
 
 The loop's tools are every file its measurement runs, declared once as the
@@ -824,7 +833,7 @@ site is replayed a second time, and trunk is replayed against its own
 recording (`recheckRegressions`). A cell counts only when both head replays
 fail it and trunk's replay does not. A cell both head replays and trunk's
 replay report is pre-existing on trunk; one the head's second replay drops is
-flaky. Neither fails a head; the status counts them, for example
+flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the status counts them, for example
 `no regression on 4 corpus sites (1 flaky: agency; 2 pre-existing on trunk: sdnunca)`.
 
 - **The loop's confirm step** (`LOOP_CORPUS`, `LOOP_CORPUS_SITES` in `run.sh`)
