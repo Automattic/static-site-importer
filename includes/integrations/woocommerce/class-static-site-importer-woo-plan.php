@@ -237,24 +237,37 @@ final class Static_Site_Importer_Woo_Plan {
 	/**
 	 * Consolidate identical bound documents. The most common layout becomes
 	 * `single-product`, even when no layout repeats, so every product the
-	 * capture never visited renders in the site's own chrome. Every other
-	 * repeated layout becomes one assignable custom template. Only the other
-	 * one-off layouts keep their per-product override.
+	 * capture never visited renders in the site's own chrome. That default
+	 * serves other products, so a layout that still names one of its own
+	 * products literally (an unbound image alt, description or share link)
+	 * never becomes it. Every other repeated layout becomes one assignable
+	 * custom template. Only the other one-off layouts keep their per-product
+	 * override.
 	 */
 	public static function share_product_templates( array &$state ) {
-		$groups = array();
+		$groups    = array();
+		$documents = array();
 		foreach ( $state['ordered_pages'] as $index => $page ) {
 			if ( 'product' !== ( $page['post_type'] ?? '' ) || empty( $page['product_data'] ) || empty( $page['served_template'] ) ) {
 				continue;
 			}
-			$markup                                = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
-			$groups[ hash( 'sha256', $markup ) ][] = $index;
+			$markup             = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
+			$hash               = hash( 'sha256', $markup );
+			$groups[ $hash ][]  = $index;
+			$documents[ $hash ] = $markup;
 		}
 		// The most common layout is the default; ties are stable in source order.
 		uasort( $groups, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
+		$default = null;
+		foreach ( $groups as $hash => $members ) {
+			if ( self::is_product_neutral( $state, $members, $documents[ $hash ] ) ) {
+				$default = $hash;
+				break;
+			}
+		}
 		$layout = 1;
 		foreach ( $groups as $hash => $members ) {
-			if ( 1 === $layout ) {
+			if ( $default === $hash ) {
 				$slug = 'single-product';
 			} else {
 				$slug = 1 < count( $members ) ? 'single-product-shared-' . substr( $hash, 0, 12 ) : null;
@@ -263,7 +276,7 @@ final class Static_Site_Importer_Woo_Plan {
 				++$layout;
 				continue;
 			}
-			$shared = self::share_product_template( $state, $members, $slug, 1 === $layout ? null : 'Product layout ' . $layout );
+			$shared = self::share_product_template( $state, $members, $slug, $default === $hash ? null : 'Product layout ' . $layout );
 			if ( is_wp_error( $shared ) ) {
 				return $shared;
 			}
@@ -272,6 +285,24 @@ final class Static_Site_Importer_Woo_Plan {
 		return true;
 	}
 
+
+	/**
+	 * Whether a bound document carries none of its products' own names, so it
+	 * can render any other product without showing theirs.
+	 *
+	 * @param array<mixed> $state   Materialization state.
+	 * @param int[]        $members Page indexes served by the document.
+	 */
+	private static function is_product_neutral( array $state, array $members, string $markup ): bool {
+		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
+		foreach ( $members as $index ) {
+			$name = trim( (string) ( $state['ordered_pages'][ $index ]['product_data']['name'] ?? '' ) );
+			if ( '' !== $name && ( str_contains( $text, $name ) || str_contains( $text, urlencode( $name ) ) || str_contains( $text, rawurlencode( $name ) ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	/**
 	 * Serve products from one template; a titled template is assigned per product.
