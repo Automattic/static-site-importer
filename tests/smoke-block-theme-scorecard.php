@@ -44,6 +44,17 @@ try {
 		scorecard_assert( $unreferenced === $shell['measured']['unreferenced_parts'], $name . ': unreferenced parts' );
 		scorecard_assert( array() === $shell['measured']['duplicated_parts_by_route'], $name . ': no duplicated parts' );
 	}
+	// A pinned layer every template wraps around the header is stored once as
+	// a part holding the header reference. WordPress renders that nested
+	// reference, so each template still renders the shared header.
+	$dir = $root . '/header-in-frame-layer'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
+	file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
+	file_put_contents( $dir . '/parts/frame-chrome.html', '<!-- wp:group {"className":"pinned"} --><div class="wp-block-group pinned"><!-- wp:template-part {"slug":"header","area":"header"} /--></div><!-- /wp:group -->' );
+	file_put_contents( $dir . '/theme.json', json_encode( array( 'version' => 3, 'templateParts' => array( array( 'name' => 'header', 'area' => 'header' ), array( 'name' => 'footer', 'area' => 'footer' ), array( 'name' => 'frame-chrome', 'area' => 'uncategorized' ) ) ) ) );
+	foreach ( array( 'index', 'page' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', '<!-- wp:template-part {"slug":"frame-chrome"} /--><!-- wp:post-content /--><!-- wp:template-part {"slug":"footer","area":"footer"} /-->' ); }
+	$shell = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['shared_shell'];
+	scorecard_assert( 'pass' === $shell['status'] && array() === $shell['measured']['templates_missing_shell'] && array() === $shell['measured']['unreferenced_parts'], 'A header referenced through a frame layer part is shared: ' . json_encode( $shell['measured'] ) );
+	scorecard_assert( 1 === $shell['measured']['header_variants'], 'A nested header reference is one header variant' );
 	// Reduced output of #3057: route-current navigation remains page-owned,
 	// while the footer alone is extracted. Exercise the public measurement API.
 	foreach ( array(
