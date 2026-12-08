@@ -66,3 +66,39 @@ test('the thresholds are unchanged: shallow or group-light routes do not fail', 
   assert.equal(listViewFailure([]), null);
   assert.equal(finding('block_nesting_deep', page(9, 20)), null, 'depth 10 is at the limit');
 });
+
+// authoring_parity title landmark (SSI#3703, f32b40b4c78b): WordPress stored
+// "Terms & Conditions" as "Terms-Conditions" while the heading reads
+// "Terms &amp; Conditions"; the heading is still the post title.
+test('authoring_parity counts a heading as the title when its words match the stored title', async (t) => {
+  const { authoringParityExpression } = await import('../../../lib/authoring-parity.mjs');
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const cases = [
+      ['Terms-Conditions', 'Terms &amp;amp; Conditions', 1],
+      ['Terms-Conditions', 'Terms &amp; Conditions', 1],
+      ['About', 'About Elijah Louis', 0],
+    ];
+    for (const [title, heading, expected] of cases) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      let recorded;
+      await page.route('http://parity.test/**', async (route) => {
+        const request = route.request();
+        if (request.method() === 'POST') {
+          const { operation, evidence } = JSON.parse(request.postData());
+          if (operation === 'record') recorded = evidence;
+          const values = { list: { posts: [{ id: 1, type: 'page', url: 'http://parity.test/imported', title }], terms: [] }, create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' } };
+          return route.fulfill({ json: values[operation] ?? true });
+        }
+        const probe = request.url().endsWith('/probe');
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><main><h1>${probe ? 'Authoring parity probe' : heading}</h1><div class="entry-content"><p>Body</p></div></main>` });
+      });
+      await page.goto('http://parity.test/endpoint');
+      await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+      assert.equal(recorded[0].landmarks.imported.title, expected, `${title} / ${heading}`);
+      assert.equal(recorded[0].differences.includes('title'), expected !== 1, `${title} / ${heading}`);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
