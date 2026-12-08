@@ -157,7 +157,7 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.equal(run.status, 0, run.stderr);
   // An earlier site at the path is dropped from Studio before it is created again.
   assert.ok(run.calls.findIndex((call) => call.startsWith('site delete')) < run.calls.findIndex((call) => call.startsWith('site create')));
-  assert.deepEqual(run.createArgs.filter((arg) => arg.startsWith('--')), ['--path', '--skip-browser', '--skip-log-details']);
+  assert.deepEqual(run.createArgs.filter((arg) => arg.startsWith('--')), ['--path', '--start=false', '--skip-browser', '--skip-log-details']);
   assert.deepEqual(run.request.source, { type: 'files', ref: 'request-bundle:capture' });
   assert.equal(run.request.client_script_policy, 'inert');
   assert.equal(run.request.client_script_isolated, undefined);
