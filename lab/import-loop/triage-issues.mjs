@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { captureDir } from './capture-dir.mjs';
-import { checkWrong, gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { checkRight, checkWrong, gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 
@@ -27,6 +27,13 @@ export const designChoices = (repos, repo) => [
   `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
   rerouteSearchGuidance(repos),
   `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\`, \`Decision: check-wrong\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, an open issue in one of them (\`owner/repo#N\` or its URL), or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, \`check-wrong\` files or tracks a loop tools issue linking this one for this site with your summary as its evidence and cooks the check fix there, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (or tracks it on the issue you name) (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
+];
+
+// The tools-lane Cook's way back to the owner lane, for a measured finding a
+// design round or guidance rerouted to the loop tools. `Decision: check-right`
+// is the mirror of the design round's `check-wrong` (lib.mjs `rerouteOf`).
+export const toolsChoices = (repos) => [
+  `- **check-right**: on the current tools the check measures this finding correctly, so the occurrences are real import output and there is nothing left to change in the loop tools. Change nothing, and say which evidence shows the measurement is right (routes, widths, values). Begin your final summary with \`Decision: check-right\` on its own line, followed by the reason in one sentence: the loop returns the finding to the owner issue it was rerouted from, for this site, and Cooks it there. When the defect belongs to a different open issue, name it instead: \`Decision: check-right reroute <owner/repo#N>\` (or its URL; for example \`Decision: check-right reroute ${Object.values(repos).find((repo) => !/static-site-importer$/.test(repo.github))?.github ?? 'owner/repo'}#123\`), where the issue is in one of ${Object.values(repos).map((repo) => `\`${repo.github}\``).join(', ')}, and the loop tracks the finding there for this site.`,
 ];
 
 export function issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist = [], run = gh }) {
@@ -70,7 +77,8 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const start = note.search(/Decision:/i);
     const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
     // `Decision: check-wrong`: the output is correct and the check mis-measures it.
-    const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a design round that found the output correct and the check wrong' : 'an attribution';
+    // `Decision: check-right`: a tools-lane Cook found the check right, so the output is wrong.
+    const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a design round that found the output correct and the check wrong' : checkRight(decision) ? 'a tools-lane Cook that found the check right on the current tools' : 'an attribution';
     const existing = named && namedIssue(named, name);
     if (existing) return trackOn(finding, issue, existing, { name, lane, basis, decision });
     const cause = !measured && !named ? rerouteCause(note) : '';
