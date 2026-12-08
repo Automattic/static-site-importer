@@ -63,12 +63,18 @@ try {
     if (name === 'small') console.log(`Previous budget verdict projection: ${JSON.stringify(oldInline.import_validation_result)}`);
     const newInline = Object.fromEntries(Object.keys(oldInline).map(key => [key, result[key]]));
     const bytes = value => Buffer.byteLength(JSON.stringify(value));
-    assert.ok(bytes(newInline) <= bytes(oldInline) + bytes(validation) + 100, 'old inline budget plus verdict fields');
+    const summaryVerdict = Object.fromEntries(Object.entries(report.compact_summary).filter(([key, value]) => value === null || typeof value !== 'object' || key.endsWith('_scorecard')));
+    assert.ok(bytes(newInline) <= bytes(oldInline) + bytes(validation) + bytes(summaryVerdict) + 100, 'old inline budget plus verdict fields');
     for (const key of ['quality_pass', 'fail_import', 'failure_reasons', 'counts', 'diagnostic_summary']) {
       assert.deepEqual(result.import_validation_result[key], validation[key], `${name}: ${key}`);
     }
     assert.ok(report.compact_summary.block_theme_scorecard, `${name}: the report carries a scorecard summary`);
-    assert.deepEqual(result.import_report_summary.block_theme_scorecard, report.compact_summary.block_theme_scorecard, `${name}: block_theme_scorecard`);
+    // Fixed-size summary verdicts (scalars and every scorecard) survive the shared budget.
+    for (const [key, value] of Object.entries(report.compact_summary)) {
+      if (value === null || typeof value !== 'object' || key.endsWith('_scorecard')) {
+        assert.deepEqual(result.import_report_summary[key], value, `${name}: import_report_summary.${key}`);
+      }
+    }
     assert.ok(report.quality.block_count > 0);
     assert.equal(result.fixture_diagnostics.quality_counts.block_count, report.quality.block_count);
     // The copy beside `result` is the one hosts read for the block count.
