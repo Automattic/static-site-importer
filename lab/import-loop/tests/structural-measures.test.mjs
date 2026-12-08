@@ -102,3 +102,35 @@ test('authoring_parity counts a heading as the title when its words match the st
     }
   } finally { await browser.close(); }
 });
+
+// authoring_parity content column (SSI#3749): a header can carry a drawer
+// whose root is a <main> element (a collapsed side cart). That drawer is
+// header chrome, not the page's main content: the imported page's body column
+// is measured from the page, the same as on a probe whose header has no drawer.
+test('authoring_parity measures the content column outside a <main> drawer inside the header', async (t) => {
+  const { authoringParityExpression } = await import('../../../lib/authoring-parity.mjs');
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  const drawer = '<main class="drawer" style="position:fixed;top:0;right:0;width:0;height:0;overflow:hidden"><p>Your cart is empty.</p></main>';
+  const document = withDrawer => `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><body style="margin:0"><div class="wp-site-blocks"><header><nav>Menu</nav>${withDrawer ? drawer : ''}</header><div class="entry-content" style="margin-left:240px;width:960px"><p>Body text in the page column.</p></div><footer><p>Footer</p></footer></div></body>`;
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    let recorded;
+    await page.route('http://parity.test/**', async (route) => {
+      const request = route.request();
+      if (request.method() === 'POST') {
+        const { operation, evidence } = JSON.parse(request.postData());
+        if (operation === 'record') recorded = evidence;
+        const values = { list: { posts: [{ id: 1, type: 'page', url: 'http://parity.test/imported', title: 'Imported' }], terms: [] }, create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' } };
+        return route.fulfill({ json: values[operation] ?? true });
+      }
+      return route.fulfill({ contentType: 'text/html', body: document(request.url().endsWith('/imported')) });
+    });
+    await page.goto('http://parity.test/endpoint');
+    await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+    const { imported, new_post: probe } = recorded[0].landmarks;
+    assert.deepEqual([imported.contentLeft, imported.contentWidth], [240, 960], 'the imported column is measured from the page, not the header drawer');
+    assert.deepEqual([probe.contentLeft, probe.contentWidth], [240, 960]);
+    assert.equal(recorded[0].pass, true, JSON.stringify(recorded[0].differences));
+  } finally { await browser.close(); }
+});
