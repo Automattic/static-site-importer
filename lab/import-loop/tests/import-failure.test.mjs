@@ -76,7 +76,7 @@ test('the import step fails once, then stops with imported: false on the identic
     git(dir, 'clone', '-q', upstream, clone);
     const runner = path.join(dir, 'runner');
     fs.mkdirSync(path.join(runner, 'gates'), { recursive: true });
-    for (const file of ['import-step.sh', 'gh.mjs', 'import-failure.mjs', 'gate-env.mjs', 'capture-dir.mjs', 'entry.mjs', 'repos.json', 'compare-client.json']) fs.cpSync(path.join(loop, file), path.join(runner, file));
+    for (const file of ['import-step.sh', 'capture.sh', 'gh.mjs', 'import-failure.mjs', 'gate-env.mjs', 'capture-dir.mjs', 'entry.mjs', 'repos.json', 'compare-client.json']) fs.cpSync(path.join(loop, file), path.join(runner, file));
     fs.writeFileSync(path.join(runner, 'gh'), '#!/bin/bash\ncase "$1" in api) echo fixture.tgz ;; *) exit 1 ;; esac\n', { mode: 0o755 });
     fs.writeFileSync(path.join(runner, 'ssi-release.sh'), 'touch "$1"; echo v1.0.0\n');
     const runs = path.join(dir, 'runs');

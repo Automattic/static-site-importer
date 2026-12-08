@@ -48,11 +48,8 @@ else
   [ "$(git -C "$be" cat-file -t "$engine")" = commit ] || { echo 'import: Blocks Engine SHA must identify a commit' >&2; exit 2; }
 fi
 
-# The newest release with its package uploaded: auto-release publishes the tag
-# a few minutes before its asset.
-repo=$(jq -r --arg r "$(jq -r .owner_repo "$here/compare-client.json")" '.[$r].github' "$here/repos.json")
-package=$(node "$here/gh.mjs" api "repos/$repo/releases?per_page=10" --jq "[.[] | select((.draft or .prerelease) | not) | .assets[] | select(.state == \"uploaded\" and (.name | endswith(\"$(jq -r .asset "$here/compare-client.json")\")))][0].browser_download_url")
-[ -n "$package" ] || { echo "no released capture client package in $repo" >&2; exit 1; }
+# The capture client: the newest release with its package uploaded (capture.sh).
+package=$(bash "$here/capture.sh" package)
 client="$here/compare-client.json"
 # The kept capture is current when its receipt names this release and the
 # options these arguments resolve to.
@@ -63,27 +60,7 @@ current() {
 }
 if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
   first="$pass-capture"
-  rm -rf "$first-source"
-  capture_args=(--producer-package "$package"); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
-  capture_source() { node "$here/gate-env.mjs" "$pass" npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@"; }
-  capture_source 2>&1 | tee "$first.log" >&2 || true
-  # The client names the capture after the site's host and path.
-  receipts=("$first-source"/*/capture-receipt.json)
-  kept=$(dirname "${receipts[0]}")
-  # A route can fail transiently (a throttled source renders it empty), leaving
-  # the capture incomplete. The client resumes a capture in place: retry the
-  # missing routes while each resume captures more of them.
-  # The receipt's routes list is the whole capture; a resume's summary counts
-  # only the routes it captured itself.
-  missing() { jq -r '(.summary.routesDiscovered // 0) - (.routes | length)' "$kept/capture-receipt.json" 2> /dev/null || echo 0; }
-  for resume in 1 2 3; do
-    before=$(missing)
-    [ "$before" -gt 0 ] || break
-    echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
-    capture_source --resume 2>&1 | tee -a "$first.log" >&2 || true
-    [ "$(missing)" -lt "$before" ] || break
-  done
-  [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
+  kept=$(bash "$here/capture.sh" run "$package" "$url" "$first" "$pass")
   # Keep the capture this one replaces: a later import failure bisects
   # against the last capture that imported (import-failure.mjs).
   rm -rf "$capture-previous"; [ -d "$capture" ] && mv "$capture" "$capture-previous"
