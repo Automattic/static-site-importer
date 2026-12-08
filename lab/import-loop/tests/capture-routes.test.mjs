@@ -114,13 +114,14 @@ test('a route the compare declares but the portable site lost is unexported', ()
   assert.deepEqual(unexportedRoutes(['/', '/about/', '/menu/'], parity, url), []);
 });
 
-test('a reference whose form controls differ from the exported page is drift; renumbered ids and capture dialog panels are not', () => {
+test('a reference whose form controls differ from the exported page is drift; renumbered ids and capture dialog and listbox panels are not', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-drift-'));
   const form = (...fields) => `<form>${fields.join('')}<input type="hidden" name="t"></form><script>"<select>"</script>`;
   const pages = {
     booking: [form('<input id="name">', '<select id="combo"></select>'), form('<input id="n4">')],
     contact: [form('<input id="email" type="email">'), form('<input id="n9" type="email">')],
     consent: [form('<input type="checkbox">'), form('<input type="checkbox">') + '<div hidden data-blocks-engine-capture-dialog-panel="x"><div><input type="checkbox"></div></div>'],
+    phone: [form('<input type="text">'), form('<button type="button" aria-haspopup="listbox" data-blocks-engine-capture-listbox-trigger="0">+1</button><div hidden data-blocks-engine-capture-listbox-panel="0"><input type="text" role="combobox"><div role="option">+1</div></div>', '<input type="text">')],
   };
   fs.mkdirSync(path.join(root, 'reference'));
   const entries = [];

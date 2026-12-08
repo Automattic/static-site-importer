@@ -63,6 +63,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				'resets'     => array(
 					'font-family' => 'revert',
 					'line-height' => 'revert',
+					// Without a stated colour the number takes the shell's, which
+					// is where Jetpack renders the phone input's colour setting.
+					'color'       => 'inherit',
 				),
 				'priority'   => 'important',
 				'editor'     => array(),

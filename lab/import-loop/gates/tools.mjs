@@ -14,10 +14,12 @@ import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
 import { TOOLS_LANE } from '../decide.mjs';
+import { splitFlaky } from '../flake.mjs';
 import { isToolsPath, TOOLS_PATHS, underPath as under } from '../tools-paths.mjs';
 
+const importer = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'];
 // The importer's candidate paths, as the corpus and confirm read them.
-const importerPaths = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'].candidate.paths;
+const importerPaths = () => importer().candidate.paths;
 // Why a head is not a tools head, or null when it is: a tools head changes (or
 // renames from) a tools path (repos.json `tools.paths`) and no candidate path.
 // Other paths (docs, tests, the test manifest) do not reach the gate, which
@@ -114,14 +116,32 @@ export function compareToolsCorpus(base, candidate) {
 // (each side against its own second run) is constant on trunk and on the head:
 // pre-existing on trunk, not flicker. One that some pairing or some
 // self-comparison reports, but not all of them, flips between runs: flaky.
-// Neither fails a head.
+// Neither fails a head. The rule is corpus-pr's (splitFlaky, flake.mjs).
 export function classifyToolsDifferences(differences, { before, again, after, afterAgain }) {
   const pairs = [[again, after], [before, afterAgain], [again, afterAgain]].map(([b, c]) => new Set(compareToolsCorpus(b, c)));
   const selves = [[before, again], [again, before], [after, afterAgain], [afterAgain, after]].map(([a, b]) => new Set(compareToolsCorpus(a, b).map(signatureOf)));
-  const noise = new Set(selves.flatMap((self) => [...self]));
-  const preexisting = differences.filter((r) => selves.every((self) => self.has(signatureOf(r))));
-  const flaky = differences.filter((r) => !preexisting.includes(r) && (pairs.some((held) => !held.has(r)) || noise.has(signatureOf(r))));
-  return { differences: differences.filter((r) => !flaky.includes(r) && !preexisting.includes(r)), flaky, preexisting };
+  const constant = (r) => selves.every((self) => self.has(signatureOf(r)));
+  const { regressed, flaky, preexisting } = splitFlaky(differences, {
+    repeated: (r) => constant(r) || pairs.every((held) => held.has(r)),
+    onBase: constant,
+    flipping: (r) => selves.some((self) => self.has(signatureOf(r))),
+  });
+  return { differences: regressed, flaky, preexisting };
+}
+
+// The site check's second sample. A measured target that changed alongside
+// other differences is re-evaluated once on each side: the base tools on the
+// pass (`again`) and the candidate tools (`afterAgain`). The other differences
+// go through classifyToolsDifferences against the pass's findings (`before`):
+// one that flips between runs, or that the base shows too, does not fail the
+// site; one the candidate repeats while the base stays steady still does.
+export function recheckToolsSite(site, samples) {
+  if (site.pass || !site.differences?.length) return site;
+  const { differences, flaky, preexisting } = classifyToolsDifferences(site.differences, samples);
+  const { reason: _, differences: __, ...rest } = site;
+  const notes = { ...(flaky.length ? { flaky } : {}), ...(preexisting.length ? { preexisting } : {}) };
+  if (!differences.length) return { ...rest, pass: true, ...notes };
+  return { ...rest, pass: false, reason: `measured target changed with other differences: ${differences.join('; ')}`, differences, ...notes };
 }
 
 // Overlay only the candidate's tools paths (repos.json `tools.paths`), so an
@@ -173,7 +193,17 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       if (!signature || !capture) throw new Error('the site gate needs --signature and --capture');
       const pass = json(findings);
       const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
-      site = toolsSiteOutcome(pass, evaluate(tree, args, privateGateEnv(scratch), path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock')), signature);
+      const env = privateGateEnv(scratch), lock = path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock');
+      const after = evaluate(tree, args, env, lock);
+      site = toolsSiteOutcome(pass, after, signature);
+      // A finding near its threshold appears in some evaluations of one import
+      // and not others (SSI#3721: visual_parity motion on sdnunca). Take a
+      // second sample of each side before other differences fail the site.
+      if (!site.pass && site.differences?.length) {
+        const again = evaluate(path.resolve(base), args, env, lock);
+        const afterAgain = evaluate(tree, args, env, lock);
+        site = recheckToolsSite(site, { before: pass, again, after, afterAgain });
+      }
       if (!site.pass) return { pass: false, site, corpus: [] };
     }
     // A measured target's allowed change holds on every corpus site, as on the
@@ -257,6 +287,11 @@ export async function toolsHead(item, pr, at) {
 export function toolsGateCommand(item, at, studio) {
   const options = { base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli };
   const env = { IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_TOOLS_GATE: fileURLToPath(import.meta.url) };
+  // The contracts CI runs that the repository's verify does not (repos.json
+  // `contracts`), from the trusted tools, on the candidate's root, as the
+  // importer lane's acceptance gate runs them.
+  const contracts = importer().contracts;
+  if (contracts) env.IMPORT_LOOP_TOOLS_CONTRACTS = fileURLToPath(new URL(`../${contracts}`, import.meta.url));
   const args = Object.entries(options).filter(([, value]) => value).map(([key, value]) => {
     const name = `IMPORT_LOOP_TOOLS_${key.replace(/-/g, '_').toUpperCase()}`;
     env[name] = value;
@@ -264,7 +299,7 @@ export function toolsGateCommand(item, at, studio) {
   });
   const command = ['node "$IMPORT_LOOP_TOOLS_GATE" --candidate . --worktree-only', ...args, `--signature ${item.signature}`].join(' ');
   return {
-    repro: `${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`,
+    repro: `${contracts ? 'bash "$IMPORT_LOOP_TOOLS_CONTRACTS" || exit 1; ' : ''}${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`,
     gate_env: Object.entries(env).map(([name, value]) => `${name}=${value}`),
   };
 }
