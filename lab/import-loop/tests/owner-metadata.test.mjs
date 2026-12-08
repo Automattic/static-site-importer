@@ -28,6 +28,7 @@ const evaluate = (change = () => {}) => {
 
 const ssi = 'static-site-importer';
 const post = (state, id) => state.wordpress.posts[id];
+const planSlug = (state, slug) => { state.import.desired_pages[2].slug = slug; state.import.plan_pages[2].slug = slug; };
 const themeImage = 'http://127.0.0.1:42685/wp-content/themes/apex-atelier/assets/media/hero.jpg';
 
 for (const [name, change, expected] of [
@@ -41,6 +42,11 @@ for (const [name, change, expected] of [
   ['a page title other than the plan names it', (s) => { post(s, 29).post_title = 'About'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/about/' }]],
   ['a titled front page saved as Home', (s) => { post(s, 28).post_title = 'Home'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/' }]],
   ['a page slug WordPress made unique', (s) => { post(s, 31).post_name = 'cart-2'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
+  // WordPress stores a non-ASCII slug percent-encoded and lowercase
+  // (sanitize_title_with_dashes); the plan may carry it encoded or decoded.
+  ['an emoji slug WordPress stored as the plan encodes it', (s) => { planSlug(s, '%f0%9f%8f%a1-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart'; }, []],
+  ['an emoji slug the plan carries decoded', (s) => { planSlug(s, '🏡-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart'; }, []],
+  ['an emoji slug WordPress made unique', (s) => { planSlug(s, '%f0%9f%8f%a1-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart-2'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
   ['a plan page without a slug', (s) => { s.import.desired_pages[2].slug = ''; s.import.plan_pages[2].slug = ''; }, [{ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route: '/cart/' }]],
   ['a plan page without a title', (s) => { s.import.plan_pages[1].title = ''; }, [{ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route: '/about/' }]],
   ['no kept plan and an untitled page', (s) => { s.import.plan_pages = null; post(s, 31).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/cart/' }]],

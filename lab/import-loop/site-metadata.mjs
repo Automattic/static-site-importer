@@ -195,6 +195,8 @@ const capturedFiles = (captureRoot) => {
 // (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
 // `/about.html`).
 export const receiptRoute = (file) => '/' + file.replace(/^website\//, '').replace(/(?:^|\/)index\.html$/, (m) => (m.startsWith('/') ? '/' : ''));
+// WordPress stores a non-ASCII slug percent-encoded (sanitize_title_with_dashes);
+// a plan slug may be encoded or decoded, so both sides compare decoded.
 const decodeSlug = (slug) => { try { return decodeURIComponent(slug); } catch { return slug; } };
 
 // Each captured route's page against the plan's title and slug. `desired` is
@@ -215,7 +217,7 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
     const front = plan ? plan.entrypoint === true : route === '/';
     const slug = String(page.slug || plan?.slug || '');
     if (!slug) found.push({ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route, evidence: { source_path: file, post_name: post.post_name } });
-    else if (decodeSlug(post.post_name) !== slug) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
+    else if (decodeSlug(post.post_name) !== decodeSlug(slug)) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
     const title = normalizeText(post.post_title);
     if (!planPages) {
       if (!title) found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_title', route, evidence: { source_path: file, expected: null, actual: post.post_title } });
