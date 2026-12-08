@@ -480,8 +480,6 @@ function wp_parse_args( $args, array $defaults = array() ): array {
 	return array_merge( $defaults, is_array( $args ) ? $args : array() );
 }
 
-// Product bindings read markup with the real Core HTML API.
-require_once dirname( __DIR__ ) . '/fixtures/core-html-api.php';
 require_once __DIR__ . '/wordpress-block-registry.inc';
 
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-font-materializer.php';

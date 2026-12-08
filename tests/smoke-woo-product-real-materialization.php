@@ -1,6 +1,8 @@
 <?php
 /** Run in isolation with the full site-plan WordPress harness. */
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
+// Product bindings read markup with the real Core HTML API.
+require_once __DIR__ . '/fixtures/core-html-api.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
