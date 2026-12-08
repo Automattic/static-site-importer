@@ -336,13 +336,32 @@ finding takes the `reopen` path.
 | No configured owner or no faithful acceptance cells | `wait` |
 | Record is `awaiting_release` | `wait` (`awaiting release`) |
 | Product measurement blocked by a tools finding | `wait` |
-| Linked PR already refuted at the same head and measured bases | `wait`; neither triage nor confirm remeasures it |
+| Linked PR already refuted at the same head and measured bases (and, in the tools lane, the same tools commit) | `wait`; neither triage nor confirm remeasures it |
 | Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
 | Linked PR not refuted | `confirm_existing` |
 | Issue already scheduled or pass Cook budget spent | `wait` |
 | Unmeasured blocker | `tools_cook` with the same-import tools gate |
 | A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
+
+A refutation carries forward to later passes (`previousRefutations` in
+`triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
+which confirm reads) as `{ pr, head, bases }`. A tools-lane refutation is the
+tools gate's verdict, so it also records the tools commit it was judged with
+(`tools`, the pass's `triage.json` `tools_commit`). It is reused only while
+that commit is still the pass's tools base: once a tools change lands, the
+next pass judges the open pull request again with the new tools. A tools-lane
+refutation recorded without a tools commit is judged again too.
+
+A pass with nothing to Cook, judge or land is idle (`idlePass` in
+`decide.mjs`): no Cook items, every decision is `wait` or `except` with none
+deferred, every linked head of every tracked finding was skipped as an
+unchanged refutation, and no confirm is shipping a landing
+(`<runs>/landings/`). Its successor would re-import an unchanged site for the
+same decisions, so triage records `idle: { heads: [{ pr, head }] }` in
+`triage.json`, reports `continue: false`, and the chain stops after that
+pass's `score` (its scoreboard line carries `idle: true`). The supervisor
+resumes it (see below).
 
 A new fact is trusted guidance posted after the stop, new bisect attribution,
 a changed measured owner, or a changed base SHA. A design round must narrow
@@ -486,7 +505,7 @@ npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue, for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above); `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 
@@ -600,8 +619,9 @@ its step budget (`max_step_runs`, 400) only guards against a runaway pass; the
 
 #### Keep chains going (supervisor)
 
-A chain stops when triage has nothing left to cook, after `stop_unchanged`
-passes without progress, or when a pass fails. `supervise.json` is a Homeboy
+A chain stops when triage has nothing left to cook, when a pass is idle
+(nothing to Cook, judge or land), after `stop_unchanged` passes without
+progress, or when a pass fails. `supervise.json` is a Homeboy
 cadence that restarts it when that is worth doing. Every 15 minutes, while no
 import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 (`<site>-s<N>`), in order, and does one thing:
@@ -612,7 +632,11 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   trusted merged loop tools pull request, merged after the pass, that links it:
   change `tools fix <PR> links <issue>`), the loop's
   tools changed on `origin/main`, the capture client was released, or Homeboy
-  was upgraded (its binary is newer than the pass);
+  was upgraded (its binary is newer than the pass). When the last pass was
+  idle (`triage.json` `idle`), a pull request head it skipped moved or closed,
+  Blocks Engine's trunk moved past the pass's `trunk`, or a new importer
+  release points at another commit than the pass's importer base also counts
+  (`idleChanges` in `supervise.mjs`);
 - relaunches it, halted or not, when its last pass is unmeasured (blocker
   count unknown) and one of that pass's unmeasured (tools-lane) findings has
   an open loop-published fix that no pass refuted at its current head. Nothing

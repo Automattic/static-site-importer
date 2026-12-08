@@ -16,9 +16,18 @@ const sameBases = (before, now) => Boolean(before && now && Object.keys(now).len
   && Object.keys(now).length === Object.keys(before).length
   && Object.entries(now).every(([repo, sha]) => sha && before[repo] === sha);
 
-export function unchangedRefutation(pr, previous, bases) {
-  return Boolean(pr.headRefOid && previous?.pr === pr.url && previous.head === pr.headRefOid && sameBases(previous.bases, bases));
+// A refutation is reused while the head and the measured bases are unchanged.
+// A tools-lane refutation is the tools gate's verdict, so it is also bound to
+// the tools commit it was judged with: pass `tools` (the pass's tools base
+// commit) for a tools-lane item and a refutation recorded with other tools, or
+// with none, is judged again.
+export function unchangedRefutation(pr, previous, bases, tools) {
+  return Boolean(pr.headRefOid && previous?.pr === pr.url && previous.head === pr.headRefOid && sameBases(previous.bases, bases)
+    && (tools === undefined || Boolean(tools && previous.tools === tools)));
 }
+// The tools commit a refutation must match for this finding: the pass's tools
+// base in the tools lane, none in the product lane.
+const refutationTools = (finding, facts) => (toolsLane(finding, facts) ? facts.toolsCommit ?? null : undefined);
 
 function needsInformation({ stopped, guidanceAfterStop, measuredOwner, bisect, bases }) {
   if (!['no_change', 'agent_declined'].includes(stopped?.terminal) || guidanceAfterStop) return false;
@@ -53,7 +62,7 @@ const table = {
     [(_, f) => f.record === 'awaiting_release', (_, f) => wait('awaiting release', { awaiting_release: f.unreleased[f.issue.url] })],
     [predicateGap, () => wait('predicate gap')],
     [productBlocked, () => wait('measurement repair pending', { deferred: true })],
-    [(_, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases), () => wait('refuted at unchanged head and bases')],
+    [(finding, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases, refutationTools(finding, f)), () => wait('refuted at unchanged head and bases')],
     [(finding, f) => !toolsLane(finding, f) && f.history.accepted, (_, f) => except('accepted by design round', f)],
     [(finding, f) => !toolsLane(finding, f) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
     [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
@@ -72,7 +81,7 @@ const table = {
 export function headPlan(finding, facts, prs, past, checkable) {
   const skipped = prs.flatMap((pr) => {
     const prior = past?.get(pr.url);
-    return unchangedRefutation(pr, prior, facts.bases) ? [prior] : [];
+    return unchangedRefutation(pr, prior, facts.bases, refutationTools(finding, facts)) ? [prior] : [];
   });
   const pr = prs[0];
   if (!pr || predicateGap(finding, facts) || productBlocked(finding, facts) || skipped.some((prior) => prior.pr === pr.url)) return { skipped };
@@ -100,6 +109,20 @@ export function decide(finding, facts) {
   const intermittent = !toolsLane(finding, route) && !facts.refuted && Boolean(facts.unreproduced);
   return { ...record, gate: facts.refuted || intermittent ? 'verify' : 'repro', intermittent,
     task: facts.refuted ? facts.pr.url : route.reroute ? undefined : issue?.url, ...action };
+}
+
+// A pass with nothing to Cook, judge or land: every decision waits or is an
+// exception (none deferred for budget or a tools repair), every linked head of
+// every tracked finding was skipped as refuted at an unchanged head, bases and
+// tools, and no confirm is shipping a landing. The next pass would re-import
+// the same site for the same decisions, so the chain stops here and the
+// supervisor relaunches it when a tracked head, the tools, a trunk the import
+// depends on or an exception changes (supervise.mjs idleChanges).
+// `heads`: [{ pr, head, skipped }]. Pure.
+export function idlePass({ cooks = 0, decisions = [], heads = [], landings = 0 }) {
+  if (cooks || landings) return false;
+  if (decisions.some((d) => !['wait', 'except'].includes(d.type) || d.deferred)) return false;
+  return heads.every((head) => head.skipped);
 }
 
 // Cross-finding housekeeping is separate from the one action per finding.

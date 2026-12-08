@@ -115,6 +115,10 @@ export function stoppedCook(outcome, comments) {
   };
 }
 
+// The refutations a pass left for the next one, by signature and PR URL:
+// { pr, head, bases, tools? }. A head skipped as an unchanged refutation
+// (skipped-heads.json) carries forward the record it was skipped by, with the
+// tools commit that record was judged with.
 export function previousRefutations(pass) {
   const prior = readJson(`${pass}-triage/triage.json`);
   const confirmDir = `${pass}-confirm`;
@@ -123,11 +127,15 @@ export function previousRefutations(pass) {
   const skipped = readJson(`${pass}-triage/skipped-heads.json`);
   const refutations = new Map();
   for (const item of prior?.tracked || []) {
+    // A tools-lane verdict is the tools gate's, judged with the pass's tools
+    // (confirm runs from triage's staged copy of the same commit): it records
+    // that commit, and is reused only while it is still the tools base.
+    const judged = { bases: prior.bases, ...(item.lane === 'tools' ? { tools: prior.tools_commit ?? null } : {}) };
     const verdicts = confirmed.filter((v) => v.cells.some((cell) => cell.corpus || cell.signature === item.signature));
-    const refs = new Map(verdicts.map((v) => [v.pr, { pr: v.pr, head: v.head, bases: prior.bases }]));
+    const refs = new Map(verdicts.map((v) => [v.pr, { pr: v.pr, head: v.head, ...judged }]));
     if (item.refuted && !refs.has(item.refuted.pr)) {
       const { pr, head } = item.refuted;
-      refs.set(pr, { pr, head, bases: prior.bases });
+      refs.set(pr, { pr, head, ...judged });
     }
     for (const reused of skipped?.[item.signature] || []) {
       if (!refs.has(reused.pr)) refs.set(reused.pr, reused);
