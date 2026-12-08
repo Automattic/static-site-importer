@@ -111,6 +111,19 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 | `blocks-engine` | Conversion: the php-transformer's blocks, theme projection, editability and the WordPress site plan. |
 | `static-site-importer` | WordPress materialization: intake, pages, theme files, navigation, media, providers and the import report. |
 
+A repository's `contracts` entry names a script under `lab/import-loop/` for
+the checks its CI runs that the repository's verify does not. Every Cook gate on
+that repository runs it from the candidate's root before acceptance, and a
+failure fails the gate before publication. Blocks Engine's
+(`gates/blocks-engine-contracts.sh`) runs its document body-context contracts;
+Static Site Importer's (`gates/static-site-importer-contracts.sh`) runs Test
+Inventory (`npm run -s test:inventory`), so a Cook that adds a test file
+without declaring it in `test-manifest.json` fails its gate. Static Site
+Importer's contracts run in both of its lanes: the importer lane's acceptance
+gate (`triage-gate.mjs`) and the tools lane's gate (`toolsGateCommand` in
+`gates/tools.mjs`), which runs them from the trusted tools before the
+comparator.
+
 Confirm ownership before filing: apply the [owning-layer rules](../../CONTRIBUTING.md#owning-layer-rules). A defect visible after import is not automatically an importer defect.
 
 ## 5. Reduce
@@ -752,7 +765,9 @@ a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
 Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
-existing served import. They do not re-import the site under repair. They also
+existing served import. Cook's gate first runs Static Site Importer's
+`contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
+on the candidate. They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
 tools. An unmeasured target must become measured or structurally inapplicable.
