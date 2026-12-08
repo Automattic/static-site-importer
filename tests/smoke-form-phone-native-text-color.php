@@ -52,8 +52,16 @@ $seed = static function ( string $css ): array {
 // The declarations of a phone destination's rules outside any media query.
 $rule = static function ( string $css, string $part ): string {
 	$css = (string) preg_replace( '/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/', '', $css );
-	preg_match_all( '/[^{}]*__control-\d+--' . $part . '-destination-' . $part . '\{([^}]*)\}/', $css, $found );
-	return implode( ';', $found[1] );
+	preg_match_all( '/([^{}]*)\{([^}]*)\}/', $css, $found, PREG_SET_ORDER );
+	$found = array_filter( $found, static fn( array $row ): bool => (bool) preg_match( '/__control-\d+--' . $part . '-destination-' . $part . '(?::not\(\.has-text-color\))?(?:,|$)/', trim( $row[1] ) ) );
+	return implode( ';', array_column( $found, 2 ) );
+};
+// In the editor every phone destination class sits on the phone input block,
+// which also saves the colour: a colour rule naming any of them must yield to
+// that block's `has-text-color`, on either stylesheet (both load there).
+$unguarded = static function ( string $css ): array {
+	preg_match_all( '/([^{}]*__control-\d+--(?:shell|primary|prefix)-destination-(?:shell|primary|prefix)[^{}]*)\{([^}]*)\}/', $css, $found, PREG_SET_ORDER );
+	return array_values( array_filter( array_map( static fn( array $row ): string => preg_match( '/(?<![-\w])color:/', $row[2] ) && ! str_contains( $row[1], ':not(.has-text-color)' ) ? trim( $row[1] ) : '', $found ) ) );
 };
 $literal = static fn( string $declarations ): bool => (bool) preg_match( '/(?<![-\w])color:(?!inherit)/', $declarations );
 
@@ -72,6 +80,7 @@ $checks = array(
 	'number input follows the shell on the front end'      => str_contains( $rule( $plain['front'], 'primary' ), 'color:inherit!important' ) && ! $literal( $rule( $plain['front'], 'primary' ) ),
 	'number input follows the block colour in the editor'  => ! $literal( $rule( $plain['editor'], 'primary' ) ),
 	'country prefix inherits the shell colour'             => str_contains( $rule( $plain['front'], 'prefix' ), 'color:inherit!important' ),
+	'no phone colour rule outranks the saved block colour' => array() === $unguarded( $plain['front'] ) && array() === $unguarded( $plain['editor'] ),
 	'other phone paint stays imported CSS'                 => str_contains( $rule( $plain['front'], 'shell' ), 'font-size:16px!important' ),
 	'unrendered hover colour does not keep it imported'    => '#eaea9e' === ( $hover['input']['style']['color']['text'] ?? null ) && ! $literal( $rule( $hover['front'], 'shell' ) ),
 	'responsive phone colour stays imported CSS'           => 'mapped' === $responsive['status'] && ! isset( $responsive['input']['style']['color'] ) && str_contains( $rule( $responsive['front'], 'shell' ), 'color:#eaea9e!important' ),
