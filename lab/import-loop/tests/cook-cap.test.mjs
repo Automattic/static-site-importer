@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, linksIssue, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 import { passToolsCommit } from '../triage-history.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
@@ -77,19 +77,16 @@ test('a merged loop tools change that links an excepted issue lifts its exceptio
     at('04', `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\n**Summary:** Decision: accept — one template cannot satisfy every cluster.`),
     at('05', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue.`),
   ];
-  const tools = (n, body, closes = []) => ({ url: `https://github.com/Automattic/static-site-importer/pull/${n}`, mergedAt: '2026-12-05T10:00:00Z', body, closes });
-  const closes = (n, body) => [{ url: `https://github.com/Automattic/static-site-importer/issues/${n}`, body }];
+  const tools = (n, closes = []) => ({ url: `https://github.com/Automattic/static-site-importer/pull/${n}`, mergedAt: '2026-12-05T10:00:00Z', closes });
+  const closes = (url, body = '') => [{ url, body }];
   const accepted = { failed: 1, designs: 1, accepted: true };
   const recooks = { failed: 0, designs: 1, accepted: false, reopened: true };
   for (const [name, pulls, history] of [
     ['no tools change keeps the exception', [], accepted],
-    ['a tools PR linking the issue by URL re-cooks', [tools(3601, `Fixes the authoring parity title match. Lifts ${excepted}.`)], recooks],
-    ['a tools PR linking the issue as owner/repo#N re-cooks', [tools(3602, 'Evidence: Automattic/blocks-engine#6975.')], recooks],
-    ['a tools PR closing an issue that links the excepted issue re-cooks', [tools(3603, 'Closes #3597', closes(3597, `Seen on ${excepted} and 6976.`))], recooks],
-    ['an unrelated tools PR stays excepted', [tools(3604, 'Closes #3590', closes(3590, 'Unrelated check timeout.'))], accepted],
-    ['a same-number reference in another repository stays excepted', [tools(3605, 'Fixes #6975 and Automattic/data-liberation-agent#6975.')], accepted],
-    ['a longer issue number stays excepted', [tools(3606, `${excepted}0`)], accepted],
-    ['a tools PR merged before the exception lifts nothing', [{ ...tools(3607, excepted), mergedAt: '2026-12-05T08:00:00Z' }], accepted],
+    ['a tools PR closing the issue re-cooks', [tools(3601, closes(excepted))], recooks],
+    ['a tools PR closing a tools issue rerouted from it re-cooks', [tools(3603, closes('https://github.com/Automattic/static-site-importer/issues/3597', `${rerouteScope({ site, from: excepted })}\n## Rerouted`))], recooks],
+    ['an unrelated tools PR stays excepted', [tools(3604, closes('https://github.com/Automattic/static-site-importer/issues/3590', 'Unrelated check timeout.'))], accepted],
+    ['a tools PR merged before the exception lifts nothing', [{ ...tools(3607, closes(excepted)), mergedAt: '2026-12-05T08:00:00Z' }], accepted],
   ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(excepted, pulls)), site), history, name);
 });
 
@@ -106,7 +103,7 @@ test('a tools fix reopens the design decision: the next design Cook on the site 
     cook('09:04', 'wf-a-cook-i1-n0-a1', 'Decision: accept — one template cannot satisfy every cluster.'),
     at('09:05', `${CAP_NOTICE}\nThe import loop has stopped cooking this issue: accepted by design round. It counts as an accepted exception to ${site}'s import.`),
   ];
-  const pulls = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3603', mergedAt: '2026-12-05T10:00:00Z', body: `Lifts ${excepted}.`, closes: [] }];
+  const pulls = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3603', mergedAt: '2026-12-05T10:00:00Z', closes: [{ url: excepted, body: '' }] }];
   for (const [name, after, history] of [
     ['without a Cook after the lift the exception stays lifted', [], { failed: 0, designs: 1, accepted: false, reopened: true }],
     ['a Cook in the site\'s design scope accepting again re-excepts', [cook('11:00', 'wf-a-cook-i2-n0-a1', 'Decision: accept — still source layout.')], { failed: 1, designs: 1, accepted: true }],
@@ -126,7 +123,7 @@ test('a site\'s cap notice keeps its design-round exception after the pull reque
   const design = at('20', `${DESIGN_NOTICE}\n${designScope({ site: 'https://a.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`);
   const accept = at('30', `${COOK_NOTE}wf-a-cook-i4-n0-a1 -->\n**Summary:** Decision: accept — the nesting mirrors the source.`);
   const guidance = at('50', 'Root cause and architectural plan: #6160.');
-  const toolsFix = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3610', mergedAt: '2026-12-05T12:55:00Z', body: `Fixes the check behind ${issueUrl}.`, closes: [] }];
+  const toolsFix = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3610', mergedAt: '2026-12-05T12:55:00Z', closes: [{ url: issueUrl, body: '' }] }];
   const accepted = capNotice('43', 'accepted by design round', 'https://a.test/');
   const failed = capNotice('43', '2 design rounds failed', 'https://a.test/');
   const issue = [note('01'), note('02'), design, rework('25')];
@@ -147,29 +144,37 @@ test('a site\'s cap notice keeps its design-round exception after the pull reque
   ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [pr], [], toolsFixNotes(issueUrl, pulls)), site), history, name);
 });
 
-test('toolsFixesSince: a merged tools fix linking a triage issue after the pass counts', () => {
-  const excepted = 'https://github.com/Automattic/blocks-engine/issues/6975';
+test('a tools fix links an issue only when it closes it or a tools issue rerouted from it', () => {
+  // toolsFixNotes and toolsFixesSince share the rule; prose mentions link nothing.
+  const issue = 'https://github.com/Automattic/blocks-engine/issues/6975';
   const other = 'https://github.com/Automattic/blocks-engine/issues/7000';
+  const toolsIssue = 'https://github.com/Automattic/static-site-importer/issues/3597';
   const since = Date.parse('2026-12-05T14:15:00Z');
-  const pr = (n, mergedAt, extra) => ({ url: `https://github.com/Automattic/static-site-importer/pull/${n}`, mergedAt, body: '', closes: [], ...extra });
-  const linking = pr(3603, '2026-12-05T19:07:00Z', { closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: `Root causes: ${excepted}` }] });
-  const unrelated = pr(3604, '2026-12-05T19:10:00Z', { body: 'Refactors checks.mjs.' });
-  const before = pr(3590, '2026-12-05T12:00:00Z', { body: `Fixes ${excepted}` });
-  assert.deepEqual(toolsFixesSince([excepted, other], [linking, unrelated, before], since), [{ pr: linking.url, issue: excepted }]);
-  assert.deepEqual(toolsFixesSince([excepted], [unrelated], since), [], 'an unrelated pull request does not count');
-  assert.deepEqual(toolsFixesSince([excepted], [before], since), [], 'one merged before the pass does not count');
+  const pr = (n, closes = [], mergedAt = '2026-12-05T19:07:00Z') => ({ url: `https://github.com/Automattic/static-site-importer/pull/${n}`, mergedAt, closes });
+  for (const [name, pull, links, after = true] of [
+    ['closing the issue counts', pr(1, [{ url: issue, body: '' }]), true],
+    ['closing a tools issue whose reroute scope names it as from counts', pr(2, [{ url: toolsIssue, body: `${rerouteScope({ site: 'https://a.test/', from: issue, path: 'lab/import-loop' })}\n## Rerouted` }]), true],
+    ['closing a tools issue rerouted from another issue does not count', pr(3, [{ url: toolsIssue, body: `${rerouteScope({ site: 'https://a.test/', from: other })}\nSee ${issue}.` }]), false],
+    ['a prose mention in the pull request body does not count', { ...pr(4), body: `Fixes the check behind ${issue} and Automattic/blocks-engine#6975.` }, false],
+    ['a prose mention in a closed issue body does not count', pr(5, [{ url: toolsIssue, body: `Root causes: ${issue}` }]), false],
+    ['a reroute scope later in a closed issue body does not count', pr(6, [{ url: toolsIssue, body: `Context.\n${rerouteScope({ site: 'https://a.test/', from: issue })}` }]), false],
+    ['closing the issue before the pass counts only as a note', pr(7, [{ url: issue, body: '' }], '2026-12-05T12:00:00Z'), true, false],
+  ]) {
+    assert.equal(toolsFixNotes(issue, [pull]).length, links ? 1 : 0, name);
+    assert.deepEqual(toolsFixesSince([issue], [pull], since), links && after ? [{ pr: pull.url, issue }] : [], name);
+  }
 });
 
 test('toolsPulls lists trusted merged pull requests that changed the loop tools', () => {
   const github = 'Automattic/static-site-importer';
   const trusted = { isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, author: { login: 'bot' } };
   const prs = [
-    { ...trusted, url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', body: 'b', files: [{ path: 'lab/import-loop/checks.mjs' }], closingIssuesReferences: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597' }] },
+    { ...trusted, url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', files: [{ path: 'lab/import-loop/checks.mjs' }], closingIssuesReferences: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597' }] },
     { ...trusted, url: 'u/2', mergedAt: 'x', body: '', files: [{ path: 'includes/rest.php' }] },
     { ...trusted, author: { login: 'stranger' }, url: 'u/3', mergedAt: 'x', body: '', files: [{ path: 'lab/import-loop/checks.mjs' }] },
   ];
   const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? prs.map((pr) => ({ ...pr, mergeCommit: { oid: 'abc' } })) : { body: 'links #6975', author: { login: 'bot' } });
-  assert.deepEqual(toolsPulls(github, ['bot'], { clone: '/tools', base: 'HEAD' }, run, () => true), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', commit: 'abc', body: 'b', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
+  assert.deepEqual(toolsPulls(github, ['bot'], { clone: '/tools', base: 'HEAD' }, run, () => true), [{ url: 'u/1', mergedAt: '2026-12-05T19:07:00Z', commit: 'abc', closes: [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: 'links #6975' }] }]);
 });
 
 test('a tools fix lifts an exception only for a pass whose tools base contains its merge commit', () => {
@@ -184,7 +189,7 @@ test('a tools fix lifts an exception only for a pass whose tools base contains i
   const github = 'Automattic/static-site-importer';
   const site = 'https://a.test/';
   const excepted = 'https://github.com/Automattic/blocks-engine/issues/5648';
-  const linking = { isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, author: { login: 'bot' }, url: `https://github.com/${github}/pull/3691`, mergedAt: '2026-12-05T10:00:00Z', mergeCommit: { oid: fixed }, body: `Measures editor_list_view for ${excepted}.`, files: [{ path: 'lab/import-loop/checks.mjs' }] };
+  const linking = { isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, author: { login: 'bot' }, url: `https://github.com/${github}/pull/3691`, mergedAt: '2026-12-05T10:00:00Z', mergeCommit: { oid: fixed }, files: [{ path: 'lab/import-loop/checks.mjs' }], closingIssuesReferences: [{ url: excepted }] };
   const run = (...argv) => JSON.stringify(argv[0] === 'pr' ? [linking] : { body: '', author: { login: 'bot' } });
   const at = (minute, body) => ({ createdAt: `2026-12-05T09:${minute}:00Z`, body });
   const comments = [
@@ -239,7 +244,7 @@ test('a decision after a tools fix consumes it only from a pass whose tools base
   // Pass 5 (tools without F) opened the design round and accepted.
   const before = [design('09:03', 'wf-old'), accept('09:04', 'wf-old'), cap('09:05', 'wf-old')];
   // F merged at t0 = 10:00; the decisions below come at t1 > t0.
-  const fix = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3691', mergedAt: '2026-12-05T10:00:00Z', commit: fixed, body: `Lifts ${excepted}.`, closes: [] }];
+  const fix = [{ url: 'https://github.com/Automattic/static-site-importer/pull/3691', mergedAt: '2026-12-05T10:00:00Z', commit: fixed, closes: [{ url: excepted, body: '' }] }];
   const reopened = { failed: 0, designs: 1, accepted: false, reopened: true };
   const excepts = { failed: 1, designs: 1, accepted: true };
   for (const [name, after, history] of [
@@ -259,20 +264,6 @@ test('a decision after a tools fix consumes it only from a pass whose tools base
   // Without a fix, the same pass's decisions except as before.
   assert.deepEqual(cookHistory([...before, accept('11:00', 'wf-old')], site, fixInPass), { failed: 2, designs: 1, accepted: true });
   fs.rmSync(root, { recursive: true, force: true });
-});
-
-test('linksIssue matches the issue URL, owner/repo#N, and same-repository #N only', () => {
-  const issue = 'https://github.com/Automattic/static-site-importer/issues/3597';
-  const from = 'https://github.com/Automattic/static-site-importer/pull/3600';
-  for (const [text, linked] of [
-    [issue, true],
-    ['automattic/static-site-importer#3597', true],
-    ['Closes #3597.', true],
-    ['#35970', false],
-    ['Automattic/blocks-engine#3597', false],
-    ['https://github.com/Automattic/static-site-importer/pull/3597', false],
-  ]) assert.equal(linksIssue(text, issue, from), linked, text);
-  assert.equal(linksIssue('Closes #3597', issue, 'https://github.com/Automattic/blocks-engine/pull/1'), false);
 });
 
 test('reroute decisions parse, and the loop tools reroute to the tools lane', () => {

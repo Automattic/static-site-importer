@@ -84,9 +84,9 @@ test('check-wrong files a tools issue linking the original, and a tools fix link
   const notice = fake.calls.find(([a, b, url]) => a === 'issue' && b === 'comment' && url === original.url);
   assert.ok(notice[4].startsWith(REROUTE_NOTICE) && notice[4].includes(entry.issue_url));
 
-  // The existing rule: a merged tools fix closing the tools issue, whose body links
-  // the original, lifts the decision there (covered once here).
-  const fix = { url: 'https://github.com/Automattic/static-site-importer/pull/3701', mergedAt: '2026-12-05T10:00:00Z', body: `Closes #${entry.number}`, closes: [{ url: entry.issue_url, body }] };
+  // The existing rule: a merged tools fix closing the tools issue, whose reroute
+  // scope names the original as `from`, lifts the decision there (covered once here).
+  const fix = { url: 'https://github.com/Automattic/static-site-importer/pull/3701', mergedAt: '2026-12-05T10:00:00Z', closes: [{ url: entry.issue_url, body }] };
   const lifted = cookHistory(withPullRequestNotes(designRound(checkWrongNote), [], [], toolsFixNotes(original.url, [fix])), site);
   assert.equal(lifted.rerouted, undefined);
   assert.equal(lifted.reopened, true);
