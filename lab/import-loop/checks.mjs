@@ -283,17 +283,20 @@ export const unexportedRoutes = (held, parity, url) => {
 
 // Form controls a page renders, counted by tag and type: the exported page
 // renumbers ids, but a field the source rendered is a control either way.
-// Dialog panels the capture injected (hidden, observed states such as a cookie
-// preference panel) are not part of the page at rest the reference froze.
+// Dialog and listbox panels the capture injected (hidden, observed states such
+// as a cookie preference panel or a picker's popup with its search field, which
+// the source only renders once its trigger is clicked) are not part of the page
+// at rest the reference froze.
 // Script, style and noscript bodies parse as text and template contents sit
 // outside childNodes, so the walk never counts their markup.
 // An export that ships one document per device shows only one of them at
 // runtime; given that document, the walk skips the other device documents.
+const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
 const formControls = (html, shown = null) => {
   const counts = new Map();
   const visit = (node) => {
     const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
-    if ('data-blocks-engine-capture-dialog-panel' in attrs) return;
+    if (INTERACTION_PANELS.some((name) => name in attrs)) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
