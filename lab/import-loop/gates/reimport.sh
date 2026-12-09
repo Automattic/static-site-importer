@@ -10,7 +10,15 @@
 # Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
 # Env: SSI_ZIP (Static Site Importer release zip),
 #      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
+#      IMPORT_LOOP_BASE_PLUGINS (optional: a base import's plugins.json, below),
 #      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME, IMPORT_LOOP_WP_VERSION (studio.sh)
+# The plugins the import leaves on the site, with their versions, are recorded
+# in <site>/.studio-import/plugins.json ([{name, version}]). Given a base
+# import's record as IMPORT_LOOP_BASE_PLUGINS, those exact versions are
+# installed before the import, so the importer materializes them instead of
+# wordpress.org's newest (a Jetpack release between the base and this import
+# changes the served pages, #3788). A version that cannot be installed (a
+# generated companion plugin) is named on stderr as dependency_pin_skipped.
 # The site runs the loop's pinned WordPress version (studio.sh passes it to
 # `site create --wp`), recorded in <site>/.studio-import/wordpress-version.
 set -euo pipefail
@@ -82,6 +90,12 @@ setup() {
     studio wp --path="$site" plugin install "$work/static-site-importer.zip" --activate
 }
 if ! setup > "$log" 2>&1; then tail -c 2000 "$log" >&2; stop; exit 1; fi
+if [ -n "${IMPORT_LOOP_BASE_PLUGINS:-}" ]; then
+  while read -r plugin version; do
+    studio wp --path="$site" plugin install "$plugin" --version="$version" --force < /dev/null >> "$log" 2>&1 ||
+      echo "dependency_pin_skipped: $plugin $version" >&2
+  done < <(jq -r '.[] | "\(.name) \(.version)"' "$IMPORT_LOOP_BASE_PLUGINS")
+fi
 
 # Only quality refusals can still be measured; other failures refuse the head.
 imported=0
@@ -89,6 +103,9 @@ studio wp --path="$site" static-site-importer import --request="$work/request.js
 mkdir -p "$site/.studio-import"
 cp "$log" "$site/.studio-import/receipt.log"
 studio wp-version > "$site/.studio-import/wordpress-version"
+studio wp --path="$site" plugin list --format=json --fields=name,version,status 2> /dev/null | sed -n '/^\[/,$p' |
+  jq -c '[.[] | select((.status == "active" or .status == "inactive") and .name != "static-site-importer") | {name, version}]' \
+  > "$site/.studio-import/plugins.json" || rm -f "$site/.studio-import/plugins.json"
 log="$site/.studio-import/receipt.log"
 if [ "$imported" != 0 ] && ! grep -q '"code":"static_site_importer_quality_failed"' "$log"; then
   tail -c 2000 "$log" >&2; stop; exit 1

@@ -20,6 +20,9 @@ export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`;
 //   IMPORT_LOOP_STUDIO_CLI  the Studio CLI install the pass pinned (tools.sh); the
 //                        gate's sites are Studio sites (studio.sh)
 //   IMPORT_LOOP_BASE     the pass's evaluation at trunk: acceptance's base side
+//   IMPORT_LOOP_TRANSFORMER  the pass's trunk transformer
+//   IMPORT_LOOP_BASE_PLUGINS the plugin versions the pass's import materialized,
+//                        which every re-import pins (gates/reimport.sh)
 export function cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer }) {
   const gateTools = path.join(args.work, 'gate-tools');
   function stageTools() {
@@ -68,7 +71,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     const reimportLine = (transformer, site) => `SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/reimport.sh" ${transformer} "$IMPORT_LOOP_CAPTURE" ${site}`;
     fs.writeFileSync(gate, [
       '#!/usr/bin/env bash',
-      'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; failed=0; scratch=$(mktemp -d); site="$scratch/site"',
+      'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; failed=0; scratch=$(mktemp -d); site="$scratch/site"; base_site="$scratch/base-site"',
       // Every site the gate makes runs the pass's WordPress version (studio.sh).
       `export IMPORT_LOOP_WP_VERSION=${quote(reimport.wordpress || wordpressVersion())}`,
       // The gate's sites are Studio sites, made with the Studio CLI the pass pinned.
@@ -83,7 +86,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       // Hydrated inputs arrive read-only and the site copies them with their modes:
       // cleanup makes the scratch writable first, so its errors never bury the
       // acceptance verdict at the end of the gate output (or leak the scratch).
-      `trap '[ -d "$site" ] && bash "$tools/studio.sh" site delete --path "$site" --no-files >/dev/null 2>&1; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT`,
+      `trap 'for s in "$site" "$base_site"; do [ -d "$s" ] && bash "$tools/studio.sh" site delete --path "$s" --no-files >/dev/null 2>&1; done; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT`,
       // One line per phase, so a gate report shows where its time went.
       'phase() { echo "import-loop-gate phase=$1 seconds=$((SECONDS - mark))"; mark=$SECONDS; }; mark=$SECONDS',
       ...(contracts ? [`bash ${contracts} || exit 1; phase contracts`] : []),
@@ -109,7 +112,10 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
           : importer
             ? `url=$(SSI_SOURCE="$scratch/merged" ${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$site"')}) || exit 1; url=$(tail -n1 <<<"$url"); phase reimport`
             : `url=$(${reimportLine(`"$scratch/merged/${repo.candidate.paths[0]}"`, '"$site"')}) || exit 1; url=$(tail -n1 <<<"$url"); phase reimport`,
-        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(item.cells.map(({ route, width }) => ({ route, width }))))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+        // Pixel scores compare only on one host (#3788): on another host than
+        // the pass's evaluation, trunk is re-imported and measured here too.
+        `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase base_reimport; fi`,
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(item.cells.map(({ route, width }) => ({ route, width }))))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',
     ].join('\n') + '\n');
@@ -124,7 +130,8 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         { id: 'pages', source: path.join(args.work, 'pages'), env: 'IMPORT_LOOP_PAGES' },
         { id: 'ssi-zip', source: reimport.ssi_zip, env: 'IMPORT_LOOP_SSI_ZIP' },
         { id: 'base', source: path.resolve(args.findings), env: 'IMPORT_LOOP_BASE' },
-        ...(importer || client ? [{ id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' }] : []),
+        { id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' },
+        ...(reimport.plugins ? [{ id: 'base-plugins', source: reimport.plugins, env: 'IMPORT_LOOP_BASE_PLUGINS' }] : []),
       ] : []),
     ];
     // Prompts stay free of machine-local paths. Cook's gates receive the inputs
