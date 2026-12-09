@@ -277,9 +277,9 @@ esac
     const waiting = tick();
     assert.equal(waiting.action, 'report');
     assert.match(waiting.message, /Waiting on that issue/);
-    // A merged tools fix that links the issue relaunches once origin/main,
+    // A merged tools fix that closes the issue relaunches once origin/main,
     // the tools the relaunch measures with, contains its merge commit.
-    const fix = (oid) => JSON.stringify([{ url: 'https://github.com/Automattic/static-site-importer/pull/9', body: `Fixes ${issue}`, mergedAt: new Date().toISOString(), mergeCommit: { oid }, files: [{ path: 'lab/import-loop/import-step.sh' }], closingIssuesReferences: [], author: { login: 'bot' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' } }]);
+    const fix = (oid) => JSON.stringify([{ url: 'https://github.com/Automattic/static-site-importer/pull/9', mergedAt: new Date().toISOString(), mergeCommit: { oid }, files: [{ path: 'lab/import-loop/import-step.sh' }], closingIssuesReferences: [{ url: issue }], author: { login: 'bot' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' } }]);
     fs.writeFileSync(pulls, fix('f'.repeat(40)));
     assert.equal(tick().action, 'report', 'a fix origin/main lacks does not relaunch');
     fs.writeFileSync(pulls, fix(execFileSync('git', ['-C', repo, 'rev-parse', 'origin/main'], { encoding: 'utf8' }).trim()));
