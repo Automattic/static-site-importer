@@ -141,7 +141,9 @@ const line = {
   confirmed: confirm?.confirmed?.map((c) => c.pr) ?? null,
   refuted: confirm?.refuted?.map((c) => c.pr) ?? null,
   merged,
-  excepted: triage?.excepted?.map((c) => c.issue_url) ?? [],
+  // One entry per issue, in first-seen order: an issue can track several
+  // excepted findings.
+  excepted: [...new Set(triage?.excepted?.map((c) => c.issue_url) ?? [])],
   design: triage?.design?.map((c) => c.issue_url) ?? [],
   awaiting_release: triage?.awaiting_release?.map((c) => ({ issue: c.issue_url, pr: c.pr })) ?? [],
   // Nothing to Cook, judge or land: the chain stopped here (triage.mjs idle).
@@ -165,7 +167,7 @@ fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [
   '',
   `${evaluated?.url ?? triage?.url ?? ''} · ${line.at} · tools ${line.tools.slice(0, 12)} · ${line.minutes ?? '?'} min this pass · merged ${merged.length ? merged.join(' ') : 'none'}`,
   '',
-  importFailed ? `Import failed deterministically: ${importFailed.subject}. Tracked at ${importFailed.issue_url ?? 'untracked'} (${importFailed.owner_repo}${importFailed.bisect?.culprit ? `; the ${importFailed.bisect.culprit.axis} change reproduces it` : `; bisect ${importFailed.bisect?.status}`}). The supervisor waits on that issue.` : line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.idle ? `Idle, stopped: nothing to Cook, judge or land. The supervisor relaunches the site when a tracked pull request head, the loop tools, a trunk the import depends on or an exception changes.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${triage.excepted.map((e) => e.issue_url).join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
+  importFailed ? `Import failed deterministically: ${importFailed.subject}. Tracked at ${importFailed.issue_url ?? 'untracked'} (${importFailed.owner_repo}${importFailed.bisect?.culprit ? `; the ${importFailed.bisect.culprit.axis} change reproduces it` : `; bisect ${importFailed.bisect?.status}`}). The supervisor waits on that issue.` : line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.idle ? `Idle, stopped: nothing to Cook, judge or land. The supervisor relaunches the site when a tracked pull request head, the loop tools, a trunk the import depends on or an exception changes.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${line.excepted.join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
   '',
 ].join('\n'));
 const delta = previous?.occurrences != null && line.occurrences != null ? ` (${line.occurrences - previous.occurrences >= 0 ? '+' : ''}${line.occurrences - previous.occurrences})` : '';

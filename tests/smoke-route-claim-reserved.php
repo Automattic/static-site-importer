@@ -189,12 +189,20 @@ $state = array(
 	'source_ids'    => array(),
 	'diagnostics'   => array(),
 );
-foreach ( array( 'feed/index.html', 'wp-json/index.html', 'product/widget/index.html', '2024/01/hello.html' ) as $offset => $source ) {
+// Term archive bases are not reserved: core answers them only for an existing term.
+foreach ( array( 'feed/index.html', 'wp-json/index.html', 'product/widget/index.html', '2024/01/hello.html', 'category/all-items/index.html', 'tag/notes/index.html' ) as $offset => $source ) {
 	$state['ordered_pages'][]       = array( 'source_path' => $source );
 	$state['source_ids'][ $source ] = $offset + 1;
 }
 $check( Static_Site_Importer_Site_Plan_Persistence::serve_post_source_routes( $state ), 'Post route persistence must complete.' );
-$check( array( 4 => '/2024/01/hello.html' ) === get_option( 'static_site_importer_post_routes' ), 'Only the unoccupied post route is stored.' );
+$check(
+	array(
+		4 => '/2024/01/hello.html',
+		5 => '/category/all-items',
+		6 => '/tag/notes',
+	) === get_option( 'static_site_importer_post_routes' ),
+	'Only the unoccupied post routes are stored.'
+);
 $check( home_url( '/native-1/' ) === get_permalink( 1 ) && home_url( '/native-2/' ) === get_permalink( 2 ), 'Rejected posts keep their normal permalinks.' );
 $check( array( 'source_route_reserved', 'source_route_reserved', 'source_route_occupied' ) === array_column( $state['diagnostics'], 'reason_code' ), 'Rejected post routes are reported.' );
 

@@ -56,7 +56,11 @@ test('template sampling advises only for members with a captured representative'
   assert.deepEqual(failedFindings.find(({ check }) => check === 'capture_routes_uncompared').evidence.routes.map(({ url }) => url), [second]);
   const missing = failedFindings.find(({ check }) => check === 'capture_routes_missing');
   assert.equal(severityOf(missing.check), 'blocker');
-  assert.deepEqual(missing.evidence.routes.map(({ code }) => code), ['route_capture_failed', 'route_not_found']);
+  assert.deepEqual(missing.evidence.routes.map(({ code }) => code), ['route_capture_failed']);
+  // A route the source answers 404 is a source limit, not a lost page.
+  const absent = failedFindings.find(({ check }) => check === 'capture_routes_absent');
+  assert.equal(severityOf(absent.check), 'advisory');
+  assert.deepEqual(absent.evidence.routes.map(({ url }) => url), ['https://example.com/gone']);
 });
 
 test('a WordPress route reads its capture document however the capture saved it', () => {
@@ -112,6 +116,7 @@ test('a route the compare declares but the portable site lost is unexported', ()
   const parity = { scores: [{ route: '/' }, { route: '/about/' }], pending: [{ route: 'https://site.example/menu', reason: 'Declared source route has no portable capture or frozen boundary' }, { route: 'https://site.example/about' }] };
   assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url), ['https://site.example/menu']);
   assert.deepEqual(unexportedRoutes(['/', '/about/', '/menu/'], parity, url), []);
+  assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url, ['https://site.example/menu/']), []);
 });
 
 test('a reference whose form controls differ from the exported page is drift; renumbered ids and capture dialog and listbox panels are not', () => {

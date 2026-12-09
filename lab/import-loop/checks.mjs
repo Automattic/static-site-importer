@@ -24,7 +24,7 @@ import { startSite, stopSite } from './studio.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -221,8 +221,11 @@ const diagnosticRoutes = (receipt, code) => (receipt.discoveryDiagnostics || [])
 const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
 const missingRouteCodes = new Set([
   'route_capture_failed', 'route_capture_pending', 'route_capture_skipped_budget', 'route_capture_timeout',
-  'route_export_failed', 'route_path_collision', 'route_path_unsafe', 'route_exceeds_total_budget', 'route_not_found',
+  'route_export_failed', 'route_path_collision', 'route_path_unsafe', 'route_exceeds_total_budget',
 ]);
+// A route the source itself answers 404 (a dead sitemap or link entry) is not
+// a page the import can hold: it is a source limit, reported as an advisory.
+export const absentRoutes = (receipt) => diagnosticRoutes(receipt, 'route_not_found');
 
 export function captureCoverageFindings(receipt, templateReport) {
   const { summary, captureOptions, templateGroups } = receipt;
@@ -268,6 +271,8 @@ export function captureCoverageFindings(receipt, templateReport) {
   if (missing.length || summary?.routesFailed > 0) {
     add('capture_routes_missing', 'source_routes', { routes_failed: summary?.routesFailed ?? 0, routes: missing });
   }
+  const absent = absentRoutes(receipt);
+  if (absent.length) add('capture_routes_absent', 'source_routes', { routes: absent });
   return findings;
 }
 
@@ -275,8 +280,8 @@ export function captureCoverageFindings(receipt, templateReport) {
 // portable site does not hold. Those pages were never imported, so scoring the
 // import would silently shrink the site instead of measuring it.
 const routeKey = (route, url) => new URL(route, url).pathname.replace(/(.)\/$/, '$1');
-export const unexportedRoutes = (held, parity, url) => {
-  const keys = new Set(held.map((route) => routeKey(route, url)));
+export const unexportedRoutes = (held, parity, url, absent = []) => {
+  const keys = new Set([...held, ...absent].map((route) => routeKey(route, url)));
   const declared = [...(parity?.scores || []), ...(parity?.pending || [])].map((s) => s.route);
   return [...new Set(declared.filter((route) => !keys.has(routeKey(route, url))))].sort();
 };
@@ -538,7 +543,7 @@ async function measureImport(args) {
   const drift = referenceDrift(capture, args.url);
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
-  const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url);
+  const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(readReceipt(captureRoot)).map(({ url }) => url));
   if (parity && !unexported.length) measuredCheck('capture_route_unexported');
   if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
   // A capture freezes reference evidence for a sample of its routes (the
