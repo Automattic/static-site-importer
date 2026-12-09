@@ -282,6 +282,32 @@
       }
     },
     {
+      "id": "cook_note",
+      "needs": [
+        "cook"
+      ],
+      "always": true,
+      "capacity": "none",
+      "timeout": "30m",
+      "when": {
+        "step": "triage",
+        "output": "/cook_count",
+        "gt": 0
+      },
+      "retry": { "max": 2, "on": ["failed", "timed_out"], "backoff": "1m" },
+      "exec": {
+        "program": "node",
+        "cwd": "{{steps.tools.output/dir}}",
+        "args": [
+          "cook-note.mjs",
+          "--instance",
+          "{{instance}}",
+          "--triage",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-triage/triage.json"
+        ]
+      }
+    },
+    {
       "id": "confirm_uncooked",
       "needs": [
         "triage"
@@ -379,6 +405,7 @@
       "needs": [
         "confirm",
         "confirm_uncooked",
+        "cook_note",
         "import_failed"
       ],
       "always": true,
