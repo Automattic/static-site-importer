@@ -61,8 +61,9 @@ function png(file, [r, g, b], size = 64) {
 
 // The page opens as many imports do, with content its owner cannot see: a
 // "top of page" anchor paragraph and a mobile-only image inside a group the
-// site's CSS hides (display:none, as an import reproduces the source). The
-// checks probe what the owner sees, so these must not fail them.
+// site's CSS hides (display:none, as an import reproduces the source), and a
+// stacked slideshow whose inactive slide is transparent (opacity:0) under the
+// active one. The checks probe what the owner sees, so these must not fail them.
 const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","layout":{"type":"constrained"}} -->
 <div class="wp-block-group smoke-hidden"><!-- wp:paragraph -->
 <p>Hidden top of page anchor text.</p>
@@ -96,6 +97,20 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- wp:image {"id":${image.id},"sizeSlug":"full","linkDestination":"none"} -->
 <figure class="wp-block-image size-full"><img src="${image.url}" alt="Smoke image" class="wp-image-${image.id}"/></figure>
 <!-- /wp:image -->
+
+<!-- wp:group {"className":"smoke-stack","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-stack"><!-- wp:group {"className":"smoke-slide smoke-slide-inactive","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-slide smoke-slide-inactive"><!-- wp:image {"id":${hidden.id},"sizeSlug":"full","linkDestination":"none"} -->
+<figure class="wp-block-image size-full"><img src="${hidden.url}" alt="Inactive slide image" class="wp-image-${hidden.id}"/></figure>
+<!-- /wp:image --></div>
+<!-- /wp:group -->
+
+<!-- wp:group {"className":"smoke-slide","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-slide"><!-- wp:image {"id":${image.id},"sizeSlug":"full","linkDestination":"none"} -->
+<figure class="wp-block-image size-full"><img src="${image.url}" alt="Active slide image" class="wp-image-${image.id}"/></figure>
+<!-- /wp:image --></div>
+<!-- /wp:group --></div>
+<!-- /wp:group -->
 `;
 
 // Two defects an import can carry: the page's only text is raw HTML (a
@@ -160,12 +175,12 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
     wp('post', 'create', file, '--post_type=page', '--post_status=publish', `--post_title=${slug}`, `--post_name=${slug}`, `--user=${admin}`, '--porcelain');
     return `/${slug}/`;
   };
-  // Site CSS that hides the good page's leading group, in the editor canvas
+  // Site CSS that hides the good page's leading group and stacks its slides, in the editor canvas
   // and on the front end. Saved as the administrator: global styles keep
   // custom CSS only for a user who can edit CSS.
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
-wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}' ) ) ) ) );`, `--user=${admin}`);
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}' ) ) ) ) );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
