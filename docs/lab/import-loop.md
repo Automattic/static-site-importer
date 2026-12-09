@@ -118,7 +118,9 @@ failure fails the gate before publication. Blocks Engine's
 (`gates/blocks-engine-contracts.sh`) runs its document body-context contracts;
 Static Site Importer's (`gates/static-site-importer-contracts.sh`) runs Test
 Inventory (`npm run -s test:inventory`), so a Cook that adds a test file
-without declaring it in `test-manifest.json` fails its gate. Static Site
+without declaring it in `test-manifest.json` fails its gate. Lab tests under
+`lab/import-loop/tests/` are declared by the single pattern entry
+`lab/import-loop/tests/*.test.mjs`, so a new loop test needs no manifest line. Static Site
 Importer's contracts run in both of its lanes: the importer lane's acceptance
 gate (`triage-gate.mjs`) and the tools lane's gate (`toolsGateCommand` in
 `gates/tools.mjs`), which runs them from the trusted tools before the
@@ -154,7 +156,7 @@ File one issue in the owning repository. Include the reduced page, the exact pre
 
 ## 7. Fix with a failing test
 
-In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json`. Then make the smallest fix that turns it green.
+In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json` unless a pattern entry already covers its directory (as `lab/import-loop/tests/*.test.mjs` does). Then make the smallest fix that turns it green.
 
 ## 8. Confirm on every measured route and width
 
