@@ -118,7 +118,9 @@ failure fails the gate before publication. Blocks Engine's
 (`gates/blocks-engine-contracts.sh`) runs its document body-context contracts;
 Static Site Importer's (`gates/static-site-importer-contracts.sh`) runs Test
 Inventory (`npm run -s test:inventory`), so a Cook that adds a test file
-without declaring it in `test-manifest.json` fails its gate. Static Site
+without declaring it in `test-manifest.json` fails its gate. Lab tests under
+`lab/import-loop/tests/` are declared by the single pattern entry
+`lab/import-loop/tests/*.test.mjs`, so a new loop test needs no manifest line. Static Site
 Importer's contracts run in both of its lanes: the importer lane's acceptance
 gate (`triage-gate.mjs`) and the tools lane's gate (`toolsGateCommand` in
 `gates/tools.mjs`), which runs them from the trusted tools before the
@@ -154,7 +156,7 @@ File one issue in the owning repository. Include the reduced page, the exact pre
 
 ## 7. Fix with a failing test
 
-In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json`. Then make the smallest fix that turns it green.
+In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json` unless a pattern entry already covers its directory (as `lab/import-loop/tests/*.test.mjs` does). Then make the smallest fix that turns it green.
 
 ## 8. Confirm on every measured route and width
 
@@ -292,7 +294,7 @@ triage's `reroute` effect files or tracks a Static Site Importer issue with
 quoting the decision, posts the reroute notice on the original, and the
 site's later passes Cook the check fix there in the tools gate's
 measured-target mode. A merged tools fix that closes that issue links the
-original through its body, so the tools-fix rule below clears the decision on
+original through the scope's `from`, so the tools-fix rule below clears the decision on
 the original and the next pass re-measures the finding with the fixed check;
 the corpus replay guards every other site. `Decision: accept` keeps its
 meaning: the output is imperfect and no sound fix exists, and the finding
@@ -315,7 +317,7 @@ target is the owner repository's own record, triage tracks that record
 directly. A named target that is the loop tools themselves falls back to the
 original owner issue. A target outside the loop-owned repositories is ignored,
 and the finding keeps cooking in the tools lane. Guidance on the tools issue, or a merged tools fix
-linking it, clears the decision like any other.
+closing it, clears the decision like any other.
 
 A reroute decision can name an existing issue instead of a repository:
 `Decision: reroute Automattic/static-site-importer#3680` or the issue's URL
@@ -400,8 +402,11 @@ exception lasts until guidance posted after the notice. A merged loop tools
 change counts as guidance for the issues it links: a trusted, same-repository Static Site
 Importer pull request that changed a loop tools path (see
 [Tools self-repair](#tools-self-repair)) and links the excepted
-issue (its URL, `owner/repo#N`, or same-repository `#N`) in its body or in the
-body of an issue it closes. It counts only for a pass whose tools base
+issue: it closes the issue (`closingIssuesReferences`), or closes a tools issue
+a trusted account wrote whose reroute scope (`import-loop:reroute-scope`) names
+the excepted issue as `from`. A mention in prose, in the pull request's body or
+in a closed issue's body, links nothing, so a tools change that only cites an
+issue as evidence leaves its decisions in place. It counts only for a pass whose tools base
 contains its merge commit (git ancestry of the tools checkout HEAD, recorded as
 `triage.json` `tools_base`; the supervisor checks `origin/main`, the tools its
 relaunch runs), so a pass measured with tools from before the fix keeps the
@@ -720,8 +725,9 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
 - relaunches it as `<site>-s<N+1>` when something its last pass depended on
   changed since that pass scored: one of its triage issues closed or got
   guidance (a trusted comment that is not one of the loop's own notes, or a
-  trusted merged loop tools pull request, merged after the pass, that links it:
-  change `tools fix <PR> links <issue>`), the loop's
+  trusted merged loop tools pull request, merged after the pass, that links it
+  by the tools-fix rule (it closes the issue, or closes a tools issue rerouted
+  from it): change `tools fix <PR> links <issue>`), the loop's
   tools changed on `origin/main`, the capture client was released, or Homeboy
   was upgraded (its binary is newer than the pass). When the last pass was
   idle (`triage.json` `idle`), a pull request head it skipped moved or closed,
