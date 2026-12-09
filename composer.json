@@ -44,7 +44,7 @@
   "require": {
     "php": "^8.3",
     "automattic/blocks-engine-figma-transformer": "0.3.6",
-    "automattic/blocks-engine-php-transformer": "^0.57.0@stable",
+    "automattic/blocks-engine-php-transformer": "^0.58.0@stable",
     "enshrined/svg-sanitize": "^1.1"
   },
   "minimum-stability": "dev",
