@@ -708,7 +708,14 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   chain's slug, so a chain whose retried relaunch also fails (a new instance
   of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
   was stopped on purpose and is never retried, scored or not: the chain is
-  held as stopped and reported once;
+  held as stopped and reported once. A chain cancelled before its first score
+  still relaunches the site, with a new slug, once something it depends on
+  changes after the cancelled instance finished: the same tracked issues,
+  guidance, loop tools, capture client and Homeboy changes as a scored chain,
+  measured from that instance's finish time (the issues come from the site's
+  latest scored chain). The launch message names the cancelled chain and the
+  changes. A halt still holds unless the change is guidance or a loop tools
+  change;
 - drops a relaunch it is still waiting on (pending: launched, not yet scored)
   once a newer chain for the site exists: a scored chain with a higher
   `-s<N>`, or a newer launch in `<runs>/interventions.jsonl`, by a human or
