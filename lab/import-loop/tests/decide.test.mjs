@@ -112,9 +112,9 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ];
     const failed = [...accepted.slice(0, 1), at('02', `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\nstopped`),
       at('03', `${DESIGN_NOTICE}\n${designScope({ site, instance: 'wf-b' })}\nDesign round 2 of 2.`), at('04', `${COOK_NOTE}wf-b-cook-i2-n0-a1 -->\nstopped`), at('05', `${COOK_NOTE}wf-b-cook-i3-n0-a1 -->\nstopped`)];
-    const tools = (body, closes = []) => ({ url: 'https://github.com/Automattic/static-site-importer/pull/3600', mergedAt: '2026-12-05T10:00:00Z', body, closes });
-    const linking = tools('Closes #3597', [{ url: 'https://github.com/Automattic/static-site-importer/issues/3597', body: `Blocks ${issue.url}.` }]);
-    const unrelated = tools('Closes #3590', [{ url: 'https://github.com/Automattic/static-site-importer/issues/3590', body: 'Another check.' }]);
+    const tools = (closes) => ({ url: 'https://github.com/Automattic/static-site-importer/pull/3600', mergedAt: '2026-12-05T10:00:00Z', closes });
+    const linking = tools([{ url: issue.url, body: '' }]);
+    const unrelated = tools([{ url: 'https://github.com/Automattic/static-site-importer/issues/3590', body: `Another check; see ${issue.url}.` }]);
     for (const [name, comments, pulls, expected] of [
       ['accepted, then a linking tools PR, reopens the design decision', accepted, [linking], { type: 'design', reason: 'a tools fix reopened the design decision', round: 2 }],
       ['accepted, then an unrelated tools PR, stays excepted', accepted, [unrelated], { type: 'except', reason: 'accepted by design round' }],
@@ -143,7 +143,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     const decision = (extra) => decide({ owner_repo: engine }, { ...facts, ...extra }).type;
     assert.equal(decision(stoppedCook(outcome, [{ body: '<!-- import-loop:regressed-by -->', createdAt: '2026-01-02' }])), 'design');
     assert.equal(decision(stoppedCook(outcome, [{ body: 'Try a smaller fix.', createdAt: '2026-01-02' }])), 'cook');
-    assert.equal(decision(stoppedCook(outcome, toolsFixNotes(issue.url, [{ url: 'https://github.com/Automattic/static-site-importer/pull/9', mergedAt: '2026-01-02', body: issue.url }]))), 'cook');
+    assert.equal(decision(stoppedCook(outcome, toolsFixNotes(issue.url, [{ url: 'https://github.com/Automattic/static-site-importer/pull/9', mergedAt: '2026-01-02', closes: [{ url: issue.url, body: '' }] }]))), 'cook');
     const previous = previousRefutations(pass).get('x').get(pr.url);
     assert.equal(decision({ pr, previous }), 'wait');
   });

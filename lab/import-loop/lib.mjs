@@ -302,29 +302,23 @@ export const rerouteCause = (note) => {
 };
 // A merged loop tools change that links an excepted issue lifts its exception
 // like guidance: the check the exception's evidence came from may be what it
-// fixed. A link is the issue's URL, `owner/repo#N`, or `#N` from the same
-// repository, in the pull request's body or in the body of an issue it closes;
-// a tools change that names no excepted issue lifts nothing.
+// fixed. A pull request links an issue only when it closes it
+// (closingIssuesReferences), or closes a trusted tools issue whose reroute
+// scope (`import-loop:reroute-scope`) names it as `from`. A mention in prose,
+// in the pull request's body or in a closed issue's body, links nothing, so a
+// tools change citing an issue as evidence lifts nothing there.
 export const TOOLS_FIX = '<!-- import-loop:tools-fix -->';
-const issueRef = (url) => { const [, owner, name, , number] = new URL(url).pathname.split('/'); return { github: `${owner}/${name}`.toLowerCase(), number }; };
-export const linksIssue = (text, issueUrl, fromUrl) => {
-  const { github, number } = issueRef(issueUrl);
-  const body = String(text || '').toLowerCase();
-  const escaped = github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`github\\.com/${escaped}/issues/${number}(?!\\d)|(?<![\\w/.-])${escaped}#${number}(?!\\d)`).test(body)
-    || (Boolean(fromUrl) && issueRef(fromUrl).github === github && new RegExp(`(?<![\\w/#-])#${number}(?!\\d)`).test(body));
-};
 // Trusted merged pull requests on `github` that changed the loop tools
 // (repos.json `tools.paths`) and whose merge commit the tools base contains,
-// with the issues they close: `{ url, mergedAt, commit, body, closes: [{ url, body }] }`
+// with the issues they close: `{ url, mergedAt, commit, closes: [{ url, body }] }`
 // (`commit`: the merge commit).
 // `tools`: `{ clone, base }`, the git checkout and commit-ish the pass measures
 // with (triage: the tools checkout HEAD, recorded as triage.json `tools_base`;
 // the supervisor: origin/main, which the relaunch runs). A fix merged after that
 // base did not shape the measurement, so no consumer counts it yet. Triage reads
 // them to lift exceptions (toolsFixNotes); the supervisor to relaunch the site
-// that held them (toolsFixesSince). A closed issue's body counts only from a
-// trusted author.
+// that held them (toolsFixesSince). A closed issue's body (read for its reroute
+// scope) counts only from a trusted author.
 const toolsMerges = new Map();
 const closingUrls = (pr) => (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean);
 // An issue's body, or '' unless a trusted account wrote it.
@@ -336,11 +330,11 @@ export function toolsPulls(github, allowlist, tools, run = gh, contains = contai
   const { clone, base = 'HEAD' } = tools || {};
   const key = `${github}\0${clone}\0${base}`;
   if (toolsMerges.has(key)) return toolsMerges.get(key);
-  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,body,mergedAt,mergeCommit,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,mergedAt,mergeCommit,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
   // An unknown merge commit or an unresolvable base counts as not contained.
   const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
       && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true)
-    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, commit: pr.mergeCommit.oid, body: pr.body || '', closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
+    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, commit: pr.mergeCommit.oid, closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
   toolsMerges.set(key, pulls);
   return pulls;
 }
@@ -366,7 +360,8 @@ export function toolsTargetSignature(pr, github, allowlist, run = gh) {
   }
   return signatures.size === 1 ? [...signatures][0] : null;
 }
-const linksPull = (pr, issueUrl) => linksIssue(pr.body, issueUrl, pr.url) || (pr.closes || []).some((closed) => closed.url === issueUrl || linksIssue(closed.body, issueUrl, closed.url));
+// Whether a tools pull request (toolsPulls) links `issueUrl` by the TOOLS_FIX rule.
+const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl);
 // `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
 // A note carries the merge commit, which cookHistory checks a later decision's
 // pass against.
