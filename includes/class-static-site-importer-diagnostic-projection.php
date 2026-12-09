@@ -87,6 +87,51 @@ final class Static_Site_Importer_Diagnostic_Projection {
 	}
 
 	/**
+	 * Report what a completed provider binding could not carry.
+	 *
+	 * A provider that replaced a source region with its native block records
+	 * each source unit the native block has no counterpart for (for example a
+	 * direct-checkout button beside the cart action). Only a persisted binding
+	 * reports: a binding that did not complete left the source markup in place.
+	 *
+	 * @param array<string,mixed> $receipt Materialization receipt.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function completed_entity_binding_losses( array $receipt ): array {
+		$diagnostics = array();
+		foreach ( $receipt['completed']['runtime_declarations']['entity_bindings'] ?? array() as $binding ) {
+			if ( ! is_array( $binding ) || 'completed' !== ( $binding['status'] ?? null ) ) {
+				continue;
+			}
+			foreach ( is_array( $binding['losses'] ?? null ) ? $binding['losses'] : array() as $loss ) {
+				if ( ! is_array( $loss ) || ! is_string( $loss['code'] ?? null ) || '' === $loss['code'] ) {
+					continue;
+				}
+				$source_path   = (string) ( $binding['source_path'] ?? '' );
+				$provider      = (string) ( $binding['provider'] ?? '' );
+				$label         = is_scalar( $loss['label'] ?? null ) ? (string) $loss['label'] : '';
+				$diagnostics[] = Static_Site_Importer_Diagnostic_Loss_Classes::reown_reported_loss(
+					array_merge(
+						$loss,
+						array(
+							'id'          => 'provider-binding-loss-' . hash( 'sha256', (string) ( $binding['reconciliation_identity'] ?? '' ) . "\n" . $loss['code'] . "\n" . (string) ( $loss['control_index'] ?? '' ) ),
+							'type'        => 'static-site-importer',
+							'severity'    => 'warning',
+							'stage'       => 'entity_materialization',
+							'provider'    => $provider,
+							'role'        => (string) ( $binding['role'] ?? '' ),
+							'source_path' => $source_path,
+							'selector'    => (string) ( $binding['selector'] ?? '' ),
+							'message'     => ( '' !== $provider ? $provider : 'The provider' ) . ' replaced a source region in ' . $source_path . ' without ' . ( '' !== $label ? 'the "' . $label . '" control' : 'one source control' ) . ', which its native block has no counterpart for (' . $loss['code'] . ').',
+						)
+					)
+				);
+			}
+		}
+		return $diagnostics;
+	}
+
+	/**
 	 * Name every entity a provider declined to materialize.
 	 *
 	 * A provider declines one entity when it cannot represent it faithfully -- an

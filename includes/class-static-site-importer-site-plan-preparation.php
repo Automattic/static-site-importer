@@ -1118,6 +1118,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'provider'                         => $binding['provider'] ?? '',
 				'superseded_runtime_selectors'     => $selectors,
 				'replaced_fallback_identities'     => array_values( array_filter( is_array( $binding['replaced_fallback_identities'] ?? null ) ? $binding['replaced_fallback_identities'] : array(), static fn( $identity ): bool => is_string( $identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $identity ) ) ),
+				'losses'                           => array_values( array_filter( is_array( $binding['losses'] ?? null ) ? $binding['losses'] : array(), static fn( $loss ): bool => is_array( $loss ) && is_string( $loss['code'] ?? null ) && '' !== $loss['code'] ) ),
 			);
 		}
 		foreach ( $part_patches as $source_path => $patches ) {

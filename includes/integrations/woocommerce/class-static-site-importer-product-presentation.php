@@ -50,6 +50,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$indexes     = array();
 		$stepper     = self::quantity_stepper( $entity );
 		$buttons     = $stepper ? array_column( $stepper['members'], 'index' ) : array();
+		$action      = self::purchase_action( $entity );
 
 		$purchase_wording = array();
 		foreach ( $entity['controls'] ?? array() as $index => $control ) {
@@ -64,7 +65,13 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( $buttons && $index === $buttons[1] ) {
 				$role = 'quantity';
 			}
-			if ( '' === $role ) {
+			// A producer-marked cart action is the only submit, whatever its type;
+			// other actions in the region have no native counterpart (see
+			// omitted_purchase_actions()).
+			if ( $index === $action ) {
+				$role = 'submit';
+			}
+			if ( '' === $role || ( 'submit' === $role && null !== $action && $index !== $action ) ) {
 				continue;
 			}
 			$styles  = $control['styles'] ?? self::block_styles( $control['presentation']['style'] ?? array() );
@@ -147,6 +154,15 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( 'input' !== ( $quantity['tag'] ?? '' ) || ! $numeric || 'button' !== ( $before['tag'] ?? '' ) || 'button' !== ( $after['tag'] ?? '' ) ) {
 				continue;
 			}
+			// A producer-marked cart action settles which control purchases:
+			// without a form owner, the flanks' default type submits nothing.
+			$action = self::purchase_action( $entity );
+			if ( null !== $action ) {
+				if ( in_array( $action, $indices, true ) ) {
+					continue;
+				}
+				return $row;
+			}
 			// Default-type buttons submit too. Do not consume the form's only
 			// purchase action as a stepper flank, even if the row looks numeric.
 			$separate_submit = false;
@@ -166,6 +182,49 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 		}
 		return array();
+	}
+
+	/**
+	 * The control the producer marked as the region's cart action, when exactly
+	 * one is marked. A formless purchase region has no submit semantics, so the
+	 * marker, not the type attribute, names the purchase action.
+	 */
+	private static function purchase_action( array $entity ): ?int {
+		$marked = array_keys( array_filter( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array(), static fn( $control ): bool => is_array( $control ) && true === ( $control['purchase_action'] ?? null ) ) );
+		return 1 === count( $marked ) && is_int( $marked[0] ) ? $marked[0] : null;
+	}
+
+	/**
+	 * Actions beside the marked cart action that the native add-to-cart form
+	 * cannot carry, such as a direct-checkout button. Each is a reported loss of
+	 * one control; quantity stepper flanks are carried by the native stepper.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function omitted_purchase_actions( array $entity ): array {
+		$action = self::purchase_action( $entity );
+		if ( null === $action ) {
+			return array();
+		}
+		$stepper = self::quantity_stepper( $entity );
+		$flanks  = $stepper ? array( $stepper['members'][0]['index'], $stepper['members'][2]['index'] ) : array();
+		$losses  = array();
+		foreach ( $entity['controls'] as $index => $control ) {
+			$tag  = strtolower( (string) ( $control['tag'] ?? '' ) );
+			$type = strtolower( (string) ( $control['type'] ?? '' ) );
+			if ( $index === $action || in_array( $index, $flanks, true ) || ! ( 'button' === $tag || ( 'input' === $tag && in_array( $type, array( 'submit', 'button', 'image' ), true ) ) || 'button' === strtolower( (string) ( $control['role'] ?? '' ) ) ) ) {
+				continue;
+			}
+			$label    = trim( (string) preg_replace( '/\s+/u', ' ', (string) ( $control['text'] ?? $control['label'] ?? '' ) ) );
+			$losses[] = array(
+				'code'          => 'provider_purchase_action_omitted',
+				'reason_code'   => 'provider_purchase_action_omitted',
+				'unit'          => 'control',
+				'control_index' => $index,
+				'label'         => mb_substr( $label, 0, 120 ),
+			);
+		}
+		return $losses;
 	}
 
 	/**
