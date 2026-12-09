@@ -30,6 +30,7 @@ import path from 'node:path';
 import { decide } from './decide.mjs';
 import { wordpressVersion } from './studio.mjs';
 import { quote } from './triage-gate.mjs';
+import { promptComments } from './prompt-comments.mjs';
 
 export const frozenRoot = (runs, slug) => path.join(path.resolve(runs), `${slug.replace(/-s\d+$/, '')}-import-failed`);
 export const frozenDir = (runs, slug, signature) => path.join(frozenRoot(runs, slug), signature);
@@ -142,7 +143,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
     untrustedData(String(failure.error || failure.subject).trim().slice(-4000)),
     '',
     'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
-    ...comments.map((comment) => `${comment.author?.login ?? 'Deleted account'}:\n${comment.body}`),
+    ...promptComments(comments),
     ...(refuted ? ['', `${refuted.pr} (head \`${refuted.head.slice(0, 8)}\`) does not fix it: re-importing the frozen inputs with that head still fails. Continue on its branch.`, untrustedData(String(refuted.reason || ''))] : []),
     '',
     'Done looks like:',
