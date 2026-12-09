@@ -51,6 +51,16 @@ for (const [name, change, expected] of [
   ['a plan page without a slug', (s) => { s.import.desired_pages[2].slug = ''; s.import.plan_pages[2].slug = ''; }, [{ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route: '/cart/' }]],
   ['a plan page without a title', (s) => { s.import.plan_pages[1].title = ''; }, [{ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route: '/about/' }]],
   ['no kept plan and an untitled page', (s) => { s.import.plan_pages = null; post(s, 31).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/cart/' }]],
+  // A route a provider claimed whole: a product serves /product/forged-wheel-set/
+  // in place of the planned page. Its post_title is the catalog name, not the
+  // plan title; the source <title> is its rendered document title.
+  ['a provider-claimed route rendering its source document title', undefined, []],
+  ['a provider-claimed route rendering only its entity name', (s) => { post(s, 60).document_title = 'Forged Wheel Set – Apex Atelier'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'document_title', route: '/product/forged-wheel-set/' }]],
+  ['a provider-claimed route with no rendered title measured', (s) => { delete post(s, 60).document_title; }, [{ check: 'page_title', owner_repo: ssi, subject: 'document_title', route: '/product/forged-wheel-set/' }]],
+  ['an untitled provider post', (s) => { post(s, 60).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/product/forged-wheel-set/' }]],
+  ['a provider-claimed route without a kept plan', (s) => { s.import.plan_pages = null; }, []],
+  // An ordinary page stays strict: its post_title is the plan title, whatever it renders.
+  ['a page whose rendered title matches but post_title does not', (s) => { post(s, 29).post_title = 'About'; post(s, 29).document_title = 'About the Atelier | Apex Atelier'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/about/' }]],
   // Media Library.
   ['a page image left in the theme', (s) => { post(s, 29).post_content += `<img src="${themeImage}" alt="">`; }, [{ check: 'media_library_image', owner_repo: ssi, subject: 'not_attachment', route: '/about/' }]],
   ['an uploads file that is no attachment', (s) => { delete s.wordpress.attachments['2026/12/forged-10-spoke-19-wheel-set.jpg']; }, [{ check: 'media_library_image', owner_repo: ssi, subject: 'not_attachment', route: '/shop/index-query-1.html' }]],
