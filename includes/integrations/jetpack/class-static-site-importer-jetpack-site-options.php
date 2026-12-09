@@ -23,7 +23,7 @@ final class Static_Site_Importer_Jetpack_Site_Options {
 		}
 		$metadata = false;
 		foreach ( $pages as $page ) {
-			if ( empty( $page['skip_materialization'] ) && ( '' !== Static_Site_Importer_Route_Head_Metadata::description_from_page( $page ) || '' !== Static_Site_Importer_Route_Document_Metadata::title_from_page( $page ) ) ) {
+			if ( Static_Site_Importer_Route_Head_Metadata::owns_route( $page ) && ( '' !== Static_Site_Importer_Route_Head_Metadata::description_from_page( $page ) || '' !== Static_Site_Importer_Route_Document_Metadata::title_from_page( $page ) ) ) {
 				$metadata = true;
 				break;
 			}

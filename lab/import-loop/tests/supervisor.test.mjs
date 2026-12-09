@@ -31,6 +31,11 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     ['a pending chain is retried even after a scored chain\'s retry', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'failed' } }, memory: { launched: 's-s19', retried: 's-s18' } }, 'launch', 's-s19'],
     ['a launch cancelled before it scored is held as stopped', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s19' } }, 'report'],
     ['a launch cancelled before any chain scored is held as stopped', { chain: null, pending: { slug: 's-s0', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s0' } }, 'report'],
+    ['a launch cancelled before it scored, nothing changed since, is held as stopped', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, changes: [], memory: { launched: 's-s19', instance: 'wf-c' } }, 'report'],
+    ['a launch cancelled before it scored relaunches as a new slug on a tools change since', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, changes: ['loop tools changed (abc)'], tooled: true, memory: { launched: 's-s19', instance: 'wf-c' } }, 'launch', 's-s20'],
+    ['a launch cancelled before it scored relaunches as a new slug on guidance since', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, changes: ['guidance on x'], guided: true, memory: { launched: 's-s19', instance: 'wf-c', strikes: 2 } }, 'launch', 's-s20', 0],
+    ['a launch cancelled before any chain scored relaunches on a change since', { chain: null, pending: { slug: 's-s0', tail: { instance: 'wf-c', status: 'cancelled' } }, changes: ['capture client v2 released'], memory: { launched: 's-s0' } }, 'launch', 's-s1'],
+    ['a halted site cancelled before it scored stays halted on an unrelated change', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'cancelled' } }, changes: ['x closed'], memory: { launched: 's-s19', strikes: 2 } }, 'report'],
     ['a newer scored chain supersedes a pending one', { chain: chain(), pending: { slug: 's-s12', tail: { instance: 'wf-c', status: 'cancelled' } }, memory: { launched: 's-s12', instance: 'wf-c' } }, 'report'],
     ['a newer running launch supersedes a pending one', { chain: null, pending: { slug: 's-s12', tail: { instance: 'wf-c', status: 'cancelled' } }, newer: { slug: 's-s13', tail: { instance: 'wf-e', status: 'running' } }, memory: { launched: 's-s12', instance: 'wf-c' } }, 'none'],
     ['a launch that ran out of budget before it scored is retried once', { chain: chain(), pending: { slug: 's-s19', tail: { instance: 'wf-c', status: 'budget_exhausted' } }, memory: { launched: 's-s19' } }, 'launch', 's-s19'],
@@ -39,6 +44,10 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     assert.equal(decision.action, action, name);
     if (slug) assert.equal(decision.slug, slug, name);
     if (strikes !== undefined) assert.equal(decision.state.strikes, strikes, name);
+    if (/cancelled before .*relaunches/.test(name)) {
+      assert.match(decision.message, /was cancelled before its first score \(wf-c\); since then: /, name);
+      assert.equal(decision.state.launched, slug, name);
+    }
     if (/supersedes/.test(name)) {
       assert.doesNotMatch(decision.message ?? '', /s-s12/, name);
       assert.notEqual(decision.state.launched, 's-s12', name);
