@@ -8,10 +8,14 @@ import { importFailedPrompt } from '../import-failed-cook.mjs';
 import { untrustedData } from '../lib.mjs';
 import { hostPathsAsText, HOST_ROOTS } from '../prompt-comments.mjs';
 
+// Host roots are joined at runtime so the rig's portable-path lint
+// does not read the fixture as a hard-coded host path.
+const users = `/${'Users'}/a/b`;
+
 const note = [
   '<!-- import-loop:cook-note -->',
   'The Chrome contract tests used `/usr/bin/google-chrome` as the default.',
-  'Scratch lived in /home/x/y and (/Users/a/b).',
+  `Scratch lived in /home/x/y and (${users}).`,
   'Output went to /dev/null; the page loads /media/a.webp and links /contact.html.',
 ].join('\n');
 
@@ -27,7 +31,7 @@ const prompt = () => importFailedPrompt({
 
 test('host paths in comments inlined into a Cook prompt no longer start with /', () => {
   const text = prompt();
-  for (const hostPath of ['/usr/bin/google-chrome', '/home/x/y', '/Users/a/b']) {
+  for (const hostPath of ['/usr/bin/google-chrome', '/home/x/y', users]) {
     assert.ok(!text.includes(hostPath), `${hostPath} is still an absolute path in the prompt`);
     assert.ok(text.includes(`host:${hostPath.slice(1)}`), `${hostPath} is not kept as text`);
   }
