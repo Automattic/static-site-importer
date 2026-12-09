@@ -461,6 +461,13 @@ that published a pull request or was superseded by an active Cook. Before
 posting it looks for a trusted note already keyed by that Cook id, the loop's
 or Homeboy's, so a rerun posts nothing new.
 
+Import-failure Cooks get the same note. `cook-note.mjs --step <cook step id>`
+selects which Cook step's items it reads (default `cook`), paired with the
+triage file whose `cook_items` that step ran: `cook_note` passes the pass's
+`triage.json`, and `cook_note_import_failed` (after `cook_import_failed`,
+gated on `import_failed`'s `/cook_count`) passes `--step cook_import_failed`
+with `import_failed`'s `triage_path`.
+
 This note is the record `cookHistory` (decisions, failed counts, design
 scopes), `triage-history.mjs` (`stoppedCook` and `guidanceAfterStop`) and the
 supervisor's guidance check read. They take it exactly like the
@@ -601,7 +608,7 @@ npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `import_failed`, `cook_import_failed`, `confirm_import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `cook_note`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above), `cook_import_failed` when it queued a Cook and `confirm_import_failed` when it tracks the failure; `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `cook_import_failed`, `cook_note_import_failed`, `confirm_import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `cook_note`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above), `cook_import_failed` (and `cook_note_import_failed`) when it queued a Cook and `confirm_import_failed` when it tracks the failure; `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 

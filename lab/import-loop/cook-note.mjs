@@ -10,7 +10,11 @@
 // gets no note. A Cook already noted on its task (by this step or by Homeboy)
 // is not noted again, so a rerun posts nothing new.
 //
-// Usage: cook-note.mjs --instance <workflow instance> --triage <triage.json>
+// One script serves every Cook step: `--step` names the step whose Cooks it
+// notes (`cook`, the default, with the pass's triage.json; `cook_import_failed`
+// with `import_failed`'s triage_path).
+//
+// Usage: cook-note.mjs --instance <workflow instance> --triage <triage.json> [--step <cook step id>]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { isEntry } from './entry.mjs';
@@ -48,18 +52,18 @@ export function postCookNotes(cooks, { gh = defaultGh, homeboy = defaultHomeboy,
   });
 }
 
-// The pass's Cooks in triage's order: Homeboy's cook step items carry each
-// Cook's id, triage.json's cook_items the task it worked.
-export const passCooks = (run, triage) => (run?.steps?.cook?.items || []).map((item, n) => ({ cook: item.run_id ?? null, task_url: triage?.cook_items?.[n]?.task_url ?? null }));
+// The step's Cooks in triage's order: Homeboy's Cook step items carry each
+// Cook's id, the triage file's cook_items the task it worked.
+export const passCooks = (run, triage, step = 'cook') => (run?.steps?.[step]?.items || []).map((item, n) => ({ cook: item.run_id ?? null, task_url: triage?.cook_items?.[n]?.task_url ?? null }));
 
 if (isEntry(import.meta.url)) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
   const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
   const run = defaultHomeboy('runs', 'show', args.instance);
   if (!run) { console.error(`[cook-note] cannot read run ${args.instance}`); process.exit(1); }
-  const results = postCookNotes(passCooks(run, triage));
+  const results = postCookNotes(passCooks(run, triage, args.step || 'cook'));
   for (const r of results) console.error(`[cook-note] ${r.cook ?? '?'} on ${r.task_url ?? '?'}: ${r.result}${r.reason ? ` (${r.reason})` : ''}`);
-  const text = `${JSON.stringify({ posted: results.filter((r) => r.result === 'posted').length, cooks: results })}\n`;
+  const text = `${JSON.stringify({ step: args.step || 'cook', posted: results.filter((r) => r.result === 'posted').length, cooks: results })}\n`;
   if (process.env.HOMEBOY_STEP_OUTPUT) fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT, text);
   else process.stdout.write(text);
 }
