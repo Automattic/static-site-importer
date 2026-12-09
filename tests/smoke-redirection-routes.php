@@ -51,14 +51,14 @@ $assert = static function ( bool $ok, string $message ): void {
 $pages = array(
 	array( 'source_path' => 'website/index.html', 'route' => array( 'path' => '/' ) ),
 	array( 'source_path' => 'website/about.html', 'route' => array( 'path' => '/about' ) ),
-	array( 'source_path' => 'website/notes/deep/index.html', 'route' => array( 'path' => '/tag/topic/page/1' ) ),
+	array( 'source_path' => 'website/notes/deep/index.html', 'route' => array( 'path' => '/author/topic/page/1' ) ),
 );
 $receipt = array( 'plan' => array( 'pages' => $pages ), 'completed' => array( 'pages' => array( 'website/index.html' => 1, 'website/about.html' => 2, 'website/notes/deep/index.html' => 3 ) ) );
 $assert( Static_Site_Importer_Redirection_Materializer::has_intent( $receipt['plan'], array() ), 'Differing source routes require Redirection.' );
 $assert( ! Static_Site_Importer_Redirection_Materializer::has_intent( array( 'pages' => array() ), array() ), 'Empty imports have no route intent.' );
 $routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
 $assert( is_array( $routes ) && array_keys( $routes ) === array( '/about', '/about.html', '/notes/deep' ), 'Served file, directory and declared routes bind without capture index aliases.' );
-$assert( ! isset( $routes['/tag/topic/page/1'] ), 'Redirects do not override the reserved tag base.' );
+$assert( ! isset( $routes['/author/topic/page/1'] ), 'Redirects do not override the reserved author base.' );
 $receipt['completed']['pages']['website/about.html'] = 0;
 $routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
 $assert( ! isset( $routes['/about.html'] ), 'Uncommitted documents cannot claim routes.' );
