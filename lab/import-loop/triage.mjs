@@ -21,6 +21,7 @@ import { cookGateEffects } from './triage-gate.mjs';
 import { issueEffects, evidenceText, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
+import { promptComments } from './prompt-comments.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const dryRun = process.argv.includes('--dry-run');
@@ -180,7 +181,7 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     untrustedData(`${item.check} on ${item.subject}`),
     '',
     'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
-    ...comments.map((comment) => `${comment.author?.login ?? 'Deleted account'}:\n${comment.body}`),
+    ...promptComments(comments),
     ...(refuted.length && !trunkConflict ? [
       '',
       refuted[0].exit === 'import_failed'
