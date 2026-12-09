@@ -68,6 +68,8 @@ final class Static_Site_Importer_Route_Occupant {
 	 */
 	public static function source_claim( string $path, int $post_id = 0, array $date_query = array(), bool $exact_only = false ): array {
 		global $wp_rewrite;
+		// Category and tag bases are not reserved: their archives answer only for
+		// an existing term, which the core route check below reports as occupied.
 		$first_segment = static fn( string $value ): string => explode( '/', strtolower( trim( rawurldecode( $value ), '/' ) ), 2 )[0];
 		$segment       = $first_segment( $path );
 		if ( 'index.php' === $segment ) {
@@ -88,8 +90,6 @@ final class Static_Site_Importer_Route_Occupant {
 			$wp_rewrite->comments_base ?? 'comments',
 			$wp_rewrite->pagination_base ?? 'page',
 			$wp_rewrite->author_base ?? 'author',
-			empty( $wp_rewrite->category_base ) ? 'category' : $wp_rewrite->category_base,
-			empty( $wp_rewrite->tag_base ) ? 'tag' : $wp_rewrite->tag_base,
 			function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json',
 		);
 		if ( str_starts_with( $segment, 'wp-sitemap' ) || in_array( $segment, array_map( $first_segment, $bases ), true ) ) {

@@ -1198,7 +1198,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				|| ( in_array( substr( $selector, strlen( $scope ) ), array_filter( array( ' .ssi-native-control-shell', ...( $grammar['native_passthrough'] ?? array() ), self::surface( self::SURFACE_FRONT_END )['container_passthrough'][0]['suffix'] ?? '' ) ), true ) && 'display:contents' === $matches[2] );
 		}
 		$unguarded_selector = preg_replace( '/:not\(:has\(\.' . self::NODE . '(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
-		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])', self::TEXT_COLOR_GUARD ), '', $unguarded_selector );
+		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])', ':not([style*="letter-spacing"])', ':not([style*="text-transform"])', ':not([style*="radius"])', self::TEXT_COLOR_GUARD ), '', $unguarded_selector );
 		if ( ! preg_match( '/^' . $scope_selector . '$/D', $unguarded_selector ) && ! $native_safe ) {
 			return false;
 		}
@@ -1781,6 +1781,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					$guard = ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])';
 				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'padding' === $property || str_starts_with( $property, 'padding-' ) ) ) {
 					$guard = ':not([style*="padding"])';
+				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && in_array( $property, array( 'letter-spacing', 'text-transform', 'border-radius' ), true ) ) {
+					// Core saves a button's tracking, case and corners inline on its
+					// link; the imported value is only the fallback for them.
+					$guard = ':not([style*="' . ( 'border-radius' === $property ? 'radius' : $property ) . '"])';
 				} elseif ( 'color' === $property && str_contains( $destination['selector'], ' > .wp-block-button__link' ) ) {
 					// Core saves a button's text colour on its link as
 					// `has-text-color`; the imported paint of the link and its
@@ -1873,13 +1877,14 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		) === $resets ) {
 			return true;
 		}
-		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', ...array_keys( self::RELEASE_RESETS ), ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
+		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', 'letter-spacing', 'text-transform', ...array_keys( self::RELEASE_RESETS ), ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
 			return false;
 		}
 		foreach ( $resets as $property => $value ) {
 			// A transform or word-break reset may only release the provider's own
 			// default, and a colour reset may only defer to the parent's paint.
-			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
+			// Tracking, case and corners may also revert to the control default.
+			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value && ( 'border-radius' !== $property || 'revert' !== $value ) ) || ( in_array( $property, array( 'letter-spacing', 'text-transform' ), true ) && 'revert' !== $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
 				return false;
 			}
 		}
