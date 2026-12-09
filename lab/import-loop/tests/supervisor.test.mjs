@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, resolvePending } from '../supervise.mjs';
+import { decide, resolvePending, stopChanges } from '../supervise.mjs';
 
 test('the supervisor relaunches a stopped chain only on change, and stops after two relaunches without progress', () => {
   const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: 1, occurrences: 20 };
@@ -93,4 +93,34 @@ test('a halted, unmeasured chain with its own open fix relaunches to confirm and
   assert.equal(decide({ site: 's', chain, fixes: [{ ...fix, head: 'def' }], memory: settled }).action, 'launch');
   // A measured pass lands through its own chain; the fix list is not consulted.
   assert.equal(decide({ site: 's', chain: { ...chain, last: { ...last, blocker_count: 1, occurrences: 3 } }, fixes: [fix] }).action, 'report');
+});
+
+// Issue #3790: a stopped chain relaunches only when something its stop depended
+// on changed. A Homeboy upgrade counts for a pass Homeboy's mechanics failed; a
+// trunk or release counts for a stop_unchanged or idle chain one of whose
+// blockers that repository owns.
+test('a Homeboy upgrade or a trunk move relaunches only the chain whose stop depended on it', () => {
+  const engine = 'blocks-engine';
+  const importer = 'static-site-importer';
+  const last = { at: '2026-12-09T20:00:00Z', instance: 'wf-a', iteration: 7, solved: false, blocker_count: 3, occurrences: 9, cook_failures: { gave_up: 1, gate_failed: 2 } };
+  const succeeded = { instance: 'wf-a', status: 'succeeded' };
+  const unchanged = { bases: { [engine]: 'trunk1', [importer]: 'release1' }, continue: true, idle: null, tracked: [{ repo: engine }, { repo: engine }, { repo: engine }] };
+  const same = { bases: { [engine]: 'trunk1', [importer]: 'release1' } };
+  const upgrade = ['Homeboy upgraded (homeboy 0.538.7)'];
+  for (const [name, { line = {}, tail = succeeded, triage = unchanged, live = same, changes = [] }, action] of [
+    ['an upgrade after Cooks that ran normally stays stopped', { changes: upgrade }, 'report'],
+    ['an upgrade after a Cook Homeboy mechanics stopped relaunches', { line: { cook_failures: { mechanics: 1 } }, changes: upgrade }, 'launch'],
+    ['an upgrade after a failed step relaunches', { tail: { instance: 'wf-b', status: 'failed' }, changes: upgrade }, 'launch'],
+    ['an upgrade after an unreproduced Cook stays stopped', { line: { cook_failures: { unreproduced: 1 } }, changes: upgrade }, 'report'],
+    ['the owning trunk moving relaunches a stop_unchanged chain', { live: { bases: { ...same.bases, [engine]: 'trunk2' } } }, 'launch'],
+    ['the owning trunk moving relaunches an idle chain', { line: { idle: true }, triage: { ...unchanged, continue: false, idle: { heads: [] } }, live: { bases: { ...same.bases, [engine]: 'trunk2' } } }, 'launch'],
+    ['a release of a repository owning no blocker leaves a stop_unchanged chain stopped', { live: { bases: { ...same.bases, [importer]: 'release2' } } }, 'report'],
+    ['the owning trunk moving leaves a chain stopped for another reason stopped', { triage: { ...unchanged, continue: false }, live: { bases: { ...same.bases, [engine]: 'trunk2' } } }, 'report'],
+  ]) {
+    const chain = { slug: 's-s27', n: 27, last: { ...last, ...line }, tail };
+    // A failed step is retried once on its own; this chain used its retry.
+    const decision = decide({ site: 's', chain, changes: [...changes, ...stopChanges(triage, live)], memory: { retried: 's-s27' } });
+    assert.equal(decision.action, action, name);
+    if (action === 'launch') assert.equal(decision.slug, 's-s28', name);
+  }
 });

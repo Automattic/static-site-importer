@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { decide, headPlan, idlePass, unchangedRefutation } from '../decide.mjs';
 import { previousRefutations } from '../triage-history.mjs';
-import { decide as supervise, idleChanges } from '../supervise.mjs';
+import { decide as supervise, stopChanges } from '../supervise.mjs';
 
 const engine = 'blocks-engine';
 const importer = 'static-site-importer';
@@ -85,7 +85,7 @@ test('a pass with nothing to Cook, judge or land is idle', async (t) => {
 });
 
 test('an idle chain resumes when a skipped head, a trunk or an exception changes', async (t) => {
-  const triage = { bases: { ...bases, [client]: 'client' }, idle: { heads: [{ pr: pr.url, head: 'head' }] } };
+  const triage = { bases: { ...bases, [client]: 'client' }, tracked: [{ repo: engine }, { repo: importer }], idle: { heads: [{ pr: pr.url, head: 'head' }] } };
   const same = { heads: { [pr.url]: { state: 'OPEN', head: 'head' } }, bases: { [engine]: 'base', [importer]: 'release' } };
   for (const [name, record, live, expected] of [
     ['nothing moved', triage, same, []],
@@ -94,15 +94,16 @@ test('an idle chain resumes when a skipped head, a trunk or an exception changes
     ['Blocks Engine trunk moved', triage, { ...same, bases: { ...same.bases, [engine]: 'trunk2' } }, [`${engine} moved (base -> trunk2)`]],
     ['a new importer release', triage, { ...same, bases: { ...same.bases, [importer]: 'release2' } }, [`${importer} moved (release -> release2)`]],
     ['an unresolved trunk is not a change', triage, { ...same, bases: { [engine]: null } }, []],
-    ['a pass that was not idle watches nothing extra', { ...triage, idle: null }, { ...same, bases: { [engine]: 'trunk2' } }, []],
-  ]) await t.test(name, () => assert.deepEqual(idleChanges(record, live), expected));
+    ['a trunk owning none of its blockers is not a change', { ...triage, tracked: [{ repo: importer }] }, { ...same, bases: { ...same.bases, [engine]: 'trunk2' } }, []],
+    ['a pass that was neither idle nor stopped unchanged watches nothing extra', { ...triage, idle: null, continue: false }, { ...same, bases: { [engine]: 'trunk2' } }, []],
+  ]) await t.test(name, () => assert.deepEqual(stopChanges(record, live), expected));
 
   const last = { at: '2026-01-01T00:00:00Z', iteration: 15, blocker_count: 4, occurrences: 9, idle: true };
   const chain = { slug: 's-s14', n: 14, last, tail: { instance: 'wf-a', status: 'succeeded' } };
   const waitingDecision = supervise({ site: 's', chain });
   assert.equal(waitingDecision.action, 'report');
   assert.match(waitingDecision.message, /idle \(nothing to Cook, judge or land\)/);
-  for (const changes of [idleChanges(triage, { heads: { [pr.url]: { state: 'OPEN', head: 'newhead1' } } }), ['loop tools changed (abc)'], [`guidance on ${toolsIssue.url}`]]) {
+  for (const changes of [stopChanges(triage, { heads: { [pr.url]: { state: 'OPEN', head: 'newhead1' } } }), ['loop tools changed (abc)'], [`guidance on ${toolsIssue.url}`]]) {
     const resumed = supervise({ site: 's', chain, changes });
     assert.equal(resumed.action, 'launch');
     assert.equal(resumed.slug, 's-s15');
