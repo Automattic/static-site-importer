@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
@@ -661,7 +662,9 @@ async function measureImport(args) {
 
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  // `host`: pixel scores are comparable only between evaluations on one host;
+  // an acceptance gate elsewhere re-measures its base beside the candidate.
+  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));

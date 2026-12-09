@@ -11,7 +11,9 @@ const gate = path.join(repo, 'lab', 'import-loop', 'gates', 'reimport.sh');
 
 // A stand-in Studio CLI (IMPORT_LOOP_STUDIO, the seam studio.sh runs): `site
 // create` serves a blank site; `wp plugin install` records the candidate zip
-// and `wp static-site-importer import` leaves what FAKE_IMPORT_MODE names.
+// (or a wordpress.org slug at its --version), `wp plugin list` reports those
+// slugs, and `wp static-site-importer import` leaves what FAKE_IMPORT_MODE
+// names (`jetpack`: installs Jetpack's newest, 16.5, unless one is installed).
 // The server uses an index.php that mimics
 // wp_maintenance() from `php -S`; `site status` reports the URL; `site stop`
 // and `site delete` stop the server.
@@ -46,7 +48,13 @@ PHP
     echo "Site URL:  http://localhost:$port" ;;
   'wp --path='*)
     case "\${args[0]} \${args[1]}" in
-      'plugin install') unzip -q "\${args[2]}" -d "$path/plugin" ;;
+      'plugin install')
+        if [ -f "\${args[2]}" ]; then unzip -q "\${args[2]}" -d "$path/plugin"
+        else mkdir -p "$path/wp-content/plugins/\${args[2]}"; echo "\${args[3]#--version=}" > "$path/wp-content/plugins/\${args[2]}/version"; fi ;;
+      'plugin list')
+        echo 'Loading site…'; printf '['; sep=''
+        for dir in "$path"/wp-content/plugins/*/; do [ -d "$dir" ] || continue; printf '%s{"name":"%s","version":"%s","status":"active"}' "$sep" "$(basename "$dir")" "$(cat "$dir/version")"; sep=,; done
+        echo ']' ;;
       'static-site-importer import')
         request=\${args[2]#--request=}
         test -f "$(dirname "$request")/capture/capture-receipt.json"
@@ -56,6 +64,7 @@ PHP
           maintenance-screen) touch "$path/.fake-maintenance-screen" ;;
           failed) echo '{"code":"static_site_importer_import_failed"}'; exit 1 ;;
           quality) echo '{"code":"static_site_importer_quality_failed"}'; exit 1 ;;
+          jetpack) [ -d "$path/wp-content/plugins/jetpack" ] || { mkdir -p "$path/wp-content/plugins/jetpack"; echo 16.5 > "$path/wp-content/plugins/jetpack/version"; } ;;
         esac
         echo '{"status":"imported"}' ;;
     esac ;;
@@ -164,6 +173,20 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.equal(run.request.client_script_isolated, undefined);
   assert.equal(run.slot, 'candidate\n', 'the candidate transformer fills the vendor slot');
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
+});
+
+// #3788: the acceptance gate's re-import installed Jetpack 16.5 where the pass's
+// import had 16.4, and the served <title> changed with no candidate change.
+test('reimport.sh pins the plugin versions the base import recorded', () => {
+  const run = reimport('jetpack', (f, env) => {
+    const base = path.join(f.root, 'base-plugins.json');
+    fs.writeFileSync(base, JSON.stringify([{ name: 'jetpack', version: '16.4' }]));
+    env.IMPORT_LOOP_BASE_PLUGINS = base;
+  }, (_, run) => {
+    run.plugins = JSON.parse(fs.readFileSync(path.join(run.f.site, '.studio-import', 'plugins.json'), 'utf8'));
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.plugins, [{ name: 'jetpack', version: '16.4' }]);
 });
 
 test('evaluate stops the measured Studio site when a check cannot measure', () => {

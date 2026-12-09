@@ -51,7 +51,11 @@ const studioVersion = (() => { try { return JSON.parse(fs.readFileSync(path.join
 // Every re-import runs the pass's WordPress version (--wp-version, the loop's
 // `wp_version` input; empty: the pin), recorded for confirm and every Cook gate.
 const wordpress = useWordPress(replay?.reimport.wordpress ?? args['wp-version']);
-const reimport = replay?.reimport ? { ...replay.reimport, wordpress } : { capture: fs.realpathSync(captureDir(args.source, result.url)), ssi_zip: args['ssi-zip'] || path.join(args.work, 'static-site-importer.zip'), studio: studioCli, wordpress };
+// Every re-import also pins the plugin versions the pass's import materialized
+// (its site's plugins.json, gates/reimport.sh), so a plugin release since the
+// pass does not differ from the base (#3788).
+const passPlugins = result.site && path.join(result.site, '.studio-import', 'plugins.json');
+const reimport = replay?.reimport ? { ...replay.reimport, wordpress } : { capture: fs.realpathSync(captureDir(args.source, result.url)), ssi_zip: args['ssi-zip'] || path.join(args.work, 'static-site-importer.zip'), studio: studioCli, wordpress, ...(passPlugins && fs.existsSync(passPlugins) ? { plugins: passPlugins } : {}) };
 // Predicates compile a page with its capture's evidence when the page alone
 // does not show the defect (predicates/emits.mjs).
 process.env.PREDICATE_CAPTURE = reimport.capture;

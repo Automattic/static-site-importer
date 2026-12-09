@@ -498,6 +498,8 @@ bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /t
   > /tmp/loop/example-p1.json
 ```
 
+An acceptance re-import must differ from the pass's import only by the candidate ([#3788](https://github.com/Automattic/static-site-importer/issues/3788)). `gates/reimport.sh` records the plugins the import leaves on the site, with their versions, in `<site>/.studio-import/plugins.json`. Triage hands the pass site's record to every Cook gate and head check as `IMPORT_LOOP_BASE_PLUGINS`, and the re-import installs those exact versions before it imports, so the importer does not fetch a newer wordpress.org release (Jetpack 16.5 changed the served `<title>` relative to the pass's 16.4). Pixel scores from two hosts do not compare either: the findings record the evaluating `host`, and a Cook gate on another host re-imports trunk beside the candidate and passes it to `gates/accept.mjs` as `--base-site`/`--base-url`, so both sides are measured on the gate's host.
+
 Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
 
 1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;

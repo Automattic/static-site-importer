@@ -527,7 +527,9 @@ export function unreleasedFix(issue, bases, clones, { run = gh, contains = conta
 // as PREDICATE_SITE_URL check the route the whole import produced. `importer`
 // names a candidate importer's sources to lay over the release's; `studio` is
 // the Studio CLI the pass pinned. The site stops when this process exits.
-const reimportRun = (transformer, { capture, ssi_zip, studio }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: ssi_zip, SSI_SOURCE: importer, IMPORT_LOOP_STUDIO: useStudio(studio) }) }];
+// `plugins`: the pass import's plugins.json, whose versions the re-import pins.
+const pinned = (plugins) => (plugins ? { IMPORT_LOOP_BASE_PLUGINS: plugins } : {});
+const reimportRun = (transformer, { capture, ssi_zip, studio, plugins }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: ssi_zip, SSI_SOURCE: importer, IMPORT_LOOP_STUDIO: useStudio(studio), ...pinned(plugins) }) }];
 const serving = new Set();
 function reimportUrl({ status, stdout, stderr }, dir) {
   if (status !== 0) {
@@ -574,7 +576,7 @@ export function mergedHead(item, pr, { clone, candidate, base, work }) {
 // capture with itself and imports it on the trunk transformer
 // (gates/client-candidate.sh); it compares with itself too (`compareRun`).
 const servedRun = (dir, { candidate, transformer, reimport, url }) => candidate.slot === 'client'
-  ? [new URL('./gates/client-candidate.sh', import.meta.url).pathname, dir, url, reimport.capture, `${dir}-capture`, transformer, `${dir}-site`, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) }) }]
+  ? [new URL('./gates/client-candidate.sh', import.meta.url).pathname, dir, url, reimport.capture, `${dir}-capture`, transformer, `${dir}-site`, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(reimport.studio), ...pinned(reimport.plugins) }) }]
   : candidate.slot === 'transformer'
     ? reimportRun(`${dir}/${candidate.paths[0]}`, reimport, `${dir}-site`, '')
     : reimportRun(transformer, reimport, `${dir}-site`, dir);
