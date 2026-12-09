@@ -9,7 +9,10 @@
 // - page identity: each captured route's page carries the title and slug the
 //   WordPress site plan named it (SSI writes the plan's title and slug; the
 //   front page keeps the plan title only when its document has a title, else
-//   "Home");
+//   "Home"). A route a provider claimed whole (a WooCommerce product in place
+//   of the planned page) keeps the provider entity's name as post_title; its
+//   source document title is delivered as the rendered document title, so
+//   that is what is compared;
 // - Media Library: every raster image a materialized page's content renders
 //   from the site is an attachment. Template parts, SVG icons and CSS
 //   backgrounds are theme-owned by SSI's contract and are not checked.
@@ -222,6 +225,18 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
     if (!slug) found.push({ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route, evidence: { source_path: file, post_name: post.post_name } });
     else if (decodeSlug(post.post_name) !== decodeSlug(slug)) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
     const title = normalizeText(post.post_title);
+    // A provider claimed the route when the post serving it is not the post
+    // type the plan desired. Its post_title is the provider entity's name (a
+    // product's catalog name); the source <title> is the route's rendered
+    // document title, through the registered SEO owner.
+    if (post.post_type && post.post_type !== (page.post_type || 'page')) {
+      if (!title) { found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_title', route, evidence: { source_path: file, post_type: post.post_type, expected: null, actual: post.post_title } }); continue; }
+      const sourceFile = path.join(captureRoot, file);
+      const sourceTitle = fs.existsSync(sourceFile) ? documentTitle(fs.readFileSync(sourceFile, 'utf8')) : '';
+      const rendered = normalizeText(post.document_title);
+      if (sourceTitle && rendered !== sourceTitle) found.push({ check: 'page_title', owner_repo: SSI, subject: 'document_title', route, evidence: { source_path: file, post_type: post.post_type, expected: sourceTitle, actual: post.document_title ?? null } });
+      continue;
+    }
     if (!planPages) {
       if (!title) found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_title', route, evidence: { source_path: file, expected: null, actual: post.post_title } });
       continue;
@@ -264,15 +279,26 @@ export function mediaLibraryFindings(desired, snapshot, siteUrl) {
   return found;
 }
 
-// One WP-CLI evaluation: the options, each imported page's title, slug and
-// content, and every attachment's upload files.
+// One WP-CLI evaluation: the options, each imported page's title, slug, post
+// type, content and rendered document title, and every attachment's upload
+// files.
 export const snapshotCode = (ids) => `
 $ids = json_decode(${JSON.stringify(JSON.stringify(ids.map(Number)))}, true);
 $decode = static fn( $v ) => html_entity_decode( (string) $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 $out = array( 'blogname' => $decode( get_option( 'blogname' ) ), 'blogdescription' => $decode( get_option( 'blogdescription' ) ), 'uploads_baseurl' => wp_get_upload_dir()['baseurl'], 'posts' => array(), 'attachments' => new stdClass() );
 foreach ( $ids as $id ) {
   $post = get_post( $id );
-  if ( $post ) { $out['posts'][ $id ] = array( 'post_title' => $decode( $post->post_title ), 'post_name' => $post->post_name, 'post_content' => $post->post_content ); }
+  if ( ! $post ) { continue; }
+  $row = array( 'post_title' => $decode( $post->post_title ), 'post_name' => $post->post_name, 'post_type' => $post->post_type, 'post_content' => $post->post_content );
+  // The <title> the post's view renders, as its singular main query sets it.
+  $query = new WP_Query( array( 'p' => $id, 'post_type' => $post->post_type, 'post_status' => 'any' ) );
+  $GLOBALS['wp_query'] = $query;
+  $GLOBALS['wp_the_query'] = $query;
+  $GLOBALS['post'] = $post;
+  setup_postdata( $post );
+  $row['document_title'] = $decode( wp_get_document_title() );
+  wp_reset_postdata();
+  $out['posts'][ $id ] = $row;
 }
 $files = array();
 foreach ( get_posts( array( 'post_type' => 'attachment', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids' ) ) as $id ) {

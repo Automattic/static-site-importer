@@ -48,6 +48,14 @@
       "permalink": "/shop/index-query-1",
       "slug": "index-query-1",
       "post_type": "page"
+    },
+    {
+      "source_path": "website/product/forged-wheel-set/index.html",
+      "materialized_post_id": 60,
+      "route": "/product/forged-wheel-set",
+      "permalink": "/product/forged-wheel-set",
+      "slug": "forged-wheel-set",
+      "post_type": "page"
     }
   ],
   "plan_pages": [
@@ -76,6 +84,13 @@
       "source_path": "website/shop/index-query-1.html",
       "title": "Wheels & Tyres",
       "slug": "index-query-1",
+      "entrypoint": false,
+      "post_type": "page"
+    },
+    {
+      "source_path": "website/product/forged-wheel-set/index.html",
+      "title": "Forged Wheel Set 19\" & Hubs",
+      "slug": "forged-wheel-set",
       "entrypoint": false,
       "post_type": "page"
     }

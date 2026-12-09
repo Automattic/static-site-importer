@@ -22,6 +22,10 @@
     {
       "url": "https://apex-auto-crafted.lovable.app/shop?category=Wheels+%26+Tyres",
       "path": "website/shop/index-query-1.html"
+    },
+    {
+      "url": "https://apex-auto-crafted.lovable.app/product/forged-wheel-set",
+      "path": "website/product/forged-wheel-set/index.html"
     }
   ]
 }
