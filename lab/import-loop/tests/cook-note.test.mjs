@@ -49,7 +49,7 @@ if (op === 'comment') {
 process.exit(1);
 `;
 
-function stage(root) {
+function stage(root, { runStep = 'cook', argStep } = {}) {
   const bin = path.join(root, 'bin');
   const dir = path.join(root, 'fake');
   fs.mkdirSync(bin);
@@ -58,7 +58,7 @@ function stage(root) {
   fs.writeFileSync(path.join(bin, 'gh'), FAKE_GH, { mode: 0o755 });
   // Four Cooks: two stopped without a pull request, one published, one
   // reworked a pull request and stopped.
-  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ steps: { cook: { items: [0, 1, 2, 3].map((n) => ({ run_id: cook(n), outcome: 'succeeded' })) } } }));
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ steps: { [runStep]: { items: [0, 1, 2, 3].map((n) => ({ run_id: cook(n), outcome: 'succeeded' })) } } }));
   fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({
     [cook(0)]: { kind: 'no_change' },
     [cook(1)]: { kind: 'agent_declined' },
@@ -79,7 +79,7 @@ function stage(root) {
   ] }));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_DIR: dir, HOMEBOY_STEP_OUTPUT: path.join(root, 'out.json') };
   const run = () => {
-    execFileSync('node', [path.join(loop, 'cook-note.mjs'), '--instance', instance, '--triage', triage], { env, stdio: 'ignore' });
+    execFileSync('node', [path.join(loop, 'cook-note.mjs'), '--instance', instance, '--triage', triage, ...(argStep ? ['--step', argStep] : [])], { env, stdio: 'ignore' });
     return JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8'));
   };
   const comments = () => JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8'));
@@ -107,6 +107,27 @@ test('the cook_note step posts one note per Cook that ended without a pull reque
     assert.deepEqual(second.cooks.map((c) => c.result), ['noted', 'noted', 'skipped', 'noted']);
     assert.equal(posts().length, 3);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// SSI#3776: import-failure Cooks run in `cook_import_failed`; `--step` picks
+// the Cook step whose items get notes, `cook` by default.
+test('--step selects the Cook step whose Cooks get notes', () => {
+  const cases = [
+    { name: 'default reads the cook step', runStep: 'cook', argStep: undefined, step: 'cook', posted: 3 },
+    { name: 'explicit cook step', runStep: 'cook', argStep: 'cook', step: 'cook', posted: 3 },
+    { name: 'import-failure Cooks', runStep: 'cook_import_failed', argStep: 'cook_import_failed', step: 'cook_import_failed', posted: 3 },
+    { name: 'another step\'s Cooks are not noted', runStep: 'cook', argStep: 'cook_import_failed', step: 'cook_import_failed', posted: 0 },
+    { name: 'the default ignores import-failure Cooks', runStep: 'cook_import_failed', argStep: undefined, step: 'cook', posted: 0 },
+  ];
+  for (const { name, runStep, argStep, step, posted } of cases) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cook-note-'));
+    try {
+      const out = stage(root, { runStep, argStep }).run();
+      assert.equal(out.step, step, name);
+      assert.equal(out.posted, posted, name);
+      assert.deepEqual(out.cooks.map((c) => c.result), posted ? ['posted', 'posted', 'skipped', 'posted'] : [], name);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
 });
 
 test('a Cook Homeboy already noted gets no loop note', () => {

@@ -168,6 +168,29 @@
       }
     },
     {
+      "id": "cook_note_import_failed",
+      "needs": ["cook_import_failed"],
+      "always": true,
+      "capacity": "none",
+      "timeout": "30m",
+      "when": {
+        "step": "import_failed",
+        "output": "/cook_count",
+        "gt": 0
+      },
+      "retry": { "max": 2, "on": ["failed", "timed_out"], "backoff": "1m" },
+      "exec": {
+        "program": "node",
+        "cwd": "{{steps.tools.output/dir}}",
+        "args": [
+          "cook-note.mjs",
+          "--instance", "{{instance}}",
+          "--step", "cook_import_failed",
+          "--triage", "{{steps.import_failed.output/triage_path}}"
+        ]
+      }
+    },
+    {
       "id": "confirm_import_failed",
       "needs": ["cook_import_failed"],
       "always": true,
