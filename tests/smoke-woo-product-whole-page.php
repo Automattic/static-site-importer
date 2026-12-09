@@ -47,6 +47,7 @@ require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
+require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once __DIR__ . '/fixtures/integration-modules.php';
 foreach ( array( 'entity-materializer-registry', 'whole-page-handoff', 'source-route', 'site-plan-persistence', 'form-fallback-contract', 'import-report', 'diagnostic-projection', 'report-diagnostics', 'quality-gates' ) as $file ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $file . '.php';
@@ -391,9 +392,8 @@ foreach ( array( 'leaking layout first' => array( true, false ), 'every layout l
 		$body    = '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">' . $name . '</h1><!-- /wp:heading -->'
 			. '<!-- wp:paragraph --><p>' . $slug . ' layout</p><!-- /wp:paragraph -->';
 		if ( $leak ) {
-			$body .= '<!-- wp:image --><figure class="wp-block-image"><img src="https://example.org/media/' . $slug . '-side.jpg" alt="' . $name . '"/></figure><!-- /wp:image -->'
-				. '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Rendered copy for ' . $slug . '</li><!-- /wp:list-item --></ul><!-- /wp:list -->'
-				. '<!-- wp:paragraph --><p><a href="https://share.example/?text=' . rawurlencode( $name ) . '">Share</a></p><!-- /wp:paragraph -->';
+			// Running copy that names the product has no product field to bind.
+			$body .= '<!-- wp:paragraph --><p>Why crews choose ' . $name . ' (' . $slug . ')</p><!-- /wp:paragraph -->';
 		}
 		$documents[] = array( 'source_path' => $product['source_path'], 'route' => array( 'path' => $product['source_route'] ), 'reconciliation_identity' => $slug, 'post_type' => 'page', 'resolved_block_markup' => $body );
 		$rows[]      = $product;
@@ -421,6 +421,72 @@ foreach ( array( 'leaking layout first' => array( true, false ), 'every layout l
 	rmdir( $probe['theme_dir'] . '/templates' );
 	rmdir( $probe['theme_dir'] );
 }
+// Captured product pages that share one design bind every product field, so
+// the layout itself becomes the product-neutral default template. The photo is
+// a different rendition of the catalog image, recognized by the product name
+// as its alt text; the description is split across list items with bullets;
+// a section is labelled with the product name; share links embed the product's
+// own URL and name. A catalog-only product renders through the same default.
+// A third page renders the same design in another capture geometry without the
+// share control; the default serves it too. A fourth page adds a section of
+// its own, so it keeps its per-product override.
+$neutral_rows      = array();
+$neutral_documents = array();
+foreach ( array(
+	'field-boots' => array( 'Field Boots', '12.50', array( 'Leather upper', 'Steel toe cap', 'Padded collar' ), '' ),
+	'work-gloves' => array( 'Work Gloves', '4.20', array( 'Nitrile palm', 'Knitted cuff' ), '' ),
+	'hard-hat'    => array( 'Hard Hat', '9.00', array( 'Vented shell' ), 'variant' ),
+	'hi-vis-vest' => array( 'Hi Vis Vest', '6.75', array( 'Reflective tape' ), 'own-section' ),
+) as $slug => list( $name, $price, $features, $kind ) ) {
+	$url   = 'https://shop.example/product-page/' . $slug;
+	$items = '';
+	foreach ( $features as $feature ) {
+		$items .= '<!-- wp:group {"tagName":"li","className":"feature"} --><li class="wp-block-group feature"><!-- wp:paragraph --><p><mark class="copy">' . $feature . '</mark></p><!-- /wp:paragraph --></li><!-- /wp:group -->';
+	}
+	$body = '<!-- wp:group {"tagName":"section","className":"product-detail","metadata":{"name":"' . $name . '"}} --><section class="wp-block-group product-detail">'
+		. ( 'variant' === $kind ? '<!-- wp:group {"className":"media-frame media-frame-geometry-2"} --><div class="wp-block-group media-frame media-frame-geometry-2">' : '<!-- wp:group {"className":"media-frame"} --><div class="wp-block-group media-frame">' )
+		. '<!-- wp:group {"className":"photo-crop"} --><div class="wp-block-group photo-crop"><!-- wp:image {"className":"photo"} --><figure class="wp-block-image photo"><img src="https://example.org/media/' . $slug . '-crop-545.avif" alt="' . $name . '" style="object-fit:cover;width:545px;height:385px"/></figure><!-- /wp:image --></div><!-- /wp:group -->'
+		. '<!-- wp:group {"className":"zoom-button"} --><div class="wp-block-group zoom-button"><!-- wp:image --><figure class="wp-block-image"><img src="https://example.org/media/zoom.svg" alt=""/></figure><!-- /wp:image --></div><!-- /wp:group -->'
+		. '</div><!-- /wp:group -->'
+		. '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">' . $name . '</h1><!-- /wp:heading -->'
+		. '<!-- wp:paragraph --><p>&pound;' . $price . '</p><!-- /wp:paragraph -->'
+		. '<!-- wp:group {"className":"details"} --><div class="wp-block-group details"><!-- wp:group {"className":"spacer"} --><div class="wp-block-group spacer"></div><!-- /wp:group -->'
+		. '<!-- wp:group {"tagName":"ul","className":"feature-list"} --><ul class="wp-block-group feature-list">' . $items . '</ul><!-- /wp:group --></div><!-- /wp:group -->'
+		. ( 'variant' === $kind ? '' : '<!-- wp:paragraph {"className":"share"} --><p class="share"><a href="https://share.example/sharer?u=' . rawurlencode( $url ) . '&amp;title=' . urlencode( $name ) . '" target="_blank"><img src="https://example.org/media/share.svg" alt=""/></a></p><!-- /wp:paragraph -->' )
+		. ( 'own-section' === $kind ? '<!-- wp:heading --><h2 class="wp-block-heading">Sizing guide</h2><!-- /wp:heading -->' : '' )
+		. '</section><!-- /wp:group -->';
+	$neutral_rows[]      = array_merge( $row, array( 'id' => $slug, 'slug' => $slug, 'name' => $name, 'regular_price' => $price, 'url' => $url, 'description' => '• ' . implode( ' • ', $features ), 'source_path' => 'website/product-page/' . $slug . '/index.html', 'source_route' => '/product-page/' . $slug ) );
+	$neutral_documents[] = array( 'source_path' => 'website/product-page/' . $slug . '/index.html', 'route' => array( 'path' => '/product-page/' . $slug ), 'reconciliation_identity' => $slug, 'post_type' => 'page', 'resolved_block_markup' => $body );
+}
+$neutral_rows[] = array_merge( $row, array( 'id' => 'clear-goggles', 'slug' => 'clear-goggles', 'name' => 'Clear Goggles', 'source_path' => 'website/shop/index.html', 'source_route' => '/products/clear-goggles' ) );
+unset( $neutral_rows[4]['whole_page_candidate'] );
+$neutral_documents = WholePageCandidates::attach( $neutral_documents, array( array( 'kind' => 'entity_collection', 'reconciliation_identity' => 'declaration-products', 'payload' => array( 'entities' => $neutral_rows ) ) ), array() );
+$neutral_seeded    = Static_Site_Importer_Woo_Product_Seeder::seed( array( 'products' => $neutral_rows ), array( 'declaration_reconciliation_identity' => 'declaration-products', 'whole_page_documents' => Static_Site_Importer_Whole_Page_Handoff::documents( $neutral_documents ) ) );
+$assert( 4 === count( $neutral_seeded['whole_page_results'] ), 'shared design: captured product pages hand off' );
+// The catalog photo is the seeded attachment, not the page's cropped rendition.
+foreach ( $neutral_seeded['whole_page_results'] as &$result ) {
+	$photo                  = 'https://example.org/media/' . $result['product_data']['slug'] . '.webp';
+	$result['product_data'] += array( 'image' => $photo, 'image_alt' => $result['product_data']['name'], 'images' => array( array( 'src' => $photo, 'alt' => $result['product_data']['name'] ) ) );
+}
+unset( $result );
+$probe = array( 'resolved' => array( 'writes' => array() ), 'args' => array( 'whole_page_provider_results' => $neutral_seeded['whole_page_results'] ), 'ordered_pages' => $neutral_documents, 'diagnostics' => array(), 'source_route_aliases' => array(), 'applied' => array( 'runtime_declarations' => array( 'entity_bindings' => array() ) ), 'theme_dir' => sys_get_temp_dir() . '/ssi-shared-design-' . uniqid() );
+$args  = array( &$probe );
+$assert( true === $apply->invokeArgs( null, $args ), 'shared design: commits' );
+$default = $probe['theme_dir'] . '/templates/single-product.html';
+$assert( is_file( $default ), 'shared design: the captured product layout becomes the default single-product template' );
+$shared = (string) file_get_contents( $default );
+foreach ( array( 'wp:post-title', 'wp:woocommerce/product-price', 'wp:woocommerce/product-image-gallery', 'wp:post-content', 'media-frame', 'zoom.svg', 'share.svg', 'feature-list' ) as $needle ) {
+	$assert( str_contains( $shared, $needle ), 'shared design: default template keeps the source layout with bound fields: ' . $needle );
+}
+foreach ( array( 'Field Boots', 'Field+Boots', 'field-boots', 'Leather upper', 'crop-545', 'Work Gloves', 'work-gloves', 'Nitrile palm' ) as $needle ) {
+	$assert( ! str_contains( $shared, $needle ), 'shared design: default template carries no product content: ' . $needle );
+}
+$written = array_map( 'basename', glob( $probe['theme_dir'] . '/templates/*.html' ) );
+sort( $written );
+$assert( array( 'single-product-hi-vis-vest.html', 'single-product.html' ) === $written, 'shared design: only the page with a section of its own keeps an override: ' . implode( ', ', $written ) );
+foreach ( glob( $probe['theme_dir'] . '/templates/*.html' ) as $file ) { unlink( $file ); }
+rmdir( $probe['theme_dir'] . '/templates' );
+rmdir( $probe['theme_dir'] );
 unset( $row['whole_page_candidate'] );
 $row['slug'] = 'translated-mug';
 $row['description'] = 'Normal description';

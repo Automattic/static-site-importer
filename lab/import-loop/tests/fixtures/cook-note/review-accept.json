@@ -1,0 +1,17 @@
+{
+  "schema": "homeboy/command-result/v3",
+  "command": "agent-task",
+  "operation": "review",
+  "success": true,
+  "exit_code": 0,
+  "status": "succeeded",
+  "data": {
+    "run_id": "wf-import-findings-loop-c74ac757232e-cook-i1-n1-a1",
+    "review_form": {
+      "completion": "incomplete",
+      "incomplete_reason": "No sound transformer change: the nesting mirrors the source layout.",
+      "summary": "Decision: accept — the nesting mirrors the source's own wrapper layout; flattening it would restyle every cluster.",
+      "what_changed": []
+    }
+  }
+}
