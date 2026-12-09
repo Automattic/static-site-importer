@@ -16,6 +16,8 @@
 //   a trunk the import depends on moved (Blocks Engine trunk, the importer
 //   release); the tools, capture client and guidance changes above apply too;
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
+//   a chain cancelled before its first score is not retried, but relaunches
+//   with a new slug once one of the changes above lands after it finished;
 // - wait on the issue a deterministic import failure was routed to
 //   (`import_failed` on the scoreboard line, import-failure.mjs): relaunch only
 //   when that issue closes or gets guidance, a tools fix links it, or a capture
@@ -105,7 +107,7 @@ export function decide({ site, chain, pending: launchedChain, newer, changes = [
   if (wait) return { action: 'none', state: memory };
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
-    if (stoppedOnPurpose(pending.tail)) return { action: 'report', key: `${pending.slug}:${pending.tail.instance}:stopped`, message: `${site}: ${pending.slug} was cancelled before its first score (${pending.tail.instance}). Stopped on purpose; not retrying.`, state: memory };
+    if (stoppedOnPurpose(pending.tail)) return cancelledUnscored({ site, chain, pending, changes, guided, tooled, memory });
     const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
     // Keyed by slug: the retry launches a new instance of the same chain.
     if (memory.retried === pending.slug) return { action: 'report', key: `${pending.slug}:unscored`, message: `${site}: ${failure} again after a retry. Mechanics failure; not retrying.`, state: memory };
@@ -147,6 +149,26 @@ export function decide({ site, chain, pending: launchedChain, newer, changes = [
   }
   return { action: 'report', key: `${slug}:${tail?.instance ?? last.instance}:stopped`, message: `${site}: ${slug} stopped at ${summary(last)}; nothing it depends on has changed since ${last.at}. Waiting for a fix, a release or guidance.`, state };
 }
+
+// A chain cancelled before its first score is not retried as is. Once an input
+// the site depends on changed since the cancelled instance finished (`changes`,
+// `guided`, `tooled`, measured from then), the site relaunches with a new slug;
+// until then the cancellation is reported once. A halt still holds unless the
+// change is guidance or a tools change (the cancelled chain is unmeasured).
+function cancelledUnscored({ site, chain, pending, changes, guided, tooled, memory }) {
+  const stopped = `${pending.slug} was cancelled before its first score (${pending.tail.instance})`;
+  const { launched: _l, instance: _i, before: _b, ...state } = memory;
+  if (guided || tooled) state.strikes = 0;
+  if (changes.length && (state.strikes ?? 0) < STRIKES) {
+    const next = `${site}-s${Math.max(chainNumber(pending.slug), chain?.n ?? -1) + 1}`;
+    return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${stopped}; since then: ${changes.join('; ')}.`, state: { ...state, launched: next, ...(chain ? { before: pick(chain.last) } : {}) } };
+  }
+  if (changes.length) return { action: 'report', key: `${pending.slug}:halted`, message: `${site}: halted. The last ${state.strikes} relaunches did not reduce its blockers; ${stopped}. Guidance on one of its issues or a loop tools change lifts the halt.`, state: memory };
+  return { action: 'report', key: `${pending.slug}:${pending.tail.instance}:stopped`, message: `${site}: ${stopped}. Stopped on purpose; not retrying. A change to its inputs (a tracked issue, guidance, the loop's tools, a release) relaunches it.`, state: memory };
+}
+
+// When a cancelled instance finished: what its inputs are measured since.
+export const cancelledAt = (tail) => Date.parse(tail?.finished_at ?? tail?.updated_at ?? '');
 
 // What changed since an idle pass, beyond the changes every stopped chain
 // watches: a head it skipped moved or closed, or a trunk the import depends on
@@ -219,15 +241,19 @@ export const costNote = (summary, site) => `Cost, ${site}: ${formatCost(summary.
 
 const issuesOf = (value) => [...new Set(JSON.stringify(value).match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+/g) || [])];
 
-// What changed since the chain's last pass scored.
-function changesSince(chain, runs, repo) {
-  const since = Date.parse(chain.last.at);
+// What changed since the chain's last pass scored. `cancelled` (a ms
+// timestamp) measures instead from when a chain cancelled before its first
+// score finished; the site's latest scored chain (if any) still supplies the
+// issues it tracks, and idle-pass heads and open fixes do not apply.
+function changesSince(chain, runs, repo, cancelled = null) {
+  const since = cancelled ?? Date.parse(chain.last.at);
   const changes = [];
   let guided = false;
   let tooled = false;
-  const triage = path.join(runs, `${chain.slug}-p${chain.last.iteration}-triage`, 'triage.json');
+  const last = chain?.last ?? {};
+  const triage = chain ? path.join(runs, `${chain.slug}-p${last.iteration}-triage`, 'triage.json') : '';
   // A routed import failure has no triage: its one issue is on the scoreboard line.
-  const issues = [...new Set([...(fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []), ...(chain.last.import_failed?.issue_url?.startsWith('https://') ? [chain.last.import_failed.issue_url] : [])])];
+  const issues = [...new Set([...(triage && fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []), ...(last.import_failed?.issue_url?.startsWith('https://') ? [last.import_failed.issue_url] : [])])];
   for (const url of issues) {
     const issue = JSON.parse(gh('issue', 'view', url, '--json', 'state,closedAt,comments'));
     if (issue.state === 'CLOSED' && Date.parse(issue.closedAt) > since) changes.push(`${url} closed`);
@@ -248,19 +274,19 @@ function changesSince(chain, runs, repo) {
   const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
   if (release && Date.parse(release.publishedAt) > since) changes.push(`capture client ${release.tagName} released`);
   // The importer release is an input of the failed import too.
-  if (chain.last.import_failed) {
+  if (last.import_failed) {
     const importer = JSON.parse(gh('release', 'view', '-R', JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))['static-site-importer'].github, '--json', 'tagName,publishedAt'));
-    if (Date.parse(importer.publishedAt) > since && importer.tagName !== chain.last.import_failed.inputs?.importer) changes.push(`importer ${importer.tagName} released`);
+    if (Date.parse(importer.publishedAt) > since && importer.tagName !== last.import_failed.inputs?.importer) changes.push(`importer ${importer.tagName} released`);
   }
   // An idle pass stopped the chain with work still tracked: it resumes when
   // a head it skipped or a trunk the import depends on moves.
-  const record = fs.existsSync(triage) ? JSON.parse(fs.readFileSync(triage, 'utf8')) : null;
+  const record = cancelled == null && fs.existsSync(triage) ? JSON.parse(fs.readFileSync(triage, 'utf8')) : null;
   if (record?.idle) changes.push(...idleChanges(record, liveInputs(record)));
   // Homeboy runs every step and Cook, so a pass its mechanics failed (a Cook
   // refused before dispatch) is worth another once it is upgraded.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
   if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`${HOMEBOY_UPGRADED} (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
-  return { changes, guided, tooled, fixes: openFixes(chain, runs) };
+  return { changes, guided, tooled, fixes: cancelled == null ? openFixes(chain, runs) : [] };
 }
 
 // What an idle pass's inputs are now: each skipped head's state and commit,
@@ -319,7 +345,11 @@ if (isEntry(import.meta.url)) {
       const launched = memory.launched && memory.launched !== chain?.slug ? { slug: memory.launched, tail: tailOf(memory.instance, instances) } : null;
       const newer = launched && newestLaunch(site, runs, instances);
       const { pending, memory: resolved, wait } = resolvePending({ chain, pending: launched, newer, memory });
-      const decision = decide({ site, chain, pending, ...(!pending && !wait && chain && !chain.last.solved ? changesSince(chain, runs, args.repo) : {}), memory: resolved, newer });
+      // A chain cancelled before its first score: its inputs are measured since it finished.
+      const cancelled = pending && stoppedOnPurpose(pending.tail) && !chain?.last.solved ? cancelledAt(pending.tail) : NaN;
+      const inputs = !pending && !wait && chain && !chain.last.solved ? changesSince(chain, runs, args.repo)
+        : Number.isFinite(cancelled) ? changesSince(chain, runs, args.repo, cancelled) : {};
+      const decision = decide({ site, chain, pending, ...inputs, memory: resolved, newer });
       if (decision.state) state.sites[site] = decision.state;
       if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message, site); state.reported.push(decision.key); }
       if (decision.action === 'launch') {
