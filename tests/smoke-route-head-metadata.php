@@ -67,6 +67,35 @@ $assert(
 );
 $assert( isset( $state['rollback']['route_seo'][1]['advanced_seo_description'] ), 'Platform fields participate in compensation.' );
 $assert( ! isset( $state['diagnostics'] ), 'A registered owner renders the description, so nothing is lost.' );
+// A provider (a WooCommerce product) that claims the whole source page owns
+// its route: post_title stays the provider's entity name, so the route's
+// document title and description belong to the destination's SEO owner. A page
+// skipped without a provider owner still receives nothing.
+$product                             = $page;
+$product['source_path']              = 'product-page/mug/index.html';
+$product['document_metadata']['title'] = 'Mug Research Edition | Shop';
+$product['skip_materialization']     = true;
+$product['provider_owned']           = true;
+$skipped                             = $page;
+$skipped['source_path']              = 'archive.html';
+$skipped['skip_materialization']     = true;
+$claimed                             = array(
+	'ordered_pages' => array( $product, $skipped ),
+	'source_ids'    => array(
+		'product-page/mug/index.html' => 42,
+		'archive.html'                => 7,
+	),
+);
+$GLOBALS['seo_written']              = array();
+Static_Site_Importer_Route_Head_Metadata::materialize_platform_fields( $claimed );
+$assert(
+	array(
+		'jetpack_seo_html_title'   => 'Mug Research Edition | Shop',
+		'advanced_seo_description' => 'Authored & plain',
+	) === $GLOBALS['seo_written'],
+	'A provider-claimed route keeps its source document title and description on the provider post.'
+);
+$assert( array( 42 ) === array_keys( $claimed['rollback']['route_seo'] ?? array() ), 'Only the provider-claimed destination is written; a plainly skipped page is not.' );
 // Jetpack is installed but SEO Tools is off by default: the import turns the
 // module on through Jetpack's lifecycle so its registered owner renders routes.
 // Declared here, not hoisted: the earlier cases run without Jetpack.

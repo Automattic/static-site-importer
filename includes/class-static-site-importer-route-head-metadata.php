@@ -73,7 +73,10 @@ final class Static_Site_Importer_Route_Head_Metadata {
 		}
 		$unrendered = array();
 		foreach ( $state['ordered_pages'] ?? array() as $page ) {
-			if ( ! empty( $page['skip_materialization'] ) ) {
+			// A provider that claimed the whole page (a WooCommerce product)
+			// owns the route; its post_title is the entity's name, so the
+			// route's document title lives in the SEO owner on that post.
+			if ( ! self::owns_route( $page ) ) {
 				continue;
 			}
 			$id = (int) ( $state['source_ids'][ $page['source_path'] ] ?? 0 );
@@ -110,6 +113,16 @@ final class Static_Site_Importer_Route_Head_Metadata {
 			);
 		}
 		return true;
+	}
+
+	/**
+	 * Whether a plan page is served by an imported post: materialized by the
+	 * importer, or claimed whole by a provider destination.
+	 *
+	 * @param array<string,mixed> $page
+	 */
+	public static function owns_route( array $page ): bool {
+		return empty( $page['skip_materialization'] ) || ! empty( $page['provider_owned'] );
 	}
 
 	/**
