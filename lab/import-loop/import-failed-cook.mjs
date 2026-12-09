@@ -28,6 +28,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decide } from './decide.mjs';
+import { wordpressVersion } from './studio.mjs';
 import { quote } from './triage-gate.mjs';
 
 export const frozenRoot = (runs, slug) => path.join(path.resolve(runs), `${slug.replace(/-s\d+$/, '')}-import-failed`);
@@ -95,6 +96,8 @@ export function importFailedGate({ work, item, repo, base, frozen, gateTools, st
     `# Repro for ${item.issue_url}: the import of ${item.url} failed deterministically on the frozen inputs`,
     '# (IMPORT_LOOP_CAPTURE, IMPORT_LOOP_SSI_ZIP, IMPORT_LOOP_TRANSFORMER). It passes only when they import and serve with this candidate.',
     'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; scratch=$(mktemp -d); site="$scratch/site"',
+    // The site runs the WordPress version the failing import ran (studio.sh).
+    `export IMPORT_LOOP_WP_VERSION=${quote(wordpressVersion())}`,
     // A sealed Studio install cannot replace the SQLite plugin it copies into each site (triage-gate.mjs).
     'cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli" && chmod -R u+w "$scratch/studio-cli" || exit 1',
     'export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"',
@@ -168,7 +171,7 @@ export function confirmTriage({ item, frozen, bases, cookItems, studio }) {
   return {
     site: null,
     url: frozen.url,
-    reimport: { capture: frozen.capture, ssi_zip: frozen.ssi_zip, studio },
+    reimport: { capture: frozen.capture, ssi_zip: frozen.ssi_zip, studio, wordpress: wordpressVersion() },
     routes: [],
     findings_path: null,
     repair_tools: false,

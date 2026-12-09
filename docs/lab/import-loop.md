@@ -481,6 +481,16 @@ reading those older notes as history.
 
 Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the `wp-studio` release `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, `studio-<version>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
 
+#### The pinned WordPress version
+
+Every loop site runs one pinned WordPress version, never Studio's `latest`, which moves when WordPress ships a release ([#3778](https://github.com/Automattic/static-site-importer/issues/3778): Studio's `latest` moved from 7.1.5 to 7.2 mid-run and every later import changed). `studio.sh` adds `--wp <version>` to every `studio site create` that does not pass its own: `gates/reimport.sh`, the corpus `measure`, `record`, `replay` and `recapture` runs, `gates/blocks-engine-contracts.sh`, and the tools gate. The version is `IMPORT_LOOP_WP_VERSION`, or, when that is empty, the `wp_version` default in `lab/import-loop/loop.json`, the one place the pin lives (`studio.sh wp-version` prints it; `studio.mjs` exports it as `wordpressVersion()`). The workflows thread one `wp_version` input:
+
+- `loop.json` `wp_version` (default the pin) is passed to the `import` step and as `--wp-version` to the steps that re-import (`import_failed`, `bisect`, `triage`, `confirm`, `confirm_uncooked`, `confirm_import_failed`). Triage records it as `triage.json` `reimport.wordpress`, and every Cook gate it writes exports it.
+- `supervise.json` `wp_version` (empty: the chain's default) becomes each relaunched chain's `wp_version` (`run.sh` `LOOP_WP_VERSION`).
+- `corpus-pr.json` `wp_version` (empty: the pin) applies to every replay and baseline it records; `corpus.mjs` takes `--wp-version`.
+
+The resolved version is run evidence: the `import` step's output records it as `wordpress`, each re-imported site keeps it in `<site>/.studio-import/wordpress-version`, and corpus results, baselines and `.recorded.json` name it (below). Moving to a new WordPress release is an explicit, reviewable change: bump the `wp_version` default in `loop.json`, then rebaseline.
+
 `gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into its vendor slot and removes classmap entries for the bundled copy, then creates a blank Studio site, installs that zip, and imports the capture through WP-CLI with inert scripts. The site is created stopped (`--start=false`), and before it serves a request or runs the importer, `lab/import-loop/no-auto-updates.sh` writes the mu-plugin `wp-content/mu-plugins/import-loop-no-auto-updates.php`, which defines `AUTOMATIC_UPDATER_DISABLED`. WordPress background updates (core, plugins, themes and translations) stay off for the site's lifetime, so the site measured is the site created: a background core update would otherwise write `<site>/.maintenance` mid-import ([#3748](https://github.com/Automattic/static-site-importer/issues/3748)). `gates/blocks-engine-contracts.sh` sets the same switch on its disposable site. The setup and import log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
 
 ```sh
@@ -843,11 +853,18 @@ plugin header. Each site is a Studio site (`gates/reimport.sh`, through
 fetch the capture's client package via `npx`, WordPress on Studio's first site,
 and locked Composer packages when rebuilding `vendor/`.
 Record writes each site's `expected.json` (or `<site>.json` under `--baseline`),
-including the transformer SHA, SSI release, client package, the capture's
-identity (`capture`: the SHA-256 of its `capture-receipt.json`) and per-state
-scores. Replay refuses a baseline recorded from another capture of the site
+including the transformer SHA, SSI release, the WordPress version it was
+measured on (`wordpress`), client package, the capture's identity (`capture`:
+the SHA-256 of its `capture-receipt.json`) and per-state scores; a `--baseline`
+directory also records that version in its `VERSION` file
+(`wordpress=<version>`). Replay refuses a baseline recorded from another capture of the site
 (`stale_baseline`, unmeasured); a baseline without `capture` is matched by its
-client package. Replay uses the capture's own client
+client package. A baseline measured on another WordPress version than the run's
+is a rebaseline, not a regression or an improvement: replay compares nothing
+with it, records the site under `rebaseline` (`{baseline, measured}`) and lists
+it as unmeasured (`rebaseline: … record it again`); the result names the
+sites under `rebaseline`. A baseline recorded before baselines named their
+WordPress version is not compared on it. Replay uses the capture's own client
 package and the loop's compare/report contract, in parallel (default half the
 available CPUs). Each worker stops its own server in `finally`. Original captures
 are never modified; `no-box-tree` imports a working copy with every directory
@@ -1017,9 +1034,13 @@ For product changes both consumers use `corpus-check.mjs`. Each records
 one baseline per Blocks Engine trunk and importer release under
 `<corpus>/.baselines/`, and replays a candidate head against it. Before
 replaying, it records again any site whose baseline names another capture
-than the corpus holds (a recapture since it was recorded). A site that cannot
+than the corpus holds (a recapture since it was recorded), or another
+WordPress version than the pass's (a rebaseline). A site that cannot
 be recorded again loses its stale baseline and is listed in `.recorded.json`
-`unmeasured` with the reason; re-recorded sites are listed under `rerecorded`. A regressed
+`unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
+and rebaselined ones also under `rebaselined` beside the `wordpress` version.
+A head replay that still meets a baseline on another version gets an `error`
+status naming the rebaseline, never a regression. A regressed
 site is replayed a second time, and trunk is replayed against its own
 recording (`recheckRegressions`). A cell counts only when both head replays
 fail it and trunk's replay does not. A cell both head replays and trunk's

@@ -30,7 +30,7 @@ import path from 'node:path';
 import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, recordLandings, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
-import { useStudio } from './studio.mjs';
+import { useStudio, useWordPress } from './studio.mjs';
 import { unchangedRefutation } from './decide.mjs';
 import { readJson } from './triage-history.mjs';
 
@@ -41,6 +41,8 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 for (const required of ['triage', 'blocks-engine', 'work']) if (!args[required]) throw new Error(`confirm_argument_missing: --${required}`);
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
 const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
+// Re-imports run the WordPress version the pass's triage recorded (or --wp-version).
+useWordPress(args['wp-version'] || triage.reimport?.wordpress);
 const runsRoot = path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
 const clones = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [
   name, name === 'blocks-engine' ? args['blocks-engine'] : repoClone(repo.github, runsRoot),

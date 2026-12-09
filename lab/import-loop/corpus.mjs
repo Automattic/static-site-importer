@@ -12,7 +12,7 @@ import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, metricRegressions, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
-import { STUDIO_WP, deleteSite, stopSite } from './studio.mjs';
+import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { isEntry } from './entry.mjs';
 
@@ -80,15 +80,25 @@ export function baselineMatches(expected, capture) {
   if (expected?.client_package) return expected.client_package === captureProvenance(capture).package;
   return true;
 }
+// Whether a baseline was measured on `wordpress`, the version every loop site
+// now runs (studio.mjs wordpressVersion). A baseline recorded before baselines
+// named their WordPress version is not compared on it. One measured on another
+// version needs a rebaseline: comparing with it would report the WordPress
+// change as regressions and improvements.
+export function wordpressMatches(expected, wordpress = wordpressVersion()) {
+  return !expected?.wordpress || expected.wordpress === wordpress;
+}
 // The corpus baseline for a Blocks Engine trunk and an importer release.
 export const baselineDir = (corpus, trunk, release) => path.join(path.resolve(corpus), '.baselines', `${String(trunk).slice(0, 12)}-${String(release).slice(0, 12)}`);
 // Sites whose baseline under `baseline` was recorded from another capture than
-// the corpus now holds: a recapture made them stale. A site without a readable
-// capture or baseline is not stale; replay reports it.
-export function staleBaselines(corpus, baseline, sites) {
+// the corpus now holds (a recapture made them stale), or on another WordPress
+// version than `wordpress` (a rebaseline). A site without a readable capture or
+// baseline is not stale; replay reports it.
+export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion()) {
   return sites.filter((site) => {
     try {
-      return !baselineMatches(json(path.join(baseline, `${site}.json`)), path.join(path.resolve(corpus), site, 'capture'));
+      const expected = json(path.join(baseline, `${site}.json`));
+      return !wordpressMatches(expected, wordpress) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
     } catch {
       return false;
     }
@@ -112,7 +122,7 @@ function removeTrees(dir) {
 }
 export async function replayCorpus(mode, args, evaluate) {
   // measure: cells and structure only, with no expected result to record or compare.
-  if (!['record', 'replay', 'measure', 'tools'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree]');
+  if (!['record', 'replay', 'measure', 'tools'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree] [--wp-version <version>]');
   // --repeat N replays each site N times; a cell passes only when every replay passes it (mergeRuns).
   const repeat = Number(args.repeat || 1);
   if (!Number.isInteger(repeat) || repeat < 1) throw new Error('repeat must be a positive integer');
@@ -139,6 +149,11 @@ export async function replayCorpus(mode, args, evaluate) {
   const given = args['ssi-zip'] || process.env.SSI_ZIP || '';
   const release = await checked('bash', [path.join(here, 'ssi-release.sh'), zip], { ...process.env, SSI_ZIP: given ? path.resolve(given) : '' });
   const sha = await transformerSha(transformer);
+  // The WordPress version every site of this run is created on (studio.sh
+  // passes it to `site create --wp`): --wp-version, else the loop's pin.
+  const wordpress = useWordPress(args['wp-version']);
+  // A baseline directory records the version its sites were measured on.
+  if (args.baseline && mode === 'record') fs.writeFileSync(path.join(path.resolve(args.baseline), 'VERSION'), `wordpress=${wordpress}\n`);
   let index = 0;
   const results = new Array(sites.length);
   async function replaySite(site, replay) {
@@ -149,6 +164,12 @@ export async function replayCorpus(mode, args, evaluate) {
       // A baseline recorded from another capture (the site was recaptured since) measures nothing about this one.
       const expected = mode === 'replay' ? json(expectedPath(site)) : null;
       if (expected && !baselineMatches(expected, path.join(corpus, site, 'capture'))) throw new Error(`stale_baseline: ${expectedPath(site)} was recorded from another capture of ${site} (${expected.capture || expected.client_package}); record it again`);
+      // A baseline measured on another WordPress version is a rebaseline, never
+      // a regression or an improvement: nothing is compared with it.
+      if (expected && !wordpressMatches(expected, wordpress)) {
+        result.rebaseline = { baseline: expected.wordpress, measured: wordpress };
+        throw new Error(`rebaseline: ${expectedPath(site)} was measured on WordPress ${expected.wordpress}, this replay runs WordPress ${wordpress}; record it again`);
+      }
       const capture = path.join(dir, 'capture');
       fs.cpSync(path.join(corpus, site, 'capture'), capture, { recursive: true, dereference: true });
       // no-box-tree withholds box-tree evidence from the import only: the
@@ -219,7 +240,7 @@ export async function replayCorpus(mode, args, evaluate) {
     for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
     if (evaluate) return runs[0];
     const { recordable, ...merged } = mergeRuns(runs);
-    if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
+    if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, wordpress, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
     return merged;
   }
   await Promise.all(Array.from({ length: Math.min(jobs, sites.length) }, async () => {
@@ -227,7 +248,8 @@ export async function replayCorpus(mode, args, evaluate) {
   }));
   if (!args.out) fs.rmSync(out, { recursive: true, force: true });
   const regressed = results.some(s => s.regressions.length > 0);
-  return { blocks_engine_sha: sha, ssi_release: release, sites: results, regressed };
+  const rebaseline = results.filter(s => s.rebaseline).map(s => s.site);
+  return { blocks_engine_sha: sha, ssi_release: release, wordpress, sites: results, regressed, ...(rebaseline.length ? { rebaseline } : {}) };
 }
 
 // A baseline's score: its measured and passing cells.
@@ -269,16 +291,17 @@ export async function trunkBaseline(args) {
 // baseline. Baselines of other trunks keep the previous capture's identity, so
 // the corpus check re-records them (staleBaselines).
 export async function recaptureCorpus(args, { capture = loopCapture, record = recordArgs => replayCorpus('record', recordArgs), trunk = trunkBaseline } = {}) {
-  if (!args.corpus || !args['blocks-engine'] || !args.sites) throw new Error('usage: corpus.mjs recapture --corpus <dir> --sites a,b --blocks-engine <trunk checkout> [--importer-source <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--out <dir>]');
+  if (!args.corpus || !args['blocks-engine'] || !args.sites) throw new Error('usage: corpus.mjs recapture --corpus <dir> --sites a,b --blocks-engine <trunk checkout> [--importer-source <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--out <dir>] [--wp-version <version>]');
   const corpus = path.resolve(args.corpus);
   const known = json(path.join(here, 'sites.json'));
   const sites = args.sites.split(',');
   if (sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown site selection');
   const client = json(path.join(here, 'compare-client.json'));
+  const wordpress = useWordPress(args['wp-version']);
   const pkg = await capture.package();
   const current = args.baseline ? { baseline: path.resolve(args.baseline), cleanup: () => {} } : await trunk(args);
   try {
-    return await recaptureSites(args, { corpus, known, sites, client, pkg, capture, record, baseline: current.baseline, zip: current.zip });
+    return { wordpress, ...await recaptureSites(args, { corpus, known, sites, client, pkg, capture, record, baseline: current.baseline, zip: current.zip }) };
   } finally {
     current.cleanup();
   }
@@ -336,7 +359,7 @@ async function recaptureSites(args, { corpus, known, sites, client, pkg, capture
 }
 
 async function main() {
-  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat'].map(k => [k, { type: 'string' }])) });
+  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat', 'wp-version'].map(k => [k, { type: 'string' }])) });
   if (positionals[0] === 'tools') throw new Error('Use gates/tools.mjs for tools replay');
   if (positionals[0] === 'recapture') {
     const result = await recaptureCorpus(args);

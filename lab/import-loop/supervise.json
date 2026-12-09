@@ -19,6 +19,9 @@
     },
     "notification_route": {
       "default": ""
+    },
+    "wp_version": {
+      "default": ""
     }
   },
   "env": {
@@ -53,7 +56,7 @@
       "exec": {
         "program": "node",
         "cwd": "{{steps.tools.output/dir}}",
-        "args": ["supervise.mjs", "--sites", "{{inputs.sites}}", "--runs", "{{inputs.runs_dir}}", "--repo", "{{inputs.tools_repo}}", "--launcher", "{{inputs.launcher}}", "--transport", "{{inputs.notification_transport}}", "--route", "{{inputs.notification_route}}"]
+        "args": ["supervise.mjs", "--sites", "{{inputs.sites}}", "--runs", "{{inputs.runs_dir}}", "--repo", "{{inputs.tools_repo}}", "--launcher", "{{inputs.launcher}}", "--transport", "{{inputs.notification_transport}}", "--route", "{{inputs.notification_route}}", "--wp-version", "{{inputs.wp_version}}"]
       }
     }
   ]

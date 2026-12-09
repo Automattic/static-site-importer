@@ -22,6 +22,19 @@ export function useStudio(cli = '') {
 }
 useStudio();
 
+// The WordPress version every loop site runs (studio.sh passes it to
+// `site create --wp`): IMPORT_LOOP_WP_VERSION, or loop.json's `wp_version`
+// default, the one place the pin lives. Recorded in run evidence and corpus
+// baselines; moving to a new release is a change to that default, then a rebaseline.
+export const PINNED_WP_VERSION = JSON.parse(fs.readFileSync(new URL('./loop.json', import.meta.url), 'utf8')).inputs.wp_version.default;
+export const wordpressVersion = () => process.env.IMPORT_LOOP_WP_VERSION || PINNED_WP_VERSION;
+// Export a step's `wp_version` input (empty: the pin) to every child process,
+// as useStudio exports the Studio CLI; returns the resolved version.
+export function useWordPress(version = '') {
+  if (version) process.env.IMPORT_LOOP_WP_VERSION = String(version);
+  return wordpressVersion();
+}
+
 // The Studio CLI a WP-CLI command runs through, as argv: `<studio> wp` names
 // `<studio>` with any prefix it carries (`studio wp` is the global `studio`,
 // `env HOME=/x studio wp` keeps `env HOME=/x`, `<loop>/studio.sh wp` is this

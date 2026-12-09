@@ -10,7 +10,9 @@
 # clone there and fetches trunk into it each pass unless LOOP_BLOCKS_ENGINE_SHA
 # pins a commit. LOOP_COOK_PLACEMENT overrides the workflow's default. LOOP_CORPUS (a frozen capture
 # corpus, see corpus.mjs) and LOOP_CORPUS_SITES make confirm refuse any fix that
-# regresses another corpus site. LOOP_NOTIFICATION_TRANSPORT and
+# regresses another corpus site. LOOP_WP_VERSION sets the WordPress version
+# every loop site runs (default: loop.json's pinned `wp_version`, never
+# Studio's latest). LOOP_NOTIFICATION_TRANSPORT and
 # LOOP_NOTIFICATION_ROUTE route the chain's notifications. Any further
 # arguments go to `homeboy workflow run`.
 #
@@ -34,7 +36,7 @@ runs=${LOOP_RUNS_DIR:-$HOME/loop-runs}
 ref=${LOOP_TOOLS_REF:-origin/main}
 # tools.sh writes to $HOMEBOY_STEP_OUTPUT when set; launched from a Homeboy step
 # (the supervisor), its answer belongs on stdout here.
-here=$(HOMEBOY_STEP_OUTPUT= bash "$(dirname "$0")/tools.sh" "$repo" "$ref" "$runs" | jq -r .dir)
+here=$(HOMEBOY_STEP_OUTPUT='' bash "$(dirname "$0")/tools.sh" "$repo" "$ref" "$runs" | jq -r .dir)
 be="$runs/clones/blocks-engine"
 mkdir -p "$runs/clones"
 [ -d "$be/.git" ] || git clone -q https://github.com/Automattic/blocks-engine.git "$be"
@@ -43,6 +45,7 @@ optional=()
 [ -n "${LOOP_COOK_PLACEMENT:-}" ] && optional+=(--input "cook_placement=$LOOP_COOK_PLACEMENT")
 [ -n "${LOOP_CORPUS:-}" ] && optional+=(--input "corpus=$LOOP_CORPUS")
 [ -n "${LOOP_CORPUS_SITES:-}" ] && optional+=(--input "corpus_sites=$LOOP_CORPUS_SITES")
+[ -n "${LOOP_WP_VERSION:-}" ] && optional+=(--input "wp_version=$LOOP_WP_VERSION")
 [ -n "${LOOP_NOTIFICATION_TRANSPORT:-}" ] && optional+=(--notification-transport "$LOOP_NOTIFICATION_TRANSPORT" --notification-route "${LOOP_NOTIFICATION_ROUTE:?set LOOP_NOTIFICATION_ROUTE with LOOP_NOTIFICATION_TRANSPORT}")
 # loop.json admits these, and Homeboy refuses a declared name that is unset.
 # Empty means the default (studio.sh): the pin's Studio CLI and the shared home.

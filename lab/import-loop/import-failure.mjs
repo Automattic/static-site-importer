@@ -381,6 +381,8 @@ if (isEntry(import.meta.url)) {
   } else if (command === 'imported') {
     recordImport(args.ledger, { pass: path.resolve(args.pass), inputs: inputs() });
   } else if (command === 'route') {
+    // The bisect's re-imports run the loop's WordPress version (`wp_version`).
+    (await import('./studio.mjs')).useWordPress(args['wp-version']);
     output(await route(args));
   } else {
     console.error('usage: import-failure.mjs attempt|imported|route ...');

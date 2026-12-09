@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
+import { wordpressVersion } from './studio.mjs';
 
 export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`; }
 
@@ -68,6 +69,8 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     fs.writeFileSync(gate, [
       '#!/usr/bin/env bash',
       'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; failed=0; scratch=$(mktemp -d); site="$scratch/site"',
+      // Every site the gate makes runs the pass's WordPress version (studio.sh).
+      `export IMPORT_LOOP_WP_VERSION=${quote(reimport.wordpress || wordpressVersion())}`,
       // The gate's sites are Studio sites, made with the Studio CLI the pass pinned.
       // Cook hands it over sealed read-only, and Studio copies its bundled SQLite
       // plugin into each site with the source's modes, then replaces that copy on
