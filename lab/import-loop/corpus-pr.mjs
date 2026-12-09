@@ -13,7 +13,7 @@
 // starting only while its estimated wall time fits --budget-minutes; the rest
 // wait for a later run.
 //
-// Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--dry-run]
+// Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,7 @@ import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignature, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
+import { useWordPress } from './studio.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,8 +84,10 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
 
 async function main() {
   const started = Date.now();
-  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, concurrency: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'dry-run': { type: 'boolean' } } });
-  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--dry-run]');
+  const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, concurrency: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'wp-version': { type: 'string' }, 'dry-run': { type: 'boolean' } } });
+  if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]');
+  // Every replay and baseline runs one WordPress version (empty: the loop's pin).
+  useWordPress(args['wp-version']);
   const concurrency = Number(args.concurrency || 2);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer');
   const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;

@@ -43,6 +43,9 @@
     },
     "corpus_sites": {
       "default": ""
+    },
+    "wp_version": {
+      "default": "7.1.5"
     }
   },
   "env": {
@@ -100,7 +103,8 @@
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-capture",
           "{{inputs.blocks_engine}}",
-          "{{inputs.blocks_engine_sha}}"
+          "{{inputs.blocks_engine_sha}}",
+          "{{inputs.wp_version}}"
         ]
       },
       "needs": [
@@ -126,7 +130,8 @@
           "--failure", "{{steps.import.output/failure}}",
           "--runs", "{{inputs.runs_dir}}",
           "--blocks-engine", "{{inputs.blocks_engine}}",
-          "--cook-placement", "{{inputs.cook_placement}}"
+          "--cook-placement", "{{inputs.cook_placement}}",
+          "--wp-version", "{{inputs.wp_version}}"
         ]
       }
     },
@@ -211,7 +216,8 @@
           "--work", "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-confirm/import-failed",
           "--merge", "1",
           "--corpus", "{{inputs.corpus}}",
-          "--corpus-sites", "{{inputs.corpus_sites}}"
+          "--corpus-sites", "{{inputs.corpus_sites}}",
+          "--wp-version", "{{inputs.wp_version}}"
         ]
       }
     },
@@ -270,7 +276,8 @@
           "--source", "{{steps.import.output/source}}",
           "--ssi-zip", "{{steps.import.output/ssi_zip}}",
           "--blocks-engine", "{{inputs.blocks_engine}}",
-          "--work", "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-bisect"
+          "--work", "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-bisect",
+          "--wp-version", "{{inputs.wp_version}}"
         ]
       }
     },
@@ -315,7 +322,9 @@
           "--cook-placement",
           "{{inputs.cook_placement}}",
           "--scoreboard",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-scoreboard.jsonl"
+          "{{inputs.runs_dir}}/{{inputs.slug}}-scoreboard.jsonl",
+          "--wp-version",
+          "{{inputs.wp_version}}"
         ]
       },
       "retry": {
@@ -425,7 +434,9 @@
           "--corpus",
           "{{inputs.corpus}}",
           "--corpus-sites",
-          "{{inputs.corpus_sites}}"
+          "{{inputs.corpus_sites}}",
+          "--wp-version",
+          "{{inputs.wp_version}}"
         ]
       },
       "retry": {
@@ -474,7 +485,9 @@
           "--corpus",
           "{{inputs.corpus}}",
           "--corpus-sites",
-          "{{inputs.corpus_sites}}"
+          "{{inputs.corpus_sites}}",
+          "--wp-version",
+          "{{inputs.wp_version}}"
         ]
       },
       "retry": {

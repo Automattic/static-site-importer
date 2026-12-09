@@ -22,6 +22,9 @@
     },
     "budget_minutes": {
       "default": "130"
+    },
+    "wp_version": {
+      "default": ""
     }
   },
   "env": {
@@ -80,7 +83,9 @@
           "--concurrency",
           "{{inputs.concurrency}}",
           "--budget-minutes",
-          "{{inputs.budget_minutes}}"
+          "{{inputs.budget_minutes}}",
+          "--wp-version",
+          "{{inputs.wp_version}}"
         ],
         "cwd": "{{steps.tools.output/dir}}"
       },

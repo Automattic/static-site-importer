@@ -5,12 +5,15 @@ import os from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { args, gh, repoClone } from './lib.mjs';
+import { useWordPress } from './studio.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { occurrences } from './progress.mjs';
 import { bisectSearch, bisectDecision } from './bisect-search.mjs';
 
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+// Probe re-imports run the pass's WordPress version (the loop's `wp_version` input).
+useWordPress(args['wp-version']);
 const work = path.resolve(args.work);
 fs.mkdirSync(work, { recursive: true });
 const output = path.join(work, 'bisect.json');

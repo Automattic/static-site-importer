@@ -13,7 +13,7 @@ import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
-import { useStudio } from './studio.mjs';
+import { useStudio, useWordPress } from './studio.mjs';
 import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
@@ -47,7 +47,10 @@ const studioVersion = (() => { try { return JSON.parse(fs.readFileSync(path.join
 // step used (--ssi-zip), so a release landing mid-pass cannot split the pass;
 // confirm.mjs and every Cook gate reuse the same capture and zip.
 // The real path: Cook gate inputs refuse symlinks, and the pass links its capture.
-const reimport = replay?.reimport ?? { capture: fs.realpathSync(captureDir(args.source, result.url)), ssi_zip: args['ssi-zip'] || path.join(args.work, 'static-site-importer.zip'), studio: studioCli };
+// Every re-import runs the pass's WordPress version (--wp-version, the loop's
+// `wp_version` input; empty: the pin), recorded for confirm and every Cook gate.
+const wordpress = useWordPress(replay?.reimport.wordpress ?? args['wp-version']);
+const reimport = replay?.reimport ? { ...replay.reimport, wordpress } : { capture: fs.realpathSync(captureDir(args.source, result.url)), ssi_zip: args['ssi-zip'] || path.join(args.work, 'static-site-importer.zip'), studio: studioCli, wordpress };
 // Predicates compile a page with its capture's evidence when the page alone
 // does not show the defect (predicates/emits.mjs).
 process.env.PREDICATE_CAPTURE = reimport.capture;

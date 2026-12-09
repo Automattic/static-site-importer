@@ -10,7 +10,9 @@
 # Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
 # Env: SSI_ZIP (Static Site Importer release zip),
 #      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
-#      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME (studio.sh)
+#      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME, IMPORT_LOOP_WP_VERSION (studio.sh)
+# The site runs the loop's pinned WordPress version (studio.sh passes it to
+# `site create --wp`), recorded in <site>/.studio-import/wordpress-version.
 set -euo pipefail
 transformer=$(cd "$1" && pwd); capture=$(cd "$2" && pwd -P); site=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -86,6 +88,7 @@ imported=0
 studio wp --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
 mkdir -p "$site/.studio-import"
 cp "$log" "$site/.studio-import/receipt.log"
+studio wp-version > "$site/.studio-import/wordpress-version"
 log="$site/.studio-import/receipt.log"
 if [ "$imported" != 0 ] && ! grep -q '"code":"static_site_importer_quality_failed"' "$log"; then
   tail -c 2000 "$log" >&2; stop; exit 1

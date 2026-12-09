@@ -44,7 +44,7 @@
 // chain stays stopped.
 //
 // Usage: supervise.mjs --sites <a,b> --runs <dir> --repo <tools checkout>
-//          [--launcher <program>] [--transport <id> --route <route>]
+//          [--launcher <program>] [--transport <id> --route <route>] [--wp-version <version>]
 // The launcher starts a chain: `<launcher> --by supervisor <site> <slug>`
 // (default ops/launch.sh, which records the relaunch in the interventions
 // ledger as the supervisor's own, not a human intervention). Reports go to the transport and route through
@@ -355,7 +355,10 @@ if (isEntry(import.meta.url)) {
       if (decision.action === 'launch') {
         // studio.mjs exports this process's Studio CLI (the supervisor's pin) on
         // load. A chain runs the one its own tools pin, so it is not passed on.
+        // --wp-version (the supervisor's `wp_version` input) becomes the chain's
+        // `wp_version` input (run.sh LOOP_WP_VERSION); empty keeps the loop's pin.
         const { IMPORT_LOOP_STUDIO: _, ...env } = process.env;
+        if (args['wp-version']) env.LOOP_WP_VERSION = args['wp-version'];
         const run = spawnSync(launcher, ['--by', 'supervisor', site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
         const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
         if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };

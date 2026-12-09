@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Blocks Engine contracts its CI runs beyond `composer test:unit`, with
 # WordPress loaded from a disposable Studio site (studio.sh), dropped on exit.
-# Runs from the repository root.
+# Runs from the repository root. The site runs the loop's pinned WordPress
+# version (studio.sh passes it to `site create --wp`).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd php-transformer

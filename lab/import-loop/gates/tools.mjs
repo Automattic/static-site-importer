@@ -11,7 +11,7 @@ import { gh, linkCapture, mergedHead } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
-import { STUDIO_WP } from '../studio.mjs';
+import { STUDIO_WP, wordpressVersion } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
 import { TOOLS_LANE } from '../decide.mjs';
 import { splitFlaky } from '../flake.mjs';
@@ -286,7 +286,8 @@ export async function toolsHead(item, pr, at) {
 // Homeboy `--gate-env`) and the command names only the variables.
 export function toolsGateCommand(item, at, studio) {
   const options = { base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli };
-  const env = { IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_TOOLS_GATE: fileURLToPath(import.meta.url) };
+  // The gate's sites run the pass's WordPress version (studio.sh).
+  const env = { IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_WP_VERSION: wordpressVersion(), IMPORT_LOOP_TOOLS_GATE: fileURLToPath(import.meta.url) };
   // The contracts CI runs that the repository's verify does not (repos.json
   // `contracts`), from the trusted tools, on the candidate's root, as the
   // importer lane's acceptance gate runs them.
