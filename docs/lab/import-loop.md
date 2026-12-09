@@ -747,12 +747,17 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   trusted merged loop tools pull request, merged after the pass, that links it
   by the tools-fix rule (it closes the issue, or closes a tools issue rerouted
   from it): change `tools fix <PR> links <issue>`), the loop's
-  tools changed on `origin/main`, the capture client was released, or Homeboy
-  was upgraded (its binary is newer than the pass). When the last pass was
-  idle (`triage.json` `idle`), a pull request head it skipped moved or closed,
-  Blocks Engine's trunk moved past the pass's `trunk`, or a new importer
-  release points at another commit than the pass's importer base also counts
-  (`idleChanges` in `supervise.mjs`);
+  tools changed on `origin/main`, or the capture client was released. Two
+  triggers follow the stop's own evidence. A Homeboy upgrade (its binary is
+  newer than the pass) counts only when the last pass ended in Homeboy
+  mechanics failures: a Cook the scoreboard classed `mechanics`, or a failed
+  step. The trunk or release of a repository that owns one of its blockers
+  (the triage item's `repo`) moving past the pass's base (Blocks Engine's
+  trunk past `trunk`, a new importer release at another commit than the
+  importer base) counts only when the chain stopped on `stop_unchanged` or
+  idle (`triage.json` `continue` or `idle`). An idle chain also resumes when a
+  pull request head it skipped moved or closed (`stopChanges` in
+  `supervise.mjs`);
 - relaunches it, halted or not, when its last pass is unmeasured (blocker
   count unknown) and one of that pass's unmeasured (tools-lane) findings has
   an open loop-published fix that no pass refuted at its current head. Nothing

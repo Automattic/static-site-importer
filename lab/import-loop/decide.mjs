@@ -135,7 +135,7 @@ export function decide(finding, facts) {
 // tools, and no confirm is shipping a landing. The next pass would re-import
 // the same site for the same decisions, so the chain stops here and the
 // supervisor relaunches it when a tracked head, the tools, a trunk the import
-// depends on or an exception changes (supervise.mjs idleChanges).
+// depends on or an exception changes (supervise.mjs stopChanges).
 // `heads`: [{ pr, head, skipped }]. Pure.
 export function idlePass({ cooks = 0, decisions = [], heads = [], landings = 0 }) {
   if (cooks || landings) return false;

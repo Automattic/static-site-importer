@@ -7,14 +7,18 @@
 // order, and does at most one thing:
 //
 // - while any import-loop chain runs, nothing (one site at a time);
-// - relaunch a stopped site when something its last pass depended on changed
-//   since that pass scored: an issue it tracked or excepted was closed or got a
-//   comment that is not one of the loop's own notes (guidance), the loop's tools
-//   changed, the capture client was released, or Homeboy was upgraded;
-// - resume a chain whose last pass was idle (nothing to Cook, judge or land;
-//   triage.json `idle`) when a pull request head it skipped moved or closed, or
-//   a trunk the import depends on moved (Blocks Engine trunk, the importer
-//   release); the tools, capture client and guidance changes above apply too;
+// - relaunch a stopped site when something its stop depended on changed
+//   since its last pass scored. Every stopped chain watches its issues (one it
+//   tracked or excepted closed or got a comment that is not one of the loop's
+//   own notes: guidance), the loop's tools and the capture client release.
+//   Two triggers follow the stop's own evidence: a Homeboy upgrade counts
+//   only when the last pass ended in Homeboy mechanics failures (a Cook the
+//   scoreboard classed `mechanics`, or a failed step), and the trunk or
+//   release of a repository that owns one of its blockers (`repo` on the
+//   triage item: Blocks Engine trunk, the importer release) moving counts
+//   only for a chain that stopped on `stop_unchanged` or idle (triage.json
+//   `continue` or `idle`). An idle chain also resumes when a pull request
+//   head it skipped moved or closed (stopChanges);
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
 //   a chain cancelled before its first score is not retried, but relaunches
 //   with a new slug once one of the changes above lands after it finished;
@@ -71,6 +75,11 @@ export const HOMEBOY_UPGRADED = 'Homeboy upgraded';
 // Changes that cannot touch a deterministic import failure: only its issue and
 // the import's own inputs can.
 const IMPORT_UNRELATED = [TOOLS_CHANGED, HOMEBOY_UPGRADED];
+// Homeboy runs every step and Cook, so its upgrade can only change a pass its
+// mechanics failed: a Cook the scoreboard classed `mechanics` (stopped before a
+// candidate for a Homeboy-classified reason) or a failed step.
+export const homeboyFailed = (last, tail) => Boolean(last?.cook_failures?.mechanics) || Boolean(tail && !stoppedOnPurpose(tail) && FAILED.has(tail.status));
+const withoutUpgrade = (changes) => changes.filter((change) => !change.startsWith(HOMEBOY_UPGRADED));
 
 const chainNumber = (slug) => Number(slug?.match(/-s(\d+)$/)?.[1] ?? -1);
 
@@ -102,12 +111,13 @@ export function resolvePending({ chain, pending, newer, memory = {} }) {
 // confirmable open fix pull requests for the last pass's unmeasured findings:
 // [{pr, head}]. `memory` is this site's supervisor state. Pure, so the policy
 // is testable.
-export function decide({ site, chain, pending: launchedChain, newer, changes = [], guided = false, tooled = false, fixes = [], memory: remembered = {} }) {
+export function decide({ site, chain, pending: launchedChain, newer, changes: observed = [], guided = false, tooled = false, fixes = [], memory: remembered = {} }) {
   const { pending, memory, wait } = resolvePending({ chain, pending: launchedChain, newer, memory: remembered });
   if (wait) return { action: 'none', state: memory };
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
-    if (stoppedOnPurpose(pending.tail)) return cancelledUnscored({ site, chain, pending, changes, guided, tooled, memory });
+    // Cancelled on purpose, it had no mechanics failure a Homeboy upgrade could fix.
+    if (stoppedOnPurpose(pending.tail)) return cancelledUnscored({ site, chain, pending, changes: withoutUpgrade(observed), guided, tooled, memory });
     const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
     // Keyed by slug: the retry launches a new instance of the same chain.
     if (memory.retried === pending.slug) return { action: 'report', key: `${pending.slug}:unscored`, message: `${site}: ${failure} again after a retry. Mechanics failure; not retrying.`, state: memory };
@@ -115,6 +125,7 @@ export function decide({ site, chain, pending: launchedChain, newer, changes = [
   }
   if (!chain) return { action: 'none' };
   const { slug, n, last, tail } = chain;
+  const changes = homeboyFailed(last, tail) ? observed : withoutUpgrade(observed);
   const { launched, before, ...state } = memory;
   // Settle the previous relaunch once its chain has scored: did it reduce the
   // blockers? Only two measured passes can tell; a measurement gap is no strike.
@@ -170,26 +181,32 @@ function cancelledUnscored({ site, chain, pending, changes, guided, tooled, memo
 // When a cancelled instance finished: what its inputs are measured since.
 export const cancelledAt = (tail) => Date.parse(tail?.finished_at ?? tail?.updated_at ?? '');
 
-// What changed since an idle pass, beyond the changes every stopped chain
-// watches: a head it skipped moved or closed, or a trunk the import depends on
-// moved. `triage` is the pass's triage.json; `live` is { heads: { [pr]: { state,
-// head } }, bases: { [repo]: sha } } as GitHub reports them now. A repository
-// absent from `live.bases` is not compared. Pure.
-export function idleChanges(triage, live = {}) {
-  if (!triage?.idle) return [];
+// What changed since a pass, beyond the changes every stopped chain watches.
+// A chain that stopped on `stop_unchanged` or idle (triage.json `continue` or
+// `idle`) resumes when the trunk or release of a repository that owns one of
+// its blockers (the triage item's `repo`) moved; an idle chain also when a
+// head it skipped moved or closed. `triage` is the pass's triage.json; `live`
+// is { heads: { [pr]: { state, head } }, bases: { [repo]: sha } } as GitHub
+// reports them now. A repository absent from `live.bases` is not compared.
+// Pure.
+export function stopChanges(triage, live = {}) {
+  if (!triage?.idle && triage?.continue !== true) return [];
   const changes = [];
-  for (const { pr, head } of triage.idle.heads || []) {
+  for (const { pr, head } of triage.idle?.heads || []) {
     const now = live.heads?.[pr];
     if (!now) continue;
     if (now.state && now.state !== 'OPEN') changes.push(`${pr} ${now.state.toLowerCase()}`);
     else if (now.head && now.head !== head) changes.push(`${pr} head moved (${String(head).slice(0, 8)} -> ${now.head.slice(0, 8)})`);
   }
+  const owners = blockerOwners(triage);
   for (const [repo, sha] of Object.entries(live.bases || {})) {
     const measured = triage.bases?.[repo];
-    if (sha && measured && sha !== measured) changes.push(`${repo} moved (${measured.slice(0, 8)} -> ${sha.slice(0, 8)})`);
+    if (owners.has(repo) && sha && measured && sha !== measured) changes.push(`${repo} moved (${measured.slice(0, 8)} -> ${sha.slice(0, 8)})`);
   }
   return changes;
 }
+
+const blockerOwners = (triage) => new Set([...(triage?.tracked || []), ...(triage?.untracked || [])].map((item) => item.repo).filter(Boolean));
 
 const pick = (line) => ({ blocker_count: line.blocker_count, occurrences: line.occurrences });
 export const reduced = (before, after) => Boolean(after.solved) || (after.blocker_count ?? Infinity) < (before.blocker_count ?? Infinity) || (after.occurrences ?? Infinity) < (before.occurrences ?? Infinity);
@@ -278,22 +295,21 @@ function changesSince(chain, runs, repo, cancelled = null) {
     const importer = JSON.parse(gh('release', 'view', '-R', JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))['static-site-importer'].github, '--json', 'tagName,publishedAt'));
     if (Date.parse(importer.publishedAt) > since && importer.tagName !== last.import_failed.inputs?.importer) changes.push(`importer ${importer.tagName} released`);
   }
-  // An idle pass stopped the chain with work still tracked: it resumes when
-  // a head it skipped or a trunk the import depends on moves.
+  // A chain stopped idle or on stop_unchanged resumes when a head it skipped
+  // or the trunk of a repository owning one of its blockers moves.
   const record = cancelled == null && fs.existsSync(triage) ? JSON.parse(fs.readFileSync(triage, 'utf8')) : null;
-  if (record?.idle) changes.push(...idleChanges(record, liveInputs(record)));
-  // Homeboy runs every step and Cook, so a pass its mechanics failed (a Cook
-  // refused before dispatch) is worth another once it is upgraded.
+  if (record?.idle || record?.continue === true) changes.push(...stopChanges(record, liveInputs(record)));
+  // Recorded always; decide() counts it only for a pass Homeboy's mechanics failed.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
   if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`${HOMEBOY_UPGRADED} (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
   return { changes, guided, tooled, fixes: cancelled == null ? openFixes(chain, runs) : [] };
 }
 
-// What an idle pass's inputs are now: each skipped head's state and commit,
+// What a stopped pass's inputs are now: each skipped head's state and commit,
 // Blocks Engine's trunk head and the commit of the latest importer release.
 function liveInputs(triage) {
   const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
-  const heads = Object.fromEntries((triage.idle.heads || []).map(({ pr }) => {
+  const heads = Object.fromEntries((triage.idle?.heads || []).map(({ pr }) => {
     const view = JSON.parse(gh('pr', 'view', pr, '--json', 'state,headRefOid'));
     return [pr, { state: view.state, head: view.headRefOid }];
   }));
