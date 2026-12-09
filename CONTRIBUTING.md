@@ -62,7 +62,7 @@ Focused scripts in `package.json` cover subsystems, for example `test:runtime-pa
 ### Adding a test
 
 1. Put it under `tests/` (or `tools/<name>.test.mjs` for tool tests, or beside the lab code under `lab/` for lab tests).
-2. Declare it in `test-manifest.json` with its `environment`. Add `command` (an array of non-empty strings) only when the default runner does not fit, and `reason` for `operator-only` tests.
+2. Declare it in `test-manifest.json` with its `environment`, unless a pattern entry already covers it: an entry whose `path` has a single `*` in its file name (for example `lab/import-loop/tests/*.test.mjs`) declares every match in that one directory, runs each with the entry's environment, and fails `npm run test:inventory` when it matches nothing. New import-loop lab tests need no manifest line. Add `command` (an array of non-empty strings) only when the default runner does not fit (pattern entries cannot), and `reason` for `operator-only` tests.
 3. If it is `standalone-php`, add the same path to `standalone_php_test_paths` in `homeboy.json`; Homeboy's test gate reads that list, so drift silently drops tests.
 4. Helpers and fixtures that are not tests go under `exclusions` with a reason (`tests/fixtures/**` is already excluded).
 5. Run `npm run test:inventory`.
