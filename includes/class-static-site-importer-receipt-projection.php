@@ -80,7 +80,8 @@ class Static_Site_Importer_Receipt_Projection {
 		$diagnostics    = array_merge(
 			$diagnostics,
 			$lifecycle['diagnostics'] ?? array(),
-			Static_Site_Importer_Diagnostic_Projection::provider_entity_decline_diagnostics( $entities )
+			Static_Site_Importer_Diagnostic_Projection::provider_entity_decline_diagnostics( $entities ),
+			Static_Site_Importer_Diagnostic_Projection::completed_entity_binding_losses( $receipt )
 		);
 		$diagnostics    = array_merge( $diagnostics, $receipt['completed']['consent_banner']['findings'] ?? array(), $receipt['completed']['unresolved_link_targets'] ?? array() );
 		$gutenberg_gaps = is_array( $receipt['extensions']['gutenberg_gaps'] ?? null ) ? $receipt['extensions']['gutenberg_gaps'] : array();

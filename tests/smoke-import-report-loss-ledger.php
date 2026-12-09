@@ -409,6 +409,7 @@ $expected = array(
 	'static_site_importer_url_route_omitted'         => array( 'omitted_unit', 'route', 'static-site-importer', 'https://example.com/gone/' ),
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
 	'media_library_asset_unavailable'                => array( 'degraded_unit', 'asset', 'static-site-importer', 'website/images/banner.webp' ),
+	'provider_purchase_action_omitted'               => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
 	'omitted_artifact_files'                         => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 	'omitted_artifact_file'                          => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 );
@@ -466,6 +467,35 @@ $receipt = array(
 			'diagnostics' => array( $font_row ),
 		),
 		'media_library_findings' => array( $media_row ),
+		// A completed provider binding reports the source control its native
+		// block has no counterpart for; a binding that did not complete does not.
+		'runtime_declarations'   => array(
+			'entity_bindings' => array(
+				array(
+					'status'                  => 'completed',
+					'reconciliation_identity' => str_repeat( 'a', 64 ),
+					'source_path'             => 'website/product/lamp.html',
+					'selector'                => '.purchase',
+					'role'                    => 'commerce_add_to_cart_form',
+					'provider'                => 'woocommerce',
+					'losses'                  => array(
+						array(
+							'code'          => 'provider_purchase_action_omitted',
+							'reason_code'   => 'provider_purchase_action_omitted',
+							'unit'          => 'control',
+							'control_index' => 4,
+							'label'         => 'Buy Now',
+						),
+					),
+				),
+				array(
+					'status'                  => 'prepared',
+					'reconciliation_identity' => str_repeat( 'b', 64 ),
+					'source_path'             => 'website/product/other.html',
+					'losses'                  => array( array( 'code' => 'provider_purchase_action_omitted' ) ),
+				),
+			),
+		),
 	),
 	'existing_matches' => array( 'pages' => array() ),
 	'extensions'       => array(),
@@ -494,6 +524,8 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 	$assert( $location === ( $row['location'] ?? null ), 'location-' . $code, 'got: ' . wp_json_encode_fallback( $row['location'] ?? null ) );
 }
 $assert( 'importer_materialization_bug' !== ( $rows['runtime_form_graph_rejected']['loss_class'] ?? '' ), 'form-graph-rejection-is-not-an-importer-bug' );
+$purchase_rows = array_values( array_filter( $stored['diagnostics'] ?? array(), static fn( $row ): bool => 'provider_purchase_action_omitted' === ( $row['code'] ?? '' ) ) );
+$assert( 1 === count( $purchase_rows ) && 4 === ( $purchase_rows[0]['control_index'] ?? null ) && 'Buy Now' === ( $purchase_rows[0]['label'] ?? '' ) && 'woocommerce' === ( $purchase_rows[0]['provider'] ?? '' ) && str_contains( (string) ( $purchase_rows[0]['message'] ?? '' ), '"Buy Now"' ), 'completed-binding-loss-is-reported-once', wp_json_encode_fallback( $purchase_rows ) );
 // Reported losses never fail the import. Omitted files and omitted pages stay
 // quality reasons (dropped_artifact_files, page_compile_omitted) that a
 // quality findings never reject a materialized import.
@@ -552,12 +584,12 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runtime_entity_dropped']['metrics'] ?? null ), 'compact-row-keeps-metrics' );
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
-$assert( 35 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 36 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
 		'degraded_unit'                => 14,
-		'omitted_unit'                 => 20,
+		'omitted_unit'                 => 21,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,
 	) === ( $summary['loss_counts'] ?? null ),

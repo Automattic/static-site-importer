@@ -253,6 +253,13 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'asset',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// A provider's native block replaced a source region without one of its
+		// controls, such as a direct-checkout button beside the cart action.
+		'provider_purchase_action_omitted'                => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'control',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// Source files the compiler dropped at a declared file-count or byte
 		// limit, re-owned by {@see reown_compiler_file_drop()}.
 		self::OMITTED_ARTIFACT_FILES_TYPE                 => array(

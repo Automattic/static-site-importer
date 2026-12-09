@@ -1565,6 +1565,10 @@ class Static_Site_Importer_Woo_Product_Seeder {
 	public static function decorate_binding_receipt( array $record, array $entity ): array {
 		if ( 'commerce_add_to_cart_form' === $record['role'] ) {
 			$record['product_presentation'] = Static_Site_Importer_Product_Presentation::capture( $entity );
+			$losses                         = Static_Site_Importer_Product_Presentation::omitted_purchase_actions( $entity );
+			if ( $losses ) {
+				$record['losses'] = $losses;
+			}
 		}
 		return $record;
 	}
