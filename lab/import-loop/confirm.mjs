@@ -27,7 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, linkedPullRequests, mergedHead, recordLandings, repoClone, trustedAccounts } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, recordLandings, repoClone, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio } from './studio.mjs';
@@ -91,6 +91,14 @@ for (const item of scope) {
     const candidate = repos[item.repo]?.candidate;
     if (candidate && clones[item.repo] && triage.bases?.[item.repo]) verdict.at = { item, pr, at: headAt(item) };
     if (!candidate || !clones[item.repo] || !triage.bases?.[item.repo]) { verdict.reasons.push(`the re-import does not run ${item.repo} code`); continue; }
+    // A deterministic import failure (import-failed-cook.mjs): the head is
+    // confirmed when the frozen failing inputs import and serve with it.
+    if (item.check === 'import_failed') {
+      const outcome = importAtHead(item, pr, headAt(item));
+      log(pr.url, item.signature, `frozen import=${outcome.exit}`);
+      if (outcome.exit !== 'imported') verdict.failing.push({ signature: item.signature, route: 'site', exit: outcome.exit, reason: outcome.reason });
+      continue;
+    }
     if (!item.cells?.length) { verdict.reasons.push(`no acceptance cells for ${item.signature}`); continue; }
     const at = headAt(item);
     // A head no Cook moved since triage was checked there, on this capture and release.
