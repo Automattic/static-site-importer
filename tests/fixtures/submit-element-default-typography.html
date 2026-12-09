@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<title>Submit keeps its own typography</title>
+<style>
+body{margin:0;font-family:Georgia,serif;font-size:16px;color:#222}
+.cta{margin:12px 0}
+.button{display:inline-block;padding:16px 40px;background:#262626;color:#fff;font-family:Arial,sans-serif;font-size:12px;font-weight:600;letter-spacing:2px;text-transform:uppercase;border-radius:300px;text-decoration:none}
+.signup-button{padding:16px 36px;background:#262626;color:#fff;border:1px solid #262626;font-family:inherit;font-size:15px;font-weight:normal;line-height:normal;text-transform:uppercase;border-radius:0}
+.plain-submit{padding:16px 36px;background:#262626;color:#fff;border:0;font-family:inherit;font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<div class="cta"><a class="button" href="/one">Learn More</a></div>
+<div class="cta"><a class="button" href="/two">Read More</a></div>
+<div class="cta"><a class="button" href="/three">See More</a></div>
+<form class="signup" action="/subscribe" method="post">
+<input type="email" name="email" placeholder="Email Address">
+<button class="signup-button" type="submit"><span class="signup-button-label">Sign Up</span></button>
+</form>
+</main>
+</body>
+</html>

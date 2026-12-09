@@ -203,9 +203,20 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						),
 						// Core lets a button link break inside a word, below the
 						// width a source `<button>` keeps for its caption.
+						// The link is also painted as `wp-element-button`, so the
+						// theme's button element default (projected from the site's
+						// dominant link buttons) reaches the size, weight, tracking,
+						// case and corners the source button never authored. Revert
+						// releases them to the `<button>` control default the source
+						// rendered; an authored declaration replaces its reset.
 						$core_button ? array(
-							'min-height' => '0',
-							'word-break' => 'normal',
+							'min-height'     => '0',
+							'word-break'     => 'normal',
+							'font-size'      => 'revert',
+							'font-weight'    => 'revert',
+							'letter-spacing' => 'revert',
+							'text-transform' => 'revert',
+							'border-radius'  => 'revert',
 						) : array(),
 						'checkbox' === $type ? array(
 							'min-width' => '0',
