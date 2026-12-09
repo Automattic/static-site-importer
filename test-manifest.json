@@ -442,6 +442,7 @@
     { "path": "lab/import-loop/tests/owner-metadata.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/duplicated-content.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/cook-cap.test.mjs", "environment": "node" },
+    { "path": "lab/import-loop/tests/cook-note.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/merge-cap.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/cost.test.mjs", "environment": "node" },
     { "path": "lab/import-loop/tests/decide.test.mjs", "environment": "node" },

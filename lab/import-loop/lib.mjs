@@ -171,7 +171,16 @@ export function stageGateTools(repo, out) {
   return [...staged].sort();
 }
 
+// A Cook's note on its task: the summary it ended with, keyed by its Cook id.
+// The loop posts it (cook-note.mjs) when a Cook ends without a pull request;
+// Homeboy used to post COOK_NOTE itself, and those notes stay history. Every
+// reader takes either through isCookNote and cookKey.
 export const COOK_NOTE = '<!-- homeboy:key=agent-task-note:';
+export const LOOP_COOK_NOTE = '<!-- import-loop:cook-note ';
+export const isCookNote = (body = '') => body.startsWith(LOOP_COOK_NOTE) || body.startsWith(COOK_NOTE);
+export const cookKey = (body = '') => body.slice((body.startsWith(LOOP_COOK_NOTE) ? LOOP_COOK_NOTE : COOK_NOTE).length).split(' ')[0];
+export const cookNoteOf = (body, cook) => isCookNote(body) && cookKey(body) === cook;
+export const loopCookNote = (cook, summary) => `${LOOP_COOK_NOTE}${cook} -->\n${summary}`;
 export const REROUTE_NOTICE = '<!-- import-loop:rerouted -->';
 export const rerouteScope = (scope) => `<!-- import-loop:reroute-scope ${JSON.stringify(scope)} -->`;
 const scopeOf = (body = '') => {
@@ -216,7 +225,6 @@ export const nearMiss = (refuted) => {
   return null;
 };
 export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(scope)} -->`;
-const cookKey = (body) => body.slice(COOK_NOTE.length).split(' ')[0];
 const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-scope (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
 // A pass cancelled after triage posted its design notice never runs that
 // round's Cook: no Cook note carries its instance and no rework of a fix it
@@ -224,7 +232,7 @@ const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-s
 // resets nothing.
 const unrunDesign = (comments, index, site) => {
   const { instance } = designOf(comments[index].body);
-  return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (body.startsWith(COOK_NOTE) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && body.match(/ on (\S+) refuted /)?.[1] === site));
+  return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (isCookNote(body) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && body.match(/ on (\S+) refuted /)?.[1] === site));
 };
 // A Cook whose task is a pull request (a rework of a refuted fix, including a
 // design round's) posts its note there, not on the issue. Its decision still
@@ -234,7 +242,7 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
   ...issueComments,
   ...merges.map(unimprovedMergeNote),
   ...toolsFixes,
-  ...pullRequestComments.flat().filter(({ body = '' }) => body.startsWith(COOK_NOTE)).map((comment) => ({ ...comment, via: 'pull_request' })),
+  ...pullRequestComments.flat().filter(({ body = '' }) => isCookNote(body)).map((comment) => ({ ...comment, via: 'pull_request' })),
 ].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
 // The repository a reroute decision names (`Decision: reroute <repo>`, an
 // `owner/repo` taking its name). The loop's own tools
@@ -401,7 +409,7 @@ export const cookHistory = (comments, site, contains = null) => {
   // A decision from a pass with every pending fix consumes them.
   const decides = (instance) => { if (stale(instance)) return false; pending = []; return true; };
   for (const [index, { body = '', via, commit }] of comments.entries()) {
-    if (body.startsWith(COOK_NOTE)) {
+    if (isCookNote(body)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
       if (scope?.site === site && designs && !decides(scope.instance)) continue;
