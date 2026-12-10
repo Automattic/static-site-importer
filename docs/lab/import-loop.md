@@ -1072,7 +1072,9 @@ flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the 
 
 - **The loop's confirm step** (`LOOP_CORPUS`, `LOOP_CORPUS_SITES` in `run.sh`)
   refutes its own fix when it regresses another site. It records the regressed
-  cells on the pull request, and the next triage reworks the head.
+  cells on the pull request, and the next triage reworks the head. The tools
+  gate needs the corpus too: a pass without `LOOP_CORPUS` queues no tools-lane
+  Cook and records the item as uncooked (`tools lane needs LOOP_CORPUS`).
 - **Open same-repository pull requests from allowlisted authors** in Blocks
   Engine and the importer get the commit status `import-loop/corpus` from
   `corpus-pr.mjs`. Forks and other authors are not replayed or given a status. Run it on the corpus

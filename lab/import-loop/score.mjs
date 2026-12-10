@@ -150,6 +150,7 @@ const line = {
   excepted: [...new Set(triage?.excepted?.map((c) => c.issue_url) ?? [])],
   design: triage?.design?.map((c) => c.issue_url) ?? [],
   awaiting_release: triage?.awaiting_release?.map((c) => ({ issue: c.issue_url, pr: c.pr })) ?? [],
+  uncooked: triage?.uncooked?.map((c) => ({ issue: c.issue_url, reason: c.reason })) ?? [],
   // Nothing to Cook, judge or land: the chain stopped here (triage.mjs idle).
   ...(triage?.idle ? { idle: true } : {}),
   ...(importFailed ? { import_failed: { signature: importFailed.signature, owner_repo: importFailed.owner_repo, issue_url: importFailed.issue_url, subject: importFailed.subject, culprit: importFailed.bisect?.culprit ?? null, inputs: Object.fromEntries(Object.entries(importFailed.inputs).map(([axis, input]) => [axis, input.id])) } } : {}),
@@ -163,7 +164,7 @@ const lastCook = Object.fromEntries(cooks.filter((c) => c.signature).map((c) => 
 const rows = Object.entries(now || {}).map(([signature, count]) => {
   const t = tracked[signature] || {};
   const c = lastCook[signature];
-  const cook = t.excepted ? `out of scope: ${t.excepted.reason}` : t.awaiting_release ? `awaiting release: ${t.awaiting_release.pr} is not in the measured ${t.awaiting_release.repo} base` : !c ? 'not cooked this pass' : c.failure ? `${c.failure}: ${c.cause ?? c.outcome}` : c.pr ? `published ${c.pr}` : c.terminal ?? c.outcome;
+  const cook = t.excepted ? `out of scope: ${t.excepted.reason}` : t.awaiting_release ? `awaiting release: ${t.awaiting_release.pr} is not in the measured ${t.awaiting_release.repo} base` : t.uncooked ? `uncooked: ${t.uncooked}` : !c ? 'not cooked this pass' : c.failure ? `${c.failure}: ${c.cause ?? c.outcome}` : c.pr ? `published ${c.pr}` : c.terminal ?? c.outcome;
   return `| ${t.check ?? signature} (${t.subject ?? ''}, ${count}) | ${t.issue_url ?? 'untracked'} | ${cook.replace(/\|/g, '/')} |`;
 });
 fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [
