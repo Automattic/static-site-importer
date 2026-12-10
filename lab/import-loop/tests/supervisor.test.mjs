@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, resolvePending, stopChanges } from '../supervise.mjs';
+import { cancelledAt, decide, resolvePending, stopChanges, toolsChangeSince } from '../supervise.mjs';
 
 test('the supervisor relaunches a stopped chain only on change, and stops after two relaunches without progress', () => {
   const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: 1, occurrences: 20 };
@@ -72,6 +72,18 @@ test('a pending chain superseded by a newer chain is dropped and the newer chain
   assert.equal(older.pending, pending, 'an older launch does not supersede');
 });
 
+test('a chain cancelled before its first score, listed without a finish time, relaunches on a later tools change', () => {
+  // Shaped like `homeboy runs list --kind workflow`: no finished_at or updated_at.
+  const tail = { created_at_ms: 1796856548024, instance: 'wf-import-findings-loop-59cc51d7dafe', iteration: 1, parent: null, status: 'cancelled', workflow: 'import-findings-loop' };
+  const since = cancelledAt(tail);
+  assert.equal(since, 1796856548024);
+  assert.equal(toolsChangeSince(`${Math.floor(since / 1000) - 60} 0123abcd`, since), null, 'an earlier tools commit is no change');
+  const tools = toolsChangeSince(`${Math.floor(since / 1000) + 3600} 52cfc0a9`, since);
+  assert.equal(tools, 'loop tools changed (52cfc0a9)');
+  const decision = decide({ site: 'sdnunca', chain: null, pending: { slug: 'sdnunca-s28', tail }, changes: [tools], tooled: true, memory: { launched: 'sdnunca-s28', instance: tail.instance } });
+  assert.equal(decision.action, 'launch');
+  assert.equal(decision.slug, 'sdnunca-s29');
+});
 
 test('a halted, unmeasured chain with its own open fix relaunches to confirm and land it; without one it stays stopped', () => {
   const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: null, occurrences: null };

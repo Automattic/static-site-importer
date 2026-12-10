@@ -21,7 +21,8 @@
 //   head it skipped moved or closed (stopChanges);
 // - retry once a chain whose last pass failed (a mechanics failure, reported);
 //   a chain cancelled before its first score is not retried, but relaunches
-//   with a new slug once one of the changes above lands after it finished;
+//   with a new slug once one of the changes above lands after it finished
+//   (after it was created, `created_at_ms`, when the run listing has no finish time);
 // - wait on the issue a deterministic import failure was routed to
 //   (`import_failed` on the scoreboard line, import-failure.mjs): relaunch only
 //   when that issue closes or gets guidance, a tools fix links it, or a capture
@@ -178,8 +179,20 @@ function cancelledUnscored({ site, chain, pending, changes, guided, tooled, memo
   return { action: 'report', key: `${pending.slug}:${pending.tail.instance}:stopped`, message: `${site}: ${stopped}. Stopped on purpose; not retrying. A change to its inputs (a tracked issue, guidance, the loop's tools, a release) relaunches it.`, state: memory };
 }
 
-// When a cancelled instance finished: what its inputs are measured since.
-export const cancelledAt = (tail) => Date.parse(tail?.finished_at ?? tail?.updated_at ?? '');
+// When a cancelled instance finished: what its inputs are measured since. The
+// `homeboy runs list --kind workflow` entities carry no finish time, only
+// `created_at_ms`; the instance's creation then bounds its inputs.
+export const cancelledAt = (tail) => {
+  const finished = Date.parse(tail?.finished_at ?? tail?.updated_at ?? '');
+  return Number.isFinite(finished) ? finished : Number(tail?.created_at_ms ?? NaN);
+};
+
+// The loop tools change, if the latest tools commit (`git log -1 --format='%ct %h'`)
+// landed after `since` (ms). Pure.
+export const toolsChangeSince = (log, since) => {
+  const [seconds, sha] = String(log).trim().split(' ');
+  return Number(seconds) * 1000 > since ? `${TOOLS_CHANGED} (${sha})` : null;
+};
 
 // What changed since a pass, beyond the changes every stopped chain watches.
 // A chain that stopped on `stop_unchanged` or idle (triage.json `continue` or
@@ -284,8 +297,8 @@ function changesSince(chain, runs, repo, cancelled = null) {
     const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
     for (const { pr, issue } of toolsFixesSince(issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts(), { clone: repo, base: 'origin/main' }), since)) { changes.push(`tools fix ${pr} links ${issue}`); guided = true; }
   }
-  const tools = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }).trim().split(' ');
-  if (Number(tools[0]) * 1000 > since) { changes.push(`${TOOLS_CHANGED} (${tools[1]})`); tooled = true; }
+  const tools = toolsChangeSince(execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }), since);
+  if (tools) { changes.push(tools); tooled = true; }
   const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
   const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;
   const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
