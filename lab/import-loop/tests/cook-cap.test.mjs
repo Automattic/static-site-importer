@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, compareRun, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 import { passToolsCommit } from '../triage-history.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
@@ -19,7 +19,7 @@ test('Cook history counts failures and design rounds since guidance', () => {
   // A design round on another site's capture accepts nothing here.
   const elsewhere = { body: `${DESIGN_NOTICE}\n${designScope({ site: 'https://b.test/', instance: 'wf-b' })}\nDesign round 1 of 2.` };
   // A refuted PR's rework reports on the PR; triage's issue note is what counts it.
-  const rework = { body: `${REWORK_NOTE}\nPass 3 on https://a.test/ refuted #6023 at head \`82aa72eb\`.` };
+  const rework = { body: `${REWORK_NOTE}\nPass 3 on https://a.test refuted #6023 at head \`82aa72eb\`.` };
   const reworkElsewhere = { body: `${REWORK_NOTE}\nPass 3 on https://b.test/ refuted #6024 at head \`91bb83fc\`.` };
   // An intermittent finding's Cook counts like a rework, for its own site.
   const unreproduced = (site) => ({ body: `${UNREPRODUCED_NOTE}\nPass 2 on ${site} did not reproduce on a fresh base capture.` });
@@ -39,7 +39,7 @@ test('Cook history counts failures and design rounds since guidance', () => {
     [[note, note, design, reroute, { body: `${REROUTE_NOTICE}\nRerouted.` }], { failed: 1, designs: 1, accepted: false, rerouted: { repo: 'capture-repo', note: reroute.body } }],
     [[note, note, elsewhere, reroute], { failed: 3, designs: 0, accepted: false }],
     // Guidance that names the site and decides a reroute reroutes it; guidance for another site only re-arms.
-    [[note, cap, { body: 'On https://a.test/ the classes are the importer\'s. Decision: reroute static-site-importer' }], { failed: 0, designs: 0, accepted: false, rerouted: { repo: 'static-site-importer', note: 'On https://a.test/ the classes are the importer\'s. Decision: reroute static-site-importer' } }],
+    [[note, cap, { body: 'On https://a.test the classes are the importer\'s. Decision: reroute static-site-importer' }], { failed: 0, designs: 0, accepted: false, rerouted: { repo: 'static-site-importer', note: 'On https://a.test the classes are the importer\'s. Decision: reroute static-site-importer' } }],
     [[note, cap, { body: 'On https://b.test/: Decision: reroute static-site-importer' }], { failed: 0, designs: 0, accepted: false }],
     // Inside a site's design round, other sites' refutations do not spend it.
     [[rework, rework, design, reworkElsewhere, elsewhere, { body: `${COOK_NOTE}wf-b-cook-i1-n0-a1 -->\nstopped` }, reworkElsewhere, ran], { failed: 1, designs: 1, accepted: false }],
@@ -52,6 +52,21 @@ test('Cook history counts failures and design rounds since guidance', () => {
     // Two sites opening rounds together use up neither's rounds.
     [[note, note, design, elsewhere, elsewhere, ran], { failed: 1, designs: 1, accepted: false }],
   ]) assert.deepEqual(cookHistory(comments, 'https://a.test/'), history);
+});
+
+test('a recorded accept still counts when the pass uses an equivalent site URL', () => {
+  for (const [recorded, site] of [
+    ['https://x.test/', 'https://x.test'],
+    ['https://x.test', 'https://x.test/'],
+    ['HTTPS://X.TEST:443?view=wide#top', 'https://x.test/?view=wide'],
+  ]) {
+    // Write the historical scope as-is; today's scope writer canonicalizes it.
+    const design = { body: `${DESIGN_NOTICE}\n<!-- import-loop:design-scope ${JSON.stringify({ site: recorded, instance: 'wf-x' })} -->` };
+    const accept = { body: `${COOK_NOTE}wf-x-cook-i1-n0-a1 -->\nDecision: accept` };
+    const cap = { body: `${CAP_NOTICE}\nIt counts as an accepted exception to ${recorded}'s import.` };
+    assert.deepEqual(cookHistory([design, accept], site), { failed: 1, designs: 1, accepted: true }, `${recorded} → ${site}`);
+    assert.equal(cookHistory([cap], site).accepted, true);
+  }
 });
 
 test('a design round reworking a refuted fix decides through the note its Cook posted on the pull request', () => {
@@ -287,17 +302,37 @@ test('reroute decisions parse, and the loop tools reroute to the tools lane', ()
 test('A site tracks a finding on its own rerouted issue, else the shared one', () => {
   const hit = (repo, state, body = '') => ({ url: `${repo}#${state}`, state, author: { login: 'operator' }, repository: { name: repo }, body: `${body}\nLoop signature: \`abc\`` });
   const shared = hit('engine', 'open');
-  const mine = (state) => hit('capture', state, rerouteScope({ site: 'https://a.test/', from: shared.url }));
+  const mine = (state) => hit('capture', state, rerouteScope({ site: 'https://a.test', from: shared.url }));
+  const legacy = hit('capture', 'open', '<!-- import-loop:reroute-scope {"site":"https://a.test"} -->');
   const theirs = hit('capture', 'open', rerouteScope({ site: 'https://b.test/', from: shared.url }));
+  assert.match(mine('open').body, /"site":"https:\/\/a\.test\/"/);
   for (const [hits, picked] of [
     [[shared], shared],
     [[shared, mine('open')], mine('open')],
+    [[shared, legacy], legacy],
     // A fixed reroute that returns reopens its own record, not the shared one.
     [[shared, mine('closed')], mine('closed')],
     [[theirs, shared], shared],
     [[theirs], null],
     [[hit('elsewhere', 'open')], null],
   ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture'], ['operator']), picked);
+});
+
+test('Head comparison passes only acceptance cell coordinates even with large evidence', (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-compare-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const coordinates = { route: '/imported/', source_route: '/original/', width: 1440 };
+  const [argv] = compareRun({ signature: 'abc', cells: [{ ...coordinates, evidence: 'x'.repeat(300 * 1024) }] }, path.join(work, 'head'), {
+    reimport: { capture: path.join(work, 'capture') },
+    base_findings: path.join(work, 'findings.json'),
+    candidate: { slot: 'importer' },
+    url: 'https://example.com/',
+  });
+  const cellsArg = argv.indexOf('--cells');
+  assert.notEqual(cellsArg, -1);
+  const cells = JSON.parse(argv[cellsArg + 1]);
+  assert.deepEqual(Object.keys(cells[0]).sort(), ['route', 'source_route', 'width']);
+  assert.deepEqual(cells, [coordinates]);
 });
 
 test('Only a printed verdict refutes a head; a crashed comparison leaves it unconfirmed', () => {

@@ -440,6 +440,7 @@
     "static_site_importer_invalid_import_source": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_invalid_max_effective_batches_per_invocation": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_invalid_max_invocation_seconds": { "class": "integrity", "owning_layer": "static-site-importer" },
+    "static_site_importer_invalid_retain_replay": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_invalid_staged_compile": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_invalid_transformer": { "class": "programmer", "owning_layer": "static-site-importer" },
     "static_site_importer_invalid_transformer_result": { "class": "integrity", "owning_layer": "blocks-engine" },

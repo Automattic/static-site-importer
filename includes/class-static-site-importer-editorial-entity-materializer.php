@@ -5,6 +5,8 @@
  * @package StaticSiteImporter
  */
 
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -228,6 +230,10 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 			foreach ( $members as $path ) {
 				$mapping[ $path ] = $user_id;
 			}
+			$archive_source = $entity['archive']['source_path'] ?? null;
+			if ( is_string( $archive_source ) && '' !== $archive_source ) {
+				self::record_archive_route( $state, 'native_author_archive', $archive_source, get_author_posts_url( $user_id ) );
+			}
 			$state['applied']['author_entities'][] = array(
 				'slug'                    => $entity['slug'],
 				'user_id'                 => $user_id,
@@ -271,7 +277,7 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 			if ( $has_archive ) {
 				$evidence['archive'] = true;
 			}
-			if ( ! is_array( $entity ) || 'taxonomy_term' !== ( $entity['kind'] ?? '' ) || ! in_array( $entity['taxonomy'] ?? '', array( 'category', 'post_tag' ), true ) || ( $entity['evidence'] ?? null ) !== $evidence || ! is_string( $entity['slug'] ?? null ) || ! preg_match( '/^[a-z0-9][a-z0-9-]{0,199}$/', $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ( $has_archive && ( ! is_array( $entity['archive'] ) || ! is_string( $entity['archive']['source_route'] ?? null ) ) ) ) {
+			if ( ! is_array( $entity ) || 'taxonomy_term' !== ( $entity['kind'] ?? '' ) || ! in_array( $entity['taxonomy'] ?? '', array( 'category', 'post_tag' ), true ) || ( $entity['evidence'] ?? null ) !== $evidence || ! is_string( $entity['slug'] ?? null ) || ! RouteSlug::isPublicTermSlug( $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ( $has_archive && ( ! is_array( $entity['archive'] ) || ! is_string( $entity['archive']['source_route'] ?? null ) ) ) ) {
 				return new WP_Error( 'taxonomy_entity_contract_invalid' );
 			}
 			$taxonomy = $entity['taxonomy'];
@@ -320,6 +326,10 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 					return new WP_Error( 'taxonomy_member_not_materialized' );
 				}
 				$term_ids_by_source[ $source_path ][ $taxonomy ][] = $term_id;
+			}
+			$archive_source = $entity['archive']['source_path'] ?? null;
+			if ( is_string( $archive_source ) && '' !== $archive_source ) {
+				self::record_archive_route( $state, 'native_taxonomy_archive', $archive_source, get_term_link( $term_id, $taxonomy ) );
 			}
 			$reports[] = array(
 				'term_id'                 => $term_id,
@@ -391,6 +401,14 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 			}
 		}
 		return $reports;
+	}
+
+	/** Keep the path (including any trailing slash) exactly as core serves it. */
+	private static function record_archive_route( array &$state, string $reason, string $source_path, $link ): void {
+		$path = is_string( $link ) ? wp_parse_url( $link, PHP_URL_PATH ) : null;
+		if ( is_string( $path ) && '' !== $path ) {
+			$state['native_archive_routes'][ $reason ][ $source_path ] = $path;
+		}
 	}
 
 	/** Resolve quoted JSON term references after destination term IDs exist. */

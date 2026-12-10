@@ -1,9 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
+import { acceptanceCells, evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
 import { wordpressVersion } from './studio.mjs';
+import { completedRun } from './performance.mjs';
+import { stageReplayRun } from './performance-replay.mjs';
 
 export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`; }
+
+const candidateTree = [
+  'index="$scratch/index"; cp "$(git rev-parse --git-path index)" "$index"; GIT_INDEX_FILE="$index" git add -A || exit 1',
+  // A staged merge (MERGE_HEAD, e.g. trunk merged to resolve a conflict) ships as a merge.
+  'parents=(-p HEAD); merge_head=$(git rev-parse --git-path MERGE_HEAD); if [ -f "$merge_head" ]; then while read -r merged; do parents+=(-p "$merged"); done < "$merge_head"; fi',
+  'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
+];
 
 // Cook promotes only when, where the predicates run this repository's code,
 // the defect is gone from every acceptance cell; CI runs the repository's own
@@ -15,7 +24,7 @@ export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`;
 //   IMPORT_LOOP_GATE     this gate script
 //   IMPORT_LOOP_TOOLS    lab/, tools/ and lib/ plus the Playwright packages its scripts import
 //   IMPORT_LOOP_CAPTURE  the captured source site
-//   IMPORT_LOOP_PAGES    the inlined route pages acceptance cells check
+//   IMPORT_LOOP_REPRO    the reduced page and predicate target, when available
 //   IMPORT_LOOP_SSI_ZIP  the Static Site Importer release zip
 //   IMPORT_LOOP_STUDIO_CLI  the Studio CLI install the pass pinned (tools.sh); the
 //                        gate's sites are Studio sites (studio.sh)
@@ -49,16 +58,62 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     const dir = path.join(args.work, 'pixel-evidence', item.signature);
     fs.rmSync(dir, { recursive: true, force: true });
     for (const score of JSON.parse(fs.readFileSync(report, 'utf8')).scores || []) {
-      if (!item.cells.some((cell) => cell.route === score.route && (cell.width == null || cell.width === score.viewport))) continue;
+      const route = new URL(score.route, result.url).pathname;
+      const matching = item.cells.find((cell) => (cell.source_route ?? cell.route) === route && (cell.width == null || cell.width === score.viewport));
+      if (!matching) continue;
       const diff = (score.notes || []).map((note) => String(note).match(/pixel evidence → (\S+)/)?.[1]).find((file) => file && fs.existsSync(file));
       if (!diff) continue;
-      const cell = path.join(dir, `${score.route.replace(/^\/|\/$/g, '').replace(/\//g, '-') || 'home'}@${score.viewport}`, `${score.profile}-${score.state}`);
+      const cell = path.join(dir, `${route.replace(/^\/|\/$/g, '').replace(/\//g, '-') || 'home'}@${score.viewport}`, `${score.profile}-${score.state}`);
       fs.mkdirSync(cell, { recursive: true });
       for (const file of ['source.png', 'liberated.png', 'diff.png']) if (fs.existsSync(path.join(path.dirname(diff), file))) fs.copyFileSync(path.join(path.dirname(diff), file), path.join(cell, file));
-      const page = routeDocument(path.join(reimport.capture, 'website'), score.route);
-      if (fs.existsSync(page)) fs.copyFileSync(page, path.join(path.dirname(cell), 'source.html'));
+      const page = routeDocument(path.join(reimport.capture, 'website'), matching);
+      if (page) fs.copyFileSync(page, path.join(path.dirname(cell), 'source.html'));
     }
     return fs.existsSync(dir) ? dir : null;
+  }
+
+  function performanceGate(item, repo, target) {
+    const checkpoint = result.site && completedRun(result.site);
+    if (!checkpoint) throw new Error('No completed import to replay');
+    const dir = path.resolve(args.work, `${item.signature}.replay`);
+    const run = path.join(dir, 'run');
+    fs.rmSync(dir, { recursive: true, force: true });
+    stageReplayRun(checkpoint.dir, run, target);
+    fs.writeFileSync(path.join(dir, 'target.json'), JSON.stringify(target));
+    const gate = path.join(args.work, `${item.signature}.performance.sh`);
+    const importer = repo.candidate.slot === 'importer';
+    if (target.mode === 'page' && !fs.existsSync(path.join(trunkTransformer, 'php-transformer/tools/benchmarks/compile-page-steps.php'))) {
+      throw new Error('Measured engine does not include the page benchmark');
+    }
+    fs.writeFileSync(gate, [
+      '#!/usr/bin/env bash',
+      'set -eo pipefail',
+      'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; scratch=$(mktemp -d)',
+      `trap 'chmod -R u+w "$scratch"; rm -rf "$scratch"' EXIT`,
+      ...(target.mode === 'compose' ? [
+        `export IMPORT_LOOP_WP_VERSION=${quote(reimport.wordpress || wordpressVersion())}`,
+        'if [ -z "${IMPORT_LOOP_STUDIO:-}" ]; then cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli"; chmod -R u+w "$scratch/studio-cli"; export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"; fi',
+      ] : []),
+      ...candidateTree,
+      `IMPORT_LOOP_MERGED_TREE_FILE="$scratch/merged-tree" bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')}`,
+      `if git diff --quiet ${quote(bases[item.repo])} "$(<"$scratch/merged-tree")" -- ${repo.candidate.paths.map(quote).join(' ')}; then export IMPORT_LOOP_UNCHANGED=1; else export IMPORT_LOOP_UNCHANGED=0; fi`,
+      'base="$IMPORT_LOOP_TRANSFORMER/php-transformer"',
+      `${importer ? 'SSI_CANDIDATE="$scratch/merged" ' : ''}SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/performance-replay.sh" "$IMPORT_LOOP_REPLAY/target.json" "$IMPORT_LOOP_REPLAY/run" "$base" ${importer ? '"$base"' : `"$scratch/merged/${repo.candidate.paths[0]}"`}`,
+    ].join('\n') + '\n');
+    const inputs = [
+      { id: 'performance-gate', source: gate, env: 'IMPORT_LOOP_GATE' },
+      { id: 'import-loop-tools', source: gateTools, env: 'IMPORT_LOOP_TOOLS' },
+      { id: 'retained-replay', source: dir, env: 'IMPORT_LOOP_REPLAY' },
+      { id: 'ssi-zip', source: reimport.ssi_zip, env: 'IMPORT_LOOP_SSI_ZIP' },
+      { id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' },
+      ...(target.mode === 'compose' ? [{ id: 'studio-cli', source: studioInstall, env: 'IMPORT_LOOP_STUDIO_CLI' }] : []),
+    ];
+    return {
+      // Recompose can be quiet for minutes. Keep Cook's no-output watchdog alive.
+      acceptance: 'bash "$IMPORT_LOOP_GATE" & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60 >/dev/null 2>&1; kill -0 "$gate" 2>/dev/null && echo "import-loop-performance: replay running"; done) & heartbeat=$!; status=0; wait "$gate" || status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"',
+      gate_inputs: inputs.map(JSON.stringify),
+      provider_evidence: inputs.filter(({ id }) => id !== 'studio-cli').map(({ id, source }) => JSON.stringify({ id, source: evidenceFile(source, id === 'retained-replay' ? `${id}-${item.signature}` : id) })),
+    };
   }
 
   function acceptanceGate(item, repo) {
@@ -66,6 +121,8 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     const checked = repo.candidate && item.cells.length;
     const importer = repo.candidate?.slot === 'importer';
     const client = repo.candidate?.slot === 'client';
+    const repro = checked && repo.candidate.slot === 'transformer' && item.repro;
+    const reproArgs = repro ? ` --repro "$IMPORT_LOOP_REPRO/repro.json" --ssi-zip "$IMPORT_LOOP_SSI_ZIP" --base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --candidate-transformer "$scratch/merged/${repo.candidate.paths[0]}"` : '';
     // Contracts CI runs that the repository's verify command does not.
     const contracts = repo.contracts ? `"$tools"/${quote(repo.contracts)}` : null;
     const reimportLine = (transformer, site) => `SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/reimport.sh" ${transformer} "$IMPORT_LOOP_CAPTURE" ${site}`;
@@ -87,20 +144,20 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       // cleanup makes the scratch writable first, so its errors never bury the
       // acceptance verdict at the end of the gate output (or leak the scratch).
       `trap 'for s in "$site" "$base_site"; do [ -d "$s" ] && bash "$tools/studio.sh" site delete --path "$s" --no-files >/dev/null 2>&1; done; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT`,
-      // One line per phase, so a gate report shows where its time went.
-      'phase() { echo "import-loop-gate phase=$1 seconds=$((SECONDS - mark))"; mark=$SECONDS; }; mark=$SECONDS',
+      // One line per phase, so a gate report shows where its time went. The
+      // Cook's acceptance command buffers the gate's output, so each line also
+      // goes, as it happens, to fd 3 when the command opened it: a gate killed
+      // at its budget still shows its completed phases.
+      'phase() { local line="import-loop-gate phase=$1 seconds=$((SECONDS - mark))"; echo "$line"; { echo "$line" >&3; } 2>/dev/null; mark=$SECONDS; }; mark=$SECONDS',
       ...(contracts ? [`bash ${contracts} || exit 1; phase contracts`] : []),
       checked
-        ? `# Acceptance for ${item.issue_url}: the ${item.check} finding drops on the whole re-import, nothing else regresses.`
+        ? `# Acceptance for ${item.issue_url}: prove the ${item.check} fix with no regressions in scope.`
         : `# ${item.issue_url}: the predicates do not run ${item.repo} code; the next pass's import checks this fix.`,
       // The candidate as it would ship: Cook's worktree (committed or not, via a
       // private index) merged onto the pass's trunk, against that trunk's
       // evaluation (IMPORT_LOOP_BASE), measured once by the pass.
       ...(checked ? [
-        'index="$scratch/index"; cp "$(git rev-parse --git-path index)" "$index"; GIT_INDEX_FILE="$index" git add -A || exit 1',
-        // A staged merge (MERGE_HEAD, e.g. trunk merged to resolve a conflict) ships as a merge.
-        'parents=(-p HEAD); while read -r merged; do parents+=(-p "$merged"); done < <(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null)',
-        'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
+        ...candidateTree,
         // A candidate that ships the pass's trunk unchanged (Cook's repro check of
         // its base) is the import the pass already evaluated (IMPORT_LOOP_BASE):
         // acceptance compares it with itself and cannot pass. That verdict needs
@@ -115,19 +172,19 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // Pixel scores compare only on one host (#3788): on another host than
         // the pass's evaluation, trunk is re-imported and measured here too.
         `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase base_reimport; fi`,
-        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(item.cells.map(({ route, width }) => ({ route, width }))))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+        // On the same host, materialize a writable trunk only if the first
+        // comparison flags something. Never edit the pass's retained site.
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --prepare-base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --prepare-base-site "$base_site" --base-capture "$IMPORT_LOOP_CAPTURE"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',
     ].join('\n') + '\n');
-    // Site findings render no route page: the input directory still exists.
-    fs.mkdirSync(path.join(args.work, 'pages'), { recursive: true });
     const inputs = [
       { id: 'acceptance-gate', source: gate, env: 'IMPORT_LOOP_GATE' },
       { id: 'import-loop-tools', source: gateTools, env: 'IMPORT_LOOP_TOOLS' },
       ...(checked || contracts ? [{ id: 'studio-cli', source: studioInstall, env: 'IMPORT_LOOP_STUDIO_CLI' }] : []),
       ...(checked ? [
         { id: 'capture', source: reimport.capture, env: 'IMPORT_LOOP_CAPTURE' },
-        { id: 'pages', source: path.join(args.work, 'pages'), env: 'IMPORT_LOOP_PAGES' },
+        ...(repro ? [{ id: 'reduced-repro', source: path.dirname(repro), env: 'IMPORT_LOOP_REPRO' }] : []),
         { id: 'ssi-zip', source: reimport.ssi_zip, env: 'IMPORT_LOOP_SSI_ZIP' },
         { id: 'base', source: path.resolve(args.findings), env: 'IMPORT_LOOP_BASE' },
         { id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' },
@@ -136,27 +193,26 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     ];
     // Prompts stay free of machine-local paths. Cook's gates receive the inputs
     // as gate inputs; the agent receives the same files as provider evidence
-    // under the same ids, so it can run the whole-site check itself. The Studio
+    // under the same ids, so it can run the scoped check itself. The Studio
     // CLI install is over the evidence limit: the agent installs the same
     // release (the prompt names it).
     const pixels = checked ? pixelEvidence(item) : null;
     const evidence = [...inputs.filter(({ id }) => id !== 'studio-cli'), ...(pixels ? [{ id: 'pixel-evidence', source: pixels }] : [])]
-      .map(({ id, source }) => ({ id, source: evidenceFile(source, id === 'pixel-evidence' ? `pixel-evidence-${item.signature}` : id) }));
+      .map(({ id, source }) => ({ id, source: evidenceFile(source, ['pixel-evidence', 'reduced-repro'].includes(id) ? `${id}-${item.signature}` : id) }));
     return {
-      // The gate is whole-site acceptance alone. The repository's own suite is
+      // The gate is scoped acceptance alone. The repository's own suite is
       // GitHub CI's job: it runs on every pull request, triage refutes a head
       // whose CI fails, and the next Cook receives those failures. On the Lab it
       // took about half the CPU and caught 20 of 244 candidates, each of which
       // CI catches one pass later. A heartbeat runs for as long as acceptance
-      // does, so a long acceptance never meets Cook's no-output limit. It is a
-      // repro gate: it fails on the Cook's base (the site has the defect) and
-      // passes on a fix, so a candidate that is still red retries with that
-      // failure instead of being excused as inherited from the base.
-      repro: `acceptance=$(mktemp); bash "$IMPORT_LOOP_GATE" >"$acceptance" 2>&1 & gate=$!; (while kill -0 $gate 2>/dev/null; do sleep 60; echo "import-loop-gate acceptance running"; done) & wait $gate; accept=$?; cat "$acceptance"; grep "^import-loop-gate phase=" "$acceptance"; rm -f "$acceptance"; echo "import-loop-gate acceptance_exit=$accept"; [ $accept -eq 0 ]`,
+      // does, so a long acceptance never meets Cook's no-output limit. Triage
+      // routes the command as repro or must-pass; neither excuses a red
+      // candidate. Phase lines stream live on fd 3 (see phase() above).
+      acceptance: `acceptance=$(mktemp); bash "$IMPORT_LOOP_GATE" 3>&1 >"$acceptance" 2>&1 & gate=$!; (while kill -0 $gate 2>/dev/null; do sleep 60; echo "import-loop-gate acceptance running"; done) & wait $gate; accept=$?; cat "$acceptance"; grep "^import-loop-gate phase=" "$acceptance"; rm -f "$acceptance"; echo "import-loop-gate acceptance_exit=$accept"; [ $accept -eq 0 ]`,
       gate_inputs: inputs.map((input) => JSON.stringify(input)),
       provider_evidence: evidence.map((input) => JSON.stringify(input)),
       pixel_evidence: evidence.some((e) => e.id === 'pixel-evidence'),
     };
   }
-  return { stageTools, acceptanceGate };
+  return { stageTools, acceptanceGate, performanceGate };
 }

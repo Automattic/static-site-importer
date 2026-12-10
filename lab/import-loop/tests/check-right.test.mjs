@@ -4,6 +4,7 @@
 // finding to its owner issue (or a named issue) for that site.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,6 +76,118 @@ test('check-right is read only on a tools record, and a design round elsewhere d
   // A design round's Cook from another site does not count.
   const other = cookHistory([at('01', `${DESIGN_NOTICE}\n${designScope({ site: 'https://b.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`), toolsCook(checkRightNote, 'wf-a-cook-i1-n0-a1')], site);
   assert.equal(other.rerouted, undefined);
+});
+
+test('triage dry-run writes measured owner and bisect attribution for a blocker', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-evidence-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Replay a retained pass so the CLI can run without Studio or live GitHub.
+  fs.writeFileSync(path.join(root, 'gh'), `#!/bin/sh
+case "$1 $2" in
+  'api --hostname') echo loop-bot ;;
+  'issue view') echo '{"comments":[]}' ;;
+  'pr list') echo '[]' ;;
+  *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const fixture = (name, data) => {
+    const file = path.join(root, `${name}.json`);
+    fs.writeFileSync(file, JSON.stringify(data));
+    return file;
+  };
+  const repo = 'static-site-importer';
+  const commit = 'a'.repeat(40);
+  const pr = `https://github.com/Automattic/${repo}/pull/123`;
+  const bases = { 'blocks-engine': 'b'.repeat(40), [repo]: commit };
+  const { signature, owner_repo: measuredOwner } = finding;
+  const findings = fixture('findings', { url: site, findings: [{ ...finding, severity: 'blocker', evidence: { measured_owner: measuredOwner } }] });
+  const retained = fixture('retained', {
+    trunk: bases['blocks-engine'], bases, reimport: { capture: root, studio: null },
+    tracked: [{ signature, status: 'tracked', repo: measuredOwner, issue_url: ownerUrl, number: owner.number, cells: finding.occurrences }],
+  });
+  const bisect = fixture('bisect', { status: 'complete', repo, culprit: { commit, pr }, signatures: [{ signature, before: 0 }], after: { [signature]: 1 } });
+  const work = path.join(root, 'work');
+  const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--replay-triage', retained, '--findings', findings, '--bisect', bisect, '--iteration', '1', '--work', work], {
+    encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root },
+  });
+  assert.equal(run.status, 0, run.stderr || run.error?.message);
+  const evidence = JSON.parse(fs.readFileSync(path.join(work, 'decision-evidence.json'), 'utf8'));
+  assert.deepEqual(evidence[signature], {
+    bases, measuredOwner, attribution: { repo, commit, note: `The import-loop bisect reproduced the regression at ${pr} (\`${commit}\`).` },
+  });
+});
+
+test('triage and the Cook workflow keep acceptance, repro and suite gates separate', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-tools-cook-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const signature = '123456abcdef';
+  const commit = 'a'.repeat(40);
+  const issue = { ...toolsIssue(), body: `Loop signature: \`${signature}\``, author: { login: 'loop-bot' } };
+  fs.writeFileSync(path.join(root, 'gh'), `#!/bin/sh
+case "$1 $2" in
+  'api --hostname') echo loop-bot ;;
+  'api repos/'*) echo ${commit} ;;
+  'search issues') printf '%s\\n' '${JSON.stringify([issue])}' ;;
+  'issue view') echo '{"comments":[]}' ;;
+  'pr list') echo '[]' ;;
+  *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+
+  const capture = path.join(root, new URL(site).hostname);
+  const work = path.join(root, 'work');
+  const engine = path.join(root, 'clones', 'blocks-engine');
+  const client = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
+  for (const dir of [capture, path.join(work, `engine-${commit}`, 'php-transformer'), engine,
+    ...[TOOLS_LANE.repo, client.owner_repo].map((repo) => path.join(root, 'clones', repos[repo].github.split('/')[1], '.git')),
+    path.join(root, 'static-site-importer')]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation-agent', version: '0.49.4' } }));
+  const plugin = 'static-site-importer/static-site-importer.php';
+  fs.writeFileSync(path.join(root, plugin), '<?php\n/**\n * Version: 1.2.3\n */\n');
+  const zip = path.join(root, 'release.zip');
+  execFileSync('zip', ['-q', zip, plugin], { cwd: root });
+  const findings = path.join(root, 'findings.json');
+  const corpus = path.join(root, 'corpus.json');
+  fs.writeFileSync(corpus, '[]');
+  const scoreboard = path.join(root, 'scoreboard.jsonl');
+  const workflow = JSON.parse(fs.readFileSync(path.join(here, 'loop.json'), 'utf8'));
+  const cook = workflow.steps.find(({ id }) => id === 'cook').cook;
+
+  for (const [name, measured, intermittent, flag, command] of [
+    ['tools check', false, false, 'repro', /node "\$IMPORT_LOOP_TOOLS_GATE" --candidate \./],
+    ['reproducible acceptance', true, false, 'repro', /bash "\$IMPORT_LOOP_GATE"/],
+    ['intermittent acceptance', true, true, 'verify-require-pass', /bash "\$IMPORT_LOOP_GATE"/],
+  ]) await t.test(name, () => {
+    fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
+      signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
+      owner_repo: TOOLS_LANE.repo, severity: 'blocker', measured, occurrences: [{ evidence: {} }],
+    }] }));
+    fs.writeFileSync(scoreboard, JSON.stringify({ iteration: 1, cooks: intermittent ? [{ signature, failure: 'unreproduced' }] : [] }) + '\n');
+    // Replay omits gate commands; use the regular dry-run path to inspect dispatch.
+    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+      '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+      '--corpus', corpus, '--scoreboard', scoreboard, '--iteration', '2', '--work', work], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+    });
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+    const { cook_items: items } = JSON.parse(run.stdout);
+    assert.equal(items.length, 1, run.stdout + run.stderr);
+    const [item] = items;
+    assert.equal(item.lane, measured ? 'product' : 'tools');
+    assert.deepEqual(item.verify, []);
+    const field = flag.replaceAll('-', '_');
+    assert.equal(cook[flag], `{{item.${field}}}`);
+    assert.equal(item[field].length, 1);
+    assert.match(item[field][0], command);
+    assert.deepEqual(item[flag === 'repro' ? 'verify_require_pass' : 'repro'], []);
+  });
+  await t.test('repository suites use ordinary verify in both Cook steps', () => {
+    for (const id of ['cook', 'cook_import_failed']) {
+      const { cook: step } = workflow.steps.find((step) => step.id === id);
+      assert.equal(step.verify, '{{item.verify}}');
+      assert.equal(step['baseline-policy'], 'new-failures-only');
+    }
+  });
 });
 
 // The reroute effect against a fake gh.

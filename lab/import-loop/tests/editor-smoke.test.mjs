@@ -19,6 +19,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium } from 'playwright';
 import { editorPages } from '../editor.mjs';
+import { templateInvalidBlockFindings } from '../checks.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 
 const studio = path.resolve(new URL('../studio.sh', import.meta.url).pathname);
@@ -59,6 +60,9 @@ function png(file, [r, g, b], size = 64) {
   ]));
 }
 
+// Its grouped paragraph holds a link the site's global link colour paints, as
+// an import's `a{color:…}` projects to theme.json: the blocks around it own
+// that link through their native link colour control, not their text colour.
 // The page opens as many imports do, with content its owner cannot see: a
 // "top of page" anchor paragraph and a mobile-only image inside a group the
 // site's CSS hides (display:none, as an import reproduces the source), and a
@@ -90,7 +94,7 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 
 <!-- wp:group {"style":{"color":{"background":"#f4f1ea","text":"#1d1d1f"},"spacing":{"padding":{"top":"20px","bottom":"20px"}}},"layout":{"type":"constrained"}} -->
 <div class="wp-block-group has-text-color has-background" style="color:#1d1d1f;background-color:#f4f1ea;padding-top:20px;padding-bottom:20px"><!-- wp:paragraph -->
-<p>Grouped paragraph with set style controls.</p>
+<p>Grouped paragraph with set style controls and <a href="#smoke">a link</a>.</p>
 <!-- /wp:paragraph --></div>
 <!-- /wp:group -->
 
@@ -175,12 +179,12 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
     wp('post', 'create', file, '--post_type=page', '--post_status=publish', `--post_title=${slug}`, `--post_name=${slug}`, `--user=${admin}`, '--porcelain');
     return `/${slug}/`;
   };
-  // Site CSS that hides the good page's leading group and stacks its slides, in the editor canvas
-  // and on the front end. Saved as the administrator: global styles keep
-  // custom CSS only for a user who can edit CSS.
+  // Site CSS that hides the good page's leading group and stacks its slides,
+  // in the editor canvas and on the front end, and a global link colour. Saved
+  // as the administrator: global styles keep custom CSS only for a user who can edit CSS.
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
-wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}' ) ) ) ) );`, `--user=${admin}`);
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
@@ -199,14 +203,25 @@ wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( ar
     for (const name of ['core/heading', 'core/paragraph', 'core/button', 'core/group', 'core/image']) assert.ok(names.has(name), `the page has ${name}`);
     // checks.mjs reports each invalid block as editor_invalid_block.
     assert.deepEqual(pages[0].blocks.filter((b) => !b.valid), [], 'every block is valid');
+    // The template and its parts around the page are walked too, and valid.
+    assert.ok(pages[0].templateBlocks.some((b) => b.document === 'parts/header.html'), 'the header part is walked');
+    assert.deepEqual(templateInvalidBlockFindings(pages), [], 'every template and template part block is valid');
     assert.deepEqual(editor, [], 'no editor_* findings on a known-good page');
   });
 
   await t.test('a broken page reports the matching editor findings', async () => {
     const broken = create('editor-smoke-broken', brokenPage);
+    // The owner's header part, saved as an import saves one, with a level 3
+    // heading saved as an <h2>: the template preview shows it as
+    // invalid ("Attempt recovery"), though the page's own blocks are valid.
+    wp('eval', `$part = get_block_template( get_stylesheet() . '//header', 'wp_template_part' );
+$id = wp_insert_post( array( 'post_type' => 'wp_template_part', 'post_status' => 'publish', 'post_name' => 'header', 'post_title' => 'Header', 'post_content' => $part->content . '<!-- wp:heading {"level":3} --><h2 class="wp-block-heading">Header text</h2><!-- /wp:heading -->' ) );
+wp_set_object_terms( $id, get_stylesheet(), 'wp_theme' );
+wp_set_object_terms( $id, 'header', 'wp_template_part_area' );`, `--user=${admin}`);
     const { pages, editor } = await run([{ route: broken }]);
     assert.deepEqual(pages.map((p) => p.route), [broken]);
     const checks = new Set(editor.filter((f) => f.route === broken).map((f) => f.check));
     for (const check of ['editor_real_controls', 'editor_saved_text', 'editor_block_controls']) assert.ok(checks.has(check), `${check} catches the broken page (got ${[...checks].join(', ') || 'none'})`);
+    assert.deepEqual(templateInvalidBlockFindings(pages).map((f) => [f.check, f.subject, f.evidence]), [['editor_invalid_block', 'core/heading', { count: 1, document: 'parts/header.html', routes: [broken] }]]);
   });
 });

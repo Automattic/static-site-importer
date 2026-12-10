@@ -134,3 +134,57 @@ test('authoring_parity measures the content column outside a <main> drawer insid
     assert.equal(recorded[0].pass, true, JSON.stringify(recorded[0].differences));
   } finally { await browser.close(); }
 });
+
+test('authoring_parity measures archive cards and dates through display: contents wrappers', async () => {
+  const { authoringLandmarks } = await import('../../../lib/authoring-parity.mjs');
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const measure = async display => {
+      await page.setContent(`<!doctype html>
+        <style>
+          body { margin: 0; }
+          main { margin-left: 100px; width: 1000px; }
+          article { margin-left: 140px; width: 600px; }
+          .wp-block-query, .wp-block-post-date { display: ${display}; }
+        </style>
+        <body class="archive"><main><div class="wp-block-query">
+          <article><h2>Card title</h2><div class="wp-block-post-date">
+            <time datetime="2026-11-23">Nov 23</time>
+          </div><a href="#">Read more<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">: an article title long enough to run past the card</span></a>
+          <details><summary>Share</summary>
+            <ul style="position: absolute; left: 1300px; width: 300px"><li>Copy link</li></ul>
+          </details></article>
+        </div></main></body>`);
+      return page.evaluate(authoringLandmarks, 'Archive');
+    };
+    const block = await measure('block');
+    const contents = await measure('contents');
+    const observed = JSON.stringify({ block, contents });
+    for (const { date, related } of [block, contents]) {
+      assert.deepEqual({ date, related }, { date: 1, related: 1 }, observed);
+    }
+    assert.deepEqual([block.contentLeft, block.contentWidth], [240, 600], 'measure the card, not the full-width query wrapper');
+    for (const key of ['contentLeft', 'contentWidth']) {
+      assert.ok(Number.isFinite(contents[key]) && Math.abs(contents[key] - block[key]) <= 4, observed);
+    }
+  } finally { await browser.close(); }
+});
+
+test('authoring_parity measures a boxless content column as the union of its visible fragments', async () => {
+  const { authoringLandmarks } = await import('../../../lib/authoring-parity.mjs');
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><body style="margin:0"><main>
+      <div class="entry-content" style="display:contents"><span style="display:contents">Body text</span>
+        <div style="margin-left:200px;width:300px;height:20px"></div>
+        <div style="visibility:hidden;width:900px;height:20px">Hidden content</div>
+      </div>
+    </main></body>`);
+    const { contentLeft, contentWidth } = await page.evaluate(authoringLandmarks, 'Page');
+    assert.deepEqual([contentLeft, contentWidth], [0, 500]);
+  } finally { await browser.close(); }
+});

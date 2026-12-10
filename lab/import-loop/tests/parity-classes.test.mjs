@@ -71,10 +71,12 @@ test('a passing verified cell reports nothing; a failed state without strings st
   assert.deepEqual(parityCellReports(cell([{ state: 'baseline', profile: 'desktop', failures: [], pass: false }])).map((r) => r.measured), [false]);
 });
 
-test('a route the imported site answers with 404 is the importer\'s route_missing finding', () => {
+test('a compare navigation 404 is unmeasured, even when another profile scored', () => {
   const reason = 'Error: Observation HTTP 404: http://127.0.0.1:52543/privacy-policy/';
-  const reports = parityCellReports(cell([], { route: '/privacy-policy/', pending: [{ state: 'baseline', reason }, { state: 'baseline', reason }] }));
-  assert.deepEqual(reports, [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: '/privacy-policy/', reasons: [reason] } }]);
+  for (const scores of [[], [score([failures.link])]]) {
+    const reports = parityCellReports(cell(scores, { route: '/privacy-policy/', pending: [{ state: 'baseline', reason }, { state: 'baseline', reason }] }));
+    assert.deepEqual(reports, [{ measured: false, subject: 'observation_404', evidence: { route: '/privacy-policy/', reasons: [reason] } }]);
+  }
 });
 
 test('a cell whose source was never observed is unmeasured', () => {

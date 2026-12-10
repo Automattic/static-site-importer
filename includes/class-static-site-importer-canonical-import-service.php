@@ -1375,7 +1375,7 @@ class Static_Site_Importer_Canonical_Import_Service {
 
 	/** @param mixed $data @return array<string,mixed> */
 	public static function error( string $code, string $message, $data = null ): array {
-		$data = is_array( $data ) ? Static_Site_Importer_Public_Error_Projection::project_public_error_data( $data ) : $data;
+		$data = is_array( $data ) ? Static_Site_Importer_Public_Error_Projection::project_public_error_data( $data, $code ) : $data;
 
 		$summary = is_array( $data ) && isset( $data['import_report_summary'] ) && is_array( $data['import_report_summary'] ) ? $data['import_report_summary'] : self::failure_report_summary( $code, $message );
 

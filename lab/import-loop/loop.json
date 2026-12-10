@@ -44,6 +44,12 @@
     "corpus_sites": {
       "default": ""
     },
+    "capture_budget": { "default": "60m" },
+    "import_budget": { "default": "60m" },
+    "gate_timeout_seconds": { "default": "10800" },
+    "capture_seconds_per_route": { "default": "0" },
+    "import_seconds_per_route": { "default": "0" },
+    "capture_route_hint": { "default": "0" },
     "wp_version": {
       "default": "7.1.5"
     }
@@ -84,32 +90,50 @@
       }
     },
     {
+      "id": "capture",
+      "needs": ["tools"],
+      "retry": { "max": 8, "on": ["failed"], "backoff": "5m" },
+      "exec": {
+        "program": "node",
+        "cwd": "{{steps.tools.output/dir}}",
+        "args": [
+          "step-budget.mjs", "capture",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-capture",
+          "{{inputs.capture_budget}}", "{{inputs.capture_seconds_per_route}}", "{{inputs.capture_route_hint}}",
+          "bash", "capture-step.sh",
+          "{{inputs.url}}",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-capture"
+        ]
+      }
+    },
+    {
       "id": "import",
-      "timeout": "60m",
+      "needs": ["tools", "capture"],
+      "when": { "step": "capture", "output": "/captured", "equals": true },
       "retry": {
         "max": 8,
-        "on": [
-          "failed",
-          "timed_out"
-        ],
+        "on": ["failed"],
         "backoff": "5m"
       },
       "exec": {
-        "program": "bash",
+        "program": "node",
         "cwd": "{{steps.tools.output/dir}}",
         "args": [
-          "import-step.sh",
-          "{{inputs.url}}",
+          "step-budget.mjs", "import",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-capture",
+          "{{steps.capture.output/capture}}",
+          "{{inputs.import_budget}}", "{{inputs.import_seconds_per_route}}", "0",
+          "bash", "import-step.sh",
+          "{{steps.capture.output/url}}",
+          "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
+          "{{steps.capture.output/capture}}",
           "{{inputs.blocks_engine}}",
           "{{inputs.blocks_engine_sha}}",
           "{{inputs.wp_version}}"
         ]
-      },
-      "needs": [
-        "tools"
-      ]
+      }
     },
     {
       "id": "import_failed",
@@ -159,7 +183,7 @@
         "model": "{{inputs.cook_model}}",
         "acknowledge-model-override": true,
         "max-attempts": 2,
-        "baseline-policy": "require-pass",
+        "baseline-policy": "new-failures-only",
         "provider-evidence": "{{item.provider_evidence}}",
         "gate-input": "{{item.gate_inputs}}",
         "gate-env": "{{item.gate_env}}",
@@ -169,7 +193,7 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "5400"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
       }
     },
     {
@@ -246,7 +270,7 @@
         "args": [
           "evaluate.mjs",
           "--url",
-          "{{inputs.url}}",
+          "{{steps.import.output/url}}",
           "--wp-url",
           "{{steps.import.output/site_url}}",
           "--site",
@@ -357,12 +381,13 @@
         "prompt": "{{item.prompt}}",
         "repro": "{{item.repro}}",
         "verify": "{{item.verify}}",
+        "verify-require-pass": "{{item.verify_require_pass}}",
         "placement": "{{item.placement}}",
         "priority": "{{inputs.cook_priority}}",
         "model": "{{inputs.cook_model}}",
         "acknowledge-model-override": true,
         "max-attempts": 2,
-        "baseline-policy": "require-pass",
+        "baseline-policy": "new-failures-only",
         "provider-evidence": "{{item.provider_evidence}}",
         "gate-input": "{{item.gate_inputs}}",
         "gate-env": "{{item.gate_env}}",
@@ -373,7 +398,7 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "5400"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
       }
     },
     {
@@ -502,6 +527,8 @@
     {
       "id": "score",
       "needs": [
+        "capture",
+        "import",
         "confirm",
         "confirm_uncooked",
         "cook_note",

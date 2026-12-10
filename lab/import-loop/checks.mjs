@@ -12,20 +12,23 @@ import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, progressSummary, unmeasuredFindings } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
-import { findingSignature, routeDocument } from './lib.mjs';
-import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
+import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
+import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
+import { readCaptureHtml } from './capture-includes.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser, clientCommand, installChromium, rethrowMissingBrowser } from './playwright.mjs';
 import { startSite, stopSite } from './studio.mjs';
+import { inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -64,6 +67,59 @@ const scorecardMeasure = (measured, threshold) => {
   }
   return compared ? { value, limit: 0 } : null;
 };
+
+// Input types no core block holds faithfully: Blocks Engine keeps its generated
+// `<ns>/authored-input` for them by policy (blocks-engine#6168, #6354), so they
+// are reported as the advisory `non_core_block_no_core_equivalent`. A text-like
+// field (text, email, search, tel, url, number, password or no type) lowers to
+// core, so one left as authored-input is still a `non_core_block` blocker.
+const NO_CORE_INPUT_TYPES = new Set(['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range', 'file']);
+const keptInput = (b, slug) => slug === 'authored-input' && NO_CORE_INPUT_TYPES.has(String(b.inputType || '').toLowerCase());
+
+// A route's generated (non-core) block findings from the editor's block walk,
+// skipping slugs already reported as raw HTML companion blocks.
+export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
+  const findings = [];
+  const generated = blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name)).map((b) => ({ b, slug: slugStem(b.name.split('/').pop()) })).filter(({ slug }) => !rawSlugs.has(slug));
+  const blocking = new Map();
+  const kept = new Map();
+  for (const { b, slug } of generated) {
+    if (keptInput(b, slug)) {
+      const type = String(b.inputType).toLowerCase();
+      kept.set(type, (kept.get(type) || 0) + 1);
+      continue;
+    }
+    const subject = blockSubject(slug, blockShape(b));
+    blocking.set(subject, (blocking.get(subject) || 0) + 1);
+  }
+  for (const [subject, count] of blocking) findings.push({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length } });
+  if (kept.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'authored-input', evidence: { count: [...kept.values()].reduce((n, c) => n + c, 0), of: blocks.length, types: Object.fromEntries(kept) } });
+  return findings;
+}
+
+// Invalid blocks in the template and template parts around the measured
+// pages (editor.mjs's `templateBlocks`). The owner sees and edits them in
+// the page editor's template preview and the Site Editor, where an invalid
+// block shows "Attempt recovery" just as in post content. A part is one
+// document however many routes show it: each occurrence names it
+// (`parts/header.html`, `templates/front-page.html`) with no route, so the
+// signature and count stay stable as routes come and go.
+export function templateInvalidBlockFindings(pages) {
+  const documents = new Map();
+  for (const { route, templateBlocks = [] } of pages) {
+    for (const document of new Set(templateBlocks.map((b) => b.document))) {
+      if (!documents.has(document)) documents.set(document, { routes: [], blocks: templateBlocks.filter((b) => b.document === document) });
+      documents.get(document).routes.push(route);
+    }
+  }
+  const findings = [];
+  for (const [document, { routes, blocks }] of documents) {
+    const invalid = new Map();
+    for (const b of blocks) if (!b.valid) invalid.set(b.name, (invalid.get(b.name) || 0) + 1);
+    for (const [name, count] of invalid) findings.push({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count, document, routes } });
+  }
+  return findings;
+}
 
 // A route's structural editability findings from the editor's block walk.
 // Each records `evidence.measure` ({ value, limit }) beside its counts, so a
@@ -166,11 +222,11 @@ export const parityCellReports = (cell) => {
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
   if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
-  // A route the imported site answers with 404 was never published: which
-  // pages exist is the importer's plan, so it is SSI's finding, not an
-  // unmeasured parity cell for the materializer.
-  const missing = (cell.pending || []).filter((p) => /\bHTTP 404\b/.test(String(p.reason || '')));
-  if (!classes.size && missing.length) return [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: cell.route, reasons: [...new Set(missing.map((p) => p.reason))] } }];
+  // A compare navigation probes the capture path, not necessarily the
+  // WordPress permalink. A 404 (including an intermittent response on a
+  // loaded server) proves no parity and does not prove a page was omitted.
+  const missing = pendingReasons(cell, /\bHTTP 404\b/);
+  if (missing.length) return [{ measured: false, subject: 'observation_404', evidence: { route: cell.route, reasons: missing } }];
   // A cell whose source side was never frozen (the capture's reference holds
   // no single observation for it) is unmeasured on the source; the
   // materializer cannot prove a cell against nothing.
@@ -188,6 +244,14 @@ export const parityCellReports = (cell) => {
   } : null;
   const source = [unobserved, unready].filter(Boolean);
   if (!classes.size && source.length) return source;
+  // A cell the frozen reference never froze (the capture held the route but
+  // its reference scope has no cell for it at this width) is a measurement:
+  // compare had no source observation to score the import against. That is
+  // the capture's finding, owned by the compare client and counted under
+  // visual_parity's measurement (alephexperts.com, #3536).
+  if (!classes.size && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
+    return [{ stage: 'capture', check: 'capture_reference_unscoped', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'reference_unscoped', evidence: { route: cell.route, width: cell.width } }];
+  }
   if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
   const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
   const reports = [...classes.values()].flatMap((c) => {
@@ -250,8 +314,9 @@ export function captureCoverageFindings(receipt, templateReport) {
     for (const { url, code, reason } of rows) {
       const key = sourceKey(url);
       const group = groupByMember.get(key);
+      const heldKey = canonicalOf.get(key) ?? key;
       const detail = { url, template_group: group?.id ?? null, status };
-      if (group && represented.has(group.id) && !missingKeys.has(key) && (status === 'derived' ? held.has(key) : captureOptions?.templateClusters === true)) uncompared.push(detail);
+      if (group && represented.has(group.id) && !missingKeys.has(key) && !missingKeys.has(heldKey) && (status === 'derived' ? held.has(heldKey) : captureOptions?.templateClusters === true)) uncompared.push(detail);
       else unmatched.push({ ...detail, code, reason });
     }
   }
@@ -292,18 +357,43 @@ export const unexportedRoutes = (held, parity, url, absent = []) => {
 // Dialog and listbox panels the capture injected (hidden, observed states such
 // as a cookie preference panel or a picker's popup with its search field, which
 // the source only renders once its trigger is clicked) are not part of the page
-// at rest the reference froze.
+// at rest the reference froze. Neither is a closed native <dialog> (no `open`
+// attribute) on either side: it doesn't render, and the capture moves its
+// resting tree into a capture dialog panel.
 // Script, style and noscript bodies parse as text and template contents sit
 // outside childNodes, so the walk never counts their markup.
 // An export that ships one document per device shows only one of them at
-// runtime; given that document, the walk skips the other device documents.
+// runtime; the walk skips other device documents and responsive-assembly
+// wrappers hidden at the reference profile and width. An assembly without a
+// phone or middle document shows its desktop document at every width.
 const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
-const formControls = (html, shown = null) => {
+const assemblyDocument = (node) => {
+  if (node.tagName !== 'div' || !node.attrs.some(({ name }) => name === 'data-blocks-engine-capture-document-scope')) return null;
+  const classes = node.attrs.find(({ name }) => name === 'class')?.value.split(/[\t\n\f\r ]+/) || [];
+  return ['desktop', 'mobile', 'middle'].find((device) => classes.includes(`data-blocks-engine-capture-${device}-document`)) ?? null;
+};
+const assemblyDocuments = (node, found = new Set()) => {
+  const device = assemblyDocument(node);
+  if (device) found.add(device);
+  for (const child of node.childNodes || []) assemblyDocuments(child, found);
+  return found;
+};
+const formControls = (html, shown = null, entry = null) => {
+  const document = parse(html);
+  let shownAssembly = null;
+  if (entry) {
+    const shipped = assemblyDocuments(document);
+    if ((entry.profile ?? entry.device) === 'mobile' && shipped.has('mobile')) shownAssembly = 'mobile';
+    else shownAssembly = entry.viewport < 1024 && shipped.has('middle') ? 'middle' : 'desktop';
+  }
   const counts = new Map();
   const visit = (node) => {
     const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
     if (INTERACTION_PANELS.some((name) => name in attrs)) return;
+    if (node.tagName === 'dialog' && !('open' in attrs)) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
+    const assembly = shownAssembly && assemblyDocument(node);
+    if (assembly && assembly !== shownAssembly) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
       if (type !== 'hidden') {
@@ -313,7 +403,7 @@ const formControls = (html, shown = null) => {
     }
     for (const child of node.childNodes || []) visit(child);
   };
-  visit(parse(html));
+  visit(document);
   return counts;
 };
 
@@ -355,13 +445,14 @@ export const referenceDrift = (captureRoot, url) => {
   if (!fs.existsSync(file)) return [];
   const held = new Map(captureRoutes(captureRoot).map((route) => [routeKey(route, url), route]));
   const found = [];
+  const website = path.join(captureRoot, 'website');
   for (const entry of JSON.parse(fs.readFileSync(file, 'utf8')).entries || []) {
     const route = held.get(routeKey(entry.route || '/', url));
     const reference = entry.document?.path && path.join(captureRoot, entry.document.path);
-    const exported = route && routeDocument(path.join(captureRoot, 'website'), route);
-    if (!reference || !exported || !fs.existsSync(reference) || !fs.existsSync(exported)) continue;
-    const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = fs.readFileSync(exported, 'utf8');
-    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device));
+    const exported = route && routeDocument(website, route);
+    if (!reference || !exported || !fs.existsSync(reference)) continue;
+    const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = readCaptureHtml(website, exported);
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);
     if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });
@@ -458,8 +549,10 @@ async function serveSite(args) {
 
 export async function checkImport(args, { serve = true } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
+  const url = canonicalSiteUrl(args.url);
+  if (!url) throw new Error('evaluate_argument_invalid: --url');
   const started = serve && await serveSite(args);
-  try { return await measureImport(args); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+  try { return await measureImport({ ...args, url }); } finally { if (started) stopSite(args.site, args['wp-cli']); }
 }
 
 async function measureImport(args) {
@@ -471,32 +564,39 @@ async function measureImport(args) {
   // The release the capture was taken with, from its receipt: compare with the same one.
   const provenance = captureProvenance(captureRoot);
   const capturedWith = provenance.package;
-  const scope = args['check-scope'];
-  const scopedCell = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && (c.width == null || width == null || c.width === width)));
+  const resolveScope = typeof args['check-scope'] === 'function' ? args['check-scope'] : null;
+  let scope = resolveScope ? null : args['check-scope'];
+  const matchesCell = (c, route, sourceRoute, width) => (c.source_route != null ? c.source_route === sourceRoute : (c.route === route || c.route === sourceRoute)) && (c.width == null || width == null || c.width === width);
+  const scopedCell = (route, sourceRoute, width, signature) => !scope || scope.some((s) =>
+    (signature == null || s.signature == null || s.signature === signature) && s.cells.some((c) => matchesCell(c, route, sourceRoute, width)));
   // Visual cells are scoped only by an exact route and width: the scoped
   // compare (bisect-compare.mjs) scores exactly those, so a whole-route
   // finding (no width) never puts unscored visual cells in scope.
-  const scopedVisual = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && c.width != null && c.width === width));
+  const scopedVisual = (route, width) => !scope || scope.some((s) => s.cells.some((c) => (c.source_route ?? c.route) === route && c.width != null && c.width === width));
   const receipt = readReceipt(captureRoot);
   const derived = derivedKeys(receipt);
   const derivedRoutes = portableRoutes((receipt.routes || []).filter(({ url }) => url && derived.has(sourceKey(url))));
-  const routes = captureRoutes(captureRoot).filter((route) => !derivedRoutes.includes(route) && (!scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route))));
-  if (!routes.length) throw new Error('capture_has_no_routes');
+  const allRoutes = captureRoutes(captureRoot).filter((route) => !derivedRoutes.includes(route));
+  if (!allRoutes.length) throw new Error('capture_has_no_routes');
+  let routes = allRoutes.filter((route) => !scope || scope.some((s) => s.cells.some((c) => (c.source_route ?? c.route) === route || (!args.inherit && c.route == null))));
   const findings = new Map();
   const coverage = [];
   const measuredCheck = (check) => coverage.push({ check, status: 'measured' });
   // Wall time per stage, so a slow evaluation names its stage.
   const timings = {};
   let mark = Date.now();
-  const report = ({ stage, check, owner_repo, subject, evidence, route = null, width = null, severity = null, measured = true, measurement = check }) => {
+  let deferred = resolveScope ? [] : null;
+  const report = (entry) => {
+    if (deferred) { deferred.push(entry); return; }
+    let { stage, check, owner_repo, subject, evidence, route = null, source_route = route, width = null, severity = null, measured = true, measurement = check } = entry;
     if (!measured) owner_repo = 'static-site-importer';
     const signature = findingSignature(stage, check, owner_repo, subject);
-    if (scope && measured && !scope.some((s) => s.signature === signature)) return;
-    if (scope && route != null && !scopedCell(route, width)) return;
+    if (scope && measured && !scope.some((s) => s.signature == null || s.signature === signature)) return;
+    if (scope && route != null && !scopedCell(route, source_route, width, measured ? signature : undefined)) return;
     const finding = findings.get(signature) || { signature, severity: measured ? severity || severityOf(check) : 'blocker', stage, check, owner_repo, subject, evidence, occurrences: [] };
     if (measurement !== check) finding.measurement = measurement;
     if (!measured) Object.assign(finding, { measured: false, owner_path: 'lab/import-loop' });
-    finding.occurrences.push({ route, width, evidence });
+    finding.occurrences.push({ route, ...(route == null ? {} : { source_route }), width, evidence });
     findings.set(signature, finding);
   };
   // DLA records counts in the receipt and the member URLs in its group report.
@@ -507,77 +607,26 @@ async function measureImport(args) {
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
-  // Compare writes artifacts into the capture: never mutate a gate input or
-  // reuse stale evidence from another run. The same pinned release checks both.
-  const capture = path.join(args.out, 'parity-capture');
-  fs.rmSync(capture, { recursive: true, force: true });
-  fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
-  // A client candidate (gates/client-candidate.sh) compares with its own package.
-  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith);
-  fs.rmSync(reportPath, { force: true });
-  let compareCommand = command;
-  let compareEnv = process.env;
-  if (scope) {
-    const scopeFile = path.resolve(args.out, 'check-scope.json');
-    fs.writeFileSync(scopeFile, JSON.stringify(scope));
-    compareCommand = ['--yes', `--package=${process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith}`, '-c', `node "$IMPORT_LOOP_BISECT_COMPARE" "$IMPORT_LOOP_COMPARE_EXECUTABLE" "$IMPORT_LOOP_COMPARE_CAPTURE" "$IMPORT_LOOP_COMPARE_CANDIDATE" "$IMPORT_LOOP_COMPARE_SCOPE"`];
-    compareEnv = { ...process.env,
-      IMPORT_LOOP_BISECT_COMPARE: new URL('./bisect-compare.mjs', import.meta.url).pathname,
-      IMPORT_LOOP_COMPARE_EXECUTABLE: compareClient.executable,
-      IMPORT_LOOP_COMPARE_CAPTURE: path.resolve(capture),
-      IMPORT_LOOP_COMPARE_CANDIDATE: args['wp-url'],
-      IMPORT_LOOP_COMPARE_SCOPE: scopeFile,
-    };
-  }
-  timings.setup = Date.now() - mark; mark = Date.now();
-  const run = spawnSync('npx', compareCommand, { env: compareEnv, encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
-  fs.writeFileSync(path.join(args.out, 'compare.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
-  const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
-  const parity = compared.parity;
-  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
-  // The reference compare scored against is the copy's: a capture that
-  // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
-  // that, by compare's first run in the copy.
-  // A cell whose frozen reference drifted from the exported page compares the
-  // import with a page it was not given: its pixel scores measure the capture,
-  // which this drift finding owns, not the materializer.
-  const drift = referenceDrift(capture, args.url);
-  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
-  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
-  const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(readReceipt(captureRoot)).map(({ url }) => url));
-  if (parity && !unexported.length) measuredCheck('capture_route_unexported');
-  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
-  // A capture freezes reference evidence for a sample of its routes (the
-  // capture's --reference-sample; default 1, the homepage, as Studio
-  // captures). An unsampled route has no reference, so its cells are never
-  // measured: each is a blocker, never inferred from the sampled ones. A
-  // sampled route without scores fails too.
-  const measured = visualCells(capture, routes, parity, args.url);
-  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
-  for (const { route, width } of measured.unsampled) {
-    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
-  }
-  for (const cell of visual) {
-    if (drifted.has(`${cell.route}@${cell.width}`)) continue;
-    const reports = parityCellReports(cell);
-    for (const partial of reports) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: cell.route, width: cell.width });
-  }
-
-  if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
-  timings.visual_parity = Date.now() - mark; mark = Date.now();
+  let sourceRoutes = new Map();
+  const reportImported = (finding) => report({ ...finding, source_route: sourceRoutes.get(finding.route) ?? finding.route });
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
   if (!reportFile) report({ stage: 'import', check: 'import_report', measured: false, subject: 'import-report.json', evidence: 'No import-report.json in the imported site' });
   else {
     const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     measuredCheck('import_report');
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
-    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
+    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : imported.materialization_receipt;
+    // Native archive permalinks come from the receipt, even if WP-CLI cannot
+    // supply a snapshot of the materialized posts. Both evaluation and
+    // acceptance use this mapping to fetch the actual imported routes.
+    sourceRoutes = importedSourceRoutes([], {}, receipt);
     // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
     // captured route's page title and slug, and Media Library ownership of
     // page images, read from the WordPress the import wrote.
     try {
       const desired = imported.source_of_truth?.desired?.pages || [];
       const snapshot = wordpressSnapshot(wordpressRunner(args.site, args['wp-cli']), desired.map((p) => p.materialized_post_id).filter(Boolean));
+      sourceRoutes = importedSourceRoutes(desired, snapshot, receipt);
       const identity = receipt?.completed?.site_identity || imported.materialization_receipt?.completed?.site_identity;
       const planPages = sitePlanPages(args.site, imported.materialization_receipt?.plan_identity || receipt?.plan_identity);
       for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, measurement: 'owner_metadata', owner_repo, subject, evidence, route });
@@ -594,11 +643,80 @@ async function measureImport(args) {
   }
 
   timings.import_report = Date.now() - mark; mark = Date.now();
+  const importedRoutes = new Map([...sourceRoutes].map(([route, sourceRoute]) => [sourceRoute, route]));
+  const servedDigests = await routeDigests(args['wp-url'], routes, importedRoutes);
+  if (resolveScope) {
+    const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
+    scope = await resolveScope({ digests: servedDigests, routes, templateReport, routeForUrl: (url) => byUrl.get(sourceKey(url)) });
+    routes = allRoutes.filter((route) => scopedCell(route, route));
+    const entries = deferred;
+    deferred = null;
+    for (const entry of entries) report(entry);
+  }
+  timings.served_digests = Date.now() - mark; mark = Date.now();
+
+  // Compare writes artifacts into the capture: never mutate a gate input or
+  // reuse stale evidence from another run. The same pinned release checks both.
+  const capture = path.join(args.out, 'parity-capture');
+  fs.rmSync(capture, { recursive: true, force: true });
+  fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
+  // A client candidate (gates/client-candidate.sh) compares with its own package.
+  const clientPackage = (args['client-package'] === null ? null : process.env.IMPORT_LOOP_CLIENT_PACKAGE) || capturedWith;
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
+  fs.rmSync(reportPath, { force: true });
+  let compareCommand = command;
+  if (scope) {
+    const scopeFile = path.resolve(args.out, 'check-scope.json');
+    fs.writeFileSync(scopeFile, JSON.stringify(scope));
+    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
+  }
+  timings.setup = Date.now() - mark; mark = Date.now();
+  const hasVisualScope = !scope || scope.some((s) => s.cells.some((c) => (c.source_route ?? c.route) != null && c.width != null));
+  const run = hasVisualScope ? spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
+  const compareLog = path.join(args.out, 'compare.log');
+  fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
+  const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
+  const parity = compared.parity;
+  assertClientBrowser(run, parity, compareLog);
+  installChromium();
+  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...compareCommand], ...compared.failure } });
+  // The reference compare scored against is the copy's: a capture that
+  // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
+  // that, by compare's first run in the copy.
+  // A cell whose frozen reference drifted from the exported page compares the
+  // import with a page it was not given: its pixel scores measure the capture,
+  // which this drift finding owns, not the materializer.
+  const drift = referenceDrift(capture, args.url);
+  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
+  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
+  const unexported = scope ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(receipt).map(({ url }) => url));
+  if (parity && !unexported.length && !scope) measuredCheck('capture_route_unexported');
+  if (scope && args.inherit) coverage.push(...(args.inherit.coverage || []).filter(({ check }) => check === 'capture_route_unexported'));
+  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
+  // A capture freezes reference evidence for a sample of its routes (the
+  // capture's --reference-sample; default 1, the homepage, as Studio
+  // captures). An unsampled route has no reference, so its cells are never
+  // measured: each is a blocker, never inferred from the sampled ones. A
+  // sampled route without scores fails too.
+  const measured = visualCells(capture, routes, parity, args.url);
+  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
+  for (const { route, width } of measured.unsampled) {
+    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
+  }
+
+  if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
+  timings.visual_parity = Date.now() - mark; mark = Date.now();
+  // Compare scores are keyed by the frozen reference route, not by the
+  // WordPress permalink that the page predicates need for frontend probes.
+  for (const cell of visual) {
+    if (drifted.has(`${cell.route}@${cell.width}`)) continue;
+    for (const partial of parityCellReports(cell)) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width });
+  }
   // Performance (performance.mjs): each route's page weight against its
-  // captured source page, and the import's wall time per page.
+  // captured source page, and the import against the hosted importer's budgets.
   const performance = { routes: {}, import: null };
   try {
-    const weight = await pageWeightFindings({ wpUrl: args['wp-url'], captureRoot, site: args.site, routes });
+    const weight = await pageWeightFindings({ wpUrl: args['wp-url'], captureRoot, site: args.site, routes, importedRoutes });
     performance.routes = weight.routes;
     for (const finding of weight.findings) report(finding);
     if (!weight.findings.some((f) => f.measured === false)) measuredCheck('page_weight');
@@ -606,68 +724,89 @@ async function measureImport(args) {
   const time = importTimeFindings(args.site);
   performance.import = time.time;
   for (const finding of time.findings) report(finding);
-  if (time.time) measuredCheck('import_time');
+  // A run from an importer before #3824 skips page_compile and peak_memory
+  // (noted in performance.import.skipped); they are not measured, nor unmeasured.
+  if (time.time) {
+    measuredCheck('import_wall');
+    measuredCheck('compose_step');
+    if (time.time.page_compile) measuredCheck('page_compile');
+    if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
+  }
   timings.performance = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
-    const reportEditor = (finding) => report({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding });
-    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], reportEditor, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot, derivedRoutes);
+    const reportEditor = (finding) => reportImported({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding });
+    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], reportEditor, scope?.flatMap((s) => args.inherit ? s.cells.filter((cell) => (cell.source_route ?? cell.route) != null) : s.cells), WIDTHS, captureRoot, derivedRoutes, sourceRoutes);
     if (pages.length) measuredCheck('editor');
     else if (!scope) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
     if (!unmeasuredFindings([...findings.values()]).some((f) => f.check === 'theme_checks')) measuredCheck('theme_checks');
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates } of pages) {
-      const cell = { route, width: 1440 };
+      const sourceRoute = sourceRoutes.get(route) ?? route;
+      const cell = { route, source_route: sourceRoute, width: 1440 };
       for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
-      for (const [subject, count] of tally(blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name) && !rawSlugs.has(slugStem(b.name.split('/').pop()))), (b) => blockSubject(slugStem(b.name.split('/').pop()), blockShape(b)))) report({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length }, ...cell });
+      for (const finding of nonCoreBlockFindings(blocks, rawSlugs)) report({ ...finding, ...cell });
       for (const finding of blockStructureFindings(blocks)) report({ ...finding, ...cell });
       const repeated = repeatedStructures(blocks);
       if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
-      for (const finding of duplicatedContentFindings(duplicates, route, [...findings.values()])) report({ ...finding, ...cell });
+      for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
     }
+    for (const finding of templateInvalidBlockFindings(pages)) report(finding);
     if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) measuredCheck('block_duplicated_content');
-  } catch (error) { report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message }); }
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message });
+  }
 
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
   try {
-    authoring = await authoringParity(args.site, args['wp-cli']);
+    authoring = await authoringParity(args.site, args['wp-cli'], scope ? routes.map((route) => importedRoutes.get(route) ?? route) : undefined);
     if (!Array.isArray(authoring)) throw new Error('No authoring parity evidence');
     // WooCommerce-assigned pages come back as not-applicable rows with their
     // reason; only compared clusters are measured or can fail.
     const compared = authoring.filter(row => !notApplicable(row));
     const woocommercePages = authoring.length - compared.length;
-    if (!compared.length) {
+    if (!compared.length && !scope) {
       const reason = woocommercePages ? { woocommerce_pages: woocommercePages } : frontPageOnly(args.site, args['wp-cli']);
       if (!reason) throw new Error('No imported layout clusters');
       coverage.push({ check: 'authoring_parity', status: 'not_applicable', reason });
-    } else measuredCheck('authoring_parity');
-    for (const row of compared.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
-  } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
+    } else if (compared.length) measuredCheck('authoring_parity');
+    for (const row of compared.filter(row => !row.pass)) reportImported({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, route: row.sibling ? new URL(row.sibling, args['wp-url']).pathname : null, evidence: row });
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message });
+  }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
   // purchasable, in-stock product priced above zero. Sites without
   // WooCommerce or such a product have no flow.
   let purchase = null;
-  if (!scope || scope.some((s) => s.signature === findingSignature('commerce', 'commerce_scorecard_purchase_flow', 'static-site-importer', 'purchase_flow'))) {
+  if (!scope || scope.some((s) => s.signature == null || s.signature === findingSignature('commerce', 'commerce_scorecard_purchase_flow', 'static-site-importer', 'purchase_flow'))) {
     try {
       purchase = await purchaseFlow({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'] });
       if (purchase.status === 'not_applicable') coverage.push({ check: 'commerce_scorecard_purchase_flow', status: 'not_applicable', reason: purchase.reason });
       else measuredCheck('commerce_scorecard_purchase_flow');
       const finding = purchaseFlowFinding(purchase);
       if (finding) report(finding);
-    } catch (error) { report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message }); }
+    } catch (error) {
+      rethrowMissingBrowser(error);
+      report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message });
+    }
   }
   timings.purchase_flow = Date.now() - mark; mark = Date.now();
 
-  const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
+  const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  let result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: ['npx', ...compareCommand], served_digests: servedDigests };
+  const measuredResult = result;
+  if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
+  const list = result.findings;
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));
   const output = { verdict: result.verdict, finding_count: list.length, blocker_count: list.filter((f) => f.severity === 'blocker').length, blocker_signatures: list.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${f.occurrences.reduce((n, o) => n + (o.evidence?.count ?? 1), 0)}${excess(f) ? `:${excess(f)}` : ''}`), findings_path: findingsPath, progress: result.progress, progress_summary: progressSummary(result.progress) };
-  return { result, output };
+  return { result, output, measuredResult };
 }

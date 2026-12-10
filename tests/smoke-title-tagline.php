@@ -35,6 +35,10 @@ require_once ABSPATH . 'includes/class-static-site-importer-import-destination.p
 require_once ABSPATH . 'includes/class-static-site-importer-site-plan-persistence.php';
 require_once ABSPATH . 'includes/class-static-site-importer-media-library-materializer.php';
 
+function wp_parse_url( string $url, int $component = -1 ) {
+	return parse_url( $url, $component ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone URL parsing stub.
+}
+
 $cases = array();
 foreach ( array( '-', '–', '—', '|', '·', '•', ':' ) as $separator ) {
 	$cases[] = array( 'Name ' . $separator . ' Tagline', '', '', 'Tagline', $separator );
@@ -88,7 +92,10 @@ foreach ( $cases as $index => $case ) {
 		}
 		Static_Site_Importer_Site_Identity::compose_title_separator( $run );
 		$bootstrap = $run['composed_theme_writes']['/theme/functions.php'] ?? '';
-		$needed    = '' !== $separator && '–' !== $separator;
+		// Every detected separator is declared, `–` included: core's default
+		// is `-`, and generated themes disable the wptexturize pass that
+		// would otherwise render it as `–` (#3909).
+		$needed    = '' !== $separator;
 		$assert( $needed === str_contains( $bootstrap, "add_filter( 'document_title_separator'" ), "$index filter presence" );
 		if ( $needed && str_contains( $bootstrap, "add_filter( 'document_title_separator'" ) ) {
 			$assert( str_contains( $bootstrap, $composed ? '// Prior overlay.' : '// Plan bootstrap.' ), "$index bootstrap preserved" );
@@ -98,7 +105,7 @@ foreach ( $cases as $index => $case ) {
 			$assert( $before === $run['composed_theme_writes']['/theme/functions.php'], "$index idempotent" );
 			$GLOBALS['title_filters'] = array();
 			eval( substr( $bootstrap, 5 ) );
-			$actual = $GLOBALS['title_filters']['document_title_separator']( '–' );
+			$actual = $GLOBALS['title_filters']['document_title_separator']( '-' );
 			$assert( $separator === $actual, "$index executable separator" );
 		}
 	}
@@ -106,6 +113,30 @@ foreach ( $cases as $index => $case ) {
 // Without branding metadata, an English colon title must also remain whole.
 $artifact = array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => '<title>Name: subtitle</title>' ) ) );
 $assert( 'Name: subtitle' === Static_Site_Importer_Site_Identity::site_title_from_website_artifact( $artifact ), 'unspaced colon majority route title' );
+// Entity relationships cannot supply site branding, even alongside a site node.
+$post         = '{"@type":"BlogPosting","publisher":{"@type":"Organization","name":"Blogger","slogan":"Publisher slogan","logo":{"@type":"ImageObject","url":"/media/blogger.png"}}}';
+$organization = '{"@type":"Organization","name":"Site Organization","slogan":"Site slogan","logo":{"@type":"ImageObject","url":"/media/site.png"}}';
+foreach ( array(
+	'nested publisher'       => array( $post, false ),
+	'top-level organization' => array( $organization, true ),
+	'top-level array'        => array( '[' . $organization . ',' . $post . ']', true ),
+	'graph members'          => array( '{"@graph":[' . $organization . ',' . $post . ']}', true ),
+) as $label => list( $jsonld, $has_site_branding ) ) {
+	$artifact = array(
+		'entrypoint' => 'index.html',
+		'files'      => array(
+			array(
+				'path'    => 'index.html',
+				'content' => '<title>TrendKatha</title><script type="application/ld+json">' . $jsonld . '</script>',
+			),
+		),
+	);
+	$brand    = Static_Site_Importer_Site_Identity::site_title_from_website_artifact( $artifact );
+	$evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact );
+	$assert( ( $has_site_branding ? 'Site Organization' : 'TrendKatha' ) === $brand, "$label: site title" );
+	$assert( ( $has_site_branding ? 'Site slogan' : '' ) === $evidence['tagline'], "$label: site tagline" );
+	$assert( ( $has_site_branding ? '/media/site.png' : null ) === $evidence['logo'], "$label: site logo" );
+}
 // A brand can move between title edges across routes and separators.
 $artifact = array( 'entrypoint' => 'index.html', 'files' => array() );
 foreach ( array( 'Home | Acme Electric', 'Services | Installation | Acme Electric', 'Acme Electric — About', 'Acme Electric — Contact' ) as $index => $title ) {
@@ -215,7 +246,7 @@ $assert( $bootstrap === $state['composed_theme_writes']['/theme/functions.php'],
 $GLOBALS['title_filters'] = array();
 eval( substr( $bootstrap, 5 ) );
 $filter = $GLOBALS['title_filters']['document_title_parts'];
-$separator = $GLOBALS['title_filters']['document_title_separator']( '–' );
+$separator = $GLOBALS['title_filters']['document_title_separator']( '-' );
 $GLOBALS['title_front_page'] = true;
 $parts = $filter( array( 'title' => $brand, 'tagline' => $evidence['tagline'] ) );
 $assert( 'Acme Widgets Company' === implode( ' ' . $separator . ' ', $parts ), 'standalone source home title renders through composed filters' );
@@ -247,7 +278,7 @@ foreach ( array(
 	$GLOBALS['title_filters'] = array();
 	eval( substr( $state['composed_theme_writes']['/theme/functions.php'] ?? '<?php', 5 ) );
 	$filter    = $GLOBALS['title_filters']['document_title_parts'] ?? static fn( array $parts ): array => $parts;
-	$separator = isset( $GLOBALS['title_filters']['document_title_separator'] ) ? $GLOBALS['title_filters']['document_title_separator']( '–' ) : '–';
+	$separator = isset( $GLOBALS['title_filters']['document_title_separator'] ) ? $GLOBALS['title_filters']['document_title_separator']( '-' ) : '-';
 	$GLOBALS['title_front_page'] = true;
 	$assert( $home_title === implode( ' ' . $separator . ' ', 'brand first' === $label ? $filter( array( 'title' => 'Example Studio' ) ) : $filter( array( 'title' => 'Example Studio', 'tagline' => 'Design and build' ) ) ), "$label: home title" );
 	$GLOBALS['title_front_page'] = false;

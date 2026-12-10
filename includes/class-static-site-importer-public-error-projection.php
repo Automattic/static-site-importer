@@ -42,8 +42,27 @@ final class Static_Site_Importer_Public_Error_Projection {
 	}
 
 	/** @param array<string,mixed> $data @return array<string,mixed> */
-	public static function project_public_error_data( array $data ): array {
+	public static function project_public_error_data( array $data, string $code = '' ): array {
 		$projected = array();
+		if ( 'image_resource_unresolved' === $code ) {
+			$reason = self::project_public_token( $data['reason'] ?? null, 128 );
+			if ( '' !== $reason ) {
+				$projected['reason'] = $reason;
+			}
+			$source_path = self::project_public_source_path( $data['source_path'] ?? null );
+			if ( '' !== $source_path ) {
+				$projected['source_path'] = $source_path;
+			}
+			if ( is_array( $data['record'] ?? null ) ) {
+				// Source URLs can carry credentials; retain only the safe record identifiers.
+				$projected['record'] = array_filter(
+					array(
+						'path'   => self::project_public_source_path( $data['record']['path'] ?? null ),
+						'sha256' => self::project_public_hash( $data['record']['sha256'] ?? null ),
+					)
+				);
+			}
+		}
 		if ( array_key_exists( 'path', $data ) ) {
 			$projected['path'] = self::project_public_source_path( $data['path'] );
 		}

@@ -23,7 +23,7 @@ final class Static_Site_Importer_Artifact_Run_Workspace {
 			throw new RuntimeException( 'Artifact workspace root must be an existing non-symlink directory.' );
 		}
 
-		$this->root      = $resolved;
+		$this->root      = self::normalize_separators( $resolved );
 		$token           = preg_replace( '/[^A-Za-z0-9_-]/', '-', $purpose );
 		$this->directory = $this->root . '/.ssi-artifact-run-' . $token;
 		$directory       = $this->directory;
@@ -81,7 +81,7 @@ final class Static_Site_Importer_Artifact_Run_Workspace {
 		if ( ! is_dir( $parent ) && ! self::filesystem_operation( static fn () => mkdir( $parent, 0700, true ) ) && ! is_dir( $parent ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates importer-owned nested directories without initializing a global filesystem transport.
 			return new WP_Error( 'static_site_importer_artifact_workspace_unavailable', 'Workspace directory is unavailable.' );
 		}
-		if ( is_link( $parent ) || ! str_starts_with( (string) realpath( $parent ) . '/', $this->directory . '/' ) ) {
+		if ( is_link( $parent ) || ! str_starts_with( self::normalize_separators( (string) realpath( $parent ) ) . '/', $this->directory . '/' ) ) {
 			return new WP_Error( 'static_site_importer_artifact_workspace_symlink', 'Workspace writes must remain in owned directories.' );
 		}
 
@@ -108,7 +108,7 @@ final class Static_Site_Importer_Artifact_Run_Workspace {
 		if ( ! is_dir( $parent ) && ! self::filesystem_operation( static fn () => mkdir( $parent, 0700, true ) ) && ! is_dir( $parent ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates importer-owned nested directories without initializing a global filesystem transport.
 			return new WP_Error( 'static_site_importer_artifact_workspace_unavailable', 'Workspace directory is unavailable.' );
 		}
-		if ( is_link( $parent ) || ! str_starts_with( (string) realpath( $parent ) . '/', $this->directory . '/' ) ) {
+		if ( is_link( $parent ) || ! str_starts_with( self::normalize_separators( (string) realpath( $parent ) ) . '/', $this->directory . '/' ) ) {
 			return new WP_Error( 'static_site_importer_artifact_workspace_symlink', 'Workspace writes must remain in owned directories.' );
 		}
 
@@ -144,7 +144,7 @@ final class Static_Site_Importer_Artifact_Run_Workspace {
 		if ( ! is_dir( $parent ) && ! self::filesystem_operation( static fn () => mkdir( $parent, 0700, true ) ) && ! is_dir( $parent ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates importer-owned nested directories without initializing a global filesystem transport.
 			return new WP_Error( 'static_site_importer_artifact_workspace_unavailable', 'Workspace directory is unavailable.' );
 		}
-		if ( is_link( $parent ) || ! str_starts_with( (string) realpath( $parent ) . '/', $this->directory . '/' ) ) {
+		if ( is_link( $parent ) || ! str_starts_with( self::normalize_separators( (string) realpath( $parent ) ) . '/', $this->directory . '/' ) ) {
 			return new WP_Error( 'static_site_importer_artifact_workspace_symlink', 'Workspace writes must remain in owned directories.' );
 		}
 
@@ -256,7 +256,7 @@ final class Static_Site_Importer_Artifact_Run_Workspace {
 		if ( ! is_dir( $parent ) && ! self::filesystem_operation( static fn () => mkdir( $parent, 0700, true ) ) && ! is_dir( $parent ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates importer-owned claim directory.
 			return new WP_Error( 'static_site_importer_artifact_workspace_unavailable', 'Workspace directory is unavailable.' );
 		}
-		if ( is_link( $parent ) || ! str_starts_with( (string) realpath( $parent ) . '/', $this->directory . '/' ) ) {
+		if ( is_link( $parent ) || ! str_starts_with( self::normalize_separators( (string) realpath( $parent ) ) . '/', $this->directory . '/' ) ) {
 			return new WP_Error( 'static_site_importer_artifact_workspace_symlink', 'Workspace claims must remain in owned directories.' );
 		}
 		$handle = @fopen( $path, 'x' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive creation provides claim ownership; existing claims are expected contention.
@@ -465,6 +465,14 @@ final class Static_Site_Importer_Artifact_Run_Workspace {
 		}
 
 		return $receipts;
+	}
+
+	/**
+	 * Use forward slashes on Windows, where realpath() returns backslashes,
+	 * so containment checks compare paths built the same way.
+	 */
+	private static function normalize_separators( string $path ): string {
+		return '\\' === DIRECTORY_SEPARATOR ? str_replace( '\\', '/', $path ) : $path;
 	}
 
 	private static function remove_path( string $path, bool $directory ): bool {

@@ -20,34 +20,56 @@
 // (no form control, no other label and no other sampled element), the label's
 // text is its parent's text. Otherwise it is the label's own text. The page
 // runs this function standalone, so the rule stays inline.
+//
+// An SVG image (`<svg role="img">`) is sampled with the figure images, and
+// like them it has no text: its `<text>` is artwork. Blocks Engine keeps a
+// named SVG whose text needs a page web font as a core/image: the editor
+// shows the image file and the front end prints the source SVG in the page
+// document, where the font loads (blocks-engine#8650). Alt text can't pair
+// them: the editor replaces an empty alt with a notice naming the file.
+//
+// A boxless element (`display: contents`) has no rectangle of its own, yet a
+// visitor reads its content. The front end keeps a paragraph that only
+// carries a link boxless, and the editor gives that paragraph a block box so
+// it can take focus (blocks-engine#8185). So a boxless element is visible
+// when its content renders, measured with a range over that content.
 export function sampleCanvas(root) {
+  const visible = (e) => {
+    if (e.getBoundingClientRect().width > 0) return true;
+    if (getComputedStyle(e).display !== 'contents') return false;
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return range.getBoundingClientRect().width > 0;
+  };
   const text = (e) => {
+    if (e.tagName === 'svg') return '';
     const parent = e.tagName === 'LABEL' ? e.parentElement : null;
     const captionOnly = parent && parent !== root
       && !parent.querySelector('input,select,textarea,button,h1,h2,p,figure img')
       && parent.querySelectorAll('label').length === 1;
     return (captionOnly ? parent : e).textContent.trim();
   };
-  return [...root.querySelectorAll('h1,h2,p,label,figure img')]
-    .filter((e) => e.getBoundingClientRect().width > 0)
-    .map((e) => ({ text: text(e), tag: e.tagName, color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
+  return [...root.querySelectorAll('h1,h2,p,label,figure img,svg[role="img"]')]
+    .filter(visible)
+    .map((e) => ({ text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
 }
 
 // A paragraph and a label are the same line of text to a visitor. Blocks
 // Engine imports a `<label for>` as a core paragraph, which the editor shows
 // as `<p>` and the theme publishes back as `<label for>` (blocks-engine#7976,
-// issue #3649): only the tag differs. Headings and images still need their
+// issue #3649): only the tag differs. Likewise a figure image and an SVG
+// image in the same color and font are one image. Headings still need their
 // own tag.
-const role = (tag) => (tag === 'LABEL' ? 'P' : tag);
+const role = (tag) => ({ LABEL: 'P', SVG: 'IMG' })[tag] ?? tag;
 const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font;
 
 // A heading, paragraph or label with no text shows the visitor no text, so
 // it has nothing to compare. The editor renders such elements as editing
 // affordances: core/post-excerpt wraps its "read more" RichText in an empty
 // `<p class="wp-block-post-excerpt__more-text">` when the block has no
-// moreText, and the front end renders nothing (issue #3801). A figure image
-// is always textless and is still compared.
-const textless = (e) => e.tag !== 'IMG' && !String(e.text ?? '').trim();
+// moreText, and the front end renders nothing (issue #3801). Figure and SVG
+// images are always textless and are still compared.
+const textless = (e) => role(e.tag) !== 'IMG' && !String(e.text ?? '').trim();
 
 // Editor elements with no front-end element of the same tag (a paragraph and
 // a label count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
@@ -69,4 +91,47 @@ export function templatePartsRendered() {
   const select = window.wp?.data?.select?.('core/block-editor');
   if (!select?.getBlocksByName) return true;
   return select.getBlocksByName('core/template-part').every((id) => (select.getBlock(id)?.innerBlocks?.length ?? 0) > 0);
+}
+
+// Runs in the page: true once the editor shows the post in the rendering mode
+// it opens in for an author. At editor-ready the editor is still in
+// `post-only` mode, which shows the post title field (an `<h1>`); a theme that
+// declares `default-mode: template-locked` for the post type switches the
+// editor to its template a moment later, and the title field goes away. Sampled
+// before then, the title field counts as an element missing from the front end
+// (issue #3843). The expected mode follows the editor's own order: a
+// `renderingMode` the editor settings force, else the user's saved preference,
+// then the post type's `default-mode`, then the editor settings' default. The editor picks its mode only once the post type and the theme
+// have resolved, and shows a `template-locked` template only once it has the
+// template; before then the expected mode reads as `post-only` and the canvas
+// shows the post alone, title field included. The mode must then hold for
+// `quietMs`, so a switch that lands just after the inputs resolve is not missed.
+// `quietMs` is null when Playwright passes no argument.
+export function renderingModeSettled(quietMs) {
+  const editor = window.wp?.data?.select?.('core/editor');
+  const core = window.wp?.data?.select?.('core');
+  if (!editor?.getRenderingMode || !core?.getPostType) return true;
+  const type = editor.getCurrentPostType();
+  // Each selector call starts its own resolution, so call both before asking.
+  const entity = core.getPostType(type);
+  const theme = core.getCurrentTheme?.();
+  const resolved = core.hasFinishedResolution
+    ? core.hasFinishedResolution('getPostType', [type]) && core.hasFinishedResolution('getCurrentTheme')
+    : !!entity;
+  if (!resolved) return false;
+  const modes = ['post-only', 'template-locked'];
+  const preference = window.wp.data.select('core/preferences')?.get?.('core', 'renderingModes')?.[theme?.stylesheet]?.[type];
+  const supports = Array.isArray(entity?.supports?.editor) ? entity.supports.editor.find((f) => f && 'default-mode' in f)?.['default-mode'] : undefined;
+  const settings = editor.getEditorSettings?.() ?? {};
+  const expected = [settings.renderingMode, preference, supports, settings.defaultRenderingMode].find((m) => modes.includes(m)) ?? 'post-only';
+  const mode = editor.getRenderingMode();
+  const template = editor.getCurrentTemplateId?.() ?? null;
+  if (mode !== expected || (mode === 'template-locked' && editor.getCurrentTemplateId && !template)) {
+    delete window.renderingModeSince;
+    return false;
+  }
+  const state = `${mode} ${template}`;
+  const now = Date.now();
+  if (window.renderingModeSince?.state !== state) window.renderingModeSince = { state, at: now };
+  return now - window.renderingModeSince.at >= (quietMs ?? 500);
 }

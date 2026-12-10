@@ -5,6 +5,7 @@ import os from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { args, gh, repoClone } from './lib.mjs';
+import { gitNetwork } from './git-network.mjs';
 import { useWordPress } from './studio.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -67,7 +68,7 @@ async function run() {
     const before = read(previousFindings);
     signatures = regressed.map(({ signature }) => {
       const finding = current.findings.find((f) => f.signature === signature);
-      const cells = finding.occurrences.map(({ route, width }) => ({ route, width }));
+      const cells = finding.occurrences.map(({ route, source_route, width }) => ({ route, source_route, width }));
       return { signature, cells, before: occurrences(before.findings.find((f) => f.signature === signature), cells), after: occurrences(finding, cells) };
     });
     const engineClone = path.resolve(args[engine]);
@@ -114,7 +115,7 @@ async function run() {
     const git = (...cmd) => execFileSync('git', ['-C', clone, ...cmd], { encoding: 'utf8' }).trim();
     for (const sha of [prev, cur]) {
       try { git('cat-file', '-e', `${sha}^{commit}`); }
-      catch { git('fetch', '-q', '--no-write-fetch-head', 'origin', sha); }
+      catch { gitNetwork(['-C', clone, 'fetch', '-q', '--no-write-fetch-head', 'origin', sha]); }
     }
     if (git('merge-base', prev, cur) !== git('rev-parse', prev)) throw new Error('previous base is not an ancestor');
     const commits = git('log', '--first-parent', '--reverse', '--format=%H%x09%s', `${prev}..${cur}`).split('\n').filter(Boolean).filter((line) => !/\t(?:chore(?:\(release\))?:? release|release(?:\(|:| )|chore\(release\))/i.test(line)).map((line) => line.split('\t')[0]);

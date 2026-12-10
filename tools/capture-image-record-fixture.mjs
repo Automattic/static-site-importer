@@ -25,7 +25,7 @@ const server = createServer( ( request, response ) => {
 	if ( path === '/garden-logo.webp' ) { response.setHeader( 'content-type', 'image/webp' ); response.end( Buffer.from( images.original, 'base64' ) ); }
 	else if ( path === '/_next/image' || path === '/preview.webp' ) { response.setHeader( 'content-type', 'image/jpeg' ); response.end( Buffer.from( images.proxy, 'base64' ) ); }
 	else if ( path === '/site.css' ) { response.setHeader( 'content-type', 'text/css' ); response.end( `.hero { background-image: url('${ proxy( 203 ) }'); height:90px; }` ); }
-	else { response.setHeader( 'content-type', 'text/html' ); response.end( `<!doctype html><html><head><title>Image record fixture</title><link rel="icon" href="${ proxy( 67 ) }"><link rel="stylesheet" href="/site.css"></head><body><main><h1>Image record fixture</h1><a href="/garden-logo.webp" data-lightbox="garden"><img alt="Transparent garden logo" src="${ proxy( 67 ) }" srcset="${ proxy( 203 ) } 203w, ${ proxy( 67 ) } 67w"></a><div class="hero">Garden</div></main></body></html>` ); }
+	else { response.setHeader( 'content-type', 'text/html' ); response.end( `<!doctype html><html><head><title>Image record fixture</title><link rel="icon" href="${ proxy( 67 ) }"><link rel="stylesheet" href="/site.css"></head><body><main><h1>Image record fixture</h1><a href="/garden-logo.webp" data-lightbox="garden"><img alt="Transparent garden logo" width="203" height="90" src="${ proxy( 67 ) }" srcset="${ proxy( 203 ) } 203w, ${ proxy( 67 ) } 67w"></a><div class="hero">Garden</div></main></body></html>` ); }
 } );
 await new Promise( ( done ) => server.listen( 0, '127.0.0.1', done ) );
 const url = `http://127.0.0.1:${ server.address().port }/`;

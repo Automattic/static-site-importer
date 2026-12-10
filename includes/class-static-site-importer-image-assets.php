@@ -9,6 +9,8 @@
  *
  * @package StaticSiteImporter
  */
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
+
 defined( 'ABSPATH' ) || exit;
 
 /** Carries verified capture records, not URL-shaped rendition guesses. */
@@ -131,17 +133,25 @@ final class Static_Site_Importer_Image_Assets {
 			$tags = new WP_HTML_Tag_Processor( $html );
 			while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
 				$src           = (string) $tags->get_attribute( 'src' );
+				$srcset        = (string) $tags->get_attribute( 'srcset' );
 				$path          = self::reference_path( $src, $file['path'] );
+				$candidates    = SrcsetParser::urls( $srcset );
 				$same_resource = isset( $mapped[ $path ] );
-				foreach ( \Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser::urls( (string) $tags->get_attribute( 'srcset' ) ) as $candidate ) {
+				foreach ( $candidates as $candidate ) {
 					$candidate_path = self::reference_path( $candidate, $file['path'] );
 					$same_resource  = $same_resource && isset( $mapped[ $candidate_path ] ) && $mapped[ $candidate_path ]['original'] === $mapped[ $path ]['original'];
 				}
-				if ( $same_resource ) {
-					// Capture has already selected and exported the original. The
-					// destination owns responsive sizes, not captured descriptors.
+				if ( ! $same_resource ) {
+					continue;
+				}
+				if ( null !== $tags->get_attribute( 'width' ) || null !== $tags->get_attribute( 'height' ) ) {
+					// Capture has exported the original; the destination owns responsive sizes.
 					$tags->remove_attribute( 'srcset' );
 					$tags->remove_attribute( 'sizes' );
+				} elseif ( array_diff( $candidates, array( $src ) ) ) {
+					// Descriptors can set intrinsic display size without HTML dimensions.
+					// Bind every candidate through src without changing its descriptor.
+					$tags->set_attribute( 'srcset', SrcsetParser::rewrite( $srcset, static fn(): string => $src ) );
 				}
 			}
 			$updated = $tags->get_updated_html();
@@ -155,7 +165,7 @@ final class Static_Site_Importer_Image_Assets {
 		if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
 			require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 		}
-		// Capture box-tree evidence follows the document without captured descriptors.
+		// Keep capture box-tree evidence bound to the rewritten documents.
 		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $artifact['files'], $rewrites, $reader );
 		return array(
 			'artifact' => $artifact,
@@ -284,7 +294,7 @@ final class Static_Site_Importer_Image_Assets {
 				// proves capture identity; Media Library eligibility is separate.
 				return 'supported' !== ( $svg['status'] ?? '' ) || ( ( $svg['width'] ?? null ) === $original['width'] && ( $svg['height'] ?? null ) === $original['height'] );
 			}
-			$size = @getimagesizefromstring( $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid captured image bytes fail verification.
+			$size = self::raster_image_size( $bytes );
 			return is_array( $size ) && $size[0] === $original['width'] && $size[1] === $original['height'] && $size['mime'] === $original['content_type'] && ( ! $original['alpha'] || 'image/jpeg' !== $original['content_type'] );
 		}
 		$sniffed = match ( self::kind( $record ) ) {
@@ -296,6 +306,15 @@ final class Static_Site_Importer_Image_Assets {
 		// Response headers and extensions are not evidence; the declared MIME must
 		// match what the bytes themselves announce.
 		return $sniffed === $original['content_type'];
+	}
+
+	/**
+	 * Inspect raster image headers without decoding pixel data.
+	 *
+	 * @return array{0:int,1:int,2:int,3:string,mime:string,bits?:int,channels?:int}|false
+	 */
+	public static function raster_image_size( string $bytes ): array|false {
+		return @getimagesizefromstring( $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid captured image bytes fail inspection.
 	}
 
 	/** Refusal reason for intact recorded artwork, or null when attachment-eligible. */

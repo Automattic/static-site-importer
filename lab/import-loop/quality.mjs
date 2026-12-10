@@ -17,10 +17,22 @@
 // Performance limits sit just past the frozen corpus (calibrate.mjs --corpus).
 // Across 63 routes of agency, bizcasual, bolt-lumen, sdnunca, base44-imb and
 // lovable-apex, an imported page weighs 0.8-2.11 times its captured source page
-// (p50 1.18, p90 1.43). Across 35 import receipts of the same sites, an import
-// takes 0.5-25 s of wall time per page (p50 about 3 s); the slowest are loaded
-// Lab runs, so the limit covers that noise.
-export const QUALITY = { min_blocks: 25, groups_per_leaf: 1.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1, page_weight_ratio: 2.5, import_ms_per_page: 30_000 };
+// (p50 1.18, p90 1.43).
+//
+// Import budgets are the hosted importer's limits (#3825): a site that takes
+// longer, a page that compiles longer or a run that peaks higher fails there,
+// whatever its per-page average.
+export const QUALITY = {
+  min_blocks: 25, groups_per_leaf: 1.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1, page_weight_ratio: 2.5,
+  // The hosted deadline is one hour; Lab Studio PHP runs slower per core, so 50 minutes is conservative.
+  import_wall_ms: 50 * 60_000,
+  // The hosted importer's per-request budget for compiling one page.
+  page_compile_ms: 60_000,
+  // A hosted import process past 1 GiB runs out of memory.
+  peak_memory_bytes: 1024 ** 3,
+  // One compose step past five minutes takes a tenth of the import budget: one bounded fix each.
+  compose_step_ms: 300_000,
+};
 
 // The stylesheets a rendered page loads, as `{ href, id, bytes }`: a theme
 // stylesheet file or a non-core inline <style> counts toward the theme's CSS.

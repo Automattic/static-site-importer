@@ -22,29 +22,38 @@ process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${e
 const pass = path.join(args.runs, `${args.slug}-p${args.iteration}`);
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const occurrences = (f) => f.occurrences.reduce((n, o) => n + (o.evidence?.count ?? 1), 0);
+// A new launch can reuse a slug and iteration; ignore another instance's records.
+const phaseRecord = (suffix) => {
+  const record = read(`${pass}-${suffix}.json`);
+  if (record?.instance !== args.instance) return null;
+  const { instance, ...evidence } = record;
+  return evidence;
+};
+const phaseTiming = Object.fromEntries(['capture', 'import'].map((phase) => [phase, phaseRecord(`${phase}-timing`)]));
+const budgetExceeded = phaseRecord('capture-budget') ?? phaseRecord('import-budget');
 const blockers = (findings) => findings && Object.fromEntries(findings.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, occurrences(f)]));
 
 const board = path.join(args.runs, `${args.slug}-scoreboard.jsonl`);
 const previous = fs.existsSync(board) ? fs.readFileSync(board, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).findLast((l) => l.blockers) ?? null : null;
 // A pass whose evaluate could not measure everything (evaluate.mjs fails the
 // step) has no counts: its partial findings would read as blockers fixed.
-const evaluated = read(`${pass}-eval/findings.json`);
+const evaluated = budgetExceeded ? null : read(`${pass}-eval/findings.json`);
 const incomplete = evaluated ? [...new Set(unmeasuredFindings(evaluated.findings).map((f) => f.check))] : [];
 const now = incomplete.length ? null : blockers(evaluated);
-const triage = read(`${pass}-triage/triage.json`);
+const triage = budgetExceeded ? null : read(`${pass}-triage/triage.json`);
 // A deterministic import failure the import_failed step routed (import-failure.mjs):
 // the supervisor waits on its issue.
-const importFailed = read(`${pass}-import-failure/import-failed.json`);
+const importFailed = budgetExceeded ? null : read(`${pass}-import-failure/import-failed.json`);
 // One confirm per Cook and one for the issues no Cook worked: each wrote its
 // verdicts and merges under the pass's confirm directory.
-const confirms = fs.existsSync(`${pass}-confirm`) ? fs.readdirSync(`${pass}-confirm`).map((dir) => read(`${pass}-confirm/${dir}/confirm.json`)).filter(Boolean) : [];
+const confirms = !budgetExceeded && fs.existsSync(`${pass}-confirm`) ? fs.readdirSync(`${pass}-confirm`).map((dir) => read(`${pass}-confirm/${dir}/confirm.json`)).filter(Boolean) : [];
 const confirm = confirms.length ? { confirmed: confirms.flatMap((c) => c.confirmed), refuted: confirms.flatMap((c) => c.refuted) } : null;
 
 // Each Homeboy read is bounded so a slow diagnosis costs the scoreboard one
 // field, never the step: a score that outlives its step timeout ends the chain.
 const HOMEBOY_READ_MS = 90_000;
 let run = null;
-try { run = JSON.parse(execFileSync('homeboy', ['runs', 'show', args.instance], { encoding: 'utf8', maxBuffer: 256 << 20, timeout: HOMEBOY_READ_MS })).data; } catch { /* recorded as null */ }
+try { run = JSON.parse(execFileSync('homeboy', ['runs', 'show', args.instance, '--format', 'json'], { encoding: 'utf8', maxBuffer: 256 << 20, timeout: HOMEBOY_READ_MS })).data; } catch { /* recorded as null */ }
 // How each Cook ended, from Homeboy's settled outcome (`agent-task status`
 // `terminal_outcome`): a published PR the gate did not refuse is the only
 // success; a refused gate (a draft PR included) is gate_failed; no change or a
@@ -85,7 +94,7 @@ const explain = (runId, outcome) => {
 const COOK_PHASES = ['schedule', 'stage.dependency_hydration', 'provider', 'gate', 'gate.replay', 'terminal.decision', 'promote', 'publish.aggregate'];
 const ms = (a, b) => (a && b ? Math.max(0, Date.parse(b) - Date.parse(a)) : null);
 const timing = (outer) => {
-  const final = outer?.cook?.run_id ? homeboy('runs', 'show', outer.cook.run_id)?.payload?.run : null;
+  const final = outer?.cook?.run_id ? homeboy('runs', 'show', outer.cook.run_id, '--format', 'json')?.payload?.run : null;
   const phases = Object.fromEntries((final?.resources?.phases || []).filter((p) => COOK_PHASES.includes(p.phase)).map((p) => [p.phase, Math.round(p.wall_ms / 6000) / 10]));
   return {
     minutes: Math.round((ms(outer?.started_at, outer?.finished_at) ?? 0) / 6000) / 10 || null,
@@ -102,7 +111,7 @@ const cooks = (run?.steps?.cook?.items || []).map((item, n) => {
   const cook = { issue: queued?.issue_url ?? null, signature: queued?.signature ?? null, ...(queued?.target ? { target: queued.target, target_route: queued.target_route ?? null } : {}), outcome: item.outcome ?? item.phase };
   if (!item.run_id) return cook;
   const terminal = homeboy('agent-task', 'status', item.run_id)?.terminal_outcome ?? null;
-  const outer = homeboy('runs', 'show', item.run_id)?.payload?.run ?? null;
+  const outer = homeboy('runs', 'show', item.run_id, '--format', 'json')?.payload?.run ?? null;
   // Cook refuses before dispatch when the repro passes on base: the gate's
   // fresh capture did not show the finding, so it is intermittent, not a
   // Homeboy mechanics failure.
@@ -141,6 +150,8 @@ const line = {
   cook_failures: cooks.filter((c) => c.failure).reduce((m, c) => ({ ...m, [c.failure]: (m[c.failure] || 0) + 1 }), {}),
   // What this pass cost, as Homeboy reports it (cost.mjs).
   cost: passCost(run, cooks),
+  phase_timing: phaseTiming,
+  ...(budgetExceeded ? { step_budget_exceeded: budgetExceeded } : {}),
   tools: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   confirmed: confirm?.confirmed?.map((c) => c.pr) ?? null,
   refuted: confirm?.refuted?.map((c) => c.pr) ?? null,
@@ -172,7 +183,7 @@ fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [
   '',
   `${evaluated?.url ?? triage?.url ?? ''} · ${line.at} · tools ${line.tools.slice(0, 12)} · ${line.minutes ?? '?'} min this pass · merged ${merged.length ? merged.join(' ') : 'none'}`,
   '',
-  importFailed ? `Import failed deterministically: ${importFailed.subject}. Tracked at ${importFailed.issue_url ?? 'untracked'} (${importFailed.owner_repo}${importFailed.bisect?.culprit ? `; the ${importFailed.bisect.culprit.axis} change reproduces it` : `; bisect ${importFailed.bisect?.status}`}). The supervisor waits on that issue.` : line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.idle ? `Idle, stopped: nothing to Cook, judge or land. The supervisor relaunches the site when a tracked pull request head, the loop tools, a trunk the import depends on or an exception changes.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${line.excepted.join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
+  budgetExceeded ? `step_budget_exceeded: ${budgetExceeded.phase} stopped after ${budgetExceeded.elapsed_seconds.toFixed(1)} seconds (budget ${budgetExceeded.budget_seconds}s). Review the phase budget before relaunching.` : importFailed ? `Import failed deterministically: ${importFailed.subject}. Tracked at ${importFailed.issue_url ?? 'untracked'} (${importFailed.owner_repo}${importFailed.bisect?.culprit ? `; the ${importFailed.bisect.culprit.axis} change reproduces it` : `; bisect ${importFailed.bisect?.status}`}). The supervisor waits on that issue.` : line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.idle ? `Idle, stopped: nothing to Cook, judge or land. The supervisor relaunches the site when a tracked pull request head, the loop tools, a trunk the import depends on or an exception changes.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${line.excepted.join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
   '',
 ].join('\n'));
 const delta = previous?.occurrences != null && line.occurrences != null ? ` (${line.occurrences - previous.occurrences >= 0 ? '+' : ''}${line.occurrences - previous.occurrences})` : '';
@@ -180,7 +191,7 @@ console.error(`[score] ${args.slug} pass ${line.iteration}: ${line.blocker_count
 // What the chain's stop_unchanged compares: this pass's blockers (count and
 // excess past their limits) and what it merged. A pass that merges a fix is
 // progress the next pass's evaluation has yet to see.
-const findings = read(`${pass}-eval/findings.json`);
+const findings = evaluated;
 const toolsProgress = (triage?.tracked || []).filter((item) => item.lane === 'tools' && item.tools_check?.verdict.pass).map((item) => `tools:${item.signature}:${item.tools_check.head}`).sort();
 const progress = findings ? [...findings.findings.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${occurrences(f)}:${excess(f)}`).sort(), ...toolsProgress, ...merged.map((m) => `merged:${m}`)] : null;
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify({ blocker_count: line.blocker_count, occurrences: line.occurrences, merged: merged.length, minutes: line.minutes, board, progress }));

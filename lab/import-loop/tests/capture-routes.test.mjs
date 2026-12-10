@@ -3,20 +3,176 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
+import { readCaptureHtml } from '../capture-includes.mjs';
+import { issueEffects } from '../triage-issues.mjs';
+import { importedSourceRoutes } from '../site-metadata.mjs';
 
-test('routes come from the capture receipt for directory and file sites', () => {
+test('capture and import retry failures but stop the pass on a budget overrun', (t) => {
+  const loopDir = fileURLToPath(new URL('../', import.meta.url));
+  const { inputs, steps } = JSON.parse(fs.readFileSync(path.join(loopDir, 'loop.json')));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-budget-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pass = path.join(dir, 'site-p1');
+  const capture = path.join(dir, 'capture');
+  fs.mkdirSync(capture);
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ routes: [{}, {}, {}] }));
+  const output = path.join(dir, 'output.json');
+  const run = (phase, command, rate = '0') => spawnSync(process.execPath, [path.join(loopDir, 'step-budget.mjs'), phase, pass, capture, '100ms', rate, '0', 'bash', '-c', command], {
+    encoding: 'utf8', env: { ...process.env, HOMEBOY_WORKFLOW_INSTANCE: 'wf-test', HOMEBOY_STEP_OUTPUT: output }, timeout: 8000,
+  });
+  for (const phase of ['capture', 'import']) {
+    const step = steps.find(({ id }) => id === phase);
+    assert.equal(inputs[`${phase}_budget`].default, '60m');
+    assert.ok(step.exec.args.includes(`{{inputs.${phase}_budget}}`));
+    assert.deepEqual(step.retry.on, ['failed']);
+    const failed = run(phase, 'exit 1');
+    assert.equal(failed.status, 1, failed.stderr); // Homeboy retries this.
+    const timed = run(phase, 'sleep 10');
+    assert.equal(timed.status, 0, timed.stderr); // Settled outcome, not a retryable failure.
+    const record = JSON.parse(fs.readFileSync(output));
+    assert.equal(record.code, 'step_budget_exceeded');
+    assert.equal(record.phase, phase);
+    assert.ok(record.elapsed_seconds >= 0.09);
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${pass}-${phase}-budget.json`)), { ...record, instance: 'wf-test' });
+    const downstream = steps.filter(({ when }) => when?.step === phase);
+    assert.deepEqual(downstream.map(({ id }) => id), phase === 'capture' ? ['import'] : ['import_failed', 'evaluate']);
+    for (const { when } of downstream) assert.notEqual(record[when.output.slice(1)], when.equals);
+  }
+  const imported = run('import', 'echo \'{"imported":true}\' > "$HOMEBOY_STEP_OUTPUT"', '1');
+  assert.equal(imported.status, 0, imported.stderr);
+  const result = JSON.parse(fs.readFileSync(output));
+  assert.equal(result.imported, true);
+  assert.equal(result.timing.budget_seconds, 3);
+  assert.equal(result.timing.routes, 3);
+  assert.equal(result.timing.seconds_per_route, result.timing.elapsed_seconds / 3);
+});
+
+test('capture includes stop after eight levels and preserve unresolved markers', (t) => {
+  const website = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-includes-'));
+  t.after(() => fs.rmSync(website, { recursive: true, force: true }));
+  const include = (href) => `<!--#include virtual="${href}" -->`;
+  const page = path.join(website, 'index.html');
+  const unresolved = include('/missing.html') + include('https://other.example/part.html');
+  fs.mkdirSync(path.join(website, 'parts'));
+  fs.writeFileSync(page, include('/parts/1.html') + unresolved);
+  for (let n = 1; n <= 9; n++) fs.writeFileSync(path.join(website, 'parts', `${n}.html`), `[${n}]` + include(`${n + 1}.html`));
+  assert.equal(readCaptureHtml(website, page), '[1][2][3][4][5][6][7][8]' + include('9.html') + unresolved);
+});
+
+test('routes come from the capture receipt for directory and file sites', (t) => {
   for (const [paths, routes] of [
     [['website/index.html', 'website/privacy-policy/index.html', 'website/about/index.html'], ['/', '/about/', '/privacy-policy/']],
     [['website/index.html', 'website/store.html', 'website/about.html', 'website/products.html'], ['/', '/about.html', '/products.html', '/store.html']],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-routes-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    for (const file of paths) {
+      const document = path.join(root, file);
+      fs.mkdirSync(path.dirname(document), { recursive: true });
+      fs.writeFileSync(document, '');
+    }
     fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify({ routes: paths.map((p) => ({ path: p })) }));
     assert.deepEqual(captureRoutes(root), routes);
     // Each route reads back the document it was captured from.
     assert.deepEqual(captureRoutes(root).map((route) => path.relative(root, routeDocument(path.join(root, 'website'), route))).sort(), [...paths].sort());
   }
+});
+
+test('triage inlines a finding’s source route when WordPress changes the slug', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-triage-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  const source_route = '/%C3%A0-propos/';
+  const document = path.join(capture, 'website', source_route, 'index.html');
+  const html = '<h1>À propos</h1>';
+  fs.mkdirSync(path.dirname(document), { recursive: true });
+  fs.writeFileSync(document, html);
+  const here = path.join(root, 'loop');
+  fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
+  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  // Triage should complete even when the page predicate cannot reproduce the finding.
+  fs.writeFileSync(path.join(here, 'predicates', 'non_core_block.mjs'), 'process.exit(1);');
+  const work = path.join(root, 'triage');
+  const { reduceAndFile } = issueEffects({ here, args: { work }, result: { site: root }, repos: { 'blocks-engine': { predicate_root: true } }, transformer: root, reimport: { capture } });
+  const permalink = new URL('/a-propos/', 'https://example.test');
+  const receipt = { skipped_targets: [{ source_path: 'website/blog/tags/audit/index.html', route: '/blog/tags/audit', reason: 'native_taxonomy_archive', wordpress_route: '/tag/audit/' }] };
+  const routes = importedSourceRoutes([{ source_path: path.relative(capture, document), materialized_post_id: 17 }], { posts: { 17: { permalink: permalink.href } } }, receipt);
+  const route = permalink.pathname;
+  assert.equal(routes.get(route), source_route);
+  assert.equal(routes.get('/tag/audit/'), '/blog/tags/audit/');
+  const finding = { signature: 'accented-route', check: 'non_core_block', owner_repo: 'blocks-engine', occurrences: [{ route, source_route: routes.get(route) }] };
+  assert.deepEqual(await reduceAndFile([finding]), [{ status: 'untracked', reason: 'predicate does not reproduce on the captured page' }]);
+  const pages = path.join(work, 'pages');
+  assert.deepEqual(fs.readdirSync(pages).map((file) => fs.readFileSync(path.join(pages, file), 'utf8')), [html]);
+  const [missing] = await reduceAndFile([{ ...finding, occurrences: [{ route: '/missing/' }] }]);
+  assert.equal(missing.status, 'untracked');
+  assert.match(missing.reason, /no capture document.*\/missing\//);
+});
+
+test('reduceAndFile reduces findings concurrently and files the same results in input order', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-reduction-pool-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(capture, 'website'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'website', 'index.html'), '<p>Keep me</p>');
+  const here = path.join(root, 'loop');
+  fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
+  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  fs.writeFileSync(path.join(here, 'predicates', 'delayed.mjs'), `
+    import fs from 'node:fs';
+    import { setTimeout } from 'node:timers/promises';
+    await setTimeout(45);
+    process.exit(fs.readFileSync(process.argv[3], 'utf8').includes('<p>') ? 0 : 1);
+  `);
+  fs.writeFileSync(path.join(root, 'reduce-finding.mjs'), `
+    import { parseArgs, runCli } from ${JSON.stringify(new URL('../../reduce-finding.mjs', import.meta.url).href)};
+    await runCli(parseArgs(process.argv.slice(2)));
+  `);
+  // Issue bodies record the reducer checkout's commit.
+  execFileSync('git', ['init', '-q', root]);
+  execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'Fixture']);
+
+  const findings = Array.from({ length: 6 }, (_, index) => ({
+    signature: `finding-${index}`, subject: `subject-${index}`, check: 'delayed', stage: 'editability',
+    owner_repo: 'engine', occurrences: [{ route: '/', evidence: {} }],
+  }));
+  const measure = async (width) => {
+    process.env.IMPORT_LOOP_REDUCTION_CONCURRENCY = String(width);
+    const work = path.join(root, `work-${width}`);
+    const filed = [];
+    const { reduceAndFile } = issueEffects({ here, args: { work }, result: { site: root }, repos: { engine: { predicate_root: true, github: 'owner/engine' } }, transformer: root, reimport: { capture }, trunk: 'test-trunk', log() {},
+      run(_resource, _action, ...args) {
+        const file = args.at(-1);
+        filed.push({ signature: path.basename(path.dirname(file)), body: fs.readFileSync(file, 'utf8') });
+        return `issue/${filed.length}`;
+      },
+    });
+    const start = performance.now();
+    const entries = await reduceAndFile([...findings, findings[0]]);
+    const elapsed = performance.now() - start;
+    const results = entries.map(({ reduced, ...entry }) => ({ ...entry, html: fs.readFileSync(reduced, 'utf8'), reduction: JSON.parse(fs.readFileSync(path.join(path.dirname(reduced), 'reduction.json'), 'utf8')) }));
+    return { elapsed, filed, results };
+  };
+  const env = { ...process.env };
+  t.after(() => {
+    for (const name of ['IMPORT_LOOP_REDUCTION_CONCURRENCY', 'REDUCE_FINDING_CANDIDATE_CONCURRENCY']) {
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    }
+  });
+  process.env.REDUCE_FINDING_CANDIDATE_CONCURRENCY = '1';
+  const serial = await measure(1);
+  const pooled = await measure(3);
+  assert.ok(pooled.elapsed < serial.elapsed * 0.7, `pool: ${pooled.elapsed} ms; serial: ${serial.elapsed} ms`);
+  assert.deepEqual(pooled.results, serial.results);
+  assert.deepEqual(pooled.filed, serial.filed);
+  assert.deepEqual(pooled.filed.map(({ signature }) => signature), findings.map(({ signature }) => signature));
+  assert.equal(pooled.results.at(-1).filed, false);
+  assert.ok(pooled.results.every(({ reduction }) => reduction.signature.check === 'delayed'));
 });
 
 test('template sampling advises only for members with a captured representative', () => {
@@ -46,6 +202,19 @@ test('template sampling advises only for members with a captured representative'
   const aliased = { ...receipt, routes: receipt.routes.map((row) => (row.url === home ? { ...row, url: alias } : row)), duplicateRoutes: [{ url: home, canonicalUrl: alias, path: 'website/index.html' }] };
   assert.deepEqual(captureCoverageFindings(aliased, groups).map(({ check }) => check), ['capture_routes_uncompared']);
   const dangling = { ...aliased, routes: aliased.routes.filter(({ url }) => url !== alias) };
+
+  // A derived member the capture holds as a redirect alias of its representative
+  // is held, not omitted (olhonaescolha.blogspot.com, #3979).
+  const derivedAlias = { ...receipt,
+    routes: receipt.routes.filter(({ url }) => url !== second),
+    duplicateRoutes: [{ url: second, canonicalUrl: first, path: 'website/post/first/index.html' }] };
+  const derivedAliasFindings = captureCoverageFindings(derivedAlias, groups);
+  assert.deepEqual(derivedAliasFindings.map(({ check }) => check), ['capture_routes_uncompared']);
+  assert.deepEqual(derivedAliasFindings[0].evidence.routes.map(({ url, status }) => [url, status]), [[second, 'derived'], [third, 'omitted']]);
+  // The alias counts only while its canonical route was captured.
+  const failedCanonical = { ...derivedAlias, discoveryDiagnostics: [...derivedAlias.discoveryDiagnostics, { code: 'route_capture_failed', url: first, reason: 'Navigation timed out' }] };
+  const failedCanonicalOmitted = captureCoverageFindings(failedCanonical, groups).find(({ check }) => check === 'capture_routes_omitted');
+  assert.ok(failedCanonicalOmitted.evidence.routes.some(({ url }) => url === second));
   assert.deepEqual(captureCoverageFindings(dangling, groups).find(({ check }) => check === 'capture_routes_omitted').evidence.template_groups, ['template-1']);
 
   const failed = { ...receipt, discoveryDiagnostics: [...receipt.discoveryDiagnostics,
@@ -119,7 +288,7 @@ test('a route the compare declares but the portable site lost is unexported', ()
   assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url, ['https://site.example/menu/']), []);
 });
 
-test('a reference whose form controls differ from the exported page is drift; renumbered ids and capture dialog and listbox panels are not', () => {
+test('a reference whose form controls differ from the exported page is drift; renumbered ids, capture dialog and listbox panels and closed dialogs are not', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-drift-'));
   const form = (...fields) => `<form>${fields.join('')}<input type="hidden" name="t"></form><script>"<select>"</script>`;
   const pages = {
@@ -127,6 +296,8 @@ test('a reference whose form controls differ from the exported page is drift; re
     contact: [form('<input id="email" type="email">'), form('<input id="n9" type="email">')],
     consent: [form('<input type="checkbox">'), form('<input type="checkbox">') + '<div hidden data-blocks-engine-capture-dialog-panel="x"><div><input type="checkbox"></div></div>'],
     phone: [form('<input type="text">'), form('<button type="button" aria-haspopup="listbox" data-blocks-engine-capture-listbox-trigger="0">+1</button><div hidden data-blocks-engine-capture-listbox-panel="0"><input type="text" role="combobox"><div role="option">+1</div></div>', '<input type="text">')],
+    search: [form('<input type="email">') + '<dialog><input type="search"></dialog>', form('<input type="email">') + '<button aria-haspopup="dialog">Search</button><div hidden data-blocks-engine-capture-dialog-panel="x"><dialog open><input type="search"></dialog></div><dialog><select></select></dialog>'],
+    newsletter: [form('<input type="email">') + '<dialog open><input type="checkbox"></dialog>', form('<input type="email">')],
   };
   fs.mkdirSync(path.join(root, 'reference'));
   const entries = [];
@@ -138,7 +309,10 @@ test('a reference whose form controls differ from the exported page is drift; re
   }
   fs.writeFileSync(path.join(root, 'fidelity-reference.json'), JSON.stringify({ entries }));
   fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify({ routes: Object.keys(pages).map((route) => ({ path: `website/${route}/index.html` })) }));
-  assert.deepEqual(referenceDrift(root, 'https://spa.example/'), [{ route: '/booking/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/booking.html', missing: { select: 1 }, extra: {} } }]);
+  assert.deepEqual(referenceDrift(root, 'https://spa.example/'), [
+    { route: '/booking/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/booking.html', missing: { select: 1 }, extra: {} } },
+    { route: '/newsletter/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/newsletter.html', missing: { 'input[type=checkbox]': 1 }, extra: {} } },
+  ]);
 });
 
 test('a reference image painted from a rendition the export does not reference is drift', () => {
@@ -148,7 +322,8 @@ test('a reference image painted from a rendition the export does not reference i
   write('resources/w348.webp', 'small'); write('resources/w379.webp', 'large');
   write('website/media/photo-4.webp', 'large');
   write('website/manifest.json', JSON.stringify({ resources: { [cdn(348)]: { path: 'resources/w348.webp' }, [cdn(379)]: { path: 'resources/w379.webp' } } }));
-  write('website/booking/index.html', '<img src="/media/photo-4.webp" srcset="/media/photo-4.webp 1x">');
+  write('website/booking/index.html', '<!--#include virtual="../parts/header.html" -->');
+  write('website/parts/header.html', '<img src="/media/photo-4.webp" srcset="/media/photo-4.webp 1x">');
   write('reference/390.html', `<img src="${cdn(348)}">`);
   write('reference/1440.html', `<img src="${cdn(379)}">`);
   write('fidelity-reference.json', JSON.stringify({ entries: [390, 1440].map((viewport) => ({ route: '/booking/', viewport, document: { path: `reference/${viewport}.html` } })) }));
@@ -161,17 +336,25 @@ test('an export with one document per device counts only the document the refere
   const visibility = `<style>[data-blocks-engine-capture-device-document]{display:none!important}html:not([data-blocks-engine-capture-selected-document]) [data-blocks-engine-capture-device-document="desktop"]{display:contents!important}${show('desktop', 'desktop')}${show('mobile', 'mobile')}${show('tablet', 'desktop')}</style>`;
   const form = (...fields) => `<form><input type="text"><input type="email"><textarea></textarea>${fields.join('')}</form>`;
   const copy = (device, ...fields) => `<div data-blocks-engine-capture-device-document="${device}">${form(...fields)}</div>`;
-  for (const [name, exported, profile, reference, drift] of [
-    ['one copy per device', visibility + copy('desktop') + copy('mobile'), 'mobile', form(), null],
-    ['tablet shown the desktop copy', visibility + copy('desktop') + copy('mobile', '<select></select>'), 'tablet', form(), null],
-    ['no device documents', form() + form(), 'mobile', form(), { missing: {}, extra: { 'input[type=text]': 1, 'input[type=email]': 1, textarea: 1 } }],
-    ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), 'mobile', form(), { missing: {}, extra: { select: 1 } }],
+  const search = '<form><input type="search"></form>';
+  const assembly = (device) => `<div class="data-blocks-engine-capture-${device}-document" data-blocks-engine-capture-document-scope>${search}</div>`;
+  const phone = [[390, 'mobile']];
+  const contact = '<form><input type="text"></form>';
+  for (const [name, exported, profiles, reference, drift, parts = {}] of [
+    ['one copy per device', visibility + copy('desktop') + copy('mobile'), phone, form(), null],
+    ['tablet shown the desktop copy', visibility + copy('desktop') + copy('mobile', '<select></select>'), [[390, 'tablet']], form(), null],
+    ['no device documents', form() + form(), phone, form(), { missing: {}, extra: { 'input[type=text]': 1, 'input[type=email]': 1, textarea: 1 } }],
+    ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
+    ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
+    ['responsive assembly without a mobile document at phone and desktop widths', assembly('desktop'), [...phone, [1440, 'desktop']], search, null],
+    ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));
     const write = (file, body) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), body); };
     write('website/contact/index.html', exported);
+    for (const [file, html] of Object.entries(parts)) write(`website/${file}`, html);
     write('reference/contact.html', reference);
-    write('fidelity-reference.json', JSON.stringify({ entries: [{ route: '/contact/', viewport: 390, profile, document: { path: 'reference/contact.html' } }] }));
+    write('fidelity-reference.json', JSON.stringify({ entries: profiles.map(([viewport, profile]) => ({ route: '/contact/', viewport, profile, document: { path: 'reference/contact.html' } })) }));
     write('capture-receipt.json', JSON.stringify({ routes: [{ path: 'website/contact/index.html' }] }));
     assert.deepEqual(referenceDrift(root, 'https://spa.example/'), drift ? [{ route: '/contact/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/contact.html', ...drift } }] : [], name);
   }

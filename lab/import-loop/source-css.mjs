@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'parse5';
+import { routeDocument } from './lib.mjs';
+import { readCaptureHtml } from './capture-includes.mjs';
 import { themeCss, QUALITY } from './quality.mjs';
 
 export function sourceCss(capture, route) {
@@ -17,13 +19,8 @@ export function sourceCss(capture, route) {
   };
   try {
     const base = new URL(route, 'https://capture.invalid');
-    let file = local(base.href, base);
-    if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
-    // Captures can factor shared chrome into server-side includes.
-    const include = (file, depth = 0) => fs.readFileSync(file, 'utf8').replace(/<!--#include\s+virtual=["']([^"']+)["']\s*-->/gi, (_, href) => {
-      if (depth >= 8) throw new Error('Recursive capture include');
-      return include(local(href, new URL(path.relative(root, file), 'https://capture.invalid/')), depth + 1);
-    });
+    const file = routeDocument(root, base.pathname);
+    if (!file) return unmeasured;
     const sheets = [];
     const visit = (node) => {
       const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
@@ -33,7 +30,7 @@ export function sourceCss(capture, route) {
       }
       for (const child of node.childNodes || []) visit(child);
     };
-    visit(parse(include(file)));
+    visit(parse(readCaptureHtml(root, file)));
     if (!sheets.length) return unmeasured;
     // All source styles count, including vendor CSS. Mapping them to inline
     // entries avoids the WordPress-only ownership filter in themeCss.

@@ -8,10 +8,17 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Static_Site_Importer_Jetpack_Form_Descriptor {
+
+	/** A wrapped control's placement in its source container, which its field wrapper takes. */
+	private const FIELD_WRAPPER_ITEM_PROPERTIES = array( 'align_self', 'justify_self', 'order', 'flex', 'flex_basis', 'flex_grow' );
+
 	/**
 	 * Editor `::placeholder` resets: Jetpack's editor placeholder styles yield to
 	 * the browser default under the authored control chrome.
 	 */
+	/** Paint-visibility facts the producer reports on a label or required-marker role. */
+	private const LABEL_PAINT_PROPERTIES = array( 'visibility' );
+
 	private const EDITOR_PLACEHOLDER_RESETS = array(
 		'color'   => 'revert',
 		'opacity' => 'revert',
@@ -247,7 +254,28 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						'forced'       => array( 'line-height' => 'normal' ),
 					);
 				}
+				// Jetpack renders a text-like control inside its field wrapper,
+				// which stands where the source control stood. The wrapper is the
+				// item of the source container, so the control's placement there
+				// belongs on it; otherwise the wrapper keeps Jetpack's full-row
+				// `flex: 1 1 100%` and `width: 100%`, and pushes its siblings to
+				// the row's end. An auto width fills a block or grid line as that
+				// percentage did, and sizes a flex item to its control.
+				$field_wrapper = 'control' === $destination['part'] && '' === $inner_suffix;
+				if ( $field_wrapper ) {
+					$destination['properties'] = array_values( array_diff( $properties, self::FIELD_WRAPPER_ITEM_PROPERTIES ) );
+				}
 				$destinations[] = $destination;
+				if ( $field_wrapper ) {
+					$destinations[] = array(
+						'part'       => 'field_wrapper_item',
+						'role'       => 'control',
+						// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
+						'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
+						'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
+						'resets'     => array( 'width' => 'auto' ),
+					);
+				}
 				if ( $core_button && $has_caption ) {
 					// The caption span keeps its source classes, so a source rule
 					// that paints the label (Wix's `.mu5PoX .OR4Nv8{color:rgb(var(--txt))}`)
@@ -330,6 +358,16 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'font-weight' => 'inherit',
 				),
 			);
+			// A source label hidden by its paint (`visibility:hidden`) stays
+			// unpainted on the front end, with the marker inside it. The editor
+			// keeps the label visible so its text stays editable.
+			$destinations[] = array(
+				'part'       => $choice_box ? 'choice_label_visibility' : 'label_visibility',
+				'role'       => 'label',
+				'selector'   => '.' . $scope . ' .' . $label_class . ( $choice_box ? ' > label' : '' ),
+				'properties' => self::LABEL_PAINT_PROPERTIES,
+				'editor'     => array( 'drop' => true ),
+			);
 			if ( $wrapping_label && ! $choice_box ) {
 				// A source label that wraps its control is the whole field box, and
 				// the rebuilt field row already spaces that box. Its block margin
@@ -384,6 +422,15 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'margin-right' => '0',
 				),
 				'priority'   => 'important',
+			);
+			// A marker that declares its own visibility inside a hidden label.
+			$destinations[] = array(
+				'part'       => $choice_box ? 'choice_required_marker_visibility' : 'required_marker_visibility',
+				'role'       => 'required_marker',
+				'selector'   => '.' . $scope . ' .' . $label_class . ( $choice_box ? ' > label' : '' ) . ' > .grunion-label-required',
+				'properties' => self::LABEL_PAINT_PROPERTIES,
+				'priority'   => 'important',
+				'editor'     => array( 'drop' => true ),
 			);
 		}
 
@@ -517,6 +564,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			'checkbox_layout'           => array( 'retarget' => array( '-wrap .contact-form__checkbox-wrap', ' > .wp-block-jetpack-option' ) ),
 			'sibling_stacked'           => array( 'placeholder' => $placeholder ),
 			'control_container'         => array(),
+			// The editor field block is the item of the source container there,
+			// as the front-end field wrapper is.
+			'field_wrapper_item'        => array( 'retarget' => array( '-wrap', '' ) ),
 			// The editor option block carries the control hook on its wrapper,
 			// around the native checkbox. Jetpack's editor nudges that checkbox
 			// down (`translateY(0.15em)`), which its front end does only for

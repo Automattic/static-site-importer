@@ -1,0 +1,172 @@
+// Exercise acceptance scope with real HTTP responses and frozen compare cells.
+// A tiny fixture site (tests/fixtures/changed-routes) is served locally, once as
+// the base import and once as each candidate, on different ports with fresh
+// nonces and cache-busting tokens on every request.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
+import { parityCellReports, WIDTHS } from '../checks.mjs';
+import { findingSignature } from '../lib.mjs';
+import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
+import { importedSourceRoutes } from '../site-metadata.mjs';
+import { cookGateEffects } from '../triage-gate.mjs';
+
+const fixtures = new URL('./fixtures/changed-routes/', import.meta.url).pathname;
+const tag = '/blog/tags/cam%C3%A9ra/';
+const routes = ['/', '/about/', tag, '/contact/'];
+const receipt = { skipped_targets: [{ wordpress_route: '/tag/camera/', source_path: 'website/blog/tags/cam%C3%A9ra/index.html' }] };
+const mapping = new Map([...importedSourceRoutes([], {}, receipt)].map(([permalink, route]) => [route, permalink]));
+
+// Serves `site` with `overlay` files on top.
+async function serve(t, { overlay = null } = {}) {
+  const server = http.createServer((request, response) => {
+    const pathname = new URL(request.url, 'http://x').pathname;
+    const file = [overlay, 'site'].filter(Boolean).map((dir) => path.join(fixtures, dir, pathname.endsWith('/') ? `${pathname}index.html` : pathname)).find((f) => fs.existsSync(f));
+    if (!file) { response.writeHead(404).end('not found'); return; }
+    const origin = `http://${request.headers.host}`;
+    let body = fs.readFileSync(file);
+    if (file.endsWith('.html')) {
+      body = body.toString('utf8').replaceAll('__ORIGIN_JSON__', origin.replace(/\//g, '\\/')).replaceAll('__ORIGIN__', origin)
+        .replaceAll('__NONCE__', randomBytes(5).toString('hex')).replaceAll('__TIME__', String(Date.now() + Math.random()).replace('.', ''))
+        .replaceAll('__JWT__', randomBytes(16).toString('base64url'));
+    }
+    response.writeHead(200, { 'content-type': file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html' }).end(body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}/`;
+}
+
+// Compare cells and the findings measureImport reports for them (checks.mjs).
+const cell = (route, width, failures = []) => ({ route, width, scores: [{ state: 'baseline', profile: 'desktop', viewport: width, pass: !failures.length, failures }], pending: [], verified: true });
+const cells = (failing) => routes.flatMap((route) => WIDTHS.map((width) => cell(route, width, failing[`${route}@${width}`] || [])));
+function measure(visual) {
+  const findings = new Map();
+  for (const c of visual) {
+    for (const partial of parityCellReports(c)) {
+      const owner = partial.owner_repo;
+      const signature = findingSignature('materialization', 'visual_parity', owner, partial.subject);
+      const finding = findings.get(signature) || { signature, severity: 'blocker', stage: 'materialization', check: 'visual_parity', owner_repo: owner, subject: partial.subject, evidence: partial.evidence, occurrences: [] };
+      finding.occurrences.push({ route: c.route, source_route: c.route, width: c.width, evidence: partial.evidence });
+      findings.set(signature, finding);
+    }
+  }
+  return [...findings.values()];
+}
+const textFailure = 'text 3173 chars !== source 3175';
+const pixelFailure = 'pixel region 0,100 1440x200 (4 tiles) in core/group';
+const own = findingSignature('materialization', 'visual_parity', 'blocks-engine', 'text_content');
+const evaluation = (visual, extra = {}) => ({ routes, visual, findings: measure(visual), coverage: [], ...extra });
+
+test('Cook acceptance scopes shared changes and accepts local proof without a site-wide drop', async (t) => {
+  const served_digests = await servedDigests(await serve(t), routes, mapping);
+  assert.ok(Object.values(served_digests.routes).every(Boolean));
+  const groups = { groups: [{ representative: '/', members: ['/', '/contact/'] }, { representative: '/not-held/', members: ['/about/', tag] }] };
+  const findingCells = [{ route: '/contact/', width: 390 }];
+  const about = { '/about/@1440': [textFailure, textFailure] };
+  const base = evaluation(cells({ ...about, '/contact/@390': [textFailure], [`${tag}@768`]: [pixelFailure] }), { served_digests });
+  const local = await servedDigests(await serve(t, { overlay: 'one-route' }), routes, mapping);
+  const shared = await servedDigests(await serve(t, { overlay: 'site-wide' }), routes, mapping);
+  assert.notEqual(shared.site, served_digests.site);
+  assert.deepEqual(shared.routes, served_digests.routes, 'shared asset bytes must not change every local digest');
+  const digests = { ...shared, routes: local.routes };
+  const scope = compareScope(base, digests, routes, groups, findingCells, WIDTHS, (route) => route);
+  assert.deepEqual(scope.finding_cells, findingCells);
+  assert.deepEqual(scope.changed_routes, ['/about/']);
+  assert.deepEqual(scope.sampled_routes, ['/', '/about/']);
+  assert.deepEqual(scope.inherited_routes, [tag]);
+  assert.equal(scope.cells.length, 7);
+  assert.equal(scope.reason, 'site_inputs_changed');
+  const measuredCell = (route, source, width) => scope.cells.some((c) => c.route === source && (width == null || c.width === width));
+  for (const { label, defects, missing, repro, countUnchanged, pass } of [
+    { label: 'own cells pass while another route keeps the same finding and count', defects: {}, countUnchanged: true, pass: true },
+    { label: 'own cells still red', defects: { ...about, '/contact/@390': [textFailure] }, pass: false },
+    { label: 'reducer proves a fix masked on the import', defects: { ...about, '/contact/@390': [textFailure] }, repro: { before: 0, after: 1 }, pass: true },
+    { label: 'broken reducer is not green', defects: about, repro: { before: 0, after: 2 }, pass: false },
+    { label: 'own cell unmeasured despite green repro', defects: about, missing: '/contact/', repro: { before: 0, after: 1 }, pass: false },
+    { label: 'sample regresses', defects: { ...about, '/@768': [pixelFailure] }, pass: false },
+    { label: 'changed route regresses', defects: { ...about, '/about/@768': [pixelFailure] }, pass: false },
+  ]) {
+    const measured = evaluation(cells(defects).filter((c) => measuredCell(c.route, c.route, c.width) && c.route !== missing));
+    const weight = (occurrences) => ({ signature: 'weight', check: 'page_weight', severity: 'blocker', occurrences });
+    const was = countUnchanged ? { ...base, findings: [weight([{ route: '/contact/' }, { route: '/about/' }])] } : base;
+    if (countUnchanged) measured.findings = [weight([{ route: '/about/', evidence: { count: 2 } }])];
+    const selected = countUnchanged ? { ...scope, finding_cells: [{ route: '/contact/' }] } : scope;
+    const merged = inheritRoutes(was, measured, routes, measuredCell, (route, width) => measuredCell(route, route, width));
+    assert.equal(merged.visual.find((c) => c.route === tag && c.width === 768), was.visual.find((c) => c.route === tag && c.width === 768));
+    const verdict = acceptanceVerdict(was, measured, merged, countUnchanged ? 'weight' : own, selected, repro);
+    assert.equal(verdict.pass, pass, label);
+    if (countUnchanged) assert.deepEqual(verdict.own_site, { before: 2, after: 2, delta: 0 });
+  }
+});
+
+test('acceptance confirms only first-pass flags with a paired scoped measurement', () => {
+  const selected = [{ route: '/about/', width: 1440 }, { route: '/contact/', width: 390 }, { route: '/', width: 768 }];
+  const scope = { cells: selected, finding_cells: [selected[1]] };
+  const editor = { signature: 'controls', check: 'editor_block_controls', measurement: 'editor', severity: 'blocker' };
+  const state = ({ ownFails = false, visualFails = false, gap = false } = {}) => evaluation([
+    cell('/about/', 1440), cell('/contact/', 390, ownFails ? [textFailure] : []),
+    ...(gap ? [] : [cell('/', 768, visualFails ? [pixelFailure] : [])]),
+  ], { coverage: [{ check: 'editor', status: 'measured' }] });
+  const controls = (evaluation, count) => {
+    if (count) evaluation.findings.push({ ...editor, occurrences: [{ route: '/wp-about/', source_route: '/about/', width: 1440, evidence: { count } }] });
+    return evaluation;
+  };
+  const before = controls(state({ ownFails: true }), 2);
+  const after = controls(state({ gap: true }), 4);
+  const confirmation = acceptanceConfirmation(before, after, own, scope);
+  assert.deepEqual(confirmation.cells, [selected[0], selected[2]]);
+  for (const { label, count, visualFails, gap, regressions, noise, unmeasured, pass } of [
+    { label: 'flags reproduce', count: 5, visualFails: true, regressions: ['controls'], noise: 0, unmeasured: [], pass: false },
+    { label: 'flags do not reproduce', count: 3, regressions: [], noise: 2, unmeasured: [], pass: true },
+    { label: 'paired visual gap is not a regression or noise', count: 3, gap: true, regressions: [], noise: 1, unmeasured: ['/@768'], pass: false },
+  ]) {
+    const pair = { ...confirmation, before: controls(state(), 3), after: controls(state({ visualFails, gap }), count) };
+    const verdict = acceptanceVerdict(before, after, after, own, scope, null, before, pair);
+    assert.deepEqual(verdict.blockers.regressed.map((f) => f.signature), regressions, label);
+    assert.deepEqual(verdict.visual_regressions, visualFails ? ['/@768'] : [], label);
+    assert.deepEqual(verdict.visual_unmeasured, unmeasured, label);
+    assert.equal(verdict.noise.length, noise, label);
+    assert.ok(verdict.noise.every((flag) => flag.first && flag.paired), label);
+    assert.equal(verdict.pass, pass, label);
+  }
+});
+
+test('route-local asset changes stay local', async (t) => {
+  const base = evaluation([], { served_digests: await servedDigests(await serve(t), routes, mapping) });
+  for (const overlay of ['one-route', 'img-src', 'img-srcset', 'source-srcset', 'video-poster', 'css-url']) {
+    const digests = await servedDigests(await serve(t, { overlay }), routes, mapping);
+    const scope = compareScope(base, digests, routes, null, [{ route: '/about/', width: 390 }], WIDTHS);
+    assert.deepEqual(scope.changed_routes, ['/about/'], overlay);
+    assert.deepEqual(scope.sampled_routes, [], overlay);
+  }
+});
+
+test('the Cook gate command streams phase lines while the gate still runs', async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-stream-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const work = path.join(scratch, 'work');
+  fs.mkdirSync(path.join(work, 'gate-tools'), { recursive: true });
+  const item = { signature: 'a1b2c3d4e5f6', repo: 'static-site-importer', check: 'visual_parity', issue_url: 'https://github.com/Automattic/static-site-importer/issues/3942', cells: [] };
+  const { acceptanceGate } = cookGateEffects({ here: path.dirname(new URL(import.meta.url).pathname), args: { work, findings: path.join(scratch, 'findings.json') }, bases: {}, reimport: { wordpress: '6.8' }, result: {}, studioInstall: scratch, trunkTransformer: null });
+  const { acceptance } = acceptanceGate(item, {});
+  // The gate's own phase(), then a phase that never ends (a gate at its budget).
+  const phase = fs.readFileSync(path.join(work, `${item.signature}.accept.sh`), 'utf8').split('\n').find((line) => line.startsWith('phase() '));
+  const gate = path.join(scratch, 'gate.sh');
+  fs.writeFileSync(gate, `${phase}\nsleep 1; phase reimport\nsleep 60\n`);
+  const child = spawn('bash', ['-c', acceptance], { env: { ...process.env, IMPORT_LOOP_GATE: gate }, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* exited */ } });
+  let output = '';
+  const seen = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 15_000);
+    child.stdout.on('data', (chunk) => { output += chunk; if (/^import-loop-gate phase=reimport seconds=\d+$/m.test(output)) { clearTimeout(timer); resolve(true); } });
+  });
+  assert.equal(seen, true, output);
+  assert.equal(child.exitCode, null, 'the gate is still running');
+});

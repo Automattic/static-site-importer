@@ -29,40 +29,7 @@ studio() { bash "$here/../studio.sh" "$@"; }
 mkdir -p "$(dirname "$site")"; site="$(cd "$(dirname "$site")" && pwd)/$(basename "$site")"
 work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
-# The release, with the candidate transformer in its vendor slot. PSR-4 then
-# resolves every transformer class from the candidate: drop the classmap
-# entries that pin the bundled copy's files.
-unzip -q "${SSI_ZIP:?}" -d "$work/zip"
-ssi="$work/zip/static-site-importer"
-# Overlay the candidate sources (repos.json `candidate.paths`). Keep the
-# release vendor unless the candidate supplies different Composer inputs.
-if [ -n "${SSI_SOURCE:-}" ]; then
-  rebuild_vendor=0
-  for entry in "$SSI_SOURCE"/*; do
-    name=$(basename "$entry")
-    case "$name" in
-      composer.json|composer.lock)
-        if cmp -s "$entry" "$ssi/$name"; then continue; fi
-        rebuild_vendor=1 ;;
-    esac
-    rm -rf "${ssi:?}/$name"; cp -a "$entry" "$ssi/"
-  done
-  if [ "$rebuild_vendor" = 1 ]; then
-    if [ ! -f "$SSI_SOURCE/composer.json" ] || [ ! -f "$SSI_SOURCE/composer.lock" ]; then
-      echo 'Candidate dependency changes require both composer.json and composer.lock' >&2
-      exit 1
-    fi
-    rm -rf "$ssi/vendor"
-    # The replay needs the packages, not candidate-supplied Composer hooks.
-    (cd "$ssi" && composer install --no-dev --no-interaction --no-progress --no-plugins --no-scripts) >&2
-  fi
-fi
-slot="$ssi/vendor/automattic/blocks-engine-php-transformer"
-rm -rf "$slot"; mkdir -p "$slot"
-cp -a "$transformer/php-transformer.php" "$transformer/src" "$transformer/resources" "$transformer/VERSION" "$transformer/composer.json" "$slot/"
-# `-i.bak` is the in-place form both GNU and BSD (macOS) sed accept.
-sed -i.bak '/blocks-engine-php-transformer\/src\//d' "$ssi/vendor/composer/autoload_classmap.php" "$ssi/vendor/composer/autoload_static.php"
-rm -f "$ssi/vendor/composer/autoload_classmap.php.bak" "$ssi/vendor/composer/autoload_static.php.bak"
+bash "$here/stage-importer.sh" "$transformer" "$work/zip"
 (cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
 
 # A gate input is a read-only snapshot: Studio imports a writable copy.
@@ -70,7 +37,7 @@ cp -R "$capture" "$work/capture"; chmod -R u+w "$work/capture"
 
 # Keep the request beside its capture, outside the web root.
 name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$work/capture/capture-receipt.json")
-jq -n --arg name "$name" '{operation:"apply", name:$name, activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", source:{type:"files", ref:"request-bundle:capture"}}' > "$work/request.json"
+jq -n --arg name "$name" '{operation:"apply", name:$name, activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", retain_replay:true, source:{type:"files", ref:"request-bundle:capture"}}' > "$work/request.json"
 
 # A site registered at this path before (an earlier run) is dropped first:
 # Studio creates a site only in a new directory.

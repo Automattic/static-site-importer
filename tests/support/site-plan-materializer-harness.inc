@@ -353,9 +353,10 @@ function taxonomy_exists( string $taxonomy ): bool {
 	return in_array( $taxonomy, array( 'product_cat', 'category', 'post_tag' ), true ); }
 function term_exists( string $term, string $taxonomy ) {
 	return $GLOBALS['ssi_plan_terms'][ $taxonomy . ':' . $term ] ?? null; }
-function wp_insert_term( string $term, string $taxonomy ) {
-	$id = 9000 + count( $GLOBALS['ssi_plan_terms'] ) + 1;
-	$GLOBALS['ssi_plan_terms'][ $taxonomy . ':' . sanitize_title( $term ) ] = array( 'term_id' => $id, 'name' => $term, 'slug' => sanitize_title( $term ), 'taxonomy' => $taxonomy );
+function wp_insert_term( string $term, string $taxonomy, array $args = array() ) {
+	$id   = 9000 + count( $GLOBALS['ssi_plan_terms'] ) + 1;
+	$slug = $args['slug'] ?? sanitize_title( $term );
+	$GLOBALS['ssi_plan_terms'][ $taxonomy . ':' . $slug ] = array( 'term_id' => $id, 'name' => $term, 'slug' => $slug, 'taxonomy' => $taxonomy );
 	return array( 'term_id' => $id ); }
 function wp_set_object_terms( int $object_id, array $terms, string $taxonomy ) {
 	$GLOBALS['ssi_plan_term_memberships'][ $object_id ][ $taxonomy ] = array_values( array_unique( array_map( 'intval', $terms ) ) );
@@ -385,7 +386,9 @@ function wp_delete_term( int $id, string $taxonomy ) {
 	foreach ( $GLOBALS['ssi_plan_terms'] as $key => $term ) if ( $term['term_id'] === $id && $term['taxonomy'] === $taxonomy ) unset( $GLOBALS['ssi_plan_terms'][ $key ] );
 	return empty( $GLOBALS['ssi_plan_woo_cleanup_failures'] ); }
 function get_term_link( int $id, string $taxonomy ) {
-	foreach ( $GLOBALS['ssi_plan_terms'] as $term ) if ( $term['term_id'] === $id && $term['taxonomy'] === $taxonomy ) return home_url( '/' . trim( (string) get_option( 'category_base' ), '/' ) . '/' . $term['slug'] . '/' );
+	$base = 'post_tag' === $taxonomy ? 'tag' : 'category';
+	$base = trim( (string) get_option( $base . '_base' ), '/' ) ?: $base;
+	foreach ( $GLOBALS['ssi_plan_terms'] as $term ) if ( $term['term_id'] === $id && $term['taxonomy'] === $taxonomy ) return home_url( '/' . $base . '/' . $term['slug'] . '/' );
 	return new WP_Error( 'missing_term' ); }
 if ( ! class_exists( 'WP_Rewrite' ) ) {
 	class WP_Rewrite {}

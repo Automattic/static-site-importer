@@ -27,6 +27,15 @@ export const checkRightTarget = (facts) => {
   return repo && facts.repos.includes(repo) ? { repo, note, issue: from } : null;
 };
 const toolsLane = (finding, facts) => toolsFinding(finding) || Boolean(facts.path);
+// A measured capture-stage finding is computed from the capture alone (the
+// receipt and the files it lists), before any product code runs, so only the
+// capture client changes it: a client Cook re-exports the capture with the
+// candidate (gates/client-candidate.sh). It cooks in its owner, or in the
+// tools lane when the check is wrong, never in a product repository whose
+// issue happens to carry its signature or that a bisect or design names.
+// Those Cooks can only end without a change or with an unmoved gate.
+export const captureOnly = (finding) => finding.measured !== false && finding.stage === 'capture';
+const captureTarget = (finding, target) => !captureOnly(finding) || target.repo === finding.owner_repo || target.path === TOOLS_LANE.path;
 const sameBases = (before, now) => Boolean(before && now && Object.keys(now).length)
   && Object.keys(now).length === Object.keys(before).length
   && Object.entries(now).every(([repo, sha]) => sha && before[repo] === sha);
@@ -110,10 +119,23 @@ export function headPlan(finding, facts, prs, past, checkable) {
 }
 
 const select = (rows, finding, facts) => rows.find(([matches]) => matches(finding, facts))[1](finding, facts);
+const selectDestination = (finding, facts) => {
+  for (const [matches, target] of table.destination) {
+    if (!matches(finding, facts)) continue;
+    const chosen = target(finding, facts);
+    if (captureTarget(finding, chosen)) return chosen;
+  }
+  return { repo: finding.owner_repo };
+};
 
 export function destination(finding, facts) {
-  const { repo, path, note, measured, issue: named } = select(table.destination, finding, facts);
-  const issue = facts.byRepo?.[repo] || (toolsFinding(finding) && facts.issue?.repository.name !== repo ? null : facts.issue);
+  const { repo, path, note, measured, issue: named } = selectDestination(finding, facts);
+  // A capture-only finding tracked on another repository's issue files its
+  // own record in its owner instead of moving that issue, unless a decision
+  // named the owner issue to move it to.
+  const elsewhere = facts.issue?.repository.name !== repo;
+  const foreign = elsewhere && (toolsFinding(finding) || (captureOnly(finding) && !named));
+  const issue = facts.byRepo?.[repo] || (foreign ? null : facts.issue);
   // A reroute naming an existing issue moves the record there, even within
   // the same repository, unless the record already is that issue.
   const moves = issue && (repo !== issue.repository.name || (named && named !== issue.url));
@@ -128,7 +150,7 @@ export function decide(finding, facts) {
   const action = select(table.action, finding, { ...facts, ...route, history: facts.recordHistory ?? facts.history ?? {}, needsInformation: needsInformation(facts) });
   if (!['cook', 'design', 'tools_cook'].includes(action.type)) return { ...record, ...action };
   const intermittent = !toolsLane(finding, route) && !facts.refuted && Boolean(facts.unreproduced);
-  return { ...record, gate: facts.refuted || intermittent ? 'verify' : 'repro', intermittent,
+  return { ...record, gate: intermittent ? 'verify-require-pass' : 'repro', intermittent,
     task: facts.refuted ? facts.pr.url : route.reroute ? undefined : issue?.url, ...action };
 }
 

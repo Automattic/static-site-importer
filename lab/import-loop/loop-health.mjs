@@ -30,12 +30,25 @@ const prUrl = (ref) => { const [owner, name, n] = prKey(ref).split(/[#/]/); retu
 // A chain slug is `<site>-s<N>`; its site is the slug without the chain number.
 const siteOf = (chain) => String(chain).replace(/-s\d+$/, '');
 
+const mergedFixes = (rows) => [...new Set(rows.flatMap((row) => row.merged ?? []).map(prKey))];
+const cookHoursOf = (row) => {
+  // An explicitly unknown pass total stays unknown. Older scoreboards can
+  // supply a total only if they recorded a complete set of Cook timings.
+  if (row.cost && Object.hasOwn(row.cost, 'cook_hours')) return row.cost.cook_hours;
+  if (!row.cooks?.every((c) => c.timing?.minutes != null)) return null;
+  return row.cooks.reduce((n, c) => n + c.timing.minutes, 0) / 60;
+};
+
 // rows: scoreboard lines; confirms: confirm.json documents.
 export function loopHealth(rows, confirms) {
-  const cooks = rows.flatMap((row) => row.cooks ?? []);
+  const counted = rows.filter((row) => Array.isArray(row.cooks));
+  const cooks = counted.flatMap((row) => row.cooks);
   const prs = new Set(cooks.map((c) => c.pr).filter(Boolean).map(prKey));
-  const merged = [...new Set(rows.flatMap((row) => row.merged ?? []).map(prKey))];
-  const cookMinutes = cooks.reduce((n, c) => n + (c.timing?.minutes ?? 0), 0);
+  const merged = mergedFixes(rows);
+  const timed = rows.map((row) => ({ row, hours: cookHoursOf(row) })).filter(({ hours }) => hours != null);
+  const cookHours = timed.length ? timed.reduce((n, { hours }) => n + hours, 0) : null;
+  const timedMerges = mergedFixes(timed.map(({ row }) => row)).length;
+  const countedMerges = mergedFixes(counted).length;
   const noPr = cooks.filter((c) => !c.pr);
   const perIssueNoChange = tally(cooks.filter((c) => c.terminal === 'no_change').map((c) => c.issue));
   const perPr = tally(cooks.map((c) => c.pr).filter(Boolean));
@@ -47,9 +60,13 @@ export function loopHealth(rows, confirms) {
     chains: chains.size,
     solved_chains: solved.length,
     cooks: cooks.length,
-    cook_hours: round(cookMinutes / 60),
-    cook_hours_per_merged_fix: merged.length ? round(cookMinutes / 60 / merged.length, 2) : null,
-    cooks_per_merged_fix: merged.length ? round(cooks.length / merged.length, 2) : null,
+    cook_hours: round(cookHours),
+    cook_hours_per_merged_fix: timedMerges ? round(cookHours / timedMerges, 2) : null,
+    cooks_per_merged_fix: countedMerges ? round(cooks.length / countedMerges, 2) : null,
+    cost_coverage: {
+      cook_hours: { passes: timed.length, merged_fixes: timedMerges },
+      cooks: { passes: counted.length, merged_fixes: countedMerges },
+    },
     unique_prs: prs.size,
     merged_fixes: merged.length,
     merged_by_repo: tally(merged.map(repoOf)),
@@ -234,5 +251,8 @@ if (isEntry(import.meta.url)) {
   }
   const health = { ...loopHealth(rows, confirms), ...humanInterventions({ rows, confirms, ledger: readLedger(runs, since), pulls, histories, since }) };
   if (boundaryErrors.length) health.boundary_errors = boundaryErrors;
-  console.log(process.argv.includes('--json') ? JSON.stringify(health, null, 2) : Object.entries(health).map(([k, v]) => `${k}: ${typeof v === 'object' && v ? JSON.stringify(v) : v}`).join('\n'));
+  console.log(process.argv.includes('--json') ? JSON.stringify(health, null, 2) : Object.entries(health).map(([k, v]) => {
+    if (v == null && k.endsWith('_per_merged_fix')) return `${k}: unknown`;
+    return `${k}: ${typeof v === 'object' && v ? JSON.stringify(v) : v}`;
+  }).join('\n'));
 }

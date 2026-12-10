@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Static Site Importer
  * Description: Materialize compiled website artifacts into WordPress block and classic themes.
- * Version: 1.48.40
+ * Version: 1.50.79
  * Author: Chris Huber
  * Requires at least: 7.1
  * Requires PHP: 8.3
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'STATIC_SITE_IMPORTER_PATH', plugin_dir_path( __FILE__ ) );
 define( 'STATIC_SITE_IMPORTER_URL', plugin_dir_url( __FILE__ ) );
-define( 'STATIC_SITE_IMPORTER_VERSION', '1.48.40' );
+define( 'STATIC_SITE_IMPORTER_VERSION', '1.50.79' );
 
 $static_site_importer_autoload = STATIC_SITE_IMPORTER_PATH . 'vendor/autoload.php';
 if ( is_readable( $static_site_importer_autoload ) ) {
@@ -114,6 +114,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-diagnostic-projection.php',
 	'class-static-site-importer-finding-packets.php',
 	'class-static-site-importer-interaction-inventory.php',
+	'class-static-site-importer-unrendered-landmarks.php',
 	'class-static-site-importer-stylesheet-diagnostics.php',
 	'class-static-site-importer-quality-gates.php',
 	'class-static-site-importer-visual-parity-oracle.php',

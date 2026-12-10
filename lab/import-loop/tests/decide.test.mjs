@@ -53,7 +53,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['duplicate issue waits', { alreadyScheduled: true }, { type: 'wait', reason: 'issue already scheduled' }],
     ['dispatch budget defers design too', { budgetSpent: true, stopped }, { type: 'wait', deferred: true }],
     ['no change needs design below the cap', { stopped }, { type: 'design', round: 1 }],
-    ['decline needs design even on a refuted branch', { pr, refuted: {}, stopped: { ...stopped, terminal: 'agent_declined' } }, { type: 'design', task: pr.url }],
+    ['decline needs design even on a refuted branch', { pr, refuted: {}, stopped: { ...stopped, terminal: 'agent_declined' } }, { type: 'design', gate: 'repro', task: pr.url }],
     ['same attribution is not new', { bisect: { repo: engine, commit: 'a' }, stopped: { ...stopped, attribution: { repo: engine, commit: 'a' } } }, { type: 'design' }],
     ['new bisect re-arms even with same owner', { bisect: { repo: engine, commit: 'b' }, stopped }, { type: 'cook' }],
     ['disappearing bisect is not new attribution', { stopped: { ...stopped, attribution: { repo: engine, commit: 'a' } } }, { type: 'design' }],
@@ -61,7 +61,14 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['changed base re-arms', { stopped: { ...stopped, bases: { ...bases, [engine]: 'old' } } }, { type: 'cook' }],
     ['changed provenance re-arms even with same issue', { stopped, measuredOwner: engine }, { type: 'cook' }],
     ['cap still opens design for other failures', { history: { failed: 2, designs: 1 } }, { type: 'design', round: 2 }],
-    ['intermittent finding verifies instead of reproducing', { unreproduced: true }, { type: 'cook', gate: 'verify' }],
+    ['intermittent finding requires acceptance to pass without requiring a reproduction', { unreproduced: true }, { type: 'cook', gate: 'verify-require-pass', intermittent: true }],
+    ...Object.entries({
+      'remaining occurrences': { collateral: ['comparison output\n{"pass":false,"own":{"before":3,"after":3}}\n', ''] },
+      'no remaining occurrences': { collateral: ['{"pass":false,"own":{"before":3,"after":0}}\n', ''] },
+      'import failure': { cells: [{ exit: 'import_failed' }] },
+      'merge conflict': { conflicting: true, cells: [{ exit: 'import_failed', reason: 'import_failed: head conflicts with 12345678 in file' }] },
+      'CI-only failure': { ci: ['lint'] },
+    }).map(([reason, refuted]) => [`refuted head uses repro after ${reason}`, { pr, refuted, unreproduced: true }, { type: 'cook', gate: 'repro', intermittent: false, task: pr.url }]),
     ['tools ignore competing owners and product design history', { repairTools: true, measuredOwner: engine, history: { accepted: true }, stopped, issue: null }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', gate: 'tools' }, { measured: false }],
     ['tools head goes to confirm', { pr }, { type: 'confirm_existing' }, { measured: false }],
     ['design reroute to the loop tools files in the tools lane', { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', record: 'reroute', reroute: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop', measured: undefined }, gate: 'tools' }],
@@ -161,4 +168,24 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     const previous = previousRefutations(pass).get('x').get(pr.url);
     assert.equal(decision({ pr, previous }), 'wait');
   });
+});
+
+test('a capture-only finding cooks in its capture owner or the tools lane, never in a product repository', () => {
+  const capture = { stage: 'capture', check: 'source_device_documents', owner_repo: client };
+  const named = `https://github.com/Automattic/${client}/issues/1095`;
+  const clientIssue = { url: `https://github.com/Automattic/${client}/issues/7`, repository: { name: client }, state: 'open' };
+  for (const [name, patch, expected, finding = capture] of [
+    ['a product issue carrying its signature files an owner record', {}, { type: 'cook', repo: client, record: 'file', reroute: null, task: undefined }],
+    ['an owner record already tracked is used', { byRepo: { [client]: clientIssue } }, { type: 'cook', repo: client, record: 'track', task: clientIssue.url }],
+    ['a bisect naming a product repository does not move it', { bisect: { repo: engine, commit: 'a', note: 'culprit' } }, { type: 'cook', repo: client, record: 'file' }],
+    ['stylesheet provenance does not move it', { measuredOwner: importer }, { type: 'cook', repo: client }],
+    ['a design reroute to a product repository is ignored', { history: { rerouted: { repo: importer, note: 'Decision: reroute static-site-importer' } } }, { type: 'cook', repo: client, record: 'file' }],
+    ['a decision naming the owner issue moves the record there', { history: { rerouted: { repo: client, issue: named, note: `Decision: reroute Automattic/${client}#1095` } } }, { type: 'cook', repo: client, record: 'reroute', reroute: { repo: client, note: `Decision: reroute Automattic/${client}#1095`, measured: undefined, issue: named } }],
+    ['the check can still be rerouted to the tools lane', { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop' }],
+    ['an unmeasured capture check stays in the tools lane', { issue: null }, { type: 'tools_cook', repo: importer }, { ...capture, measured: false }],
+    ['a materialization finding still follows its product issue', {}, { type: 'cook', repo: engine, record: 'track' }, { stage: 'materialization', owner_repo: engine }],
+  ]) {
+    const action = decide(finding, { ...facts, ...patch });
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected, name);
+  }
 });

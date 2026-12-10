@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser } from './playwright.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, metricRegressions, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
@@ -201,10 +202,14 @@ export async function replayCorpus(mode, args, evaluate) {
       const { command, reportPath, timeoutMs } = compareInvocation(capture, url, client);
       fs.rmSync(reportPath, { force: true });
       const compared = await run('npx', command, env, timeoutMs);
-      fs.writeFileSync(path.join(dir, 'compare.log'), compared.stdout + compared.stderr);
-      if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${path.join(dir, 'compare.log')})`);
-      if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${path.join(dir, 'compare.log')}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
-      result.cells = visualCells(capture, captureRoutes(capture), json(reportPath), known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
+      const log = path.join(dir, 'compare.log');
+      fs.writeFileSync(log, compared.stdout + compared.stderr);
+      if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${log})`);
+      assertClientBrowser(compared, null, log);
+      if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
+      const parity = json(reportPath);
+      assertClientBrowser(compared, parity, log);
+      result.cells = visualCells(capture, captureRoutes(capture), parity, known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
       if (!result.cells.some(c => c.verified)) throw new Error('no measured cells');
       // Frozen source readiness failures cannot be measured by any candidate.
       // Keep their original reasons in expected.json, rather than masking a

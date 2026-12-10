@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Records each Cook that ended without a pull request on its task: one note,
-// `<!-- import-loop:cook-note <cook_id> -->` and the Cook's final summary
+// Records one note on its task for each eligible Cook that ended without a
+// pull request: `<!-- import-loop:cook-note <cook_id> -->` and the final summary
 // (`homeboy agent-task review <cook_id>`, `.data.review_form.summary`).
 // Homeboy no longer posts Cook notes, so this note is the loop's decision
 // record: `cookHistory`, triage-history.mjs and supervise.mjs read it as they
 // read Homeboy's notes already on issues (lib.mjs `isCookNote`).
 //
-// A Cook that published a pull request, or was superseded by an active Cook,
-// gets no note. A Cook already noted on its task (by this step or by Homeboy)
-// is not noted again, so a rerun posts nothing new.
+// A Cook that published a pull request, was superseded by an active Cook,
+// or ended due to infrastructure gets no note. A Cook already noted on its
+// task (by this step or by Homeboy) is not noted again.
 //
 // One script serves every Cook step: `--step` names the step whose Cooks it
 // notes (`cook`, the default, with the pass's triage.json; `cook_import_failed`
@@ -43,6 +43,7 @@ export function postCookNotes(cooks, { gh = defaultGh, homeboy = defaultHomeboy,
   return cooks.map(({ cook, task_url: url }) => {
     if (!cook || !url) return { cook, task_url: url, result: 'skipped', reason: 'no cook id or task' };
     const outcome = homeboy('agent-task', 'status', cook)?.terminal_outcome;
+    if (outcome?.kind === 'infrastructure') return { cook, task_url: url, result: 'skipped', reason: `infrastructure: ${outcome.error_code}` };
     if (!endedWithoutPullRequest(outcome)) return { cook, task_url: url, result: 'skipped', reason: outcome?.kind ?? 'unsettled' };
     if (taskComments(url).some((comment) => trustedComment(comment, allowlist) && cookNoteOf(comment.body, cook))) return { cook, task_url: url, result: 'noted' };
     const body = loopCookNote(cook, cookSummary(homeboy('agent-task', 'review', cook)?.review_form));
@@ -59,7 +60,7 @@ export const passCooks = (run, triage, step = 'cook') => (run?.steps?.[step]?.it
 if (isEntry(import.meta.url)) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
   const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
-  const run = defaultHomeboy('runs', 'show', args.instance);
+  const run = defaultHomeboy('runs', 'show', args.instance, '--format', 'json');
   if (!run) { console.error(`[cook-note] cannot read run ${args.instance}`); process.exit(1); }
   const results = postCookNotes(passCooks(run, triage, args.step || 'cook'));
   for (const r of results) console.error(`[cook-note] ${r.cook ?? '?'} on ${r.task_url ?? '?'}: ${r.result}${r.reason ? ` (${r.reason})` : ''}`);

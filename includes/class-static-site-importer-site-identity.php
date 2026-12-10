@@ -364,6 +364,9 @@ class Static_Site_Importer_Site_Identity {
 		// Template-part includes are HTML fragments, not independently served routes.
 		$route_count  = 0;
 		$shared_title = '' !== $evidence['front_page_title'];
+		// Each route's verbatim title, by source path, for routes WordPress
+		// serves from a template (native archives) rather than an imported post.
+		$evidence['route_titles'] = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
 			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
 				continue;
@@ -372,7 +375,11 @@ class Static_Site_Importer_Site_Identity {
 				continue;
 			}
 			++$route_count;
-			if ( self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false ) !== $evidence['front_page_title'] ) {
+			$route_title = self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false );
+			if ( '' !== $route_title && strlen( $route_title ) <= 1000 ) {
+				$evidence['route_titles'][ self::normalize_route_path( (string) $file['path'] ) ] = $route_title;
+			}
+			if ( $route_title !== $evidence['front_page_title'] ) {
 				$shared_title = false;
 			}
 		}
@@ -479,8 +486,10 @@ class Static_Site_Importer_Site_Identity {
 	}
 
 	/**
-	 * The source's title separator is presentation, so the theme carries it;
-	 * WordPress's own default (`–`) needs nothing.
+	 * The source's title separator is presentation, so the theme carries it,
+	 * an en dash included: core's default is `-`, rendered as `–` only by
+	 * wptexturize, which generated theme bootstraps turn off to keep captured
+	 * text verbatim.
 	 *
 	 * @param array<string,mixed> $state Prepared materialization state.
 	 */
@@ -488,7 +497,7 @@ class Static_Site_Importer_Site_Identity {
 		$evidence  = $state['args']['native_site_identity_evidence'] ?? array();
 		$separator = $evidence['title_separator'] ?? '';
 		$filters   = '';
-		if ( in_array( $separator, array( '-', '—', '|', '·', '•', ':' ), true ) ) {
+		if ( in_array( $separator, self::TITLE_SEPARATORS, true ) ) {
 			$filters .= "add_filter( 'document_title_separator', static fn() => '{$separator}' );\n";
 		}
 		// A standalone home title (no `brand SEP tagline` shape) is reproduced
@@ -676,7 +685,12 @@ PHP;
 		return $nodes;
 	}
 
-	/** @return array<int,array<string,mixed>> */
+	/**
+	 * Walk document nodes and @graph members, not entity properties like publisher.
+	 *
+	 * @param array<mixed> $data Decoded JSON-LD document.
+	 * @return array<int,array<string,mixed>>
+	 */
 	private static function jsonld_nodes( array $data ): array {
 		$nodes   = array();
 		$pending = array( array( $data, 0 ) );
@@ -689,7 +703,8 @@ PHP;
 			if ( $depth >= 8 ) {
 				continue;
 			}
-			foreach ( $node as $child ) {
+			$children = array_is_list( $node ) ? $node : array( $node['@graph'] ?? null );
+			foreach ( $children as $child ) {
 				if ( is_array( $child ) ) {
 					$pending[] = array( $child, $depth + 1 );
 				}

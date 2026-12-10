@@ -17,6 +17,10 @@ if ( ! class_exists( 'Static_Site_Importer_Theme_Screenshot' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Unrendered_Landmarks' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-unrendered-landmarks.php';
+}
+
 /** Read-only measurements of theme structure and content. */
 final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Diagnostic type of a failing scorecard check. */
@@ -40,13 +44,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				continue;
 			}
 			$routes[] = array(
-				'route'              => $row['source_path'] ?? (string) $id,
-				'page_type'          => 'post' === $post->post_type ? 'single' : 'page',
-				'post_type'          => (string) $post->post_type,
-				'slug'               => (string) $post->post_name,
-				'template'           => function_exists( 'get_page_template_slug' ) ? (string) get_page_template_slug( $id ) : '',
-				'post_content'       => (string) $post->post_content,
-				'editability_report' => $documents[ $row['source_path'] ?? '' ] ?? array(),
+				'route'                => $row['source_path'] ?? (string) $id,
+				'page_type'            => 'post' === $post->post_type ? 'single' : 'page',
+				'post_type'            => (string) $post->post_type,
+				'slug'                 => (string) $post->post_name,
+				'template'             => function_exists( 'get_page_template_slug' ) ? (string) get_page_template_slug( $id ) : '',
+				'post_content'         => (string) $post->post_content,
+				'editability_report'   => $documents[ $row['source_path'] ?? '' ] ?? array(),
+				'unrendered_landmarks' => $context['unrendered_landmarks'][ $row['source_path'] ?? '' ] ?? array(),
 			);
 		}
 		$context['diagnostics']          = $report['diagnostics'] ?? array();
@@ -454,6 +459,16 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				}
 			}
 		}
+		// A route's content renders where its template places post-content.
+		// Inside the template's `main` or sectioning content, a header or
+		// footer the content carries is that section's, not the site shell.
+		$sectioned = array();
+		foreach ( $routes as $key => $route ) {
+			$served = self::served_template( $route, $template_blocks, $context );
+			if ( null !== $served && self::sectioned_content_slot( $template_blocks[ $served ] ) ) {
+				$sectioned[ $key ] = true;
+			}
+		}
 		// Retention diagnostics can have empty provenance sources (incomplete
 		// clusters), so confirm repeated page-owned landmarks in the route blocks.
 		$retained = array();
@@ -463,10 +478,11 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 			$carriers = array();
 			foreach ( $route_blocks as $key => $blocks ) {
-				foreach ( self::flatten( $blocks ) as $block ) {
-					$tag  = $block['attrs']['tagName'] ?? '';
-					$area = 'nav' === $tag ? 'header' : $tag;
-					if ( in_array( $area, array( 'header', 'footer' ), true ) && ( ! isset( $diagnostic['area'] ) || $area === $diagnostic['area'] ) ) {
+				if ( isset( $sectioned[ $key ] ) ) {
+					continue;
+				}
+				foreach ( self::shell_carriers( $blocks ) as $area ) {
+					if ( ! isset( $diagnostic['area'] ) || $area === $diagnostic['area'] ) {
 						$carriers[ $area ][ (string) ( $routes[ $key ]['route'] ?? $key ) ] = true;
 					}
 				}
@@ -479,12 +495,36 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		// A page that carries its own site header or footer: a header/footer
 		// landmark block outside sectioning content (an article's or section's
-		// own header is not the site shell).
-		$landmarks = array();
+		// own header is not the site shell). A landmark the capture saw
+		// unrendered at rest (an app view a script reveals) is page content,
+		// unless it repeats a shell part's text: a hidden copy of the site
+		// header still counts.
+		$shell_text = array();
+		foreach ( $parts as $slug => $markup ) {
+			$shell_text[ self::part_area( $slug, $json ) ][ self::block_fingerprint( parse_blocks( $markup ) ) ] = true;
+		}
+		$landmarks  = array();
+		$unrendered = array();
 		foreach ( $route_blocks as $key => $blocks ) {
-			$areas = self::shell_landmarks( $blocks );
+			if ( isset( $sectioned[ $key ] ) ) {
+				continue;
+			}
+			$path  = (string) ( $routes[ $key ]['route'] ?? $key );
+			$known = array();
+			foreach ( $routes[ $key ]['unrendered_landmarks'] ?? array() as $landmark ) {
+				$area        = (string) ( $landmark['area'] ?? '' );
+				$fingerprint = (string) ( $landmark['text_fingerprint'] ?? '' );
+				if ( '' !== $fingerprint && ! isset( $shell_text[ $area ][ $fingerprint ] ) ) {
+					$known[ $area ][ $fingerprint ] = true;
+				}
+			}
+			$skipped = array();
+			$areas   = self::shell_landmarks( $blocks, $known, $skipped );
 			if ( $areas ) {
-				$landmarks[ (string) ( $routes[ $key ]['route'] ?? $key ) ] = $areas;
+				$landmarks[ $path ] = $areas;
+			}
+			if ( $skipped ) {
+				$unrendered[ $path ] = array_keys( $skipped );
 			}
 		}
 		$unreferenced = array_values( array_diff( array_keys( $parts ), array_keys( $references ) ) );
@@ -494,6 +534,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'unreferenced_parts'        => $unreferenced,
 				'duplicated_parts_by_route' => $duplicates,
 				'page_shell_landmarks'      => $landmarks,
+				'unrendered_page_landmarks' => $unrendered,
 				'retained_shell_areas'      => count( $retained ),
 				'header_variants'           => count( $variants['header'] ),
 				'footer_variants'           => count( $variants['footer'] ),
@@ -529,7 +570,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			$references[] = $block;
 			$part         = (string) ( $block['attrs']['slug'] ?? '' );
 			if ( isset( $parts[ $part ] ) && ! isset( $seen[ $part ] ) ) {
-				$references = array_merge( $references, self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ) ) );
+				array_push( $references, ...self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ) ) );
 			}
 		}
 		return $references;
@@ -585,28 +626,144 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		return $exempt;
 	}
 
+	/** Tags whose header or footer belongs to that section, not the site. */
+	private const SECTIONING_TAGS = array( 'article', 'section', 'aside', 'main', 'nav' );
+
 	/**
-	 * Header and footer landmark blocks (`tagName` header/footer) a page
-	 * carries outside sectioning content and `main`.
+	 * The theme template WordPress renders a route with: the static front
+	 * page's `front-page`, then the route's assigned template, its
+	 * `page-{slug}` / `single-{type}-{slug}` template, and the generic
+	 * fallbacks. Null when the theme has none of them.
+	 *
+	 * @param array<string,mixed>                    $route           Imported route.
+	 * @param array<string,array<int,array<mixed>>>  $template_blocks Parsed templates by slug.
+	 * @param array<string,mixed>                    $context         Scorecard context.
+	 */
+	private static function served_template( array $route, array $template_blocks, array $context ): ?string {
+		$type  = (string) ( $route['post_type'] ?? 'page' );
+		$slug  = (string) ( $route['slug'] ?? '' );
+		$page  = 'page' === $type;
+		$front = false;
+		foreach ( $context['site_plan']['pages'] ?? array() as $planned ) {
+			if ( $page && '' !== $slug && '/' === self::route_key( (string) ( $planned['route'] ?? '' ) ) && (string) ( $planned['slug'] ?? '' ) === $slug ) {
+				$front = true;
+			}
+		}
+		$candidates = array_merge(
+			$front ? array( 'front-page' ) : array(),
+			array( (string) ( $route['template'] ?? '' ) ),
+			'' !== $slug ? array( $page ? 'page-' . $slug : 'single-' . $type . '-' . $slug ) : array(),
+			$page ? array( 'page' ) : array( 'single-' . $type, 'single' ),
+			array( 'singular', 'index' )
+		);
+		foreach ( $candidates as $candidate ) {
+			if ( '' !== $candidate && isset( $template_blocks[ $candidate ] ) ) {
+				return $candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether a template renders post-content inside `main` or sectioning
+	 * content.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks  Parsed blocks.
+	 * @param bool                           $inside  Whether an ancestor is sectioning.
+	 */
+	private static function sectioned_content_slot( array $blocks, bool $inside = false ): bool {
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				continue;
+			}
+			if ( 'core/post-content' === $block['blockName'] ) {
+				if ( $inside ) {
+					return true;
+				}
+				continue;
+			}
+			$sectioning = in_array( (string) ( $block['attrs']['tagName'] ?? '' ), self::SECTIONING_TAGS, true );
+			if ( self::sectioned_content_slot( $block['innerBlocks'] ?? array(), $inside || $sectioning ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Shell areas a route's content carries as page-owned landmarks: header,
+	 * footer and navigation blocks outside `article`, `section`, `aside` and
+	 * `main`. Navigation counts toward the header area.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
 	 * @return list<string>
 	 */
-	private static function shell_landmarks( array $blocks ): array {
+	private static function shell_carriers( array $blocks ): array {
 		$areas = array();
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
 				continue;
 			}
-			$tag = $block['attrs']['tagName'] ?? '';
+			$tag = (string) ( $block['attrs']['tagName'] ?? '' );
+			if ( in_array( $tag, array( 'header', 'footer', 'nav' ), true ) ) {
+				$areas[ 'nav' === $tag ? 'header' : $tag ] = true;
+			}
+			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main' ), true ) ) {
+				$areas += array_fill_keys( self::shell_carriers( $block['innerBlocks'] ?? array() ), true );
+			}
+		}
+		return array_keys( $areas );
+	}
+
+	/**
+	 * Header and footer landmark blocks (`tagName` header/footer) a page
+	 * carries outside sectioning content and `main`. A landmark whose text
+	 * matches one the capture saw unrendered at rest is skipped with its
+	 * subtree and recorded in `$skipped`.
+	 *
+	 * @param array<int,array<string,mixed>>     $blocks     Parsed blocks.
+	 * @param array<string,array<string,true>>   $unrendered Unrendered landmark fingerprints by area.
+	 * @param array<string,true>                 $skipped    Areas of skipped landmarks.
+	 * @return list<string>
+	 */
+	private static function shell_landmarks( array $blocks, array $unrendered = array(), array &$skipped = array() ): array {
+		$areas = array();
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				continue;
+			}
+			$tag = (string) ( $block['attrs']['tagName'] ?? '' );
+			if ( isset( $unrendered[ $tag ] ) && isset( $unrendered[ $tag ][ self::block_fingerprint( array( $block ) ) ] ) ) {
+				$skipped[ $tag ] = true;
+				continue;
+			}
 			if ( in_array( $tag, array( 'header', 'footer' ), true ) ) {
 				$areas[ $tag ] = true;
 			}
 			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main', 'nav' ), true ) ) {
-				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array() ), true );
+				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array(), $unrendered, $skipped ), true );
 			}
 		}
 		return array_keys( $areas );
+	}
+
+	/** Text fingerprint of parsed blocks as they save, matching the capture's. */
+	private static function block_fingerprint( array $blocks ): string {
+		$html = self::block_html( $blocks );
+		$text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $html ) : strip_tags( $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only for runtime-free smoke tests.
+		return Static_Site_Importer_Unrendered_Landmarks::text_fingerprint( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+	/** Saved HTML of parsed blocks, inner blocks in place. */
+	private static function block_html( array $blocks ): string {
+		$html = '';
+		foreach ( $blocks as $block ) {
+			$inner = 0;
+			foreach ( $block['innerContent'] ?? array() as $chunk ) {
+				$html .= is_string( $chunk ) ? $chunk : self::block_html( array( $block['innerBlocks'][ $inner++ ] ?? array() ) );
+			}
+		}
+		return $html;
 	}
 
 	/** Resolve explicit, declared, then conventional part areas. */
@@ -784,7 +941,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$blocks = array();
 		foreach ( $block_groups as $group ) {
 			foreach ( $group as $parsed ) {
-				$blocks = array_merge( $blocks, self::flatten( $parsed ) );
+				array_push( $blocks, ...self::flatten( $parsed ) );
 			}
 		}
 		foreach ( $blocks as $block ) {
@@ -1065,7 +1222,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				foreach ( self::flatten( $blocks ) as $block ) {
 					$split = preg_split( '/\s+/', trim( (string) ( $block['attrs']['className'] ?? '' ) ), -1, PREG_SPLIT_NO_EMPTY );
 					if ( is_array( $split ) ) {
-						$tokens = array_merge( $tokens, $split );
+						array_push( $tokens, ...$split );
 					}
 				}
 			}
@@ -1127,17 +1284,22 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		return $result;
 	}
 
-	/** Flatten named blocks in traversal order. */
+	/** Flatten named blocks in pre-order: each parent before its inner blocks. */
 	private static function flatten( array $blocks ): array {
 		$result = array();
+		self::flatten_into( $blocks, $result );
+		return $result;
+	}
+
+	/** Append named blocks to one shared list in pre-order, keeping traversal linear. */
+	private static function flatten_into( array $blocks, array &$result ): void {
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
 				continue;
 			}
 			$result[] = $block;
-			$result   = array_merge( $result, self::flatten( $block['innerBlocks'] ?? array() ) );
+			self::flatten_into( $block['innerBlocks'] ?? array(), $result );
 		}
-		return $result;
 	}
 
 	/** Fingerprint block structure without content or IDs. */

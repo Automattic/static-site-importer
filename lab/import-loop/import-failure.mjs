@@ -44,6 +44,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
+import { gitNetwork } from './git-network.mjs';
+import { canonicalSiteUrl } from './lib.mjs';
 
 export const AXES = ['capture', 'importer', 'transformer'];
 export const IMPORT_FAILED_NOTICE = '<!-- import-loop:import-failed -->';
@@ -117,7 +119,7 @@ export function recordAttempt(dir, { log, inputs, url = null, at = new Date().to
   fs.appendFileSync(file, `${JSON.stringify(attempt)}\n`);
   const repeat = earlier.some((a) => a.error_signature === attempt.error_signature && sameInputs(a.inputs, inputs));
   if (!repeat) return { attempt, attempts: earlier.length + 1, failure: null };
-  const failure = { at, url, error_signature: attempt.error_signature, subject: attempt.subject, error: log.slice(-4000), inputs, attempts: earlier.length + 1 };
+  const failure = { at, url: canonicalSiteUrl(url), error_signature: attempt.error_signature, subject: attempt.subject, error: log.slice(-4000), inputs, attempts: earlier.length + 1 };
   const failurePath = path.join(dir, 'failure.json');
   fs.writeFileSync(failurePath, `${JSON.stringify(failure, null, 2)}\n`);
   return { attempt, attempts: earlier.length + 1, failure, failure_path: failurePath };
@@ -213,7 +215,7 @@ function reimportProbe({ dir, clone, gateEnv }) {
     fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
     const commit = inputs.transformer.id;
-    if (spawnSync('git', ['-C', clone, 'cat-file', '-e', `${commit}^{commit}`]).status !== 0) execFileSync('git', ['-C', clone, 'fetch', '-q', '--no-write-fetch-head', 'origin', commit]);
+    if (spawnSync('git', ['-C', clone, 'cat-file', '-e', `${commit}^{commit}`]).status !== 0) gitNetwork(['-C', clone, 'fetch', '-q', '--no-write-fetch-head', 'origin', commit]);
     execFileSync('bash', ['-c', 'git -C "$1" archive "$2" php-transformer | tar -x -C "$3"', '_', clone, commit, work]);
     const site = path.join(work, 'site');
     const run = spawnSync('bash', [new URL('./gates/reimport.sh', import.meta.url).pathname, path.join(work, 'php-transformer'), inputs.capture.path, site],
@@ -250,6 +252,7 @@ async function route(args) {
   const dryRun = process.argv.includes('--dry-run');
   const log = (...parts) => console.error('[import_failed]', ...parts);
   const failure = JSON.parse(fs.readFileSync(args.failure, 'utf8'));
+  failure.url = canonicalSiteUrl(failure.url);
   const work = path.dirname(path.resolve(args.failure));
   const slug = path.basename(work).replace(/-p\d+-import-failure$/, '');
   const clone = path.resolve(args['blocks-engine']);
@@ -353,9 +356,8 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: the frozen inputs still fail to import with it; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
   // The agent reads the same inputs as provider evidence; a directory is one archive.
   const evidence = inputs.filter(({ id }) => id !== 'studio-cli').map(({ id, source }) => ({ id, source: fs.statSync(source).isDirectory() ? lib.evidenceArchive(source, path.join(work, 'evidence', `${id}.tgz`)) : source }));
-  const verify = decision.gate !== 'repro';
   const cookItem = { signature, repo: item.repo, lane: 'product', placement: args['cook-placement'] || 'auto', issue_url: issue.url, task_url: decision.task || issue.url, prompt: `@${promptFile}`, frozen: frozen.dir,
-    gate_env: [], gate_inputs: inputs.map((input) => JSON.stringify(input)), provider_evidence: evidence.map((input) => JSON.stringify(input)), repro: verify ? [] : [repro], verify: verify ? [repro] : [] };
+    gate_env: [], gate_inputs: inputs.map((input) => JSON.stringify(input)), provider_evidence: evidence.map((input) => JSON.stringify(input)), repro: [repro], verify: [] };
   if (design) item.design = design.round;
   return { decision, cook_items: [cookItem], item, frozen };
 }

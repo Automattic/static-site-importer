@@ -1,6 +1,6 @@
 <?php
 /**
- * Verifies a provider-created attachment never takes a captured page route.
+ * Verifies that attachments and untouched default content yield planned page slugs.
  *
  * @package StaticSiteImporter
  */
@@ -29,6 +29,72 @@ class StaticSiteImporterRouteSlugReservationTest extends WP_UnitTestCase {
 			}
 		}
 		parent::tear_down();
+	}
+
+	/** A seed at /privacy-policy must not take the slug of /p/privacy-policy (#3809). */
+	public function test_privacy_seed_does_not_take_the_imported_page_slug(): void {
+		global $wpdb;
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $admin );
+		}
+		wp_set_current_user( $admin );
+		add_filter( 'theme_root_uri', static fn(): string => 'http://example.org/wp-content/themes' );
+
+		require_once ABSPATH . 'wp-admin/includes/class-wp-privacy-policy-content.php';
+		$this->assertNull( get_post( 3 ), 'The core seed ID must be available for the fixture.' );
+		// Recreate the seed row as wp_install_defaults() writes it, including its fixed ID.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Set up the exact core installation fixture.
+		$inserted = $wpdb->insert(
+			$wpdb->posts,
+			array(
+				'ID'                    => 3,
+				'post_author'           => $admin,
+				'post_type'             => 'page',
+				'post_status'           => 'draft',
+				'post_title'            => 'Privacy Policy',
+				'post_name'             => 'privacy-policy',
+				'post_content'          => WP_Privacy_Policy_Content::get_default_content(),
+				'post_excerpt'          => '',
+				'to_ping'               => '',
+				'pinged'                => '',
+				'post_content_filtered' => '',
+				'guid'                  => get_option( 'home' ) . '/?page_id=3',
+			)
+		);
+		$this->assertSame( 1, $inserted );
+		update_post_meta( 3, '_wp_page_template', 'default' );
+		update_option( 'wp_page_for_privacy_policy', 3 );
+		update_option( 'fresh_site', 1 );
+
+		$this->slug = 'ssi-privacy-slug-' . strtolower( wp_generate_password( 8, false, false ) );
+		$result     = Static_Site_Importer_Theme_Generator::import_website_artifact(
+			array(
+				'entrypoint' => 'index.html',
+				'files'      => array(
+					array(
+						'path'    => 'index.html',
+						'content' => '<html><head><title>Blog</title></head><body><main><h1>Blog</h1><p><a href="/p/privacy-policy.html">Privacy</a></p></main></body></html>',
+					),
+					array(
+						'path'    => 'p/privacy-policy.html',
+						'content' => '<html><head><title>Privacy policy</title></head><body><main><h1>Privacy policy</h1><p>Our imported policy.</p></main></body></html>',
+					),
+				),
+			),
+			array(
+				'slug'     => $this->slug,
+				'name'     => 'Privacy slug fixture',
+				'activate' => false,
+			)
+		);
+
+		$this->assertNotWPError( $result, is_wp_error( $result ) ? $result->get_error_code() . ': ' . $result->get_error_message() : '' );
+		$this->assertArrayHasKey( 'p/privacy-policy.html', $result['pages'] );
+		$this->assertSame( 'privacy-policy', get_post_field( 'post_name', $result['pages']['p/privacy-policy.html'] ) );
+		$report = $result['materialization_receipt']['completed']['runtime_policy']['remove_default_content']['report'];
+		$this->assertContains( 3, $report['removed']['posts'] );
+		$this->assertNull( get_post( 3 ), 'The placeholder should be removed.' );
 	}
 
 	/**

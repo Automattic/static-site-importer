@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,13 +30,15 @@ function runGate(host) {
   try {
     const log = path.join(root, 'calls.log');
     const candidate = path.join(root, 'candidate');
-    const git = (...args) => spawnSync('git', ['-C', candidate, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    const git = (...args) => execFileSync('git', ['-C', candidate, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
     fs.mkdirSync(path.join(candidate, 'includes'), { recursive: true });
     git('init', '-q');
     fs.writeFileSync(path.join(candidate, 'includes', 'x.php'), '1');
     git('add', '-A'); git('commit', '-qm', 'trunk');
-    const trunk = git('rev-parse', 'HEAD').stdout.trim();
-    fs.writeFileSync(path.join(candidate, 'includes', 'x.php'), '2');
+    const trunk = git('rev-parse', 'HEAD').trim();
+    // Keep the candidate unstaged, but change its size so the copied Git index
+    // detects the edit even if the filesystem gives both writes the same timestamp.
+    fs.writeFileSync(path.join(candidate, 'includes', 'x.php'), 'candidate\n');
     const work = path.join(root, 'work');
     for (const dir of ['gate-tools', 'capture', 'studio-cli', 'engine']) fs.mkdirSync(path.join(work, dir), { recursive: true });
     const findings = path.join(root, 'findings.json');
@@ -61,4 +63,5 @@ test('acceptance gate re-measures trunk beside the candidate only on another hos
   const here = runGate(os.hostname());
   assert.equal(here.filter((call) => call.startsWith('reimport')).length, 1, here.join('\n'));
   assert.doesNotMatch(here.at(-1), /--base-site/);
+  assert.match(here.at(-1), /--prepare-base-transformer \S+\/engine\/php-transformer --prepare-base-site \S+\/base-site /, 'the same-host gate can prepare trunk lazily for confirmation');
 });

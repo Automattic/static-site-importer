@@ -10,8 +10,22 @@ import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
+import { gitNetwork } from './git-network.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
+
+// Source-site identity, not the WordPress path or a comparison route. Keep the
+// path and query; URL normalizes the scheme, host, port and empty HTTP path.
+export function canonicalSiteUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    url.hash = '';
+    return url.href;
+  } catch { return null; }
+}
+const sameSite = (recorded, site) => Boolean(site && canonicalSiteUrl(recorded) === site);
+const canonicalScope = (scope) => ({ ...scope, site: canonicalSiteUrl(scope.site) });
 
 // A check reads the capture as <source>/<captureName(url)> (capture-dir.mjs), as
 // import-step.sh lays it out:
@@ -102,15 +116,30 @@ export function prHealth({ statusCheckRollup: checks = [], mergeable }) {
 // (`/shop/index-query-1/` from `shop/index-query-1.html`) reads that file.
 const capturePath = (website, relative) => relative.split('/').filter(Boolean).reduce((at, segment) => {
   const exact = path.join(at, segment);
-  if (fs.existsSync(exact) || !fs.existsSync(at)) return exact;
+  if (fs.existsSync(exact) || !fs.statSync(at, { throwIfNoEntry: false })?.isDirectory()) return exact;
   return path.join(at, fs.readdirSync(at).find((name) => name.toLowerCase() === segment.toLowerCase()) ?? segment);
 }, website);
-export const routeDocument = (website, route = '/') => {
-  if (route.endsWith('.html')) return capturePath(website, route);
-  const index = capturePath(website, `${route}/index.html`);
-  const file = route.replace(/\/+$/, '') && capturePath(website, `${route.replace(/\/+$/, '')}.html`);
-  return fs.existsSync(index) || !file || !fs.existsSync(file) ? index : file;
-};
+// Cells retain the measured route for browser checks and the source route for
+// capture evidence. Older findings only have `route`.
+export function routeDocument(website, cell = '/') {
+  const route = typeof cell === 'string' ? cell : cell.source_route ?? cell.route ?? '/';
+  const safeSegment = (segment) => segment !== '..' && !/[\\/\0]/.test(segment);
+  if (!route.startsWith('/') || !route.split('/').every(safeSegment)) return null;
+  const stem = route.replace(/\/+$/, '');
+  const candidates = /\.html?$/i.test(route) ? [route] : [`${stem}/index.html`, ...(stem ? [`${stem}.html`] : [])];
+  for (const candidate of candidates) {
+    const file = capturePath(website, candidate);
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+    // URLs may encode a segment the capture stored literally. Prefer the
+    // captured spelling, and never let decoding introduce a path separator.
+    let decoded;
+    try { decoded = candidate.split('/').map(decodeURIComponent); } catch { continue; }
+    if (!decoded.every(safeSegment) || decoded.join('/') === candidate) continue;
+    const literal = capturePath(website, decoded.join('/'));
+    if (fs.statSync(literal, { throwIfNoEntry: false })?.isFile()) return literal;
+  }
+  return null;
+}
 
 // Homeboy posts one note per Cook that stopped without a pull request; Cooks
 // lost to runner mechanics leave none. Those since the last guidance count
@@ -182,7 +211,7 @@ export const cookKey = (body = '') => body.slice((body.startsWith(LOOP_COOK_NOTE
 export const cookNoteOf = (body, cook) => isCookNote(body) && cookKey(body) === cook;
 export const loopCookNote = (cook, summary) => `${LOOP_COOK_NOTE}${cook} -->\n${summary}`;
 export const REROUTE_NOTICE = '<!-- import-loop:rerouted -->';
-export const rerouteScope = (scope) => `<!-- import-loop:reroute-scope ${JSON.stringify(scope)} -->`;
+export const rerouteScope = (scope) => `<!-- import-loop:reroute-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const scopeOf = (body = '') => {
   const scope = body.match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1];
   return scope ? JSON.parse(scope) : null;
@@ -190,8 +219,9 @@ const scopeOf = (body = '') => {
 // The issue a site tracks a finding on: its own rerouted issue first, else the
 // shared one; open before closed, so a finding that returns reopens its record.
 export const ownIssue = (hits, signature, site, repoNames, allowlist) => {
+  const canonical = canonicalSiteUrl(site);
   const known = hits.filter((h) => trustedAuthor(h, allowlist) && repoNames.includes(h.repository.name) && (h.body || '').includes(`Loop signature: \`${signature}\``));
-  for (const set of [known.filter((h) => scopeOf(h.body)?.site === site), known.filter((h) => !scopeOf(h.body))]) {
+  for (const set of [known.filter((h) => sameSite(scopeOf(h.body)?.site, canonical)), known.filter((h) => !scopeOf(h.body))]) {
     const pick = set.find((h) => h.state === 'open') || set[0];
     if (pick) return pick;
   }
@@ -224,7 +254,7 @@ export const nearMiss = (refuted) => {
   }
   return null;
 };
-export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(scope)} -->`;
+export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-scope (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
 // A pass cancelled after triage posted its design notice never runs that
 // round's Cook: no Cook note carries its instance and no rework of a fix it
@@ -232,7 +262,7 @@ const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-s
 // resets nothing.
 const unrunDesign = (comments, index, site) => {
   const { instance } = designOf(comments[index].body);
-  return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (isCookNote(body) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && body.match(/ on (\S+) refuted /)?.[1] === site));
+  return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (isCookNote(body) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && sameSite(body.match(/ on (\S+) refuted /)?.[1], site)));
 };
 // A Cook whose task is a pull request (a rework of a refuted fix, including a
 // design round's) posts its note there, not on the issue. Its decision still
@@ -319,24 +349,47 @@ export const TOOLS_FIX = '<!-- import-loop:tools-fix -->';
 // them to lift exceptions (toolsFixNotes); the supervisor to relaunch the site
 // that held them (toolsFixesSince). A closed issue's body (read for its reroute
 // scope) counts only from a trusted author.
-const toolsMerges = new Map();
+const mergedPullsCache = new Map();
 const closingUrls = (pr) => (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean);
 // An issue's body, or '' unless a trusted account wrote it.
 const trustedIssueBody = (url, allowlist, run) => {
   const issue = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
   return trustedAuthor(issue, allowlist) ? issue.body || '' : '';
 };
+function mergedPulls(github, { key, fields, branch, run, eligible = () => true, issueBody, refs }) {
+  if (mergedPullsCache.has(key)) return mergedPullsCache.get(key);
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', ...(branch ? ['--base', branch] : []), '--json', `url,mergedAt,closingIssuesReferences,${fields}`, '-L', '50'));
+  const pulls = prs.filter(eligible).map((pr) => ({
+    url: pr.url,
+    mergedAt: pr.mergedAt,
+    ...(pr.mergeCommit?.oid ? { commit: pr.mergeCommit.oid } : {}),
+    closes: closingUrls(pr).map((url) => ({ url, ...(issueBody ? { body: issueBody(url) } : {}) })),
+    ...(refs ? { refs: refs(pr.body) } : {}),
+  }));
+  mergedPullsCache.set(key, pulls);
+  return pulls;
+}
+
 export function toolsPulls(github, allowlist, tools, run = gh, contains = containsCommit) {
   const { clone, base = 'HEAD' } = tools || {};
-  const key = `${github}\0${clone}\0${base}`;
-  if (toolsMerges.has(key)) return toolsMerges.get(key);
-  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,mergedAt,mergeCommit,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
-  // An unknown merge commit or an unresolvable base counts as not contained.
-  const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
-      && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true)
-    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, commit: pr.mergeCommit.oid, closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
-  toolsMerges.set(key, pulls);
-  return pulls;
+  return mergedPulls(github, {
+    key: `tools\0${github}\0${clone}\0${base}`, fields: `mergeCommit,files,${PR_TRUST_FIELDS}`, run,
+    // An unknown merge commit or an unresolvable base counts as not contained.
+    eligible: (pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
+      && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true,
+    issueBody: (url) => trustedIssueBody(url, allowlist, run),
+  });
+}
+
+// An explicit Refs clause can list short, qualified or full issue references.
+// Unlike a tools PR, a merge into an owning branch is itself the trust signal.
+const ISSUE_REF = /(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|([\w.-]+\/[\w.-]+)?#)(\d+)\b/i;
+const REF_TOKEN = '`?' + ISSUE_REF.source + '`?';
+const REFS_CLAUSE = new RegExp(`\\brefs:?[ \\t]+(${REF_TOKEN}(?:[ \\t]*(?:,|\\band\\b)[ \\t]*${REF_TOKEN})*)`, 'gi');
+const refsUrls = (github, body) => [...String(body || '').matchAll(REFS_CLAUSE)].flatMap(([, clause]) =>
+  [...clause.matchAll(new RegExp(ISSUE_REF, 'gi'))].map(([, full, qualified, number]) => `https://github.com/${full || qualified || github}/issues/${number}`));
+export function owningPulls(github, branch, run = gh) {
+  return mergedPulls(github, { key: `owner\0${github}\0${branch}`, fields: 'body', branch, run, refs: (body) => refsUrls(github, body) });
 }
 // The measured target a tools pull request on `github` repairs: the `Loop
 // signature` of the issues it closes (closingIssuesReferences) or links in its
@@ -360,16 +413,16 @@ export function toolsTargetSignature(pr, github, allowlist, run = gh) {
   }
   return signatures.size === 1 ? [...signatures][0] : null;
 }
-// Whether a tools pull request (toolsPulls) links `issueUrl` by the TOOLS_FIX rule.
-const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl);
+// Tools PRs link by closure or reroute scope; owning-branch PRs can also link by Refs.
+const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
+  || (pr.refs || []).some((url) => url.toLowerCase() === issueUrl.toLowerCase());
 // `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
 // A note carries the merge commit, which cookHistory checks a later decision's
 // pass against.
 export const toolsFixNotes = (issueUrl, pulls) => pulls
   .filter((pr) => linksPull(pr, issueUrl))
   .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools', ...(pr.commit ? { commit: pr.commit } : {}) }));
-// The tools fixes merged after `since` (ms) that link one of `issueUrls`, by the
-// same rule as toolsFixNotes: `[{ pr, issue }]`.
+// The fixes merged after `since` (ms) that link one of `issueUrls`: `[{ pr, issue }]`.
 export const toolsFixesSince = (issueUrls, pulls, since) => pulls
   .filter((pr) => Date.parse(pr.mergedAt) > since)
   .flatMap((pr) => issueUrls.filter((issue) => linksPull(pr, issue)).map((issue) => ({ pr: pr.url, issue })));
@@ -402,6 +455,7 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // pass cannot be resolved, or with no `contains`, is ignored the same way. A fix
 // note without a merge commit is not pending.
 export const cookHistory = (comments, site, contains = null) => {
+  const canonical = canonicalSiteUrl(site);
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [];
   let pending = [];
@@ -412,9 +466,10 @@ export const cookHistory = (comments, site, contains = null) => {
     if (isCookNote(body)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
-      if (scope?.site === site && designs && !decides(scope.instance)) continue;
-      if (!via && (!designs || !scope || scope.site === site)) failed++;
-      if (designs && scope?.site === site) {
+      const ownScope = sameSite(scope?.site, canonical);
+      if (ownScope && designs && !decides(scope.instance)) continue;
+      if (!via && (!designs || !scope || ownScope)) failed++;
+      if (designs && ownScope) {
         reopened = false;
         if (/Decision:\W*accept/i.test(body)) accepted = true;
         const target = rerouteOf(body);
@@ -427,19 +482,21 @@ export const cookHistory = (comments, site, contains = null) => {
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
     else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; rerouted = null; reopened = designs > 0; if (commit) pending.push(commit); }
-    else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
+    else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || sameSite(from, canonical)) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
-      if (!scope || (scope.site === site && unrunDesign(comments, index, site))) continue;
+      const ownScope = sameSite(scope?.site, canonical);
+      if (!scope || (ownScope && unrunDesign(comments, index, canonical))) continue;
       scopes.push(scope);
-      if (scope.site === site && decides(scope.instance)) { failed = 0; designs++; reopened = false; }
+      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; }
     }
-    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site && decides(instanceOf(body))) { accepted = true; reopened = false; } }
+    else if (body.startsWith(CAP_NOTICE)) { if (sameSite(capSite(body), canonical) && decides(instanceOf(body))) { accepted = true; reopened = false; } }
     else if (!body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
-      const target = body.includes(site) && rerouteOf(body);
-      if (target) rerouted = { ...target, note: body };
+      const target = rerouteOf(body);
+      const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+/gi);
+      if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = { ...target, note: body };
     }
   }
   return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reopened ? { reopened } : {}) };
@@ -447,7 +504,7 @@ export const cookHistory = (comments, site, contains = null) => {
 
 export const predicateEnv = (subject, cell, site) => ({
   ...process.env,
-  PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', width: cell.width || 1440, evidence: cell.evidence }),
+  PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', source_route: cell.source_route, width: cell.width || 1440, evidence: cell.evidence }),
   WORDPRESS_PATH: site,
   // The loop's Studio (studio.sh), which finds its sites under any HOME.
   WP_CLI: args['wp-cli'] || process.env.WP_CLI || STUDIO_WP,
@@ -488,7 +545,7 @@ export function waitingLandings(runs, now = Date.now()) {
 
 export function repoClone(github, runs) {
   const dir = path.join(runs, 'clones', github.split('/')[1]);
-  if (!fs.existsSync(path.join(dir, '.git'))) execFileSync('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
+  if (!fs.existsSync(path.join(dir, '.git'))) gitNetwork(['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
   return dir;
 }
 
@@ -498,7 +555,8 @@ export function containsCommit(clone, base, commit) {
   const ancestor = () => spawnSync('git', ['-C', clone, 'merge-base', '--is-ancestor', commit, base], { stdio: 'ignore' }).status;
   let status = ancestor();
   if (status !== 0 && status !== 1) {
-    spawnSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, commit], { stdio: 'ignore' });
+    try { gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, commit], { quiet: true }); }
+    catch { /* Best effort: only the ancestry check determines the result. */ }
     status = ancestor();
   }
   return status === 0 ? true : status === 1 ? false : null;
@@ -523,8 +581,7 @@ export function unreleasedFix(issue, bases, clones, { run = gh, contains = conta
 }
 
 // Materialize `capture` through the release importer with the transformer at
-// `transformer` as a Studio site (gates/reimport.sh); predicates given its URL
-// as PREDICATE_SITE_URL check the route the whole import produced. `importer`
+// `transformer` as a Studio site (gates/reimport.sh). `importer`
 // names a candidate importer's sources to lay over the release's; `studio` is
 // the Studio CLI the pass pinned. The site stops when this process exits.
 // `plugins`: the pass import's plugins.json, whose versions the re-import pins.
@@ -564,7 +621,7 @@ const heads = new Map();
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
   if (!heads.has(dir) && !fs.existsSync(dir)) {
-    execFileSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
+    gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
     const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8' });
     if (merge.status) heads.set(dir, Object.assign(new Error(merge.stderr.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`), { import_failed: true }));
   }
@@ -606,8 +663,7 @@ export function cellsAtHead(item, pr, at) {
   const dir = mergedHead(item, pr, at);
   const site = served(dir, at);
   if (site instanceof Error) return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'import_failed', reason: site.message }));
-  // Predicate reduction is diagnostic only. Acceptance is decided by the
-  // shared whole-site comparison below, including partial count reductions.
+  // The scoped gate below measures the fix and its collateral together.
   return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'imported' }));
 }
 
@@ -621,7 +677,7 @@ export function importAtHead(item, pr, at) {
 }
 
 // Restyles outside `item`'s scope on a pull request merged onto its base: its
-// whole import against the pass's evaluation at that trunk, on every route.
+// scoped checks against the pass's evaluation at that trunk.
 // Returns {exit, report}; exit 0 means none, 2 means it could not be compared.
 export function collateralAtHead(item, pr, at) {
   const head = mergedHead(item, pr, at);
@@ -638,12 +694,17 @@ const collaterals = new Map();
 // the head unconfirmed instead of refuting it and charging the issue a rework.
 const verdictLine = (stdout = '') => stdout.trim().split('\n').reverse().some((line) => { try { return JSON.parse(line)?.pass === false; } catch { return false; } });
 export const collateralResult = (run) => ({ exit: run.status === 1 && !verdictLine(run.stdout) ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
-// The candidate's whole import against the pass's evaluation (gates/accept.mjs).
+// Acceptance matches only these fields; large evidence can exceed argv limits.
+export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
+
+// The candidate's scoped acceptance against the pass's evaluation (gates/accept.mjs).
 // A client candidate is compared on its own capture with its own package.
-function compareRun(item, head, { reimport, base_findings, candidate, url }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer }) {
   const client = candidate.slot === 'client';
-  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(item.cells), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
-  return [argv, privateGateEnv(path.dirname(head), { ...process.env, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
+  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
+  if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
+  if (transformer && reimport.ssi_zip) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${head}-checks-${item.signature}-base-site`, '--base-capture', reimport.capture);
+  return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
 }
 
 // Each head check is its own merge, re-import, and server, so independent

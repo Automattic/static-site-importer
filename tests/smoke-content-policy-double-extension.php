@@ -20,6 +20,15 @@ $chunk_data = "<?php\x00<?=\xff<? \x03";
 $chunk      = 'ssIt' . $chunk_data;
 $dotted_png = substr( $png, 0, -12 ) . pack( 'N', strlen( $chunk_data ) ) . $chunk . pack( 'N', crc32( $chunk ) ) . substr( $png, -12 );
 
+// A 5×1 grayscale PNG. A stored DEFLATE block keeps the pixel bytes literal in IDAT.
+$png_chunk = static function ( string $type, string $data ): string {
+	return pack( 'N', strlen( $data ) ) . $type . $data . pack( 'N', crc32( $type . $data ) );
+};
+$echo_png = "\x89PNG\r\n\x1a\n"
+	. $png_chunk( 'IHDR', pack( 'NNCCCCC', 5, 1, 8, 0, 0, 0, 0 ) )
+	. $png_chunk( 'IDAT', gzcompress( "\0<?=?>", 0 ) )
+	. $png_chunk( 'IEND', '' );
+
 $cases = array(
 	array( 'x.php.png', array( 'content' => $png ), 'non_static_extension' ),
 	array( 'x.phtml.jpg', array( 'content' => 'fixture' ), 'non_static_extension' ),
@@ -29,9 +38,13 @@ $cases = array(
 	array( 'x.pht.png', array( 'content' => $png ), 'non_static_extension' ),
 	array( 'x.phps.png', array( 'content' => $png ), 'non_static_extension' ),
 	array( 'x.cgi.png', array( 'content' => $png ), 'non_static_extension' ),
-	array( 'marker.png', array( 'content' => $png . '<?PHP /* fixture */ ?>' ), 'server_side_code' ),
-	array( 'encoded-marker.png', array( 'content_base64' => base64_encode( $png . '<?= 1 ?>' ) ), 'server_side_code' ),
-	array( 'short-marker.png', array( 'content' => $png . '<? /* fixture */ ?>' ), 'server_side_code' ),
+	array( 'echo-pixels.PNG', array( 'content_base64' => base64_encode( $echo_png ) ), '' ),
+	array( 'echo-pixels.php.png', array( 'content' => $echo_png ), 'non_static_extension' ),
+	array( 'wrong-extension.jpg', array( 'content' => $echo_png ), 'server_side_code' ),
+	array( 'not-an-image.png', array( 'content' => 'not PNG <?=?>' ), 'server_side_code' ),
+	array( 'marker.png', array( 'content' => $echo_png . '<?php echo 1; ?>' ), 'server_side_code' ),
+	array( 'leading-short.png', array( 'content' => ' <?= 1 ' . $png ), 'server_side_code' ),
+	array( 'short-marker.woff2', array( 'content' => "wOF2\x00<? /* fixture */ ?>" ), 'server_side_code' ),
 	array( 'logo.png', array( 'content' => $png ), '' ),
 	array( 'logo.v2.png', array( 'content_base64' => base64_encode( $png ) ), '' ),
 	array( 'logo.9f1abcd.png', array( 'content' => $dotted_png ), '' ),

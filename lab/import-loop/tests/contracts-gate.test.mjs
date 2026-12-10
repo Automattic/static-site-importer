@@ -45,9 +45,9 @@ function importerLane(scratch, cwd) {
   const studio = path.join(scratch, 'studio-cli');
   fs.mkdirSync(studio);
   const { acceptanceGate } = cookGateEffects({ here: path.join(repo, 'lab/import-loop'), args: { work, findings: path.join(scratch, 'findings.json') }, bases: {}, reimport: {}, result: {}, studioInstall: studio, trunkTransformer: null });
-  const acceptance = acceptanceGate(item, repos['static-site-importer']);
+  const { acceptance } = acceptanceGate(item, repos['static-site-importer']);
   const env = { ...process.env, IMPORT_LOOP_GATE: path.join(work, `${item.signature}.accept.sh`), IMPORT_LOOP_TOOLS: repo, IMPORT_LOOP_STUDIO_CLI: studio };
-  return gate(acceptance.repro, cwd, env, scratch);
+  return gate(acceptance, cwd, env, scratch);
 }
 
 function toolsLane(scratch, cwd) {

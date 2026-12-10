@@ -30,8 +30,8 @@ jobs:
       # Homeboy's test gate reads homeboy.json, so drift silently drops tests.
       - run: npm run test:inventory
 
-  # Whether this change touches the import loop, whose tests (including the
-  # editor smoke against a disposable WordPress) run in the browser job.
+  # Whether this change touches the import loop or finding reducer, whose
+  # tests run in the browser job alongside the disposable WordPress smoke.
   changes:
     name: Changed Paths
     runs-on: ubuntu-latest
@@ -50,7 +50,7 @@ jobs:
         # workflow (which installs the smoke's Studio) runs the smoke.
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2> /dev/null \
-            || git diff --name-only "$BASE" HEAD -- lab/import-loop/ .github/workflows/test.yml | grep -q .; then
+            || git diff --name-only "$BASE" HEAD -- lab/import-loop/ lab/reduce-finding/ lab/reduce-finding.mjs .github/workflows/test.yml | grep -q .; then
             echo import-loop=true
           else
             echo import-loop=false
@@ -78,6 +78,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
+          extensions: zip
           coverage: none
       - run: composer install --no-interaction --no-progress
       - run: bash tools/prepare-wordpress-core-fixture.sh
@@ -89,9 +90,8 @@ jobs:
       # known-good page passes every check and a broken page fails them. It
       # also runs daily in playground-smoke.yml, so a Gutenberg release that
       # breaks a check fails a run instead of filing false findings.
-      # Every loop test runs here, on the PR merged with current main, so a loop
-      # change built on a stale base cannot merge green and break main.
-      - name: Import loop tests
+      # Loop and reducer tests run here on the PR merged with current main.
+      - name: Import loop and finding reducer tests
         if: needs.changes.outputs.import-loop == 'true'
         env:
           IMPORT_LOOP_EDITOR_SMOKE: require
@@ -106,7 +106,7 @@ jobs:
           apt-get update -qq && apt-get install -y -qq zip unzip jq > /dev/null
           mkdir -p .studio-cli/nightly
           curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
-          IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/*.test.mjs
+          IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/*.test.mjs lab/reduce-finding/*.test.mjs
 
   homeboy-lint:
     name: Homeboy Lint

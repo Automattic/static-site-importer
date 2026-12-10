@@ -1,7 +1,8 @@
 // What an editor gets: every imported page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
-// className and anchor, and whether the editor validated it, plus the wrapper
-// tags and attribute names a generated block keeps (see shape.mjs). An invalid
+// className and anchor (and an authored-input's control `inputType`), and
+// whether the editor validated it, plus the wrapper tags and attribute names a
+// generated block keeps (see shape.mjs). An invalid
 // block shows "This block contains unexpected or invalid content" and cannot
 // be edited until recovered.
 //
@@ -13,8 +14,9 @@ import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
+import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from './canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -30,10 +32,74 @@ const visible = (locator) => locator.filter({ visible: true });
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
 const SAVED_IMAGE_PROBES = 5;
+
+// A point of an image block that the block itself receives, relative to its
+// box, or null when other blocks cover all of it. A source can lay a badge or
+// caption over the middle of a picture; an owner clicks the uncovered part,
+// so the probe does too instead of always clicking the centre. Runs in the
+// editor canvas; the block must be scrolled into view.
+export function uncoveredPoint(figure) {
+  const box = figure.getBoundingClientRect();
+  const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
+  for (const [fx, fy] of spots) {
+    const hit = figure.ownerDocument.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
+    if (hit && figure.contains(hit)) return { x: box.width * fx, y: box.height * fy };
+  }
+  return null;
+}
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = []) {
+const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
+async function loadFront(page, url) {
+  const response = await page.goto(url, { waitUntil: 'load', timeout: 120_000 }).catch((error) => { throw unobserved(error.message); });
+  if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
+}
+
+// Gutenberg's savePost resolves even when the REST write fails. Never score
+// the old frontend as ignoring the controls after an unsuccessful save.
+async function saveEdit(page) {
+  const saved = await page.evaluate(async () => {
+    const editor = window.wp.data.select('core/editor');
+    await window.wp.data.dispatch('core/editor').savePost();
+    return !editor.didPostSaveRequestFail() && !editor.isEditedPostDirty();
+  });
+  if (!saved) throw unobserved('Editor did not save the probe edit');
+}
+
+// Runs in the editor: the blocks of the page's template and of every template
+// part it includes (nested parts too), each with the theme document it comes
+// from and whether the editor validated it. wp.blocks.parse validates each
+// block against its registered save(), as the editor does when it shows the
+// template preview or opens the part in the Site Editor; the post's own
+// blocks (inside core/post-content) are walked from the post, not here.
+export async function templateDocumentBlocks() {
+  const { select, resolveSelect } = window.wp.data;
+  const id = select('core/editor').getCurrentTemplateId?.();
+  if (!id) return [];
+  const core = resolveSelect('core');
+  const theme = (await core.getCurrentTheme())?.stylesheet;
+  const all = [];
+  const seen = new Set();
+  const visit = async (kind, entityId, documentOf) => {
+    if (seen.has(entityId)) return;
+    seen.add(entityId);
+    const record = await core.getEntityRecord('postType', kind, entityId);
+    if (!record) return;
+    const parts = [];
+    const walk = (list) => list.forEach((b) => {
+      all.push({ document: documentOf(record), name: b.name, valid: b.isValid });
+      if (b.name === 'core/template-part' && b.attributes?.slug) parts.push(b.attributes);
+      walk(b.innerBlocks);
+    });
+    walk(window.wp.blocks.parse(typeof record.content === 'string' ? record.content : record.content?.raw ?? ''));
+    for (const part of parts) await visit('wp_template_part', `${part.theme || theme}//${part.slug}`, (r) => `parts/${r.slug}.html`);
+  };
+  await visit('wp_template', id, (r) => `templates/${r.slug}.html`);
+  return all;
+}
+
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -47,6 +113,15 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
   wp('user', 'meta', 'update', user, 'locale', 'en_US');
+  // The first editor load on a fresh import creates the user's global styles
+  // post. Saving a post makes WordPress (7.2+) flush its rewrite rules under
+  // the site locale (WP_Rewrite::get_random_base); for this user, whose locale
+  // differs, the switch re-registers the core post types and drops editor
+  // support a theme added on `init`, such as `default-mode: template-locked`
+  // for pages. The page whose editor request created the post then opened in
+  // `post-only`, title field shown, and only on that one load (#3843). Create
+  // the post before any editor opens.
+  wp('eval', 'WP_Theme_JSON_Resolver::get_user_global_styles_post_id();', `--user=${user}`);
   const pages = JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json'));
 
   const browser = await chromium.launch();
@@ -59,9 +134,21 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     await page.fill('#user_login', user);
     await page.fill('#user_pass', pass);
     // Logging in lands on the first wp-admin load of a fresh import, which runs
-    // one-time admin work and can take longer than the 10s default. Give it
-    // the same budget as an editor boot.
-    await Promise.all([page.waitForNavigation({ timeout: 120_000 }), page.click('#wp-submit')]);
+    // one-time admin work that can outlast even an editor-boot budget on a
+    // loaded host. Wait only for the redirect to wp-admin to commit, not for
+    // that page's load event: the editor checks navigate on their own.
+    try {
+      await Promise.all([
+        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
+        page.click('#wp-submit'),
+      ]);
+    } catch (error) {
+      if (new URL(page.url()).pathname.includes('wp-login.php')) {
+        const message = await page.locator('#login_error').textContent({ timeout: 1_000 }).catch(() => null);
+        throw new Error(`Login as ${user} failed: still on wp-login.php${message ? ` (${message.trim()})` : ''}`);
+      }
+      throw error;
+    }
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
@@ -69,11 +156,12 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const derived = new Set(derivedRoutes.map(routeKey));
     const todo = pages.filter(({ url }) => {
       const route = new URL(url).pathname;
-      return !derived.has(routeKey(route)) && (!cells || cells.some((c) => c.route == null || (c.route === route && (c.width == null || c.width === 1440))));
+      const sourceRoute = sourceRoutes.get(route) ?? route;
+      return !derived.has(routeKey(sourceRoute)) && (!cells || cells.some((c) => c.route == null || ((c.source_route ?? c.route) === sourceRoute && (c.width == null || c.width === 1440))));
     });
     const result = new Array(todo.length);
     const checkPage = async (page, { ID, url }) => {
-      await page.goto(new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href, { waitUntil: 'load', timeout: 120_000 });
+      await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
       // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
       // opens with zero blocks, and that is what an editor gets. The wait
       // shares the navigation's budget: on a loaded runner an editor takes
@@ -83,13 +171,20 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const blocks = await page.evaluate(() => {
         const all = [];
         const walk = (list, depth, parent) => list.forEach((b) => {
-          const { className, anchor } = b.attributes || {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          const { className, anchor, type } = b.attributes || {};
+          // An authored-input's control type decides whether core could hold it (checks.mjs).
+          const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
         return all;
       });
+      // The template and template parts around the post, parsed as the editor
+      // parses them (templateDocumentBlocks). The template id is set once the
+      // editor resolves it; a classic theme has none.
+      await page.waitForFunction(() => window.wp.data.select('core/editor').getCurrentTemplateId?.(), null, { timeout: 30_000 }).catch(() => {});
+      const templateBlocks = await page.evaluate(templateDocumentBlocks);
       const route = new URL(url).pathname;
       // The saved content before any probe edits it, rendered at each width:
       // content saved twice and shown at disjoint widths (duplicated-content.mjs).
@@ -107,17 +202,23 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // that intercepts pointer events, say): keep its head and its tail.
           const text = String(error.message || error);
           const evidence = error.evidence ?? (text.length > 1000 ? `${text.slice(0, 400)} … ${text.slice(-600)}` : text);
-          report({ stage: 'editability', check: name, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence });
+          // The style probe can count failures only after it sampled the
+          // saved blocks. An interrupted probe is not one failing block.
+          const measured = !error.unmeasured && (name !== 'editor_block_controls' || Number.isInteger(error.evidence?.count));
+          report({ stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence });
         }
       };
 
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
       await check('editor_canvas_parity', async () => {
-        // Editor-ready precedes the template parts around the post: wait for
-        // each to have its blocks and drop its loading spinner, so the canvas
-        // is sampled as an editor sees it. A part that never loads is sampled
-        // as it stands and reports its own mismatch.
+        // Editor-ready precedes the rendering mode the editor opens in and
+        // the template parts around the post: wait for the mode (the post
+        // title field shows only in `post-only` mode, #3843), then for each
+        // part to have its blocks and drop its loading spinner, so the canvas
+        // is sampled as an editor sees it. A mode or part that never settles
+        // is sampled as it stands and reports its own mismatch.
+        await page.waitForFunction(renderingModeSettled, null, { timeout: 30_000 }).catch(() => {});
         await page.waitForFunction(templatePartsRendered, null, { timeout: 30_000 }).catch(() => {});
         await frame.locator('[data-type="core/template-part"] .components-spinner').first().waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
         const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -125,7 +226,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // The front page shares the editor's budget: on a loaded runner the
           // default 30s locator wait timed out on a page that renders, and
           // reported a working canvas as a blocker (replit-zach-s21 p8).
-          await front.goto(url, { waitUntil: 'load', timeout: 120_000 });
+          await loadFront(front, url);
           const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
           const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
           const missing = canvasParityMismatches(a, b);
@@ -154,10 +255,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         await check('editor_saved_text', async () => {
           const text = visible(frame.locator(EDITABLE_TEXT)).first();
           await text.fill(marker);
-          await page.evaluate(async () => { await window.wp.data.dispatch('core/editor').savePost(); });
+          await saveEdit(page);
           const front = await browser.newPage();
           try {
-            await front.goto(url);
+            await loadFront(front, url);
             // textContent is the saved text as written; innerText applies CSS such as text-transform.
             if (!(await front.locator('body').textContent()).includes(marker)) throw new Error('Saved text absent from frontend');
           } finally { await front.close(); }
@@ -180,7 +281,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const image = images.nth(index);
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
-              await image.click();
+              await image.scrollIntoViewIfNeeded();
+              const point = await image.evaluate(uncoveredPoint);
+              await image.click(point ? { position: point } : {});
               await page.getByRole('button', { name: /replace/i }).first().click();
               await page.getByRole('menuitem', { name: /media library/i }).click();
               const dialog = page.getByRole('dialog');
@@ -196,12 +299,12 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               await choice.click();
               await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
               await dialog.getByRole('button', { name: /select|replace/i }).last().click();
-              await page.evaluate(async () => { await window.wp.data.dispatch('core/editor').savePost(); });
+              await saveEdit(page);
               const replaced = await image.locator('img').first().getAttribute('src');
               const front = await browser.newPage();
               try {
-                await front.goto(url);
-                const paths = await front.locator('img').evaluateAll((list) => list.map((i) => new URL(i.src).pathname));
+                await loadFront(front, url);
+                const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
                 if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
               } finally { await front.close(); }
             }, imageSubject(wpUrl, identity, index));
@@ -220,30 +323,49 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // CSS that outranks block settings (a class rule on the block or on a
         // span inside it) fails here, so the design is not editable even when
         // the editor opens. Text inside a block with its own color setting
-        // keeps that setting. Each block that fails counts once.
+        // keeps that setting. A block with a link color control gets the
+        // color there too, as an owner recoloring its text would: core's
+        // text color never reaches links, which the global link element
+        // (theme.json `elements.link`) paints. Each block that fails counts once.
         await check('editor_block_controls', async () => {
+          // In template mode, never fall back to the template's blocks while
+          // its post-content controller is still mounting.
+          try {
+            await page.waitForFunction(() => {
+              const { select } = window.wp.data;
+              const editor = select('core/editor');
+              if (!editor.getEditorBlocks().length) return true;
+              const be = select('core/block-editor');
+              if (editor.getRenderingMode() === 'post-only') return be.getBlockOrder().length > 0;
+              const [content] = be.getBlocksByName('core/post-content');
+              return content && be.getBlockOrder(content).length > 0;
+            }, null, { timeout: 120_000 });
+          } catch (error) { throw unobserved(error.message); }
           const picked = await page.evaluate(({ per }) => {
             const { select, dispatch } = window.wp.data;
-            // The block editor's own tree: in template mode the post's blocks
-            // sit under core/post-content, beside the template's inert blocks.
+            const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
+            const editor = select('core/editor');
+            if (!editor.getEditorBlocks().length) return [];
             const be = select('core/block-editor');
-            const ids = be.getClientIdsWithDescendants();
-            const content = ids.find((id) => be.getBlockName(id) === 'core/post-content');
-            const all = ids.filter((id) => !content || be.getBlockParents(id).includes(content)).map((id) => be.getBlock(id));
+            const [content] = be.getBlocksByName('core/post-content');
+            const all = [];
+            const walk = (root) => be.getBlockOrder(root).forEach((id) => { all.push(be.getBlock(id)); walk(id); });
+            walk(editor.getRenderingMode() === 'post-only' ? undefined : content);
             const chosen = ['core/heading', 'core/paragraph', 'core/button', 'core/group'].flatMap((name) => all.filter((b) => b.name === name).slice(0, per));
             return chosen.map((b, i) => {
               const color = `#0b1c${(16 + i).toString(16)}`;
               const style = b.attributes.style || {};
               // As the inspector does: a custom value replaces the block's preset.
-              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
+              const elements = links(b.name) ? { elements: { ...style.elements, link: { ...style.elements?.link, color: { ...style.elements?.link?.color, text: color } } } } : {};
+              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
           }, { per: BLOCK_CONTROL_PROBES });
           if (!picked.length) return;
-          await page.evaluate(async () => { await window.wp.data.dispatch('core/editor').savePost(); });
+          await saveEdit(page);
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
           try {
-            await front.goto(url);
+            await loadFront(front, url);
             const failing = await front.evaluate((picked) => picked.map((p) => {
               const rgb = (c) => { const m = c.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/); return m ? `rgb(${m.slice(1, 4).map((v) => Math.round(v * 255)).join(', ')})` : c.replace(/rgba\((\d+), (\d+), (\d+), 1\)/, 'rgb($1, $2, $3)'); };
               // Find the block by the color it was given, as written or as a
@@ -275,7 +397,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         writeFileSync(file, original);
         try { wp('post', 'update', String(ID), file); } finally { unlinkSync(file); }
       }
-      return { id: ID, route, blocks, duplicates };
+      return { id: ID, route, blocks, duplicates, templateBlocks };
     };
     let next = 0;
     const tab = async () => {
@@ -284,7 +406,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       try { while (next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); } } finally { await own.close(); }
     };
     await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
-    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site); }
+    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site, sourceRoutes); }
     catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
     return result;
   } finally {

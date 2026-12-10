@@ -1,6 +1,6 @@
 // Counts are actual block instances where evidence supplies a count, not
 // merely the number of route/width cells carrying the finding.
-const inCells = (finding, cells) => (finding?.occurrences || []).filter((o) => !cells || cells.some((c) => c.route === o.route && (c.width == null || c.width === o.width)));
+const inCells = (finding, cells) => (finding?.occurrences || []).filter((o) => !cells || cells.some((c) => (c.source_route != null && o.source_route != null ? c.source_route === o.source_route : c.route === o.route) && (c.width == null || c.width === o.width)));
 export function occurrences(finding, cells) {
   return inCells(finding, cells).reduce((sum, o) => sum + (Number.isInteger(o.evidence?.count) ? o.evidence.count : 1), 0);
 }
@@ -79,16 +79,17 @@ export const unmeasuredFindings = (findings) => findings.filter((f) => f.measure
 // only the later import measured existed unseen: it is newly measured, not a
 // regression. Site-wide occurrences (no route) count wherever their check ran.
 // An unmeasured finding is itself the gap, compared as is.
-const covers = (gap, o) => (gap.route == null || gap.route === o.route) && (gap.width == null || gap.width === o.width);
-const measurementOf = (f) => (f.check === 'capture_reference_drift' ? 'visual_parity' : f.measurement ?? f.check);
+const covers = (gap, o) => (gap.route == null || (gap.source_route ?? gap.route) === (o.source_route ?? o.route)) && (gap.width == null || gap.width === o.width);
+export const measurementOf = (f) => (f.check === 'capture_reference_drift' ? 'visual_parity' : f.measurement ?? f.check);
 function measuredIn(state) {
   const scored = new Set((state.visual || []).map((v) => `${v.route}@${v.width}`));
   const gaps = state.findings.filter((f) => f.measured === false || f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => ({ ...o, measurement: measurementOf(f) })));
   return (finding, o) => {
     if (finding.measured === false) return true;
     const measurement = measurementOf(finding);
-    if (state.routes && o.route != null && !state.routes.includes(o.route)) return false;
-    if (measurement === 'visual_parity' && o.width != null && !scored.has(`${o.route}@${o.width}`)) return false;
+    const route = o.source_route ?? o.route;
+    if (state.routes && route != null && !state.routes.includes(route)) return false;
+    if (measurement === 'visual_parity' && o.width != null && !scored.has(`${route}@${o.width}`)) return false;
     return !gaps.some((gap) => gap.measurement === measurement && covers(gap, o));
   };
 }

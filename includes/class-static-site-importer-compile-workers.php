@@ -19,8 +19,8 @@ final class Static_Site_Importer_Compile_Workers {
 	/**
 	 * Run bounded receipt workers concurrently; return null when process spawning is unavailable.
 	 *
-	 * Success is true, or an array of stalled_workers whose unpublished pages
-	 * must be omitted after adopting receipts. Bounds carry the absolute run
+	 * Success is true, or an array with the worker memory peak and any stalled_workers
+	 * whose unpublished pages must be omitted after adopting receipts. Bounds carry the absolute run
 	 * deadline and the entrypoint page id. The deadline applies only to shards
 	 * that do not contain the entrypoint.
 	 *
@@ -58,7 +58,12 @@ final class Static_Site_Importer_Compile_Workers {
 
 		$failures      = array();
 		$first_failure = '';
+		$peak          = 0;
 		foreach ( $results as $index => $result ) {
+			// The worker's final JSON line is already in the bounded subprocess output.
+			if ( preg_match( '/^\{(?:"success":true,"published":\d+,)?"peak_memory_bytes":(\d+)\}\r?$/m', $result['output'], $match ) ) {
+				$peak = max( $peak, (int) $match[1] );
+			}
 			if ( 0 === $result['signal'] && 0 === $result['exitcode'] ) {
 				continue;
 			}
@@ -90,10 +95,19 @@ final class Static_Site_Importer_Compile_Workers {
 			return new WP_Error(
 				'static_site_importer_direct_artifact_worker_process_failed',
 				'' === $first_failure ? 'A compile worker could not be started.' : $first_failure . '.',
-				array( 'worker_errors' => array_slice( $failures, 0, 4 ) )
+				array(
+					'worker_errors'     => array_slice( $failures, 0, 4 ),
+					'peak_memory_bytes' => $peak,
+				)
 			);
 		}
-		return empty( $stalled_workers ) ? true : array( 'stalled_workers' => $stalled_workers );
+		if ( empty( $stalled_workers ) && 0 === $peak ) {
+			return true;
+		}
+		return array(
+			'stalled_workers'   => $stalled_workers,
+			'peak_memory_bytes' => $peak,
+		);
 	}
 
 	/**

@@ -9,6 +9,9 @@ function get_option( $name, $default = false ) {
 function update_option( $name, $value, $autoload = null ) {
 	$GLOBALS['ssi_metric_options'][ $name ] = $value;
 	return true; }
+// Resolve hosts without the network so the SSRF guard stays deterministic.
+function apply_filters( $hook, $value, ...$args ) {
+	return 'static_site_importer_url_resolved_ips' === $hook ? array( '1.1.1.1' ) : $value; }
 function get_transient( $name ) {
 	return $GLOBALS['ssi_metric_transients'][ $name ] ?? false; }
 function set_transient( $name, $value, $expiration = 0 ) {

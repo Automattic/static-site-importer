@@ -6,6 +6,7 @@ import { args } from './lib.mjs';
 import { checkImport } from './checks.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
+import { assertClientBrowser, clientCommand } from './playwright.mjs';
 import { startSite, stopSite } from './studio.mjs';
 // Workflow pass directories are <slug>-pN-eval. Persist real progress
 // automatically between live imports, including unchanged blocker counts.
@@ -38,7 +39,8 @@ if (args.source && args.url) {
   const stage = path.join(captureRoot, 'reference-stage.json');
   if (fs.existsSync(stage) && JSON.parse(fs.readFileSync(stage, 'utf8')).status === 'pending') {
     const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
-    const frozen = spawnSync('npx', ['--yes', `--package=${captureProvenance(captureRoot).package}`, client.executable, 'reference', captureRoot], { stdio: ['ignore', 2, 2], timeout: 60 * 60_000 });
+    const frozen = spawnSync('npx', clientCommand(captureProvenance(captureRoot).package, client.executable, 'reference', captureRoot), { stdio: ['ignore', 2, 2], timeout: 60 * 60_000 });
+    assertClientBrowser(frozen, null, captureRoot);
     if (frozen.status !== 0) console.error(`evaluate: freezing the deferred reference of ${captureRoot} failed (${frozen.error?.message || `exit ${frozen.status}`}); compare retries it`);
   }
 }

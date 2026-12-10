@@ -2,19 +2,8 @@
 # Loop step: materialize the source at Blocks Engine trunk (or a pinned SHA)
 # and report where the evidence lives.
 #
-# The capture client is the latest release of compare-client.json's repository,
-# resolved at runtime as Studio resolves its importer. The first pass captures
-# the source with it and the arguments in compare-client.json, passing the
-# release asset as `--producer-package`: the capture's receipt records the
-# client that made it (`producer`) and the options it resolved
-# (`captureOptions`), and evaluate, triage and every gate compare with that
-# client. Template-cluster capture with no time window freezes reference
-# evidence for every browser-captured template representative; derived members
-# are reported as uncompared scope. A pass re-captures when the kept
-# receipt's `producer.package` is not the latest release, or its
-# `captureOptions` differ from compare-client.json's `capture_options`. Every pass, including the first,
-# re-imports the frozen capture through the latest Static Site Importer release
-# with the transformer from the selected Blocks Engine commit, as a Studio site
+# Re-import the capture step's frozen output through the latest Static Site
+# Importer release with the selected Blocks Engine transformer, as a Studio site
 # (gates/reimport.sh). In trunk mode, a merged engine fix is measured on the
 # very next pass, without waiting for a release to carry it into Studio.
 #
@@ -28,13 +17,24 @@
 # inputs, it prints {imported: false, failure, ...} and exits 0 instead
 # (import-failure.mjs), and the import_failed step routes it.
 set -euo pipefail
-url=$1; pass=$2; capture=$3; be=$4
+pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
+url=$(node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const { canonicalSiteUrl } = await import(pathToFileURL(process.argv[1]));
+  const url = canonicalSiteUrl(process.argv[2]);
+  if (!url) throw new Error("import: expected a source site URL");
+  console.log(url);
+' "$here/lib.mjs" "$1")
+# shellcheck source=lab/import-loop/git-network.sh
+. "$here/git-network.sh"
 [ -z "${6:-}" ] || export IMPORT_LOOP_WP_VERSION=$6
 wordpress=$(bash "$here/studio.sh" wp-version)
 # The capture's name under a source directory: Data Liberation Agent's <host and path>.
 name=$(node "$here/capture-dir.mjs" "$url")
 mkdir -p "$(dirname "$pass")"
+
+[ -f "$capture/capture-receipt.json" ] || { echo "import: no capture receipt in $capture" >&2; exit 1; }
 
 # This slug's earlier passes left their Studio sites running; stop them. Other
 # slugs share the runs directory and their loops still use their sites.
@@ -44,32 +44,12 @@ for old in "${pass%-p*}"-p[0-9]*/site; do [ -f "$old/wp-config.php" ] && { bash 
 # FETCH_HEAD: other loops share this clone and may be fetching other refs.
 engine=${5:-}
 if [ -z "$engine" ]; then
-  git -C "$be" fetch -q --no-write-fetch-head origin '+refs/heads/trunk:refs/remotes/origin/trunk'
+  git_network -C "$be" fetch -q --no-write-fetch-head origin '+refs/heads/trunk:refs/remotes/origin/trunk'
   engine=$(git -C "$be" rev-parse 'refs/remotes/origin/trunk^{commit}')
 else
   [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || { echo 'import: expected a full Blocks Engine commit SHA' >&2; exit 2; }
-  git -C "$be" cat-file -e "$engine^{commit}" 2>/dev/null || git -C "$be" fetch -q --no-write-fetch-head origin "$engine"
+  git -C "$be" cat-file -e "$engine^{commit}" 2>/dev/null || git_network -C "$be" fetch -q --no-write-fetch-head origin "$engine"
   [ "$(git -C "$be" cat-file -t "$engine")" = commit ] || { echo 'import: Blocks Engine SHA must identify a commit' >&2; exit 2; }
-fi
-
-# The capture client: the newest release with its package uploaded (capture.sh).
-package=$(bash "$here/capture.sh" package)
-client="$here/compare-client.json"
-# The kept capture is current when its receipt names this release and the
-# options these arguments resolve to.
-current() {
-  jq -e --arg package "$package" --argjson options "$(jq -c .capture_options "$client")" \
-    '.producer.package == $package and ((.captureOptions // {}) as $o | $options | to_entries | all(.value == $o[.key]))' \
-    "$capture/capture-receipt.json" > /dev/null 2>&1
-}
-if [ ! -f "$capture/capture-receipt.json" ] || ! current; then
-  first="$pass-capture"
-  kept=$(bash "$here/capture.sh" run "$package" "$url" "$first" "$pass")
-  # Keep the capture this one replaces: a later import failure bisects
-  # against the last capture that imported (import-failure.mjs).
-  rm -rf "$capture-previous"; [ -d "$capture" ] && mv "$capture" "$capture-previous"
-  mkdir -p "$(dirname "$capture")"; mv "$kept" "$capture"
-  rm -rf "$first-source"
 fi
 
 # Archive the selected transformer without changing the shared clone's checkout.

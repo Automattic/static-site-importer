@@ -5,19 +5,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [executable, capture, candidateUrl, scopeFile] = process.argv.slice(2);
-const binary = process.env.PATH.split(path.delimiter).map((dir) => path.join(dir, executable)).find((file) => fs.existsSync(file));
-if (!binary) throw new Error('compare client not on PATH');
-const entry = fs.realpathSync(binary);
+const [entry, capture, candidateUrl, scopeFile] = process.argv.slice(2);
 const { checkFidelity } = await import(pathToFileURL(path.join(path.dirname(entry), 'capture-engine.bundle.mjs')));
 const scope = JSON.parse(fs.readFileSync(scopeFile, 'utf8'));
-const cells = scope.flatMap((s) => s.cells).filter((c) => c.route != null && c.width != null);
+const cells = scope.flatMap((s) => s.cells).map((c) => ({ route: c.source_route ?? c.route, width: c.width })).filter((c) => c.route != null && c.width != null);
+// Batch routes with the same width set without introducing extra cells.
+const byWidths = new Map();
+for (const route of new Set(cells.map((c) => c.route))) {
+  const widths = [...new Set(cells.filter((c) => c.route === route).map((c) => c.width))].sort((a, b) => a - b);
+  const key = JSON.stringify(widths);
+  if (!byWidths.has(key)) byWidths.set(key, { widths, routes: [] });
+  byWidths.get(key).routes.push(route);
+}
 const reports = [];
-// Group identical width scopes so a route/width not in the findings is never
-// scored just because another route requested it.
-const routes = [...new Set(cells.map((c) => c.route))];
-for (const route of routes) {
-  reports.push(await checkFidelity({ directory: capture, candidateUrl, stage: 'materialization', routes: [route], widths: [...new Set(cells.filter((c) => c.route === route).map((c) => c.width))], log: console.error }));
+for (const { routes, widths } of byWidths.values()) {
+  reports.push(await checkFidelity({ directory: capture, candidateUrl, stage: 'materialization', routes, widths, log: console.error }));
 }
 const report = { scores: reports.flatMap((r) => r.scores || []), pending: reports.flatMap((r) => r.pending || []) };
 const out = path.join(capture, 'compare', 'materialization');

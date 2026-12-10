@@ -10,7 +10,7 @@
 import { themeCss, QUALITY } from './quality.mjs';
 import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
-export async function themeChecks(page, wpUrl, routes, report, captureRoot, site) {
+export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map()) {
   await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load' });
   await page.waitForFunction(() => window.wp?.apiFetch, null, { timeout: 120_000 });
   // apiFetch rejects with a plain REST error object, which Playwright reduces
@@ -54,7 +54,7 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
         ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: (await (await fetch(l.href)).arrayBuffer()).byteLength }))),
         ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: new TextEncoder().encode(s.textContent).byteLength })),
       ]), provenance);
-      const evidence = themeCssWeight(css, sourceCss(captureRoot, route));
+      const evidence = themeCssWeight(css, sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
       if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
     }
     const before = await observe();

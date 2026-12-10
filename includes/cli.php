@@ -176,6 +176,9 @@ if ( ! function_exists( 'static_site_importer_cli_import' ) ) {
 			if ( array_key_exists( 'import_deadline_seconds', $input ) ) {
 				$policy['import_deadline_seconds'] = (float) $input['import_deadline_seconds'];
 			}
+			if ( array_key_exists( 'retain_replay', $input ) ) {
+				$policy['retain_replay'] = true === $input['retain_replay'];
+			}
 			return $policy;
 		};
 		$policy_added = function_exists( 'add_filter' );
@@ -278,12 +281,21 @@ if ( ! function_exists( 'static_site_importer_cli_decode_import_step' ) ) {
 
 if ( ! function_exists( 'static_site_importer_cli_import_fresh_runtime_spec' ) ) {
 	/**
-	 * @return array{command:string,options:array<string,mixed>}
+	 * Describe one fresh import runtime.
+	 *
+	 * `command` is the WP-CLI command line for hosts that only provide
+	 * WP_CLI::runcommand(). `php_args` and `args` are the same invocation as an
+	 * argument vector, which static_site_importer_cli_run_import_process()
+	 * passes to proc_open() without a shell, so no quoting can alter it.
+	 *
+	 * @return array{command:string,php_args:array<int,string>,args:array<int,string>,options:array<string,mixed>}
 	 */
 	function static_site_importer_cli_import_fresh_runtime_spec( string $request_path, ?string $memory_limit = null ): array {
 		return array(
-			'command' => static_site_importer_cli_fresh_runtime_bootstrap( $memory_limit ) . 'static-site-importer import --single-step --request=' . escapeshellarg( $request_path ),
-			'options' => array(
+			'command'  => static_site_importer_cli_fresh_runtime_bootstrap( $memory_limit ) . 'static-site-importer import --single-step --request=' . escapeshellarg( $request_path ),
+			'php_args' => static_site_importer_cli_fresh_runtime_php_args( $memory_limit ),
+			'args'     => array( 'static-site-importer', 'import', '--single-step', '--request=' . $request_path ),
+			'options'  => array(
 				'launch'     => true,
 				'exit_error' => false,
 				'return'     => 'all',
@@ -315,10 +327,14 @@ if ( ! function_exists( 'static_site_importer_cli_write_step_request' ) ) {
 function static_site_importer_cli_run_import_process( array $spec ) {
 	// Lightweight CLI hosts may provide only the runcommand adapter.
 	// @phpstan-ignore function.alreadyNarrowedType
-	if ( ! method_exists( 'WP_CLI', 'get_runner' ) || ! function_exists( 'proc_open' ) ) {
+	if ( ! method_exists( 'WP_CLI', 'get_runner' ) || ! function_exists( 'proc_open' ) || ! is_array( $spec['args'] ?? null ) ) {
 		return WP_CLI::runcommand( $spec['command'], $spec['options'] );
 	}
-	$command = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( (string) $_SERVER['argv'][0] );
+	// An argument vector, not a command string: proc_open() then starts PHP
+	// without a shell, so no argument is ever shell-escaped. On Windows,
+	// escapeshellarg() replaces " % and ! with spaces, which corrupted PHP code
+	// and paths passed on the command line.
+	$command = array_merge( array( PHP_BINARY ), array_map( 'strval', (array) ( $spec['php_args'] ?? array() ) ), array( (string) $_SERVER['argv'][0] ) );
 	// Preserve the same runtime flags as runcommand(), including --require.
 	if ( function_exists( 'WP_CLI\Utils\assoc_args_to_str' ) ) {
 		// @phpstan-ignore class.notFound (WP-CLI's Configurator is provided by the CLI runtime.)
@@ -328,14 +344,15 @@ function static_site_importer_cli_run_import_process( array $spec ) {
 				unset( $runtime_config[ $key ] );
 			}
 		}
-		$command .= ' ' . \WP_CLI\Utils\assoc_args_to_str( $runtime_config );
+		$command = array_merge( $command, static_site_importer_cli_assoc_args_to_argv( $runtime_config ) );
 	}
+	$command     = array_merge( $command, array_map( 'strval', $spec['args'] ) );
 	$descriptors = array(
 		0 => STDIN,
 		1 => array( 'pipe', 'w' ),
 		2 => array( 'pipe', 'w' ),
 	);
-	$process     = proc_open( $command . ' ' . $spec['command'], $descriptors, $pipes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated CLI step with live progress.
+	$process     = proc_open( $command, $descriptors, $pipes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated CLI step with live progress.
 	if ( ! is_resource( $process ) ) {
 		return (object) array(
 			'stdout'      => '',
@@ -741,6 +758,7 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 			}
 			$result = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
 			if ( is_wp_error( $result ) ) {
+				WP_CLI::line( (string) wp_json_encode( array( 'peak_memory_bytes' => memory_get_peak_usage( true ) ) ) );
 				WP_CLI::error( $result->get_error_message() );
 			}
 			WP_CLI::line( (string) wp_json_encode( $result, JSON_UNESCAPED_SLASHES ) );
@@ -1287,17 +1305,74 @@ function static_site_importer_cli_sidecar_route_value( $value ): string {
 	return '/' === substr( $value, 0, 1 ) ? $value : '';
 }
 
-function static_site_importer_cli_fresh_runtime_bootstrap( ?string $memory_limit = null ): string {
-	$memory_limit = trim( null === $memory_limit ? (string) ini_get( 'memory_limit' ) : $memory_limit );
-	return '' === $memory_limit ? '' : '--exec=' . escapeshellarg( 'ini_set( "memory_limit", ' . wp_json_encode( $memory_limit ) . ' );' ) . ' ';
+/** The memory limit a fresh runtime starts with: the one given, or this runtime's. */
+function static_site_importer_cli_fresh_runtime_memory_limit( ?string $memory_limit = null ): string {
+	return trim( null === $memory_limit ? (string) ini_get( 'memory_limit' ) : $memory_limit );
 }
 
-/** Describe a malformed fresh-runtime response with bounded process evidence. */
+/**
+ * The --exec bootstrap for hosts that can only start a fresh runtime through
+ * WP_CLI::runcommand(), which goes through the shell.
+ *
+ * The PHP code uses single quotes only: escapeshellarg() keeps them on every
+ * platform, but on Windows it replaces double quotes with spaces, which turned
+ * ini_set( "memory_limit", "512M" ) into a fatal error in the child.
+ */
+function static_site_importer_cli_fresh_runtime_bootstrap( ?string $memory_limit = null ): string {
+	$memory_limit = static_site_importer_cli_fresh_runtime_memory_limit( $memory_limit );
+	return '' === $memory_limit ? '' : '--exec=' . escapeshellarg( 'ini_set( \'memory_limit\', \'' . addcslashes( $memory_limit, "'\\" ) . '\' );' ) . ' ';
+}
+
+/**
+ * PHP interpreter flags for a fresh runtime started without a shell.
+ *
+ * The memory limit is an ini flag on the PHP binary, so no PHP code is passed
+ * on the command line and it applies before WP-CLI loads.
+ *
+ * @return array<int,string>
+ */
+function static_site_importer_cli_fresh_runtime_php_args( ?string $memory_limit = null ): array {
+	$memory_limit = static_site_importer_cli_fresh_runtime_memory_limit( $memory_limit );
+	return '' === $memory_limit ? array() : array( '-d', 'memory_limit=' . $memory_limit );
+}
+
+/**
+ * WP-CLI associative arguments as argument vector items, mirroring
+ * WP_CLI\Utils\assoc_args_to_str() without any shell quoting.
+ *
+ * @param array<string,mixed> $assoc_args Runtime flags such as path or require.
+ * @return array<int,string>
+ */
+function static_site_importer_cli_assoc_args_to_argv( array $assoc_args ): array {
+	$argv = array();
+	foreach ( $assoc_args as $key => $value ) {
+		if ( true === $value ) {
+			$argv[] = '--' . $key;
+		} elseif ( is_array( $value ) ) {
+			foreach ( $value as $item ) {
+				$argv = array_merge( $argv, static_site_importer_cli_assoc_args_to_argv( array( $key => $item ) ) );
+			}
+		} else {
+			$argv[] = '--' . $key . '=' . ( is_scalar( $value ) ? (string) $value : '' );
+		}
+	}
+	return $argv;
+}
+
+/**
+ * Describe a malformed fresh-runtime response with bounded process evidence.
+ *
+ * PHP CLI prints fatal errors to stdout, so a runtime that died before it could
+ * answer leaves its only evidence there; progress records are left out.
+ */
 function static_site_importer_cli_invalid_step_message( $result ): string {
 	$return_code = is_object( $result ) ? (int) ( $result->return_code ?? 0 ) : 0;
 	$stderr      = is_object( $result ) ? trim( (string) ( $result->stderr ?? '' ) ) : '';
 	$stderr      = preg_replace( '/^(?:PHP\s+)?(?:Deprecated|Notice):.*$/mi', '', $stderr ) ?? '';
 	$stderr      = substr( preg_replace( '/\s+/', ' ', trim( $stderr ) ) ?? '', 0, 1000 );
+	$stdout      = is_object( $result ) ? (string) ( $result->stdout ?? '' ) : ( is_string( $result ) ? $result : '' );
+	$stdout      = preg_replace( '/^.*import-cli-progress.*$/m', '', $stdout ) ?? '';
+	$stdout      = substr( preg_replace( '/\s+/', ' ', trim( $stdout ) ) ?? '', 0, 1000 );
 	$killed      = static_site_importer_cli_exit_code_is_sigkill( $return_code ) ? ' (killed by signal 9, likely out of memory)' : '';
-	return sprintf( 'A fresh import runtime exited with code %d%s without a JSON response.', $return_code, $killed ) . ( '' === $stderr ? '' : ' ' . $stderr );
+	return sprintf( 'A fresh import runtime exited with code %d%s without a JSON response.', $return_code, $killed ) . ( '' === $stderr ? '' : ' ' . $stderr ) . ( '' === $stdout ? '' : ' Output: ' . $stdout );
 }
