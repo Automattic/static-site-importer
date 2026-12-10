@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
+import { expectedSiteTitle, mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
 
 // A real import, reduced: the lovable-apex capture's entrypoint and four of its
 // routes, the import report's desired pages and the site plan's pages for
@@ -70,3 +70,14 @@ for (const [name, change, expected] of [
     assert.deepEqual(evaluate(change), expected);
   });
 }
+
+// A Blogger entrypoint: BlogPosting nodes name their publisher "Blogger"; the
+// site is named by the page title, as SSI reads it.
+test('owner metadata: a nested JSON-LD publisher does not name the site', () => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
+  const ld = (data) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+  fs.writeFileSync(path.join(capture, 'index.html'), `<title>TrendKatha</title>${ld({ '@type': 'BlogPosting', publisher: { '@type': 'Organization', name: 'Blogger' } })}`);
+  assert.deepEqual(expectedSiteTitle(capture, { entrypoint: 'index.html' }), { title: 'TrendKatha', source: 'front_page_title' });
+  fs.writeFileSync(path.join(capture, 'index.html'), `<title>Post</title>${ld({ '@graph': [{ '@type': 'WebSite', name: 'TrendKatha' }] })}`);
+  assert.equal(expectedSiteTitle(capture, { entrypoint: 'index.html' }).title, 'TrendKatha');
+});
