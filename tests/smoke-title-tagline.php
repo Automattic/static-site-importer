@@ -226,15 +226,17 @@ $parts = $filter( array( 'title' => $brand, 'site' => $brand ) );
 $assert( 'Acme' === implode( ' ' . $separator . ' ', $parts ), 'a route titled by the brand alone names the site once' );
 // Routes that lead with the brand ("Brand - Page") keep that order and
 // separator, even when the home title is the bare brand and only one inner
-// route carries it. Routes that trail the brand keep core's order.
+// route carries it. Routes that trail the brand keep core's order, and a
+// branded home title keeps its own order however many routes trail the brand.
 foreach ( array(
-	'brand first' => array( 'Example Studio', 'Example Studio - Pricing Plans', 'Example Studio - Pricing Plans' ),
-	'brand last'  => array( 'Example Studio | Design and build', 'Pricing Plans | Example Studio', 'Pricing Plans | Example Studio' ),
-) as $label => list( $home_title, $inner_title, $expected ) ) {
-	$artifact = array( 'entrypoint' => 'index.html', 'files' => array(
-		array( 'path' => 'index.html', 'content' => '<title>' . $home_title . '</title>' ),
-		array( 'path' => 'services/pricing/index.html', 'content' => '<title>' . $inner_title . '</title>' ),
-	) );
+	'brand first'           => array( 'Example Studio', 'Example Studio - Pricing Plans', 'Example Studio - Pricing Plans', 1 ),
+	'brand last'            => array( 'Example Studio | Design and build', 'Pricing Plans | Example Studio', 'Pricing Plans | Example Studio', 1 ),
+	'brand last, outvoting' => array( 'Example Studio | Design and build', 'Pricing Plans | Example Studio', 'Pricing Plans | Example Studio', 3 ),
+) as $label => list( $home_title, $inner_title, $expected, $inner_routes ) ) {
+	$artifact = array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => '<title>' . $home_title . '</title>' ) ) );
+	for ( $route = 0; $route < $inner_routes; $route++ ) {
+		$artifact['files'][] = array( 'path' => "services/pricing-$route/index.html", 'content' => '<title>' . $inner_title . '</title>' );
+	}
 	$evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact, null, '', 'Example Studio' );
 	$state    = array(
 		'args'      => array( 'native_site_identity_evidence' => $evidence ),
