@@ -20,7 +20,7 @@ import { captureDir } from './capture-dir.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
-import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { WIDTHS, COMPARE_MS_PER_CELL, COMPARE_RETRY_MIN_MS, ROUTE_NOT_FOUND, SOURCE_UNOBSERVED, SOURCE_UNREADY, compareInvocation, retryTransientCells, visualCells } from './visual.mjs';
 import { startSite, stopSite } from './studio.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -116,8 +116,6 @@ const findReport = (dir) => {
 };
 
 // Pending reasons that name the source side compare could not prove.
-const SOURCE_UNOBSERVED = /\bSource observation missing or ambiguous\b/;
-const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
@@ -169,7 +167,7 @@ export const parityCellReports = (cell) => {
   // A route the imported site answers with 404 was never published: which
   // pages exist is the importer's plan, so it is SSI's finding, not an
   // unmeasured parity cell for the materializer.
-  const missing = (cell.pending || []).filter((p) => /\bHTTP 404\b/.test(String(p.reason || '')));
+  const missing = (cell.pending || []).filter((p) => ROUTE_NOT_FOUND.test(String(p.reason || '')));
   if (!classes.size && missing.length) return [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: cell.route, reasons: [...new Set(missing.map((p) => p.reason))] } }];
   // A cell whose source side was never frozen (the capture's reference holds
   // no single observation for it) is unmeasured on the source; the
@@ -515,25 +513,41 @@ async function measureImport(args) {
   // A client candidate (gates/client-candidate.sh) compares with its own package.
   const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith);
   fs.rmSync(reportPath, { force: true });
-  let compareCommand = command;
-  let compareEnv = process.env;
-  if (scope) {
-    const scopeFile = path.resolve(args.out, 'check-scope.json');
-    fs.writeFileSync(scopeFile, JSON.stringify(scope));
-    compareCommand = ['--yes', `--package=${process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith}`, '-c', `node "$IMPORT_LOOP_BISECT_COMPARE" "$IMPORT_LOOP_COMPARE_EXECUTABLE" "$IMPORT_LOOP_COMPARE_CAPTURE" "$IMPORT_LOOP_COMPARE_CANDIDATE" "$IMPORT_LOOP_COMPARE_SCOPE"`];
-    compareEnv = { ...process.env,
-      IMPORT_LOOP_BISECT_COMPARE: new URL('./bisect-compare.mjs', import.meta.url).pathname,
-      IMPORT_LOOP_COMPARE_EXECUTABLE: compareClient.executable,
-      IMPORT_LOOP_COMPARE_CAPTURE: path.resolve(capture),
-      IMPORT_LOOP_COMPARE_CANDIDATE: args['wp-url'],
-      IMPORT_LOOP_COMPARE_SCOPE: scopeFile,
+  const comparePackage = process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith;
+  // A scoped compare (bisect-compare.mjs) scores exactly the scope's cells.
+  const scopedCompare = (dir, cells, scopeFile) => {
+    fs.writeFileSync(scopeFile, JSON.stringify(cells));
+    return {
+      command: ['--yes', `--package=${comparePackage}`, '-c', `node "$IMPORT_LOOP_BISECT_COMPARE" "$IMPORT_LOOP_COMPARE_EXECUTABLE" "$IMPORT_LOOP_COMPARE_CAPTURE" "$IMPORT_LOOP_COMPARE_CANDIDATE" "$IMPORT_LOOP_COMPARE_SCOPE"`],
+      env: { ...process.env,
+        IMPORT_LOOP_BISECT_COMPARE: new URL('./bisect-compare.mjs', import.meta.url).pathname,
+        IMPORT_LOOP_COMPARE_EXECUTABLE: compareClient.executable,
+        IMPORT_LOOP_COMPARE_CAPTURE: path.resolve(dir),
+        IMPORT_LOOP_COMPARE_CANDIDATE: args['wp-url'],
+        IMPORT_LOOP_COMPARE_SCOPE: scopeFile,
+      },
     };
-  }
+  };
+  const scoped = scope ? scopedCompare(capture, scope, path.resolve(args.out, 'check-scope.json')) : null;
   timings.setup = Date.now() - mark; mark = Date.now();
-  const run = spawnSync('npx', compareCommand, { env: compareEnv, encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
+  const run = spawnSync('npx', scoped?.command || command, { env: scoped?.env || process.env, encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
   fs.writeFileSync(path.join(args.out, 'compare.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
   const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
-  const parity = compared.parity;
+  // Cells compare left pending for no structural reason (the run failed to
+  // render them) are compared again, scoped to those cells, in a fresh copy
+  // of the capture so the first run's report and artifacts stay intact.
+  const { parity, retries: compareRetries } = retryTransientCells(compared.parity, args.url, (cells, attempt) => {
+    const dir = path.join(args.out, `parity-capture-retry-${attempt}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.cpSync(capture, dir, { recursive: true, filter: (src) => src !== path.join(capture, 'compare') });
+    const retryReport = path.join(dir, path.relative(capture, reportPath));
+    const retry = scopedCompare(dir, [{ cells }], path.resolve(args.out, `compare-retry-${attempt}.json`));
+    const budget = Math.min(timeoutMs, Math.max(COMPARE_RETRY_MIN_MS, cells.length * COMPARE_MS_PER_CELL));
+    const started = Date.now();
+    const rerun = spawnSync('npx', retry.command, { env: retry.env, encoding: 'utf8', maxBuffer: 64 << 20, timeout: budget });
+    fs.appendFileSync(path.join(args.out, 'compare.log'), `\n# retry ${attempt}: ${cells.map((c) => `${c.route}@${c.width}`).join(' ')}\n${rerun.stdout || ''}\n${rerun.stderr || ''}`);
+    return compareResult(rerun, retryReport, { timeoutMs: budget, elapsedMs: Date.now() - started });
+  });
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -664,7 +678,7 @@ async function measureImport(args) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command], ...(compareRetries.length ? { compare_retries: compareRetries } : {}) };
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));
