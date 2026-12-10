@@ -141,7 +141,8 @@ const unreproduced = new Set((() => {
 })());
 // The product gate cannot prove a fix while the base has unchecked findings.
 // Don't spend product attempts (or their caps) until the tools can measure.
-const repairTools = blockers.some(toolsFinding);
+// Without a corpus no tools repair can be cooked (#3799), so product work runs.
+const repairTools = Boolean(args.corpus) && blockers.some(toolsFinding);
 // The pinned tools checkout triage runs from. Confirm runs from the staged
 // gate-tools copy, which is not a git checkout, so it reads this from triage.json.
 const toolsBase = path.resolve(here, '../..');
