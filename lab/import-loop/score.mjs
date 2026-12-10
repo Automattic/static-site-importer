@@ -95,7 +95,11 @@ const timing = (outer) => {
   };
 };
 const cooks = (run?.steps?.cook?.items || []).map((item, n) => {
-  const cook = { issue: triage?.cook_items?.[n]?.issue_url ?? null, signature: triage?.cook_items?.[n]?.signature ?? null, outcome: item.outcome ?? item.phase };
+  // A structural Cook's target: the wrapper pair triage pointed it at
+  // (wrapper-census.mjs), so hit rate per pair is measurable and a failed
+  // pair ranks last for the next Cook.
+  const queued = triage?.cook_items?.[n];
+  const cook = { issue: queued?.issue_url ?? null, signature: queued?.signature ?? null, ...(queued?.target ? { target: queued.target, target_route: queued.target_route ?? null } : {}), outcome: item.outcome ?? item.phase };
   if (!item.run_id) return cook;
   const terminal = homeboy('agent-task', 'status', item.run_id)?.terminal_outcome ?? null;
   const outer = homeboy('runs', 'show', item.run_id)?.payload?.run ?? null;
