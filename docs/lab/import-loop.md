@@ -625,11 +625,7 @@ supervisor keeps waiting on the issue until the landed fix closes it.
 Add `--dry-run` to `route` to bisect and print the decision without GitHub
 writes or head re-imports.
 
-The capture and visual parity run in the DLA release's own Playwright. If the capture log (`<pass>-capture.log`) reports `browser-unavailable`, install that release's Chromium and run `import-step.sh` again:
-
-```sh
-npx --yes --package="$(jq -r .producer.package /tmp/loop/example-capture/capture-receipt.json)" -c 'playwright install chromium'
-```
+Capture and visual parity install Chromium using the capture client's own Playwright. The local browser checks install the headless shell from the loop tools' Playwright. Cached revisions are reused without removing other tools' revisions. A missing browser is a gate error, not an unscored visual cell.
 
 `evaluate.mjs` starts the pass's Studio site before measuring it and stops it on exit, including on failure, SIGTERM, or SIGINT. Starting a pass also stops any still-running sites from the same slug's earlier passes. Retention (`retain.mjs`) drops every other site of a scored slug from Studio and the disk, keeping the scored pass's site stopped. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). To re-import a candidate, run it again with a new pass directory and the same capture directory: pass a Blocks Engine fix's full commit SHA as the fifth argument (it is fetched from `origin` when the clone lacks it), or set `SSI_SOURCE` to a candidate importer checkout, whose files are laid over the release's.
 

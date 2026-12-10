@@ -1,6 +1,7 @@
 // Shared frozen-capture compare contract for the loop and corpus.
 import fs from 'node:fs';
 import path from 'node:path';
+import { clientCommand } from './playwright.mjs';
 export const WIDTHS = [390, 768, 1440];
 const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 // Compare renders every frozen reference cell (route × device document ×
@@ -19,7 +20,7 @@ export function compareCells(capture) {
 }
 export function compareInvocation(capture, candidate, packageName) {
   return {
-    command: ['--yes', `--package=${packageName}`, client.executable, 'compare', capture, '--candidate', candidate],
+    command: clientCommand(packageName, client.executable, 'compare', capture, '--candidate', candidate),
     reportPath: path.join(capture, 'compare', 'materialization', 'report.json'),
     timeoutMs: Math.min(COMPARE_MAX_MS, Math.max(COMPARE_MIN_MS, compareCells(capture) * COMPARE_MS_PER_CELL)),
   };
