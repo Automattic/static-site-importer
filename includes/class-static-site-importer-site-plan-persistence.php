@@ -368,6 +368,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( null !== $retired ) {
 			return $retired;
 		}
+		self::remove_default_slug_occupants( $state );
 		$front_identity = self::front_page_reconciliation_identity( $state['resolved']['operations'] );
 		foreach ( $state['ordered_pages'] as $page ) {
 			if ( '' !== $front_identity && ( $page['reconciliation_identity'] ?? '' ) === $front_identity ) {
@@ -460,6 +461,57 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			self::complete_entity_bindings( $state, (string) $page['source_path'], is_string( $persisted_content ) ? $persisted_content : '', array( 'post_id' => $post ) );
 		}
 		return null;
+	}
+
+	/** Run the existing default-content removal policy early for seed pages that block a planned slug. */
+	private static function remove_default_slug_occupants( array &$state ): void {
+		$discovery = $state['default_content'];
+		if ( empty( $state['args']['remove_default_content'] ) || empty( $discovery['eligible'] ) || empty( $discovery['posts'] ) ) {
+			return;
+		}
+		// Keep seeds that the plan will adopt or use as parents.
+		$pages         = $state['ordered_pages'];
+		$retained      = array_merge( array_column( $pages, 'planned_existing_id' ), array_column( $pages, 'chosen_parent_id' ) );
+		$import_run_id = (string) ( $state['args']['import_run_id'] ?? '' );
+		$early         = array(
+			'eligible' => true,
+			'posts'    => array(),
+		);
+		foreach ( $discovery['posts'] as $key => $candidate ) {
+			$id   = (int) $candidate['id'];
+			$seed = get_post( $id );
+			if ( ! $seed instanceof WP_Post || 'page' !== $seed->post_type || in_array( $id, $retained, true ) ) {
+				continue;
+			}
+			foreach ( $pages as $page ) {
+				if ( false === ( $page['selected'] ?? true ) || ! empty( $page['skip_materialization'] ) || 'page' !== ( $page['post_type'] ?? 'page' ) || $seed->post_name !== $page['slug'] ) {
+					continue;
+				}
+				// Core does not check slug uniqueness for these statuses.
+				if ( in_array( $page['materialized_post_status'] ?? 'publish', array( 'draft', 'pending', 'auto-draft' ), true ) ) {
+					continue;
+				}
+				// Match core's sibling scope. A parent that still needs inserting
+				// cannot already share the seed's scope.
+				$source = $page['parent_source_path'];
+				$parent = $page['chosen_parent_id'] ?? 0;
+				if ( ! isset( $page['chosen_parent_id'] ) && '' !== $source ) {
+					$parent = $state['source_ids'][ $source ] ?? Static_Site_Importer_Site_Plan_Preparation::existing_source_page_id( $source, $import_run_id );
+					if ( $parent <= 0 ) {
+						continue;
+					}
+				}
+				if ( (int) $seed->post_parent === (int) $parent ) {
+					$early['posts'][ $key ] = $candidate;
+					break;
+				}
+			}
+		}
+		if ( empty( $early['posts'] ) ) {
+			return;
+		}
+		$state['applied']['runtime_policy']['remove_default_content'] = Static_Site_Importer_Default_Content::remove( $early );
+		$state['default_content']['posts']                            = array_diff_key( $discovery['posts'], $early['posts'] );
 	}
 
 	/**
@@ -722,8 +774,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 * @return array<string,mixed> Terminal receipt.
 	 */
 	private static function finalize_materialization( array &$state, bool $projects_manifest ): array {
-		$args = $state['args'];
-		$state['applied']['runtime_policy']['remove_default_content'] = ! empty( $args['remove_default_content'] )
+		$args   = $state['args'];
+		$early  = $state['applied']['runtime_policy']['remove_default_content'] ?? null;
+		$report = ! empty( $args['remove_default_content'] )
 			? Static_Site_Importer_Default_Content::remove( $state['default_content'] )
 			: array(
 				'status'  => 'skipped',
@@ -734,6 +787,15 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				),
 				'skipped' => array(),
 			);
+
+		if ( null !== $early ) {
+			$report['removed']['posts'] = array_merge( $early['removed']['posts'], $report['removed']['posts'] );
+			$report['skipped']          = array_merge( $early['skipped'], $report['skipped'] );
+			if ( 'partial' === $early['status'] ) {
+				$report['status'] = 'partial';
+			}
+		}
+		$state['applied']['runtime_policy']['remove_default_content'] = $report;
 
 		// The composed artifact identity is recorded in a site option so a
 		// fleet can be queried without parsing generated file headers. The
