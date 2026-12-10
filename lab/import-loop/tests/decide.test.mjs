@@ -18,6 +18,20 @@ const evidence = { bases, measuredOwner: null, attribution: null };
 const stopped = { terminal: 'no_change', ...evidence };
 const facts = { repos: [engine, importer, client], bases, issue, history: { failed: 0, designs: 0 }, cookCap: 2, designRounds: 2 };
 
+test('a tools-lane item cooks only when the pass has a corpus', () => {
+  const rerouted = { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } };
+  for (const [name, patch, expected, finding = {}] of [
+    ['unmeasured finding without a corpus is uncooked', { corpusMissing: true }, { type: 'wait', reason: 'tools lane needs LOOP_CORPUS', uncooked: true, deferred: undefined }, { measured: false }],
+    ['unmeasured finding with a corpus cooks', { corpusMissing: false }, { type: 'tools_cook', gate: 'tools', uncooked: undefined }, { measured: false }],
+    ['tools reroute without a corpus is uncooked', { ...rerouted, corpusMissing: true }, { type: 'wait', reason: 'tools lane needs LOOP_CORPUS', uncooked: true }],
+    ['tools reroute with a corpus cooks', rerouted, { type: 'tools_cook', gate: 'tools' }],
+    ['product lane is unaffected', { corpusMissing: true }, { type: 'cook', uncooked: undefined }],
+  ]) {
+    const action = decide({ owner_repo: importer, ...finding }, { ...facts, ...patch });
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected, name);
+  }
+});
+
 test('triage precedence and what re-arms a Cook', async (t) => {
   for (const [name, patch, expected, finding = {}] of [
     ['measured owner outranks bisect and design', { measuredOwner: importer, bisect: { repo: client }, history: { rerouted: { repo: client } } }, { type: 'cook', repo: importer }],

@@ -315,6 +315,7 @@ const actionEffects = {
   },
   wait({ item }, action) {
     if (action.deferred) { item.deferred = true; deferred.push(item.issue_url); }
+    if (action.uncooked) item.uncooked = action.reason;
     log(item.signature, action.reason);
   },
   confirm_existing() {}, // confirm_uncooked consumes the tracked record.
@@ -384,7 +385,7 @@ function prepare(finding) {
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
-  if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss']) delete item[key];
+  if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
   if (!replay && item.status === 'tracked') {
     item.site = siteFinding(owned);
     item.cells = acceptanceCells(owned);
@@ -438,7 +439,7 @@ const scheduled = new Set();
 for (const context of contexts.toSorted((a, b) => (b.item.cells?.length || 0) - (a.item.cells?.length || 0))) {
   const { item, facts, finding } = context;
   await measureHead(context);
-  const action = decide(finding, { ...facts, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
+  const action = decide(finding, { ...facts, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
   decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
   const count = cook_items.length;
   actionEffects[action.type](context, action);
@@ -507,6 +508,8 @@ const output = {
   // Closed issues whose merged fix this pass's measured bases do not contain.
   awaiting_release: tracked.filter((item) => item.awaiting_release).map(({ issue_url, awaiting_release }) => ({ issue_url, ...awaiting_release })),
   rerouted: tracked.filter((item) => item.rerouted_from).map(({ issue_url, rerouted_from }) => ({ issue_url, from: rerouted_from })),
+  // Tracked items this pass could not cook, with the missing input that stopped it.
+  uncooked: tracked.filter((item) => item.uncooked).map(({ issue_url, uncooked }) => ({ issue_url, reason: uncooked })),
   // Set when this pass had nothing to Cook, judge or land: { heads: [{ pr, head }] }.
   idle,
   // Continue only while there's a tracked blocker to work on and this pass

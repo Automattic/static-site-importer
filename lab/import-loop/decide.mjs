@@ -86,6 +86,9 @@ const table = {
     [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
     [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
     [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
+    // The tools gate measures a candidate against the frozen corpus and fails
+    // without one: a pass launched without LOOP_CORPUS leaves the item uncooked.
+    [(finding, f) => toolsLane(finding, f) && f.corpusMissing, () => wait('tools lane needs LOOP_CORPUS', { uncooked: true })],
     [toolsLane, () => ({ type: 'tools_cook', gate: 'tools' })],
     // A tools fix reopened a design decision: the next Cook is a design round.
     [(_, f) => f.history.reopened, (_, f) => design('a tools fix reopened the design decision', f)],
