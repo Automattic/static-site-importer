@@ -21,6 +21,7 @@ import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser, clientCommand, installChromium, rethrowMissingBrowser } from './playwright.mjs';
 import { startSite, stopSite } from './studio.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -513,27 +514,23 @@ async function measureImport(args) {
   fs.rmSync(capture, { recursive: true, force: true });
   fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
   // A client candidate (gates/client-candidate.sh) compares with its own package.
-  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith);
+  const clientPackage = process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith;
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
   fs.rmSync(reportPath, { force: true });
   let compareCommand = command;
-  let compareEnv = process.env;
   if (scope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(scope));
-    compareCommand = ['--yes', `--package=${process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith}`, '-c', `node "$IMPORT_LOOP_BISECT_COMPARE" "$IMPORT_LOOP_COMPARE_EXECUTABLE" "$IMPORT_LOOP_COMPARE_CAPTURE" "$IMPORT_LOOP_COMPARE_CANDIDATE" "$IMPORT_LOOP_COMPARE_SCOPE"`];
-    compareEnv = { ...process.env,
-      IMPORT_LOOP_BISECT_COMPARE: new URL('./bisect-compare.mjs', import.meta.url).pathname,
-      IMPORT_LOOP_COMPARE_EXECUTABLE: compareClient.executable,
-      IMPORT_LOOP_COMPARE_CAPTURE: path.resolve(capture),
-      IMPORT_LOOP_COMPARE_CANDIDATE: args['wp-url'],
-      IMPORT_LOOP_COMPARE_SCOPE: scopeFile,
-    };
+    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
   }
   timings.setup = Date.now() - mark; mark = Date.now();
-  const run = spawnSync('npx', compareCommand, { env: compareEnv, encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
-  fs.writeFileSync(path.join(args.out, 'compare.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
+  const run = spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
+  const compareLog = path.join(args.out, 'compare.log');
+  fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
   const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
   const parity = compared.parity;
+  assertClientBrowser(run, parity, compareLog);
+  installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -626,7 +623,10 @@ async function measureImport(args) {
       for (const finding of duplicatedContentFindings(duplicates, route, [...findings.values()])) report({ ...finding, ...cell });
     }
     if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) measuredCheck('block_duplicated_content');
-  } catch (error) { report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message }); }
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message });
+  }
 
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
@@ -643,7 +643,10 @@ async function measureImport(args) {
       coverage.push({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else measuredCheck('authoring_parity');
     for (const row of compared.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
-  } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message });
+  }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
   // purchasable, in-stock product priced above zero. Sites without
@@ -656,7 +659,10 @@ async function measureImport(args) {
       else measuredCheck('commerce_scorecard_purchase_flow');
       const finding = purchaseFlowFinding(purchase);
       if (finding) report(finding);
-    } catch (error) { report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message }); }
+    } catch (error) {
+      rethrowMissingBrowser(error);
+      report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message });
+    }
   }
   timings.purchase_flow = Date.now() - mark; mark = Date.now();
 
