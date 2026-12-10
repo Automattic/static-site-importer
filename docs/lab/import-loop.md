@@ -273,6 +273,21 @@ the pinned tools commit from `tools_base` (`git -C <tools_base> rev-parse
 HEAD`) and merges each tools head onto it. The staged copy stays the code
 confirm runs.
 
+A Cook on a structural editability finding (`block_nesting_deep`,
+`editor_list_view`, `block_wrapper_heavy`) gets a target instead of every
+comment on its issue (`wrapper-census.mjs`). Triage reads the imported post
+content of the finding's worst route through WP-CLI and parses it with the
+block grammar the editor uses. It then counts each single-child `core/group`
+with its sole child, keyed by their class families (builder hashes become
+`*`) and attribute kinds. The pairs are ranked by count, then by how often
+they sit on the deepest group chain. The prompt names the top three with one
+example each. Each earlier Cook on the issue (from the scoreboards) gets one
+line: the pair it targeted, its outcome and the next pass's measure. Each loop
+record also gets one line, and guidance a person wrote stays whole. A pair an
+earlier Cook failed on ranks last. The Cook item carries the pair as `target`
+(and `target_route`), and `score.mjs` copies both onto the Cook's scoreboard
+entry, so hit rate per pair can be measured.
+
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins over a completed bisect attribution. Otherwise the
 existing issue owns the default route and a site-scoped design decision can

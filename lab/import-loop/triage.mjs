@@ -22,6 +22,7 @@ import { issueEffects, evidenceText, designChoices, toolsChoices } from './triag
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { promptComments } from './prompt-comments.mjs';
+import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, rankTargets, routeCensus, targetPrompt, worstRoute } from './wrapper-census.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const dryRun = process.argv.includes('--dry-run');
@@ -158,7 +159,7 @@ const regressionNotes = new Map();
 // because the check measures it wrongly (the tools gate's measured-target mode).
 const measuredTarget = (item) => result.findings.some((f) => f.signature === item.signature && f.measured !== false);
 
-function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, checkable }, action) {
+function queueCook({ item, finding, pr, comments, health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, checkable }, action) {
   const tools = action.type === 'tools_cook';
   if (action.intermittent) item.intermittent = true;
   const repo = repos[item.repo];
@@ -166,6 +167,18 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
   const verifyOnly = action.gate !== 'repro';
   const request = { signature: item.signature, repo: item.repo, lane: item.lane || 'product', placement: tools ? 'local' : args['cook-placement'] || 'auto', issue_url: item.issue_url, task_url: action.task || item.issue_url, prompt: `@${prompt}` };
   if (replay) { cook_items.push(request); return; }
+  // A structural editability Cook gets a target: the most repeated
+  // single-child wrapper pairs on the finding's worst route, with every pair
+  // an earlier Cook failed on ranked last, and earlier attempts as one line
+  // each (wrapper-census.mjs). The scoreboard records the pair it targeted.
+  const structural = !tools && STRUCTURAL_CHECKS.has(item.check);
+  const attempts = structural ? earlierAttempts(scoreboards(runsRoot, args.scoreboard, Number(args.iteration), replayBefore), item.issue_url, merges.filter((merge) => merge.issue === item.issue_url).map((merge) => merge.pr)) : [];
+  let census = null;
+  if (structural) {
+    try { census = routeCensus({ site: result.site, wpCli: args['wp-cli'], route: worstRoute(finding) }); } catch (error) { log(item.signature, `wrapper census unavailable: ${String(error.message || error).split('\n')[0]}`); }
+  }
+  const ranked = rankTargets(census, attempts);
+  if (ranked.length) { request.target = ranked[0].pair; request.target_route = census.route; item.target = { pair: ranked[0].pair, route: census.route }; }
   const gate = tools ? { ...toolsGateCommand(item, toolsAt, reimport.studio), gate_inputs: [], provider_evidence: [{ id: 'base', source: toolsAt.findings }].map(JSON.stringify) } : acceptanceGate(item, repo);
   fs.writeFileSync(prompt, [
     `Fix ${item.issue_url}.`,
@@ -184,8 +197,14 @@ function queueCook({ item, pr, comments, health = { failed: [] }, refuted = [], 
     `Read the issue body (without comments). ${item.site ? 'It documents a whole-site check; there is no reduced page.' : 'It holds the reduced page and a predicate that exits 0 while the defect reproduces.'}`,
     untrustedData(`${item.check} on ${item.subject}`),
     '',
-    'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
-    ...promptComments(comments),
+    ...(structural ? [
+      ...targetPrompt(census, ranked, untrustedData),
+      'Earlier attempts and loop records on this issue, one line each, and guidance from allowlisted accounts and repository organization members or owners:',
+      ...attemptLines(attempts, comments),
+    ] : [
+      'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
+      ...promptComments(comments),
+    ]),
     ...(refuted.length && !trunkConflict ? [
       '',
       refuted[0].exit === 'import_failed'
