@@ -14,4 +14,5 @@ bash "$here/../no-auto-updates.sh" "$tmp/wp"
 export BODY_CONTEXT_WORDPRESS_BOOTSTRAP="$tmp/wp/wp-load.php" BODY_CONTEXT_ARTIFACT="$tmp/artifact.json" BODY_CONTEXT_EVIDENCE="$tmp/evidence.json"
 [ -d tools/visual-parity/node_modules/playwright ] || npm ci --silent --prefix tools/visual-parity
 php tests/contract/document-body-context.php
+node tools/visual-parity/node_modules/playwright/cli.js install chromium-headless-shell
 PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/document-body-context-browser.mjs
