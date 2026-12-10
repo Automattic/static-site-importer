@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { cancelledAt, decide, resolvePending, stopChanges, toolsChangeSince } from '../supervise.mjs';
 
 test('the supervisor relaunches a stopped chain only on change, and stops after two relaunches without progress', () => {
@@ -134,5 +138,66 @@ test('a Homeboy upgrade or a trunk move relaunches only the chain whose stop dep
     const decision = decide({ site: 's', chain, changes: [...changes, ...stopChanges(triage, live)], memory: { retried: 's-s27' } });
     assert.equal(decision.action, action, name);
     if (action === 'launch') assert.equal(decision.slug, 's-s28', name);
+  }
+});
+
+test('the supervisor treats a merged owning-repo fix linking an excepted issue as guidance', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-owner-fix-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const old = '2001-01-01T00:00:00Z';
+  const stopped = '2010-01-01T00:00:00Z';
+  const after = '2010-01-02T00:00:00Z';
+  const git = (...argv) => execFileSync('git', ['-C', root, ...argv], { env: { ...process.env, GIT_AUTHOR_DATE: old, GIT_COMMITTER_DATE: old } });
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=t@localhost', '-c', 'user.name=t', 'commit', '-qm', 'base', '--allow-empty');
+  git('remote', 'add', 'origin', root);
+
+  const tools = path.resolve(import.meta.dirname, '..');
+  const github = 'Automattic/blocks-engine';
+  const issue = `https://github.com/${github}/issues/6126`;
+  const pr = `https://github.com/${github}/pull/8298`;
+  const pulls = path.join(root, 'pulls.json');
+  const executable = (name, script) => fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  executable('gh', `case "$1 $2" in
+  "issue view") echo '{"state":"OPEN","comments":[]}' ;;
+  "release view") echo '{"tagName":"v1","publishedAt":"${old}"}' ;;
+  "api --hostname") echo bot ;;
+  "pr list")
+    if [ "$4" = '${github}' ]; then
+      [ "$5 $6 $7 $8" = '--state merged --base trunk' ] || exit 1
+      cat "$OWNER_PULLS"
+    else
+      echo '[]'
+    fi ;;
+  *) exit 1 ;;
+esac`);
+  executable('homeboy', `echo '{"data":{"entities":[]}}'`);
+  fs.utimesSync(path.join(root, 'homeboy'), new Date(old), new Date(old));
+  executable('launch', 'echo wf-import-findings-loop-0123456789ab');
+
+  const runs = path.join(root, 'runs');
+  const triage = path.join(runs, 'site-s30-p1-triage');
+  fs.mkdirSync(triage, { recursive: true });
+  const item = { issue_url: issue, repo: 'blocks-engine', excepted: { reason: 'accepted by design round' } };
+  fs.writeFileSync(path.join(triage, 'triage.json'), JSON.stringify({ continue: false, idle: null, tracked: [item], excepted: [{ issue_url: issue, ...item.excepted }] }));
+  fs.writeFileSync(path.join(runs, 'site-s30-scoreboard.jsonl'), JSON.stringify({ at: stopped, iteration: 1, instance: 'wf-a', solved: false, blocker_count: 1, occurrences: 1, excepted: [issue] }));
+  const out = path.join(root, 'out.json');
+  const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: out, OWNER_PULLS: pulls };
+  for (const [name, details, strikes, action] of [
+    ['a Refs mention after the stop', { body: 'Refs: #6126', mergedAt: after }, 2, 'launch'],
+    ['a full issue URL among multiple Refs', { body: `Refs #6107, \`${issue}\``, mergedAt: after }, 0, 'launch'],
+    ['a closing reference after the stop', { closingIssuesReferences: [{ url: issue }], mergedAt: after }, 0, 'launch'],
+    ['an unrelated merged PR', { body: 'Refs #61260\nDiscussed #6126 in review.', mergedAt: after }, 0, 'report'],
+    ['a linking PR merged before the stop', { body: `Refs ${issue}`, mergedAt: old }, 0, 'report'],
+  ]) {
+    fs.writeFileSync(pulls, JSON.stringify([{ url: pr, ...details }]));
+    fs.writeFileSync(path.join(runs, '.supervisor.json'), JSON.stringify({ sites: { site: { strikes } }, reported: [] }));
+    execFileSync('node', [path.join(tools, 'supervise.mjs'), '--sites', 'site', '--runs', runs, '--launcher', path.join(root, 'launch'), '--repo', root], { env });
+    const [decision] = JSON.parse(fs.readFileSync(out, 'utf8')).decisions;
+    assert.equal(decision.action, action, name);
+    if (action === 'launch') {
+      assert.equal(decision.slug, 'site-s31', name);
+      assert.ok(decision.message.includes(`${pr} links ${issue}`), name);
+    }
   }
 });

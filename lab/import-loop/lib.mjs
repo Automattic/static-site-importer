@@ -319,24 +319,47 @@ export const TOOLS_FIX = '<!-- import-loop:tools-fix -->';
 // them to lift exceptions (toolsFixNotes); the supervisor to relaunch the site
 // that held them (toolsFixesSince). A closed issue's body (read for its reroute
 // scope) counts only from a trusted author.
-const toolsMerges = new Map();
+const mergedPullsCache = new Map();
 const closingUrls = (pr) => (pr.closingIssuesReferences || []).map((ref) => ref.url || (ref.repository && `https://github.com/${ref.repository.owner.login}/${ref.repository.name}/issues/${ref.number}`)).filter(Boolean);
 // An issue's body, or '' unless a trusted account wrote it.
 const trustedIssueBody = (url, allowlist, run) => {
   const issue = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
   return trustedAuthor(issue, allowlist) ? issue.body || '' : '';
 };
+function mergedPulls(github, { key, fields, branch, run, eligible = () => true, issueBody, refs }) {
+  if (mergedPullsCache.has(key)) return mergedPullsCache.get(key);
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', ...(branch ? ['--base', branch] : []), '--json', `url,mergedAt,closingIssuesReferences,${fields}`, '-L', '50'));
+  const pulls = prs.filter(eligible).map((pr) => ({
+    url: pr.url,
+    mergedAt: pr.mergedAt,
+    ...(pr.mergeCommit?.oid ? { commit: pr.mergeCommit.oid } : {}),
+    closes: closingUrls(pr).map((url) => ({ url, ...(issueBody ? { body: issueBody(url) } : {}) })),
+    ...(refs ? { refs: refs(pr.body) } : {}),
+  }));
+  mergedPullsCache.set(key, pulls);
+  return pulls;
+}
+
 export function toolsPulls(github, allowlist, tools, run = gh, contains = containsCommit) {
   const { clone, base = 'HEAD' } = tools || {};
-  const key = `${github}\0${clone}\0${base}`;
-  if (toolsMerges.has(key)) return toolsMerges.get(key);
-  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', '--json', `url,mergedAt,mergeCommit,files,closingIssuesReferences,${PR_TRUST_FIELDS}`, '-L', '50'));
-  // An unknown merge commit or an unresolvable base counts as not contained.
-  const pulls = prs.filter((pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
-      && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true)
-    .map((pr) => ({ url: pr.url, mergedAt: pr.mergedAt, commit: pr.mergeCommit.oid, closes: closingUrls(pr).map((url) => ({ url, body: trustedIssueBody(url, allowlist, run) })) }));
-  toolsMerges.set(key, pulls);
-  return pulls;
+  return mergedPulls(github, {
+    key: `tools\0${github}\0${clone}\0${base}`, fields: `mergeCommit,files,${PR_TRUST_FIELDS}`, run,
+    // An unknown merge commit or an unresolvable base counts as not contained.
+    eligible: (pr) => trustedPullRequest(pr, github, allowlist) && (pr.files || []).some((file) => isToolsPath(file.path))
+      && Boolean(clone && pr.mergeCommit?.oid) && contains(clone, base, pr.mergeCommit.oid) === true,
+    issueBody: (url) => trustedIssueBody(url, allowlist, run),
+  });
+}
+
+// An explicit Refs clause can list short, qualified or full issue references.
+// Unlike a tools PR, a merge into an owning branch is itself the trust signal.
+const ISSUE_REF = /(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|([\w.-]+\/[\w.-]+)?#)(\d+)\b/i;
+const REF_TOKEN = '`?' + ISSUE_REF.source + '`?';
+const REFS_CLAUSE = new RegExp(`\\brefs:?[ \\t]+(${REF_TOKEN}(?:[ \\t]*(?:,|\\band\\b)[ \\t]*${REF_TOKEN})*)`, 'gi');
+const refsUrls = (github, body) => [...String(body || '').matchAll(REFS_CLAUSE)].flatMap(([, clause]) =>
+  [...clause.matchAll(new RegExp(ISSUE_REF, 'gi'))].map(([, full, qualified, number]) => `https://github.com/${full || qualified || github}/issues/${number}`));
+export function owningPulls(github, branch, run = gh) {
+  return mergedPulls(github, { key: `owner\0${github}\0${branch}`, fields: 'body', branch, run, refs: (body) => refsUrls(github, body) });
 }
 // The measured target a tools pull request on `github` repairs: the `Loop
 // signature` of the issues it closes (closingIssuesReferences) or links in its
@@ -360,16 +383,16 @@ export function toolsTargetSignature(pr, github, allowlist, run = gh) {
   }
   return signatures.size === 1 ? [...signatures][0] : null;
 }
-// Whether a tools pull request (toolsPulls) links `issueUrl` by the TOOLS_FIX rule.
-const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl);
+// Tools PRs link by closure or reroute scope; owning-branch PRs can also link by Refs.
+const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
+  || (pr.refs || []).some((url) => url.toLowerCase() === issueUrl.toLowerCase());
 // `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
 // A note carries the merge commit, which cookHistory checks a later decision's
 // pass against.
 export const toolsFixNotes = (issueUrl, pulls) => pulls
   .filter((pr) => linksPull(pr, issueUrl))
   .map((pr) => ({ body: `${TOOLS_FIX}\n${pr.url} changed the loop tools and links this issue.`, createdAt: pr.mergedAt, via: 'tools', ...(pr.commit ? { commit: pr.commit } : {}) }));
-// The tools fixes merged after `since` (ms) that link one of `issueUrls`, by the
-// same rule as toolsFixNotes: `[{ pr, issue }]`.
+// The fixes merged after `since` (ms) that link one of `issueUrls`: `[{ pr, issue }]`.
 export const toolsFixesSince = (issueUrls, pulls, since) => pulls
   .filter((pr) => Date.parse(pr.mergedAt) > since)
   .flatMap((pr) => issueUrls.filter((issue) => linksPull(pr, issue)).map((issue) => ({ pr: pr.url, issue })));
