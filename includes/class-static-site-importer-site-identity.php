@@ -431,8 +431,9 @@ class Static_Site_Importer_Site_Identity {
 			}
 		}
 		if ( $presentation ) {
-			$evidence['title_separator']  = $presentation['title_separator'];
-			$evidence['title_brand_last'] = $presentation['title_brand_last'];
+			$evidence['title_separator'] = $presentation['title_separator'];
+			// Brand order only shapes front-page parts; a branded home title states its own.
+			$evidence['title_brand_last'] = $front ? $front['title_brand_last'] : $presentation['title_brand_last'];
 		}
 		if ( preg_match_all( '~<link\\b([^>]+)>~i', $html, $links ) ) {
 			foreach ( $links[1] as $attributes ) {
