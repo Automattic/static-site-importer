@@ -110,9 +110,9 @@ $ssi_assert( array() === $listing_posts, 'No post or page carries a label listin
 $redirects = Static_Site_Importer_Redirection_Materializer::routes( $receipt, $compiled['args'] );
 $ssi_assert( is_array( $redirects ), 'Redirect routes must bind: ' . ( is_wp_error( $redirects ) ? $redirects->get_error_code() : '' ) );
 foreach ( array_keys( $expected ) as $source ) {
-	$from = '/' . substr( $source, strlen( 'website/' ) );
+	$from   = '/' . substr( $source, strlen( 'website/' ) );
 	$target = get_permalink( (int) $ids[ $source ] );
-	$ssi_assert( home_url( $from ) === $target || $target === ( $redirects[ $from ] ?? null ), 'Old permalink is served directly or redirects to its post: ' . $from );
+	$ssi_assert( home_url( $from ) === $target || ( $redirects[ $from ] ?? null ) === $target, 'Old permalink is served directly or redirects to its post: ' . $from );
 }
 foreach ( array(
 	'Travel' => 'travel',
