@@ -1,6 +1,6 @@
 <?php
 /**
- * Exact imported post routes, shipped independently in generated runtimes.
+ * Exact imported post and archive routes, shipped independently in generated runtimes.
  *
  * @package StaticSiteImporter
  */
@@ -37,7 +37,20 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 				$exact[ '^' . $path . '/page/?([0-9]{1,})/?$' ] = $query . '&paged=$matches[1]';
 				$exact[ '^' . $path . '/?$' ]                   = $query;
 			}
+			foreach ( (array) get_option( 'static_site_importer_term_archive_routes', array() ) as $route => $term ) {
+				$exact += self::term_archive_rewrite_rules( $route, $term );
+			}
 			return $exact + $rules;
+		}
+
+		/** Use public query vars, with an ID for hierarchical categories. */
+		public static function term_archive_rewrite_rules( string $route, array $term ): array {
+			$path  = preg_quote( trim( rawurldecode( $route ), '/' ), '#' );
+			$query = 'index.php?' . ( 'category' === $term['taxonomy'] ? 'cat=' . (int) $term['term_id'] : 'tag=' . rawurlencode( $term['slug'] ) );
+			return array(
+				'^' . $path . '/?$'               => $query,
+				'^' . $path . '/page/([0-9]+)/?$' => $query . '&paged=$matches[1]',
+			);
 		}
 
 		/** Use source routes without changing unrelated post permalinks. */
@@ -56,13 +69,23 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 			return $post instanceof WP_Post ? self::post_source_permalink( $url, $post ) : $url;
 		}
 
-		/** Do not append core's trailing slash to source .html URLs. */
+		/** Keep requests on the source route when it served the intended content. */
 		public static function post_source_canonical( $redirect, string $requested ) {
 			if ( is_singular( array( 'post', 'page' ) ) ) {
 				$id     = get_queried_object_id();
 				$routes = get_option( 'static_site_importer_post_routes', array() );
 				if ( isset( $routes[ $id ] ) && wp_parse_url( $requested, PHP_URL_PATH ) === wp_parse_url( (string) get_permalink( $id ), PHP_URL_PATH ) ) {
 					return false;
+				}
+			}
+			$archives = (array) get_option( 'static_site_importer_term_archive_routes', array() );
+			if ( $archives && ( is_category() || is_tag() ) ) {
+				global $wp;
+				$term = get_queried_object();
+				foreach ( $archives as $route => $destination ) {
+					if ( $term instanceof WP_Term && $term->term_id === $destination['term_id'] && $term->taxonomy === $destination['taxonomy'] && isset( self::term_archive_rewrite_rules( $route, $destination )[ $wp->matched_rule ] ) ) {
+						return false;
+					}
 				}
 			}
 			return $redirect;

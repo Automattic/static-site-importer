@@ -386,7 +386,7 @@ final class Static_Site_Importer_Persistence_Journal {
 				self::record_rollback_failure( $state, 'option', (string) $option, $error );
 			}
 		}
-		if ( isset( $options['category_base'] ) || isset( $options['tag_base'] ) || isset( $options['permalink_structure'] ) || isset( $options['static_site_importer_post_routes'] ) || isset( $options['static_site_importer_date_archive_routes'] ) ) {
+		if ( isset( $options['category_base'] ) || isset( $options['tag_base'] ) || isset( $options['permalink_structure'] ) || isset( $options['static_site_importer_post_routes'] ) || isset( $options['static_site_importer_date_archive_routes'] ) || isset( $options['static_site_importer_term_archive_routes'] ) ) {
 			delete_option( 'rewrite_rules' );
 		}
 	}
