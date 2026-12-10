@@ -108,13 +108,15 @@ export function captureBody(capture) {
 
 // Who made each imported resource: a theme file by the producer the theme's
 // manifest names (as theme_css_weight attributes CSS), a Media Library upload
-// by the importer, which materializes media. Core, plugin and the document are
-// unattributed.
+// by the importer, which materializes media, and a plugin file by its slug.
+// Core and the document are unattributed.
 export function resourceProducer(site) {
   const themes = new Map();
   return (url) => {
     const at = new URL(url);
     if (/^\/wp-content\/uploads\//.test(at.pathname)) return 'static-site-importer';
+    const plugin = at.pathname.match(/^\/wp-content\/plugins\/([^/]+)\//)?.[1];
+    if (plugin) return `plugin:${plugin}`;
     const theme = at.pathname.match(/^\/wp-content\/themes\/[^/]+\//)?.[0];
     if (!theme || !site) return 'unknown';
     if (!themes.has(theme)) themes.set(theme, themeCssProvenance(site, at.origin + theme));
@@ -122,20 +124,25 @@ export function resourceProducer(site) {
   };
 }
 
-// The policy: an imported page heavier than its source page by more than
-// QUALITY.page_weight_ratio. The owner is measured as theme_css_weight's is:
-// the importer when its resources outweigh the engine's, the engine when it
-// produced any, otherwise none (the finding then defaults to the engine).
-export function pageWeight(imported, source, producer = () => 'unknown') {
+// Compare the imported page, excluding plugin runtime, to the full source page.
+// Keep the full imported weight as evidence. The owner is measured as
+// theme_css_weight's is: the importer when its resources outweigh the engine's,
+// the engine when it produced any, otherwise none (defaulting to the engine).
+export function pageWeight(imported, source, producer = resourceProducer()) {
   const limit = QUALITY.page_weight_ratio;
-  const value = +(imported.bytes / Math.max(1, source.bytes)).toFixed(2);
   const by_producer = {};
-  for (const { url, bytes } of imported.resources) by_producer[producer(url)] = (by_producer[producer(url)] || 0) + bytes;
+  let plugin_runtime_bytes = 0;
+  for (const { url, bytes } of imported.resources) {
+    const owner = producer(url);
+    by_producer[owner] = (by_producer[owner] || 0) + bytes;
+    if (owner.startsWith('plugin:')) plugin_runtime_bytes += bytes;
+  }
+  const value = +((imported.bytes - plugin_runtime_bytes) / Math.max(1, source.bytes)).toFixed(2);
   const engine = by_producer['blocks-engine'] || 0, importer = by_producer['static-site-importer'] || 0;
   const measured_owner = importer > engine ? 'static-site-importer' : engine > 0 ? 'blocks-engine' : null;
   const side = ({ bytes, requests, by_type, missing }) => ({ bytes, requests, by_type, missing: missing.slice(0, 10) });
   const largest = [...imported.resources].sort((a, b) => b.bytes - a.bytes).slice(0, 5).map(({ type, url, bytes }) => ({ type, path: new URL(url).pathname, bytes }));
-  return { heavy: value > limit, imported: side(imported), source: side(source), largest, by_producer, measured_owner, measure: { value, limit } };
+  return { heavy: value > limit, imported: side(imported), source: side(source), largest, by_producer, plugin_runtime_bytes, measured_owner, measure: { value, limit } };
 }
 
 // page_weight per route, as findings checkImport reports. A route either side

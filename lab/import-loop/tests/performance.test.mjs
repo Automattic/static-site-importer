@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { importTimeFindings, pageWeightFindings } from '../performance.mjs';
+import { importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -43,12 +43,49 @@ test('page_weight fires on a route heavier than its captured source page by more
   // The owner is measured from who made the bytes: the importer's Media
   // Library upload outweighs the engine's theme stylesheet and font.
   assert.deepEqual(about.evidence.by_producer, { unknown: 2618, 'blocks-engine': 3500, 'static-site-importer': 40000 });
+  assert.equal(about.evidence.plugin_runtime_bytes, 0);
   assert.equal(about.owner_repo, 'static-site-importer');
 
   // A route the import does not serve is unmeasured, never passed.
   const gone = findings.find((f) => f.route === '/gone/');
   assert.equal(gone.measured, false);
   assert.deepEqual(gone.evidence, { route: '/gone/', imported: 'not served', source: 'not captured' });
+});
+
+test('page_weight reports plugin runtime bytes without charging them to the budget', async (t) => {
+  const origin = 'https://import.invalid';
+  const css = '/wp-content/themes/imported/style.css';
+  const core = '/wp-includes/css/core.css';
+  const pluginCss = '/wp-content/plugins/forms/form.css';
+  const pluginJs = '/wp-content/plugins/forms/form.js?ver=1';
+  const otherPluginJs = '/wp-content/plugins/other/view.js';
+  const html = `<link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${core}"><link rel="stylesheet" href="${pluginCss}"><script src="${pluginJs}"></script><script src="${otherPluginJs}"></script>`;
+  const source = await measurePage('https://capture.invalid/', async () => Buffer.alloc(1000));
+
+  for (const [name, themeBytes, value, heavy] of [
+    ['heavy only with plugins', 500, 1.5, false],
+    ['heavy even without plugins', 1700, 2.7, true],
+  ]) {
+    await t.test(name, async () => {
+      const bodies = new Map([
+        ['/', Buffer.from(html.padEnd(500))], [css, Buffer.alloc(themeBytes)], [core, Buffer.alloc(500)],
+        [pluginCss, Buffer.alloc(1000)], [pluginJs, Buffer.alloc(2500)], [otherPluginJs, Buffer.alloc(100)],
+      ]);
+      const imported = await measurePage(origin + '/', async (url) => {
+        const { pathname, search } = new URL(url);
+        return bodies.get(pathname + search) ?? null;
+      });
+      const result = pageWeight(imported, source, resourceProducer(site));
+      assert.equal(result.heavy, heavy);
+      assert.deepEqual(result.measure, { value, limit: QUALITY.page_weight_ratio });
+      assert.deepEqual(result.by_producer, { unknown: 1000, 'blocks-engine': themeBytes, 'plugin:forms': 3500, 'plugin:other': 100 });
+      assert.equal(result.plugin_runtime_bytes, 3600);
+      assert.equal(result.imported.bytes, 4600 + themeBytes);
+      assert.equal(result.imported.requests, 6);
+      assert.deepEqual(result.largest[0], { type: 'js', path: '/wp-content/plugins/forms/form.js', bytes: 2500 });
+      assert.equal(result.measured_owner, 'blocks-engine');
+    });
+  }
 });
 
 test('import_time derives wall time per page from a real import receipt', () => {
