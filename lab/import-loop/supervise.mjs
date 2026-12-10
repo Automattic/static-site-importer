@@ -11,6 +11,8 @@
 //   since its last pass scored. Every stopped chain watches its issues (one it
 //   tracked or excepted closed or got a comment that is not one of the loop's
 //   own notes: guidance), the loop's tools and the capture client release.
+//   A PR merged into a blocker's owning branch that links its excepted issue
+//   also counts as guidance, without treating unrelated trunk moves as fixes.
 //   Two triggers follow the stop's own evidence: a Homeboy upgrade counts
 //   only when the last pass ended in Homeboy mechanics failures (a Cook the
 //   scoreboard classed `mechanics`, or a failed step), and the trunk or
@@ -36,8 +38,9 @@
 // A site whose last two relaunches did not reduce its blockers is halted and
 // reported: more passes on unchanged evidence are not progress. Only measured
 // passes count; a pass with measurement gaps adds no strike. New guidance on one
-// of its issues lifts the halt (a merged loop tools fix linking it counts), and so does a loop tools change while its last
-// pass is unmeasured. A solved site is reported once and left.
+// of its issues lifts the halt (including the linked fixes above), and so does
+// a loop tools change while its last pass is unmeasured. A solved site is
+// reported once and left.
 //
 // A chain whose last pass is unmeasured may still have its own fix open: a
 // loop-published pull request, tracked for one of its unmeasured findings,
@@ -57,7 +60,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
+import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, NEAR_MISS, owningPulls, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isEntry } from './entry.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
@@ -152,7 +155,7 @@ export function decide({ site, chain, pending: launchedChain, newer, changes: ob
     return { action: 'launch', slug: next, land: landing.map((fix) => fix.pr), message: `${site}: relaunching as ${next} to confirm and land its open fix ${landing.map((fix) => fix.pr).join(' ')}. ${slug} stopped at ${summary(last)}.`,
       state: { ...state, strikes: 0, landing: [...(state.landing ?? []), ...landing.map((fix) => `${fix.pr}@${fix.head}`)].slice(-50), launched: next, before: pick(last) } };
   }
-  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues (a merged loop tools fix that links one counts)${measured(last) ? '' : ' or any loop tools change'} lifts the halt.`, state };
+  if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues (including a linked tools fix or an owning-repo fix for an excepted issue)${measured(last) ? '' : ' or any loop tools change'} lifts the halt.`, state };
   const failed = tail && !stoppedOnPurpose(tail) && FAILED.has(tail.status) && slug !== state.retried;
   if (changes.length || failed) {
     const next = `${site}-s${n + 1}`;
@@ -282,36 +285,43 @@ function changesSince(chain, runs, repo, cancelled = null) {
   let tooled = false;
   const last = chain?.last ?? {};
   const triage = chain ? path.join(runs, `${chain.slug}-p${last.iteration}-triage`, 'triage.json') : '';
+  const record = triage && fs.existsSync(triage) ? JSON.parse(fs.readFileSync(triage, 'utf8')) : null;
   // A routed import failure has no triage: its one issue is on the scoreboard line.
-  const issues = [...new Set([...(triage && fs.existsSync(triage) ? issuesOf(JSON.parse(fs.readFileSync(triage, 'utf8'))) : []), ...(last.import_failed?.issue_url?.startsWith('https://') ? [last.import_failed.issue_url] : [])])];
+  const issues = [...new Set([...(record ? issuesOf(record) : []), ...(last.import_failed?.issue_url?.startsWith('https://') ? [last.import_failed.issue_url] : [])])];
   for (const url of issues) {
     const issue = JSON.parse(gh('issue', 'view', url, '--json', 'state,closedAt,comments'));
     if (issue.state === 'CLOSED' && Date.parse(issue.closedAt) > since) changes.push(`${url} closed`);
     if (issue.comments.some((c) => Date.parse(c.createdAt) > since && isGuidance(c.body))) { changes.push(`guidance on ${url}`); guided = true; }
   }
-  // A merged loop tools fix that links one of those issues is guidance on it:
-  // triage lifts the issue's exception (toolsFixNotes), but only on a new pass.
-  // Only fixes origin/main contains, the tools the relaunch measures with.
+  const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
+  // Merged fixes that link a stopped chain's issues are guidance. Tools fixes
+  // must be in origin/main; owning-branch fixes count only for exceptions.
+  const noteFixes = (label, urls, pulls) => {
+    for (const { pr, issue } of toolsFixesSince(urls, pulls, since)) { changes.push(`${label} ${pr} links ${issue}`); guided = true; }
+  };
   execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
-  if (issues.length) {
-    const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
-    for (const { pr, issue } of toolsFixesSince(issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts(), { clone: repo, base: 'origin/main' }), since)) { changes.push(`tools fix ${pr} links ${issue}`); guided = true; }
+  if (issues.length) noteFixes('tools fix', issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts(), { clone: repo, base: 'origin/main' }));
+  const exceptions = (record?.tracked || []).filter((item) => item.excepted && item.issue_url);
+  for (const owner of new Set(exceptions.map((item) => item.repo))) {
+    const target = repos[owner];
+    if (!target?.branch) continue;
+    const urls = [...new Set(exceptions.filter((item) => item.repo === owner).map((item) => item.issue_url))];
+    noteFixes('owning-repo fix', urls, owningPulls(target.github, target.branch));
   }
   const tools = toolsChangeSince(execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct %h', 'origin/main', '--', ...TOOLS_PATHS], { encoding: 'utf8' }), since);
   if (tools) { changes.push(tools); tooled = true; }
   const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
-  const github = Object.values(JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))).find((r) => r.github.endsWith(`/${client}`))?.github;
+  const github = Object.values(repos).find((r) => r.github.endsWith(`/${client}`))?.github;
   const release = github && JSON.parse(gh('release', 'view', '-R', github, '--json', 'tagName,publishedAt'));
   if (release && Date.parse(release.publishedAt) > since) changes.push(`capture client ${release.tagName} released`);
   // The importer release is an input of the failed import too.
   if (last.import_failed) {
-    const importer = JSON.parse(gh('release', 'view', '-R', JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'))['static-site-importer'].github, '--json', 'tagName,publishedAt'));
+    const importer = JSON.parse(gh('release', 'view', '-R', repos['static-site-importer'].github, '--json', 'tagName,publishedAt'));
     if (Date.parse(importer.publishedAt) > since && importer.tagName !== last.import_failed.inputs?.importer) changes.push(`importer ${importer.tagName} released`);
   }
   // A chain stopped idle or on stop_unchanged resumes when a head it skipped
   // or the trunk of a repository owning one of its blockers moves.
-  const record = cancelled == null && fs.existsSync(triage) ? JSON.parse(fs.readFileSync(triage, 'utf8')) : null;
-  if (record?.idle || record?.continue === true) changes.push(...stopChanges(record, liveInputs(record)));
+  if (cancelled == null && (record?.idle || record?.continue === true)) changes.push(...stopChanges(record, liveInputs(record)));
   // Recorded always; decide() counts it only for a pass Homeboy's mechanics failed.
   const homeboyBin = execFileSync('bash', ['-c', 'command -v homeboy'], { encoding: 'utf8' }).trim();
   if (fs.statSync(fs.realpathSync(homeboyBin)).mtimeMs > since) changes.push(`${HOMEBOY_UPGRADED} (${execFileSync(homeboyBin, ['--version'], { encoding: 'utf8' }).trim()})`);
