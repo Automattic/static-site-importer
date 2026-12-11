@@ -741,6 +741,7 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 			}
 			$result = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
 			if ( is_wp_error( $result ) ) {
+				WP_CLI::line( (string) wp_json_encode( array( 'peak_memory_bytes' => memory_get_peak_usage( true ) ) ) );
 				WP_CLI::error( $result->get_error_message() );
 			}
 			WP_CLI::line( (string) wp_json_encode( $result, JSON_UNESCAPED_SLASHES ) );

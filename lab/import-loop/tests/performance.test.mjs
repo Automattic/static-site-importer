@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
+import { importTime, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -96,6 +96,8 @@ test('import_time derives wall time per page from a real import receipt', () => 
   assert.equal(time.ms_per_page, 485);
   assert.deepEqual(time.phase_ms, { freeze: 43, prepare_shared: 419, prepare_pages: 25, compile_pages: 616, compose: 539, materialize: 298 });
   assert.equal(time.peak_memory_bytes, undefined, 'this receipt records no peak memory');
+  const receipt = JSON.stringify({ schema: 'static-site-importer/import-cli-receipt/v1', response: { artifact_run: { progress: { page_count: 4 }, phase_timings: { compile_pages_seconds: 1 }, peak_memory_bytes: { compile_pages: 8388608, max: 8388608 } } } });
+  assert.equal(importTime(receipt).peak_memory_bytes, 8388608, 'the lab uses the overall peak from the phase map');
   assert.deepEqual(findings, [], 'within the limit');
 
   // Over the limit, the finding is owned by the layer whose phases took longest.
