@@ -123,8 +123,9 @@ export function destination(finding, facts) {
 }
 
 function refutedHeadNeedsRepro(refuted) {
-  // A merge conflict is recorded as an import failure, but no import ran.
-  if (refuted.cells?.some((cell) => cell.exit === 'import_failed' && !/head conflicts with/.test(cell.reason || ''))) return true;
+  // A head that fails to import, including one that conflicts with trunk,
+  // leaves Cook on a base that still has the defect, so acceptance fails there.
+  if (refuted.cells?.some((cell) => cell.exit === 'import_failed')) return true;
   // Collateral stores [stdout, stderr]; the comparison prints its verdict as JSON.
   for (const line of (refuted.collateral?.[0] || '').trim().split('\n').reverse()) {
     try {

@@ -65,7 +65,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['refuted head with remaining occurrences uses repro', { pr, refuted: { collateral: ['comparison output\n{"pass":false,"own":{"before":3,"after":3}}\n', ''] } }, { type: 'cook', gate: 'repro', task: pr.url }],
     ['refuted head with no remaining occurrences uses verify', { pr, refuted: { collateral: ['{"pass":false,"own":{"before":3,"after":0}}\n', ''] } }, { type: 'cook', gate: 'verify', task: pr.url }],
     ['refuted head that fails import uses repro', { pr, refuted: { cells: [{ exit: 'import_failed' }] } }, { type: 'cook', gate: 'repro', task: pr.url }],
-    ['refuted head with a merge conflict uses verify', { pr, refuted: { conflicting: true, cells: [{ exit: 'import_failed', reason: 'import_failed: head conflicts with 12345678 in file' }] } }, { type: 'cook', gate: 'verify', task: pr.url }],
+    ['refuted head with a merge conflict uses repro', { pr, refuted: { conflicting: true, cells: [{ exit: 'import_failed', reason: 'import_failed: head conflicts with 12345678 in file' }] } }, { type: 'cook', gate: 'repro', task: pr.url }],
     ['CI-only refutation uses verify', { pr, refuted: { ci: ['lint'] } }, { type: 'cook', gate: 'verify', task: pr.url }],
     ['tools ignore competing owners and product design history', { repairTools: true, measuredOwner: engine, history: { accepted: true }, stopped, issue: null }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', gate: 'tools' }, { measured: false }],
     ['tools head goes to confirm', { pr }, { type: 'confirm_existing' }, { measured: false }],
