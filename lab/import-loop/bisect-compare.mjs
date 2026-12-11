@@ -5,10 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [executable, capture, candidateUrl, scopeFile] = process.argv.slice(2);
-const binary = process.env.PATH.split(path.delimiter).map((dir) => path.join(dir, executable)).find((file) => fs.existsSync(file));
-if (!binary) throw new Error('compare client not on PATH');
-const entry = fs.realpathSync(binary);
+const [entry, capture, candidateUrl, scopeFile] = process.argv.slice(2);
 const { checkFidelity } = await import(pathToFileURL(path.join(path.dirname(entry), 'capture-engine.bundle.mjs')));
 const scope = JSON.parse(fs.readFileSync(scopeFile, 'utf8'));
 const cells = scope.flatMap((s) => s.cells).filter((c) => c.route != null && c.width != null);

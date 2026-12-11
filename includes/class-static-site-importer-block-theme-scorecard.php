@@ -529,7 +529,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			$references[] = $block;
 			$part         = (string) ( $block['attrs']['slug'] ?? '' );
 			if ( isset( $parts[ $part ] ) && ! isset( $seen[ $part ] ) ) {
-				$references = array_merge( $references, self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ) ) );
+				array_push( $references, ...self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ) ) );
 			}
 		}
 		return $references;
@@ -784,7 +784,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$blocks = array();
 		foreach ( $block_groups as $group ) {
 			foreach ( $group as $parsed ) {
-				$blocks = array_merge( $blocks, self::flatten( $parsed ) );
+				array_push( $blocks, ...self::flatten( $parsed ) );
 			}
 		}
 		foreach ( $blocks as $block ) {
@@ -1065,7 +1065,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				foreach ( self::flatten( $blocks ) as $block ) {
 					$split = preg_split( '/\s+/', trim( (string) ( $block['attrs']['className'] ?? '' ) ), -1, PREG_SPLIT_NO_EMPTY );
 					if ( is_array( $split ) ) {
-						$tokens = array_merge( $tokens, $split );
+						array_push( $tokens, ...$split );
 					}
 				}
 			}
@@ -1127,17 +1127,22 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		return $result;
 	}
 
-	/** Flatten named blocks in traversal order. */
+	/** Flatten named blocks in pre-order: each parent before its inner blocks. */
 	private static function flatten( array $blocks ): array {
 		$result = array();
+		self::flatten_into( $blocks, $result );
+		return $result;
+	}
+
+	/** Append named blocks to one shared list in pre-order, keeping traversal linear. */
+	private static function flatten_into( array $blocks, array &$result ): void {
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
 				continue;
 			}
 			$result[] = $block;
-			$result   = array_merge( $result, self::flatten( $block['innerBlocks'] ?? array() ) );
+			self::flatten_into( $block['innerBlocks'] ?? array(), $result );
 		}
-		return $result;
 	}
 
 	/** Fingerprint block structure without content or IDs. */

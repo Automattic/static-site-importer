@@ -176,6 +176,9 @@ if ( ! function_exists( 'static_site_importer_cli_import' ) ) {
 			if ( array_key_exists( 'import_deadline_seconds', $input ) ) {
 				$policy['import_deadline_seconds'] = (float) $input['import_deadline_seconds'];
 			}
+			if ( array_key_exists( 'retain_replay', $input ) ) {
+				$policy['retain_replay'] = true === $input['retain_replay'];
+			}
 			return $policy;
 		};
 		$policy_added = function_exists( 'add_filter' );
@@ -741,6 +744,7 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 			}
 			$result = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
 			if ( is_wp_error( $result ) ) {
+				WP_CLI::line( (string) wp_json_encode( array( 'peak_memory_bytes' => memory_get_peak_usage( true ) ) ) );
 				WP_CLI::error( $result->get_error_message() );
 			}
 			WP_CLI::line( (string) wp_json_encode( $result, JSON_UNESCAPED_SLASHES ) );

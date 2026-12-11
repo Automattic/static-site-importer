@@ -9,6 +9,8 @@
  *
  * @package StaticSiteImporter
  */
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
+
 defined( 'ABSPATH' ) || exit;
 
 /** Carries verified capture records, not URL-shaped rendition guesses. */
@@ -131,17 +133,25 @@ final class Static_Site_Importer_Image_Assets {
 			$tags = new WP_HTML_Tag_Processor( $html );
 			while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
 				$src           = (string) $tags->get_attribute( 'src' );
+				$srcset        = (string) $tags->get_attribute( 'srcset' );
 				$path          = self::reference_path( $src, $file['path'] );
+				$candidates    = SrcsetParser::urls( $srcset );
 				$same_resource = isset( $mapped[ $path ] );
-				foreach ( \Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser::urls( (string) $tags->get_attribute( 'srcset' ) ) as $candidate ) {
+				foreach ( $candidates as $candidate ) {
 					$candidate_path = self::reference_path( $candidate, $file['path'] );
 					$same_resource  = $same_resource && isset( $mapped[ $candidate_path ] ) && $mapped[ $candidate_path ]['original'] === $mapped[ $path ]['original'];
 				}
-				if ( $same_resource ) {
-					// Capture has already selected and exported the original. The
-					// destination owns responsive sizes, not captured descriptors.
+				if ( ! $same_resource ) {
+					continue;
+				}
+				if ( null !== $tags->get_attribute( 'width' ) || null !== $tags->get_attribute( 'height' ) ) {
+					// Capture has exported the original; the destination owns responsive sizes.
 					$tags->remove_attribute( 'srcset' );
 					$tags->remove_attribute( 'sizes' );
+				} elseif ( array_diff( $candidates, array( $src ) ) ) {
+					// Descriptors can set intrinsic display size without HTML dimensions.
+					// Bind every candidate through src without changing its descriptor.
+					$tags->set_attribute( 'srcset', SrcsetParser::rewrite( $srcset, static fn(): string => $src ) );
 				}
 			}
 			$updated = $tags->get_updated_html();
@@ -155,7 +165,7 @@ final class Static_Site_Importer_Image_Assets {
 		if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
 			require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 		}
-		// Capture box-tree evidence follows the document without captured descriptors.
+		// Keep capture box-tree evidence bound to the rewritten documents.
 		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $artifact['files'], $rewrites, $reader );
 		return array(
 			'artifact' => $artifact,
