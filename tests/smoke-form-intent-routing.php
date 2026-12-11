@@ -142,6 +142,25 @@ $assert( array() === $choice_report['forms'] && 'empty_validated_manifest' === $
 foreach ( array( array( 'tag' => 'input', 'type' => 'email' ), array( 'tag' => 'input', 'type' => 'text' ), array( 'tag' => 'textarea' ), array( 'tag' => 'input' ) ) as $control ) {
 	$assert( 'form' === Static_Site_Importer_Form_Fallback_Contract::route( array( 'controls' => array( $control ) ) ), 'Each email or free-text control independently permits the unknown contact route' );
 }
+// A request bar of typed entries (dates, a phone, a link) is visitor input,
+// not a choice, so it reaches the provider like a free-text form.
+$request_bar = array(
+	'form_intent' => 'unknown',
+	'selector' => 'form.request',
+	'source_path' => 'index.html',
+	'diagnostic_code' => 'html_form_fallback',
+	'form' => array( 'id' => 'request' ),
+	'html' => '<form id="request"><div><label for="start">Start</label><input type="date" id="start" required></div><div><label for="end">End</label><input type="date" id="end" required></div><div><label for="count">Count</label><input type="number" id="count" min="1" max="30" value="2" required></div><button type="submit">Check</button></form>',
+	'controls' => array( array( 'tag' => 'input', 'type' => 'date', 'label' => 'Start' ), array( 'tag' => 'input', 'type' => 'date', 'label' => 'End' ), array( 'tag' => 'input', 'type' => 'number', 'label' => 'Count' ), array( 'tag' => 'button', 'type' => 'submit', 'label' => 'Check' ) ),
+);
+$assert( 'form' === Static_Site_Importer_Form_Fallback_Contract::route( $request_bar ), 'Unknown date request bar reaches the form provider' );
+$assert( array( 'form.request' ) === array_column( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $request_bar, $unknown_forms[0] ) ) )['forms'], 'selector' ), 'Validation keeps the date request bar and still excludes choices' );
+foreach ( array( 'date', 'tel', 'url' ) as $type ) {
+	$assert( 'form' === Static_Site_Importer_Form_Fallback_Contract::route( array( 'controls' => array( array( 'tag' => 'input', 'type' => $type ) ) ) ), $type . ' entry permits the unknown contact route' );
+}
+foreach ( array( 'number', 'hidden', 'checkbox', 'radio', 'range', 'color' ) as $type ) {
+	$assert( 'runtime' === Static_Site_Importer_Form_Fallback_Contract::route( array( 'controls' => array( array( 'tag' => 'input', 'type' => $type ) ) ) ), $type . ' alone keeps the unknown runtime route' );
+}
 if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
