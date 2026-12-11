@@ -292,6 +292,63 @@ foreach ( $markup_cases as $label => list( $body, $expected, $source ) ) {
 }
 $evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $home( '<p class="tagline">Markup tagline</p>' ), null, 'Caller tagline', 'example.test' );
 $assert( 'Caller tagline' === $evidence['tagline'] && 'explicit_input' === $evidence['tagline_source'], 'explicit tagline wins over markup' );
+// Routes repeating the home title verbatim (a second capture of the homepage)
+// prove nothing beyond that one title: they must not make the brand ambiguous,
+// and the front page must keep its source document title (#3574).
+$identity_run = static function ( array $titles, string $body, string $description ): array {
+	$artifact = array( 'entrypoint' => 'website/index.html', 'files' => array() );
+	foreach ( $titles as $path => $title ) {
+		$artifact['files'][] = array(
+			'path'    => $path,
+			'content' => '<!DOCTYPE html><html><head><meta charset="utf-8"><title data-blocks-engine-node-id="n4">' . $title . '</title><meta name="description" content="' . $description . '"></head><body>' . $body . '</body></html>',
+		);
+	}
+	$brand    = Static_Site_Importer_Site_Identity::site_title_from_website_artifact( $artifact );
+	$evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact, null, '', $brand );
+	$GLOBALS['title_options'] = array( 'blogname' => $brand );
+	$state = array(
+		'args'      => array( 'activate' => true, 'native_site_identity_evidence' => $evidence ),
+		'theme_dir' => '/theme',
+		'resolved'  => array(
+			'operations' => array( array( 'kind' => 'site_reading', 'front_page_reconciliation_identity' => 'page:home' ) ),
+			'pages'      => array( array( 'reconciliation_identity' => 'page:home', 'document_metadata' => array( 'meta' => array( array( 'name' => 'description', 'content' => html_entity_decode( $description, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) ) ) ) ),
+			'writes'     => array( array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => "<?php\n" ) ) ),
+		),
+	);
+	$report = Static_Site_Importer_Media_Library_Materializer::materialize_identity( $state );
+	Static_Site_Importer_Site_Identity::compose_title_separator( $state );
+	$GLOBALS['title_filters'] = array();
+	eval( substr( $state['composed_theme_writes']['/theme/functions.php'] ?? '<?php', 5 ) );
+	$filter    = $GLOBALS['title_filters']['document_title_parts'] ?? static fn( array $parts ): array => $parts;
+	$separator = isset( $GLOBALS['title_filters']['document_title_separator'] ) ? $GLOBALS['title_filters']['document_title_separator']( '–' ) : '–';
+	// Core's front-page parts: the site name, then the tagline when one is set.
+	$parts = array( 'title' => get_option( 'blogname', '' ) );
+	if ( '' !== get_option( 'blogdescription', '' ) ) {
+		$parts['tagline'] = get_option( 'blogdescription' );
+	}
+	$GLOBALS['title_front_page'] = true;
+	$front                       = implode( ' ' . $separator . ' ', $filter( $parts ) );
+	$GLOBALS['title_front_page'] = false;
+	return array( $brand, get_option( 'blogdescription', '' ), $front, $report['blogdescription']['source'] ?? null );
+};
+$nav         = '<nav class="nav"><a class="nav-logo" href="#"><img src="media/logo.png" alt="Now Deals worm mascot" width="52" height="52">Now Deals PA</a><div class="nav-links"><a href="#about">About</a></div></nav><main><h1>Building materials for less</h1></main>';
+$description = 'NowDeal Spa &#8212; Pennsylvania&#039;s bargain outlet for discount lumber, flooring, cabinets, doors, windows, and home remodeling supplies.';
+$source      = 'Now Deals PA — Bargain Outlet &amp; Discount Building Materials';
+foreach ( array(
+	'one home route'       => array( 'website/index.html' => $source ),
+	'repeated home routes' => array( 'website/index.html' => $source, 'website/full-rel.html' => $source ),
+) as $label => $titles ) {
+	list( $brand, $tagline, $front, $tagline_source ) = $identity_run( $titles, $nav, $description );
+	$assert( 'Now Deals PA' === $brand, "$label: blogname is the brand segment, got [$brand]" );
+	$assert( 'Bargain Outlet & Discount Building Materials' === $tagline, "$label: blogdescription is the rest of the title, got [$tagline]" );
+	$assert( 'front_page_title' === $tagline_source, "$label: tagline comes from the front-page title" );
+	$assert( 'Now Deals PA — Bargain Outlet & Discount Building Materials' === $front, "$label: front-page title is the source title, got [$front]" );
+}
+// A shared title that cannot be split never lets the meta description change
+// the rendered front-page title.
+list( $brand, $tagline, $front, $tagline_source ) = $identity_run( array( 'website/index.html' => 'Acme Widgets Company', 'website/about.html' => 'Acme Widgets Company' ), '<main><h1>Acme</h1></main>', 'Quality widgets since 1999.' );
+$assert( 'front_page_description' === $tagline_source && 'Quality widgets since 1999.' === $tagline, 'unsplittable shared title: description stays the tagline' );
+$assert( 'Acme Widgets Company' === $front, "unsplittable shared title: front-page title is the source title, got [$front]" );
 if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
