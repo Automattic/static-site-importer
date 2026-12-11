@@ -869,6 +869,16 @@ PHP;
 			if ( '' !== $sanitized ) {
 				$value = $sanitized;
 			}
+			// Punctuation WordPress leaves escaped (a middle dot) separates words
+			// like ASCII punctuation; other escaped characters keep their octets.
+			$value = (string) preg_replace_callback(
+				'/(?:%[0-9a-f]{2})+/i',
+				static function ( array $run ): string {
+					$chars = preg_split( '//u', rawurldecode( $run[0] ), -1, PREG_SPLIT_NO_EMPTY );
+					return is_array( $chars ) ? implode( '', array_map( static fn( string $char ): string => preg_match( '/^[\p{P}\p{S}\p{Z}]$/u', $char ) ? '-' : strtolower( rawurlencode( $char ) ), $chars ) ) : $run[0];
+				},
+				$value
+			);
 		}
 
 		// A lone underscore between alphanumerics is a valid owner separator and
