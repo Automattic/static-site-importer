@@ -75,7 +75,10 @@ const jsonLdNodes = (doc) => {
       if (!node || typeof node !== 'object') continue;
       const types = [node['@type']].flat().filter((t) => typeof t === 'string');
       if (types.some((t) => t === 'Organization' || t === 'WebSite')) nodes.push(node);
-      if (depth < 8) for (const child of Object.values(node)) if (child && typeof child === 'object') pending.push([child, depth + 1]);
+      // As SSI reads JSON-LD: lists and @graph only, so a nested publisher or
+      // author never names the site.
+      const children = Array.isArray(node) ? node : [node['@graph']];
+      if (depth < 8) for (const child of children) if (child && typeof child === 'object') pending.push([child, depth + 1]);
     }
   }
   return nodes;
