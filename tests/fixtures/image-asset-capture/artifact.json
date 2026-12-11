@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "website/index.html",
-      "content": "<!DOCTYPE html><html><head><title>Image record fixture</title><link rel=\"icon\" href=\"/media/garden-logo.webp\"><link rel=\"stylesheet\" href=\"/site.css\"></head><body><main><h1>Image record fixture</h1><a href=\"/media/garden-logo.webp\" data-lightbox=\"garden\"><img alt=\"Transparent garden logo\" src=\"/media/garden-logo.webp\" srcset=\"/media/garden-logo.webp 203w, /media/garden-logo.webp 67w\"></a><div class=\"hero\">Garden</div></main></body></html>"
+      "content": "<!DOCTYPE html><html><head><title>Image record fixture</title><link rel=\"icon\" href=\"/media/garden-logo.webp\"><link rel=\"stylesheet\" href=\"/site.css\"></head><body><main><h1>Image record fixture</h1><a href=\"/media/garden-logo.webp\" data-lightbox=\"garden\"><img alt=\"Transparent garden logo\" width=\"203\" height=\"90\" src=\"/media/garden-logo.webp\" srcset=\"/media/garden-logo.webp 203w, /media/garden-logo.webp 67w\"></a><div class=\"hero\">Garden</div></main></body></html>"
     },
     {
       "path": "website/media/garden-logo.webp",

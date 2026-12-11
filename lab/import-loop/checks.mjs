@@ -21,6 +21,7 @@ import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser, clientCommand, installChromium, rethrowMissingBrowser } from './playwright.mjs';
 import { startSite, stopSite } from './studio.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -296,14 +297,29 @@ export const unexportedRoutes = (held, parity, url, absent = []) => {
 // Script, style and noscript bodies parse as text and template contents sit
 // outside childNodes, so the walk never counts their markup.
 // An export that ships one document per device shows only one of them at
-// runtime; given that document, the walk skips the other device documents.
+// runtime; the walk skips other device documents and responsive-assembly
+// wrappers hidden at the reference profile and width.
 const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
-const formControls = (html, shown = null) => {
+const assemblyDocument = (node) => {
+  if (node.tagName !== 'div' || !node.attrs.some(({ name }) => name === 'data-blocks-engine-capture-document-scope')) return null;
+  const classes = node.attrs.find(({ name }) => name === 'class')?.value.split(/[\t\n\f\r ]+/) || [];
+  return ['desktop', 'mobile', 'middle'].find((device) => classes.includes(`data-blocks-engine-capture-${device}-document`)) ?? null;
+};
+const hasMiddleDocument = (node) => assemblyDocument(node) === 'middle' || node.childNodes?.some(hasMiddleDocument);
+const formControls = (html, shown = null, entry = null) => {
+  const document = parse(html);
+  let shownAssembly = null;
+  if (entry) {
+    if ((entry.profile ?? entry.device) === 'mobile') shownAssembly = 'mobile';
+    else shownAssembly = entry.viewport < 1024 && hasMiddleDocument(document) ? 'middle' : 'desktop';
+  }
   const counts = new Map();
   const visit = (node) => {
     const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
     if (INTERACTION_PANELS.some((name) => name in attrs)) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
+    const assembly = shownAssembly && assemblyDocument(node);
+    if (assembly && assembly !== shownAssembly) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
       if (type !== 'hidden') {
@@ -313,7 +329,7 @@ const formControls = (html, shown = null) => {
     }
     for (const child of node.childNodes || []) visit(child);
   };
-  visit(parse(html));
+  visit(document);
   return counts;
 };
 
@@ -361,7 +377,7 @@ export const referenceDrift = (captureRoot, url) => {
     const exported = route && routeDocument(path.join(captureRoot, 'website'), route);
     if (!reference || !exported || !fs.existsSync(reference) || !fs.existsSync(exported)) continue;
     const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = fs.readFileSync(exported, 'utf8');
-    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device));
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);
     if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });
@@ -513,27 +529,23 @@ async function measureImport(args) {
   fs.rmSync(capture, { recursive: true, force: true });
   fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
   // A client candidate (gates/client-candidate.sh) compares with its own package.
-  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith);
+  const clientPackage = process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith;
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
   fs.rmSync(reportPath, { force: true });
   let compareCommand = command;
-  let compareEnv = process.env;
   if (scope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(scope));
-    compareCommand = ['--yes', `--package=${process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith}`, '-c', `node "$IMPORT_LOOP_BISECT_COMPARE" "$IMPORT_LOOP_COMPARE_EXECUTABLE" "$IMPORT_LOOP_COMPARE_CAPTURE" "$IMPORT_LOOP_COMPARE_CANDIDATE" "$IMPORT_LOOP_COMPARE_SCOPE"`];
-    compareEnv = { ...process.env,
-      IMPORT_LOOP_BISECT_COMPARE: new URL('./bisect-compare.mjs', import.meta.url).pathname,
-      IMPORT_LOOP_COMPARE_EXECUTABLE: compareClient.executable,
-      IMPORT_LOOP_COMPARE_CAPTURE: path.resolve(capture),
-      IMPORT_LOOP_COMPARE_CANDIDATE: args['wp-url'],
-      IMPORT_LOOP_COMPARE_SCOPE: scopeFile,
-    };
+    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
   }
   timings.setup = Date.now() - mark; mark = Date.now();
-  const run = spawnSync('npx', compareCommand, { env: compareEnv, encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
-  fs.writeFileSync(path.join(args.out, 'compare.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
+  const run = spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
+  const compareLog = path.join(args.out, 'compare.log');
+  fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
   const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
   const parity = compared.parity;
+  assertClientBrowser(run, parity, compareLog);
+  installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -595,7 +607,7 @@ async function measureImport(args) {
 
   timings.import_report = Date.now() - mark; mark = Date.now();
   // Performance (performance.mjs): each route's page weight against its
-  // captured source page, and the import's wall time per page.
+  // captured source page, and the import against the hosted importer's budgets.
   const performance = { routes: {}, import: null };
   try {
     const weight = await pageWeightFindings({ wpUrl: args['wp-url'], captureRoot, site: args.site, routes });
@@ -606,7 +618,14 @@ async function measureImport(args) {
   const time = importTimeFindings(args.site);
   performance.import = time.time;
   for (const finding of time.findings) report(finding);
-  if (time.time) measuredCheck('import_time');
+  // A run from an importer before #3824 skips page_compile and peak_memory
+  // (noted in performance.import.skipped); they are not measured, nor unmeasured.
+  if (time.time) {
+    measuredCheck('import_wall');
+    measuredCheck('compose_step');
+    if (time.time.page_compile) measuredCheck('page_compile');
+    if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
+  }
   timings.performance = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {
@@ -626,7 +645,10 @@ async function measureImport(args) {
       for (const finding of duplicatedContentFindings(duplicates, route, [...findings.values()])) report({ ...finding, ...cell });
     }
     if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) measuredCheck('block_duplicated_content');
-  } catch (error) { report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message }); }
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message });
+  }
 
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
@@ -643,7 +665,10 @@ async function measureImport(args) {
       coverage.push({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else measuredCheck('authoring_parity');
     for (const row of compared.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
-  } catch (error) { report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message }); }
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message });
+  }
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
   // purchasable, in-stock product priced above zero. Sites without
@@ -656,7 +681,10 @@ async function measureImport(args) {
       else measuredCheck('commerce_scorecard_purchase_flow');
       const finding = purchaseFlowFinding(purchase);
       if (finding) report(finding);
-    } catch (error) { report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message }); }
+    } catch (error) {
+      rethrowMissingBrowser(error);
+      report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message });
+    }
   }
   timings.purchase_flow = Date.now() - mark; mark = Date.now();
 

@@ -70,7 +70,7 @@ cp -R "$capture" "$work/capture"; chmod -R u+w "$work/capture"
 
 # Keep the request beside its capture, outside the web root.
 name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$work/capture/capture-receipt.json")
-jq -n --arg name "$name" '{operation:"apply", name:$name, activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", source:{type:"files", ref:"request-bundle:capture"}}' > "$work/request.json"
+jq -n --arg name "$name" '{operation:"apply", name:$name, activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", retain_replay:true, source:{type:"files", ref:"request-bundle:capture"}}' > "$work/request.json"
 
 # A site registered at this path before (an earlier run) is dropped first:
 # Studio creates a site only in a new directory.
