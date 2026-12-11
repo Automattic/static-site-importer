@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
+require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 
 /**
  * Resolves `request-bundle:` source references beside an import request and
@@ -542,6 +543,33 @@ final class Static_Site_Importer_Request_Bundle {
 		$json = is_array( $stat ) && (int) $stat['size'] <= self::CAPTURE_RECEIPT_MAX_BYTES ? $zip->getFromName( 'capture-receipt.json' ) : false;
 		$zip->close();
 		return is_string( $json ) ? static_site_importer_cli_decode_capture_receipt( $json ) : null;
+	}
+
+	/**
+	 * The entry document HTML of a capture directory or zipped capture root.
+	 *
+	 * @param string              $source  Capture directory or zip path.
+	 * @param array<string,mixed> $receipt Its capture receipt.
+	 * @return string Empty when the entry document cannot be read.
+	 */
+	public static function capture_entry_html( string $source, array $receipt ): string {
+		$root  = is_string( $receipt['websiteRoot'] ?? null ) ? trim( $receipt['websiteRoot'], '/' ) : 'website';
+		$entry = Static_Site_Importer_Site_Identity::normalize_route_path( is_string( $receipt['entrypoint'] ?? null ) ? $receipt['entrypoint'] : $root . '/index.html' );
+		if ( '' === $entry ) {
+			return '';
+		}
+		if ( is_dir( $source ) ) {
+			$path = $source . DIRECTORY_SEPARATOR . $entry;
+			return is_file( $path ) && ! is_link( $path ) && filesize( $path ) <= self::CAPTURE_RECEIPT_MAX_BYTES ? (string) file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a bounded operator-staged capture document.
+		}
+		$zip = class_exists( 'ZipArchive' ) ? new ZipArchive() : null;
+		if ( null === $zip || true !== $zip->open( $source ) ) {
+			return '';
+		}
+		$stat = $zip->statName( $entry );
+		$html = is_array( $stat ) && (int) $stat['size'] <= self::CAPTURE_RECEIPT_MAX_BYTES ? $zip->getFromName( $entry ) : false;
+		$zip->close();
+		return is_string( $html ) ? $html : '';
 	}
 
 	/**
