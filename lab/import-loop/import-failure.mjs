@@ -353,9 +353,8 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: the frozen inputs still fail to import with it; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
   // The agent reads the same inputs as provider evidence; a directory is one archive.
   const evidence = inputs.filter(({ id }) => id !== 'studio-cli').map(({ id, source }) => ({ id, source: fs.statSync(source).isDirectory() ? lib.evidenceArchive(source, path.join(work, 'evidence', `${id}.tgz`)) : source }));
-  const verify = decision.gate !== 'repro';
   const cookItem = { signature, repo: item.repo, lane: 'product', placement: args['cook-placement'] || 'auto', issue_url: issue.url, task_url: decision.task || issue.url, prompt: `@${promptFile}`, frozen: frozen.dir,
-    gate_env: [], gate_inputs: inputs.map((input) => JSON.stringify(input)), provider_evidence: evidence.map((input) => JSON.stringify(input)), repro: verify ? [] : [repro], verify: verify ? [repro] : [] };
+    gate_env: [], gate_inputs: inputs.map((input) => JSON.stringify(input)), provider_evidence: evidence.map((input) => JSON.stringify(input)), repro: [repro], verify: [] };
   if (design) item.design = design.round;
   return { decision, cook_items: [cookItem], item, frozen };
 }

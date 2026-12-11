@@ -122,27 +122,13 @@ export function destination(finding, facts) {
   return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : closed() };
 }
 
-function refutedHeadNeedsRepro(refuted) {
-  // A merge conflict is recorded as an import failure, but no import ran.
-  if (refuted.cells?.some((cell) => cell.exit === 'import_failed' && !/head conflicts with/.test(cell.reason || ''))) return true;
-  // Collateral stores [stdout, stderr]; the comparison prints its verdict as JSON.
-  for (const line of (refuted.collateral?.[0] || '').trim().split('\n').reverse()) {
-    try {
-      const report = JSON.parse(line);
-      if (report?.own) return report.own.after > 0;
-    } catch {}
-  }
-  return false;
-}
-
 export function decide(finding, facts) {
   const route = destination(finding, facts);
   const { issue, ...record } = route;
   const action = select(table.action, finding, { ...facts, ...route, history: facts.recordHistory ?? facts.history ?? {}, needsInformation: needsInformation(facts) });
   if (!['cook', 'design', 'tools_cook'].includes(action.type)) return { ...record, ...action };
   const intermittent = !toolsLane(finding, route) && !facts.refuted && Boolean(facts.unreproduced);
-  const verifyOnly = intermittent || (facts.refuted && !refutedHeadNeedsRepro(facts.refuted));
-  return { ...record, gate: verifyOnly ? 'verify' : 'repro', intermittent,
+  return { ...record, gate: intermittent ? 'verify' : 'repro', intermittent,
     task: facts.refuted ? facts.pr.url : route.reroute ? undefined : issue?.url, ...action };
 }
 

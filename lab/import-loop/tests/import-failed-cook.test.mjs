@@ -230,7 +230,7 @@ test('import failure Cooks spend the Cook cap and design rounds as findings do',
   const pr = { url: 'https://github.com/Automattic/blocks-engine/pull/77', headRefOid: 'e'.repeat(40) };
   assert.equal(plan({ failed: 0, designs: 0 }, { pr }).type, 'confirm_existing');
   const rework = plan({ failed: 0, designs: 0 }, { pr, refuted: { pr: pr.url, head: pr.headRefOid } });
-  assert.deepEqual([rework.type, rework.gate, rework.task], ['cook', 'verify', pr.url]);
+  assert.deepEqual([rework.type, rework.gate, rework.task], ['cook', 'repro', pr.url]);
   // A repository the frozen re-import cannot run, or one with no measured commit, waits.
   assert.equal(planImportFailedCook({ signature: 'abc', owner: 'data-liberation-agent', subject: 'x', issue: { ...issue, repository: { name: 'data-liberation-agent' } }, repos, history: { failed: 0, designs: 0 }, bases }).type, 'wait');
   assert.equal(plan({ failed: 0, designs: 0 }, { bases: {} }).type, 'wait');
