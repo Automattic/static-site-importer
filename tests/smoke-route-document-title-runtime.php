@@ -79,7 +79,7 @@ $check( "Q&A: what's new" === ( $evidence['route_titles']['2026/11/q-and-a.html'
 $GLOBALS['ssi_companion_options']['static_site_importer_date_archive_routes'] = array( '/2026/11' => array( 'year' => 2026, 'monthnum' => 11 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact date query.
 // Term archives keep answering their source route spellings.
 $GLOBALS['ssi_companion_options']['static_site_importer_term_archive_routes'] = array(
-	'/search/label/News' => array(
+	'/search/label/Local%20News' => array(
 		'taxonomy' => 'category',
 		'term_id'  => 3,
 		'slug'     => 'news',
@@ -112,9 +112,9 @@ $state   = array(
 $check( Static_Site_Importer_Site_Plan_Persistence::serve_route_document_titles( $state ), 'Route title persistence must complete.' );
 $check(
 	array(
-		'/2026/11'           => 'TrendKatha: November',
-		'/category/news-3'   => 'TrendKatha',
-		'/search/label/News' => 'TrendKatha',
+		'/2026/11'                   => 'TrendKatha: November',
+		'/category/news-3'           => 'TrendKatha',
+		'/search/label/Local%20News' => 'TrendKatha',
 	) === get_option( 'static_site_importer_route_document_titles' ),
 	'Archive titles must persist by the path WordPress serves them at: ' . wp_json_encode( get_option( 'static_site_importer_route_document_titles' ) )
 );
@@ -155,8 +155,9 @@ try {
 	$GLOBALS['title_queried_object'] = null;
 	$GLOBALS['wp']                   = (object) array( 'request' => 'category/news-3' );
 	$check( '<title>TrendKatha</title>' === $render(), 'A native term archive must render its captured source title.' );
-	$GLOBALS['wp']->request = 'search/label/News';
-	$check( '<title>TrendKatha</title>' === $render(), 'A term archive served at its source route must render its captured source title.' );
+	// Core parses the request decoded; the source route persists encoded.
+	$GLOBALS['wp']->request = 'search/label/Local News';
+	$check( '<title>TrendKatha</title>' === $render(), 'A term archive served at its encoded source route must render its captured source title.' );
 	$GLOBALS['wp']->request = '2026/11';
 	$check( '<title>TrendKatha: November</title>' === $render(), 'A native date archive must render its captured source title.' );
 	$GLOBALS['wp']->request = '2026/11/page/2';
