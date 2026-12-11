@@ -40,9 +40,11 @@ For admitted media assets:
   aliases and categorized references; `completed.image_assets` in the public
   materialization receipt adds `destination.attachment_id` and `destination.url`
   for attachment-backed records (theme-owned fonts and images appear only as theme files);
-- captured inline srcset descriptors for the same resource are removed before
-  compile, producing native image blocks rather than raw responsive-media;
-  independently identified candidates are not collapsed;
+- same-resource inline `srcset` and `sizes` are removed before compilation
+  when the image declares a `width` or `height`. Without either attribute,
+  descriptors can affect intrinsic display size, so they are kept and candidate
+  URLs are normalized to `src`. Independently identified candidates are not
+  collapsed;
 - the existing compiler token resolver binds content, parts, menus, head and CSS
   references to the same destination. Document links become `wp:file` blocks,
   video becomes `wp:video`, and captured fonts stay theme-owned: theme.json
@@ -60,13 +62,15 @@ sibling scan are retired: only a capture record can select a different original.
 `tests/fixtures/image-asset-capture/artifact.json` contains a real Chromium
 `captureWebsite` portable export: Next.js-shaped JPEG optimizer responses,
 transparent WebP original, inline srcset, external CSS background, lightbox and
-head icon. Only the loopback origin was normalized to `https://example.org`;
-image bytes and exported markup are retained. Refresh it with
+head icon. The fixture normalizes the loopback origin to `https://example.org`
+and declares the logo dimensions to exercise native image output. Refresh it with
 `tools/capture-image-record-fixture.mjs`, pointing `CAPTURE_PRODUCER_ROOT` at a
 built public data-liberation-agent checkout.
 
 The default standalone and Gutenberg tests compile this export and validate the
 attachment-bound native image with registered `@wordpress/blocks` save rules.
+The standalone test also checks a Blogger-style image without declared dimensions:
+its width descriptors and sizes survive compilation and attachment binding.
 `tests/smoke-image-asset-record-import.php`, run with `wp eval-file` in disposable
 WordPress, actually uploads it, proves one attachment across those references,
 checks generated alpha sizes under an adversarial JPEG conversion filter, and
