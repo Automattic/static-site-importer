@@ -62,3 +62,26 @@ export function templatePartsRendered() {
   if (!select?.getBlocksByName) return true;
   return select.getBlocksByName('core/template-part').every((id) => (select.getBlock(id)?.innerBlocks?.length ?? 0) > 0);
 }
+
+// Runs in the page: true once the editor shows the post in the rendering mode
+// it opens in for an author. At editor-ready the editor is still in
+// `post-only` mode, which shows the post title field (an `<h1>`); a theme that
+// declares `default-mode: template-locked` for the post type switches the
+// editor to its template a moment later, and the title field goes away. Sampled
+// before then, the title field counts as an element missing from the front end
+// (issue #3843). The expected mode follows the editor's own order: the user's
+// saved preference, then the post type's `default-mode`, then the editor
+// settings.
+export function renderingModeSettled() {
+  const editor = window.wp?.data?.select?.('core/editor');
+  const core = window.wp?.data?.select?.('core');
+  if (!editor?.getRenderingMode || !core?.getPostType) return true;
+  const type = editor.getCurrentPostType();
+  const entity = core.getPostType(type);
+  if (!entity) return false;
+  const modes = ['post-only', 'template-locked'];
+  const preference = window.wp.data.select('core/preferences')?.get?.('core', 'renderingModes')?.[core.getCurrentTheme?.()?.stylesheet]?.[type];
+  const supports = Array.isArray(entity.supports?.editor) ? entity.supports.editor.find((f) => f && 'default-mode' in f)?.['default-mode'] : undefined;
+  const expected = [preference, supports, editor.getEditorSettings?.()?.defaultRenderingMode].find((m) => modes.includes(m)) ?? 'post-only';
+  return editor.getRenderingMode() === expected;
+}

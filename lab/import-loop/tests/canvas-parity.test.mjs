@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from '../canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from '../canvas-parity.mjs';
 
 const el = (text, tag = 'P', color = 'rgb(0, 0, 0)') => ({ text, tag, color, font: 'Inter' });
 
@@ -38,6 +38,41 @@ test('template parts count as rendered only once each has blocks', () => {
     assert.equal(templatePartsRendered(), false);
     blocks.b.innerBlocks.push({});
     assert.equal(templatePartsRendered(), true);
+  } finally { delete globalThis.window; }
+});
+
+// Issue #3843: at editor-ready the editor is still in `post-only` mode and
+// shows the post title field; a theme that declares `default-mode:
+// template-locked` for pages switches it to the template a moment later.
+const editorState = ({ mode, editor, preference, settings }) => {
+  const state = { mode, postType: { supports: { editor } } };
+  globalThis.window = { wp: { data: { select: (store) => ({
+    'core/editor': { getRenderingMode: () => state.mode, getCurrentPostType: () => 'page', getEditorSettings: () => ({ defaultRenderingMode: settings }) },
+    core: { getPostType: () => state.postType, getCurrentTheme: () => ({ stylesheet: 'theme' }) },
+    'core/preferences': { get: () => (preference ? { theme: { page: preference } } : undefined) },
+  })[store] } } };
+  return state;
+};
+
+test('the canvas waits for the rendering mode the post type declares', () => {
+  try {
+    const state = editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }] });
+    assert.equal(renderingModeSettled(), false);
+    state.mode = 'template-locked';
+    assert.equal(renderingModeSettled(), true);
+    state.postType = undefined;
+    assert.equal(renderingModeSettled(), false);
+  } finally { delete globalThis.window; }
+});
+
+test('a post type with no declared mode settles in post-only mode', () => {
+  try {
+    editorState({ mode: 'post-only', editor: true });
+    assert.equal(renderingModeSettled(), true);
+    editorState({ mode: 'post-only', editor: true, settings: 'template-locked' });
+    assert.equal(renderingModeSettled(), false);
+    editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }], preference: 'post-only' });
+    assert.equal(renderingModeSettled(), true);
   } finally { delete globalThis.window; }
 });
 

@@ -14,7 +14,7 @@ import { listViewFailure } from './list-view.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from './canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -126,10 +126,13 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
       await check('editor_canvas_parity', async () => {
-        // Editor-ready precedes the template parts around the post: wait for
-        // each to have its blocks and drop its loading spinner, so the canvas
-        // is sampled as an editor sees it. A part that never loads is sampled
-        // as it stands and reports its own mismatch.
+        // Editor-ready precedes the rendering mode the editor opens in and
+        // the template parts around the post: wait for the mode (the post
+        // title field shows only in `post-only` mode, #3843), then for each
+        // part to have its blocks and drop its loading spinner, so the canvas
+        // is sampled as an editor sees it. A mode or part that never settles
+        // is sampled as it stands and reports its own mismatch.
+        await page.waitForFunction(renderingModeSettled, null, { timeout: 30_000 }).catch(() => {});
         await page.waitForFunction(templatePartsRendered, null, { timeout: 30_000 }).catch(() => {});
         await frame.locator('[data-type="core/template-part"] .components-spinner').first().waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
         const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
