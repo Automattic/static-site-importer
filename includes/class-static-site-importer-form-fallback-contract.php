@@ -56,10 +56,13 @@ class Static_Site_Importer_Form_Fallback_Contract {
 		};
 	}
 
-	/** Unknown forms require an email or free-text control, not just choices. */
+	/**
+	 * Unknown forms require a value the visitor types (free text, email,
+	 * phone, link or date), not just choices or a lone quantity.
+	 */
 	private static function has_contact_evidence( array $finding ): bool {
 		foreach ( self::manifest_from_metadata( $finding )['controls'] as $control ) {
-			if ( 'textarea' === $control['tag'] || ( 'input' === $control['tag'] && in_array( $control['type'], array( 'email', 'text' ), true ) ) ) {
+			if ( 'textarea' === $control['tag'] || ( 'input' === $control['tag'] && in_array( $control['type'], array( 'email', 'text', 'tel', 'url', 'date' ), true ) ) ) {
 				return true;
 			}
 		}
