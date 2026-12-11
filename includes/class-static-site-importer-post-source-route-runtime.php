@@ -1,6 +1,7 @@
 <?php
 /**
- * Exact imported post and archive routes, shipped independently in generated runtimes.
+ * Exact imported post and archive routes and their source document titles,
+ * shipped independently in generated runtimes.
  *
  * @package StaticSiteImporter
  */
@@ -21,6 +22,35 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 			add_filter( 'post_link', array( self::class, 'post_source_permalink' ), 10, 2 );
 			add_filter( 'page_link', array( self::class, 'page_source_permalink' ), 10, 2 );
 			add_filter( 'redirect_canonical', array( self::class, 'post_source_canonical' ), 10, 2 );
+			add_filter( 'pre_get_document_title', array( self::class, 'source_document_title' ) );
+		}
+
+		/**
+		 * Serve an imported route's captured source `<title>` verbatim. A post
+		 * route reads its own provenance; a native archive route reads the title
+		 * persisted for its served path. Without one, core composes the title.
+		 *
+		 * @param mixed $title Title from earlier filters; '' lets core compose it.
+		 * @return mixed
+		 */
+		public static function source_document_title( $title ) {
+			if ( '' !== $title || is_404() ) {
+				return $title;
+			}
+			$object = get_queried_object();
+			if ( $object instanceof WP_Post ) {
+				$provenance = json_decode( (string) get_post_meta( $object->ID, '_static_site_importer_provenance', true ), true );
+				$source     = is_array( $provenance ) && is_string( $provenance['document_title'] ?? null ) ? trim( $provenance['document_title'] ) : '';
+				return '' !== $source ? esc_html( $source ) : $title;
+			}
+			$titles = (array) get_option( 'static_site_importer_route_document_titles', array() );
+			$path   = '/' . trim( (string) ( $GLOBALS['wp']->request ?? '' ), '/' );
+			foreach ( array( $path, rawurldecode( $path ) ) as $route ) {
+				if ( is_string( $titles[ $route ] ?? null ) && '' !== trim( $titles[ $route ] ) ) {
+					return esc_html( trim( $titles[ $route ] ) );
+				}
+			}
+			return $title;
 		}
 
 		/** Exact ID rules precede archives and slug guessing, including mixed shapes. */

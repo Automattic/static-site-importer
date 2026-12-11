@@ -25,8 +25,15 @@ absent fields are not invented. Jetpack uses the native featured image. Unknown
 SEO plugin storage is not guessed; additional owner adapters are follow-up work.
 SEO writes are verified and journaled for rollback.
 
-The generated theme no longer installs route-title filters or source-head replay.
-Core owns document-title formatting, including site-name suffixes. SSI's fallback
+Every imported route serves its captured source `<title>` verbatim. The generated
+route runtime (`Static_Site_Importer_Post_Source_Route_Runtime`, shipped in the
+generated theme or companion plugin) filters `pre_get_document_title`: a route
+backed by an imported post reads `document_title` from that post's provenance,
+and a native archive route (term, author or date archive), which no post owns,
+reads the title persisted for its served path in the
+`static_site_importer_route_document_titles` option. A route without a captured
+title keeps core's composed title. The generated theme installs no source-head
+replay. SSI's fallback
 head projection reads current native post title, excerpt, permalink and thumbnail,
 never source provenance, and steps aside for existing SEO emitters. It is plugin
 code, not a second copy embedded in every theme. Deactivating SSI leaves all

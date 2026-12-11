@@ -298,6 +298,7 @@
     { "path": "tests/smoke-visual-parity-oracle.php", "environment": "standalone-php" },
     { "path": "tests/smoke-viewport-metadata.php", "environment": "standalone-php" },
     { "path": "tests/smoke-route-document-title-overlay.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-route-document-title-runtime.php", "environment": "standalone-php" },
     { "path": "tests/smoke-internal-link-runtime.php", "environment": "standalone-php" },
     { "path": "tests/smoke-materialized-entity-links.php", "environment": "standalone-php" },
     { "path": "tests/smoke-route-head-metadata.php", "environment": "standalone-php" },
