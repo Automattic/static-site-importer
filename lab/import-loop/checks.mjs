@@ -592,7 +592,7 @@ async function measureImport(args) {
 
   timings.import_report = Date.now() - mark; mark = Date.now();
   // Performance (performance.mjs): each route's page weight against its
-  // captured source page, and the import's wall time per page.
+  // captured source page, and the import against the hosted importer's budgets.
   const performance = { routes: {}, import: null };
   try {
     const weight = await pageWeightFindings({ wpUrl: args['wp-url'], captureRoot, site: args.site, routes });
@@ -603,7 +603,14 @@ async function measureImport(args) {
   const time = importTimeFindings(args.site);
   performance.import = time.time;
   for (const finding of time.findings) report(finding);
-  if (time.time) measuredCheck('import_time');
+  // A run from an importer before #3824 skips page_compile and peak_memory
+  // (noted in performance.import.skipped); they are not measured, nor unmeasured.
+  if (time.time) {
+    measuredCheck('import_wall');
+    measuredCheck('compose_step');
+    if (time.time.page_compile) measuredCheck('page_compile');
+    if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
+  }
   timings.performance = Date.now() - mark; mark = Date.now();
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   try {

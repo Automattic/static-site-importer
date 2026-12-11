@@ -60,7 +60,7 @@ function summarize(label, markups) {
   for (const key of ['groups_per_leaf', 'depth']) if (pages.length) console.log(`  ${key}: p50 ${percentile(pages.map((p) => p[key]), 0.5)}, p90 ${percentile(pages.map((p) => p[key]), 0.9)}, max ${percentile(pages.map((p) => p[key]), 1)}`);
 }
 
-const performance = { page_weight_ratio: [], import_ms_per_page: [] };
+const performance = { page_weight_ratio: [], import_wall_ms: [], page_compile_ms: [], peak_memory_bytes: [] };
 async function corpusSite(capture, site, url) {
   const producer = resourceProducer(site);
   for (const route of captureRoutes(capture)) {
@@ -69,8 +69,10 @@ async function corpusSite(capture, site, url) {
     console.log(`${site} ${route}: imported ${imported ? `${imported.bytes} B / ${imported.requests} requests` : 'unmeasured'}, source ${source ? `${source.bytes} B / ${source.requests} requests` : 'unmeasured'}`);
   }
   const time = siteImportTime(site);
-  if (time) performance.import_ms_per_page.push(time.ms_per_page);
-  console.log(`${site}: import ${time ? `${time.ms_per_page} ms/page over ${time.pages} pages` : 'unmeasured'}`);
+  if (time) performance.import_wall_ms.push(time.wall_ms);
+  if (time?.page_compile) performance.page_compile_ms.push(time.page_compile.heaviest.ms);
+  if (time?.peak_memory_bytes) performance.peak_memory_bytes.push(time.peak_memory_bytes);
+  console.log(`${site}: import ${time ? `${time.wall_ms} ms over ${time.pages} pages` : 'unmeasured'}`);
 }
 
 const argv = process.argv.slice(2);
