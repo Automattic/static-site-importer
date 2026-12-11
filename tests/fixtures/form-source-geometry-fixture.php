@@ -177,6 +177,19 @@ namespace {
 				. '<div><button type="submit" class="btn">Send</button></div></form>',
 			'<div class="wrap">',
 		),
+		// A light band whose form is pulled up over the section above it by a
+		// negative top margin, and pushes the next section down by a bottom
+		// margin. The band has no padding or border, so both margins collapse
+		// through it: the band itself moves up and paints over the section
+		// above.
+		'collapsed_margins' => array(
+			$tailwind . '.band{background:#eee}'
+				. '.band form{margin-top:-40px;margin-bottom:24px;padding:8px;background:#fff}.field{width:288px;height:40px}',
+			'<form>'
+				. '<div><label for="n" class="block mb-2 text-sm">Name</label><input id="n" name="n" class="field"></div>'
+				. '<div><button type="submit" class="btn">Send</button></div></form>',
+			'<div class="band">',
+		),
 	);
 
 	$forms = array();
