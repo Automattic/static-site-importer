@@ -179,7 +179,7 @@ const artifactRunTime = (run, peakMemory) => {
   const phases = run?.phase_timings && Object.values(run.phase_timings).filter((s) => typeof s === 'number');
   if (!pages || !phases?.length) return null;
   const wall_ms = Math.round(phases.reduce((n, s) => n + s, 0) * 1000);
-  const peak = Number(run.peak_memory_bytes ?? peakMemory);
+  const peak = Number(run.peak_memory_bytes?.max ?? run.peak_memory_bytes ?? peakMemory);
   return { pages, wall_ms, ms_per_page: Math.round(wall_ms / pages), ...(peak > 0 ? { peak_memory_bytes: peak } : {}), phase_ms: Object.fromEntries(Object.entries(run.phase_timings).map(([k, s]) => [k.replace(/_seconds$/, ''), Math.round(s * 1000)])) };
 };
 
@@ -196,8 +196,8 @@ export const importReceiptLog = (site) => path.join(site, '.studio-import', 'rec
 
 // Every import, by reimport.sh or a by-hand `studio site create --from`, keeps
 // its artifact run's final response (direct-artifact-checkpoint/v1, kind final)
-// in the site; its artifact_run is the one the receipt prints. The newest
-// completed run is the site's import.
+// in the site. The sibling run.json holds observations excluded from the
+// checkpoint. The newest completed run is the site's import.
 const artifactRoot = (site) => path.join(site, 'wp-content', 'static-site-importer', 'direct-artifact-imports');
 function finalResponseTime(site) {
   const root = artifactRoot(site);
@@ -206,7 +206,11 @@ function finalResponseTime(site) {
     let checkpoint;
     try { checkpoint = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
     const run = checkpoint?.kind === 'final' ? checkpoint.payload?.response?.artifact_run : null;
-    const time = run?.state === 'completed' ? artifactRunTime(run) : null;
+    if (run?.state !== 'completed') continue;
+    // Checkpoint identities exclude runtime observations; the sibling run holds them.
+    let peak;
+    try { peak = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'run.json'), 'utf8')).payload?.peak_memory_bytes?.max; } catch { /* Older runs may not have observations. */ }
+    const time = artifactRunTime(run, peak);
     if (time) return time;
   }
   return null;
