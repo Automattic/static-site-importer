@@ -233,6 +233,18 @@ foreach ( array(
 }
 unset( $GLOBALS['ssi_identity_filters'] );
 
+// A capture's recorded title is trimmed only to the one segment the entry title repeats.
+foreach ( array(
+	array( 'Café Lumen · Lakeside rooms', 'Café Lumen · Rooms by the lake', 'Café Lumen' ),
+	array( 'Lakeside rooms | Café Lumen', 'Café Lumen - Rooms by the lake', 'Café Lumen' ),
+	array( 'Café Lumen', 'Café Lumen · Rooms by the lake', 'Café Lumen' ),
+	array( 'Café Lumen · Lakeside rooms', 'Welcome', 'Café Lumen · Lakeside rooms' ),
+	array( 'Café Lumen · Lakeside rooms', 'Café Lumen · Lakeside rooms', 'Café Lumen · Lakeside rooms' ),
+) as list( $recorded, $document, $expected ) ) {
+	$actual = Static_Site_Importer_Site_Identity::site_title_from_capture_title( $recorded, '<title>' . $document . '</title>' );
+	$assert( $expected === $actual, 'capture-title-brand: ' . $recorded . ' / ' . $document, $actual );
+}
+
 if ( empty( $failures ) ) {
 	echo 'OK: site identity smoke passed (' . (int) $assertions . " assertions)\n";
 	exit( 0 );
