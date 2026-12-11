@@ -676,7 +676,12 @@ PHP;
 		return $nodes;
 	}
 
-	/** @return array<int,array<string,mixed>> */
+	/**
+	 * Walk document nodes and @graph members, not entity properties like publisher.
+	 *
+	 * @param array<mixed> $data Decoded JSON-LD document.
+	 * @return array<int,array<string,mixed>>
+	 */
 	private static function jsonld_nodes( array $data ): array {
 		$nodes   = array();
 		$pending = array( array( $data, 0 ) );
@@ -689,7 +694,8 @@ PHP;
 			if ( $depth >= 8 ) {
 				continue;
 			}
-			foreach ( $node as $child ) {
+			$children = array_is_list( $node ) ? $node : array( $node['@graph'] ?? null );
+			foreach ( $children as $child ) {
 				if ( is_array( $child ) ) {
 					$pending[] = array( $child, $depth + 1 );
 				}

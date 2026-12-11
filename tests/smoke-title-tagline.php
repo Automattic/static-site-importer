@@ -35,6 +35,10 @@ require_once ABSPATH . 'includes/class-static-site-importer-import-destination.p
 require_once ABSPATH . 'includes/class-static-site-importer-site-plan-persistence.php';
 require_once ABSPATH . 'includes/class-static-site-importer-media-library-materializer.php';
 
+function wp_parse_url( string $url, int $component = -1 ) {
+	return parse_url( $url, $component ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone URL parsing stub.
+}
+
 $cases = array();
 foreach ( array( '-', '–', '—', '|', '·', '•', ':' ) as $separator ) {
 	$cases[] = array( 'Name ' . $separator . ' Tagline', '', '', 'Tagline', $separator );
@@ -106,6 +110,30 @@ foreach ( $cases as $index => $case ) {
 // Without branding metadata, an English colon title must also remain whole.
 $artifact = array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => '<title>Name: subtitle</title>' ) ) );
 $assert( 'Name: subtitle' === Static_Site_Importer_Site_Identity::site_title_from_website_artifact( $artifact ), 'unspaced colon majority route title' );
+// Entity relationships cannot supply site branding, even alongside a site node.
+$post         = '{"@type":"BlogPosting","publisher":{"@type":"Organization","name":"Blogger","slogan":"Publisher slogan","logo":{"@type":"ImageObject","url":"/media/blogger.png"}}}';
+$organization = '{"@type":"Organization","name":"Site Organization","slogan":"Site slogan","logo":{"@type":"ImageObject","url":"/media/site.png"}}';
+foreach ( array(
+	'nested publisher'       => array( $post, false ),
+	'top-level organization' => array( $organization, true ),
+	'top-level array'        => array( '[' . $organization . ',' . $post . ']', true ),
+	'graph members'          => array( '{"@graph":[' . $organization . ',' . $post . ']}', true ),
+) as $label => list( $jsonld, $has_site_branding ) ) {
+	$artifact = array(
+		'entrypoint' => 'index.html',
+		'files'      => array(
+			array(
+				'path'    => 'index.html',
+				'content' => '<title>TrendKatha</title><script type="application/ld+json">' . $jsonld . '</script>',
+			),
+		),
+	);
+	$brand    = Static_Site_Importer_Site_Identity::site_title_from_website_artifact( $artifact );
+	$evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact );
+	$assert( ( $has_site_branding ? 'Site Organization' : 'TrendKatha' ) === $brand, "$label: site title" );
+	$assert( ( $has_site_branding ? 'Site slogan' : '' ) === $evidence['tagline'], "$label: site tagline" );
+	$assert( ( $has_site_branding ? '/media/site.png' : null ) === $evidence['logo'], "$label: site logo" );
+}
 // A brand can move between title edges across routes and separators.
 $artifact = array( 'entrypoint' => 'index.html', 'files' => array() );
 foreach ( array( 'Home | Acme Electric', 'Services | Installation | Acme Electric', 'Acme Electric — About', 'Acme Electric — Contact' ) as $index => $title ) {
