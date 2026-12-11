@@ -59,9 +59,21 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     await page.fill('#user_login', user);
     await page.fill('#user_pass', pass);
     // Logging in lands on the first wp-admin load of a fresh import, which runs
-    // one-time admin work and can take longer than the 10s default. Give it
-    // the same budget as an editor boot.
-    await Promise.all([page.waitForNavigation({ timeout: 120_000 }), page.click('#wp-submit')]);
+    // one-time admin work that can outlast even an editor-boot budget on a
+    // loaded host. Wait only for the redirect to wp-admin to commit, not for
+    // that page's load event: the editor checks navigate on their own.
+    try {
+      await Promise.all([
+        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
+        page.click('#wp-submit'),
+      ]);
+    } catch (error) {
+      if (new URL(page.url()).pathname.includes('wp-login.php')) {
+        const message = await page.locator('#login_error').textContent({ timeout: 1_000 }).catch(() => null);
+        throw new Error(`Login as ${user} failed: still on wp-login.php${message ? ` (${message.trim()})` : ''}`);
+      }
+      throw error;
+    }
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
