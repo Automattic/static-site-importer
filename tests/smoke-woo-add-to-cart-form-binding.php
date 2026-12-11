@@ -13,8 +13,7 @@ define( 'ABSPATH', dirname( __DIR__ ) . '/' );
  * @param mixed  $value Filter value.
  * @param mixed  ...$args Additional filter arguments.
  */
-function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Match the WordPress filter API.
-	return $value; }
+require_once __DIR__ . '/fixtures/integration-modules.php';
 /**
  * Encode fixture metadata without loading WordPress.
  *
@@ -34,7 +33,7 @@ function serialize_blocks( array $blocks ): string {
 	return implode( '', array_column( $blocks, 'innerHTML' ) );
 }
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 require_once ABSPATH . 'includes/class-static-site-importer-product-finding-materializer.php';
 require_once ABSPATH . 'includes/class-static-site-importer-import-report.php';
 require_once ABSPATH . 'includes/class-static-site-importer-quality-gates.php';
@@ -138,7 +137,7 @@ foreach ( array( true, false ) as $seeded ) {
 			) : array(),
 		),
 	);
-	$bound    = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings(
+	$bound    = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings(
 		$lifecycle,
 		$reports,
 		array( $fallback, $contact ),
@@ -250,7 +249,7 @@ foreach ( array( false, true ) as $ambiguous ) {
 	$card_lifecycle = $lifecycle;
 	$card_lifecycle['entities']['catalog']['manifest']['products'] = $products;
 	$card_reports = array( 'catalog' => array( 'products' => $rows ) );
-	$bound        = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings(
+	$bound        = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings(
 		$card_lifecycle,
 		$card_reports,
 		array( $readable_fallback ),
@@ -307,7 +306,7 @@ $reports = array(
 		),
 	),
 );
-$bound   = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings(
+$bound   = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings(
 	$lifecycle,
 	$reports,
 	array( $fallback ),
@@ -343,7 +342,7 @@ foreach ( array( false, true ) as $verbatim ) {
 		$test_fallback['bindings'][0]['search_block_markup'] = $canonical_anchor;
 	}
 	$test_reports = $seeded_reports;
-	$bound        = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings( $lifecycle, $test_reports, array( $test_fallback ), $resolved );
+	$bound        = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $lifecycle, $test_reports, array( $test_fallback ), $resolved );
 	$bindings     = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $bound, $test_reports );
 	check( count( $bindings ) === ( $verbatim ? 1 : 0 ), 'Only verbatim resolved anchors bind' );
 	if ( ! $verbatim ) {
@@ -379,7 +378,7 @@ $declared_lifecycle['entities']['catalog']['manifest']['products'][0]['bindings'
 	),
 );
 $test_reports = $seeded_reports;
-$bound        = Static_Site_Importer_Entity_Materializer_Registry::with_product_form_bindings( $declared_lifecycle, $test_reports, array( $fallback ), $resolved );
+$bound        = Static_Site_Importer_Product_Fallback_Reconciler::with_product_form_bindings( $declared_lifecycle, $test_reports, array( $fallback ), $resolved );
 $bindings     = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $bound, $test_reports );
 check( 1 === count( $bindings ) && 1 === count( $bound['entities'] ), 'Declared page binding suppresses fallback synthesis' );
 check( str_contains( $bindings[0]['replacement_block_markup'], 'woocommerce/add-to-cart-form' ) && str_contains( $bindings[0]['replacement_block_markup'], 'woocommerce/single-product' ), 'Declared product form renders native Woo blocks' );

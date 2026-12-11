@@ -1,6 +1,7 @@
 <?php
 /**
- * CLI receipt quality verdict and capture-receipt report resolution.
+ * CLI receipt quality verdict and capture-receipt report resolution,
+ * including a zip of a capture root.
  *
  * Run from the repository root:
  * php tests/smoke-cli-receipt-quality-and-capture-reports.php
@@ -100,7 +101,7 @@ $quality_failed_response = array(
 	),
 	'diagnostics' => array(),
 );
-$failed_receipt = static_site_importer_cli_import_receipt( $quality_failed_response, 1 );
+$failed_receipt          = Static_Site_Importer_Import_Command::receipt( $quality_failed_response, 1 );
 $message        = (string) ( $failed_receipt['response']['error']['message'] ?? '' );
 $assert( 'static-site-importer/import-cli-receipt/v1' === ( $failed_receipt['schema'] ?? '' ), 'quality-failed-receipt-keeps-schema' );
 $assert( 'completed' === $failed_receipt['status'] && true === $failed_receipt['response']['success'] && ! isset( $failed_receipt['response']['error'] ), 'findings-do-not-override-materialization' );
@@ -124,12 +125,12 @@ $choice_result = array(
 	'quality'                  => $choice_quality,
 );
 foreach ( array( array_merge( array( 'success' => true ), $choice_result ), array( 'success' => true, 'result' => $choice_result ) ) as $choice_response ) {
-	$choice_receipt = static_site_importer_cli_import_receipt( $choice_response, 1 );
+	$choice_receipt = Static_Site_Importer_Import_Command::receipt( $choice_response, 1 );
 	$assert( 'completed' === $choice_receipt['status'] && true === $choice_receipt['response']['success'], 'editable-choice-form-completes-with-setup-finding' );
 }
 
 // No failure reasons: the message falls back to the fallback-block count.
-$fallback_only = static_site_importer_cli_import_receipt(
+$fallback_only = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success' => true,
 		'result'  => array(
@@ -144,7 +145,7 @@ $fallback_only = static_site_importer_cli_import_receipt(
 $assert( 'completed' === $fallback_only['status'] && ! isset( $fallback_only['response']['error'] ), 'fallback-count-does-not-reject-import' );
 
 // A top-level summary (direct artifact responses) is read the same way.
-$top_level = static_site_importer_cli_import_receipt(
+$top_level = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success'               => true,
 		'import_report_summary' => array(
@@ -158,7 +159,7 @@ $top_level = static_site_importer_cli_import_receipt(
 $assert( 'completed' === $top_level['status'] && ! isset( $top_level['response']['error'] ), 'top-level-findings-do-not-reject-import' );
 
 // A passing import completes and never carries fail_import: true.
-$completed = static_site_importer_cli_import_receipt(
+$completed = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success' => true,
 		'result'  => array(
@@ -173,7 +174,7 @@ $assert( 'completed' === ( $completed['status'] ?? '' ) && ! isset( $completed['
 $assert( ! str_contains( (string) wp_json_encode( $completed ), '"fail_import":true' ), 'completed-receipt-never-carries-fail-import' );
 
 // An import that already failed keeps its own error.
-$already_failed = static_site_importer_cli_import_receipt(
+$already_failed = Static_Site_Importer_Import_Command::receipt(
 	array(
 		'success'               => false,
 		'error'                 => array( 'code' => 'static_site_importer_quality_gate_failed', 'message' => 'Policy rejected.' ),
@@ -213,7 +214,11 @@ $stage      = static function ( string $name, array $receipt, ?array $metadata =
 	return $request;
 };
 $resolve = static function ( string $name, string $request ) {
-	$input = static_site_importer_cli_import_input( array(), array( 'request' => $request ) );
+	$flags = array( 'request' => $request );
+	$input = Static_Site_Importer_Import_Command::prepare_request(
+		Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+		$flags
+	);
 	if ( is_wp_error( $input ) ) {
 		return $input;
 	}
@@ -270,10 +275,131 @@ $assert( ! isset( $plain['source']['metadata']['provenance'] ), 'receipt-without
 // A declared report that is a symlink is refused.
 $linked_request = $stage( 'linked', array( 'reports' => array( 'linked.json' ) ) );
 symlink( $bundle_dir . '/linked/scroll-states.json', $bundle_dir . '/linked/linked.json' );
-$linked = static_site_importer_cli_import_input( array(), array( 'request' => $linked_request ) );
+$flags  = array( 'request' => $linked_request );
+$linked = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_wp_error( $linked ) && 'static_site_importer_cli_request_bundle_invalid' === $linked->get_error_code(), 'capture-receipt-symlinked-report-is-refused' );
 
 $remove_tree( $bundle_dir );
+
+// --- Part 3: a zip of a capture root imports like the capture directory. ---
+
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-commerce-catalog.php';
+
+$work = sys_get_temp_dir() . '/ssi-capture-zip-smoke-' . bin2hex( random_bytes( 6 ) );
+mkdir( $work, 0777, true );
+$zip_of          = static function ( string $name, array $entries ) use ( $work ): string {
+	$path = $work . '/' . $name . '.zip';
+	$zip  = new ZipArchive();
+	$zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	foreach ( $entries as $entry => $content ) {
+		$zip->addFromString( $entry, $content );
+	}
+	$zip->close();
+	return $path;
+};
+$catalog         = wp_json_encode(
+	array(
+		'schema'        => 'data-liberation/commerce-catalog/v1',
+		'platform'      => 'shopify',
+		'complete'      => true,
+		'product_count' => 1,
+		'products'      => array(
+			array(
+				'name'     => 'Crunchy Cookies',
+				'slug'     => 'crunchy-cookies',
+				'price'    => '4.99',
+				'currency' => 'USD',
+			),
+		),
+	)
+);
+$capture_entries = array(
+	'capture-receipt.json'  => wp_json_encode(
+		array(
+			'schema'      => 'blocks-engine-capture/capture-receipt/v1',
+			'websiteRoot' => 'website',
+			'title'       => 'Captured Shop',
+			'source'      => array( 'url' => 'https://shop.example/' ),
+			'reports'     => array( 'capture-receipt.json', 'commerce-catalog.json', 'diagnostics.json' ),
+		)
+	),
+	'commerce-catalog.json' => $catalog,
+	'diagnostics.json'      => '{"diagnostics":[]}',
+	'website/index.html'    => '<h1>Captured Shop</h1>',
+	'website/style.css'     => 'h1{color:red}',
+	'screenshots/home.json' => '{"evidence":true}',
+);
+$resolve         = static function ( string $zip ) {
+	$input = Static_Site_Importer_Import_Command::resolve_input( array( $zip ), array() );
+	if ( is_wp_error( $input ) ) {
+		return array( $input, null );
+	}
+	$type = (string) ( $input['source']['type'] ?? '' );
+	return array( $input, apply_filters( 'static_site_importer_resolve_source_reference', null, (string) ( $input['source']['ref'] ?? '' ), $type ) );
+};
+$runtime_of      = static function ( $resolved ): ?array {
+	if ( ! is_array( $resolved ) || 'files' !== ( $resolved['source']['type'] ?? '' ) ) {
+		return null;
+	}
+	$runtime = static_site_importer_source_runtime( $resolved['source'], $resolved['payload_reader'] );
+	return is_array( $runtime ) ? $runtime : null;
+};
+
+// A zip of a Data Liberation capture root imports like the capture directory:
+// only its websiteRoot and declared reports, the reports at the artifact root.
+list( $capture_input, $capture ) = $resolve( $zip_of( 'capture', $capture_entries ) );
+$assert( ! is_wp_error( $capture_input ), 'capture-zip-resolves: ' . ( is_wp_error( $capture_input ) ? $capture_input->get_error_code() : '' ) );
+$assert( 'files' === ( $capture_input['source']['type'] ?? null ), 'capture-zip-is-classified-as-a-capture-root: ' . wp_json_encode( $capture_input['source'] ?? null ) );
+$assert( 'Captured Shop' === ( $capture_input['site_title'] ?? null ), 'capture-zip-site-title-comes-from-the-receipt' );
+$assert( array( 'capture-receipt.json', 'commerce-catalog.json', 'diagnostics.json' ) === ( $capture['source']['metadata']['reports'] ?? null ), 'capture-zip-receipt-reports-are-declared' );
+$runtime = $runtime_of( $capture );
+$paths   = is_array( $runtime ) ? array_column( $runtime['artifact']['files'] ?? array(), 'path' ) : array();
+sort( $paths );
+$assert( array( 'capture-receipt.json', 'commerce-catalog.json', 'diagnostics.json', 'website/index.html', 'website/style.css' ) === $paths, 'capture-zip-reports-stay-at-the-artifact-root-and-evidence-is-not-read: ' . wp_json_encode( $paths ) );
+$assert( array() === array_filter( $paths, static fn( string $path ): bool => str_starts_with( $path, 'website/' ) && str_ends_with( $path, '.json' ) ), 'capture-zip-reports-are-never-website-files' );
+$assert( 'https://shop.example/' === ( $runtime['artifact']['provenance']['source_url'] ?? null ), 'capture-zip-source-url-becomes-artifact-source-origin' );
+$intake = is_array( $runtime ) ? Static_Site_Importer_Commerce_Catalog::intake( array( 'artifact' => $runtime['artifact'] ), $capture['payload_reader'] ) : array();
+$assert( is_array( $intake['catalog'] ?? null ) && empty( $intake['catalog']['invalid'] ) && 1 === count( $intake['catalog']['products'] ?? array() ), 'capture-zip-commerce-catalog-is-read: ' . wp_json_encode( $intake['catalog'] ?? null ) );
+
+// The host loop hands the prepared request to a fresh runtime
+// (`--single-step --request`), which prepares it again from the zip.
+$step_request = $work . '/step-request.json';
+file_put_contents( $step_request, wp_json_encode( $capture_input, JSON_UNESCAPED_SLASHES ) );
+$step_input = Static_Site_Importer_Import_Command::resolve_input( array(), array( 'request' => $step_request ) );
+$step       = is_wp_error( $step_input ) ? null : apply_filters( 'static_site_importer_resolve_source_reference', null, (string) ( $step_input['source']['ref'] ?? '' ), 'files' );
+$step_paths = array_column( $runtime_of( $step )['artifact']['files'] ?? array(), 'path' );
+sort( $step_paths );
+$assert( ! is_wp_error( $step_input ) && $paths === $step_paths, 'capture-zip-continuation-request-resolves-the-same-capture: ' . ( is_wp_error( $step_input ) ? $step_input->get_error_message() : wp_json_encode( $step_paths ) ) );
+
+// A plain website zip (no capture receipt) still resolves to the staged archive.
+list( $plain_input, $plain ) = $resolve( $zip_of( 'plain', array(
+	'index.html' => '<h1>Plain</h1>',
+	'data.json'  => '{}',
+) ) );
+$assert( 'zip' === ( $plain_input['source']['type'] ?? null ) && 'zip' === ( $plain['source']['type'] ?? null ) && str_ends_with( (string) ( $plain['source']['zip']['staged_path'] ?? '' ), '/plain.zip' ), 'plain-zip-resolves-to-the-staged-archive' );
+
+// A receipt with another schema is a plain zip too.
+$foreign                         = $capture_entries;
+$foreign['capture-receipt.json'] = wp_json_encode( array(
+	'schema'      => 'other/receipt/v1',
+	'websiteRoot' => 'website',
+) );
+list( $foreign_input )           = $resolve( $zip_of( 'foreign', $foreign ) );
+$assert( 'zip' === ( $foreign_input['source']['type'] ?? null ), 'foreign-receipt-zip-stays-a-plain-zip' );
+
+// A capture zip whose websiteRoot escapes the capture is refused like the directory form.
+$escape                         = $capture_entries;
+$escape['capture-receipt.json'] = wp_json_encode( array(
+	'schema'      => 'blocks-engine-capture/capture-receipt/v1',
+	'websiteRoot' => '../website',
+) );
+list( $escape_input )           = $resolve( $zip_of( 'escape', $escape ) );
+$assert( is_wp_error( $escape_input ) && 'static_site_importer_cli_capture_website_root_invalid' === $escape_input->get_error_code(), 'capture-zip-escaping-website-root-is-refused' );
+
+$remove_tree( $work );
 
 if ( $failures ) {
 	fwrite( STDERR, "CLI receipt quality / capture reports smoke failed:\n- " . implode( "\n- ", $failures ) . "\n" );

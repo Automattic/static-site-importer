@@ -29,7 +29,7 @@ namespace {
 	$source = (string) file_get_contents( __DIR__ . '/form-responsive-border.html' );
 	$compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'contact.html', 'files' => array( 'contact.html' => $source ) ) )->toArray();
 	$fallback = $compiled['fallbacks'][0] ?? array();
-	$valid    = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
+	$valid    = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
 	$row      = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
 	if ( 'mapped' !== ( $row['status'] ?? null ) ) {
 		fwrite( STDERR, "source form did not map: " . wp_json_encode( array( 'status' => $row['status'] ?? null, 'reason' => $row['reason'] ?? null, 'losses' => $row['form_receipt_unaccepted_losses'] ?? null ) ) . "\n" );
@@ -48,7 +48,8 @@ namespace {
 					'sourceHtml' => $source,
 					'blocks'     => ssi_role_box_parse_blocks( (string) $row['block_markup'] ),
 					'frontHtml'  => ssi_role_box_render_form( ssi_role_box_parse_blocks( (string) $row['block_markup'] )[0] ),
-					'css'        => $writes['/theme/style.css'],
+					// The frontend loads style.css before the scoped form overlay stylesheet.
+					'css'        => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ),
 					'editorCss'  => $writes['/theme/assets/css/editor-style.css'],
 				),
 			),

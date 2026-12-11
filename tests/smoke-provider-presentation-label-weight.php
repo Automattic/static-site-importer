@@ -21,12 +21,12 @@ foreach ( array( 'inherited 400' => 'body{font-weight:400}', 'authored 600' => '
 			'files'      => array( 'contact.html' => $html ),
 		)
 	)->toArray();
-	$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ) ) );
+	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ) ) );
 	$row       = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 	$overlay   = (string) ( $row['provider_layout_overlay_css']['css'] ?? '' );
 	// More specific than Jetpack's .contact-form :where(label), but less
 	// specific than the authored .ssi-form-* .ssi-node-* carriage below.
-	if ( 1 !== preg_match( '/^(\.ssi-form-[a-f0-9]{12} label[^{]*)\{font-weight:inherit\}$/m', $overlay, $reset ) ) {
+	if ( 1 !== preg_match( '/^(\.ssi-form-[a-z][a-z0-9-]*--[0-9]+ label[^{]*)\{font-weight:inherit\}$/m', $overlay, $reset ) ) {
 		throw new RuntimeException( $name . ': provider label weight must yield to source inheritance within the form scope.' );
 	}
 	$parsed = Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::parse( $reset[1] );
@@ -43,7 +43,7 @@ foreach ( array( 'inherited 400' => 'body{font-weight:400}', 'authored 600' => '
 	if ( array( true, true, true, false ) !== $matched ) {
 		throw new RuntimeException( 'The label reset must reach provider and classless labels only: ' . wp_json_encode( $matched ) );
 	}
-	if ( 'authored 600' === $name && 1 !== preg_match( '/\.ssi-form-[a-f0-9]{12}(?:\.ssi-form-[a-f0-9]{12})? \.ssi-node-[a-f0-9]{12}\{[^}]*font-weight:600(?:[;}])/', $overlay ) ) {
+	if ( 'authored 600' === $name && 1 !== preg_match( '/\.ssi-form-[a-z][a-z0-9-]*--[0-9]+(?:\.ssi-form-[a-z][a-z0-9-]*--[0-9]+)? \.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\{[^}]*font-weight:600(?:[;}])/', $overlay ) ) {
 		throw new RuntimeException( 'An authored label weight must retain its higher-specificity node carriage.' );
 	}
 }

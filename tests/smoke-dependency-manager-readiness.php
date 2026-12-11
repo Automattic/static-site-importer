@@ -133,8 +133,15 @@ $assert( 'pending_fresh_runtime' === ( $not_ready->get_error_data()['readiness_s
 // The consent banner is optional chrome: its real adapter must not fail the
 // import when Jetpack installs but `jetpack/cookie-consent` never registers
 // (disconnected, non-offline host), nor when Jetpack cannot be installed.
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-consent-banner.php';
-$consent_lifecycle = array( 'dependencies' => array( 'consent' => array( 'adapter' => Static_Site_Importer_Consent_Banner::adapter(), 'required' => true ) ) );
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-jetpack-consent-banner.php';
+$consent_lifecycle = array(
+	'dependencies' => array(
+		'consent' => array(
+			'adapter'  => Static_Site_Importer_Jetpack_Consent_Banner::adapter(),
+			'required' => true,
+		),
+	),
+);
 $consent_result    = Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( $consent_lifecycle, array( 'materialize_dependencies' => true ) );
 $assert( ! is_wp_error( $consent_result ) && isset( $consent_result['consent'] ), 'consent-banner-dependency-not-ready-does-not-fail-resume' );
 $GLOBALS['ssi_next_report'] = array( 'slug' => 'jetpack', 'status' => 'failed', 'installed' => false, 'active' => false, 'error' => array( 'code' => 'static_site_importer_plugin_install_failed', 'message' => 'Plugin jetpack install failed.' ) );

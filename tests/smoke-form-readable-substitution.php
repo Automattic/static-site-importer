@@ -16,7 +16,7 @@ $result = ( new ArtifactCompiler() )->compile( array(
 $plan = $result['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 $row = Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 $checks = array(
 	'validated tree reaches seeder' => empty( $validated['errors'] ) && ! empty( $validated['forms'][0]['readable_blocks'] ),
@@ -114,6 +114,15 @@ $checks['hidden bookkeeping dropped without dropping row'] = 'mapped' === $hidde
 $partial = $validated['forms'][0];
 unset( $partial['readable_blocks'][0]['innerBlocks'][2]['innerBlocks'][0]['innerBlocks'][0]['form_control_index'] );
 $checks['partial trees are unsupported'] = ! Static_Site_Importer_Form_Readable_Substitution::supports( $partial );
+// A formless pseudo-form's tree is rooted at its plain container group.
+$pseudo = $validated['forms'][0];
+unset( $pseudo['readable_blocks'][0]['attrs']['tagName'] );
+$checks['pseudo-form container root is supported'] = Static_Site_Importer_Form_Readable_Substitution::supports( $pseudo );
+$pseudo_row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => array( $pseudo ) ) )['forms'][0];
+$checks['pseudo-form container root is mapped'] = 'mapped' === $pseudo_row['status'] && str_contains( (string) $pseudo_row['block_markup'], '<!-- wp:jetpack/contact-form ' );
+$landmark = $validated['forms'][0];
+$landmark['readable_blocks'][0]['attrs']['tagName'] = 'section';
+$checks['other tagged roots are unsupported'] = ! Static_Site_Importer_Form_Readable_Substitution::supports( $landmark );
 $legacy = $validated['forms'][0];
 unset( $legacy['readable_blocks'] );
 $empty = $validated['forms'][0];
@@ -123,7 +132,7 @@ foreach ( array( 'missing' => $legacy, 'empty' => $empty, 'partial' => $partial 
 	$checks[ $case . ' tree has gate-visible reason' ] = 'skipped' === $declined['status'] && 'incomplete_readable_form_tree' === $declined['reason'] && false === $declined['runtime_mapped'] && empty( $declined['block_markup'] );
 }
 $before = $declined;
-$checks['root presentation retained'] = $source['attrs']['style'] === $actual['attrs']['style'] && $source['attrs']['layout'] === $actual['attrs']['layout'] && ! isset( $actual['attrs']['tagName'] );
+$checks['root presentation retained'] = $source['attrs']['style'] === $actual['attrs']['style'] && ( $source['attrs']['layout'] ?? null ) === ( $actual['attrs']['layout'] ?? null ) && ! isset( $actual['attrs']['tagName'] );
 $checks['indices never serialize'] = ! str_contains( $page, 'form_control_index' ) && ! str_contains( $page, 'form_choice_group_index' );
 echo 'Before: ' . ( $before['mapping_decision']['status'] ?? $before['status'] ) . ', gate losses=' . count( $before['mapping_decision']['losses'] ?? array() ) . "\n";
 echo 'After: ' . $row['status'] . ', gate losses=' . count( $row['mapping_decision']['losses'] ) . ', fields=' . $row['field_count'] . "\n";
@@ -137,13 +146,13 @@ $boxes_result = ( new ArtifactCompiler() )->compile(
 $boxes_plan        = $boxes_result['source_reports']['wordpress_site_plan'];
 $boxes_declaration = current( array_filter( $boxes_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
 $boxes_entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $boxes_declaration['payload']['entities'], $boxes_plan );
-$boxes_validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $boxes_entities ) );
+$boxes_validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $boxes_entities ) );
 $boxes_row         = Static_Site_Importer_Form_Seeder::seed( $boxes_validated )['forms'][0];
 $checks['box fixture uses readable substitution'] = empty( $boxes_validated['errors'] ) && Static_Site_Importer_Form_Readable_Substitution::supports( $boxes_validated['forms'][0] ) && 'mapped' === $boxes_row['status'];
 $boxes_css = $boxes_row['provider_layout_overlay_css']['css'] ?? '';
 $checks['readable checkbox wrap has source gap'] = 1 === preg_match( '/[^{}]*-wrap \\.contact-form__checkbox-wrap\\{[^{}]*gap:8px/', $boxes_css );
 $checks['readable editor checkbox option has source gap'] = 1 === preg_match( '/[^{}]* > \\.wp-block-jetpack-option\\{[^{}]*gap:8px/', $boxes_row['provider_layout_overlay_css']['editor_css'] ?? '' );
-$checks['readable submit wrapper has no padding'] = 1 === preg_match( '/[^{}]* \\.ssi-node-[a-f0-9]{12}\\{[^{}]*padding:0!important(?:;|\\})/', $boxes_css ) && ! preg_match( '/[^{}]* \\.ssi-node-[a-f0-9]{12}\\{[^{}]*padding:5px 10px/', $boxes_css );
+$checks['readable submit wrapper has no padding'] = 1 === preg_match( '/[^{}]* \\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\\{[^{}]*padding:0!important(?:;|\\})/', $boxes_css ) && ! preg_match( '/[^{}]* \\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+\\{[^{}]*padding:5px 10px/', $boxes_css );
 // A form with no captured presentation still gets the provider base rules; the
 // overlay it contributes must be admitted, or the whole import is rejected.
 $plain_result = ( new ArtifactCompiler() )->compile( array(
@@ -152,7 +161,7 @@ $plain_result = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $plain_plan = $plain_result['source_reports']['wordpress_site_plan'];
 $plain_declaration = current( array_filter( $plain_plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-$plain_row = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $plain_declaration['payload']['entities'], $plain_plan ) ) ) )['forms'][0];
+$plain_row = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $plain_declaration['payload']['entities'], $plain_plan ) ) ) )['forms'][0];
 $plain_overlays = Static_Site_Importer_Entity_Materializer_Registry::provider_layout_overlays( array( array( 'forms' => array( $plain_row ) ) ) );
 $checks['unstyled form overlay is admitted'] = 'mapped' === $plain_row['status'] && 1 === count( $plain_overlays ) && null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $plain_overlays[0] );
 // A label in a sibling layout cell names its control by `for`: the provider
@@ -164,7 +173,7 @@ $cells_result      = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $cells_plan        = $cells_result['source_reports']['wordpress_site_plan'];
 $cells_declaration = current( array_filter( $cells_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
-$cells_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $cells_declaration['payload']['entities'], $cells_plan ) ) ) )['forms'][0];
+$cells_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $cells_declaration['payload']['entities'], $cells_plan ) ) ) )['forms'][0];
 $cells_labels      = array();
 $collect_labels    = static function ( array $blocks ) use ( &$collect_labels, &$cells_labels ): void {
 	foreach ( $blocks as $block ) {
@@ -180,6 +189,55 @@ $collect_labels( parse_blocks( $cells_row['block_markup'] ?? '' ) );
 $checks['sibling cell labels: form maps'] = 'mapped' === $cells_row['status'];
 $checks['sibling cell labels: one label per field'] = array( 'First name', 'Last name', 'Fields marked * are required' ) === $cells_labels;
 $checks['sibling cell labels: unowned label stays authored'] = 1 === preg_match( '/authored-label \{"htmlFor":"nowhere"/', $cells_row['block_markup'] ?? '' );
+// A captured text-entry control lowers to a core block, so the producer
+// lowers its sibling-cell label to a core paragraph that records the control
+// it names (`metadata.blocksEngineLabelFor`). The provider field still renders
+// that label, so it consumes the paragraph exactly like an authored label.
+$captured_result      = ( new ArtifactCompiler() )->compile( array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/form-sibling-cell-labels-captured.html' ) ),
+) )->toArray();
+$captured_plan        = $captured_result['source_reports']['wordpress_site_plan'];
+$captured_declaration = current( array_filter( $captured_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
+$captured_entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $captured_declaration['payload']['entities'], $captured_plan );
+$captured_tree        = wp_json_encode( $captured_entities[0]['readable_blocks'] ?? array() );
+$captured_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $captured_entities ) ) )['forms'][0];
+$captured_markup      = $captured_row['block_markup'] ?? '';
+$cells_labels         = array();
+$collect_labels( parse_blocks( $captured_markup ) );
+$checks['captured sibling cell labels: producer lowers them to labelling paragraphs'] = 2 === substr_count( $captured_tree, '"blocksEngineLabelFor"' );
+$checks['captured sibling cell labels: form maps'] = 'mapped' === $captured_row['status'];
+$checks['captured sibling cell labels: one label per field'] = array( 'Name', 'Email', 'Fields marked * are required' ) === $cells_labels;
+$checks['captured sibling cell labels: no paragraph copy of a field label'] = ! str_contains( $captured_markup, 'blocksEngineLabelFor' ) && ! str_contains( $captured_markup, 'id="name-label"' ) && ! str_contains( $captured_markup, 'id="email-label"' );
+// The label moves into its provider field, but its cell is still an item of
+// the row's layout: its own box (here a per-device margin that spaces the
+// stacked rows on a phone) keeps applying, so the emptied cell stays.
+$label_box_result      = ( new ArtifactCompiler() )->compile( array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/form-sibling-cell-label-box.html' ) ),
+) )->toArray();
+$label_box_plan        = $label_box_result['source_reports']['wordpress_site_plan'];
+$label_box_declaration = current( array_filter( $label_box_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
+$label_box_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $label_box_declaration['payload']['entities'], $label_box_plan ) ) ) )['forms'][0];
+$label_box_blocks      = parse_blocks( $label_box_row['block_markup'] ?? '' );
+$cells_labels          = array();
+$collect_labels( $label_box_blocks );
+$label_box_cells = array();
+$collect_cells   = static function ( array $blocks ) use ( &$collect_cells, &$label_box_cells ): void {
+	foreach ( $blocks as $block ) {
+		$device = $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['data-blocks-engine-capture-device-inline'] ?? '';
+		if ( 'core/group' === $block['blockName'] && str_contains( $device, 'grid-row:3 / span 1' ) ) {
+			$label_box_cells[] = $block;
+		}
+		$collect_cells( $block['innerBlocks'] );
+	}
+};
+$collect_cells( $label_box_blocks );
+$checks['label cell box: form maps'] = 'mapped' === $label_box_row['status'];
+$checks['label cell box: one label per field'] = array( 'First name', 'Last name' ) === $cells_labels;
+$checks['label cell box: emptied label cell keeps its per-device row spacing'] = 1 === count( $label_box_cells )
+	&& str_contains( $label_box_cells[0]['attrs']['metadata']['blocksEngineRuntimeAttributes']['data-blocks-engine-capture-device-inline'], 'margin-top:var(--row-spacing,24px)' )
+	&& array() === $label_box_cells[0]['innerBlocks'];
 // A provider phone field renders its own country selector: the captured
 // listbox trigger it consumes takes the captured listbox panel it opens with
 // it, so the hidden option rows never replay as form copy.
@@ -189,7 +247,7 @@ $phone_result      = ( new ArtifactCompiler() )->compile( array(
 ) )->toArray();
 $phone_plan        = $phone_result['source_reports']['wordpress_site_plan'];
 $phone_declaration = current( array_filter( $phone_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
-$phone_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $phone_declaration['payload']['entities'], $phone_plan ) ) ) )['forms'][0];
+$phone_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $phone_declaration['payload']['entities'], $phone_plan ) ) ) )['forms'][0];
 $phone_markup      = $phone_row['block_markup'] ?? '';
 $phone_fields      = array();
 $collect_phone     = static function ( array $blocks ) use ( &$collect_phone, &$phone_fields ): void {
@@ -206,6 +264,22 @@ $checks['phone popup: field shows its country selector'] = true === ( $phone_fie
 $checks['phone popup: captured listbox panel is dropped'] = ! str_contains( $phone_markup, 'data-blocks-engine-capture-listbox-panel' ) && ! str_contains( $phone_markup, 'country-panel' ) && ! str_contains( $phone_markup, '_option-' );
 $checks['phone popup: no option rows replay'] = ! str_contains( $phone_markup, 'Andorra' ) && ! str_contains( $phone_markup, '+376' ) && ! str_contains( $phone_markup, 'flags/ad.svg' );
 $checks['phone popup: field box stays'] = str_contains( $phone_markup, 'phone-box' );
+
+// The same picker painting only an icon (no country, no dial code) has no
+// selection to carry: the provider field shows its selector without a default
+// country rather than inventing one the source does not show.
+$icon_result      = ( new ArtifactCompiler() )->compile( array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/form-phone-listbox-icon-trigger.html' ) ),
+) )->toArray();
+$icon_plan        = $icon_result['source_reports']['wordpress_site_plan'];
+$icon_declaration = current( array_filter( $icon_plan['runtime_declarations'], static fn( array $entry ): bool => 'forms' === ( $entry['type'] ?? null ) ) );
+$icon_row         = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $icon_declaration['payload']['entities'], $icon_plan ) ) ) )['forms'][0];
+$phone_fields     = array();
+$collect_phone( parse_blocks( $icon_row['block_markup'] ?? '' ) );
+$checks['icon-only phone picker: form maps'] = 'mapped' === $icon_row['status'] && 1 === count( $phone_fields );
+$checks['icon-only phone picker: selector without an invented country'] = true === ( $phone_fields[0]['attrs']['showCountrySelector'] ?? null ) && ! array_key_exists( 'default', $phone_fields[0]['attrs'] ?? array() );
+$checks['icon-only phone picker: captured listbox panel is dropped'] = ! str_contains( $icon_row['block_markup'] ?? '', 'data-blocks-engine-capture-listbox-panel' ) && ! str_contains( $icon_row['block_markup'] ?? '', '_option-' );
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 foreach ( $failures as $failure ) {
 	fwrite( STDERR, 'FAIL: ' . $failure . "\n" );

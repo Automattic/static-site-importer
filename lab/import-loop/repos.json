@@ -1,0 +1,47 @@
+{
+  "blocks-engine": {
+    "github": "Automattic/blocks-engine",
+    "branch": "trunk",
+    "predicate_root": "php-transformer",
+    "candidate": {
+      "slot": "transformer",
+      "paths": [
+        "php-transformer"
+      ]
+    },
+    "contracts": "gates/blocks-engine-contracts.sh",
+    "stage": "materialization"
+  },
+  "static-site-importer": {
+    "github": "Automattic/static-site-importer",
+    "candidate": {
+      "slot": "importer",
+      "paths": [
+        "static-site-importer.php",
+        "includes",
+        "composer.json",
+        "composer.lock"
+      ]
+    },
+    "tools": {
+      "paths": [
+        "lab/import-loop",
+        "lib"
+      ]
+    },
+    "contracts": "gates/static-site-importer-contracts.sh",
+    "branch": "main",
+    "stage": "import"
+  },
+  "data-liberation-agent": {
+    "github": "Automattic/data-liberation-agent",
+    "branch": "main",
+    "candidate": {
+      "slot": "client",
+      "paths": [
+        "."
+      ]
+    },
+    "stage": "capture"
+  }
+}

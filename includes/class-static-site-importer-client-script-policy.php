@@ -19,24 +19,38 @@ if ( ! class_exists( 'Static_Site_Importer_Capture_Evidence' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-capture-evidence.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
+}
+
 /** Applies an explicit, provenance-bound client-script policy before compilation. */
 class Static_Site_Importer_Client_Script_Policy {
 	/**
 	 * Make executable client code inert unless an isolated preview explicitly opts in.
 	 *
+	 * Reference-backed HTML is read through the payload reader and filtered like
+	 * inline HTML; its filtered bytes replace the reference. Under `inert`, a
+	 * reference-backed document that cannot be read is dropped and reported, so
+	 * unfiltered bytes never reach compilation.
+	 *
+	 * @param array<string,mixed> $artifact       Website artifact.
+	 * @param array<string,mixed> $args           Import args.
+	 * @param object|null         $payload_reader Reader for reference-backed files; defaults to the args' reader.
 	 * @return array{artifact:array<string,mixed>,report:array<string,mixed>}
 	 */
-	public static function apply( array $artifact, array $args ): array {
-		$policy     = self::policy_name( $args );
-		$provenance = self::provenance( $args );
-		$preserve   = 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && '' !== $provenance;
-		$report     = new Static_Site_Importer_Client_Script_Policy_Report(
+	public static function apply( array $artifact, array $args, ?object $payload_reader = null ): array {
+		$payload_reader = $payload_reader ?? ( is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null );
+		$policy         = self::policy_name( $args );
+		$provenance     = self::provenance( $args );
+		$preserve       = 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && '' !== $provenance;
+		$report         = new Static_Site_Importer_Client_Script_Policy_Report(
 			$preserve ? 'isolated_preview' : 'inert',
 			'untrusted_imported_code',
 			$preserve ? $provenance : ''
 		);
-		$files      = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
-		$filtered   = array();
+		$files          = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
+		$filtered       = array();
+		$rewrites       = array();
 
 		foreach ( $files as $file ) {
 			if ( ! is_array( $file ) ) {
@@ -50,20 +64,40 @@ class Static_Site_Importer_Client_Script_Policy {
 				}
 			}
 			if ( self::is_html_file( $file ) ) {
-				$structured_data = self::structured_data( self::file_content( $file ) );
+				$referenced = self::is_reference_backed( $file );
+				$source     = $referenced ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file );
+				if ( null === $source ) {
+					if ( $preserve ) {
+						$filtered[] = $file;
+						continue;
+					}
+					self::record(
+						$report,
+						'dropped',
+						array(
+							'path'  => $path,
+							'class' => 'unreadable_document',
+							'type'  => 'document',
+						)
+					);
+					continue;
+				}
+				$structured_data = self::structured_data( $source );
 				if ( ! empty( $structured_data ) ) {
 					$file['metadata']                    = is_array( $file['metadata'] ?? null ) ? $file['metadata'] : array();
 					$file['metadata']['structured_data'] = $structured_data;
 				}
-				$content = self::filter_html( self::file_content( $file ), $path, $preserve, $report );
-				if ( ! $preserve ) {
-					$file = self::with_file_content( $file, $content );
+				$content = self::filter_html( $source, $path, $preserve, $report );
+				if ( ! $preserve && ( ! $referenced || $content !== $source ) ) {
+					$file              = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
+					$rewrites[ $path ] = array( hash( 'sha256', $source ), hash( 'sha256', $content ) );
 				}
 			}
 			$filtered[] = $file;
 		}
 
-		$artifact['files'] = $filtered;
+		// Capture box-tree evidence follows the inert document Blocks Engine compiles.
+		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $filtered, $rewrites, $payload_reader );
 		return array(
 			'artifact' => $artifact,
 			'report'   => $report->to_array(),
@@ -83,11 +117,12 @@ class Static_Site_Importer_Client_Script_Policy {
 	 * artifact yields a proven plan; proven scripts and every non-script file
 	 * are untouched.
 	 *
-	 * @param array<string,mixed> $artifact Artifact about to be compiled.
-	 * @param array<string,mixed> $plan     Compiled WordPress site plan.
+	 * @param array<string,mixed> $artifact       Artifact about to be compiled.
+	 * @param array<string,mixed> $plan           Compiled WordPress site plan.
+	 * @param object|null         $payload_reader Reader for reference-backed box-tree sidecars.
 	 * @return array{artifact:array<string,mixed>,dropped:array<int,array<string,mixed>>}
 	 */
-	public static function drop_unproven_dynamic_scripts( array $artifact, array $plan ): array {
+	public static function drop_unproven_dynamic_scripts( array $artifact, array $plan, ?object $payload_reader = null ): array {
 		if ( 'not_proven' !== ( $plan['reference_semantics']['dynamic_client_assets']['status'] ?? '' ) || ! is_array( $artifact['files'] ?? null ) ) {
 			return array(
 				'artifact' => $artifact,
@@ -155,11 +190,13 @@ class Static_Site_Importer_Client_Script_Policy {
 			);
 		}
 		$contents = self::artifact_file_contents( $artifact['files'] );
+		$rewrites = array();
 		foreach ( $contents as $path => $content ) {
 			if ( ! self::is_html_path( $path ) ) {
 				continue;
 			}
 			$contents[ $path ] = self::strip_unproven_dynamic_markup( $content, $path, $script_files, $inline_orders[ $path ] ?? array(), $dropped );
+			$rewrites[ $path ] = array( hash( 'sha256', $content ), hash( 'sha256', $contents[ $path ] ) );
 		}
 		foreach ( $dropped as $index => $row ) {
 			if ( 'asset' === $row['type'] ) {
@@ -176,7 +213,7 @@ class Static_Site_Importer_Client_Script_Policy {
 			unset( $contents[ $script_path ] );
 		}
 		return array(
-			'artifact' => array_merge( $artifact, array( 'files' => self::artifact_files_from_contents( $artifact['files'], $contents ) ) ),
+			'artifact' => array_merge( $artifact, array( 'files' => Static_Site_Importer_Box_Tree_Binding::carry( self::artifact_files_from_contents( $artifact['files'], $contents ), $rewrites, $payload_reader ) ) ),
 			'dropped'  => $dropped,
 		);
 	}
@@ -420,17 +457,27 @@ class Static_Site_Importer_Client_Script_Policy {
 		}
 		$open = '(function(){' . self::device_overlay_runtime();
 		if ( Static_Site_Importer_Capture_Evidence::DEVICE_SELECTION === $marker[1] ) {
-			$config = self::device_script_data( $body, $open . 'var c=', self::device_selection_tail() );
-			return null !== $config && self::is_valid_device_config( $config );
-		}
-		// The body tail embeds the default document key, which the roots data must declare.
-		list( $tail_start, $tail_end ) = self::device_body_tail();
-		$head                          = str_ends_with( $body, $tail_end ) ? substr( $body, 0, -strlen( $tail_end ) ) : '';
-		if ( 1 !== preg_match( '/"([a-z][a-z0-9_-]{0,63})"$/', $head, $default ) ) {
+			foreach ( self::device_selection_tails() as $tail ) {
+				$config = self::device_script_data( $body, $open . 'var c=', $tail );
+				if ( null !== $config ) {
+					return self::is_valid_device_config( $config );
+				}
+			}
 			return false;
 		}
-		$roots = self::device_script_data( substr( $head, 0, -strlen( $default[0] ) ), $open . 'var roots=', $tail_start );
-		return null !== $roots && isset( $roots[ $default[1] ] ) && self::is_valid_device_roots( $roots, null );
+		// The body tail embeds the default document key, which the roots data must declare.
+		foreach ( self::device_body_tails() as list( $tail_start, $tail_end ) ) {
+			if ( ! str_ends_with( $body, $tail_end ) ) {
+				continue;
+			}
+			$head = substr( $body, 0, -strlen( $tail_end ) );
+			if ( 1 !== preg_match( '/"([a-z][a-z0-9_-]{0,63})"$/', $head, $default ) ) {
+				return false;
+			}
+			$roots = self::device_script_data( substr( $head, 0, -strlen( $default[0] ) ), $open . 'var roots=', $tail_start );
+			return null !== $roots && isset( $roots[ $default[1] ] ) && self::is_valid_device_roots( $roots, null );
+		}
+		return false;
 	}
 
 	/**
@@ -565,8 +612,9 @@ class Static_Site_Importer_Client_Script_Policy {
 	 * This is the device-selection contract (docs/contracts/website-artifact-evidence.md, "Device selection
 	 * scripts"): a producer emits these pieces byte for byte, naming attributes from
 	 * {@see Static_Site_Importer_Capture_Evidence}. tests/fixtures/device-selection/index.html is a generated
-	 * two-document page (tools/regenerate-device-selection-fixture.mjs), and the client-script policy smoke
-	 * fails when its scripts differ from these pieces.
+	 * two-document page (tools/regenerate-device-selection-fixture.mjs) from the current producer form,
+	 * tests/fixtures/device-selection-previous/ keeps the previous form, and the client-script policy smoke
+	 * fails when either fixture's scripts differ from these pieces.
 	 */
 	private static function device_overlay_runtime(): string {
 		return implode(
@@ -590,23 +638,45 @@ class Static_Site_Importer_Client_Script_Policy {
 		);
 	}
 
-	/** The selection-script bytes after the embedded config. */
-	private static function device_selection_tail(): string {
-		return ',s=c.selection,ua=navigator.userAgent,key=s.defaultDocument;for(var i=0;i<s.rules.length;i++){var r=s.rules[i];if(new RegExp(r.userAgent,r.flags||\'\').test(ua)){key=r.document;break;}}var root=document.documentElement;root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\',key);var vp=c.viewports[key],meta=document.querySelector(\'meta[name="viewport"]\');meta.removeAttribute(\'content\');meta.removeAttribute(\'id\');if(vp){overlayRoot(root,c.roots,\'html\',key);Object.keys(vp).forEach(function(k){meta.setAttribute(k,vp[k]);});root.removeAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\');}else{root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\',key);}var styles=document.querySelectorAll(\'[' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . ']\');for(var j=0;j<styles.length;j++){var node=styles[j];if(node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\').split(/\\s+/).indexOf(key)===-1)continue;var copy=node.cloneNode(true);copy.setAttribute(\'media\',node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SOURCE_MEDIA . '\'));copy.removeAttribute(\'' . Static_Site_Importer_Capture_Evidence::DEVICE_STYLE . '\');copy.setAttribute(\'blocking\',\'render\');node.after(copy);}})();';
+	/**
+	 * The accepted selection-script bytes after the embedded config.
+	 *
+	 * Current form first: the activated copy replaces the inert stylesheet
+	 * (`node.parentNode.replaceChild(copy,node)`). The previous form inserts it after the inert one
+	 * (`node.after(copy)`); frozen captures still carry it, so it stays accepted until they are re-captured.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function device_selection_tails(): array {
+		$style = Static_Site_Importer_Capture_Evidence::DEVICE_STYLE;
+		$head  = ',s=c.selection,ua=navigator.userAgent,key=s.defaultDocument;for(var i=0;i<s.rules.length;i++){var r=s.rules[i];if(new RegExp(r.userAgent,r.flags||\'\').test(ua)){key=r.document;break;}}var root=document.documentElement;root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\',key);var vp=c.viewports[key],meta=document.querySelector(\'meta[name="viewport"]\');meta.removeAttribute(\'content\');meta.removeAttribute(\'id\');if(vp){overlayRoot(root,c.roots,\'html\',key);Object.keys(vp).forEach(function(k){meta.setAttribute(k,vp[k]);});root.removeAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\');}else{root.setAttribute(\'' . Static_Site_Importer_Capture_Evidence::DOCUMENT_UNAVAILABLE . '\',key);}var styles=document.querySelectorAll(\'[' . $style . ']\');for(var j=0;j<styles.length;j++){var node=styles[j];if(node.getAttribute(\'' . $style . '\').split(/\\s+/).indexOf(key)===-1)continue;var copy=node.cloneNode(true);copy.setAttribute(\'media\',node.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SOURCE_MEDIA . '\'));copy.removeAttribute(\'' . $style . '\');copy.setAttribute(\'blocking\',\'render\');';
+		return array(
+			$head . 'node.parentNode.replaceChild(copy,node);}})();',
+			$head . 'node.after(copy);}})();',
+		);
 	}
 
 	/**
-	 * The body-script bytes after the embedded roots, split around the JSON-encoded default document key.
+	 * The accepted body-script bytes after the embedded roots, each split around the JSON-encoded default document key.
 	 *
-	 * @return array{0:string,1:string}
+	 * Current form first: the script also applies per-device class tokens
+	 * (`data-blocks-engine-capture-device-class`) after the per-device inline styles. The previous form, without
+	 * that step, stays accepted for frozen captures.
+	 *
+	 * @return array<int,array{0:string,1:string}>
 	 */
-	private static function device_body_tail(): array {
+	private static function device_body_tails(): array {
 		$document = Static_Site_Importer_Capture_Evidence::DEVICE_DOCUMENT;
-		// Template bytes only: SSI never reads this attribute, so it is not a capture-evidence name.
-		$inline = 'data-blocks-engine-capture-device-inline';
+		// Template bytes only: SSI never reads these attributes, so they are not capture-evidence names.
+		$inline  = 'data-blocks-engine-capture-device-inline';
+		$class   = 'data-blocks-engine-capture-device-class';
+		$start   = ',key=document.documentElement.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\');overlayRoot(document.body,roots,\'body\',key);document.addEventListener(\'DOMContentLoaded\',function(){var wrapper=document.querySelector(\'[' . $document . '="\'+key+\'"]\')||document.querySelector(\'[' . $document . '="\'+';
+		$inlines = '+\'"]\');if(wrapper)overlayRoot(wrapper,roots,\'body\',key);document.querySelectorAll(\'[' . $inline . ']\').forEach(function(node){var styles=JSON.parse(node.getAttribute(\'' . $inline . '\'));if(Object.prototype.hasOwnProperty.call(styles,key))node.setAttribute(\'style\',styles[key]);});';
+		$classes = 'document.querySelectorAll(\'[' . $class . ']\').forEach(function(node){var classes=JSON.parse(node.getAttribute(\'' . $class . '\')),tokens=function(value){return value.split(/\\s+/).filter(Boolean);};if(!Object.prototype.hasOwnProperty.call(classes,key))return;Object.keys(classes).forEach(function(id){tokens(classes[id]).forEach(function(token){node.classList.remove(token);});});tokens(classes[key]).forEach(function(token){node.classList.add(token);});});';
+		$close   = '});})();';
 		return array(
-			',key=document.documentElement.getAttribute(\'' . Static_Site_Importer_Capture_Evidence::SELECTED_DOCUMENT . '\');overlayRoot(document.body,roots,\'body\',key);document.addEventListener(\'DOMContentLoaded\',function(){var wrapper=document.querySelector(\'[' . $document . '="\'+key+\'"]\')||document.querySelector(\'[' . $document . '="\'+',
-			'+\'"]\');if(wrapper)overlayRoot(wrapper,roots,\'body\',key);document.querySelectorAll(\'[' . $inline . ']\').forEach(function(node){var styles=JSON.parse(node.getAttribute(\'' . $inline . '\'));if(Object.prototype.hasOwnProperty.call(styles,key))node.setAttribute(\'style\',styles[key]);});});})();',
+			array( $start, $inlines . $classes . $close ),
+			array( $start, $inlines . $close ),
 		);
 	}
 
@@ -667,6 +737,52 @@ class Static_Site_Importer_Client_Script_Policy {
 			'type'   => 'asset',
 			'sha256' => hash( 'sha256', self::file_content( $file ) ),
 		);
+	}
+
+	/** @param array<string,mixed> $file */
+	private static function is_reference_backed( array $file ): bool {
+		return array_key_exists( 'payload_reference', $file ) || ( is_array( $file['payload'] ?? null ) && array_key_exists( 'reference', $file['payload'] ) );
+	}
+
+	/**
+	 * Verified bytes behind a payload reference, or null when they cannot be read.
+	 *
+	 * @param array<string,mixed> $file           Artifact file.
+	 * @param object|null         $payload_reader Payload reader.
+	 */
+	private static function referenced_content( array $file, ?object $payload_reader ): ?string {
+		$reference = $file['payload_reference'] ?? ( is_array( $file['payload'] ?? null ) ? ( $file['payload']['reference'] ?? null ) : null );
+		if ( ! is_array( $reference ) || ! is_string( $reference['sha256'] ?? null ) || 1 !== preg_match( '/^[a-f0-9]{64}$/', $reference['sha256'] ) || ! is_object( $payload_reader ) || ! is_callable( array( $payload_reader, 'read' ) ) ) {
+			return null;
+		}
+		try {
+			$bytes = $payload_reader->read( $reference );
+		} catch ( Throwable ) {
+			return null;
+		}
+		if ( ! is_string( $bytes ) || ( isset( $reference['bytes'] ) && strlen( $bytes ) !== $reference['bytes'] ) || ! hash_equals( $reference['sha256'], hash( 'sha256', $bytes ) ) ) {
+			return null;
+		}
+		return $bytes;
+	}
+
+	/**
+	 * Publish filtered text as the file's only payload, replacing its reference.
+	 *
+	 * @param array<string,mixed> $file    Artifact file.
+	 * @param string              $content Filtered bytes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_text_payload( array $file, string $content ): array {
+		unset( $file['payload_reference'], $file['content_base64'], $file['encoding'], $file['binary'] );
+		if ( is_array( $file['payload'] ?? null ) && array_key_exists( 'reference', $file['payload'] ) ) {
+			unset( $file['payload'] );
+		}
+		$file['content'] = $content;
+		if ( array_key_exists( 'bytes', $file ) ) {
+			$file['bytes'] = strlen( $content );
+		}
+		return $file;
 	}
 
 	private static function file_content( array $file ): string {

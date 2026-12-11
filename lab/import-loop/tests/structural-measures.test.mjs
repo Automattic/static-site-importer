@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { blockStructureFindings } from '../checks.mjs';
+import { listViewFailure } from '../list-view.mjs';
+import { excess, occurrences } from '../progress.mjs';
+
+// Blocks as editor.mjs's walk records them: document order, depth from 1 and a
+// `parent` index. `page(n, p, g)` nests n groups ending in a paragraph (depth
+// n + 1), then g top-level groups of one paragraph and p top-level paragraphs.
+const chain = (groups, start = 0) => [
+  ...Array.from({ length: groups }, (_, i) => ({ name: 'core/group', depth: i + 1, parent: i ? start + i - 1 : -1, valid: true })),
+  { name: 'core/paragraph', depth: groups + 1, parent: start + groups - 1, valid: true },
+];
+const page = (groups, paragraphs, extraGroups = 0) => {
+  const blocks = chain(groups);
+  for (let i = 0; i < extraGroups; i++) {
+    const at = blocks.length;
+    blocks.push({ name: 'core/group', depth: 1, parent: -1, valid: true }, { name: 'core/paragraph', depth: 2, parent: at, valid: true });
+  }
+  for (let i = 0; i < paragraphs; i++) blocks.push({ name: 'core/paragraph', depth: 1, parent: -1, valid: true });
+  return blocks;
+};
+const finding = (check, blocks) => blockStructureFindings(blocks).find((f) => f.check === check) ?? null;
+const listView = (blocks) => { const failure = listViewFailure(blocks); return failure && { check: 'editor_list_view', evidence: failure.evidence }; };
+const asFinding = (found) => ({ occurrences: [{ route: '/', width: 1440, evidence: found.evidence }] });
+
+// Each row: a route past its limit, and the same route after a partial fix
+// that is still past it (fewer levels, or fewer wrappers).
+const table = [
+  { check: 'block_nesting_deep', measure: (b) => finding('block_nesting_deep', b), before: page(16, 20), after: page(12, 20), value: 17, limit: 10 },
+  { check: 'block_wrapper_heavy', measure: (b) => finding('block_wrapper_heavy', b), before: page(10, 2, 20), after: page(6, 2, 20), value: 30 / 23, limit: 1.1 },
+  { check: 'editor_list_view', measure: listView, before: page(14, 5), after: page(11, 5), value: (14 - 8) / 8 + (14 / 20 - 0.5) / 0.5, limit: 0 },
+];
+
+for (const row of table) {
+  test(`${row.check}: a route past its limit carries evidence.measure, and a partial reduction lowers excess at the same count`, () => {
+    const before = row.measure(row.before), after = row.measure(row.after);
+    assert.ok(before, 'the route before the fix fails the check');
+    assert.ok(after, 'the partially fixed route still fails the check');
+    assert.equal(typeof before.evidence.measure.value, 'number');
+    assert.equal(before.evidence.measure.limit, row.limit);
+    assert.ok(Math.abs(before.evidence.measure.value - row.value) < 1e-3, `${before.evidence.measure.value} ≈ ${row.value}`);
+    assert.equal(occurrences(asFinding(after)), occurrences(asFinding(before)));
+    assert.ok(excess(asFinding(after)) < excess(asFinding(before)), `excess ${excess(asFinding(after))} < ${excess(asFinding(before))}`);
+    assert.ok(excess(asFinding(after)) > 0);
+  });
+}
+
+test('block_wrapper_heavy measures groups per leaf against the 1.1 threshold', () => {
+  const found = finding('block_wrapper_heavy', page(10, 2, 20));
+  assert.equal(found.evidence.measure.value, found.evidence.groups / found.evidence.leaves);
+  assert.ok(found.evidence.measure.value > 1.1);
+});
+
+test('editor_list_view records depth and group share in its evidence and message', () => {
+  const failure = listViewFailure(page(14, 5));
+  assert.equal(failure.evidence.depth, 14);
+  assert.equal(failure.evidence.block_depth, 15);
+  assert.equal(failure.evidence.group_share, 0.7);
+  assert.match(failure.message, /depth 14 \(limit 8\), group share 0\.7 \(limit 0\.5\)/);
+});
+
+test('the thresholds are unchanged: shallow or group-light routes do not fail', () => {
+  assert.equal(listViewFailure(page(8, 0)), null, 'eight group levels is at the limit');
+  assert.equal(listViewFailure(page(14, 15)), null, 'half groups or fewer passes');
+  assert.equal(listViewFailure([]), null);
+  assert.equal(finding('block_nesting_deep', page(9, 20)), null, 'depth 10 is at the limit');
+});
+
+// authoring_parity title landmark (SSI#3703, f32b40b4c78b): WordPress stored
+// "Terms & Conditions" as "Terms-Conditions" while the heading reads
+// "Terms &amp; Conditions"; the heading is still the post title.
+test('authoring_parity counts a heading as the title when its words match the stored title', async (t) => {
+  const { authoringParityExpression } = await import('../../../lib/authoring-parity.mjs');
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const cases = [
+      ['Terms-Conditions', 'Terms &amp;amp; Conditions', 1],
+      ['Terms-Conditions', 'Terms &amp; Conditions', 1],
+      ['About', 'About Elijah Louis', 0],
+    ];
+    for (const [title, heading, expected] of cases) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      let recorded;
+      await page.route('http://parity.test/**', async (route) => {
+        const request = route.request();
+        if (request.method() === 'POST') {
+          const { operation, evidence } = JSON.parse(request.postData());
+          if (operation === 'record') recorded = evidence;
+          const values = { list: { posts: [{ id: 1, type: 'page', url: 'http://parity.test/imported', title }], terms: [] }, create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' } };
+          return route.fulfill({ json: values[operation] ?? true });
+        }
+        const probe = request.url().endsWith('/probe');
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><main><h1>${probe ? 'Authoring parity probe' : heading}</h1><div class="entry-content"><p>Body</p></div></main>` });
+      });
+      await page.goto('http://parity.test/endpoint');
+      await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+      assert.equal(recorded[0].landmarks.imported.title, expected, `${title} / ${heading}`);
+      assert.equal(recorded[0].differences.includes('title'), expected !== 1, `${title} / ${heading}`);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+// authoring_parity content column (SSI#3749): a header can carry a drawer
+// whose root is a <main> element (a collapsed side cart). That drawer is
+// header chrome, not the page's main content: the imported page's body column
+// is measured from the page, the same as on a probe whose header has no drawer.
+test('authoring_parity measures the content column outside a <main> drawer inside the header', async (t) => {
+  const { authoringParityExpression } = await import('../../../lib/authoring-parity.mjs');
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  const drawer = '<main class="drawer" style="position:fixed;top:0;right:0;width:0;height:0;overflow:hidden"><p>Your cart is empty.</p></main>';
+  const document = withDrawer => `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><body style="margin:0"><div class="wp-site-blocks"><header><nav>Menu</nav>${withDrawer ? drawer : ''}</header><div class="entry-content" style="margin-left:240px;width:960px"><p>Body text in the page column.</p></div><footer><p>Footer</p></footer></div></body>`;
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    let recorded;
+    await page.route('http://parity.test/**', async (route) => {
+      const request = route.request();
+      if (request.method() === 'POST') {
+        const { operation, evidence } = JSON.parse(request.postData());
+        if (operation === 'record') recorded = evidence;
+        const values = { list: { posts: [{ id: 1, type: 'page', url: 'http://parity.test/imported', title: 'Imported' }], terms: [] }, create: { url: 'http://parity.test/probe', title: 'Authoring parity probe' } };
+        return route.fulfill({ json: values[operation] ?? true });
+      }
+      return route.fulfill({ contentType: 'text/html', body: document(request.url().endsWith('/imported')) });
+    });
+    await page.goto('http://parity.test/endpoint');
+    await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+    const { imported, new_post: probe } = recorded[0].landmarks;
+    assert.deepEqual([imported.contentLeft, imported.contentWidth], [240, 960], 'the imported column is measured from the page, not the header drawer');
+    assert.deepEqual([probe.contentLeft, probe.contentWidth], [240, 960]);
+    assert.equal(recorded[0].pass, true, JSON.stringify(recorded[0].differences));
+  } finally { await browser.close(); }
+});

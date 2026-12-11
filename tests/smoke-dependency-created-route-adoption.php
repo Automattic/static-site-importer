@@ -229,6 +229,8 @@ function absint( mixed $value ): int { return abs( (int) $value ); }
 function wp_generate_uuid4(): string { return sprintf( '%08x-%04x-%04x-%04x-%012x', mt_rand(), mt_rand( 0, 0xffff ), mt_rand( 0, 0xffff ), mt_rand( 0, 0xffff ), mt_rand() ); }
 function wp_parse_args( $args, array $defaults = array() ): array { return array_merge( $defaults, (array) $args ); }
 function current_time( string $type ): string { unset( $type ); return gmdate( 'Y-m-d H:i:s' ); }
+function wp_defer_term_counting( bool $defer ): void {}
+function wp_defer_comment_counting( bool $defer ): void {}
 function do_action( string $hook, mixed ...$args ): void { unset( $hook, $args ); }
 function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): void { unset( $hook, $callback, $priority, $accepted_args ); }
 function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): void { unset( $hook, $callback, $priority, $accepted_args ); }
@@ -257,7 +259,6 @@ function ssi_test_dependency_adapter(): array {
 	return array(
 		'id'                    => 'ssi_checkout_fixture',
 		'capability'            => 'checkout_fixture_dependency',
-		'rollback_contract_id'  => 'checkout-fixture/dependency',
 		'materialization_stage' => 'before_pages',
 		'dependencies'          => array(
 			array(
@@ -305,12 +306,9 @@ class Static_Site_Importer_Plugin_Materializer {
 
 $GLOBALS['ssi_resume_evidence'] = null;
 
-class Static_Site_Importer_WordPress_Site_Plan_Materializer {
-	public const RECEIPT_SCHEMA = 'static-site-importer/materialization-receipt/v2';
-
-	/** @return array<string,mixed> */
-	public static function prepare_for_materialization( array $plan, array $args ): array {
-		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
+class Static_Site_Importer_Current_Site_Capabilities {
+	public static function check_plan( array $prepared ): bool {
+		$args = $prepared['args'];
 		if ( 'resume' === ( $args['runtime_lifecycle_phase'] ?? '' ) ) {
 			$GLOBALS['ssi_resume_evidence'] = array(
 				'captured_dependency_created_post_ids' => array_key_exists( 'dependency_created_post_ids', $args ) ? array_map( 'intval', (array) $args['dependency_created_post_ids'] ) : null,
@@ -319,76 +317,24 @@ class Static_Site_Importer_WordPress_Site_Plan_Materializer {
 				'status'                               => (string) ( $prepared['status'] ?? '' ),
 				'failure_reason'                       => (string) ( $prepared['errors'][0]['code'] ?? $prepared['failure_reason'] ?? ( is_array( $prepared['receipt'] ?? null ) ? ( $prepared['receipt']['errors'][0]['code'] ?? '' ) : '' ) ),
 			);
-			if ( 'prepared' === ( $prepared['status'] ?? '' ) ) {
-				return array(
-					'status'  => 'failed',
-					'receipt' => array(
-						'failure_reason' => 'ssi_test_stop',
-						'errors'         => array( array( 'code' => 'ssi_test_stop', 'message' => 'stop before materialization' ) ),
-					),
-				);
-			}
+			throw new RuntimeException( 'ssi_test_stop' );
 		}
-		return $prepared;
-	}
-
-	/** @return array<string,mixed> */
-	public static function prepare( array $plan, array $args = array() ): array {
-		return Static_Site_Importer_Site_Plan_Preparation::prepare( $plan, $args );
-	}
-
-	public static function materialize_runtime_dependencies( array $lifecycle, array $args ) {
-		return Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( $lifecycle, $args );
-	}
-
-	public static function commit_receipt( array &$receipt ): void {
-		unset( $receipt );
-	}
-
-	/** @return array<string,mixed> */
-	public static function rollback_receipt( array $receipt, string $reason ): array {
-		$receipt['failure_reason'] = $reason;
-		return $receipt;
-	}
-
-	public static function safe_external_report_destination( mixed $path ): bool {
-		unset( $path );
 		return true;
 	}
-
-	public static function prepared_resolved_projection_hash( array $projection ): string {
-		return hash( 'sha256', (string) json_encode( $projection ) );
-	}
-
-	/** @return array<string,mixed> */
-	public static function admit_prepared( array $prepared ): array {
-		return Static_Site_Importer_Site_Plan_Preparation::admit_prepared( $prepared );
-	}
-
-	/** @return array<string,mixed> */
-	public static function materialize_prepared( array $prepared ): array {
-		throw new RuntimeException( 'materialize_prepared must not run in this harness' );
-	}
-
-	public static function materialize_prepared_lifecycle( array $prepared, array $lifecycle, mixed $companion_payload, array $gutenberg_gaps, array $theme_materialization ): array {
-		unset( $prepared, $lifecycle, $companion_payload, $gutenberg_gaps, $theme_materialization );
-		throw new RuntimeException( 'materialize_prepared_lifecycle must not run in this harness' );
-	}
-
-	public static function journal_receipt_file( array &$receipt, string $path ): void {
-		unset( $receipt, $path );
-	}
-
-	public static function journal_receipt_post( array &$receipt, int $id ): void {
-		unset( $receipt, $id );
-	}
 }
+
 
 // ---------------------------------------------------------------------------
 // Load the real production code under test.
 // ---------------------------------------------------------------------------
 
 $includes = ABSPATH . 'includes/';
+require_once __DIR__ . '/support/wordpress-block-registry.inc';
+WP_Block_Type_Registry::get_instance()->register( 'core/heading', array() );
+WP_Block_Type_Registry::get_instance()->register( 'core/paragraph', array() );
+WP_Block_Type_Registry::get_instance()->register( 'core/post-content', array() );
+WP_Block_Type_Registry::get_instance()->register( 'core/group', array() );
+WP_Block_Type_Registry::get_instance()->register( 'core/template-part', array() );
 require_once ABSPATH . 'vendor/autoload.php';
 require_once $includes . 'class-static-site-importer-theme-generator.php';
 require_once $includes . 'class-static-site-importer-entity-materializer-registry.php';
@@ -435,6 +381,7 @@ if ( '--resume-child' === ( $argv[1] ?? '' ) ) {
 	$root   = (string) $argv[3];
 	$GLOBALS['ssi_theme_root'] = $root . '/themes';
 	ssi_store_replace( (array) json_decode( (string) file_get_contents( (string) $argv[4] ), true ) );
+	try {
 	$result = Static_Site_Importer_Theme_Generator::import_website_artifact(
 		ssi_test_artifact(),
 		array(
@@ -450,6 +397,13 @@ if ( '--resume-child' === ( $argv[1] ?? '' ) ) {
 			'runtime_lifecycle_checkpoint'    => $handle,
 		)
 	);
+	} catch ( RuntimeException $error ) {
+		if ( 'ssi_test_stop' !== $error->getMessage() ) {
+			throw $error;
+		}
+		$result = null;
+	}
+
 	if ( null !== $GLOBALS['ssi_resume_evidence'] ) {
 		file_put_contents( (string) $argv[5], (string) json_encode( $GLOBALS['ssi_resume_evidence'] ) );
 	}

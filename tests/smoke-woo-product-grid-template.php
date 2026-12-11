@@ -18,6 +18,7 @@
  */
 
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
+require_once ABSPATH . 'vendor/autoload.php';
 if ( ! defined( 'OBJECT' ) ) {
 	define( 'OBJECT', 'OBJECT' );
 }
@@ -70,9 +71,10 @@ function get_page_by_path( string $slug ): ?WP_Post {
 	return isset( $GLOBALS['ssi_test_products'][ $slug ] ) ? new WP_Post( $GLOBALS['ssi_test_products'][ $slug ] ) : null;
 }
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
 
 $failures   = array();
@@ -107,6 +109,10 @@ $controls = static fn( string $id, int $occurrence ): array => array(
 $grid     = array(
 	'source_path'   => 'shop.html',
 	'selector'      => 'main > div:nth-of-type(1)',
+	'collection_layout' => array(
+		'wrapper_display' => 'contents',
+		'wrapper_classes' => \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingQueryPresentation::COLLECTION_WRAPPERS,
+	),
 	'item_template' => array(
 		'schema'       => 'generic/collection-item-template/v1',
 		'block_markup' => $alpha,
@@ -222,7 +228,7 @@ $lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lif
 $assert( ! is_wp_error( $lifecycle ) && 1 === count( $lifecycle['entities'][ $grid_id ]['manifest']['product_grids'] ?? array() ), 'grid-declaration-plans-and-validates', is_wp_error( $lifecycle ) ? $lifecycle->get_error_message() . ' ' . wp_json_encode( $lifecycle->get_error_data() ) : '' );
 
 // --- 2. The grid supersedes the card controls inside it, not the one outside.
-$adopted  = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $lifecycle, $plan, array() );
+$adopted  = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $lifecycle, $plan, array() );
 $products = $adopted['entities'][ $prod_id ]['manifest']['products'] ?? array();
 $assert( array( 2 ) === array_column( $products[0]['bindings'] ?? array(), 'occurrence' ), 'control-inside-the-grid-is-superseded-and-the-outside-one-kept', (string) wp_json_encode( $products[0]['bindings'] ?? null ) );
 $assert( array() === ( $products[1]['bindings'] ?? null ), 'every-card-control-inside-the-grid-is-superseded' );
@@ -238,7 +244,7 @@ $assert( array( '[data-shop-grid]' ) === ( $record['superseded_runtime_selectors
 $outer = parse_blocks( $markup )[0] ?? array();
 $assert( 'core/group' === ( $outer['blockName'] ?? '' ) && 'grid' === ( $outer['attrs']['className'] ?? '' ) && ! str_contains( (string) $outer['innerContent'][0], 'data-shop-grid' ) && ! isset( $outer['attrs']['metadata']['attributes']['data-shop-grid'] ), 'grid-element-keeps-its-design-without-the-script-hook', (string) wp_json_encode( $outer['attrs'] ?? null ) . ' ' . ( $outer['innerContent'][0] ?? '' ) );
 $loop = $outer['innerBlocks'][0] ?? array();
-$assert( 'woocommerce/product-collection' === ( $loop['blockName'] ?? '' ) && array( 11, 12 ) === ( $loop['attrs']['query']['woocommerceHandPickedProducts'] ?? null ) && 'ssi-item-template-loop' === ( $loop['attrs']['className'] ?? '' ) && ! str_contains( $markup, 'ssi-commerce-control' ), 'loop-hand-picks-the-grid-products-in-source-order', (string) wp_json_encode( $loop['attrs'] ?? null ) );
+$assert( 'woocommerce/product-collection' === ( $loop['blockName'] ?? '' ) && array( 11, 12 ) === ( $loop['attrs']['query']['woocommerceHandPickedProducts'] ?? null ) && 'blocks-engine-collection-transport' === ( $loop['attrs']['className'] ?? '' ) && ! str_contains( $markup, 'ssi-commerce-control' ), 'loop-hand-picks-the-grid-products-in-source-order', (string) wp_json_encode( $loop['attrs'] ?? null ) );
 $template = $loop['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $names    = array_column( $template['innerBlocks'] ?? array(), 'blockName' );
 $assert( 'woocommerce/product-template' === ( $loop['innerBlocks'][0]['blockName'] ?? '' ) && 'card' === ( $template['attrs']['className'] ?? '' ) && ! isset( $template['attrs']['metadata']['name'] ), 'product-template-is-the-source-card', (string) wp_json_encode( $template['attrs'] ?? null ) );
@@ -291,7 +297,7 @@ $assert( '<p>x</p>' === Static_Site_Importer_Product_Grid_Runtime::render_slot( 
 $class_hook = $plan;
 $class_hook['runtime_declarations'][2]['payload']['entities'][0]['bindings'][0]['superseded_runtime_selectors'] = array( '.grid' );
 $kept = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $class_hook, array() );
-$kept = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $kept, $class_hook, array() );
+$kept = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $kept, $class_hook, array() );
 $assert( array() === $kept['entities'][ $grid_id ]['manifest']['product_grids'] && 2 === count( $kept['entities'][ $prod_id ]['manifest']['products'][0]['bindings'] ), 'class-hooked-grid-adopts-nothing-and-keeps-card-controls' );
 
 // --- 6. A server-rendered grid has no script hook to retire, so it validates
@@ -301,25 +307,24 @@ $neutral = $plan;
 unset( $neutral['runtime_declarations'][2]['payload']['entities'][0]['bindings'][0]['superseded_runtime_selectors'] );
 $neutral_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $neutral, array() );
 $assert( ! is_wp_error( $neutral_lifecycle ) && 1 === count( $neutral_lifecycle['entities'][ $grid_id ]['manifest']['product_grids'] ?? array() ), 'scriptless-grid-declaration-validates', is_wp_error( $neutral_lifecycle ) ? $neutral_lifecycle->get_error_message() : '' );
-$neutral_kept = Static_Site_Importer_Entity_Materializer_Registry::with_adopted_product_regions( $neutral_lifecycle, $neutral, array() );
+$neutral_kept = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $neutral_lifecycle, $neutral, array() );
 $assert( 1 === count( $neutral_kept['entities'][ $grid_id ]['manifest']['product_grids'] ) && 1 === count( $neutral_kept['entities'][ $prod_id ]['manifest']['products'][0]['bindings'] ) && 0 === count( $neutral_kept['entities'][ $prod_id ]['manifest']['products'][1]['bindings'] ), 'scriptless-grid-is-adopted-and-supersedes-in-grid-controls' );
 
 // --- 7. The validator requires an item template and one grid anchor.
 $untemplated = $grid;
 unset( $untemplated['item_template'] );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_product_grids_manifest( array( 'product_grids' => array( $untemplated, $grid ) ) );
+$validated = Static_Site_Importer_Commerce_Manifest_Validator::validate_product_grids_manifest( array( 'product_grids' => array( $untemplated, $grid ) ) );
 $assert( 1 === count( $validated['product_grids'] ) && '$.product_grids[0]' === ( $validated['errors'][0]['path'] ?? '' ), 'validator-rejects-a-grid-without-an-item-template', (string) wp_json_encode( $validated['errors'] ) );
 
 // Source aspect-ratio boxes must survive WooCommerce's inserted image link.
 $image = $template['innerBlocks'][5] ?? array();
-$assert( 'card-img' === ( $image['attrs']['className'] ?? '' ) && true === ( $image['attrs']['isLink'] ?? false ), 'imported-image-keeps-source-box-and-native-link' );
+$assert( 'card-img ssi-item-template-card' === ( $image['attrs']['className'] ?? '' ) && true === ( $image['attrs']['isLink'] ?? false ), 'imported-image-keeps-source-box-and-native-link' );
 $css = Static_Site_Importer_Product_Grid_Runtime::layout_css();
-$assert( str_contains( $css, '.ssi-item-template-card.ssi-item-template-card .wc-block-components-product-image > a{display:block;width:100%;height:100%;}' ), 'image-link-fills-box-only-in-imported-cards' );
+$assert( str_contains( $css, '.ssi-item-template-card.ssi-item-template-card.wc-block-components-product-image > a{display:block;width:100%;height:100%;}' ), 'image-link-fills-box-only-in-imported-cards' );
 
 // The browser regression consumes this real materialized grid and runtime CSS.
 if ( in_array( '--image-browser-fixture', $argv, true ) && empty( $failures ) ) {
 	echo wp_json_encode( array(
-		'cardClass' => Static_Site_Importer_Product_Grid_Runtime::CARD_CLASS,
 		'imageClass' => $image['attrs']['className'],
 		'css' => '.card-img{width:279px;aspect-ratio:4/5}.card-img img{width:100%;height:100%;object-fit:cover}' . $css,
 	) );

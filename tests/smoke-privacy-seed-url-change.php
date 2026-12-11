@@ -1,10 +1,13 @@
 <?php
 /** Regressions for #2619 and #2986: reuse the moved site's seed with the planned status. */
-define( 'SSI_PLAN_HARNESS_ONLY', true );
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 function __( string $text ): string { return $text; }
 function get_comment( int $id ): mixed { return null; }
+function current_user_can( string $capability, int $post_id = 0 ): bool {
+	return 'read_post' !== $capability || ( 3 === $post_id && $GLOBALS['ssi_smoke_read_policy'] );
+}
+$GLOBALS['ssi_smoke_read_policy'] = true;
 class WP_Privacy_Policy_Content {
 	public static function get_default_content(): string {
 		return '<!-- wp:paragraph --><p>Our website address is: ' . get_option( 'home' ) . '.</p><!-- /wp:paragraph -->';
@@ -38,7 +41,7 @@ foreach ( array( false, true ) as $edited ) {
 	if ( $edited ) {
 		$GLOBALS['ssi_plan_posts'][3]['post_content'] .= ' My own policy.';
 	}
-	$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'privacy-seed-regression', 'overwrite' => false ) );
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-seed-regression', 'overwrite' => false ) );
 	if ( $edited ) {
 		$error = $receipt['errors'][0] ?? array();
 		$assert( 'post_conflict' === ( $error['code'] ?? '' ), 'Edited policy must conflict' );
@@ -64,12 +67,26 @@ foreach ( array( false, true ) as $edited ) {
 	}
 	$assert( 'https://moved.test' === get_option( 'home' ), 'Install-home filter must not leak' );
 }
+// Without read access, the same route stays blocked but the occupant is hidden.
+$GLOBALS['ssi_smoke_read_policy'] = false;
+$hidden_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-seed-regression', 'overwrite' => false ) );
+$hidden_error   = $hidden_receipt['errors'][0] ?? array();
+$assert( 'post_conflict' === ( $hidden_error['code'] ?? '' ) && 'Route /privacy-policy is occupied.' === ( $hidden_error['message'] ?? '' ), 'Unreadable occupant must still block the route with a generic message: ' . wp_json_encode( $hidden_error ) );
+$hidden_diagnostics = array_filter( $hidden_receipt['diagnostics'], static fn ( array $row ): bool => 'post_conflict' === ( $row['reason_code'] ?? '' ) && isset( $row['route'] ) );
+$assert( ! empty( $hidden_diagnostics ), 'Unreadable occupant must still produce a route conflict diagnostic' );
+foreach ( $hidden_diagnostics as $diagnostic ) {
+	$assert( array( 'reason_code' => 'post_conflict', 'route' => '/privacy-policy' ) === $diagnostic, 'Unreadable occupant details must be omitted from conflict diagnostics' );
+}
+$hidden_rows = array_column( $hidden_receipt['plan']['pages'], null, 'source_path' );
+$hidden_page = $hidden_rows['privacy-policy/index.html'];
+$assert( 'conflict' === $hidden_page['action'] && ! isset( $hidden_page['occupying_post'] ) && ! empty( $hidden_page['suggested_slug'] ), 'Unreadable occupant must be omitted from page choices without suppressing the alternative slug' );
+
 // Overwriting an owner's existing policy must not publish their draft.
 $GLOBALS['ssi_plan_posts'] = array( 3 => array_replace( $seed, array( 'post_content' => 'An owner-authored policy.' ) ) );
 $GLOBALS['ssi_plan_meta'] = array( 3 => array( '_wp_page_template' => 'default' ) );
 $GLOBALS['ssi_plan_options']['fresh_site'] = '1';
 $GLOBALS['ssi_plan_options']['wp_page_for_privacy_policy'] = 3;
-$existing_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'privacy-existing-draft', 'overwrite' => true ) );
+$existing_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-existing-draft', 'overwrite' => true ) );
 $assert( 'completed' === $existing_receipt['status'], 'Explicit overwrite of an existing policy must complete' );
 $assert( 3 === ( $existing_receipt['completed']['pages']['privacy-policy/index.html'] ?? null ), 'Existing policy overwrite must reuse its post' );
 $assert( 'draft' === $GLOBALS['ssi_plan_posts'][3]['post_status'], 'Existing owner-authored drafts must retain their status' );
@@ -79,7 +96,7 @@ $GLOBALS['ssi_plan_posts'] = array( 3 => $seed );
 $GLOBALS['ssi_plan_meta'] = array( 3 => array( '_wp_page_template' => 'default' ) );
 $GLOBALS['ssi_plan_options']['fresh_site'] = '1';
 $GLOBALS['ssi_plan_options']['wp_page_for_privacy_policy'] = 3;
-$draft_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array( 'slug' => 'privacy-seed-draft', 'overwrite' => false, 'post_status' => 'draft' ) );
+$draft_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => 'privacy-seed-draft', 'overwrite' => false, 'post_status' => 'draft' ) );
 $assert( 'completed' === $draft_receipt['status'], 'Explicit draft import must complete' );
 $assert( 3 === ( $draft_receipt['completed']['pages']['privacy-policy/index.html'] ?? null ), 'Explicit draft import must reuse the seed' );
 $assert( 'draft' === $GLOBALS['ssi_plan_posts'][3]['post_status'], 'Explicit import status must override the planned publish status' );

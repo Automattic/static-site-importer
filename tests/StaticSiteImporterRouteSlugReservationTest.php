@@ -54,7 +54,6 @@ class StaticSiteImporterRouteSlugReservationTest extends WP_UnitTestCase {
 					'capability'           => 'shop',
 					'provider'             => 'route-fixture-shop',
 					'entity_collection'    => 'products',
-					'rollback_contract_id' => 'test/route-fixture-shop/v1',
 					'validator'            => static fn( array $manifest ): array => array(
 						'products' => $manifest['products'] ?? array(),
 						'errors'   => array(),
@@ -126,10 +125,9 @@ class StaticSiteImporterRouteSlugReservationTest extends WP_UnitTestCase {
 		$result     = Static_Site_Importer_Theme_Generator::import_website_artifact(
 			$artifact,
 			array(
-				'slug'          => $this->slug,
-				'name'          => 'Route slug fixture',
-				'activate'      => false,
-				'seed_entities' => true,
+				'slug'     => $this->slug,
+				'name'     => 'Route slug fixture',
+				'activate' => false,
 			)
 		);
 

@@ -38,7 +38,7 @@ function wp_kses_post( string $value ): string {
 function post_type_exists( string $type ): bool {
 	return 'product' === $type; }
 function taxonomy_exists( string $taxonomy ): bool {
-	return 'product_cat' === $taxonomy || isset( $GLOBALS['taxonomies'][ $taxonomy ] ); }
+	return in_array( $taxonomy, array( 'product_cat', 'product_tag' ), true ) || isset( $GLOBALS['taxonomies'][ $taxonomy ] ); }
 function register_taxonomy( string $taxonomy ): void {
 	$GLOBALS['taxonomies'][ $taxonomy ] = true; }
 function get_page_by_path( string $slug, mixed $output = OBJECT, string $post_type = 'post' ): ?WP_Post {
@@ -48,8 +48,11 @@ function get_page_by_path( string $slug, mixed $output = OBJECT, string $post_ty
 	return isset( $GLOBALS['products_by_slug'][ $slug ] ) ? new WP_Post( $GLOBALS['products_by_slug'][ $slug ], 'product' ) : null; }
 function get_post( int $id ): ?array {
 	return $GLOBALS['products'][ $id ] ?? null; }
-function get_post_meta( int $id ): array {
-	return $GLOBALS['meta'][ $id ] ?? array(); }
+function get_post_stati(): array { return array( 'publish' ); }
+function get_post_meta( int $id, string $key = '', bool $single = false ): mixed {
+	$meta = $GLOBALS['meta'][ $id ] ?? array();
+	return '' === $key ? $meta : ( $single ? ( $meta[ $key ][0] ?? '' ) : ( $meta[ $key ] ?? array() ) );
+}
 function delete_post_meta( int $id, string $key ): void {
 	unset( $GLOBALS['meta'][ $id ][ $key ] ); }
 function maybe_unserialize( mixed $value ): mixed {
@@ -110,7 +113,7 @@ function wp_set_object_terms( int $id, array $terms, string $taxonomy = 'product
 	}
 	return $terms; }
 function get_option( string $name, mixed $fallback = false ): mixed {
-	return $fallback; }
+	return $GLOBALS['woo_test_options'][ $name ] ?? $fallback; }
 function add_option(): bool {
 	return true; }
 function delete_option(): bool {
@@ -185,7 +188,8 @@ class WC_Product_Simple {
 function wc_get_product( int $id ): WC_Product_Simple {
 	return new WC_Product_Simple( $id ); }
 
-require dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once __DIR__ . '/support/plain-text-sanitizer.inc';
+require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 
 $assert = static function ( bool $condition, string $label, mixed $detail = null ): void {
 	if ( ! $condition ) {
@@ -280,6 +284,10 @@ $GLOBALS['attributes'][1]            = array(
 );
 $GLOBALS['taxonomies']['pa_season']  = true;
 $GLOBALS['next_attribute_id']        = 1;
+if ( ! function_exists( 'get_posts' ) ) {
+	function get_posts(): array { return array(); }
+}
+$GLOBALS['meta'][7][ Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY ] = array( '1' );
 $GLOBALS['products'][7]              = array(
 	'ID'        => 7,
 	'post_name' => 'fern',

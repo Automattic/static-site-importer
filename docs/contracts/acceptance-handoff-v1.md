@@ -3,7 +3,7 @@
 `static-site-importer/acceptance-handoff/v1` is a source-neutral, portable root
 for corpus quality admission. Every artifact is copied below the root and exposed
 only through a relative SHA-256 reference. The contract is implemented by
-`lib/fixture-matrix/acceptance-handoff.mjs` and its JSON schema is adjacent.
+`lab/fixture-matrix/acceptance-handoff.mjs` and its JSON schema is adjacent.
 
 The producer records supplied input identity, compiler identity, a
 `blocks-engine/wordpress-site-plan/v3` (v2 is still accepted), terminal materialization receipt and
@@ -32,6 +32,17 @@ Clusters are post type × actual served template, plus taxonomy × served archiv
 template. Pages are included. Template identity is observed on the frontend,
 not inferred from an empty `_wp_page_template` assignment.
 
+Some siblings are outside what a newly authored item can reach. A static front
+page served through `front-page` is skipped. A page WooCommerce serves by ID
+(`woocommerce_shop_page_id`, `woocommerce_cart_page_id`,
+`woocommerce_checkout_page_id`, `woocommerce_myaccount_page_id`) is recorded as
+`{cluster, sibling, sibling_template, status: "not_applicable", reason:
+{woocommerce_page}}` (schema `authoringNotApplicable`) and not compared. Such
+a page does not claim its cluster, so an ordinary page with the same template
+is still probed. At least one cluster must be compared. Landmarks that reflect
+a post type's data rather than its authoring are ignored for that type and
+named in the row's `data_dependent`: a product's `comments` are its reviews.
+
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh
 term archives are probed with a temporary term and published item. A temporary
@@ -44,7 +55,7 @@ headers/footers do not count. Missing evidence produces
 `authoring_parity_evidence_missing`; invalid or failing evidence produces
 `authoring_parity_failed`. Consumers recompute landmark verdicts.
 
-Run `node tools/import-loop/authoring-parity.mjs <site-path> [wp-cli]` against a
+Run `node lab/import-loop/authoring-parity.mjs <site-path> [wp-cli]` against a
 disposable import to collect the array. The import loop records it as
 `authoring_parity_evidence`, and matrix intake preserves that field for the
 handoff. Solved-site verification and fixture promotion both require passing

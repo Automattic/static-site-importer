@@ -10,9 +10,9 @@ $autoload = require $root . '/vendor/autoload.php';
 $autoload->setPsr4('Automattic\\BlocksEngine\\PhpTransformer\\', $compiler . '/src');
 if (!str_starts_with((new ReflectionClass(Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\NativeGetFormBlockBuilder::class))->getFileName(), $compiler . '/src/')) throw new RuntimeException('Paired test did not load the declared owning compiler.');
 require_once ABSPATH . 'wp-content/plugins/jetpack/jetpack.php';
-require_once $root . '/includes/class-static-site-importer-form-seeder.php';
+require_once $root . '/includes/integrations/jetpack/module.php';
 require_once $root . '/includes/class-static-site-importer-entity-materializer-registry.php';
-Static_Site_Importer_Form_Seeder::register_runtime_bootstrap();
+Static_Site_Importer_Jetpack_Forms_Runtime::register();
 Static_Site_Importer_Provider_Form_Runtime_V1::register();
 $ready = Static_Site_Importer_Jetpack_Forms_Runtime::prepare_jetpack_forms_runtime();
 if (is_wp_error($ready)) throw new RuntimeException($ready->get_error_message());
@@ -32,7 +32,7 @@ foreach ($fixture['forms'] as $name => $form_html) {
     $row = null;
     if ($entities) {
         $entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html($entities, $result['source_reports']['wordpress_site_plan']);
-        $validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest(array('forms' => $entities));
+        $validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest(array('forms' => $entities));
         if (is_wp_error($validated)) throw new RuntimeException($validated->get_error_message());
         $row = Static_Site_Importer_Form_Seeder::seed(array('forms' => $validated['forms']))['forms'][0];
         if (empty($row['runtime_mapped'])) throw new RuntimeException('Provider declined neutral ' . $name . ': ' . wp_json_encode(array('receipt' => $row['computed_layout_receipt']['losses'] ?? array(), 'overlay' => $row['provider_layout_overlay_css'] ?? array(), 'decision' => $row['mapping_decision'] ?? null)));

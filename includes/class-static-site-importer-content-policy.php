@@ -13,7 +13,13 @@ if ( ! class_exists( 'Static_Site_Importer_Runtime_Capabilities' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-runtime-capabilities.php';
 	require_once __DIR__ . '/class-static-site-importer-url-fetcher.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Inert_Asset_Policy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+}
 
+/**
+ * @phpstan-import-type Preview_Evidence from Static_Site_Importer_Theme_Screenshot
+ */
 final class Static_Site_Importer_Content_Policy {
 	/** Files that can be copied from an untrusted static-site artifact. */
 	private const STATIC_EXTENSIONS = array(
@@ -61,14 +67,19 @@ final class Static_Site_Importer_Content_Policy {
 		'rtf',
 	);
 
-	/** Static formats whose source bytes are inspected for server-side code. */
+	/** Static formats treated as text during import. */
 	private const TEXTUAL_EXTENSIONS = array( 'html', 'htm', 'css', 'js', 'mjs', 'json', 'webmanifest', 'map', 'xml', 'txt', 'md', 'markdown', 'svg' );
 
 	/** Assets that a compiler may carry into a generated companion plugin. */
 	private const COMPANION_ASSET_EXTENSIONS = array( 'js', 'mjs', 'css', 'json', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'cur', 'woff', 'woff2', 'ttf', 'otf', 'eot' );
 
-	/** Root-level Netlify `_redirects` manifests are bounded import metadata, not pages. */
-	public const REDIRECTS_MANIFEST_MAX_BYTES = 65536;
+	/**
+	 * Root-level Netlify `_redirects` manifests are bounded import metadata, not pages.
+	 *
+	 * Rules are parsed and validated one line at a time, so the bound only caps
+	 * memory: 2 MiB holds tens of thousands of rules (a 3000-tag blog is ~350 KB).
+	 */
+	public const REDIRECTS_MANIFEST_MAX_BYTES = 2097152;
 
 	/** Portable extensions for downloaded assets whose URL paths carry no filename extension. */
 	private const PORTABLE_CONTENT_TYPE_EXTENSIONS = array(
@@ -108,13 +119,19 @@ final class Static_Site_Importer_Content_Policy {
 	);
 
 	/** Server-rendered page formats: a file with one of these extensions is a page, not an asset. */
-	private const SERVER_PAGE_EXTENSIONS = array( 'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'asp', 'aspx', 'jsp', 'jspx', 'cfm', 'cgi', 'shtml' );
+	private const SERVER_PAGE_EXTENSIONS = array( 'php', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phtml', 'phar', 'pht', 'phps', 'asp', 'aspx', 'jsp', 'jspx', 'cfm', 'cgi', 'shtml' );
 
 	/** Document names a server answers a directory request with; at the site root they are the entrypoint. */
 	private const ENTRY_DOCUMENT_NAMES = array( 'index', 'default', 'home' );
 
 	/** Finding for a non-static asset left out of the import. */
 	public const FILE_SKIPPED = 'static_site_importer_non_static_file_skipped';
+
+	/** Finding for an SVG kept as inert artwork after its active content was removed. */
+	public const SVG_SANITIZED = 'static_site_importer_svg_active_content_removed';
+
+	/** Exclusion reason for a browser-rendered XML document. */
+	public const ACTIVE_MARKUP = 'active_markup_document';
 
 	/** Finding for a non-entry page left out of the import because it is not static content. */
 	public const PAGE_DROPPED = 'static_site_importer_non_static_page_dropped';
@@ -140,10 +157,16 @@ final class Static_Site_Importer_Content_Policy {
 	 *   document) and the root `_redirects` manifest fail closed, because
 	 *   the site cannot be imported without them.
 	 *
+	 * Every file admitted here may be published on the site origin, so no
+	 * admitted file is an active document: an SVG is replaced by its inert
+	 * sanitization (reported with {@see SVG_SANITIZED} when anything active was
+	 * removed) or skipped when it cannot be sanitized, and XML documents are
+	 * skipped. This holds for inline, base64 and reference-backed files.
+	 *
 	 * @param array<string,mixed> $artifact            Website artifact.
 	 * @param object|null         $payload_reader      Canonical source payload reader.
-	 * @param callable|null       $retain_text_payload Optional freeze-boundary consumer of verified textual bytes.
-	 * @return array{artifact:array<string,mixed>,findings:array<int,array<string,mixed>>}|WP_Error
+	 * @param callable|null       $retain_text_payload Optional freeze-boundary consumer of verified referenced bytes.
+	 * @return array{artifact:array<string,mixed>,findings:array<int,array<string,mixed>>,preview_evidence:Preview_Evidence|null}|WP_Error
 	 */
 	public static function admit_artifact( array $artifact, ?object $payload_reader = null, ?callable $retain_text_payload = null ) {
 		$files = $artifact['files'] ?? null;
@@ -160,24 +183,27 @@ final class Static_Site_Importer_Content_Policy {
 			}
 		}
 
-		$admitted = array();
-		$findings = array();
+		$admitted         = array();
+		$findings         = array();
+		$preview_evidence = null;
+		require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
+		$preview_path = Static_Site_Importer_Theme_Screenshot::source_path( $artifact );
 		require_once __DIR__ . '/class-static-site-importer-compiler-limits.php';
-		require_once __DIR__ . '/cli.php';
-		$reports         = static_site_importer_cli_request_bundle_declared_reports( is_array( $artifact['reports'] ?? null ) ? $artifact['reports'] : array() );
+		require_once __DIR__ . '/class-static-site-importer-request-bundle.php';
+		$reports         = Static_Site_Importer_Request_Bundle::declared_reports( is_array( $artifact['reports'] ?? null ) ? $artifact['reports'] : array() );
 		$route_documents = 0;
 		$report_bytes    = 0;
 		foreach ( $files as $file ) {
 			$path = is_array( $file ) && is_scalar( $file['path'] ?? null ) ? (string) $file['path'] : '';
-			if ( static_site_importer_cli_request_bundle_is_declared_report( $path, $reports ) ) {
+			if ( Static_Site_Importer_Request_Bundle::is_declared_report( $path, $reports ) ) {
 				$report_bytes += max( 0, self::declared_bytes( $file ) ?? 0 );
 			} elseif ( preg_match( '/\.html?$/i', $path ) ) {
 				++$route_documents;
 			}
 		}
-		$report_limits = static_site_importer_cli_request_bundle_limits( $route_documents );
+		$report_limits = Static_Site_Importer_Request_Bundle::limits( $route_documents );
 		if ( $report_bytes > $report_limits['max_report_total_bytes'] ) {
-			return static_site_importer_cli_request_bundle_report_total_error( $report_bytes, $report_limits['max_report_total_bytes'] );
+			return Static_Site_Importer_Request_Bundle::report_total_error( $report_bytes, $report_limits['max_report_total_bytes'] );
 		}
 		// Carry the same report contract into normalization, including REST artifacts
 		// whose caller did not supply CLI compiler limits. Preserve other budgets.
@@ -194,7 +220,7 @@ final class Static_Site_Importer_Content_Policy {
 			}
 			$path   = (string) $file['path'];
 			$format = self::source_format( $path );
-			if ( null !== $format && ! Static_Site_Importer_Runtime_Capabilities::supports_source_format( $format ) ) {
+			if ( null !== $format && ! self::has_server_page_extension( $path ) && ! Static_Site_Importer_Runtime_Capabilities::supports_source_format( $format ) ) {
 				// Unsupported source twins are optional when HTML supplies the entry
 				// document. An explicitly declared unsupported entry still fails.
 				if ( self::fails_closed( $path, $entrypoint ) && ( ! $has_html_entry || ( '' !== $entrypoint && self::site_path( $entrypoint ) === self::site_path( $path ) ) ) ) {
@@ -210,12 +236,24 @@ final class Static_Site_Importer_Content_Policy {
 				$findings[] = self::exclusion_finding( $path, 'unsupported_source_format' );
 				continue;
 			}
-			$metrics = array();
-			$reason  = self::exclusion_reason( $file, $path, $payload_reader, $retain_text_payload, static_site_importer_cli_request_bundle_is_declared_report( $path, $reports ), $metrics );
+			$metrics   = array();
+			$sanitized = null;
+			$reason    = self::exclusion_reason( $file, $path, $payload_reader, $retain_text_payload, Static_Site_Importer_Request_Bundle::is_declared_report( $path, $reports ), $metrics, $sanitized );
 			if ( $reason instanceof WP_Error ) {
+				if ( $preview_path === $path && ! self::fails_closed( $path, $entrypoint ) && in_array( $reason->get_error_code(), array( 'static_site_importer_payload_reader_missing', 'static_site_importer_payload_reference_unavailable' ), true ) ) {
+					// Preserve the optional preview diagnostic without passing unchecked bytes downstream.
+					$preview_evidence = Static_Site_Importer_Theme_Screenshot::unavailable_reference_evidence( $path );
+					continue;
+				}
 				return $reason;
 			}
 			if ( '' === $reason ) {
+				if ( null !== $sanitized ) {
+					$file = $sanitized['file'];
+					if ( $sanitized['removed'] ) {
+						$findings[] = self::svg_sanitized_finding( $path );
+					}
+				}
 				$admitted[] = $file;
 				continue;
 			}
@@ -244,8 +282,9 @@ final class Static_Site_Importer_Content_Policy {
 		$artifact['files'] = $admitted;
 
 		return array(
-			'artifact' => $artifact,
-			'findings' => $findings,
+			'artifact'         => $artifact,
+			'findings'         => $findings,
+			'preview_evidence' => $preview_evidence,
 		);
 	}
 
@@ -293,18 +332,19 @@ final class Static_Site_Importer_Content_Policy {
 	/**
 	 * Why a file is left out of the import, or '' when it is admitted.
 	 *
-	 * Textual sources are read once here; admitted referenced bytes go to the
+	 * Static file bytes are checked here; admitted referenced bytes go to the
 	 * freeze-boundary consumer in the same read.
 	 *
 	 * @param array<string,mixed> $file                Artifact file.
 	 * @param string              $path                Artifact path.
 	 * @param object|null         $payload_reader      Canonical source payload reader.
-	 * @param callable|null       $retain_text_payload Optional freeze-boundary consumer of verified textual bytes.
+	 * @param callable|null       $retain_text_payload Optional freeze-boundary consumer of verified referenced bytes.
 	 * @param bool                $declared_report     Whether the artifact declares this path as a capture report.
 	 * @param array<string,mixed> $metrics             Set to the measurements behind an app-shell exclusion.
+	 * @param array|null          $sanitized           Set to the admitted SVG file carrying its sanitized bytes, and whether active content was removed.
 	 * @return string|WP_Error
 	 */
-	private static function exclusion_reason( array $file, string $path, ?object $payload_reader, ?callable $retain_text_payload, bool $declared_report, array &$metrics ) {
+	private static function exclusion_reason( array $file, string $path, ?object $payload_reader, ?callable $retain_text_payload, bool $declared_report, array &$metrics, ?array &$sanitized = null ) {
 		if ( ! self::is_static_path( $path ) ) {
 			return 'non_static_extension';
 		}
@@ -312,11 +352,17 @@ final class Static_Site_Importer_Content_Policy {
 		if ( $redirects ) {
 			$bytes = self::declared_bytes( $file );
 			if ( null !== $bytes && $bytes > self::REDIRECTS_MANIFEST_MAX_BYTES ) {
-				return 'redirects_manifest_too_large';
+				return new WP_Error(
+					'static_site_importer_redirects_manifest_too_large',
+					sprintf( 'Redirects manifest %1$s is %2$d bytes, exceeding the maximum of %3$d bytes.', $path, $bytes, self::REDIRECTS_MANIFEST_MAX_BYTES ),
+					array(
+						'path'        => $path,
+						'reason_code' => 'redirects_manifest_too_large',
+						'bytes'       => $bytes,
+						'max_bytes'   => self::REDIRECTS_MANIFEST_MAX_BYTES,
+					)
+				);
 			}
-		}
-		if ( ! self::is_textual_path( $path ) ) {
-			return '';
 		}
 		$content = self::file_bytes( $file, $payload_reader, $declared_report );
 		if ( $content instanceof WP_Error ) {
@@ -328,6 +374,27 @@ final class Static_Site_Importer_Content_Policy {
 		if ( self::path_contains_server_code( $path, $content ) ) {
 			return 'server_side_code';
 		}
+		if ( ! self::is_textual_path( $path ) ) {
+			return self::retain_reference( $file, $content, $retain_text_payload );
+		}
+		if ( self::is_active_markup_path( $path ) ) {
+			return self::ACTIVE_MARKUP;
+		}
+		if ( Static_Site_Importer_Svg_Sanitizer::is_svg( $path ) ) {
+			$result = Static_Site_Importer_Svg_Sanitizer::inert_document( $content );
+			if ( null === $result['svg'] ) {
+				return $result['reason_code'];
+			}
+			if ( $result['changed'] ) {
+				// Sanitized bytes replace the source inline: a payload
+				// reference would still name the unsanitized bytes.
+				$sanitized = array(
+					'file'    => self::with_sanitized_content( $file, $content, $result['svg'] ),
+					'removed' => true,
+				);
+				return '';
+			}
+		}
 		// Measured with core's HTML API, like the server-code check above.
 		if ( self::is_page_path( $path ) && class_exists( 'WP_HTML_Tag_Processor' ) ) {
 			$diagnostic = Static_Site_Importer_URL_Fetcher::html_source_diagnostic( $content );
@@ -336,8 +403,19 @@ final class Static_Site_Importer_Content_Policy {
 				return self::APP_SHELL;
 			}
 		}
-		if ( null !== $retain_text_payload && ( isset( $file['payload_reference'] ) || isset( $file['payload']['reference'] ) ) ) {
-			$retained = $retain_text_payload( $file, $content );
+		return self::retain_reference( $file, $content, $retain_text_payload );
+	}
+
+	/**
+	 * Retain verified bytes from the same read used to make the admission decision.
+	 *
+	 * @param array<string,mixed> $file           Artifact file.
+	 * @param string              $content        Verified bytes.
+	 * @param callable|null       $retain_payload Freeze-boundary consumer.
+	 */
+	private static function retain_reference( array $file, string $content, ?callable $retain_payload ): string|WP_Error {
+		if ( null !== $retain_payload && ( isset( $file['payload_reference'] ) || isset( $file['payload']['reference'] ) ) ) {
+			$retained = $retain_payload( $file, $content );
 			if ( $retained instanceof WP_Error ) {
 				return $retained;
 			}
@@ -357,8 +435,11 @@ final class Static_Site_Importer_Content_Policy {
 	private static function exclusion_finding( string $path, string $reason, array $metrics = array() ): array {
 		$page    = self::is_page_path( $path );
 		$details = array(
-			'server_side_code' => 'its source contains server-side code',
-			self::APP_SHELL    => 'it only mounts a JavaScript app and has no page content until a browser runs its scripts',
+			'server_side_code'  => 'its source contains server-side code',
+			self::APP_SHELL     => 'it only mounts a JavaScript app and has no page content until a browser runs its scripts',
+			self::ACTIVE_MARKUP => 'a browser would open it as an active document',
+			Static_Site_Importer_Svg_Sanitizer::UNSANITIZABLE => 'it could not be read as SVG artwork, so it could not be made inert',
+			Static_Site_Importer_Svg_Sanitizer::UNAVAILABLE => 'the SVG sanitizer is not available in this runtime',
 		);
 		$detail  = $details[ $reason ] ?? 'it is not static content';
 		$finding = array(
@@ -378,6 +459,70 @@ final class Static_Site_Importer_Content_Policy {
 		}
 
 		return $finding;
+	}
+
+	/**
+	 * The finding for an SVG whose script or other active content was removed.
+	 *
+	 * @param string $path Artifact path.
+	 * @return array<string,mixed>
+	 */
+	private static function svg_sanitized_finding( string $path ): array {
+		return array(
+			'code'        => self::SVG_SANITIZED,
+			'type'        => 'static-site-importer',
+			'severity'    => 'warning',
+			'stage'       => 'content_policy',
+			'source_path' => $path,
+			'path'        => $path,
+			'reason_code' => 'svg_active_content_removed',
+			'message'     => sprintf( 'Removed script and other active content from %s; its artwork imports.', $path ),
+		);
+	}
+
+	/**
+	 * An admitted SVG file carrying sanitized bytes in its original encoding.
+	 *
+	 * A reference-backed file becomes inline text. The source digest stays on
+	 * the file as `sanitized_from_sha256`, so capture records that identify the
+	 * original bytes still find it.
+	 *
+	 * @param array<string,mixed> $file     Artifact file.
+	 * @param string              $original Source bytes.
+	 * @param string              $content  Sanitized bytes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_sanitized_content( array $file, string $original, string $content ): array {
+		$base64 = ! isset( $file['content'] ) && isset( $file['content_base64'] );
+		unset( $file['content'], $file['content_base64'], $file['payload_reference'] );
+		if ( is_array( $file['payload'] ?? null ) && array_key_exists( 'reference', $file['payload'] ) ) {
+			unset( $file['payload'] );
+		}
+		if ( $base64 ) {
+			$file['content_base64'] = base64_encode( $content ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Keeps the declared artifact encoding.
+		} else {
+			$file['content'] = $content;
+			unset( $file['encoding'], $file['binary'] );
+		}
+		if ( array_key_exists( 'bytes', $file ) ) {
+			$file['bytes'] = strlen( $content );
+		}
+		foreach ( array( 'sha256', 'hash' ) as $digest ) {
+			if ( is_string( $file[ $digest ] ?? null ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $file[ $digest ] ) ) {
+				$file[ $digest ] = hash( 'sha256', $content );
+			}
+		}
+		$file['sanitized_from_sha256'] = $file['sanitized_from_sha256'] ?? hash( 'sha256', $original );
+		return $file;
+	}
+
+	/**
+	 * Whether a path names a browser-rendered XML document.
+	 *
+	 * @param string $path Artifact path.
+	 */
+	public static function is_active_markup_path( string $path ): bool {
+		return Static_Site_Importer_Inert_Asset_Policy::is_active_markup_path( $path );
 	}
 
 	/**
@@ -414,7 +559,18 @@ final class Static_Site_Importer_Content_Policy {
 			return true;
 		}
 		$extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
-		return '' !== $extension && in_array( $extension, self::STATIC_EXTENSIONS, true );
+		return in_array( $extension, self::STATIC_EXTENSIONS, true ) && ! self::has_server_page_extension( $path );
+	}
+
+	/**
+	 * Whether any extension segment in a basename names a server page.
+	 *
+	 * @param string $path Artifact or companion asset path.
+	 */
+	private static function has_server_page_extension( string $path ): bool {
+		$basename = basename( str_replace( '\\', '/', $path ) );
+		$segments = explode( '.', strtolower( $basename ) );
+		return array() !== array_intersect( array_slice( $segments, 1 ), self::SERVER_PAGE_EXTENSIONS );
 	}
 
 	public static function is_redirects_manifest_path( string $path ): bool {
@@ -446,15 +602,22 @@ final class Static_Site_Importer_Content_Policy {
 
 	public static function is_companion_asset_path( string $path ): bool {
 		$extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
-		return '' !== $extension && in_array( $extension, self::COMPANION_ASSET_EXTENSIONS, true );
+		return in_array( $extension, self::COMPANION_ASSET_EXTENSIONS, true ) && ! self::has_server_page_extension( $path );
 	}
 
 	public static function contains_server_code( string $content ): bool {
 		return preg_match( '/<\?(?:php|=|[[:space:]])/i', $content ) === 1;
 	}
 
-	/** Only HTML honors inert markup; SVG, JS, CSS, and other sources stay raw. */
+	/** Only HTML honors inert markup; other sources are checked as raw bytes. */
 	public static function path_contains_server_code( string $path, string $content ): bool {
+		if ( ! self::is_textual_path( $path ) ) {
+			// Short openers are common in opaque bytes. Require a source prefix
+			// or a bounded, printable instruction ending in a closing tag.
+			return 1 === preg_match( '/<\?php(?:[ \t\r\n]|\z)/i', $content )
+				|| 1 === preg_match( '/\A[ \t\r\n]*+<\?(?:=|[ \t\r\n])/', $content )
+				|| 1 === preg_match( '/<\?(?:=|[ \t\r\n])[\t\r\n\x20-\x7e]{0,255}\?>/', $content );
+		}
 		if ( ! self::contains_server_code( $content ) ) {
 			return false;
 		}
@@ -497,7 +660,7 @@ final class Static_Site_Importer_Content_Policy {
 	}
 
 	/**
-	 * Read a textual file's bytes, verifying a payload reference against its bounded size and digest.
+	 * Read a file's bytes, verifying a payload reference against its bounded size and digest.
 	 *
 	 * @param array<string,mixed> $file           Artifact file.
 	 * @param object|null         $payload_reader Canonical source payload reader.
@@ -511,23 +674,24 @@ final class Static_Site_Importer_Content_Policy {
 		require_once __DIR__ . '/class-static-site-importer-site-plan-persistence.php';
 		require_once __DIR__ . '/class-static-site-importer-compiler-limits.php';
 		$reference = Static_Site_Importer_Site_Plan_Persistence::payload_reference( $file );
-		require_once __DIR__ . '/cli.php';
-		$maximum = $declared_report
-			? static_site_importer_cli_request_bundle_limits()['max_report_file_bytes']
-			: Static_Site_Importer_Compiler_Limits::resolve()['max_file_bytes'];
-		if ( self::is_redirects_manifest_path( (string) $file['path'] ) ) {
-			$maximum = self::REDIRECTS_MANIFEST_MAX_BYTES;
-		}
+		require_once __DIR__ . '/class-static-site-importer-request-bundle.php';
+		$path    = (string) $file['path'];
+		$maximum = match ( true ) {
+			self::is_redirects_manifest_path( $path ) => self::REDIRECTS_MANIFEST_MAX_BYTES,
+			$declared_report                        => Static_Site_Importer_Request_Bundle::limits()['max_report_file_bytes'],
+			self::is_textual_path( $path )           => Static_Site_Importer_Compiler_Limits::resolve()['max_file_bytes'],
+			default                                 => Static_Site_Importer_Request_Bundle::limits()['max_media_file_bytes'],
+		};
 		$data = array(
 			'path'      => (string) $file['path'],
 			'bytes'     => $reference['bytes'] ?? null,
 			'max_bytes' => $maximum,
 		);
 		if ( ! Static_Site_Importer_Site_Plan_Persistence::valid_payload_reference( $reference ) || ! is_int( $reference['bytes'] ?? null ) ) {
-			return new WP_Error( 'static_site_importer_payload_reference_invalid', 'Textual source references require a bounded byte count and SHA-256 digest.', $data );
+			return new WP_Error( 'static_site_importer_payload_reference_invalid', 'Source payload references require a bounded byte count and SHA-256 digest.', $data );
 		}
 		if ( $reference['bytes'] > $maximum ) {
-			return new WP_Error( 'static_site_importer_payload_file_too_large', sprintf( 'Textual source %1$s declares %2$d bytes, exceeding the maximum of %3$d bytes.', $file['path'], $reference['bytes'], $maximum ), $data );
+			return new WP_Error( 'static_site_importer_payload_file_too_large', sprintf( 'Source payload %1$s declares %2$d bytes, exceeding the maximum of %3$d bytes.', $file['path'], $reference['bytes'], $maximum ), $data );
 		}
 		return Static_Site_Importer_Site_Plan_Persistence::write_payload_bytes( $file, $payload_reader );
 	}

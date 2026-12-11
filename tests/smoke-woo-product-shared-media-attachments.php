@@ -41,10 +41,8 @@ function wp_check_filetype( string $file ): array {
 	return array( 'type' => $types[ strtolower( pathinfo( $file, PATHINFO_EXTENSION ) ) ] ?? false ); }
 function _wp_relative_upload_path( string $file ): string {
 	return ltrim( $file, '/' ); }
-function add_filter( string $hook, callable $callback ): void {
-	$GLOBALS['filters'][ $hook ][] = $callback; }
 function remove_filter( string $hook ): void {
-	array_pop( $GLOBALS['filters'][ $hook ] ); }
+	array_pop( $GLOBALS['ssi_integration_test_filters'][ $hook ][10] ); }
 function wp_get_attachment_url( int $id ): string {
 	return 'https://example.test/uploads/' . $id; }
 

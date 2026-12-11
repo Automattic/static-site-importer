@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * One form plan's normalized inputs and accumulators.
  *
- * Static_Site_Importer_Form_Seeder::plan_form() runs a fixed sequence of
+ * The provider runs a fixed sequence of
  * phases; each reads and extends this state instead of sharing one function
  * scope. Values keep the shapes the phases produce.
  */
@@ -38,6 +38,8 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $choice_pairs;
 	/** @var array<int,array{controls:array<int,int>,row:?string,selected:array<int,?bool>}> Substituted captured choice groups. */
 	public array $choice_groups = array();
+	/** @var array<int,array{controls:array<int,int>,row:?string,fieldset:?string,wrapper?:bool,fieldset_wrapper?:bool}> Native radio groups materialized as one provider radio field; `fieldset` is the source fieldset the provider fieldset stands for; `wrapper` and `fieldset_wrapper` once the preserved row and fieldset wrappers are marked. */
+	public array $radio_option_groups = array();
 	public array $submit_presentation;
 	public string $submit_text = 'Submit';
 
@@ -52,6 +54,8 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $control_attribute_losses = array();
 	/** @var array<int,array{facts:array<string,string>,wrap:bool}> Box facts each substituted control's control-box shell stated, and whether the runtime renders them on a real box around the control (facts land on the control itself when it does not). */
 	public array $control_box_frames = array();
+	/** @var array<int,array<int,string>> Presentation roles per control index whose text colour the provider block saves natively, so the overlay no longer states it. */
+	public array $native_text_colors = array();
 
 	// Field-contract surfaces: every control decides, and nothing decides silently.
 	/**
@@ -179,7 +183,7 @@ final class Static_Site_Importer_Form_Plan_State {
 				$facts[ $key ] = substr( $value, 0, 200 );
 			}
 		}
-		$facts['label'] = Static_Site_Importer_Form_Field_Markup::control_text( $control );
+		$facts['label'] = Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
 		return $facts;
 	}
 

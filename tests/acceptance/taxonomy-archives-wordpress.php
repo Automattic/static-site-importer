@@ -18,7 +18,7 @@ if ( ! $release_package_mode ) {
 }
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-compilation-preparation.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 
 $taxonomy_assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -79,7 +79,7 @@ $taxonomy_assert( str_contains( (string) ( $category_template['canonical_block_m
 $rollback_args                                   = $compiled['args'];
 $rollback_args['slug']                           = 'taxonomy-archive-rollback';
 $rollback_args['inject_materialization_failure'] = 'theme_write_short';
-$rollback_receipt                                = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $rollback_args );
+$rollback_receipt                                = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $rollback_args );
 $rollback_rules                                  = get_option( 'rewrite_rules', array() );
 $rollback_files                                  = 0;
 $rollback_theme_dir                              = get_theme_root() . '/taxonomy-archive-rollback';
@@ -109,7 +109,7 @@ $taxonomy_assert(
 );
 $taxonomy_assert( ! $rollback_probe['term_exists'] && ! $rollback_probe['source_post'] && null === $rollback_probe['route_rule'] && 0 === $rollback_probe['theme_files'], 'Rollback must remove transaction-owned terms, source posts, exact routes and theme files: ' . wp_json_encode( $rollback_probe ) );
 
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $compiled['args'] );
 $taxonomy_assert( 'completed' === ( $receipt['status'] ?? '' ), 'SSI taxonomy import must complete: ' . wp_json_encode( $receipt['errors'] ?? array() ) );
 $taxonomy_assert( 1 === count( $receipt['completed']['taxonomy_entities'] ?? array() ) && 12 === count( $receipt['completed']['taxonomy_entities'][0]['post_ids'] ?? array() ), 'The receipt must report the term ID and all source-to-WordPress post memberships.' );
 require_once get_stylesheet_directory() . '/functions.php';
@@ -154,7 +154,7 @@ add_filter( 'update_post_metadata', $metadata_fault, 10, 3 );
 $ownership_fault_args                                   = $compiled['args'];
 $ownership_fault_args['slug']                           = 'taxonomy-archive-ownership-fault';
 $ownership_fault_args['inject_materialization_failure'] = 'theme_write_short';
-$ownership_fault_receipt                                = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $ownership_fault_args );
+$ownership_fault_receipt                                = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $ownership_fault_args );
 remove_filter( 'update_post_metadata', $metadata_fault, 10 );
 $owned_meta_after_fault    = get_post_meta( $source_member_id, '_static_site_importer_taxonomy_memberships', true );
 $terms_after_fault         = wp_get_object_terms( $source_member_id, 'category', array( 'fields' => 'ids' ) );
@@ -176,7 +176,7 @@ $owner_term = wp_insert_term( 'Owner selected', 'category', array( 'slug' => 'ow
 $taxonomy_assert( ! is_wp_error( $owner_term ), 'A destination-owned category must be available for preservation checks.' );
 $owner_term_id = (int) $owner_term['term_id'];
 wp_set_object_terms( $source_member_id, array( $owner_term_id ), 'category', true );
-$reimport_receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, $compiled['args'] );
+$reimport_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, $compiled['args'] );
 $taxonomy_assert( 'completed' === ( $reimport_receipt['status'] ?? '' ) && has_term( $personal_term->term_id, 'category', $source_member_id ) && has_term( $owner_term_id, 'category', $source_member_id ), 'Reimport must retain producer-owned membership and preserve a destination-selected category.' );
 $elsewhere = wp_insert_term( 'Elsewhere', 'category', array( 'slug' => 'elsewhere' ) );
 $taxonomy_assert( ! is_wp_error( $elsewhere ), 'Second category fixture must be created.' );

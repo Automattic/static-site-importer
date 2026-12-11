@@ -6,8 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 $root = dirname( __DIR__ );
 require_once $root . '/static-site-importer.php';
 require_once $root . '/vendor/autoload.php';
-require_once $root . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
-require_once $root . '/includes/class-static-site-importer-redirection-materializer.php';
+require_once $root . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once $root . '/includes/class-static-site-importer-redirects-manifest.php';
 
 $assert = static function ( bool $ok, string $message ): void {
@@ -37,7 +36,7 @@ $receipt = array();
 try {
 	global $wp_rewrite;
 	$wp_rewrite->set_permalink_structure( '/%year%/%monthnum%/%day%/%postname%/' );
-	$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize(
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
 		$plan,
 		array( 'slug' => $slug, 'activate' => true )
 	);

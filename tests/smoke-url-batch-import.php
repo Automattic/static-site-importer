@@ -6,6 +6,8 @@ function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
 function sanitize_file_name( string $name ): string { return trim( (string) preg_replace( '/[^A-Za-z0-9._-]+/', '-', $name ), '-' ); }
 function trailingslashit( string $path ): string { return rtrim( $path, '/' ) . '/'; }
 function wp_mkdir_p( string $path ): bool { return is_dir( $path ) || mkdir( $path, 0777, true ); }
+function wp_salt( $scheme = 'auth' ): string { return 'plan-test-salt-' . $scheme; }
+function get_current_blog_id(): int { return 1; }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function wp_delete_file( string $path ): bool { return false; }
 function wp_generate_uuid4(): string { return bin2hex( random_bytes( 16 ) ); }
@@ -25,38 +27,21 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-url-fetc
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-url-site-collector.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-url-import-runtime.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-final-hydration-adapter.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-default-final-hydration-adapter.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-callable-final-hydration-adapter.php';
 class Static_Site_Importer_Theme_Generator {
 	public static function import_website_artifact( array $artifact, array $args ): array {
-		return array( 'theme_slug' => 'default', 'import_report_summary' => array( 'status' => 'completed' ) );
+		$GLOBALS['ssi_test_generator_calls'] = ( $GLOBALS['ssi_test_generator_calls'] ?? 0 ) + 1;
+		$GLOBALS['ssi_test_generator_args'][] = $args;
+		return array( 'theme_slug' => 'default', 'materialization_receipt' => array( 'status' => 'completed' ), 'import_report_summary' => array( 'status' => 'completed' ) );
 	}
 }
 require_once dirname( __DIR__ ) . '/includes/abilities.php';
 $candidate_transformer = getenv( 'SSI_BLOCKS_ENGINE_PHP_TRANSFORMER' );
 if ( is_string( $candidate_transformer ) && is_readable( rtrim( $candidate_transformer, '/\\' ) . '/vendor/autoload.php' ) ) { $candidate_transformer = rtrim( $candidate_transformer, '/\\' ); spl_autoload_register( static function ( string $class ) use ( $candidate_transformer ): void { $prefix = 'Automattic\\BlocksEngine\\PhpTransformer\\'; if ( str_starts_with( $class, $prefix ) ) { $path = $candidate_transformer . '/src/' . str_replace( '\\', '/', substr( $class, strlen( $prefix ) ) ) . '.php'; if ( is_readable( $path ) ) { require_once $path; } } }, true, true ); require_once $candidate_transformer . '/vendor/autoload.php'; }
 
-function ssi_test_import( array $request, array $input, ?callable $fetcher = null, ?callable $importer = null, ?Static_Site_Importer_Final_Hydration_Adapter $adapter = null ) {
-	if ( null === $adapter && null !== $importer ) {
-		$adapter = new SSI_Test_Final_Hydration_Adapter( $importer );
-	}
-	return Static_Site_Importer_URL_Batch_Import::import( $request, $input, $fetcher, $importer, $adapter );
+function ssi_test_import( array $request, array $input, ?callable $fetcher = null, ?callable $importer = null ) {
+	return Static_Site_Importer_URL_Batch_Import::import( $request, $input, $fetcher, $importer );
 }
 
-final class SSI_Test_Final_Hydration_Adapter implements Static_Site_Importer_Final_Hydration_Adapter {
-	private $callback;
-	public function __construct( callable $callback ) { $this->callback = $callback; }
-	public function id(): string { return 'tests/url-batch'; }
-	public function contract_version(): int { return 1; }
-	public function implementation_version(): string { return '1'; }
-	public function capabilities(): array { return array( 'verify_result', 'reconcile_verified_result' ); }
-	public function apply( array $artifact, array $args ) { return call_user_func( $this->callback, $artifact, $args ); }
-	public function reconcile( array $receipt, array $artifact, array $args ) { return $receipt['effect']['result'] ?? new WP_Error( 'reconcile_unavailable', 'No stored result.' ); }
-	public function verify( array $result, array $artifact, array $args ): bool { return true; }
-}
-
-$legacy_path = tempnam( sys_get_temp_dir(), 'ssi-legacy-' ); $delete_legacy_file = new ReflectionMethod( Static_Site_Importer_URL_Batch_Import::class, 'delete_legacy_file' ); if ( ! $delete_legacy_file->invoke( null, $legacy_path ) || is_file( $legacy_path ) ) { throw new RuntimeException( 'legacy cache cleanup must unlink its verified exact path without wp_delete_file filters' ); }
 $staged_workspace_root = sys_get_temp_dir() . '/ssi-staged-pages-' . bin2hex( random_bytes( 4 ) ); wp_mkdir_p( $staged_workspace_root );
 $staged_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $staged_workspace_root, 'page-checkpoint' );
 $staged_artifact = array( 'entrypoint' => 'one.html', 'files' => array( array( 'path' => 'one.html', 'mime_type' => 'text/html', 'content' => '<main>One</main>' ), array( 'path' => 'two.html', 'mime_type' => 'text/html', 'content' => '<main>Two</main>' ), array( 'path' => 'three.html', 'mime_type' => 'text/html', 'content' => '<main>Three</main>' ) ) );
@@ -140,40 +125,12 @@ $importer = static function ( array $artifact, array $args ) use ( &$artifacts, 
 	if ( 1 === $attempt++ ) { return new WP_Error( 'injected_batch_failure', 'stop after the first completed batch' ); }
 	return array( 'theme_slug' => 'batch-site', 'quality' => array( 'pass' => true, 'status' => 'success_with_warnings', 'metrics' => array( 'fallback_count' => 1 ), 'fallbacks' => array( array( 'html' => str_repeat( 'x', 1024 ) ) ) ), 'import_report_summary' => array( 'status' => 'completed' ) );
 };
-$effect_adapter = new SSI_Test_Final_Hydration_Adapter( $importer );
-$first = ssi_test_import( $request, $input, $fetcher, null, $effect_adapter );
+$first = ssi_test_import( $request, $input, $fetcher, $importer );
 if ( ! is_wp_error( $first ) || 'injected_batch_failure' !== $first->get_error_code() ) { throw new RuntimeException( 'injected batch failure must retain a resumable run' ); }
 $manifest_path = $first->get_error_data()['run_manifest'] ?? '';
 $manifest = json_decode( (string) file_get_contents( $manifest_path ), true );
 if ( 'failed' !== ( $manifest['state'] ?? '' ) || 'completed' !== ( $manifest['batches'][0]['state'] ?? '' ) || 3 !== ( $manifest['total_routes'] ?? 0 ) ) { throw new RuntimeException( 'manifest must checkpoint discovery and completed batches' ); }
 if ( ! preg_match( '/^batch-[a-f0-9]{16}$/', (string) ( $manifest['batches'][0]['batch_id'] ?? '' ) ) || 64 !== strlen( (string) ( $manifest['batches'][0]['result']['snapshot_sha256'] ?? '' ) ) ) { throw new RuntimeException( 'checkpointed batches must retain stable identities and source snapshot evidence' ); }
-$legacy_cache = $work_dir . '/url-response-cache-' . $manifest['source']['identity']; wp_mkdir_p( $legacy_cache ); foreach ( glob( $work_dir . '/.ssi-artifact-run-url-' . $manifest['source']['identity'] . '/cache/http-response/*.entry' ) ?: array() as $entry ) { copy( $entry, $legacy_cache . '/' . basename( $entry ) ); }
-// Completed batches must carry their frozen staged plans and content-addressed payloads through legacy cache migration so the terminal batch can finalize from the whole site plan.
-$run_dir = $work_dir . '/.ssi-artifact-run-url-' . $manifest['source']['identity'];
-$completed_batch_ids = array_fill_keys( array_column( array_filter( $manifest['batches'], static fn ( array $batch ): bool => 'completed' === ( $batch['state'] ?? '' ) ), 'batch_id' ), true );
-$kept_run_files = array();
-foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $run_dir, FilesystemIterator::SKIP_DOTS ) ) as $file_info ) {
-	if ( ! $file_info->isFile() || false !== strpos( $file_info->getPath(), '/cache/' ) ) { continue; }
-	$relative = ltrim( str_replace( $run_dir, '', (string) $file_info->getPathname() ), '/' );
-	// The interrupted batch restarts from scratch and the shared plan is rebuilt, so only completed-batch state survives the migration.
-	if ( 'staged-compiler-shared.json' === $relative || str_starts_with( $relative, 'collection-cursors/' ) ) { continue; }
-	if ( str_starts_with( $relative, 'batches/' ) ) {
-		$stem = basename( $relative );
-		foreach ( array( '.staged-pages.json', '.json' ) as $runtime_suffix ) {
-			if ( str_ends_with( $stem, $runtime_suffix ) ) { $stem = substr( $stem, 0, -strlen( $runtime_suffix ) ); break; }
-		}
-		if ( ! isset( $completed_batch_ids[ $stem ] ) ) { continue; }
-	}
-	$kept_run_files[ $relative ] = (string) file_get_contents( (string) $file_info->getPathname() );
-}
-$legacy_cache = $work_dir . '/url-response-cache-' . $manifest['source']['identity'];
-wp_mkdir_p( $legacy_cache );
-foreach ( glob( $run_dir . '/cache/http-response/*.entry' ) ?: array() as $entry ) { copy( $entry, $legacy_cache . '/' . basename( $entry ) ); }
-$legacy_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $work_dir, 'url-' . $manifest['source']['identity'] ); $legacy_workspace->purge();
-foreach ( $kept_run_files as $relative => $kept_bytes ) {
-	wp_mkdir_p( dirname( $run_dir . '/' . $relative ) );
-	file_put_contents( $run_dir . '/' . $relative, $kept_bytes );
-}
 $resumed = ssi_test_import( $request, $input, $fetcher, static fn( array $artifact, array $args ) => array( 'theme_slug' => 'batch-site', 'artifact' => $artifact, 'args' => $args, 'quality' => array( 'pass' => true, 'status' => 'success', 'metrics' => array( 'fallback_count' => 0 ), 'fallbacks' => array() ), 'import_report_summary' => array( 'status' => 'completed' ) ) );
 if ( is_wp_error( $resumed ) || true !== ( $resumed['terminal_batch_result']['args']['activate'] ?? false ) || isset( $resumed['pages'] ) || 2 !== ( $resumed['url_batch_run']['completed_batches'] ?? 0 ) || 3 !== ( $resumed['import_report_summary']['completed_routes'] ?? 0 ) ) { throw new RuntimeException( 'aggregate results must retain terminal output explicitly without misrepresenting it as whole-site output' . ( is_wp_error( $resumed ) ? ': ' . $resumed->get_error_code() . ' ' . $resumed->get_error_message() : ': ' . wp_json_encode( $resumed ) ) ); }
 $batch_quality = $resumed['url_batch_run']['batch_quality'] ?? array();
@@ -189,7 +146,7 @@ foreach ( $artifacts as $captured ) {
 }
 if ( ! $canonical_absolute_route ) { throw new RuntimeException( 'staged URL compilation must canonicalize proven same-origin absolute links to materialized routes' ); }
 $reference_backed = interface_exists( Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader::class );
-$probe = static function () use ( $artifacts, $first_files, $second_files, $reference_backed, &$requests, $resumed, $legacy_cache ): string {
+$probe = static function () use ( $artifacts, $first_files, $second_files, $reference_backed, &$requests, $resumed ): string {
 	if ( ! str_contains( (string) ( $artifacts[0]['content']['website/about/index.html'] ?? '' ), 'href="/about/team/"' ) ) { return 'link rewrite'; }
 	if ( $reference_backed && ( isset( $first_files['website/about/index.html']['content'] ) || 'blocks-engine/payload-reference/v1' !== ( $first_files['website/about/index.html']['payload_reference']['schema'] ?? '' ) ) ) { return 'opaque payload'; }
 	if ( ! isset( $first_files['website/empty.css'] ) ) { return 'empty css'; }
@@ -198,12 +155,10 @@ $probe = static function () use ( $artifacts, $first_files, $second_files, $refe
 	if ( ! isset( $second_files['website/about/team/index.html'] ) ) { return 'second missing team'; }
 	if ( empty( $artifacts[1]['args']['preserve_existing_theme_bootstrap'] ) ) { return 'bootstrap flag'; }
 	if ( 2 !== count( array_keys( $requests, 'https://batch.test/about/team/', true ) ) ) { return 'team fetch count: ' . count( array_keys( $requests, 'https://batch.test/about/team/', true ) ); }
-	if ( 1 > ( $resumed['url_batch_run']['fetch_cache']['hits'] ?? 0 ) ) { return 'cache hits: ' . wp_json_encode( $resumed['url_batch_run']['fetch_cache'] ?? array() ); }
-	if ( is_dir( $legacy_cache ) ) { return 'legacy cache dir remains'; }
 	return '';
 };
 $probe_reason = $probe();
-if ( '' !== $probe_reason ) { throw new RuntimeException( 'later batches must retain opaque verified payloads, exclude the unrelated root page, and preserve response reuse [' . $probe_reason . ']' ); }
+if ( '' !== $probe_reason ) { throw new RuntimeException( 'later batches must retain opaque verified payloads, and exclude the unrelated root page [' . $probe_reason . ']' ); }
 $again = ssi_test_import( $request, $input, $fetcher, static fn() => new WP_Error( 'should_not_run' ) );
 if ( is_wp_error( $again ) || 'batch-site' !== ( $again['theme_slug'] ?? '' ) ) { throw new RuntimeException( 'terminal runs must return their saved SSI result without reimporting' ); }
 $mismatch = ssi_test_import( $request, array( 'activate' => true, 'slug' => 'other-target' ), $fetcher, static fn() => new WP_Error( 'should_not_run' ) );
@@ -346,15 +301,15 @@ if ( ! is_wp_error( $html_failed ) || 'html_fetch_failed' !== $html_failed->get_
 $ownership_dir = sys_get_temp_dir() . '/ssi-retained-ownership-' . bin2hex( random_bytes( 4 ) ); wp_mkdir_p( $ownership_dir ); $ownership_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $ownership_dir, 'ownership' );
 $ownership_workspace->publish_json( 'batches/batch-stable.json', array( 'source_metadata' => array( 'snapshot' => array( 'files' => array( array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/stale/' ) ) ) ) ) );
 $retained_runtime_method = new ReflectionMethod( Static_Site_Importer_URL_Batch_Import::class, 'retained_runtime' );
-$owned_runtime = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-stable.json', 'batches/0.json', $ownership_dir . '/legacy.json', array( 'https://ownership.test/current/' ) );
+$owned_runtime = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-stable.json', array( 'https://ownership.test/current/' ) );
 if ( null !== $owned_runtime || null !== $ownership_workspace->read_raw( 'batches/batch-stable.json' ) ) { throw new RuntimeException( 'stable retained batch payloads must prove exact route ownership before reuse' ); }
 $redirected_runtime = array( 'source_metadata' => array( 'snapshot' => array( 'files' => array( array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/final' ) ) ), 'collection' => array( 'page_aliases' => array( 'https://ownership.test/requested.html' => 'https://ownership.test/final' ) ) ), 'artifact' => array( 'files' => array( array( 'mime_type' => 'text/html', 'metadata' => array( 'route_path' => '/final' ) ) ) ) );
 $ownership_workspace->publish_json( 'batches/batch-redirect.json', $redirected_runtime );
-$redirect_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-redirect.json', 'batches/2.json', $ownership_dir . '/legacy-redirect.json', array( 'https://ownership.test/requested.html' ) );
+$redirect_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-redirect.json', array( 'https://ownership.test/requested.html' ) );
 if ( ! is_string( $redirect_owned ) || null === $ownership_workspace->read_raw( 'batches/batch-redirect.json' ) ) { throw new RuntimeException( 'retained batch payloads must accept exact collector-proven page redirects' ); }
 $duplicate_runtime = array( 'source_metadata' => array( 'snapshot' => array( 'files' => array( array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/a/' ), array( 'mime_type' => 'text/html', 'source_url' => 'https://ownership.test/b/' ) ) ) ), 'artifact' => array( 'files' => array( array( 'mime_type' => 'text/html', 'metadata' => array( 'route_path' => '/same' ) ), array( 'mime_type' => 'text/html', 'metadata' => array( 'route_path' => '/same' ) ) ) ) );
 $ownership_workspace->publish_json( 'batches/batch-duplicate.json', $duplicate_runtime );
-$duplicate_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-duplicate.json', 'batches/1.json', $ownership_dir . '/legacy-duplicate.json', array( 'https://ownership.test/a/', 'https://ownership.test/b/' ) );
+$duplicate_owned = $retained_runtime_method->invoke( null, $ownership_workspace, 'batches/batch-duplicate.json', array( 'https://ownership.test/a/', 'https://ownership.test/b/' ) );
 if ( null !== $duplicate_owned || null !== $ownership_workspace->read_raw( 'batches/batch-duplicate.json' ) ) { throw new RuntimeException( 'retained batch payloads with colliding explicit routes must be recollected after route canonicalization upgrades' ); }
 $ownership_workspace->purge();
 $cache_dir = sys_get_temp_dir() . '/ssi-response-cache-' . bin2hex( random_bytes( 4 ) ); wp_mkdir_p( $cache_dir ); $network_calls = 0; $cache_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $cache_dir, 'cache' ); $cache = new Static_Site_Importer_Artifact_Byte_Cache( $cache_workspace, 'http-response' ); $cached_fetch = static function ( string $url, array $args ) use ( &$network_calls, $cache ) { $types = isset( $args['content_types'] ) ? $args['content_types'] : null; if ( is_array( $types ) ) { sort( $types ); } $key = hash( 'sha256', $url . "\n" . wp_json_encode( array( 'max_bytes' => $args['max_bytes'] ?? null, 'content_types' => $types, 'timeout' => $args['timeout'] ?? null ) ) ); $cached = $cache->get( $key ); if ( is_array( $cached ) ) { $cache->hit(); return array( 'body' => $cached['bytes'], 'metadata' => $cached['value'] ); } $cache->miss(); $network_calls++; $response = array( 'body' => 'body-' . $network_calls, 'metadata' => array( 'content_type' => 'text/plain', 'final_url' => $url ) ); $cache->put( $key, $response['body'], $response['metadata'] ); return $response; };
@@ -386,24 +341,23 @@ $negative_result = ssi_test_import( $negative_request, array(), $negative_fetche
 $negative_resume = ssi_test_import( $negative_request, array(), $negative_fetcher, static fn() => array() );
 if ( is_wp_error( $negative_result ) || is_wp_error( $negative_resume ) || 2 !== $negative_asset_calls || 1 > ( $negative_result['url_batch_run']['fetch_cache']['negative_writes'] ?? 0 ) || 2 !== ( $negative_result['url_batch_run']['external_asset_retained']['count'] ?? 0 ) ) { throw new RuntimeException( 'negative cache failures must retain optional singleton assets without exposing internal cache hooks' ); }
 
-$runtime_imports = array();
+$runtime_writes = $GLOBALS['ssi_test_generator_calls'] ?? 0;
 add_filter( 'static_site_importer_url_batch_import_args', static fn(): array => array( 'collect_site' => true, 'batch_pages' => 1, 'max_effective_batches_per_invocation' => 1, 'request_delay_ms' => 0, 'max_assets' => 10, 'max_total_bytes' => 1024 * 1024, 'include_scripts' => false ) );
 add_filter( 'static_site_importer_url_batch_import_fetcher', static fn() => static function ( string $url ): array { if ( 'https://runtime.test/sitemap.xml' === $url ) { return array( 'body' => '<urlset><url><loc>https://runtime.test/</loc></url><url><loc>https://runtime.test/about/</loc></url></urlset>', 'metadata' => array( 'content_type' => 'application/xml', 'final_url' => $url ) ); } if ( 'https://runtime-one.test/sitemap.xml' === $url ) { return array( 'body' => '<urlset><url><loc>https://runtime-one.test/</loc></url></urlset>', 'metadata' => array( 'content_type' => 'application/xml', 'final_url' => $url ) ); } return array( 'body' => '<main>' . $url . '</main>', 'metadata' => array( 'content_type' => 'text/html', 'final_url' => $url ) ); } );
-add_filter( 'static_site_importer_url_batch_importer', static function () use ( &$runtime_imports ) { return new SSI_Test_Final_Hydration_Adapter( static function ( array $artifact, array $args ) use ( &$runtime_imports ): array { $runtime_imports[] = $args; return array( 'theme_slug' => 'runtime', 'materialization_receipt' => array( 'status' => 'completed' ), 'import_report_summary' => array( 'status' => 'completed' ) ); } ); } );
 $runtime_input = array( 'url' => 'https://runtime.test/', 'slug' => 'runtime', 'activate' => true );
-$runtime_first = Static_Site_Importer_URL_Import_Runtime::import_url( $runtime_input );
+$runtime_first = Static_Site_Importer_URL_Import_Runtime::run_operation( $runtime_input );
 if ( is_wp_error( $runtime_first ) || empty( $runtime_first['continuation'] ) || ! preg_match( '/^[a-f0-9]{64}$/', (string) ( $runtime_first['import_id'] ?? '' ) ) || isset( $runtime_first['url_batch_run']['run_manifest'] ) || 1 !== ( $runtime_first['url_batch_run']['completed_routes'] ?? 0 ) ) { throw new RuntimeException( 'public URL imports must use opaque, path-free resumable batch runs without caller mode flags' ); }
 $runtime_input['import_id'] = $runtime_first['import_id'];
-$runtime_second = Static_Site_Importer_URL_Import_Runtime::import_url( $runtime_input );
-if ( is_wp_error( $runtime_second ) || 'completed' !== ( $runtime_second['url_batch_run']['status'] ?? '' ) || $runtime_first['import_id'] !== ( $runtime_second['import_id'] ?? '' ) || 2 !== count( $runtime_imports ) || true !== ( $runtime_imports[1]['activate'] ?? false ) ) { throw new RuntimeException( 'opaque continuation must resume the server-owned workspace and preserve terminal activation' ); }
+$runtime_second = Static_Site_Importer_URL_Import_Runtime::run_operation( $runtime_input );
+if ( is_wp_error( $runtime_second ) || 'completed' !== ( $runtime_second['url_batch_run']['status'] ?? '' ) || $runtime_first['import_id'] !== ( $runtime_second['import_id'] ?? '' ) || $runtime_writes + 2 !== ( $GLOBALS['ssi_test_generator_calls'] ?? 0 ) || true !== ( end( $GLOBALS['ssi_test_generator_args'] )['activate'] ?? false ) || 1 !== count( array_unique( array_map( static fn( array $a ): string => (string) ( $a['import_run_id'] ?? '' ), array_slice( $GLOBALS['ssi_test_generator_args'], -2 ) ) ) ) ) { throw new RuntimeException( 'opaque continuation must resume the server-owned workspace and materialize the terminal batch through the direct artifact import with activation, every batch owned by the one URL run' ); }
 $changed_url = $runtime_input; $changed_url['url'] = 'https://other.test/';
 $changed_options = $runtime_input; $changed_options['activate'] = false;
-$GLOBALS['ssi_test_user_id'] = 2; $changed_user = Static_Site_Importer_URL_Import_Runtime::import_url( $runtime_input ); $GLOBALS['ssi_test_user_id'] = 1;
-if ( ! is_wp_error( Static_Site_Importer_URL_Import_Runtime::import_url( $changed_url ) ) || ! is_wp_error( Static_Site_Importer_URL_Import_Runtime::import_url( $changed_options ) ) || ! is_wp_error( $changed_user ) ) { throw new RuntimeException( 'opaque identities must reject URL, import-option, and user changes' ); }
-$runtime_one = Static_Site_Importer_URL_Import_Runtime::import_url( array( 'url' => 'https://runtime-one.test/', 'slug' => 'runtime-one' ) );
-$runtime_replay = Static_Site_Importer_URL_Import_Runtime::import_url( array( 'url' => 'https://runtime.test/', 'slug' => 'runtime', 'activate' => true, 'import_id' => $runtime_first['import_id'] ) );
+$GLOBALS['ssi_test_user_id'] = 2; $changed_user = Static_Site_Importer_URL_Import_Runtime::run_operation( $runtime_input ); $GLOBALS['ssi_test_user_id'] = 1;
+if ( ! is_wp_error( Static_Site_Importer_URL_Import_Runtime::run_operation( $changed_url ) ) || ! is_wp_error( Static_Site_Importer_URL_Import_Runtime::run_operation( $changed_options ) ) || ! is_wp_error( $changed_user ) ) { throw new RuntimeException( 'opaque identities must reject URL, import-option, and user changes' ); }
+$runtime_one = Static_Site_Importer_URL_Import_Runtime::run_operation( array( 'url' => 'https://runtime-one.test/', 'slug' => 'runtime-one' ) );
+$runtime_replay = Static_Site_Importer_URL_Import_Runtime::run_operation( $runtime_input );
 $ability_replay = static_site_importer_ability_import( array( 'source' => array( 'type' => 'url', 'url' => 'https://runtime.test/', 'import_id' => $runtime_first['import_id'] ), 'slug' => 'runtime', 'activate' => true ) );
-if ( is_wp_error( $runtime_one ) || 'completed' !== ( $runtime_one['url_batch_run']['status'] ?? '' ) || empty( $runtime_one['import_id'] ) || is_wp_error( $runtime_replay ) || 'completed' !== ( $runtime_replay['url_batch_run']['status'] ?? '' ) || 'static_site_importer_url_apply_requires_plan' !== ( $ability_replay['error']['code'] ?? '' ) ) { throw new RuntimeException( 'legacy URL runs retain their opaque batch contract while the canonical ability requires an approved plan for apply' ); }
+if ( is_wp_error( $runtime_one ) || 'completed' !== ( $runtime_one['url_batch_run']['status'] ?? '' ) || empty( $runtime_one['import_id'] ) || is_wp_error( $runtime_replay ) || 'completed' !== ( $runtime_replay['url_batch_run']['status'] ?? '' ) || 'static_site_importer_url_apply_requires_plan' !== ( $ability_replay['error']['code'] ?? '' ) ) { throw new RuntimeException( 'completed URL runs replay their opaque batch result while the canonical ability requires an approved plan for apply' ); }
 add_filter( 'static_site_importer_url_batch_import_fetcher', static function ( $fetcher, array $request ) {
 	if ( 'https://runtime-plan.test/' !== ( $request['url'] ?? '' ) ) {
 		return $fetcher;
@@ -420,13 +374,13 @@ add_filter( 'static_site_importer_url_batch_import_fetcher', static function ( $
 		return array( 'body' => '<main>' . $url . '<img src="/image.png"></main>', 'metadata' => array( 'content_type' => 'text/html', 'final_url' => $url ) );
 	};
 } );
-$writes_before_url_plan = count( $runtime_imports );
+$writes_before_url_plan = $GLOBALS['ssi_test_generator_calls'] ?? 0;
 $url_plan_first = static_site_importer_ability_import( array( 'operation' => 'plan', 'source' => array( 'type' => 'url', 'url' => 'https://runtime-plan.test/' ), 'slug' => 'runtime-plan' ) );
 $url_plan_final = static_site_importer_ability_import( array( 'operation' => 'plan', 'source' => array( 'type' => 'url', 'url' => 'https://runtime-plan.test/', 'import_id' => $url_plan_first['import_id'] ?? '' ), 'slug' => 'runtime-plan' ) );
 $url_plan_pages = $url_plan_final['plan']['pages'] ?? array();
 $url_plan_paths = array_map( static fn( array $page ): string => (string) ( $page['path'] ?? $page['slug'] ?? '' ), $url_plan_pages );
 $operation_mismatch = Static_Site_Importer_URL_Import_Runtime::run_operation( array( 'operation' => 'apply', 'source' => array( 'type' => 'url' ), 'url' => 'https://runtime-plan.test/', 'import_id' => $url_plan_first['import_id'] ?? '', 'slug' => 'runtime-plan' ) );
-if ( empty( $url_plan_first['continuation'] ) || empty( $url_plan_first['import_id'] ) || ! empty( $url_plan_first['plan'] ) || empty( $url_plan_final['plan'] ) || 'completed' !== ( $url_plan_final['url_batch_run']['status'] ?? '' ) || 2 !== count( $url_plan_pages ) || empty( $url_plan_paths[0] ) || empty( $url_plan_paths[1] ) || $writes_before_url_plan !== count( $runtime_imports ) || ! is_wp_error( $operation_mismatch ) || 'static_site_importer_url_import_run_mismatch' !== $operation_mismatch->get_error_code() ) { throw new RuntimeException( 'URL planning must compose every frozen batch into one plan without importer writes and bind continuation to operation intent' ); }
+if ( empty( $url_plan_first['continuation'] ) || empty( $url_plan_first['import_id'] ) || ! empty( $url_plan_first['plan'] ) || empty( $url_plan_final['plan'] ) || 'completed' !== ( $url_plan_final['url_batch_run']['status'] ?? '' ) || 2 !== count( $url_plan_pages ) || empty( $url_plan_paths[0] ) || empty( $url_plan_paths[1] ) || $writes_before_url_plan !== ( $GLOBALS['ssi_test_generator_calls'] ?? 0 ) || ! is_wp_error( $operation_mismatch ) || 'static_site_importer_url_import_run_mismatch' !== $operation_mismatch->get_error_code() ) { throw new RuntimeException( 'URL planning must compose every frozen batch into one plan without importer writes and bind continuation to operation intent' ); }
 
 // shared-change.test — plan-mode cross-batch shared digest change (issue #901)
 Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::assertValid( $url_plan_final['plan'] );
@@ -475,12 +429,12 @@ add_filter( 'static_site_importer_url_batch_import_fetcher', static function ( $
 		return new WP_Error( 'not_found', 'not found' );
 	};
 } );
-$writes_before_shared = count( $runtime_imports );
+$writes_before_shared = $GLOBALS['ssi_test_generator_calls'] ?? 0;
 $shared_first         = static_site_importer_ability_import( array( 'operation' => 'plan', 'source' => array( 'type' => 'url', 'url' => 'https://shared-change.test/' ), 'slug' => 'shared-change' ) );
 $shared_final         = static_site_importer_ability_import( array( 'operation' => 'plan', 'source' => array( 'type' => 'url', 'url' => 'https://shared-change.test/', 'import_id' => $shared_first['import_id'] ?? '' ), 'slug' => 'shared-change' ) );
 $shared_pages         = $shared_final['plan']['pages'] ?? array();
 $shared_paths         = array_map( static fn( array $p ): string => (string) ( $p['path'] ?? $p['slug'] ?? '' ), $shared_pages );
-if ( empty( $shared_first['continuation'] ) || empty( $shared_first['import_id'] ) || ! empty( $shared_first['plan'] ) || empty( $shared_final['plan'] ) || 'completed' !== ( $shared_final['url_batch_run']['status'] ?? '' ) || 2 !== count( $shared_pages ) || empty( $shared_paths[0] ) || empty( $shared_paths[1] ) || $writes_before_shared !== count( $runtime_imports ) ) { throw new RuntimeException( 'shared plan change across batches must re-prepare stale page plans in compose_complete_plan and succeed without importer writes' ); }
+if ( empty( $shared_first['continuation'] ) || empty( $shared_first['import_id'] ) || ! empty( $shared_first['plan'] ) || empty( $shared_final['plan'] ) || 'completed' !== ( $shared_final['url_batch_run']['status'] ?? '' ) || 2 !== count( $shared_pages ) || empty( $shared_paths[0] ) || empty( $shared_paths[1] ) || $writes_before_shared !== ( $GLOBALS['ssi_test_generator_calls'] ?? 0 ) ) { throw new RuntimeException( 'shared plan change across batches must re-prepare stale page plans in compose_complete_plan and succeed without importer writes' ); }
 
 if ( interface_exists( Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader::class ) ) {
 	$shopify_font_fetches = 0;

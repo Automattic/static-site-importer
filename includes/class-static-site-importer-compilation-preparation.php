@@ -20,8 +20,11 @@ foreach ( array(
 	'Static_Site_Importer_Site_Identity'                  => 'class-static-site-importer-site-identity.php',
 	'Static_Site_Importer_Compiler_Diagnostic_Normalizer' => 'class-static-site-importer-compiler-diagnostic-normalizer.php',
 	'Static_Site_Importer_Report_Diagnostics'             => 'class-static-site-importer-report-diagnostics.php',
+	'Static_Site_Importer_Interaction_Inventory'          => 'class-static-site-importer-interaction-inventory.php',
+	'Static_Site_Importer_Stylesheet_Diagnostics'         => 'class-static-site-importer-stylesheet-diagnostics.php',
 	'Static_Site_Importer_Companion_Plugin'               => 'class-static-site-importer-companion-plugin.php',
 	'Static_Site_Importer_Build_Provenance'               => 'class-static-site-importer-build-provenance.php',
+	'Static_Site_Importer_Entity_Materializer_Registry'   => 'class-static-site-importer-entity-materializer-registry.php',
 ) as $class => $file ) {
 	if ( ! class_exists( $class ) ) {
 		require_once __DIR__ . '/' . $file;
@@ -72,6 +75,24 @@ final class Static_Site_Importer_Compilation_Preparation {
 			return $redirects;
 		}
 		$artifact = $redirects['artifact'];
+
+		// The source catalog is the commerce module's product evidence, not a site file.
+		$intake_catalog = Static_Site_Importer_Entity_Materializer_Registry::operation( 'artifact_commerce_catalog' );
+		$catalog        = null === $intake_catalog ? null : $intake_catalog(
+			array(
+				'artifact'            => $artifact,
+				'catalog'             => null,
+				'image_asset_records' => $args['image_asset_records'] ?? array(),
+			),
+			is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null
+		);
+		if ( is_array( $catalog ) && is_array( $catalog['artifact'] ?? null ) ) {
+			$artifact = $catalog['artifact'];
+			if ( is_array( $catalog['catalog'] ?? null ) ) {
+				$args['commerce_catalog'] = $catalog['catalog'];
+			}
+			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
+		}
 		// site_title (blogname) intentionally stays restricted to an explicit arg
 		// or a real extracted document title; it never falls back to the host or
 		// generic constant the way the theme name/slug do.
@@ -92,14 +113,18 @@ final class Static_Site_Importer_Compilation_Preparation {
 				(string) ( $args['site_title'] ?? '' )
 			);
 		}
-		$args['source_route_aliases']        = Static_Site_Importer_Content_Index::append_aliases(
+		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases(
 			array_merge(
 				is_array( $args['source_route_aliases'] ?? null ) ? $args['source_route_aliases'] : array(),
 				$redirects['aliases']
 			),
 			$content_index['aliases']
 		);
-		$artifact                            = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
+		$artifact                     = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
+		// A content index already consumed upstream keeps its declarations in args.
+		foreach ( array( 'product_categories', 'store_pages', 'store_address', 'product_brands', 'product_tags' ) as $declaration ) {
+			$args[ $declaration ] = array() !== $content_index[ $declaration ] ? $content_index[ $declaration ] : ( is_array( $args[ $declaration ] ?? null ) ? $args[ $declaration ] : array() );
+		}
 		$script_policy                       = $precompiled ? array(
 			'artifact' => $artifact,
 			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
@@ -111,7 +136,8 @@ final class Static_Site_Importer_Compilation_Preparation {
 			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required to import a website artifact.' );
 		}
 		$payload_reader                    = is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null;
-		$preview_evidence                  = Static_Site_Importer_Theme_Screenshot::evidence_from_artifact( $artifact, $payload_reader );
+		$admission_preview                 = $precompiled ? ( $args['theme_screenshot_evidence'] ?? null ) : ( $admission['preview_evidence'] ?? null );
+		$preview_evidence                  = $admission_preview ?? Static_Site_Importer_Theme_Screenshot::evidence_from_artifact( $artifact, $payload_reader );
 		$args['theme_screenshot_evidence'] = Static_Site_Importer_Theme_Screenshot::bounded_evidence( $preview_evidence );
 		if ( Static_Site_Importer_Theme_Screenshot::STATUS_UNAVAILABLE === $preview_evidence['status'] ) {
 			$artifact['files'] = array_values(
@@ -123,12 +149,14 @@ final class Static_Site_Importer_Compilation_Preparation {
 		}
 		$identity = Static_Site_Importer_Site_Identity::resolve(
 			array(
-				'site_title' => isset( $args['site_title'] ) ? (string) $args['site_title'] : '',
-				'name'       => isset( $args['name'] ) ? (string) $args['name'] : '',
-				'slug'       => isset( $args['slug'] ) ? (string) $args['slug'] : '',
-				'artifact'   => $artifact,
-				'url'        => isset( $args['url'] ) ? (string) $args['url'] : '',
-			)
+				'site_title'  => isset( $args['site_title'] ) ? (string) $args['site_title'] : '',
+				'name'        => isset( $args['name'] ) ? (string) $args['name'] : '',
+				'slug'        => isset( $args['slug'] ) ? (string) $args['slug'] : '',
+				'artifact'    => $artifact,
+				'url'         => isset( $args['url'] ) ? (string) $args['url'] : '',
+				'destination' => $args['destination'] ?? 'generated_theme',
+			),
+			true
 		);
 		if ( empty( $args['name'] ) ) {
 			$args['name'] = $identity['name'];
@@ -166,7 +194,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 			// already projects. Callers that explicitly require proven dynamic
 			// client assets keep the reject-at-resolution contract.
 			$script_loss = false === ( $args['require_proven_dynamic_client_assets'] ?? true )
-				? Static_Site_Importer_Client_Script_Policy::drop_unproven_dynamic_scripts( $artifact, is_array( $compiled['wordpress_site_plan'] ?? null ) ? $compiled['wordpress_site_plan'] : array() )
+				? Static_Site_Importer_Client_Script_Policy::drop_unproven_dynamic_scripts( $artifact, is_array( $compiled['wordpress_site_plan'] ?? null ) ? $compiled['wordpress_site_plan'] : array(), $payload_reader )
 				: null;
 			if ( null !== $script_loss && array() !== $script_loss['dropped'] ) {
 				$artifact = $script_loss['artifact'];
@@ -212,11 +240,11 @@ final class Static_Site_Importer_Compilation_Preparation {
 			$diagnostics = is_array( $compiled['diagnostics'] ?? null ) ? wp_json_encode( $compiled['diagnostics'] ) : '';
 			return new WP_Error( 'static_site_importer_artifact_compile_failed', 'Website artifact compilation did not produce a WordPress site plan.' . ( false !== $diagnostics ? ' ' . $diagnostics : '' ), $compiled );
 		}
-		$args['missing_author_stylesheet_diagnostics'] = Static_Site_Importer_Diagnostic_Projection::missing_author_stylesheet_diagnostics( $plan, $artifact );
-		$args['unsafe_layout_constraint_diagnostics']  = Static_Site_Importer_Diagnostic_Projection::unsafe_layout_constraint_diagnostics( $plan, $artifact );
+		$args['missing_author_stylesheet_diagnostics'] = Static_Site_Importer_Stylesheet_Diagnostics::missing_author_stylesheet_diagnostics( $plan, $artifact );
+		$args['unsafe_layout_constraint_diagnostics']  = Static_Site_Importer_Stylesheet_Diagnostics::unsafe_layout_constraint_diagnostics( $plan, $artifact );
 		$inventory_plan                                = $plan;
 		$inventory_plan['compiler_diagnostics']        = is_array( $compiled['diagnostics'] ?? null ) ? $compiled['diagnostics'] : array();
-		$interaction_inventory                         = Static_Site_Importer_Diagnostic_Projection::captured_interaction_inventory( $artifact, $inventory_plan );
+		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan );
 		$args['captured_interaction_diagnostics']      = $interaction_inventory['diagnostics'];
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
 		$args['runtime_features']                      = self::declared_runtime_features( $plan );

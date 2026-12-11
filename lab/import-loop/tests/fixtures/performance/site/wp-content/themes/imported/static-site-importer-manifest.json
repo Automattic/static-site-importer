@@ -1,0 +1,16 @@
+{
+  "desired": {
+    "files": [
+      {
+        "path": "style.css",
+        "producer": "blocks-engine",
+        "origin": "generated"
+      },
+      {
+        "path": "assets/fonts/body.woff2",
+        "producer": "blocks-engine",
+        "origin": "source"
+      }
+    ]
+  }
+}

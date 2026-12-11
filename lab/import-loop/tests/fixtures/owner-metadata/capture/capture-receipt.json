@@ -1,0 +1,31 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "title": "Apex Atelier",
+  "entrypoint": "website/index.html",
+  "websiteRoot": "website",
+  "source": {
+    "url": "https://apex-auto-crafted.lovable.app/"
+  },
+  "routes": [
+    {
+      "url": "https://apex-auto-crafted.lovable.app/",
+      "path": "website/index.html"
+    },
+    {
+      "url": "https://apex-auto-crafted.lovable.app/about",
+      "path": "website/about/index.html"
+    },
+    {
+      "url": "https://apex-auto-crafted.lovable.app/cart",
+      "path": "website/cart/index.html"
+    },
+    {
+      "url": "https://apex-auto-crafted.lovable.app/shop?category=Wheels+%26+Tyres",
+      "path": "website/shop/index-query-1.html"
+    },
+    {
+      "url": "https://apex-auto-crafted.lovable.app/product/forged-wheel-set",
+      "path": "website/product/forged-wheel-set/index.html"
+    }
+  ]
+}

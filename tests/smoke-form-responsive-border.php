@@ -30,7 +30,7 @@ $result   = ( new ArtifactCompiler() )->compile( array(
 $plan        = $result['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 $checks      = array(
 	'fixture validates into the forms manifest' => empty( $validated['errors'] ) && ! empty( $validated['forms'][0]['controls'] ),
 );
@@ -68,7 +68,7 @@ $checks['overlay compiles'] = '' !== $overlay;
  */
 $field_rules = static function ( string $class ) use ( $overlay ): array {
 	$rules = array();
-	if ( 1 !== preg_match( '/ssi-node-[0-9a-f]{12}/', $class, $match ) ) {
+	if ( 1 !== preg_match( '/ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+/', $class, $match ) ) {
 		return $rules;
 	}
 	foreach ( explode( "\n", $overlay ) as $line ) {

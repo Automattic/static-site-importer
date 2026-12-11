@@ -9,6 +9,8 @@ if ( ! class_exists( 'WP_Error' ) ) {
 	class WP_Error {
 		public function __construct( private string $code, private string $message = '', private mixed $data = null ) {}
 		public function get_error_code(): string { return $this->code; }
+		public function get_error_message(): string { return $this->message; }
+		public function get_error_data(): mixed { return $this->data; }
 	}
 }
 if ( ! function_exists( 'is_wp_error' ) ) {
@@ -16,6 +18,7 @@ if ( ! function_exists( 'is_wp_error' ) ) {
 }
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirects-manifest.php';
 
 $failures = array();
 $assert = static function ( bool $condition, string $label ) use ( &$failures ): void {
@@ -43,7 +46,7 @@ $dropped  = Static_Site_Importer_Content_Policy::PAGE_DROPPED;
 
 $assert( $admitted( $admit( $artifact( 'website/index.html', '<main>Safe</main>' ) ) ), 'html-source-accepted' );
 $assert( $admitted( $admit( $artifact( 'website/assets/pointer.CUR', file_get_contents( __DIR__ . '/fixtures/cursor.cur' ), true ) ) ), 'binary-cursor-source-accepted' );
-$word_bytes = "PK\x03\x04\x00\x00\x00\x00word/document.xml\x00<?php\x00\xFF";
+$word_bytes = "PK\x03\x04\x00\x00\x00\x00word/document.xml\x00\xFF";
 $assert( $admitted( $admit( $artifact( 'website/_files/ugd/guide.docx', $word_bytes, true ) ) ), 'binary-word-source-accepted' );
 $assert( false === Static_Site_Importer_Content_Policy::is_textual_path( 'website/_files/ugd/guide.docx' ), 'word-document-is-not-page-source' );
 $assert( false === Static_Site_Importer_Content_Policy::is_companion_asset_path( 'website/_files/ugd/guide.docx' ), 'word-document-is-not-companion-code' );
@@ -59,7 +62,6 @@ $assert( $left_out( $admit( $artifact( 'website/quartz.config.ts', 'export defau
 $assert( $rejected( $admit( $artifact( 'website/index.html', '<?php system("id");', true ) ) ), 'base64-server-code-entrypoint-rejected' );
 $assert( $left_out( $admit( $artifact( 'website/site.js', '<?php system("id");' ) ), $skipped, 'server_side_code' ), 'server-code-marker-in-static-asset-skipped' );
 $assert( $left_out( $admit( $artifact( 'website/logo.svg', '<svg><?php system("id");</svg>', true ) ), $skipped, 'server_side_code' ), 'textual-svg-server-code-skipped' );
-$assert( $admitted( $admit( $artifact( 'website/photo.jpeg', "\xFF\xD8\xFF\xFE\x00\x07<?php\xFF\xD9", true ) ) ), 'binary-jpeg-php-tag-bytes-accepted' );
 $assert( $left_out( $admit( $artifact( 'website/_files/ugd/guide.docx.php', $word_bytes, true ) ), $dropped ), 'executable-word-suffix-dropped' );
 $assert( $left_out( $admit( $artifact( 'website/about.html', '<main><?php echo 1; ?></main>' ) ), $dropped, 'server_side_code' ), 'non-entry-page-with-server-code-dropped' );
 // The entrypoint fails closed: the declared one, or a root entry document.
@@ -105,7 +107,30 @@ $assert( $left_out( $admit( $artifact( 'evil', 'payload' ) ), $skipped ), 'exten
 $assert( $left_out( $admit( $artifact( 'website/blog/_redirects', "/a /b 301\n" ) ), $skipped ), 'nested-redirects-artifact-skipped' );
 // The root redirects manifest fails closed.
 $assert( $rejected( $admit( $artifact( 'website/_redirects', '<?php system("id");' ) ) ), 'redirects-manifest-server-code-rejected' );
-$assert( $rejected( $admit( $artifact( 'website/_redirects', str_repeat( "/a /b 301\n", 7000 ) ) ) ), 'oversized-redirects-manifest-rejected' );
+// A manifest sized for thousands of rules (a large tagged blog) is admitted and every rule is honored.
+$rule_lines = '';
+$targets    = array();
+for ( $i = 1; $i <= 3000; ++$i ) {
+	$rule_lines .= sprintf( "/blog/tag/topic-%1$04d/  /blog/topics/topic-%1$04d/index.html  301\n", $i );
+	$targets[]   = sprintf( 'website/blog/topics/topic-%04d/index.html', $i );
+}
+$large_manifest = $admit( $artifact( 'website/_redirects', $rule_lines ) );
+$assert( strlen( $rule_lines ) > 65536 && $admitted( $large_manifest ) && 1 === count( $large_manifest['artifact']['files'] ?? array() ), 'thousands-of-rules-redirects-manifest-admitted' );
+$extracted = is_array( $large_manifest ) ? Static_Site_Importer_Redirects_Manifest::extract( $large_manifest['artifact'] ) : null;
+$aliases   = is_array( $extracted ) ? Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths( $extracted['aliases'], $targets ) : array();
+$assert( 3000 === count( $aliases ) && array( 'blog/tag/topic-3000' ) === ( $aliases['website/blog/topics/topic-3000/index.html'] ?? null ), 'thousands-of-rules-redirects-manifest-honored' );
+// Over the bound, the manifest fails with its real reason, size and limit.
+$over_limit = str_pad( '', Static_Site_Importer_Content_Policy::REDIRECTS_MANIFEST_MAX_BYTES + 1, "/a /b 301\n" );
+$too_large  = $admit( $artifact( 'website/_redirects', $over_limit ) );
+$assert(
+	is_wp_error( $too_large )
+		&& 'static_site_importer_redirects_manifest_too_large' === $too_large->get_error_code()
+		&& ! str_contains( $too_large->get_error_message(), 'not static content' )
+		&& 'redirects_manifest_too_large' === ( $too_large->get_error_data()['reason_code'] ?? null )
+		&& strlen( $over_limit ) === ( $too_large->get_error_data()['bytes'] ?? null )
+		&& Static_Site_Importer_Content_Policy::REDIRECTS_MANIFEST_MAX_BYTES === ( $too_large->get_error_data()['max_bytes'] ?? null ),
+	'oversized-redirects-manifest-reports-size-and-limit'
+);
 $assert( $rejected( $admit( array( 'files' => array( array( 'path' => 'website/_redirects' ) ) ) ) ), 'unreadable-redirects-manifest-rejected' );
 
 // Neutral source examples exercise core tokenization, not a parser shape stub.
@@ -185,11 +210,21 @@ $bad['files'][0]['content'] = '<main>Inline decoy</main>';
 $bad['files'][0]['payload_reference']['bytes'] = strlen( $active );
 $bad['files'][0]['payload_reference']['sha256'] = hash( 'sha256', $active );
 $assert( 'static_site_importer_executable_source_rejected' === $error_code( Static_Site_Importer_Content_Policy::admit_artifact( $bad, $reader ) ), 'reference-authoritative-over-inline-decoy' );
-$media = $referenced;
+$media = $bad;
 $media['files'][0]['path'] = 'website/preview.png';
-$before = $reader->reads;
+$assert( $left_out( $admit( $media, $reader ), $skipped, 'server_side_code' ), 'binary-reference-authoritative-over-inline-decoy' );
 unlink( $payload_path );
-$assert( $admitted( $admit( $media, $reader ) ) && $before === $reader->reads, 'optional-media-reference-not-read' );
+$assert( 'static_site_importer_payload_reference_unavailable' === $error_code( $admit( $media, $reader ) ), 'binary-reference-unreadable-rejected' );
+$preview = $media;
+$preview['entrypoint'] = 'website/index.html';
+$preview['files'][0]['path'] = 'website/site-preview.png';
+$omitted_preview = $admit( $preview, $reader );
+$assert( is_array( $omitted_preview ) && array() === $omitted_preview['artifact']['files'] && 'unavailable' === $omitted_preview['preview_evidence']['status'], 'optional-preview-reference-unavailable-omitted' );
+file_put_contents( $payload_path, $active );
+$assert( $left_out( $admit( $preview, $reader ), $skipped, 'server_side_code' ), 'optional-preview-reference-still-scanned' );
+$preview['files'][0]['payload_reference']['sha256'] = str_repeat( '0', 64 );
+$assert( 'static_site_importer_payload_reference_hash_mismatch' === $error_code( $admit( $preview, $reader ) ), 'optional-preview-reference-still-verified' );
+unlink( $payload_path );
 $assert( 'static_site_importer_payload_reference_unavailable' === $error_code( Static_Site_Importer_Content_Policy::admit_artifact( $referenced, $reader ) ), 'reference-unreadable-rejected' );
 
 if ( $failures ) {

@@ -30,14 +30,45 @@ jobs:
       # Homeboy's test gate reads homeboy.json, so drift silently drops tests.
       - run: npm run test:inventory
 
+  # Whether this change touches the import loop, whose tests (including the
+  # editor smoke against a disposable WordPress) run in the browser job.
+  changes:
+    name: Changed Paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      import-loop: ${{ steps.diff.outputs.import-loop }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+        # A manual run, a base this checkout cannot resolve, or a change to this
+        # workflow (which installs the smoke's Studio) runs the smoke.
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2> /dev/null \
+            || git diff --name-only "$BASE" HEAD -- lab/import-loop/ .github/workflows/test.yml | grep -q .; then
+            echo import-loop=true
+          else
+            echo import-loop=false
+          fi >> "$GITHUB_OUTPUT"
+
   editor-presentation-browser:
     name: Editor Presentation Browser
+    needs: changes
     runs-on: ubuntu-latest
     # Matches package-lock.json; browser system libraries are part of this runtime.
     container: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      # The container runs as root over a checkout the runner user owns, so git
+      # refuses the repository as dubious ownership; loop code reads the tools
+      # head with git rev-parse.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -54,6 +85,28 @@ jobs:
       # test:editor-presentation-browser script; the Blocks Engine pin refresh
       # gate in release.yml runs the same script before pushing pins (#2967).
       - run: npm run test:editor-presentation-browser
+      # The import loop's editor checks against a disposable WordPress: a
+      # known-good page passes every check and a broken page fails them. It
+      # also runs daily in playground-smoke.yml, so a Gutenberg release that
+      # breaks a check fails a run instead of filing false findings.
+      # Every loop test runs here, on the PR merged with current main, so a loop
+      # change built on a stale base cannot merge green and break main.
+      - name: Import loop tests
+        if: needs.changes.outputs.import-loop == 'true'
+        env:
+          IMPORT_LOOP_EDITOR_SMOKE: require
+          # The Playwright container runs as root, which WP-CLI refuses by default.
+          WP_CLI_ALLOW_ROOT: 1
+        run: |
+          # Every loop site is a Studio site, made with the loop's Studio CLI (studio.sh).
+          # Studio's trunk nightly (the standalone CLI every trunk build publishes), so a
+          # Studio change that breaks the loop fails here before it ships in a release.
+          # The Lab loop pins a released wp-studio (tools.sh).
+          # The loop's own tools (reimport.sh, its fixtures) need zip, unzip and jq.
+          apt-get update -qq && apt-get install -y -qq zip unzip jq > /dev/null
+          mkdir -p .studio-cli/nightly
+          curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
+          IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/*.test.mjs
 
   homeboy-lint:
     name: Homeboy Lint

@@ -27,6 +27,7 @@ class WP_Error {
 	public function get_error_data() { return $this->data; }
 }
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
+function wp_salt( $scheme = 'auth' ): string { return 'plan-test-salt-' . $scheme; }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function wp_mkdir_p( string $path ): bool { return is_dir( $path ) || mkdir( $path, 0777, true ); }
 function wp_delete_file( string $path ): void { @unlink( $path ); } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Test cleanup.
@@ -38,6 +39,9 @@ function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
 function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000827'; }
 function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_run_storage_root' === $hook ) {
+		return $GLOBALS['test_root'] . '/static-site-importer';
+	}
 	foreach ( $GLOBALS['ssi_harness_filters'][ $hook ] ?? array() as $callback ) {
 		$value = $callback( $value, ...$args );
 	}

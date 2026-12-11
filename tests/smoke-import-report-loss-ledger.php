@@ -280,6 +280,16 @@ $more_intake_rows = array(
 		'message'     => 'Skipped website/assets/clip.mp4: the archive entry exceeds the entry_uncompressed_bytes limit, so references to it are unresolved.',
 	),
 	array(
+		'code'        => 'static_site_importer_svg_active_content_removed',
+		'type'        => 'static-site-importer',
+		'severity'    => 'warning',
+		'stage'       => 'content_policy',
+		'source_path' => 'website/assets/logo.svg',
+		'path'        => 'website/assets/logo.svg',
+		'reason_code' => 'svg_active_content_removed',
+		'message'     => 'Removed script and other active content from website/assets/logo.svg; its artwork imports.',
+	),
+	array(
 		'code'        => 'static_site_importer_url_route_omitted',
 		'type'        => 'static-site-importer',
 		'severity'    => 'warning',
@@ -394,10 +404,12 @@ $expected = array(
 	'document_head_element_dropped'                  => array( 'omitted_unit', 'item', 'blocks-engine', 'website/index.html' ),
 	'static_site_importer_non_static_file_skipped'   => array( 'omitted_unit', 'file', 'static-site-importer', 'website/assets/style.php' ),
 	'static_site_importer_non_static_page_dropped'   => array( 'omitted_unit', 'page', 'static-site-importer', 'website/blog/feed.php' ),
+	'static_site_importer_svg_active_content_removed' => array( 'degraded_unit', 'file', 'static-site-importer', 'website/assets/logo.svg' ),
 	'static_site_importer_archive_entry_skipped'     => array( 'omitted_unit', 'file', 'static-site-importer', 'website/assets/clip.mp4' ),
 	'static_site_importer_url_route_omitted'         => array( 'omitted_unit', 'route', 'static-site-importer', 'https://example.com/gone/' ),
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
 	'media_library_asset_unavailable'                => array( 'degraded_unit', 'asset', 'static-site-importer', 'website/images/banner.webp' ),
+	'provider_purchase_action_omitted'               => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
 	'omitted_artifact_files'                         => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 	'omitted_artifact_file'                          => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 );
@@ -455,6 +467,35 @@ $receipt = array(
 			'diagnostics' => array( $font_row ),
 		),
 		'media_library_findings' => array( $media_row ),
+		// A completed provider binding reports the source control its native
+		// block has no counterpart for; a binding that did not complete does not.
+		'runtime_declarations'   => array(
+			'entity_bindings' => array(
+				array(
+					'status'                  => 'completed',
+					'reconciliation_identity' => str_repeat( 'a', 64 ),
+					'source_path'             => 'website/product/lamp.html',
+					'selector'                => '.purchase',
+					'role'                    => 'commerce_add_to_cart_form',
+					'provider'                => 'woocommerce',
+					'losses'                  => array(
+						array(
+							'code'          => 'provider_purchase_action_omitted',
+							'reason_code'   => 'provider_purchase_action_omitted',
+							'unit'          => 'control',
+							'control_index' => 4,
+							'label'         => 'Buy Now',
+						),
+					),
+				),
+				array(
+					'status'                  => 'prepared',
+					'reconciliation_identity' => str_repeat( 'b', 64 ),
+					'source_path'             => 'website/product/other.html',
+					'losses'                  => array( array( 'code' => 'provider_purchase_action_omitted' ) ),
+				),
+			),
+		),
 	),
 	'existing_matches' => array( 'pages' => array() ),
 	'extensions'       => array(),
@@ -483,6 +524,8 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 	$assert( $location === ( $row['location'] ?? null ), 'location-' . $code, 'got: ' . wp_json_encode_fallback( $row['location'] ?? null ) );
 }
 $assert( 'importer_materialization_bug' !== ( $rows['runtime_form_graph_rejected']['loss_class'] ?? '' ), 'form-graph-rejection-is-not-an-importer-bug' );
+$purchase_rows = array_values( array_filter( $stored['diagnostics'] ?? array(), static fn( $row ): bool => 'provider_purchase_action_omitted' === ( $row['code'] ?? '' ) ) );
+$assert( 1 === count( $purchase_rows ) && 4 === ( $purchase_rows[0]['control_index'] ?? null ) && 'Buy Now' === ( $purchase_rows[0]['label'] ?? '' ) && 'woocommerce' === ( $purchase_rows[0]['provider'] ?? '' ) && str_contains( (string) ( $purchase_rows[0]['message'] ?? '' ), '"Buy Now"' ), 'completed-binding-loss-is-reported-once', wp_json_encode_fallback( $purchase_rows ) );
 // Reported losses never fail the import. Omitted files and omitted pages stay
 // quality reasons (dropped_artifact_files, page_compile_omitted) that a
 // quality findings never reject a materialized import.
@@ -492,7 +535,7 @@ $assert( false === $strict_quality['fail_import'], 'omitted-files-remain-report-
 
 // Item 6: every row carries the canonical finding fields; producer fields survive.
 foreach ( $stored['diagnostics'] ?? array() as $row ) {
-	foreach ( Static_Site_Importer_Diagnostic_Projection::CANONICAL_FINDING_FIELDS as $field ) {
+	foreach ( Static_Site_Importer_Diagnostic_Normalizer::CANONICAL_FINDING_FIELDS as $field ) {
 		$assert( array_key_exists( $field, $row ), 'canonical-field-' . $field . '-' . ( $row['code'] ?? '?' ) );
 	}
 	$assert( is_array( $row['metrics'] ?? null ), 'canonical-metrics-is-map-' . ( $row['code'] ?? '?' ) );
@@ -512,7 +555,7 @@ $omitted = $rows['page_compile_omitted'] ?? array();
 $assert( 'page_compile_representability_limit' === ( $omitted['reason_code'] ?? '' ) && 'warning' === ( $omitted['severity'] ?? '' ) && 'Form layout graph exceeds its node limit.' === ( $omitted['message'] ?? '' ), 'page-omission-row-canonical' );
 
 // A row naming its text `reason` and its location `url` maps onto the canonical fields.
-$reason_row = Static_Site_Importer_Diagnostic_Projection::with_canonical_finding_fields(
+$reason_row = Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields(
 	array(
 		'code'       => 'route_capture_degraded',
 		'severity'   => 'warning',
@@ -541,12 +584,12 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runtime_entity_dropped']['metrics'] ?? null ), 'compact-row-keeps-metrics' );
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
-$assert( 34 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 36 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
-		'degraded_unit'                => 13,
-		'omitted_unit'                 => 20,
+		'degraded_unit'                => 14,
+		'omitted_unit'                 => 21,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,
 	) === ( $summary['loss_counts'] ?? null ),
@@ -581,7 +624,7 @@ $losses   = array(
 );
 $capped   = Static_Site_Importer_Diagnostic_Projection::compact_import_report_diagnostics(
 	array_map(
-		static fn( array $row ): array => Static_Site_Importer_Diagnostic_Projection::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::reown_reported_loss( $row ) ),
+		static fn( array $row ): array => Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::reown_reported_loss( $row ) ),
 		array_merge( $noise, $losses )
 	)
 );
@@ -625,7 +668,7 @@ if ( class_exists( $contract_class ) ) {
 		$assert( $class === $provenance['class'] && Static_Site_Importer_Diagnostic_Loss_Classes::SOURCE_CONTRACT === $provenance['source'] && $lane === $provenance['repair_bucket'], 'repair-lane-mapped-' . $lane, 'got: ' . $provenance['class'] . ' via ' . $provenance['source'] );
 	}
 	$assert( array() === Static_Site_Importer_Diagnostic_Loss_Classes::unmapped_repair_buckets(), 'repair-lanes-not-drift', wp_json_encode_fallback( Static_Site_Importer_Diagnostic_Loss_Classes::unmapped_repair_buckets() ) );
-	$selector = Static_Site_Importer_Diagnostic_Projection::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::apply( $lanes['restore_projected_selector_binding'][0] ) );
+	$selector = Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::apply( $lanes['restore_projected_selector_binding'][0] ) );
 	$assert( 'website/styles.css' === $selector['location'] && 'Author selector projection bound to no element in the emitted document scope(s).' === $selector['message'], 'be-summary-and-path-map-to-canonical-fields' );
 } else {
 	$failures[] = 'FAIL [contract-unavailable]: run composer install first';

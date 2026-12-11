@@ -7,7 +7,7 @@
 
 // Reuse the source-only Core bootstrap and real adopted-listing fixture.
 require __DIR__ . '/smoke-woo-product-listing-archive.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-grid-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 
 /**
  * Imported page records, not the WooCommerce shop page setting.
@@ -17,6 +17,11 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-
  */
 function get_posts( array $args ): array {
 	return str_repeat( 'b', 64 ) === ( $args['meta_value'] ?? '' ) ? array( 73 ) : array();
+}
+
+/** This archive fixture has no singular queried object. */
+function get_queried_object_id(): int {
+	return 0;
 }
 
 $failures   = array();

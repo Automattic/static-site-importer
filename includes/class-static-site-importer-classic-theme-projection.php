@@ -33,6 +33,10 @@ if ( ! class_exists( WordPressSitePlanResolver::class ) ) {
 }
 
 final class Static_Site_Importer_Classic_Theme_Projection {
+	private const FOREIGN_TEXT_TAGS        = array( 'STYLE', 'NOSCRIPT', 'NOEMBED', 'NOFRAMES', 'XMP', 'TEXTAREA', 'TITLE' );
+	private const REWRITTEN_URL_ATTRIBUTES = array( 'href', 'src', 'action', 'formaction', 'poster', 'xlink:href' );
+	private const OTHER_URL_ATTRIBUTES     = array( 'archive', 'background', 'cite', 'classid', 'codebase', 'data', 'icon', 'longdesc', 'manifest', 'ping', 'profile', 'usemap', 'xmlns' );
+
 	/** Build render-neutral source fragments before compiler block conversion. Chrome extraction via Document::fragments() is classic-only. */
 	public static function build( array $artifact, array $plan ) {
 		$files  = self::files( $artifact );
@@ -105,6 +109,8 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 				'target_path'             => $path,
 				'source_path'             => 'static-site-importer/classic-scaffold/' . $path,
 				'kind'                    => 'theme_scaffold',
+				'producer'                => 'static-site-importer',
+				'origin'                  => 'generated',
 				'payload'                 => array(
 					'encoding' => 'utf8',
 					'data'     => $content,
@@ -354,7 +360,7 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 				if ( str_starts_with( $name, 'on' ) || 'srcdoc' === $name || ( 'style' === $name && ! self::safe_css( $attribute->value ) ) ) {
 					$element->removeAttributeNode( $attribute );
 					continue;
-				} if ( in_array( $name, array( 'href', 'src', 'action', 'formaction', 'poster', 'xlink:href' ), true ) && ! self::safe_url( $attribute->value ) ) {
+				} if ( in_array( $name, self::REWRITTEN_URL_ATTRIBUTES, true ) && ! self::safe_url( $attribute->value ) ) {
 					$element->setAttribute( $attribute->name, '#' );
 				} if ( 'srcset' === $name ) {
 					$element->setAttribute( 'srcset', self::safe_srcset( $attribute->value ) ); }
@@ -399,7 +405,23 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
 		foreach ( iterator_to_array( $dom->getElementsByTagName( '*' ) ) as $element ) {
-			foreach ( array( 'src', 'href', 'action', 'formaction', 'poster', 'xlink:href' ) as $attribute ) {
+			// phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native DOM property names.
+			$tag = strtoupper( $element->tagName );
+			if ( 'SCRIPT' === $tag ) {
+				$element->parentNode?->removeChild( $element );
+				continue;
+			}
+			// Remove these subtrees while libxml still treats their contents as enclosed.
+			if ( in_array( $tag, self::FOREIGN_TEXT_TAGS, true ) ) {
+				for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+					if ( in_array( strtolower( $ancestor->tagName ), array( 'svg', 'math' ), true ) ) {
+						$element->parentNode?->removeChild( $element );
+						continue 2;
+					}
+				}
+			}
+			// phpcs:enable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+			foreach ( self::REWRITTEN_URL_ATTRIBUTES as $attribute ) {
 				if ( $element->hasAttribute( $attribute ) ) {
 					$element->setAttribute( $attribute, self::replacement( $element->getAttribute( $attribute ), $source, $assets, $urls, $routes ) );
 				}
@@ -408,7 +430,45 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 			} if ( $element->hasAttribute( 'style' ) ) {
 				$element->setAttribute( 'style', self::rewrite_css( $element->getAttribute( 'style' ), $source, $assets, $urls ) );
 			}
-		} return self::root_html( $dom ); }
+		}
+		return self::sanitize_serialized_html( self::root_html( $dom ) );
+	}
+
+	/**
+	 * Check the exact fragment the theme will render, without another libxml round trip.
+	 *
+	 * @param string $html The rewritten, serialized fragment.
+	 */
+	private static function sanitize_serialized_html( string $html ): string {
+		$processor = WP_HTML_Processor::create_fragment( $html );
+		if ( null === $processor ) {
+			return '';
+		}
+		$url_attributes = array_merge( self::REWRITTEN_URL_ATTRIBUTES, self::OTHER_URL_ATTRIBUTES );
+		while ( $processor->next_tag() ) {
+			$tag          = $processor->get_tag();
+			$foreign_text = in_array( $tag, self::FOREIGN_TEXT_TAGS, true ) && (
+				'html' !== $processor->get_namespace() || array_intersect( array( 'SVG', 'MATH' ), $processor->get_breadcrumbs() )
+			);
+			if ( 'SCRIPT' === $tag || $foreign_text ) {
+				// An unsafe subtree survived the DOM pass. Do not publish the fragment.
+				return '';
+			}
+			foreach ( $processor->get_attribute_names_with_prefix( 'on' ) ?? array() as $name ) {
+				$processor->remove_attribute( $name );
+			}
+			$processor->remove_attribute( 'srcdoc' );
+			foreach ( $url_attributes as $name ) {
+				$value = $processor->get_attribute( $name );
+				if ( is_string( $value ) && ! self::safe_url( $value ) ) {
+					$processor->remove_attribute( $name );
+				}
+			}
+		}
+		// Never publish a suffix that the processor did not inspect.
+		return null === $processor->get_last_error() && ! $processor->paused_at_incomplete_token() ? $processor->get_updated_html() : '';
+	}
+
 	private static function replacement( string $url, string $source, AssetReferenceCanonicalizer $assets, array $urls, array $routes = array() ): string {
 		if ( '' === $url || str_starts_with( $url, '#' ) || preg_match( '#^(?:[a-z][a-z0-9+.-]*:|//)#i', $url ) ) {
 			return $url;

@@ -74,9 +74,10 @@ final class Static_Site_Importer_Image_Assets {
 				'records'  => array(),
 			);
 		}
-		$mapped  = array();
-		$aliases = array();
-		$by_hash = array();
+		$mapped    = array();
+		$aliases   = array();
+		$by_hash   = array();
+		$sanitized = array();
 		foreach ( $files as $file ) {
 			$reference = $file['payload_reference'] ?? $file['payload']['reference'] ?? null;
 			$hash      = is_array( $reference ) ? ( $reference['sha256'] ?? '' ) : '';
@@ -85,6 +86,13 @@ final class Static_Site_Importer_Image_Assets {
 				$hash  = is_string( $bytes ) ? hash( 'sha256', $bytes ) : '';
 			}
 			$by_hash[ $hash ][] = $file['path'];
+			// Admission replaced this SVG with its inert sanitization. The capture
+			// record names the source bytes; it now describes the sanitized ones.
+			$source = $file['sanitized_from_sha256'] ?? null;
+			if ( is_string( $source ) && $source !== $hash ) {
+				$by_hash[ $source ][]       = $file['path'];
+				$sanitized[ $file['path'] ] = $hash;
+			}
 		}
 		foreach ( $records as $record ) {
 			if ( ! is_array( $record ) || ! self::record_is_valid( $record, $aliases ) ) {
@@ -106,9 +114,12 @@ final class Static_Site_Importer_Image_Assets {
 					return self::invalid( 'file_claimed_twice', $record );
 				}
 				$mapped[ $path ] = $record;
+				if ( isset( $sanitized[ $path ] ) ) {
+					$mapped[ $path ]['original']['sha256'] = $sanitized[ $path ];
+				}
 			}
 		}
-		$bound = self::box_tree_bindings( $artifact['files'], $reader );
+		$rewrites = array();
 		foreach ( $artifact['files'] as &$file ) {
 			if ( ! preg_match( '/\.html?$/i', $file['path'] ) ) {
 				continue;
@@ -116,11 +127,6 @@ final class Static_Site_Importer_Image_Assets {
 			$html = Static_Site_Importer_Content_Policy::file_bytes( $file, $reader );
 			if ( ! is_string( $html ) ) {
 				return self::invalid( 'document_unreadable', (string) $file['path'] );
-			}
-			if ( in_array( hash( 'sha256', $html ), $bound[ $file['path'] ] ?? array(), true ) ) {
-				// Capture box-tree evidence is hash-bound to these exact bytes;
-				// rewriting them would make Blocks Engine reject it as stale.
-				continue;
 			}
 			$tags = new WP_HTML_Tag_Processor( $html );
 			while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
@@ -141,35 +147,20 @@ final class Static_Site_Importer_Image_Assets {
 			$updated = $tags->get_updated_html();
 			if ( $updated !== $html ) {
 				unset( $file['payload_reference'], $file['payload'], $file['content_base64'] );
-				$file['content'] = $updated;
+				$file['content']           = $updated;
+				$rewrites[ $file['path'] ] = array( hash( 'sha256', $html ), hash( 'sha256', $updated ) );
 			}
 		}
 		unset( $file );
+		if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
+		}
+		// Capture box-tree evidence follows the document without captured descriptors.
+		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $artifact['files'], $rewrites, $reader );
 		return array(
 			'artifact' => $artifact,
 			'records'  => $mapped,
 		);
-	}
-
-	/**
-	 * Document hashes bound by capture box-tree sidecars, keyed by source path.
-	 *
-	 * @return array<string, list<string>>
-	 */
-	private static function box_tree_bindings( array $files, ?object $reader ): array {
-		$bound = array();
-		foreach ( $files as $file ) {
-			$path = (string) ( $file['path'] ?? '' );
-			if ( ! \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::isSidecarPath( $path ) ) {
-				continue;
-			}
-			$bytes = Static_Site_Importer_Content_Policy::file_bytes( $file, $reader );
-			$tree  = is_string( $bytes ) && strlen( $bytes ) <= \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::MAX_BYTES ? json_decode( $bytes, true, 32 ) : null;
-			if ( is_array( $tree ) && is_string( $tree['source_path'] ?? null ) && is_string( $tree['source_hash'] ?? null ) ) {
-				$bound[ $tree['source_path'] ][] = $tree['source_hash'];
-			}
-		}
-		return $bound;
 	}
 
 	/** One validated record: a declared kind whose original, aliases and references agree. */
@@ -245,8 +236,10 @@ final class Static_Site_Importer_Image_Assets {
 				return 'media_library';
 			}
 		}
-		// The compiler proves a resource no plan member references; it has no write.
-		if ( 'none' === ( $asset['destination'] ?? '' ) && empty( $asset['consumers'] ) ) {
+		// The compiler proves a resource no plan member references; it has no
+		// write. A resource the compiler refuses to carry has no plan row at
+		// all, so nothing in the plan consumes it either.
+		if ( array() === $asset || ( 'none' === ( $asset['destination'] ?? '' ) && empty( $asset['consumers'] ) ) ) {
 			return 'none';
 		}
 		return 'theme';

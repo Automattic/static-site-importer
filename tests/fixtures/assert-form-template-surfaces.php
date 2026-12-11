@@ -115,7 +115,7 @@ foreach ( array_reverse( $surface_fixtures, true ) as $surface_name => $fixture 
 			'resolved'  => $surface_plan,
 			'applied'   => array( 'runtime_declarations' => array( 'entity_bindings' => $surface_reports ) ),
 		);
-		Static_Site_Importer_Site_Plan_Persistence::complete_template_part_entity_bindings( $surface_state );
+		Static_Site_Importer_Template_Writer::complete_template_part_entity_bindings( $surface_state );
 		$surface_receipt['completed']['runtime_declarations'] = $surface_state['applied']['runtime_declarations'];
 		$surface_receipt['completed']['files'][]              = array(
 			'target_path' => $fixture['target'],
@@ -124,7 +124,7 @@ foreach ( array_reverse( $surface_fixtures, true ) as $surface_name => $fixture 
 		$assert( str_contains( $written, 'wp:jetpack/contact-form' ), $surface_name . ' written surface contains the provider block' );
 		file_put_contents( $part_theme_dir . '/' . $fixture['target'], $surface_search ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulates a write that did not persist the replacement.
 		$stale_state = $surface_state;
-		Static_Site_Importer_Site_Plan_Persistence::complete_template_part_entity_bindings( $stale_state );
+		Static_Site_Importer_Template_Writer::complete_template_part_entity_bindings( $stale_state );
 		$assert( 'unresolved' === reset( $stale_state['applied']['runtime_declarations']['entity_bindings'] )['status'], $surface_name . ' does not complete a receipt without the written provider fragment' );
 		file_put_contents( $part_theme_dir . '/' . $fixture['target'], $written ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Restores the persisted fixture.
 	} else {

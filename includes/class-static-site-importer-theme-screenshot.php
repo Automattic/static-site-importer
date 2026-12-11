@@ -4,6 +4,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+/**
+ * @phpstan-type Preview_Evidence array{schema:string,status:string,source_path:string,transport:?string,bytes:?int,sha256:?string,preview:?array<string,mixed>}
+ */
 final class Static_Site_Importer_Theme_Screenshot {
 	/** Bounded preview evidence outcomes so omission is diagnosable instead of silent. */
 	public const STATUS_ABSENT       = 'absent';
@@ -20,6 +23,39 @@ final class Static_Site_Importer_Theme_Screenshot {
 	}
 
 	/**
+	 * The optional preview is adjacent to the declared entrypoint.
+	 *
+	 * @param array<string,mixed> $artifact Website artifact.
+	 */
+	public static function source_path( array $artifact ): string {
+		$entrypoint = $artifact['entrypoint'] ?? 'index.html';
+		$directory  = dirname( is_scalar( $entrypoint ) ? (string) $entrypoint : 'index.html' );
+		return ( '.' === $directory ? '' : $directory . '/' ) . 'site-preview.png';
+	}
+
+	/**
+	 * Preserve the diagnostic when admission could not read the optional preview.
+	 *
+	 * @return Preview_Evidence
+	 */
+	public static function unavailable_reference_evidence( string $path ): array {
+		return self::evidence_record( $path, self::STATUS_UNAVAILABLE, 'payload_reference' );
+	}
+
+	/** @return Preview_Evidence */
+	private static function evidence_record( string $path, string $status, ?string $transport = null ): array {
+		return array(
+			'schema'      => self::EVIDENCE_SCHEMA,
+			'status'      => $status,
+			'source_path' => $path,
+			'transport'   => $transport,
+			'bytes'       => null,
+			'sha256'      => null,
+			'preview'     => null,
+		);
+	}
+
+	/**
 	 * Resolve one bounded evidence record for the artifact's optional preview.
 	 *
 	 * The status set is closed: absent (no preview beside the entrypoint),
@@ -27,20 +63,12 @@ final class Static_Site_Importer_Theme_Screenshot {
 	 * declared payload reference could not be read through the supplied
 	 * reader), and materialized (valid bytes resolved for the theme write).
 	 *
-	 * @return array{schema:string,status:string,source_path:string,transport:?string,bytes:?int,sha256:?string,preview:?array<string,mixed>}
+	 * @param array<string,mixed> $artifact Website artifact.
+	 * @return Preview_Evidence
 	 */
 	public static function evidence_from_artifact( array $artifact, ?object $payload_reader = null ): array {
-		$directory  = dirname( (string) ( $artifact['entrypoint'] ?? 'index.html' ) );
-		$path       = ( '.' === $directory ? '' : $directory . '/' ) . 'site-preview.png';
-		$evidence   = array(
-			'schema'      => self::EVIDENCE_SCHEMA,
-			'status'      => self::STATUS_ABSENT,
-			'source_path' => $path,
-			'transport'   => null,
-			'bytes'       => null,
-			'sha256'      => null,
-			'preview'     => null,
-		);
+		$path       = self::source_path( $artifact );
+		$evidence   = self::evidence_record( $path, self::STATUS_ABSENT );
 		$candidates = array_filter(
 			is_array( $artifact['files'] ?? null ) ? $artifact['files'] : array(),
 			static fn( mixed $file, mixed $key ): bool => ( is_array( $file ) ? ( $file['path'] ?? null ) : $key ) === $path,
@@ -104,6 +132,8 @@ final class Static_Site_Importer_Theme_Screenshot {
 			'target_path'             => 'screenshot.png',
 			'source_path'             => (string) ( $preview['source_path'] ?? 'site-preview.png' ),
 			'kind'                    => 'theme_asset',
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'payload'                 => array(
 				'encoding' => 'base64',
 				'data'     => base64_encode( $bytes ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Binary theme asset.

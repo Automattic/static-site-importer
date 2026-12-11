@@ -1,0 +1,1350 @@
+# The import loop
+
+The import loop is how the importer gets better: take a real site, import it, measure what is wrong, find the repository that owns each defect, reduce it to a small reproducible case, fix it with a failing test, and confirm the fix on the whole site. Every step below runs by hand on [WordPress Studio](https://developer.wordpress.com/studio/) with ordinary tools (PHP, Node, Playwright, `jq` and `gh`); steps 1–3 take you from a URL to a `findings.json`. [Automating the loop with Homeboy](#automating-the-loop-with-homeboy) describes the workflow that runs the same scripts unattended.
+
+The loop measures; the importer never fails an import on these findings. Import quality gates are report-only (see [CONTRIBUTING.md](../../CONTRIBUTING.md#fidelity-scope)), so the loop's blockers are its own acceptance policy, not import failures.
+
+## Acceptance bar
+
+A source is accepted when the homepage and the captured routes that represent its templates, at 390, 768 and 1440 px and in the block editor, have:
+
+- **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
+- **visual parity** with the capture at each width;
+- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`), and selection, List View, saved text and Media Library image replacement work in the editor.
+
+`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
+
+## Prerequisites
+
+Once Node and npm are available (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), run `npm run loop:doctor` first from the repository root. Follow the printed fix commands and rerun it until the required checks pass. The command checks the tools, checkout dependencies and Chromium needed to measure the homepage and captured template routes and file findings. It uses Homebrew commands for some system tools; use your platform's package manager if you don't use Homebrew.
+
+Steps that use a released package need no Homeboy: capture, import, evaluate, and confirming a fix after it is released ([step 2](#2-re-import-a-candidate) and [step 8](#8-confirm-on-every-measured-route-and-width) with the released zip). Building a pre-release candidate package is optional: `npm run build:dev-package` runs `homeboy review --placement local build`, so it needs Homeboy, its WordPress extension, Composer and the `../blocks-engine` checkout. `npm run loop:doctor` reports Homeboy, its WordPress extension and the Blocks Engine checkout as optional tools; missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)). `npm run loop:doctor` checks the Studio CLI `lab/import-loop/studio.sh` runs (`IMPORT_LOOP_STUDIO`, else `.studio-cli`), not a global `studio`, and prints `studio.sh`'s remedy when it is absent.
+
+Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.42.0 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.42.0, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
+
+## 1. Import
+
+To measure a pass by hand, capture the source with the Data Liberation Agent (DLA) CLI, import the capture with `studio site create --from`, and [evaluate](#3-evaluate) the site. [Clean up old sites](#10-clean-up-studio-sites) as you go.
+
+### Capture
+
+Capture the homepage and prioritize one representative per discovered template group with the newest DLA release. DLA verifies clusters before deriving their other members and still captures verification routes and routes it cannot safely derive. `--route-limit all` disables the default browser time window; `--reference-sample all` freezes evidence for every browser-captured route. DLA cannot yet enforce exactly one capture per group without a time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). `--producer-package` records the release in the receipt (`producer.package`):
+
+```sh
+dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
+npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
+  --producer-package "$dla" --reference-sample all --route-limit all \
+  --route-selection template-coverage --template-clusters
+```
+
+The capture lands at `/tmp/loop/example-source/<host and path>/`, the name DLA gives it: the URL's host and path, lowercased, with `/` and other characters outside `a-z0-9.-` turned into `-` (`lab/import-loop/capture-dir.mjs`, `node lab/import-loop/capture-dir.mjs <url>` prints it). For example `https://example.com/` lands at `/tmp/loop/example-source/example.com/`, and a free Wix site such as `https://user.wixsite.com/my-site/` at `/tmp/loop/example-source/user.wixsite.com-my-site/`. Keep it: it is frozen, and every later import of it is comparable. These are `lab/import-loop/compare-client.json`'s `capture_args`, so the capture matches what the automated loop measures. The capture and visual parity run in the DLA release's own Playwright; if the capture reports `browser-unavailable`, install that release's Chromium and capture again:
+
+```sh
+npx --yes --package="$dla" -c 'playwright install chromium'
+```
+
+### Import with Studio
+
+Import the capture with the newest Static Site Importer release, as customers do:
+
+```sh
+studio site create --from /tmp/loop/example-source/example.com --path /tmp/loop/example --skip-browser
+```
+
+Studio prints the site's URL (for example `http://localhost:8881`). Feed [step 3](#3-evaluate) the Studio values:
+
+| `evaluate.mjs` argument | Studio value |
+|---|---|
+| `--site` | the site path, `/tmp/loop/example` |
+| `--wp-url` | the site's URL, `http://localhost:8881` (`studio site status --path /tmp/loop/example`) |
+| `--source` | the capture's parent directory, `/tmp/loop/example-source` (it holds the capture as `example.com/`, or `<host>-<path>/` for a path-scoped URL) |
+| `--wp-cli` | `studio wp`: the checks run it as `studio wp --path=<site> <command>` |
+
+## 2. Re-import a candidate
+
+To measure an unreleased importer or Blocks Engine change, build a development package and pass it to Studio with `--static-site-importer-path`, importing the same frozen capture into a new site. Building the package needs Homeboy (see [Prerequisites](#prerequisites)); once the change is released, pass the release zip instead and skip the build:
+
+```sh
+npm run build:dev-package -- --blocks-engine-path ../blocks-engine
+studio site create --from /tmp/loop/example-source/example.com --path /tmp/loop/example-p2 --skip-browser \
+  --static-site-importer-path build/static-site-importer-dev-<…>.zip
+```
+
+The package is this checkout's importer with the Blocks Engine checkout's committed `HEAD` (or `--blocks-engine-ref <ref>`) as its transformer; see [development packages](../../CONTRIBUTING.md#development-packages). Evaluate the new site with `--before` the previous pass's `findings.json`.
+
+## 3. Evaluate
+
+`evaluate.mjs` renders every source and imported route at 390, 768 and 1440 px (`WIDTHS` in `lab/import-loop/visual.mjs`), opens each imported route in the block editor, runs the theme and quality checks, and writes `findings.json` into `--out`. Pass the Studio values from step 1:
+
+```sh
+node lab/import-loop/evaluate.mjs --url https://example.com/ \
+  --source /tmp/loop/example-source --site /tmp/loop/example \
+  --wp-url http://localhost:8881 --wp-cli 'studio wp' \
+  --out /tmp/loop/example-studio-eval
+```
+
+```sh
+jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-studio-eval/findings.json
+```
+
+`--source` is the directory holding the capture under the name DLA gives it for `--url` (the capture's `--output`; see [step 1](#capture)). A source an earlier pass laid out as `<hostname>/` is still read. `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation starts the site before measuring it and stops it when it exits through the Studio `--wp-cli` names (`studio wp` starts it with `studio site start`, keeping any prefix); without `--wp-cli`, through the loop's `lab/import-loop/studio.sh`. A start that fails is reported on stderr as `studio_start_failed`. Evaluation reads the capture's client from `<source>/<capture name>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
+
+Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`. `theme_live_restyle` changes Global Styles' root colours and font and its heading, link and button elements, then requires each route's body to show the restyled root values and the route to change. A route whose body painted differently before the restyle from the body more than half the routes share is a page with its own design: the engine keeps a standalone page's own body rule above Global Styles (blocks-engine#7961). That route only has to change, and visual parity measures whether its design is faithful.
+
+Store quality follows the same pattern. On a commerce import, the commerce scorecard ([commerce-scorecard.md](commerce-scorecard.md)) measures catalog parity against the source's `commerce-catalog.json` and store template coverage, and the import report carries one finding packet per failing check (type `commerce_scorecard_check`). `checks.mjs` (`commerceScorecardFindings`) reports each as stage `commerce`, check `commerce_scorecard_<check>`, owner `static-site-importer`. `lab/import-loop/commerce.mjs` measures `purchase_flow` in the browser (product page, variant, add to cart, cart line and total, checkout) and reports a failure as `commerce_scorecard_purchase_flow`; a site without WooCommerce, products or a purchasable priced product records it as `not_applicable` in `coverage`, with a structural reason (`{ woocommerce_active: false }`, `{ woocommerce_active: true, published_products: 0 }`, or the published and skipped product counts). Every commerce scorecard finding is a blocker except `commerce_scorecard_operator_readiness`, which is advisory.
+
+Performance is measured the same way, by `lab/import-loop/performance.mjs`, with stage `performance`. `page_weight` (per route) reads each served imported page and the captured source page with one static reader: the document, linked stylesheets, executable scripts, image sources and fonts (preloaded or declared by `@font-face`), in bytes and requests by type. It fires when the imported page, excluding resources under `/wp-content/plugins/<slug>/`, weighs more than `QUALITY.page_weight_ratio` times the full source page. Plugin resources are attributed to `plugin:<slug>` in `by_producer` and summed in `plugin_runtime_bytes`; the reported totals and largest resources still include them. Core and theme bytes still count toward the budget. Evidence is `{ imported, source, largest, by_producer, plugin_runtime_bytes, measured_owner, measure: { value, limit } }`, and the owner is measured as `theme_css_weight`'s is (theme files by the theme manifest's producer, Media Library uploads by the importer). A route either side cannot serve is `measured: false`. `import_time` (per site) reads the import's receipt (`<site>/.studio-import/receipt.log`, the `import-cli-receipt/v1` line), or, for an import that wrote none such as a by-hand `studio site create --from`, the final response the import keeps in the site (`<site>/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-*/final-response.json`, the newest completed run): the artifact run's phase wall times over its imported pages, and peak memory when the receipt records it. It fires over `QUALITY.import_ms_per_page`, owned by the layer whose phases took most of the time (Blocks Engine for `compile_pages` and `compose`, the importer for the rest). Both limits are calibrated on the corpus with `node lab/import-loop/calibrate.mjs --corpus <capture> <imported site> <served URL>`, never per site. `findings.json` carries the measures in `performance` (`routes`, `import`).
+
+`findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
+
+- `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen).
+
+## 4. Find the owning repository
+
+`owner_repo` names the repository that must change. `lab/import-loop/repos.json` maps it to GitHub, branch and stage:
+
+| `owner_repo` | Owns |
+|---|---|
+| `data-liberation-agent` | Capture: which routes, documents, assets, interaction states and evidence exist. |
+| `blocks-engine` | Conversion: the php-transformer's blocks, theme projection, editability and the WordPress site plan. |
+| `static-site-importer` | WordPress materialization: intake, pages, theme files, navigation, media, providers and the import report. |
+
+A repository's `contracts` entry names a script under `lab/import-loop/` for
+the checks its CI runs that the repository's verify does not. Every Cook gate on
+that repository runs it from the candidate's root before acceptance, and a
+failure fails the gate before publication. Blocks Engine's
+(`gates/blocks-engine-contracts.sh`) runs its document body-context contracts;
+Static Site Importer's (`gates/static-site-importer-contracts.sh`) runs Test
+Inventory (`npm run -s test:inventory`), so a Cook that adds a test file
+without declaring it in `test-manifest.json` fails its gate. Lab tests under
+`lab/import-loop/tests/` are declared by the single pattern entry
+`lab/import-loop/tests/*.test.mjs`, so a new loop test needs no manifest line. Static Site
+Importer's contracts run in both of its lanes: the importer lane's acceptance
+gate (`triage-gate.mjs`) and the tools lane's gate (`toolsGateCommand` in
+`gates/tools.mjs`), which runs them from the trusted tools before the
+comparator.
+
+Confirm ownership before filing: apply the [owning-layer rules](../../CONTRIBUTING.md#owning-layer-rules). A defect visible after import is not automatically an importer defect.
+
+## 5. Reduce
+
+Reduce the page to the smallest version that still shows the defect. A predicate is a command that exits **0 while the defect is still present**, 1 once it is gone and 2 on infrastructure failure. The loop's predicates live in `lab/import-loop/predicates/<check>.mjs` (`core_html_block_count`, `covering_element`, `emits`, `image_distorted`, `image_missing`, `non_core_block`, `raw_html_companion_block_count`, `render`) and take `<php-transformer dir> <candidate page>`. They read:
+
+- `PREDICATE_TARGET`: JSON `{ subject, route, width, evidence }` from the finding occurrence;
+- `WORDPRESS_PATH`: a WordPress with SSI active;
+- `WP_CLI`: the WP-CLI command (default `studio wp`).
+
+```sh
+PREDICATE_TARGET='{"subject":"…","route":"/","width":1440,"evidence":{}}' \
+WORDPRESS_PATH=/tmp/loop/example WP_CLI='studio wp' \
+node lab/reduce-finding.mjs --input /tmp/loop/example-source/example.com/website/index.html --output /tmp/reduced \
+  --predicate 'node lab/import-loop/predicates/core_html_block_count.mjs /path/to/blocks-engine/php-transformer {candidate}' \
+  --stage materialization --name <signature>
+```
+
+`lab/reduce-finding.mjs` parses HTML with parse5 and CSS with a block-aware parser. It runs hierarchical delta debugging: ddmin over each level of the element tree, then unwrapping elements, dropping attributes and shortening text, then ddmin over CSS rules (including whole at-rule blocks and rules nested in `@media`/`@layer`) and declarations. It repeats until a round changes nothing or `--max-calls`/`--timeout-ms` runs out. Instead of `--predicate`, `--report-command '<cmd {candidate}>' --check '<path> <op> <value>'` checks a JSON report the command prints for each candidate, for example `--check 'metrics.raw_html_block_count > 0' --stage editability`.
+
+The output directory holds `source.html` (the reduced page), `reduction.json` (counts, budget use and a failure signature) and `fixture.json`, a `blocks-engine/php-transformer/visual-parity-fixture/v1` fixture with 390 px and 1440 px viewports. Pass `--target-command '<cmd {source}>'` to write the transformer's WordPress render to `target.html`; without it the target is a placeholder (`metadata.target_status: "placeholder"`). The signature digests stage, check, blocks and structural features (tags, CSS property names, at-rules, selector features, value functions) and ignores names, text and literal values. Predicates can also be functions: `reportPredicate`, `editabilityPredicate` (Blocks Engine editability metrics such as `raw_html_block_count` or `max_nesting_depth`) and `visualParityPredicate` (visual parity report `reason_code`).
+
+A check with no predicate yet cannot be reduced automatically; write the predicate first.
+
+## 6. File the issue
+
+File one issue in the owning repository. Include the reduced page, the exact predicate command that reproduces it (and the commit it was checked against), the finding's routes and widths, and the line `Loop signature: \`<signature>\`` so later passes find the issue instead of filing a duplicate. Before filing, search for an open or closed issue that already carries the signature; reopen a closed one whose finding still reproduces.
+
+## 7. Fix with a failing test
+
+In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json` unless a pattern entry already covers its directory (as `lab/import-loop/tests/*.test.mjs` does). Then make the smallest fix that turns it green.
+
+## 8. Confirm on every measured route and width
+
+A fix is confirmed only on the whole site, not on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a development package with the Blocks Engine or importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
+
+- the finding's occurrence count drops in every route/width cell where it was seen;
+- no unrelated blocker appears or grows, and no parity failure or missing evidence is new;
+- no collateral restyling: elements outside the finding render as before;
+- the import still completes.
+
+`progress.mjs` compares block instance counts (not boolean predicate results) and reports `blockers.removed`, `regressed` and `unchanged` with before/after counts. It compares only cells (route × width × check) both passes measured: an occurrence in a cell the previous pass never measured (a route outside its scope, a parity cell it skipped for capture reference drift or left unsampled or unscored, a cell one of its `measured: false` findings covers) is listed under `blockers.newly_measured` with its count. Newly measured blockers are not regressions: they do not fail acceptance, and a merged Cook whose blocker remains only there is not an unimproved merge. Evaluation's `progress_summary` reports them separately, for example `-11 removed, +0 regressed, +94 newly measured`. `gates/accept.mjs` runs the same checks for one signature on chosen cells:
+
+```sh
+node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/loop/example-source/example.com \
+  --base-url <base wp url> --candidate-url <candidate wp url> \
+  --base-site <base wordpress> --candidate-site <candidate wordpress> \
+  --signature <signature> --cells '<route/width cells JSON>' \
+  --wp-cli 'studio wp' --out /tmp/accept
+```
+
+## 9. Open a pull request
+
+Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
+
+## 10. Clean up Studio sites
+
+`evaluate.mjs` stops the measured site when it exits, even if a check fails. Delete superseded pass sites and scratch sites with `studio site delete --path <site>`. Keep only the baseline and latest pass sites until you are done with the source, then delete those too.
+
+## URL loop intake
+
+`lab/corpus/url-loop-intake.mjs` retains one fresh capture from a caller-configured capture command, then passes that exact generated-artifact tree through SSI's existing fixture intake. It never interprets fallback counts as solved-site acceptance and does not run a matrix unless explicitly requested:
+
+```bash
+node lab/corpus/url-loop-intake.mjs https://example.com/ \
+  --capture-command '["npx","--yes","--package=<package spec>","<bin>","{url}","--output","{output}"]' \
+  --output-root /path/to/retained/capture \
+  --run-matrix --static-site-importer /path/to/static-site-importer \
+  --blocks-engine /path/to/blocks-engine
+```
+
+### Capture configuration
+
+The harness names no capture producer. The caller supplies it:
+
+| Setting | Flag | Environment | Default |
+|---|---|---|---|
+| Capture command: a JSON argv array. `{url}` (the normalized source URL) and `{output}` (the retained capture directory) are substituted in every element and must each appear at least once. | `--capture-command` | `SSI_URL_LOOP_CAPTURE_COMMAND` | none: the run is refused with `capture_command_missing` |
+| Expected receipt schema | `--capture-receipt-schema` | `SSI_URL_LOOP_CAPTURE_RECEIPT_SCHEMA` | `blocks-engine-capture/capture-receipt/v1` |
+
+A flag wins over the environment. A bare `argv[0]` resolves against the bounded child `PATH` (the configured Node directory plus the standard system directories), and the recorded command is the absolute program that ran. The command must write exactly one directory under `{output}` holding `capture-receipt.json` and a `website/` tree.
+
+To run with Data Liberation Agent, use **v0.27.0 or later**; earlier releases write the retired `data-liberation/capture-receipt/v1` receipt and are blocked with `capture_receipt_schema_unknown`. For v0.27.0 (commit `2986ca1e386e994696d41a47e94edb8dd3665c43`, asset SHA256 `2611d686a804f0db20c1306fbfc807d8785a62040e462a555c2f02fb53cfedc3`):
+
+```bash
+export SSI_URL_LOOP_CAPTURE_COMMAND='["npx","--yes","--package=https://github.com/Automattic/data-liberation-agent/releases/download/v0.27.0/data-liberation-0.27.0.tgz","data-liberation","{url}","--output","{output}"]'
+```
+
+Pin an immutable release asset rather than a moving npm tag so repeated runs use the same producer bytes. The operator then supplies only the URL on later runs.
+
+The resulting `url-loop-handoff.json` records derived SHA256 provenance for the normalized URL, receipt bytes and retained capture content, plus the capture receipt, observed component identities (the capture identity is the configured argv, its SHA256 and the expected receipt schema), normalized fixture, canonical matrix summary and artifact references when requested, stage failures, and replay commands. A capture receipt must declare the expected receipt schema, with `source.url` bound to the normalized URL and a complete route summary (`routesCaptured === routesDiscovered`, with no failed or skipped routes). Ambiguous artifact directories, partial captures, missing files and a missing capture command are blocked before SSI intake. A complete capture without a requested matrix is `needs_evaluation`; matrix evidence is accepted only when the selected fixture is explicitly `verified` in the canonical runtime evidence summary. WordPress/editor evidence remains owned by the existing [fixture matrix](fixture-matrix.md) and is required by solved-site promotion; this entrypoint never claims solved status.
+
+## Automating the loop with Homeboy
+
+`lab/import-loop/loop.json` is a [Homeboy](https://github.com/Extra-Chill/homeboy) workflow (`homeboy/workflow/v1`) that runs the cycle above unattended for one source URL. One pass is one workflow instance. Homeboy runs the steps, Cook fan-out and the chain of passes; the scripts in `lab/import-loop/` hold the import-specific logic. See the [loop trust settings](../../lab/import-loop/README.md#trust-settings) for the GitHub allowlist and merge approval requirement.
+
+Each pass:
+
+1. **imports** the site: the first pass uses template-cluster capture with the latest released
+   capture client (`compare-client.json`), freezing reference evidence for every
+   browser-captured route. Every pass re-imports that frozen capture through the latest Static Site
+   Importer release with the Blocks Engine transformer at trunk (or a pinned SHA),
+   replacing the copy shipped in the release zip;
+2. **evaluates** the import (the checks below) into `findings.json`;
+3. **triages** each blocker into a GitHub issue on its owning repository;
+4. **cooks** a fix for each issue, accepted only if the whole-site gate measures
+   its finding reduced with nothing else regressed;
+5. **confirms** each fix PR by re-measuring its exact head merged onto what
+   the pass measured: a Blocks Engine head as the transformer, a Static Site
+   Importer head as the importer, and a Data Liberation Agent head as the
+   capture client, which re-exports the pass's frozen capture and compares with
+   itself (`gates/client-candidate.sh`), and
+6. **marks confirmed drafts ready** and hands confirmed heads to Homeboy
+   for landing. Each Cook's fix
+   is confirmed when that Cook settles (a `per_item` step), and open fixes no
+   Cook works this pass are confirmed alongside the Cooks;
+7. **scores** the pass into `<runs>/<slug>-scoreboard.jsonl`, with its
+   `cost` (`cost.mjs`): per-step `wall_ms` and `cpu_seconds` and the pass's
+   `cpu_seconds` from `homeboy runs show <instance>`, and `cook_hours` and
+   `cook_count` from its Cook runs. A value Homeboy does not report is null,
+   never estimated. Scoring then applies
+   retention (`retain.mjs`): it stops the slug's Studio sites, drops every
+   one except the scored pass's own from Studio and the disk, and prunes each
+   check's `source` and every `parity-capture` (keeping
+   `compare/materialization/report.json`, which triage reads). Verdicts,
+   findings, compare logs, prompts and logs stay. Any top-level entry of
+   `<runs>` untouched for `runs_max_age_days` (default 7, or
+   `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
+   `clones/`, scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
+   reports running (`studio site list`); every Studio site registered under a
+   removed entry is deleted from Studio first. When Studio cannot be listed,
+   entries holding a site are kept.
+
+### The `triage` step: `triage.mjs`
+
+Triage gathers issue records, trusted comments, linked PR heads and verdicts,
+Cook outcomes from the scoreboards, and the measured base SHAs. The ordered
+rules in `decide.mjs` choose one action per blocker; the shell carries out that
+choice and writes the existing `triage.json` contract.
+
+`triage.json` records `tools_base`, the git checkout of the pinned tools that
+triage runs from. Triage stages a copy of those tools for the Cook gates and
+confirm (`gate-tools`), and that copy is not a git checkout, so confirm reads
+the pinned tools commit from `tools_base` (`git -C <tools_base> rev-parse
+HEAD`) and merges each tools head onto it. The staged copy stays the code
+confirm runs.
+
+A Cook on a structural editability finding (`block_nesting_deep`,
+`editor_list_view`, `block_wrapper_heavy`) gets a target instead of every
+comment on its issue (`wrapper-census.mjs`). Triage reads the imported post
+content of the finding's worst route through WP-CLI and parses it with the
+block grammar the editor uses. It then counts each single-child `core/group`
+with its sole child, keyed by their class families (builder hashes become
+`*`) and attribute kinds. The pairs are ranked by count, then by how often
+they sit on the deepest group chain. The prompt names the top three with one
+example each. Each earlier Cook on the issue (from the scoreboards) gets one
+line: the pair it targeted, its outcome and the next pass's measure. Each loop
+record also gets one line, and guidance a person wrote stays whole. A pair an
+earlier Cook failed on ranks last. The Cook item carries the pair as `target`
+(and `target_route`), and `score.mjs` copies both onto the Cook's scoreboard
+entry, so hit rate per pair can be measured.
+
+The tools lane always uses Static Site Importer. For a measured finding, a
+measured owner wins over a completed bisect attribution. Otherwise the
+existing issue owns the default route and a site-scoped design decision can
+redirect it; with no issue, the finding's declared owner is the fallback. A
+trusted guidance comment can redirect a site by naming its URL and including
+`Decision: reroute <repo>`. The design prompt asks for that exact line;
+`Decision: reroute static-site-importer/lab/import-loop` (or `lab/import-loop`)
+reroutes the finding to the loop's own tools: triage files or tracks it in
+Static Site Importer with `path: lab/import-loop` in its reroute scope, and it
+cooks as `tools_cook` on that site's later passes. Plain `static-site-importer`
+reroutes to the importer's product lane.
+
+A design round that finds the import's output correct and the check wrong
+reports `Decision: check-wrong`, followed by why the output is correct, what
+the check should accept instead, and the measured evidence. It is a tools-lane
+reroute (`rerouteOf` reads it as `static-site-importer/lab/import-loop`):
+triage's `reroute` effect files or tracks a Static Site Importer issue with
+`path: lab/import-loop` and `from: <original issue>` in its reroute scope,
+quoting the decision, posts the reroute notice on the original, and the
+site's later passes Cook the check fix there in the tools gate's
+measured-target mode. A merged tools fix that closes that issue links the
+original through the scope's `from`, so the tools-fix rule below clears the decision on
+the original and the next pass re-measures the finding with the fixed check;
+the corpus replay guards every other site. `Decision: accept` keeps its
+meaning: the output is imperfect and no sound fix exists, and the finding
+stays an exception until guidance arrives.
+
+`Decision: check-right` is the mirror of `check-wrong`. The tools-lane Cook
+prompt for a measured finding (`toolsChoices` in `triage-issues.mjs`) offers
+it when the check measures the finding correctly on the current tools, so the
+occurrences are real import output and nothing is left to change in the loop
+tools. `rerouteOf` reads it as `{ checkRight: true }`, and `cookHistory` takes
+it from a tools-lane Cook note even without a design round. When the issue is
+an open tools record (`path: lab/import-loop` in its reroute scope), triage
+routes the finding back to the owner lane for that site (`checkRightTarget` in
+`decide.mjs`). By default it goes to the original owner issue named by the
+scope's `from`. `Decision: check-right reroute <owner/repo#N>` (or the issue's
+URL, or a repository name) names a different target. The finding is tracked
+on that issue like a named reroute: triage posts the scoped note there and the
+reroute notice on the tools issue, then Cooks it in the owner lane. If the
+target is the owner repository's own record, triage tracks that record
+directly. A named target that is the loop tools themselves falls back to the
+original owner issue. A target outside the loop-owned repositories is ignored,
+and the finding keeps cooking in the tools lane. Guidance on the tools issue, or a merged tools fix
+closing it, clears the decision like any other.
+
+A reroute decision can name an existing issue instead of a repository:
+`Decision: reroute Automattic/static-site-importer#3680` or the issue's URL
+(`rerouteOf` in `lib.mjs`). Triage's `reroute` effect (`triage-issues.mjs`)
+tracks the finding on that issue when it is open, written by a trusted
+account (the same allowlist as other decisions) and in a loop-owned
+repository (`repos.json`): it posts a site- and finding-scoped
+`import-loop:rerouted` note there and the reroute notice on the original
+issue, once each, files nothing new, and the Cook works that issue. Otherwise
+it files as for a repository-only reroute. The design prompt asks the Cook to
+search the target repository's open issues for the same cause, including
+issues other reroutes filed in the pass, and to name the match in its decision.
+Repository-only decision reroutes in one pass with the same target repository,
+lane, evidence stage and cause (the decision's first sentence after the
+target, normalized; `rerouteCause`) file one issue; the other findings track
+it the same way. Measured and bisect reroutes keep one issue per finding.
+
+The destination's issue record decides what triage does to the issue itself:
+
+| Destination issue | Record |
+| --- | --- |
+| Rerouted to another repository or a named issue | `reroute`: files it there for this site, or tracks the named issue or the issue this pass filed for the same cause |
+| None | `file` |
+| Open | `track` |
+| Closed, a merged closing PR whose merge commit the pass's measured base for that PR's repository doesn't contain | `awaiting_release`: tracked, not reopened and not cooked; named in `triage.json` `awaiting_release`, the scoreboard line and the status page |
+| Closed otherwise | `reopen` |
+
+The measured base is `bases[repo]`: the commit of the importer release the
+pass imported through, the commit of the capture client release it captured
+with, and Blocks Engine's pass `trunk`. Containment is git ancestry of the
+merge commit against that base (`containsCommit` and `unreleasedFix` in
+`lib.mjs`). When a later pass measures a base that contains the merge, the
+finding takes the `reopen` path.
+
+| First applicable condition | Action |
+| --- | --- |
+| No configured owner or no faithful acceptance cells | `wait` |
+| Record is `awaiting_release` | `wait` (`awaiting release`) |
+| Product measurement blocked by a tools finding | `wait` |
+| Linked PR already refuted at the same head and measured bases (and, in the tools lane, the same tools commit) | `wait`; neither triage nor confirm remeasures it |
+| Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
+| Linked PR not refuted | `confirm_existing` |
+| Issue already scheduled or pass Cook budget spent | `wait` |
+| Unmeasured blocker | `tools_cook` with the same-import tools gate |
+| A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
+| Otherwise | `cook`; a refuted PR is reworked on its own branch |
+
+A refutation carries forward to later passes (`previousRefutations` in
+`triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
+which confirm reads) as `{ pr, head, bases }`. A tools-lane refutation is the
+tools gate's verdict, so it also records the tools commit it was judged with
+(`tools`, the pass's `triage.json` `tools_commit`). It is reused only while
+that commit is still the pass's tools base: once a tools change lands, the
+next pass judges the open pull request again with the new tools. A tools-lane
+refutation recorded without a tools commit is judged again too.
+
+A pass with nothing to Cook, judge or land is idle (`idlePass` in
+`decide.mjs`): no Cook items, every decision is `wait` or `except` with none
+deferred, every linked head of every tracked finding was skipped as an
+unchanged refutation, and no confirm is shipping a landing
+(`<runs>/landings/`). Its successor would re-import an unchanged site for the
+same decisions, so triage records `idle: { heads: [{ pr, head }] }` in
+`triage.json`, reports `continue: false`, and the chain stops after that
+pass's `score` (its scoreboard line carries `idle: true`). The supervisor
+resumes it (see below).
+
+A new fact is trusted guidance posted after the stop, new bisect attribution,
+a changed measured owner, or a changed base SHA. A design round must narrow
+the problem, change the approach, reroute it, find the check wrong, or accept
+it; it isn't another
+blind retry. Rework still counts toward the issue's Cook cap, and so does a
+merged Cook whose blocker the next pass still measures, unless that blocker's
+measured value (`measures`) moved toward its limit. Guidance resets the count.
+
+An `except` posts the loop's `import-loop:cook-cap` notice on the issue,
+naming the site it excepts. That notice is the durable record of the
+exception (`cookHistory` in `lib.mjs`): a design decision a Cook reported on a
+pull request survives after triage closes that pull request, and a notice of
+either kind (accepted by design round, or design rounds exhausted) keeps that
+site's finding excepted on later passes. It excepts no other site. The
+exception lasts until guidance posted after the notice. A merged loop tools
+change counts as guidance for the issues it links: a trusted, same-repository Static Site
+Importer pull request that changed a loop tools path (see
+[Tools self-repair](#tools-self-repair)) and links the excepted
+issue: it closes the issue (`closingIssuesReferences`), or closes a tools issue
+a trusted account wrote whose reroute scope (`import-loop:reroute-scope`) names
+the excepted issue as `from`. A mention in prose, in the pull request's body or
+in a closed issue's body, links nothing, so a tools change that only cites an
+issue as evidence leaves its decisions in place. It counts only for a pass whose tools base
+contains its merge commit (git ancestry of the tools checkout HEAD, recorded as
+`triage.json` `tools_base`; the supervisor checks `origin/main`, the tools its
+relaunch runs), so a pass measured with tools from before the fix keeps the
+exception (`toolsPulls` in `lib.mjs` decides it once for every consumer). At
+its merge time the lift reopens the design
+decision: the issue's failed-Cook count resets and any accept or reroute is
+cleared, but the site's design rounds and their scopes stay
+(`toolsFixNotes` and `cookHistory` in `lib.mjs`). The next pass opens a design
+round on that site (`a tools fix reopened the design decision`) instead of a
+plain Cook, so a Cook that re-checks against the fixed check and still reports
+`Decision: accept` re-establishes the exception at the next triage, and a real
+fix lands as usual. A design round, Cook decision or cap notice counts against
+the fix only when the deciding pass's tools base contains the fix's merge
+commit: triage resolves the pass from its workflow instance (the design scope's
+`instance`, which its Cook note keys start with, or the cap notice's
+`pass-instance`) through that pass's scoreboard line to its `triage.json`
+`tools_commit` (or the HEAD of its `tools_base`), and checks ancestry as above
+(`passToolsCommit` in `triage-history.mjs`, `cookHistory` in `lib.mjs`). A
+decision made with older tools, or whose pass cannot be resolved, leaves the
+issue reopened until a pass with the fix decides. Only guidance resets the design-round count. A tools change
+that links no excepted issue leaves every exception in place, so a fixed check
+re-arms only the findings whose evidence it touched.
+
+Add `--dry-run` to print decisions and planned Cook items without GitHub
+writes. Use a scratch `--work` directory. To inspect a retained Lab pass
+without repeating its imports, add `--replay-triage <triage.json>` and supply
+that pass's findings, iteration, scoreboard, and bisect path. This uses
+saved issue/head measurements and reads surviving trusted comments as of the
+pass; it does not recreate missing historical GitHub state or build gates.
+
+It starts the next pass until no blocker is left with an issue to work on,
+the blockers are unchanged for 3 passes, or 60 passes have run.
+
+### The `cook_note` step: `cook-note.mjs`
+
+The loop keeps its own decision record. Homeboy no longer posts a note when a
+Cook ends, so after the `cook` step (every Cook item: plain, design, tools-lane
+and rework Cooks) `cook_note` posts one note per Cook that ended without a pull
+request, on the Cook's task (the issue, or the pull request a rework worked):
+
+```text
+<!-- import-loop:cook-note <cook_id> -->
+<the Cook's review summary>
+```
+
+The summary is `.data.review_form.summary` from `homeboy agent-task review
+<cook_id>` (its `incomplete_reason` when it has none), so a Cook's
+`Decision: accept`, `reroute`, `check-wrong` and `check-right` lines land on
+the issue verbatim. The step reads the Cook ids from `homeboy runs show
+<instance>` and their tasks from `triage.json` `cook_items`, and skips a Cook
+that published a pull request or was superseded by an active Cook. Before
+posting it looks for a trusted note already keyed by that Cook id, the loop's
+or Homeboy's, so a rerun posts nothing new.
+
+Import-failure Cooks get the same note. `cook-note.mjs --step <cook step id>`
+selects which Cook step's items it reads (default `cook`), paired with the
+triage file whose `cook_items` that step ran: `cook_note` passes the pass's
+`triage.json`, and `cook_note_import_failed` (after `cook_import_failed`,
+gated on `import_failed`'s `/cook_count`) passes `--step cook_import_failed`
+with `import_failed`'s `triage_path`.
+
+This note is the record `cookHistory` (decisions, failed counts, design
+scopes), `triage-history.mjs` (`stoppedCook` and `guidanceAfterStop`) and the
+supervisor's guidance check read. They take it exactly like the
+`<!-- homeboy:key=agent-task-note:<cook_id> -->` notes Homeboy posted before,
+keyed by the same Cook id (`isCookNote` and `cookKey` in `lib.mjs`), and keep
+reading those older notes as history.
+
+### The `import` step: `import-step.sh`
+
+`lab/import-loop/import-step.sh` is the automated loop's `import` step (`loop.json`). It captures and re-imports in one command into a Studio site. It needs `curl`, `unzip`, `jq` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`).
+
+Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the `wp-studio` release `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, `studio-<version>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
+
+#### The pinned WordPress version
+
+Every loop site runs one pinned WordPress version, never Studio's `latest`, which moves when WordPress ships a release ([#3778](https://github.com/Automattic/static-site-importer/issues/3778): Studio's `latest` moved from 7.1.5 to 7.2 mid-run and every later import changed). `studio.sh` adds `--wp <version>` to every `studio site create` that does not pass its own: `gates/reimport.sh`, the corpus `measure`, `record`, `replay` and `recapture` runs, `gates/blocks-engine-contracts.sh`, and the tools gate. The version is `IMPORT_LOOP_WP_VERSION`, or, when that is empty, the `wp_version` default in `lab/import-loop/loop.json`, the one place the pin lives (`studio.sh wp-version` prints it; `studio.mjs` exports it as `wordpressVersion()`). The workflows thread one `wp_version` input:
+
+- `loop.json` `wp_version` (default the pin) is passed to the `import` step and as `--wp-version` to the steps that re-import (`import_failed`, `bisect`, `triage`, `confirm`, `confirm_uncooked`, `confirm_import_failed`). Triage records it as `triage.json` `reimport.wordpress`, and every Cook gate it writes exports it.
+- `supervise.json` `wp_version` (empty: the chain's default) becomes each relaunched chain's `wp_version` (`run.sh` `LOOP_WP_VERSION`).
+- `corpus-pr.json` `wp_version` (empty: the pin) applies to every replay and baseline it records; `corpus.mjs` takes `--wp-version`.
+
+The resolved version is run evidence: the `import` step's output records it as `wordpress`, each re-imported site keeps it in `<site>/.studio-import/wordpress-version`, and corpus results, baselines and `.recorded.json` name it (below). Moving to a new WordPress release is an explicit, reviewable change: bump the `wp_version` default in `loop.json`, then rebaseline.
+
+`gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into its vendor slot and removes classmap entries for the bundled copy, then creates a blank Studio site, installs that zip, and imports the capture through WP-CLI with inert scripts. The site is created stopped (`--start=false`), and before it serves a request or runs the importer, `lab/import-loop/no-auto-updates.sh` writes the mu-plugin `wp-content/mu-plugins/import-loop-no-auto-updates.php`, which defines `AUTOMATIC_UPDATER_DISABLED`. WordPress background updates (core, plugins, themes and translations) stay off for the site's lifetime, so the site measured is the site created: a background core update would otherwise write `<site>/.maintenance` mid-import ([#3748](https://github.com/Automattic/static-site-importer/issues/3748)). `gates/blocks-engine-contracts.sh` sets the same switch on its disposable site. The setup and import log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
+
+```sh
+bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
+  > /tmp/loop/example-p1.json
+```
+
+An acceptance re-import must differ from the pass's import only by the candidate ([#3788](https://github.com/Automattic/static-site-importer/issues/3788)). `gates/reimport.sh` records the plugins the import leaves on the site, with their versions, in `<site>/.studio-import/plugins.json`. Triage hands the pass site's record to every Cook gate and head check as `IMPORT_LOOP_BASE_PLUGINS`, and the re-import installs those exact versions before it imports, so the importer does not fetch a newer wordpress.org release (Jetpack 16.5 changed the served `<title>` relative to the pass's 16.4). Pixel scores from two hosts do not compare either: the findings record the evaluating `host`, and a Cook gate on another host re-imports trunk beside the candidate and passes it to `gates/accept.mjs` as `--base-site`/`--base-url`, so both sides are measured on the gate's host.
+
+Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
+
+1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
+2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all --route-selection template-coverage --template-clusters`), so reference evidence is frozen for every browser-captured route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
+3. downloads the newest Static Site Importer release zip and re-imports the capture into a Studio site (`<pass>/site`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`);
+4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
+
+```json
+{ "url": "https://example.com/", "site": "/tmp/loop/example-p1/site", "site_url": "http://localhost:<port>",
+  "source": "/tmp/loop/example-p1/source", "wp_cli": "<checkout>/lab/import-loop/studio.sh wp",
+  "log": "…", "blocks_engine": "<sha>", "ssi_zip": "…", "ssi_release": "v…" }
+```
+
+#### A deterministic import failure (`import-failure.mjs`)
+
+An import that fails is recorded under `<pass>-import-failure/attempts.jsonl`
+with its error signature and its inputs: the capture (the SHA-256 of its
+`capture-receipt.json` and the client release that made it), the Static Site
+Importer release and the Blocks Engine commit. The error signature is the
+error line (a PHP fatal or uncaught error, else the importer's reason codes,
+else the log's last line) without what varies between identical runs:
+timestamps, sizes, line numbers and temporary directories. The step prints the
+signature and the inputs on stderr.
+
+The first failure exits 1 and Homeboy retries the step. When a later attempt
+fails with the same error signature on identical inputs, the failure is
+deterministic. The step writes `failure.json`, prints
+`{ "imported": false, "failure": "<pass>-import-failure/failure.json", ... }`
+and exits 0, so Homeboy stops retrying. `evaluate` runs only on
+`imported: true`, so it and the steps after it are skipped. The
+`import_failed` step routes and Cooks the failure, and `score` records it.
+
+Every import that succeeds appends its inputs to `<runs>/<site>-imports.jsonl`
+(`<site>` is the slug without its `-s<N>` chain suffix). When a newer client
+captures the site again, the capture it replaces is kept as
+`<capture>-previous`. The `import_failed` step (`import-failure.mjs route`)
+then:
+
+1. Bisects against the last import on the site whose inputs differ. Starting
+   from those inputs, it swaps in one changed input at a time, in this order:
+   capture, importer release, transformer commit. Each swap is re-imported with
+   `gates/reimport.sh`. The first input whose swap fails with the same error
+   signature is the culprit. An earlier input that is no longer on disk is
+   reported `unavailable`; a missing release zip is downloaded again. If no
+   earlier import exists or no input changed, the bisect is `skipped`. If no
+   single swap reproduces the failure, it is `inconclusive`.
+2. Picks the owner: the repository whose code the error names
+   (`blocks-engine-php-transformer/` is Blocks Engine, `static-site-importer/`
+   is the importer). If the error names neither, a transformer culprit routes
+   to Blocks Engine and anything else to Static Site Importer.
+3. Files or tracks an issue titled `import failed: <error>` with the error, the
+   inputs on both sides, the bisect table, a repro command and
+   `Loop signature: <findingSignature('import', 'import_failed', owner, error)>`.
+   It uses triage's machinery: the same signature search (`signatureHits`,
+   `ownIssue`), filing (`fileIssue` in `triage-issues.mjs`) and closed-issue
+   rule. An open issue is tracked. A closed issue whose merged fix the failing
+   inputs don't contain yet is tracked as `awaiting_release` (`unreleasedFix`).
+   Any other closed issue is reopened with an `import-loop:import-failed` note.
+4. Cooks the failure in the issue's repository, the way triage Cooks findings
+   (`import-failed-cook.mjs`):
+   - It freezes the failing inputs under
+     `<runs>/<site>-import-failed/<signature>/`: the capture (`capture/`), the
+     Static Site Importer release zip (`static-site-importer.zip`) and the
+     Blocks Engine transformer the import ran (`engine/php-transformer`), with
+     `inputs.json` naming them and the issue. A later pass with the same
+     signature on the same open issue reuses them, even when it failed on a
+     newer capture or release. A reopened or newly filed issue freezes again.
+   - It reads the issue's Cook history (filtered issue comments and the Cook
+     notes on its linked pull requests, `cookHistory`) and decides through
+     `decide.mjs` with the same Cook cap (`--cook-cap`, default 2) and design
+     rounds (`--design-rounds`, default 2) as findings. A design round posts
+     the design notice and its Cook gets the design choices. An exception posts
+     the cap notice and Cooks nothing. An open linked fix that still fails the
+     frozen import is refuted: a rework note is posted and its Cook continues
+     on that branch with the repro as a verify gate. An open fix that is not
+     refuted Cooks nothing; confirm judges it. A closed issue awaiting release
+     Cooks nothing.
+   - It queues one Cook item in the issue's repository with a repro gate
+     (`<pass>-import-failure/<signature>.repro.sh`). From Cook's worktree root
+     the gate merges the worktree onto the commit the failing import ran for
+     that repository (the transformer commit for Blocks Engine, the release's
+     commit for the importer, `measuredBases`) with `gates/merge-onto.sh`, lays
+     the candidate over the frozen inputs as confirm does (the candidate
+     `php-transformer` in the release's vendor slot, or the importer's
+     `candidate.paths` as `SSI_SOURCE` on the frozen transformer), and
+     re-imports the frozen capture with `gates/reimport.sh`. It passes only
+     when the import succeeds and the site serves, so it fails on the Cook's
+     base. Its gate inputs (and the agent's provider evidence, under the same
+     ids) are `import-failed-gate`, `import-loop-tools`, `studio-cli`,
+     `capture`, `ssi-zip` and `transformer`. A repository the frozen re-import
+     cannot run (the capture client) or one without a measured commit waits.
+5. Writes `<pass>-import-failure/import-failed.json` (with the decision and the
+   frozen directory under `cook`) and `<pass>-import-failure/triage.json`, a
+   triage-shaped record of the tracked failure (`check: import_failed`, no
+   cells, the frozen inputs as `reimport` and `transformer`). The step output
+   carries `cook_items`, `cook_count`, `tracked` and `triage_path`.
+   `score.mjs` copies the record onto the scoreboard line as `import_failed`
+   (`signature`, `owner_repo`, `issue_url`, `subject`, `culprit`, `inputs`), and
+   the status page names the issue.
+
+The `cook_import_failed` step Cooks each item like the `cook` step. Then
+`confirm_import_failed` runs `confirm.mjs` on that `triage.json`: each linked
+fix is merged onto the same commit and re-imported on the frozen inputs
+(`importAtHead` in `lib.mjs`), confirmed when it imports and serves, and landed
+through the normal path (the corpus status and `homeboy agent-task ship`). The
+supervisor keeps waiting on the issue until the landed fix closes it.
+
+Add `--dry-run` to `route` to bisect and print the decision without GitHub
+writes or head re-imports.
+
+Capture and visual parity install Chromium using the capture client's own Playwright. The local browser checks install the headless shell from the loop tools' Playwright. Cached revisions are reused without removing other tools' revisions. A missing browser is a gate error, not an unscored visual cell.
+
+`evaluate.mjs` starts the pass's Studio site before measuring it and stops it on exit, including on failure, SIGTERM, or SIGINT. Starting a pass also stops any still-running sites from the same slug's earlier passes. Retention (`retain.mjs`) drops every other site of a scored slug from Studio and the disk, keeping the scored pass's site stopped. The capture is frozen: the next run with the same capture directory re-imports it without capturing again, so results are comparable. It captures again only when the kept receipt's `producer.package` is not the latest DLA release, or its `captureOptions` differ from `compare-client.json`'s `capture_options` (the options `capture_args` resolve to). To re-import a candidate, run it again with a new pass directory and the same capture directory: pass a Blocks Engine fix's full commit SHA as the fifth argument (it is fetched from `origin` when the clone lacks it), or set `SSI_SOURCE` to a candidate importer checkout, whose files are laid over the release's.
+
+### `loop.json` workflow
+
+Steps, in order: `tools`, `import`, `import_failed`, `cook_import_failed`, `cook_note_import_failed`, `confirm_import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `cook_note`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above), `cook_import_failed` (and `cook_note_import_failed`) when it queued a Cook and `confirm_import_failed` when it tracks the failure; `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+
+Inputs:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `url` | required | Source URL. |
+| `slug` | required | Run name; reusing a slug continues that site's captures and issues. |
+| `loop_dir` | required | `lab/import-loop` directory of the checkout. |
+| `tools_repo` | required | Checkout whose `tools_ref` each pass pins (`tools.sh`). |
+| `tools_ref` | `origin/main` | Commit-ish the loop's scripts are pinned to each pass. |
+| `runs_dir` | required | Where passes, clones and scoreboards are kept. |
+| `runs_max_age_days` | `7` | Age after which an untouched run entry is removed at scoring. |
+| `blocks_engine` | required | A Blocks Engine clone the loop owns; it is fetched and reset each pass. |
+| `blocks_engine_sha` | `""` (trunk) | Full commit SHA to pin the transformer. |
+| `cook_model` | required | Model route Cook uses (see `homeboy agent-task providers`). |
+| `cook_placement` | `auto` | As `homeboy agent-task cook --placement`. |
+| `cook_priority` | `high` | Cook priority. |
+| `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
+
+`run.sh` (below) fills every input except the model. To call Homeboy directly, from the repository root (the host needs an authenticated `gh`, `npm`, PHP, Node and this repository's `npm ci` with Playwright Chromium; `tools.sh` installs Studio):
+
+```sh
+homeboy workflow run "$PWD/lab/import-loop/loop.json" \
+  --input url=https://example.com/ --input slug=example \
+  --input loop_dir="$PWD/lab/import-loop" --input tools_repo="$PWD" --input runs_dir=/path/to/runs \
+  --input blocks_engine=/path/to/blocks-engine-clone --input cook_model=<model> \
+  [--input cook_placement=auto] \
+  [--notification-transport <transport> --notification-route <route>]
+homeboy runs show <instance>
+```
+
+### The `confirm` step: `confirm.mjs`
+
+Confirm runs from triage's staged `gate-tools` copy. A tools-lane head that
+triage did not already check at that head is merged onto the commit of
+`triage.json` `tools_base`; a `triage.json` without `tools_base` leaves the head
+unconfirmed instead of refuting it. `confirm.json` `progress` is triage's
+`progress`, copied from the pass's evaluation (`--before`, the previous
+`-pN-eval`): on a pass with no previous evaluation every blocker is listed as
+regressed from `before: 0`.
+
+With `--merge 1`, confirm batches confirmed PRs still at the checked head
+through `homeboy agent-task ship`. Each `--child`
+binds the PR URL to its publishing Cook ID from Homeboy's Cook history. A PR
+without a recorded publication is not handed off. Refuted or unconfirmed PRs
+never enter the batch. The command receives the workflow's notification
+transport and route when configured.
+
+Homeboy handles bounded base updates, retries for proven flakes, and repair
+requests to the original Cook for conflicts or non-flaky failures. It merges
+only the exact head whose GitHub status rollup is green, including the
+required `import-loop/corpus` status. After a base update or Cook repair,
+landing requires green CI on the new SHA (including the full import-loop
+suite in CI for loop changes) and that SHA's own corpus status. Confirm
+posts the corpus verdict it just replayed as each head's `import-loop/corpus`
+status, so a confirmed head reaches landing with its status already set; the
+`corpus-pr` cadence covers new SHAs after a base update or repair. While
+`homeboy agent-task ship` runs, confirm records each landing it waits on
+(repository, PR URL, head SHA) as a file under `<runs>/landings/` and removes
+it when ship returns; `corpus-pr.mjs` replays those heads before any other
+(`orderPending`). A record whose confirm has exited, or older than two hours,
+is ignored. No human
+approval is part of the contract: the loop runs unsupervised.
+The next pass re-measures the finding as usual.
+
+`confirm.json` records `landing` outcomes for confirmed PRs when landing is
+enabled: `merged`, `waiting` (with a reason), `repair_requested`, or `blocked`.
+For submitted children it retains Homeboy's events and terminal operator
+reason when returned, even when only some children merge. `merged` still
+contains only merged `owner/repo#number` entries for scoring and supervision.
+
+### Run the loop
+
+Give it a URL:
+
+```sh
+LOOP_COOK_MODEL=<model route> lab/import-loop/run.sh https://example.com/
+```
+
+`run.sh` derives the slug from the URL's host and path, keeps runs in
+`$LOOP_RUNS_DIR` (default `~/loop-runs`), and keeps its own Blocks Engine
+clone at `<runs>/clones/blocks-engine`, fetching `trunk` into it each pass.
+This measures merged engine fixes without waiting for a Blocks Engine or SSI
+release. To reproduce against a fixed engine revision, set
+`LOOP_BLOCKS_ENGINE_SHA` to its full commit SHA (`blocks_engine_sha` in the
+workflow). The pass records the selected SHA and uses that same transformer for
+triage and candidate comparisons. SSI and capture-client code still come from
+published releases; the loop does not poll for releases containing particular fixes.
+Reusing a slug continues that site's captures and issues; pass a second
+argument for a fresh run. `LOOP_COOK_PLACEMENT` overrides the workflow
+default (`auto`), and any further arguments,
+such as `--notification-transport` and `--notification-route`, go to
+`homeboy workflow run`.
+
+Each pass first pins the tools at the current commit of `$LOOP_TOOLS_REF`
+(default `origin/main`) in the checkout it was started from (`tools.sh`), so a
+merged change to the loop's scripts reaches every running chain on its next
+pass. Set `LOOP_TOOLS_REF` to a commit to hold a run on fixed tools. A change to
+`loop.json` itself takes effect on the next launch. The capture client is the
+latest release of `compare-client.json`'s repository, resolved each pass; when
+a newer one is released or its arguments change, the next pass captures the
+site again, and evaluate, triage and every gate compare with the client the
+capture was taken with.
+
+A pass runs one Cook and one confirm per tracked blocker, each with retries, so
+its step budget (`max_step_runs`, 400) only guards against a runaway pass; the
+36-hour deadline bounds a stuck one.
+
+`homeboy runs show <instance>` reports progress. Pass output lands in
+`<runs>/<slug>-p<N>-{eval,triage,confirm}/`.
+
+#### Keep chains going (supervisor)
+
+A chain stops when triage has nothing left to cook, when a pass is idle
+(nothing to Cook, judge or land), after `stop_unchanged` passes without
+progress, or when a pass fails. `supervise.json` is a Homeboy
+cadence that restarts it when that is worth doing. Every 15 minutes, while no
+import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
+(`<site>-s<N>`), in order, and does one thing:
+
+- relaunches it as `<site>-s<N+1>` when something its last pass depended on
+  changed since that pass scored: one of its triage issues closed or got
+  guidance (a trusted comment that is not one of the loop's own notes, or a
+  trusted merged loop tools pull request, merged after the pass, that links it
+  by the tools-fix rule (it closes the issue, or closes a tools issue rerouted
+  from it): change `tools fix <PR> links <issue>`), the loop's
+  tools changed on `origin/main`, or the capture client was released. Two
+  triggers follow the stop's own evidence. A Homeboy upgrade (its binary is
+  newer than the pass) counts only when the last pass ended in Homeboy
+  mechanics failures: a Cook the scoreboard classed `mechanics`, or a failed
+  step. The trunk or release of a repository that owns one of its blockers
+  (the triage item's `repo`) moving past the pass's base (Blocks Engine's
+  trunk past `trunk`, a new importer release at another commit than the
+  importer base) counts only when the chain stopped on `stop_unchanged` or
+  idle (`triage.json` `continue` or `idle`). An idle chain also resumes when a
+  pull request head it skipped moved or closed (`stopChanges` in
+  `supervise.mjs`);
+- relaunches it, halted or not, when its last pass is unmeasured (blocker
+  count unknown) and one of that pass's unmeasured (tools-lane) findings has
+  an open loop-published fix that no pass refuted at its current head. Nothing
+  else would merge that fix while the chain is stopped, so the new pass's
+  triage confirms it and lands it through `confirm.mjs` and
+  `homeboy agent-task ship`, the same landing path as every fix. This happens
+  once per fix head; without such a fix the chain stays stopped;
+- waits on the issue a deterministic import failure was routed to, whose fix the pass Cooks (the last
+  scoreboard line's `import_failed`). It relaunches only when that issue closes
+  or gets guidance, a merged loop tools fix links it, the capture client is
+  released, or the importer is released. An unrelated loop tools change or a
+  Homeboy upgrade can't fix the crash, so neither relaunches the site or lifts
+  its halt;
+- retries once a chain whose pass failed or ran out of budget, including a
+  relaunch that stopped before its first score. The retry is keyed by the
+  chain's slug, so a chain whose retried relaunch also fails (a new instance
+  of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
+  was stopped on purpose and is never retried, scored or not: the chain is
+  held as stopped and reported once. A chain cancelled before its first score
+  still relaunches the site, with a new slug, once something it depends on
+  changes after the cancelled instance finished: the same tracked issues,
+  guidance, loop tools, capture client and Homeboy changes as a scored chain,
+  measured from that instance's finish time (the issues come from the site's
+  latest scored chain). The launch message names the cancelled chain and the
+  changes. A halt still holds unless the change is guidance or a loop tools
+  change;
+- drops a relaunch it is still waiting on (pending: launched, not yet scored)
+  once a newer chain for the site exists: a scored chain with a higher
+  `-s<N>`, or a newer launch in `<runs>/interventions.jsonl`, by a human or
+  by the supervisor. It clears that pending memory, reports nothing about the
+  superseded chain and follows the newer one: a running newer launch is waited
+  on, an unscored one that stopped becomes the pending chain (retried once if
+  it failed), and a scored one is handled as the site's latest chain. A
+  superseded relaunch settles no strike;
+- otherwise reports once why the chain stopped, and once when a site is solved.
+
+A site whose last two relaunches did not reduce its blockers or occurrences is
+halted and reported; guidance on one of its issues lifts the halt, measured or
+not. A merged loop tools fix that links one of its triage issues counts as
+guidance, by the same match triage uses to lift that issue's exception
+(`toolsPulls` and `toolsFixNotes` in `lib.mjs`), once `origin/main` contains
+its merge commit, so the next pass measures with the fix and can lift it.
+An unrelated loop tools change or an open fix as above lifts the halt only while its last pass is unmeasured. State lives
+in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
+for the site and for all listed sites: cumulative CPU and Cook hours, blockers
+removed, cost per removed blocker and Cook hours per merged fix. Reports go through `report.json`, whose step
+output carries a `notify` message that Homeboy delivers once to the given
+notification route, one message per decision:
+
+```sh
+homeboy workflow run lab/import-loop/supervise.json \
+  --input sites=base44-imb,lovable-apex --input runs_dir=<runs> \
+  --input tools_repo=<checkout> \
+  --input notification_transport=discord.run-completion --input notification_route=<route>
+```
+
+The supervisor relaunches through `ops/launch.sh --by supervisor <site> <slug>`
+(a `launcher` input replaces the program), which records every relaunch in
+`<runs>/interventions.jsonl` as the supervisor's own. `homeboy workflow cancel import-loop-supervisor`
+stops the supervisor.
+
+### Frozen-capture corpus
+
+Keep `<corpus>/<site>/capture/` (its `capture-receipt.json` names the client
+that made it, and frozen reference evidence) for names in `sites.json`. A
+capture made before DLA v0.42.0 names no client: replay reports it
+`unmeasured` with `capture_producer_missing` until it is captured again (its
+receipt is part of the frozen reference's digest, so it cannot be amended).
+While no corpus site can be measured, no baseline records and each eligible
+pull request's `import-loop/corpus` status is `error`: `corpus-pr.mjs` announces
+that once per baseline through its step's `notify` output. From the worktree
+root:
+
+```sh
+node lab/import-loop/corpus.mjs record --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --ssi-zip /tmp/static-site-importer.zip
+node lab/import-loop/corpus.mjs replay --corpus /data/corpus --blocks-engine /src/blocks-engine --sites agency,bolt-lumen --jobs 2 --out /tmp/corpus-results
+node lab/import-loop/corpus.mjs replay --corpus /data/corpus --blocks-engine /src/blocks-engine --sites bolt-lumen --variant no-box-tree
+node --test lab/import-loop/tests/corpus.test.mjs
+node tools/run-test-manifest.mjs --check
+# Acceptance repro (when the frozen fixtures and gate are installed):
+SSI_ZIP=/tmp/static-site-importer.zip SSI3249_CORPUS=/data/corpus SSI3249_BE=/src/blocks-engine bash /path/to/ssi3249-gate.sh
+```
+
+`--blocks-engine` also accepts its `php-transformer` directory;
+`--importer-source` overlays candidate importer sources on the latest SSI release.
+If the candidate's `composer.json` or `composer.lock` differs from the release's,
+replay replaces `vendor/` with the candidate's locked runtime dependencies
+(`composer install --no-dev`); otherwise it keeps the release's `vendor/`.
+In both cases, the chosen Blocks Engine transformer replaces the bundled copy after that step.
+The release zip comes from `--ssi-zip <zip>` or `SSI_ZIP` when given, so a gate
+needs no `gh` auth; otherwise `ssi-release.sh` downloads the newest uploaded
+release, as the import step does. Every loop call to GitHub, including that
+release download, goes through `lab/import-loop/gh.mjs` (`lib.mjs`'s `gh`, or
+`node gh.mjs <gh args>` from a shell step): HTTP 5xx, 429 or a secondary rate
+limit, a connection reset, a TLS handshake timeout or an `i/o timeout` retries
+up to five attempts with exponential backoff and then fails with the last error;
+any other error (a 404, an authentication failure) fails at once. The recorded release tag is read from the zip's
+plugin header. Each site is a Studio site (`gates/reimport.sh`, through
+`studio.sh`), dropped after it is measured unless `--out` keeps it. Replay may
+fetch the capture's client package via `npx`, WordPress on Studio's first site,
+and locked Composer packages when rebuilding `vendor/`.
+Record writes each site's `expected.json` (or `<site>.json` under `--baseline`),
+including the transformer SHA, SSI release, the WordPress version it was
+measured on (`wordpress`), client package, the capture's identity (`capture`:
+the SHA-256 of its `capture-receipt.json`) and per-state scores; a `--baseline`
+directory also records that version in its `VERSION` file
+(`wordpress=<version>`). Replay refuses a baseline recorded from another capture of the site
+(`stale_baseline`, unmeasured); a baseline without `capture` is matched by its
+client package. A baseline measured on another WordPress version than the run's
+is a rebaseline, not a regression or an improvement: replay compares nothing
+with it, records the site under `rebaseline` (`{baseline, measured}`) and lists
+it as unmeasured (`rebaseline: … record it again`); the result names the
+sites under `rebaseline`. A baseline recorded before baselines named their
+WordPress version is not compared on it. Replay uses the capture's own client
+package and the loop's compare/report contract, in parallel (default half the
+available CPUs). Each worker stops its own server in `finally`. Original captures
+are never modified; `no-box-tree` imports a working copy with every directory
+named `box-tree` removed, and compares against the full capture, so the frozen
+reference is still proven. Logs and artifacts remain under `--out`; without
+it, each site's scratch import is removed once measured.
+
+Stdout is one JSON document with `sites` and `regressed`. A class appearing or
+growing within a state/profile, or a passing cell failing, is a regression;
+reductions are also reported as improvements. Missing evidence is `unmeasured`,
+not an improvement. Regressions and unmeasured sites exit 1. The only exception
+is a source cell already marked `readiness.ready: false` in the frozen reference:
+record preserves it as `frozen_unmeasured` with its readiness evidence. Replay
+reports that same unavailable source cell explicitly without failing the site;
+it never counts as passing, and candidate-side failures are not exempt. Do not overwrite
+baselines to hide a flapping class: investigate identical-transformer disagreements
+and retain the evidence before adopting any explicit instability exception.
+
+Each site result also carries `metrics`, measured from the import by WordPress
+itself (`structure.php` through `wp eval-file`: `parse_blocks` over published
+pages, templates and template parts): `groups`, `single_child_groups`
+(`core/group` with exactly one non-null inner block), `max_depth`, and theme CSS
+bytes per captured route (`css.max_route`, `css.max_route_bytes`,
+`css.total_bytes` over routes; theme stylesheet files and non-core inline styles,
+as `theme_css_weight` counts them). Record stores them in each baseline beside
+`cells`; replay reports the baseline's as `baseline_metrics`. A failure to
+measure them is `metrics_error`, never a lost cell verdict. Performance
+metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`
+(the heaviest route, as `page_weight` measures it) and `import.ms_per_page`
+(as `import_time` measures it; with `--repeat N`, the median of the replays).
+Replay lists `page_bytes_max_route`, `page_requests_max_route` and
+`import_ms_per_page` among a site's `regressions` when the head worsens them
+past their noise floor (`METRIC_NOISE` in `corpus-metrics.mjs`), and the
+corpus gate rechecks them as it rechecks cells. The `measure` mode
+replays without recording or comparing. `--repeat N` (record and measure)
+replays each site N times: a cell passes only when every replay passes it, and
+measured cells the replays disagree on count as `flaky_cells`.
+
+#### Recapture
+
+When a capture client release adds evidence the transformer consumes, the
+frozen captures must be refreshed, or the corpus keeps measuring the old path:
+
+```sh
+node lab/import-loop/corpus.mjs recapture --corpus /data/corpus --sites agency,bolt-lumen --blocks-engine /src/blocks-engine --ssi-zip /tmp/static-site-importer.zip
+```
+
+Recapture captures each site again with the latest released capture client and
+the same arguments as the import step's first pass: both go through
+`capture.sh` (`compare-client.json` `capture_args`, resuming missing routes).
+Sites are captured one at a time. A site whose capture receipt already names
+that client package and `capture_options` is reported `current` and left alone.
+Otherwise the site's previous directory is kept beside it as
+`<site>.pre-<old client version>`, and `record` records its baseline with the
+given `--blocks-engine` (use a trunk checkout), SSI release (`--ssi-zip`, or
+the newest release), `--importer-source` and `--repeat` when given. The
+baseline goes under `--baseline` when given, otherwise under that trunk and
+release's corpus baseline, `<corpus>/.baselines/<trunk sha>-<release>/<site>.json`,
+the one the corpus check replays against; `before` is that baseline's score
+when it exists. Baselines of other trunks still name the previous capture:
+the next corpus check that uses one records the site again (see Corpus
+no-regression checks). If the new capture fails or `record` cannot measure all
+of it, the site keeps its previous capture and baseline and is reported
+`failed` with the reason. Stdout is one JSON document: the `client_package`
+used and, per site, `status` (`recaptured`, `current` or `failed`),
+`old_client` and `new_client` versions, and the baseline scores `before` and
+`after` (`cells`, `measured`, `passed`). Any failed site exits 1. `--out`
+keeps each site's capture log and record artifacts. A later `replay` measures
+the new capture with its own client, the one its receipt names. Each run
+reports its `baseline` directory per site.
+
+#### Tools self-repair
+
+A check that cannot measure records its reason as a finding with `measured: false`,
+`owner_repo: static-site-importer` and `owner_path: lab/import-loop`. Triage
+routes these findings to local tools Cooks scoped to `lab/import-loop/`, with
+no product design rounds or accepted exceptions. Product Cooks wait because
+their gate cannot prove a fix against incomplete measurements. The loop still
+stops after unchanged passes, but confirmed tools heads, merges and newly
+measured findings count as progress. A check that does not apply emits no finding; it records
+`{ check, status: "not_applicable", reason: { pages: 1 } }` (or another
+structural fact with its value). An empty authoring-parity result earns that
+record only when WordPress confirms the sole published page is its static front
+page. A result whose rows are all WooCommerce-assigned pages (`status:
+"not_applicable"`) records `{ woocommerce_pages: <count> }`. A reason must be
+a non-empty object of booleans, finite numbers or strings; a string reason is
+never earned. An applicable check with no findings can record `status: "measured"`.
+
+Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
+existing served import. Cook's gate first runs Static Site Importer's
+`contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
+on the candidate. They do not re-import the site under repair. They also
+replay each selected frozen capture once through the pinned transformer and
+importer, then evaluate the same served corpus import with base and candidate
+tools. An unmeasured target must become measured or structurally inapplicable.
+A measured target (a design round rerouted it to the tools because the check
+measures it wrongly) must change or disappear on the re-evaluation of the pass:
+fewer occurrences, less excess, or gone. Every other finding and coverage entry
+on the pass must stay as the corpus comparison below reads it, so the target's
+signature is the one allowed difference. The corpus replay applies the same
+rule on every corpus site (`measuredTargetDifferences`, shared by both): when
+the site check ran a measured target, a finding with its signature that is
+removed, or has fewer occurrences or less excess than the base evaluation's, is
+not a difference (a corpus-only gate given a target applies it the same way, below). The target growing, or turning unmeasured, still is. Gates
+without a measured target compare the corpus as below. The tools Cook prompt for a measured
+target states that contract: show the check is wrong and fix the measurement,
+not the import. Existing measured corpus findings must stay identical; new findings are allowed only
+where the base could not measure. A candidate cannot replace a base measurement
+with not-applicable coverage; it may replace a base not-applicable entry whose
+reason is not structural (a legacy string) with a structural one for the same
+check. Each side is evaluated twice (`classifyToolsDifferences`): a difference
+counts only when it holds for both candidate runs against both base runs. One
+that every self-comparison on both sides reports (each side against its own
+second run) is pre-existing on trunk; one that flips between runs is flaky.
+Neither fails a head, and corpus-pr lists both in the status. The site check
+for a measured target takes the same second sample: when the target changed
+alongside other differences, the base tools and the candidate tools each
+re-evaluate the pass once (`recheckToolsSite`). A non-target difference that
+flips between base runs, or that the candidate's rerun drops, is reported as
+`flaky` on the site verdict and does not fail it; one the candidate repeats
+while the base stays steady still fails. Both halves of the tools gate and the
+corpus no-regression check below apply one flake rule (`splitFlaky` in
+`lab/import-loop/flake.mjs`): a difference that flips between runs, or that
+trunk or the base shows too, is not a regression. Tools Cooks require a configured corpus and run
+on the machine that holds the pass and serves it.
+
+The loop's tools are every file its measurement runs, declared once as the
+importer's `tools.paths` in `lab/import-loop/repos.json`: `lab/import-loop` and
+`lib` (`authoring-parity.mjs` loads `lib/authoring-parity-runtime.php` into the
+measured site). They stay disjoint from the importer's `candidate.paths`. Every
+consumer reads that one list (`lab/import-loop/tools-paths.mjs`):
+
+- tools-head classification (`toolsHeadRefusal` in `gates/tools.mjs`, used by
+  `corpus-pr.mjs` and the confirm step): a head is a tools head when it changes
+  (or renames from) a tools path and no importer candidate path; other files,
+  such as docs and tests, ride along;
+- the tools gate overlay: the candidate's tools paths replace the trusted
+  tree's, so a `lib/`-only head is measured with its `lib/` applied;
+- triage's merged tools pull requests (`toolsPulls`), which lift exceptions;
+- the supervisor's "loop tools changed" trigger.
+
+Tools Cooks still land in `lab/import-loop` (`TOOLS_LANE.path`), and their
+worktree gate accepts changes under any tools path. The gate's scope check
+(`verifyToolsScope`) reads only the candidate's own changes: the files that
+differ from the commit the Cook worktree started from (the newest of its
+merge-bases with the pinned tools and the upstream branch), plus untracked
+files. Upstream commits that landed after the pass pinned its tools are in the
+Cook base and never count. The measurement still compares against the pinned
+tools.
+
+Tools-only importer PRs use the corpus half of this gate for
+`import-loop/corpus`, even though they change no importer paths. A tools head
+that repairs a measured target passes that target to the corpus half:
+`corpus-pr.mjs` reads the `Loop signature` line of the issues the pull request
+closes or links in its body (an issue URL on its repository, or `#N`), only
+from issues a trusted account wrote (`toolsTargetSignature` in `lib.mjs`, the
+same trust rule as `toolsPulls`). When those issues name exactly one signature,
+`toolsGate` gets it as a corpus target without `findings`, and the replay
+applies `measuredTargetDifferences` for it on every corpus site: the target
+removed, or with fewer occurrences or less excess, is not a difference; the
+target growing or turning unmeasured, and any other difference, still are. A
+tools head with no linked target, or several, compares the corpus as below.
+
+#### Corpus no-regression checks
+
+For product changes both consumers use `corpus-check.mjs`. Each records
+one baseline per Blocks Engine trunk and importer release under
+`<corpus>/.baselines/`, and replays a candidate head against it. Before
+replaying, it records again any site whose baseline names another capture
+than the corpus holds (a recapture since it was recorded), or another
+WordPress version than the pass's (a rebaseline). A site that cannot
+be recorded again loses its stale baseline and is listed in `.recorded.json`
+`unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
+and rebaselined ones also under `rebaselined` beside the `wordpress` version.
+A head replay that still meets a baseline on another version gets an `error`
+status naming the rebaseline, never a regression. A regressed
+site is replayed a second time, and trunk is replayed against its own
+recording (`recheckRegressions`). A cell counts only when both head replays
+fail it and trunk's replay does not. A cell both head replays and trunk's
+replay report is pre-existing on trunk; one the head's second replay drops is
+flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the status counts them, for example
+`no regression on 4 corpus sites (1 flaky: agency; 2 pre-existing on trunk: sdnunca)`.
+
+- **The loop's confirm step** (`LOOP_CORPUS`, `LOOP_CORPUS_SITES` in `run.sh`)
+  refutes its own fix when it regresses another site. It records the regressed
+  cells on the pull request, and the next triage reworks the head. The tools
+  gate needs the corpus too: a pass without `LOOP_CORPUS` queues no tools-lane
+  Cook and records the item as uncooked (`tools lane needs LOOP_CORPUS`).
+- **Open same-repository pull requests from allowlisted authors** in Blocks
+  Engine and the importer get the commit status `import-loop/corpus` from
+  `corpus-pr.mjs`. Forks and other authors are not replayed or given a status. Run it on the corpus
+  machine on the `corpus-pr.json` cadence:
+
+```sh
+IMPORT_LOOP_STUDIO= IMPORT_LOOP_STUDIO_HOME= homeboy workflow run lab/import-loop/corpus-pr.json \
+  --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
+  --input sites=agency,bizcasual,bolt-lumen,sdnunca
+```
+
+Like the loop, each run first pins the tools at `origin/main` of the `tools`
+checkout (`tools.sh`), so merged tool changes apply on the next run without
+updating the checkout. The cadence keeps the workflow definition it was
+registered with: re-register it after the definition itself changes.
+Homeboy refuses a declared environment name that is unset where the workflow
+is admitted; empty selects the default Studio CLI and home (`studio.sh`).
+Each head is measured once, up to `max` per run: heads a confirm is shipping
+first (`<runs>/landings/`), then the rest most recently updated first.
+Transformer and importer heads replay `concurrency` at a time (default 2); each
+replays its own merged tree in its own scratch directory, and the verdicts are
+the same as replaying them one by one. Tools heads still run one at a time.
+A head whose last status is `error` (the replay could not measure it) is measured again.
+A head that conflicts with its base is skipped.
+Each head's structure and weight that moved against the trunk baseline follow
+its cell verdict in the status (`squarespace-bedford 1-child 576→540`), and the
+step output lists every site's `metrics` before and after.
+
+### Regression attribution
+
+After evaluation, `bisect.mjs` compares the preceding pass's triage bases with
+this pass's measured commits when `progress.regressed` is non-empty. It can search
+Blocks Engine and Static Site Importer. A change to Data Liberation Agent is
+listed in `unprobeable`: these probes reuse the current capture, not the client
+that produced it.
+
+When both searchable bases changed, one probe pairs the previous Blocks Engine
+commit with the current importer zip. Reproducing all added occurrences selects
+the importer; matching the previous counts selects Blocks Engine. Any other
+result is inconclusive. The search checks non-release first-parent commits in
+the selected range. Importer probes use the production release build step to
+package each commit (Homeboy's WordPress extension and Composer are required),
+with Blocks Engine held at its previous base. Both range ends are measured on
+the same capture: if no added signature grows between
+those probes, the result is `not_reproduced`.
+
+`<slug>-p<N>-bisect/bisect.json` records the attributed `repo`, probes, signatures,
+and the culprit commit and PR (including its diff stat), or the reason no culprit
+was found. Build, import and unmeasured-check failures never name a culprit.
+Search concurrency follows `checkHeads`' CPU-derived width, capped at two, and
+the step has a deadline. A runs-directory cache keyed by site and both sets of
+bases avoids repeating a range, including inconclusive ranges. The search assumes
+monotone first-parent history for the added signatures.
+
+Triage does not wait for bisect. It uses this pass's completed attribution or
+falls back to the preceding pass. It routes affected findings to the culprit's
+repository, posts retry-safe `import-loop:regressed-by` comments on tracked
+issues and the culprit PR, and adds the cause and diff stat to Cook guidance.
+
+Standalone replays may override the Blocks Engine bases with `--prev` and
+`--cur`, the preceding artifacts with `--previous` and `--previous-findings`,
+and the current bases with `--current <triage.json>`. They also need `--findings`,
+`--source`, `--ssi-zip`, `--blocks-engine` and `--work`. Normal workflow runs derive
+the preceding artifact paths from `--slug` and `--iteration`.
+
+### Shared import checks
+
+`evaluate.mjs` and `gates/accept.mjs` call `checks.mjs`. Parity runs the pinned
+Data Liberation release through `npx --yes --package=<release tgz>` (as Studio
+does), records the exact command and log, and requires evidence for every
+captured route at 390/768/1440. Missing cells remain blockers; they are never
+inferred from a sampled pass. Install that release's Playwright Chromium before
+running. Capture evidence is copied into the output directory and never edited
+in place.
+
+Editor checks open imported pages, inspect parsed blocks, exercise selection,
+List View, saved text, and bounded Media Library replacement of every non-inert
+image, and restore post content. Each image probe reports its own finding,
+named by the image's src path or anchor, so a Replace failure names its image.
+A List View failure reports the group count, total block count, max depth, and
+the deepest root-to-leaf chain with each level's className/anchor
+(`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
+`block_nesting_deep`, `editor_list_view` and `block_wrapper_heavy` are measured
+checks: each occurrence records `evidence.measure` (`{ value, limit }`), so a
+fix that only lowers depth or folds some wrappers reduces `excess()` and counts
+as progress before the route passes. `block_nesting_deep` measures max depth
+against 10 and `block_wrapper_heavy` groups per leaf against 1.1.
+`editor_list_view` fails only past both depth 8 and a group share of half, so
+its measure is `{ value, limit: 0 }` with value the sum of both normalized
+excesses, `(depth - 8) / 8 + (share - 0.5) / 0.5`; its evidence and message
+also carry `depth` and `group_share`.
+Theme checks run authenticated browser REST requests and render a reversible
+Global Styles restyle; static theme properties come from the scorecard. These are disposable test imports: authentication resets
+the first administrator's password, as the previous editor checker did.
+
+The editor checks have their own end-to-end smoke test,
+`lab/import-loop/tests/editor-smoke.test.mjs`. It creates a Studio site with
+`studio.sh`, as every loop site is made and served, and uses the bundled block
+theme's shared header and footer template
+parts. A known-good page (heading, paragraph, button, styled group and a Media
+Library image) must produce zero `editor_*` findings. A broken page (raw HTML
+text and CSS that outranks a group's padding control) must produce
+`editor_real_controls`, `editor_saved_text` and `editor_block_controls`. When
+Gutenberg renames a control or changes a dialog, this test fails, instead of the
+loop filing a false blocker against every site. It skips with the reason when
+the loop's Studio CLI (`.studio-cli` or `IMPORT_LOOP_STUDIO`), its site or
+Playwright Chromium is unavailable. `IMPORT_LOOP_EDITOR_SMOKE=require` turns a
+skip into a failure. CI runs it when
+`lab/import-loop/` changes and every day.
+
+```sh
+npx playwright install chromium
+npm install --prefix .studio-cli wp-studio@latest
+node --test lab/import-loop/tests/editor-smoke.test.mjs
+```
+
+Quality checks hold the import to what developer-built block themes do
+(`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
+content block and a nesting depth of 10, and at most 10% of the site's block
+style values may be literal rather than theme presets (CSS-wide keywords such
+as `inherit` count as neither; the scorecard's `design_tokens` check measures
+an import's share). Each threshold sits just past the maximum
+`calibrate.mjs` measures across Twenty Twenty-Five, Twenty Twenty-Four, Ollie
+and Frost; rerun it with more themes or `--site <imported WordPress>` to see an
+import against them. Each route may load up to the larger of 90 KB or its
+captured source CSS weight in theme CSS beyond Global Styles and core block
+styles. Source weight includes inline `<style>` text and the route's captured
+linked stylesheets, using the same decoded-text accounting as imported CSS.
+Missing source CSS falls back to 90 KB and is marked unmeasured in evidence.
+Developer block themes load 1.5-36 KB, and Extendable, the heaviest measured,
+85 KB; larger builder imports are held to no heavier than their source. A structure repeated three or more times on a page stays
+an advisory, because developer pages repeat cards from one pattern too.
+
+`block_duplicated_content` (`duplicated-content.mjs`, a blocker owned by
+`blocks-engine`) catches content a builder put in one document twice and hid
+per breakpoint with CSS. It collects text runs (12 or more characters) and
+images (by upload source) from each page's saved post content, renders the
+frontend at each evaluated width, and reports content saved more than once
+whose copies show at disjoint widths. Evidence lists each duplicate's text or
+src, occurrence count, and each copy's visible widths and block path. Copies
+visible at the same widths are repeated structure, not duplication. A route
+that also has a `source_device_documents` finding carries its signature.
+
+Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
+what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site
+Title, Tagline, each imported page's title, slug and content, and every
+attachment's upload files; there is no browser pass. Each check is a blocker
+and a whole-site finding (it has no page predicate), with its expected and
+actual values in the evidence:
+
+| Check | Expected value | Subjects and owner |
+|---|---|---|
+| `site_title` | The capture receipt's `title`, the `site_title` the import is given. | `blogname` (`static-site-importer`); `capture_site_title` (`data-liberation-agent`) when the receipt has no title. |
+| `site_tagline` | SSI's tagline evidence order from the capture's entrypoint ([site identity](../guides/site-identity.md#branding-evidence)): a JSON-LD `slogan`, the front page title's `site <separator> tagline`, the one tagline-classed statement outside `<article>`, then the meta description. A tagline the receipt records as `preserved_owner_value` is not checked. | `blogdescription` (`static-site-importer`). |
+| `page_title`, `page_slug` | For each captured route's page, the site plan's `title` and the report's planned `slug` (SSI writes both verbatim). The front page keeps the plan title only when its document has a `<title>`, else `Home`. The plan is read from the run's kept `composed-result.json` matched by plan identity; without it only an empty title is reported. | `post_title`, `post_name`, `post_missing` (`static-site-importer`); `plan_title`, `plan_slug` (`blocks-engine`) when the plan names no title or slug. |
+| `media_library_image` | Every raster image (`jpg`, `jpeg`, `png`, `gif`, `webp`, `avif`) a materialized page's content renders from the site's own host is an upload file of an attachment (original, scaled or registered size). Template parts, SVG icons and CSS backgrounds stay theme-owned by SSI's contract; images on other hosts are not the site's. | `not_attachment` (`static-site-importer`), counted by image. |
+
+When the WordPress snapshot fails, the `owner_metadata` finding sets
+`measured: false` so unseen blockers cannot read as fixed.
+
+`progress.mjs` compares block instance counts (not boolean predicate results).
+Acceptance requires fewer own occurrences in the recorded cells, no growing or
+new unrelated blocker, and no new parity failure or missing evidence. Output
+contains `blockers.removed`, `regressed`, and `unchanged`, each with before/after
+counts, and `newly_measured` for cells the previous pass never measured. Reduction predicates are diagnostics, not acceptance gates. The old
+computed-style collateral and report-only editability gates were removed.
+Parity findings are split by the scorer's failure class (title, link, motion,
+text content, image geometry, and any others it emits), each class its own
+finding, signature, and owner — title is the imported site's identity, so it is
+owned by `static-site-importer` while the rest stay with `blocks-engine`. A fix
+to one class moves its own count; a cell without measured scores stays one
+unverified finding. The pixel-level classes (`pixel_region:<tag>`,
+`text_position`, `page_height`) measure drift, not a named element: one upstream
+defect shifts everything below it. Each route × width reports them as one
+blocker, subject `first_divergence:<key>`, keyed by the earliest y where source
+and copy diverge (the region's tag, or `text_position` / `page_height`).
+Evidence keeps every failure (`count`, `failures`), the `first_divergence`
+(`y`, `subject`, `failure`) and each class's failures under `regions`.
+
+Run:
+
+```sh
+node --test lab/import-loop/tests/progress.test.mjs
+node lab/import-loop/evaluate.mjs --url <source> --wp-url <import> \
+  --site <wordpress> --source <kept-source-parent> --out <pass-p1-eval> \
+  --wp-cli 'lab/import-loop/studio.sh wp'
+node lab/import-loop/gates/accept.mjs --url <source> --capture <capture> \
+  --base-url <base> --candidate-url <candidate> \
+  --base-site <wordpress> --candidate-site <wordpress> \
+  --signature <finding-signature> --cells '<route/width cells JSON>' \
+  --wp-cli 'lab/import-loop/studio.sh wp' --out <artifacts>
+node lab/import-loop/confirm.mjs --triage <triage.json> \
+  --blocks-engine <clone> --work <output>
+```
+
+`evaluate` accepts `--before <previous findings>` and automatically finds the
+previous `-pN-eval` directory in the workflow's naming convention. Counts are
+included in the workflow's stop-unchanged progress key.
+
+A merged fix is confirmed live by the next pass: `evaluate` compares against
+the previous pass (blockers removed, regressed, unchanged, newly measured), and triage reopens a
+closed issue whose finding still reproduces once the measured inputs contain
+its merged fix (until then it is `awaiting_release`).
+
+### Open limits
+
+- Canvas parity compares the text, color and font an editor sees with the
+  front end, not a screenshot (editor chrome would dominate one). It samples
+  headings, paragraphs, labels and figure images, and treats a paragraph and a
+  label as the same element: Blocks Engine imports a `<label for>` as a
+  paragraph that the editor shows as `<p>` and the front end publishes as
+  `<label>`, with the same text the visitor reads.
+- The editor smoke test covers each check once, on one known-good and one
+  broken page, not every block control.
+
+## Loop health
+
+`lab/import-loop/loop-health.mjs --runs <runs dir> [--since <ISO date>] [--json]`
+reports what Cook effort turns into merged fixes, read from the scoreboards and
+confirm records the loop already writes:
+
+- `cook_hours_per_merged_fix` and `cooks_per_merged_fix`: the cost of a landed fix.
+- `cooks_without_pr_by_cause`: no-change, declined and infrastructure Cooks.
+- `repeated_no_change`: issues Cooked again after an attempt that changed nothing.
+- `reworked_prs` and `refuted_remeasures`: churn on pull requests that already exist.
+- `merged_by_repo`: where fixes land.
+- Medians for Cook duration, Cook queue wait (Homeboy's `schedule` phase minus its nested `provider` and `stage.dependency_hydration` spans), dependency hydration and pass duration.
+
+Changes to the loop are judged by these numbers.
+
+#### Reliability: zero human interventions per solved site
+
+The loop is reliable when solving a site needs no human hand outside it: every
+launch and cancellation goes through the ops scripts, every fix lands through
+Cook and the loop's own confirm-and-ship, and every pull request head is one
+the loop published. `loop-health.mjs` reports this as `interventions_per_solved_site`
+(and `human_interventions` overall); the target is 0. Each intervention is
+counted once with its evidence:
+
+- `human_merges`: a pull request the loop Cooked that merged without appearing
+  in any confirm record's `merged` list and without a ship landing — a merge
+  done by hand.
+- `human_pushes`: a pull request whose head is neither a Cook publication nor
+  a loop landing (a Homeboy `landing` entry with state `merged`) — commits
+  pushed by hand. Heads the boundary records nothing about are listed under
+  `unverified_heads` instead of counted.
+- `human_launches` and `human_cancels`: entries in `<runs>/interventions.jsonl`
+  with `by: "human"`. A site's first launch is setup, not an intervention; the
+  supervisor's own relaunches record `by: "supervisor"` and never count.
+
+`interventions_per_solved_site` divides `human_interventions` by the sites
+with a solved pass in the window (null when none); `interventions_by_chain`
+and `interventions_by_site` break the counts down, and each `interventions`
+entry carries the evidence line (pull request, head, instance, or ledger
+record) behind it.
+
+### Ops scripts
+
+`lab/import-loop/ops/launch.sh` and `lab/import-loop/ops/cancel.sh` are the
+only hands that start and stop chains, so every intervention leaves a record
+in `<runs>/interventions.jsonl` (`{at, action, slug, instance, by}`):
+
+```sh
+lab/import-loop/ops/launch.sh <site-url-or-slug>           # by: "human"
+lab/import-loop/ops/launch.sh --by supervisor <site> <slug> # the supervisor's own relaunches
+lab/import-loop/ops/cancel.sh <site-url-or-slug> [reason]   # cancels the chain's newest instance
+lab/import-loop/ops/cancel.sh <wf-import-findings-loop-…>   # or resolve the chain from an instance
+```
+
+`launch.sh` refuses while another import-findings-loop instance is running,
+checks out `LOOP_TOOLS_REF` (default `origin/main`) before launching, and
+records the instance `run.sh` started. `cancel.sh` resolves the chain from a
+scoreboard, walks the parent links to the newest instance, refuses to cancel
+one that already ended, and cancels it with `homeboy runs cancel`. Both
+resolve the runs directory from `LOOP_RUNS_DIR` (default `~/loop-runs`); the
+supervisor is wired to launch through `ops/launch.sh --by supervisor`, so a
+relaunch needs no human at the keyboard.

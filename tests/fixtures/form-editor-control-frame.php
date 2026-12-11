@@ -27,7 +27,7 @@ $result = ( new ArtifactCompiler() )->compile( array(
 $plan = $result['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 $row = Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 if ( 'mapped' !== $row['status'] ) {
 	throw new RuntimeException( 'Fixture form must map to Jetpack.' );
@@ -41,8 +41,8 @@ $render = static function ( array $block ) use ( &$render ): string {
 	}
 	if ( 'jetpack/phone-input' === $name ) {
 		// Jetpack's composite uses separate shell and primary input destinations.
-		preg_match( '/ssi-node-[a-f0-9]+-destination-shell/', $class, $shell );
-		preg_match( '/ssi-node-[a-f0-9]+-destination-primary/', $class, $primary );
+		preg_match( '/ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--shell-destination-shell/', $class, $shell );
+		preg_match( '/ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-[0-9]+--primary-destination-primary/', $class, $primary );
 		return '<div data-control="phone" class="' . ( $shell[0] ?? '' ) . '"><button>+1</button><input type="tel" class="' . ( $primary[0] ?? '' ) . '" /></div>';
 	}
 	if ( 'jetpack/label' === $name ) {

@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 test( 'materialized placeholders preserve source colours, responsive rules and focus', async () => {
 	const fixture = JSON.parse( execFileSync( 'php', [ 'tests/smoke-form-placeholder-colors.php', '--json' ], { encoding: 'utf8' } ) );
 	const source = readFileSync( new URL( './fixtures/placeholder-form.html', import.meta.url ), 'utf8' );
-	const scope = fixture.overlay.match( /\.ssi-form-[a-f0-9]{12}/ )[ 0 ].slice( 1 );
+	const scope = fixture.overlay.match( /\.ssi-form-[a-z][a-z0-9-]*--[0-9]+/ )[ 0 ].slice( 1 );
 	// Reduced Jetpack server-render model: field attributes come from seeded blocks.
 	const fields = [ ...fixture.markup.matchAll( /<!-- wp:jetpack\/input (.*?) -->/g ) ].map( ( match ) => JSON.parse( match[ 1 ] ) );
 	assert.equal( fields.length, 2 );

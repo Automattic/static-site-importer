@@ -35,9 +35,7 @@ if ( ! class_exists( 'Static_Site_Importer_Content_Policy' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Generated_File' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-generated-file.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
-}
+require_once __DIR__ . '/class-static-site-importer-companion-runtimes.php';
 if ( ! class_exists( 'Static_Site_Importer_Build_Provenance' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-build-provenance.php';
 }
@@ -78,39 +76,36 @@ class Static_Site_Importer_Companion_Plugin {
 	public const RUNTIME_FEATURES = array( 'forms', 'interactions', 'commerce' );
 
 	/**
-	 * Whether a payload's runtime package ships one optional runtime feature.
-	 * External metrics and post source routes are already payload data, so
-	 * they ship exactly when that data is present.
-	 *
-	 * @param array<string,mixed> $payload Generated companion-plugin payload.
-	 * @param string              $feature Feature name.
-	 */
-	public static function ships_runtime_feature( array $payload, string $feature ): bool {
-		if ( 'external_metrics' === $feature || 'post_source_routes' === $feature ) {
-			return ! empty( $payload[ $feature ] );
-		}
-		return in_array( $feature, self::declared_runtime_features( $payload ), true );
-	}
-
-	/**
 	 * Runtime features declared by a payload and by the generated blocks it carries.
 	 *
 	 * @param array<string,mixed> $payload Generated companion-plugin payload.
+	 * @param list<string>|null  $supported Optional explicit feature vocabulary.
 	 * @return array<int,string>
 	 */
-	public static function declared_runtime_features( array $payload ): array {
+	public static function declared_runtime_features( array $payload, ?array $supported = null ): array {
 		$declared = is_array( $payload['runtime_features'] ?? null ) ? $payload['runtime_features'] : array();
 		foreach ( is_array( $payload['blocks'] ?? null ) ? $payload['blocks'] : array() as $block ) {
 			if ( is_array( $block ) && is_array( $block['runtime_features'] ?? null ) ) {
 				$declared = array_merge( $declared, $block['runtime_features'] );
 			}
 		}
-		return array_values( array_intersect( self::RUNTIME_FEATURES, $declared ) );
+		return array_values( array_intersect( $supported ?? self::runtime_features(), $declared ) );
+	}
+
+	/** Payload feature vocabulary, including opt-in features from registered adapters. */
+	public static function runtime_features(): array {
+		$features = self::RUNTIME_FEATURES;
+		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
+			if ( ! isset( $runtime['payload_key'] ) ) {
+				$features[] = $runtime['feature'];
+			}
+		}
+		return array_values( array_unique( $features ) );
 	}
 
 	/** Whether a value is a valid `runtime_features` declaration. */
-	private static function valid_runtime_features( $features ): bool {
-		return is_array( $features ) && array_is_list( $features ) && array() === array_diff( $features, self::RUNTIME_FEATURES );
+	private static function valid_runtime_features( $features, array $supported ): bool {
+		return is_array( $features ) && array_is_list( $features ) && array() === array_diff( $features, $supported );
 	}
 
 	/**
@@ -119,7 +114,7 @@ class Static_Site_Importer_Companion_Plugin {
 	 * @param array<string,mixed> $payload Generated companion-plugin payload.
 	 * @return true|WP_Error
 	 */
-	public static function validate_payload( array $payload ) {
+	public static function validate_payload( array $payload ): true|WP_Error {
 		if ( self::PAYLOAD_SCHEMA !== ( $payload['schema'] ?? null ) ) {
 			return new WP_Error( 'static_site_importer_companion_plugin_schema_invalid', 'Companion-plugin payload must use blocks-engine/wordpress-companion-plugin/v1.' );
 		}
@@ -129,7 +124,8 @@ class Static_Site_Importer_Companion_Plugin {
 		if ( ! preg_match( '/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/', self::site_slug( $payload ) ) ) {
 			return new WP_Error( 'static_site_importer_companion_plugin_site_slug_invalid', 'Companion-plugin site_slug must resolve to an ASCII slug safe for PHP identifiers and file paths.' );
 		}
-		if ( ! array_key_exists( 'runtime_features', $payload ) || ! self::valid_runtime_features( $payload['runtime_features'] ) ) {
+		$supported_features = self::runtime_features();
+		if ( ! array_key_exists( 'runtime_features', $payload ) || ! self::valid_runtime_features( $payload['runtime_features'], $supported_features ) ) {
 			return new WP_Error( 'static_site_importer_companion_plugin_runtime_features_invalid', 'Companion-plugin payloads must declare runtime_features as a list of known runtime features.' );
 		}
 		if ( array_key_exists( 'provenance', $payload ) && null !== $payload['provenance'] && ! Static_Site_Importer_Build_Provenance::valid_artifact_provenance( $payload['provenance'] ) ) {
@@ -151,7 +147,7 @@ class Static_Site_Importer_Companion_Plugin {
 				return new WP_Error( 'static_site_importer_companion_plugin_block_name_invalid', 'Companion-plugin block names must be unique lowercase slugs.' );
 			}
 			$names[ $name ] = true;
-			if ( array_key_exists( 'runtime_features', $block ) && ! self::valid_runtime_features( $block['runtime_features'] ) ) {
+			if ( array_key_exists( 'runtime_features', $block ) && ! self::valid_runtime_features( $block['runtime_features'], $supported_features ) ) {
 				return new WP_Error( 'static_site_importer_companion_plugin_runtime_features_invalid', sprintf( 'Block %s runtime_features must list known runtime features.', $name ) );
 			}
 			if ( ! isset( $block['block_json'] ) || ! is_array( $block['block_json'] ) || array_is_list( $block['block_json'] ) ) {
@@ -183,11 +179,11 @@ class Static_Site_Importer_Companion_Plugin {
 				return new WP_Error( 'static_site_importer_companion_plugin_assets_invalid', sprintf( 'Block %s assets must be an object.', $name ) );
 			}
 			$assets = self::block_assets( $block );
-			if ( is_wp_error( $assets ) ) {
+			if ( $assets instanceof WP_Error ) {
 				return $assets;
 			}
 			foreach ( $assets as $path => $content ) {
-				if ( self::sanitize_relative_path( $path ) !== $path || ! Static_Site_Importer_Content_Policy::is_companion_asset_path( $path ) || ! is_scalar( $content ) || Static_Site_Importer_Content_Policy::contains_server_code( (string) $content ) ) {
+				if ( ! is_string( $path ) || self::sanitize_relative_path( $path ) !== $path || ! Static_Site_Importer_Content_Policy::is_companion_asset_path( $path ) || ! is_scalar( $content ) || Static_Site_Importer_Content_Policy::path_contains_server_code( $path, (string) $content ) ) {
 					return new WP_Error( 'static_site_importer_companion_plugin_asset_path_invalid', sprintf( 'Block %s has an unsafe asset path.', $name ) );
 				}
 			}
@@ -213,7 +209,7 @@ class Static_Site_Importer_Companion_Plugin {
 				$metadata['render'] = 'file:./render.php';
 			}
 			$script_dependencies = self::validate_script_dependencies( $block, $assets, $metadata );
-			if ( is_wp_error( $script_dependencies ) ) {
+			if ( $script_dependencies instanceof WP_Error ) {
 				return $script_dependencies;
 			}
 			$references = self::metadata_file_references( $metadata );
@@ -244,7 +240,7 @@ class Static_Site_Importer_Companion_Plugin {
 			}
 		}
 		$editor_scripts = self::validate_editor_scripts( $payload );
-		if ( is_wp_error( $editor_scripts ) ) {
+		if ( $editor_scripts instanceof WP_Error ) {
 			return $editor_scripts;
 		}
 		$effects = self::runtime_effects( $payload );
@@ -269,12 +265,12 @@ class Static_Site_Importer_Companion_Plugin {
 	 * @param string              $owner_slug Destination identity independent of saved block names.
 	 * @return array<string,mixed>|WP_Error
 	 */
-	public static function scaffold( array $payload, string $owner = 'plugin', string $owner_slug = '' ) {
+	public static function scaffold( array $payload, string $owner = 'plugin', string $owner_slug = '' ): array|WP_Error {
 		if ( ! in_array( $owner, array( 'plugin', 'theme' ), true ) ) {
 			return new WP_Error( 'static_site_importer_runtime_owner_invalid', 'Runtime owner must be a theme or a destination-owned plugin.' );
 		}
 		$validation = self::validate_payload( $payload );
-		if ( is_wp_error( $validation ) ) {
+		if ( $validation instanceof WP_Error ) {
 			return $validation;
 		}
 		$site_slug  = self::site_slug( $payload );
@@ -311,7 +307,7 @@ class Static_Site_Importer_Companion_Plugin {
 
 		foreach ( $blocks as $block ) {
 			$built = self::build_block( $block, $block_namespace );
-			if ( is_wp_error( $built ) ) {
+			if ( $built instanceof WP_Error ) {
 				return $built;
 			}
 
@@ -329,71 +325,27 @@ class Static_Site_Importer_Companion_Plugin {
 		foreach ( $editor_scripts as $script ) {
 			$files[ $plugin_slug . '/' . $script['src'] ] = $script['content'];
 		}
-		$provider_form_runtime = file_get_contents( __DIR__ . '/class-static-site-importer-provider-form-runtime.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads the versioned runtime source that generated companions own independently.
-		if ( ! is_string( $provider_form_runtime ) || '' === $provider_form_runtime ) {
-			return new WP_Error( 'static_site_importer_companion_plugin_provider_form_runtime_missing', 'Provider form runtime projection file is unavailable.' );
-		}
-		$internal_link_runtime = file_get_contents( __DIR__ . '/class-static-site-importer-internal-link-runtime.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads the versioned runtime source that generated companions own independently.
-		if ( ! is_string( $internal_link_runtime ) || '' === $internal_link_runtime ) {
-			return new WP_Error( 'static_site_importer_companion_plugin_internal_link_runtime_missing', 'Internal link runtime projection file is unavailable.' );
-		}
-		$external_metric_runtime = file_get_contents( __DIR__ . '/class-static-site-importer-external-metric-runtime.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Generated companions own their provider runtime independently.
-		if ( ! is_string( $external_metric_runtime ) || '' === $external_metric_runtime ) {
-			return new WP_Error( 'static_site_importer_companion_plugin_external_metric_runtime_missing', 'External metric runtime projection file is unavailable.' );
-		}
-		$ip_classifier_runtime = file_get_contents( __DIR__ . '/class-static-site-importer-ip-classifier.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Generated companions package the shared public-IP classifier used by bounded outbound requests.
-		if ( ! is_string( $ip_classifier_runtime ) || '' === $ip_classifier_runtime ) {
-			return new WP_Error( 'static_site_importer_companion_plugin_ip_classifier_missing', 'Public IP classifier projection file is unavailable.' );
-		}
-
-		$product_grid_runtime = file_get_contents( __DIR__ . '/class-static-site-importer-product-grid-runtime.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Imported product loops render through the runtime the generated companion owns.
-		if ( ! is_string( $product_grid_runtime ) || '' === $product_grid_runtime ) {
-			return new WP_Error( 'static_site_importer_companion_plugin_product_grid_runtime_missing', 'Product grid runtime projection file is unavailable.' );
-		}
-
-		$post_route_runtime = file_get_contents( __DIR__ . '/class-static-site-importer-post-source-route-runtime.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Generated packages own source routing independently.
-		if ( ! is_string( $post_route_runtime ) || '' === $post_route_runtime ) {
-			return new WP_Error( 'static_site_importer_companion_plugin_post_route_runtime_missing', 'Post source route runtime projection file is unavailable.' );
-		}
-
 		$external_metrics = is_array( $payload['external_metrics'] ?? null ) ? array_values( $payload['external_metrics'] ) : array();
-		if ( ! empty( $external_metrics ) ) {
-			$validated_metrics = Static_Site_Importer_External_Metric_Runtime::validate_manifest( array( 'external_metrics' => $external_metrics ) );
-			if ( ! empty( $validated_metrics['errors'] ) ) {
-				return new WP_Error( 'static_site_importer_companion_plugin_external_metrics_invalid', 'Companion external metric configuration failed validation.', $validated_metrics['errors'] ); }
-		}
-		$listing_runtime  = (string) file_get_contents( __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Package listing controls independently of the importer.
-		$inventory_source = array( hash( 'sha256', $listing_runtime ), $block_names, $preserved, $external_metrics, hash( 'sha256', $provider_form_runtime ), hash( 'sha256', $internal_link_runtime ), hash( 'sha256', $external_metric_runtime ), hash( 'sha256', $ip_classifier_runtime ), hash( 'sha256', $product_grid_runtime ), hash( 'sha256', $post_route_runtime ) );
+		$runtime_files    = Static_Site_Importer_Companion_Runtimes::selected_files( $payload );
+		$class_prefix     = strtoupper( str_replace( '-', '_', $plugin_slug ) );
 		if ( 'theme' === $owner ) {
-			$inventory_source[] = array( 'theme', $owner_slug );
+			$class_prefix = 'SSI_THEME_' . strtoupper( str_replace( '-', '_', $owner_slug ) );
 		}
-		$ships = array();
-		foreach ( array( 'forms', 'interactions', 'commerce', 'external_metrics', 'post_source_routes' ) as $feature ) {
-			$ships[ $feature ] = self::ships_runtime_feature( $payload, $feature );
+		$runtime_sources = array();
+		foreach ( $runtime_files as $path => $file ) {
+			$source = Static_Site_Importer_Companion_Runtimes::render( $file, $class_prefix );
+			if ( '' === $source ) {
+				return new WP_Error( 'static_site_importer_companion_plugin_runtime_missing', 'Companion runtime projection file is unavailable.', array( 'path' => $path ) );
+			}
+			$runtime_sources[ $path ] = $source;
 		}
-		$inventory_source[] = $ships;
-		if ( ! empty( $editor_scripts ) ) {
-			$inventory_source[] = $editor_scripts;
-		}
-		$inventory_hash        = substr( hash( 'sha256', (string) wp_json_encode( $inventory_source ) ), 0, 16 );
-		$registration_callback = str_replace( '-', '_', $plugin_slug ) . '_' . $inventory_hash . '_register_blocks';
-		$runtime_class         = strtoupper( str_replace( '-', '_', $plugin_slug ) ) . '_Provider_Form_Runtime_V1';
-		$link_runtime_class    = strtoupper( str_replace( '-', '_', $plugin_slug ) ) . '_Internal_Link_Runtime';
-		$metric_runtime_class  = strtoupper( str_replace( '-', '_', $plugin_slug ) ) . '_External_Metric_Runtime';
-		$ip_classifier_class   = strtoupper( str_replace( '-', '_', $plugin_slug ) ) . '_IP_Classifier';
-		$route_runtime_class   = strtoupper( str_replace( '-', '_', $plugin_slug ) ) . '_Post_Source_Route_Runtime';
-		$grid_runtime_class    = strtoupper( str_replace( '-', '_', $plugin_slug ) ) . '_Product_Grid_Runtime';
-		if ( 'theme' === $owner ) {
-			$class_prefix         = 'SSI_THEME_' . strtoupper( str_replace( '-', '_', $owner_slug ) );
-			$runtime_class        = $class_prefix . '_Provider_Form_Runtime_V1';
-			$link_runtime_class   = $class_prefix . '_Internal_Link_Runtime';
-			$metric_runtime_class = $class_prefix . '_External_Metric_Runtime';
-			$ip_classifier_class  = $class_prefix . '_IP_Classifier';
-			$route_runtime_class  = $class_prefix . '_Post_Source_Route_Runtime';
-			$grid_runtime_class   = $class_prefix . '_Product_Grid_Runtime';
-		}
-		$main_file = $plugin_slug . '/' . ( 'theme' === $owner ? 'runtime.php' : $plugin_slug . '.php' );
-		$config    = wp_json_encode(
+		$runtime_files_for_hash = array_map( static fn ( array $file ): array => array_diff_key( $file, array( 'source' => true ) ), $runtime_files );
+		$runtime_hashes         = array_map( static fn ( string $source ): string => hash( 'sha256', $source ), $runtime_sources );
+		$inventory_source       = array( $block_names, $preserved, $external_metrics, $runtime_hashes, $runtime_files_for_hash, $editor_scripts, $owner, $owner_slug );
+		$inventory_hash         = substr( hash( 'sha256', (string) wp_json_encode( $inventory_source ) ), 0, 16 );
+		$registration_callback  = str_replace( '-', '_', $plugin_slug ) . '_' . $inventory_hash . '_register_blocks';
+		$main_file              = $plugin_slug . '/' . ( 'theme' === $owner ? 'runtime.php' : $plugin_slug . '.php' );
+		$config                 = wp_json_encode(
 			array(
 				'site_name'         => $site_name,
 				'owner'             => $owner,
@@ -427,26 +379,16 @@ class Static_Site_Importer_Companion_Plugin {
 			return new WP_Error( 'static_site_importer_companion_plugin_config_invalid', 'Companion configuration could not be encoded as JSON.' );
 		}
 		$files[ $plugin_slug . '/editor/imported-media-replace.js' ] = self::imported_media_replace_script();
-		if ( $ships['external_metrics'] ) {
-			$files[ $plugin_slug . '/editor/external-metric-controls.js' ] = self::external_metric_editor_script();
+		foreach ( $runtime_sources as $path => $source ) {
+			if ( str_starts_with( $path, 'editor/' ) ) {
+				$files[ $plugin_slug . '/' . $path ] = $source;
+			}
 		}
 		$files[ $plugin_slug . '/companion.json' ] = $config . "\n";
-		if ( $ships['forms'] ) {
-			$files[ $plugin_slug . '/includes/provider-form-runtime-v1.php' ] = self::provider_form_runtime_file( $provider_form_runtime, $runtime_class );
-		}
-		if ( $ships['interactions'] ) {
-			$files[ $plugin_slug . '/includes/internal-link-runtime.php' ] = self::internal_link_runtime_file( $internal_link_runtime, $link_runtime_class );
-		}
-		if ( $ships['external_metrics'] ) {
-			$files[ $plugin_slug . '/includes/external-metric-runtime.php' ] = self::external_metric_runtime_file( $external_metric_runtime, $metric_runtime_class, $ip_classifier_class );
-			$files[ $plugin_slug . '/includes/ip-classifier.php' ]           = self::ip_classifier_runtime_file( $ip_classifier_runtime, $ip_classifier_class );
-		}
-		if ( $ships['commerce'] ) {
-			$files[ $plugin_slug . '/includes/product-grid-runtime.php' ]    = str_replace( 'Static_Site_Importer_Product_Grid_Runtime', $grid_runtime_class, $product_grid_runtime );
-			$files[ $plugin_slug . '/includes/product-listing-runtime.php' ] = str_replace( 'Static_Site_Importer_Woo_Product_Listing_Materializer', $grid_runtime_class . '_Listing', $listing_runtime );
-		}
-		if ( $ships['post_source_routes'] ) {
-			$files[ $plugin_slug . '/includes/post-source-route-runtime.php' ] = str_replace( 'Static_Site_Importer_Post_Source_Route_Runtime', $route_runtime_class, $post_route_runtime );
+		foreach ( $runtime_sources as $path => $source ) {
+			if ( ! str_starts_with( $path, 'editor/' ) ) {
+				$files[ $plugin_slug . '/' . $path ] = $source;
+			}
 		}
 		$artifact_provenance = self::artifact_provenance( $payload );
 		$inventory           = Static_Site_Importer_Companion_Inventory::compose(
@@ -467,7 +409,7 @@ class Static_Site_Importer_Companion_Plugin {
 		);
 		$files               = array_merge(
 			array(
-				$main_file                  => self::main_plugin_file( $site_name, $inventory, $plugin_slug, $inventory_hash, $runtime_class, $link_runtime_class, $metric_runtime_class, $grid_runtime_class, $route_runtime_class, $artifact_provenance, $owner, $ships ),
+				$main_file                  => self::main_plugin_file( $site_name, $inventory, $plugin_slug, $inventory_hash, $artifact_provenance, $owner, $runtime_files, $class_prefix ),
 				$plugin_slug . '/README.md' => Static_Site_Importer_Companion_Inventory::render_readme( $inventory ),
 			),
 			$files
@@ -654,8 +596,8 @@ class Static_Site_Importer_Companion_Plugin {
 			$name = is_array( $json ) ? ( $json['name'] ?? null ) : ( is_object( $json ) ? ( $json->name ?? null ) : null );
 			return is_string( $name ) ? $name : '';
 		};
-		$site_slug = self::site_slug( $payload );
-		$namespace = '' === $site_slug ? '' : 'ssi-' . $site_slug;
+		$site_slug     = self::site_slug( $payload );
+		$namespace     = '' === $site_slug ? '' : 'ssi-' . $site_slug;
 		foreach ( self::payload_blocks( $payload ) as $block ) {
 			$declared = $declared_name( $block );
 			if ( 1 === preg_match( '/^([a-z][a-z0-9-]*)\//', $declared, $match ) && 'core' !== $match[1] ) {
@@ -701,7 +643,7 @@ class Static_Site_Importer_Companion_Plugin {
 	 * @param string              $block_namespace Plugin block namespace.
 	 * @return array{block_name:string,dir:string,files:array<string,string>}|WP_Error
 	 */
-	private static function build_block( array $block, string $block_namespace ) {
+	private static function build_block( array $block, string $block_namespace ): array|WP_Error {
 		$name = isset( $block['name'] ) && is_scalar( $block['name'] ) ? self::sanitize_slug( (string) $block['name'] ) : '';
 		if ( '' === $name ) {
 			return new WP_Error(
@@ -735,7 +677,7 @@ class Static_Site_Importer_Companion_Plugin {
 		// Interactivity API view module) ride alongside render.php. These are
 		// pass-through files, not generated JS build output.
 		$assets = self::block_assets( $block );
-		if ( is_wp_error( $assets ) ) {
+		if ( $assets instanceof WP_Error ) {
 			return $assets;
 		}
 		foreach ( $assets as $relative => $content ) {
@@ -788,9 +730,10 @@ class Static_Site_Importer_Companion_Plugin {
 	 * as `file:./view.js`, so validation and scaffolding must see one canonical
 	 * asset regardless of which producer representation supplied it.
 	 *
+	 * @param array<string,mixed> $block Block payload entry.
 	 * @return array<array-key,mixed>|WP_Error
 	 */
-	private static function block_assets( array $block ) {
+	private static function block_assets( array $block ): array|WP_Error {
 		$assets = isset( $block['assets'] ) && is_array( $block['assets'] ) ? $block['assets'] : array();
 		if ( ! array_key_exists( 'view_js', $block ) ) {
 			return $assets;
@@ -922,27 +865,13 @@ class Static_Site_Importer_Companion_Plugin {
 		array $inventory,
 		string $plugin_slug,
 		string $inventory_hash,
-		string $runtime_class,
-		string $link_runtime_class,
-		string $metric_runtime_class,
-		string $grid_runtime_class,
-		string $route_runtime_class,
 		array $artifact_provenance = array(),
 		string $owner = 'plugin',
-		array $ships = array()
+		array $runtime_files = array(),
+		string $class_prefix = ''
 	): string {
-		$ships = array_merge(
-			array(
-				'forms'              => false,
-				'interactions'       => false,
-				'commerce'           => false,
-				'external_metrics'   => false,
-				'post_source_routes' => false,
-			),
-			$ships
-		);
-
 		$fn_prefix = str_replace( '-', '_', $plugin_slug ) . '_' . $inventory_hash;
+		$runtime   = Static_Site_Importer_Companion_Runtimes::entrypoint( $runtime_files, $class_prefix, $fn_prefix );
 
 		$lines   = array();
 		$lines[] = '<?php';
@@ -997,46 +926,8 @@ class Static_Site_Importer_Companion_Plugin {
 			? sprintf( "\treturn get_stylesheet() === (string) ( %s_config()['owner_slug'] ?? '' );", $fn_prefix )
 			: sprintf( "\treturn ! function_exists( 'get_option' ) || (string) ( %s_config()['plugin_file'] ?? '' ) === (string) get_option( 'static_site_importer_active_companion_plugin', '' );", $fn_prefix );
 		$lines[] = '}';
-		if ( 'theme' === $owner ) {
-			// Source-authored chrome already contains its captured commerce controls.
-			// Resolve WooCommerce's opt-out at read time so activation cannot reset it,
-			// and switching away leaves the store's underlying setting untouched.
-			$lines[] = sprintf( 'function %s_source_chrome_block_hooks( $pre ) {', $fn_prefix );
-			$lines[] = sprintf( "\treturn %s_is_current_owner() ? 'no' : \$pre;", $fn_prefix );
-			$lines[] = '}';
-			$lines[] = sprintf( "add_filter( 'pre_option_woocommerce_hooked_blocks_version', '%s_source_chrome_block_hooks' );", $fn_prefix );
-		}
-		// Only the optional runtimes this package ships are loaded.
-		$requires  = array(
-			'forms'            => array( 'provider-form-runtime-v1.php' ),
-			'interactions'     => array( 'internal-link-runtime.php' ),
-			'external_metrics' => array( 'external-metric-runtime.php' ),
-			'commerce'         => array( 'product-grid-runtime.php' ),
-		);
-		$registers = array(
-			'forms'            => array( $runtime_class . '::register();' ),
-			'interactions'     => array( $link_runtime_class . '::register();' ),
-			'external_metrics' => array( $metric_runtime_class . '::configure( ' . $fn_prefix . "_config()['external_metrics'] ?? array() );", $metric_runtime_class . '::register();' ),
-			'commerce'         => array( $grid_runtime_class . '::register();' ),
-		);
-		foreach ( $requires as $feature => $files ) {
-			foreach ( $ships[ $feature ] ? $files : array() as $file ) {
-				$lines[] = "require_once __DIR__ . '/includes/" . $file . "';";
-			}
-		}
-		foreach ( $registers as $feature => $calls ) {
-			foreach ( $ships[ $feature ] ? $calls : array() as $call ) {
-				$lines[] = $call;
-			}
-		}
-		if ( $ships['post_source_routes'] ) {
-			$lines[] = "require_once __DIR__ . '/includes/post-source-route-runtime.php';";
-			$lines[] = $route_runtime_class . '::register();';
-		}
-		if ( $ships['commerce'] ) {
-			$lines[] = "require_once __DIR__ . '/includes/product-listing-runtime.php';";
-			$lines[] = $grid_runtime_class . '_Listing::register();';
-		}
+		$lines   = array_merge( $lines, Static_Site_Importer_Companion_Runtimes::theme_hooks( $owner, $fn_prefix ) );
+		$lines   = array_merge( $lines, $runtime['bootstrap'] );
 		$lines[] = '';
 		$lines[] = '/**';
 		$lines[] = ' * Register generated blocks from their metadata directories.';
@@ -1044,9 +935,7 @@ class Static_Site_Importer_Companion_Plugin {
 		$lines[] = sprintf( 'function %s_register_blocks() {', $fn_prefix );
 		// Config is read afresh on same-request package refresh, even when its
 		// callable already exists and require_once does not reload the runtime.
-		if ( $ships['external_metrics'] ) {
-			$lines[] = "\t" . $metric_runtime_class . '::configure( ' . $fn_prefix . "_config()['external_metrics'] ?? array() );";
-		}
+		$lines   = array_merge( $lines, $runtime['refresh'] );
 		$lines[] = "\tif ( ! function_exists( 'register_block_type' ) ) {";
 		$lines[] = "\t\treturn;";
 		$lines[] = "\t}";
@@ -1164,10 +1053,7 @@ class Static_Site_Importer_Companion_Plugin {
 		$lines[] = "\t\twp_enqueue_script( \$handle );";
 		$lines[] = "\t}";
 		$lines[] = sprintf( "\twp_enqueue_script( 'ssi-imported-media-replace', %s_asset_uri() . 'editor/imported-media-replace.js', array( 'wp-blocks', 'wp-block-editor', 'wp-element', 'wp-components', 'wp-hooks' ), '1', true );", $fn_prefix );
-		$lines[] = sprintf( "\tif ( ! empty( %s_config()['external_metrics'] ) ) {", $fn_prefix );
-		$lines[] = sprintf( "\t\twp_enqueue_script( 'ssi-external-metric-controls', %s_asset_uri() . 'editor/external-metric-controls.js', array( 'wp-api-fetch', 'wp-block-editor', 'wp-element', 'wp-components', 'wp-hooks' ), '1', true );", $fn_prefix );
-		$lines[] = sprintf( "\t\tif ( function_exists( 'wp_add_inline_script' ) ) { wp_add_inline_script( 'ssi-external-metric-controls', 'window.ssiExternalMetricConfig = ' . wp_json_encode( %s_config()['external_metrics'] ), 'before' ); }", $fn_prefix );
-		$lines[] = "\t}";
+		$lines   = array_merge( $lines, $runtime['editor'] );
 		$lines[] = '}';
 		$lines[] = sprintf( "add_action( 'enqueue_block_editor_assets', '%s_enqueue_editor_scripts' );", $fn_prefix );
 		$lines[] = '';
@@ -1234,118 +1120,6 @@ class Static_Site_Importer_Companion_Plugin {
 	} );
 } )( window.wp );
 JS;
-	}
-
-	/**
-	 * Rename SSI's versioned form projection class for one generated companion.
-	 *
-	 * A companion remains operational after SSI is removed, while its runtime
-	 * cannot collide with SSI, legacy global companions, or another companion.
-	 */
-	private static function provider_form_runtime_file( string $source, string $runtime_class ): string {
-		return str_replace( 'Static_Site_Importer_Provider_Form_Runtime_V1', $runtime_class, $source );
-	}
-
-	private static function external_metric_runtime_file( string $source, string $runtime_class, string $ip_classifier_class ): string {
-		$source = str_replace( 'Static_Site_Importer_External_Metric_Runtime', $runtime_class, $source );
-		return str_replace( 'Static_Site_Importer_IP_Classifier', $ip_classifier_class, $source );
-	}
-
-	private static function ip_classifier_runtime_file( string $source, string $runtime_class ): string {
-		return str_replace( 'Static_Site_Importer_IP_Classifier', $runtime_class, $source );
-	}
-
-	/** Editor-side refresh and detach controls for native paragraph/heading bindings. */
-	private static function external_metric_editor_script(): string {
-		return <<<'JS'
-( function( wp ) {
-	if ( ! wp || ! wp.hooks || ! wp.element || ! wp.components || ! wp.element.useState ) { return; }
-	var el = wp.element.createElement;
-	wp.hooks.addFilter( 'editor.BlockEdit', 'ssi/external-metric-controls', function( BlockEdit ) {
-		return function( props ) {
-			var statePair = wp.element.useState( null );
-			var refreshState = statePair[0];
-			var setRefreshState = statePair[1];
-			var attrs = props && props.attributes ? props.attributes : {};
-			var binding = attrs.metadata && attrs.metadata.bindings && attrs.metadata.bindings.content;
-			if ( ! binding || binding.source !== 'ssi/external-metric' || ! binding.args || ! binding.args.metric_id ) { return el( BlockEdit, props ); }
-			var id = String( binding.args.metric_id );
-			var config = ( window.ssiExternalMetricConfig || [] ).filter( function( item ) { return item && item.id === id; } )[0] || {};
-			function textAsRichText( value ) {
-				var node = document.createElement( 'span' );
-				node.textContent = value;
-				return node.innerHTML;
-			}
-			function detach() {
-				var metadata = Object.assign( {}, attrs.metadata || {} );
-				var bindings = Object.assign( {}, metadata.bindings || {} );
-				delete bindings.content;
-				var hasRefreshedValue = refreshState && typeof refreshState.value === 'string';
-				var content = hasRefreshedValue ? textAsRichText( refreshState.value ) : ( typeof attrs.content === 'string' ? attrs.content : '' );
-				var nextAttributes = { content: content };
-				if ( Object.keys( bindings ).length ) {
-					metadata.bindings = bindings;
-					nextAttributes.metadata = metadata;
-				} else {
-					delete metadata.bindings;
-					nextAttributes.metadata = Object.keys( metadata ).length ? metadata : {};
-				}
-				props.setAttributes( nextAttributes );
-			}
-			function refresh() {
-				if ( ! wp.apiFetch ) { return; }
-				setRefreshState( { loading: true, status: 'loading', value: null, receipt: null, message: 'Refreshing the configured external source…' } );
-				return wp.apiFetch( { path: '/ssi/v1/external-metrics/' + encodeURIComponent( id ) + '/refresh', method: 'POST' } ).then( function( response ) {
-					var receipt = response && response.receipt ? response.receipt : {};
-					setRefreshState( {
-						loading: false,
-						status: receipt.status || response.status || 'unresolved',
-						value: typeof response.value === 'string' ? response.value : null,
-						receipt: receipt,
-						message: response.message || 'The metric refresh returned without freshness details.',
-					} );
-					return response;
-				} ).catch( function( error ) {
-					var data = error && error.data ? error.data : {};
-					var receipt = data.receipt || {};
-					setRefreshState( {
-						loading: false,
-						status: receipt.status || data.freshness || 'unresolved',
-						value: typeof data.value === 'string' ? data.value : null,
-						receipt: receipt,
-						message: data.message || ( error && error.message ) || 'No current or captured value is available.',
-					} );
-					return null;
-				} );
-			}
-			return el( wp.element.Fragment, null,
-				el( wp.blockEditor.InspectorControls, null,
-					el( wp.components.PanelBody, { title: 'External metric', initialOpen: false },
-						el( 'p', null, 'Source: ' + ( config.source && config.source.id ? config.source.id : 'configured source' ) + ' · Metric: ' + config.metric ),
-						refreshState && refreshState.loading ? el( 'p', { role: 'status' }, refreshState.message ) : null,
-						refreshState && ! refreshState.loading ? el( 'p', { role: 'status' }, null !== refreshState.value ? 'Current value: ' + refreshState.value + ' · Freshness: ' + refreshState.status : 'Value unavailable · Freshness: ' + refreshState.status ) : null,
-						refreshState && ! refreshState.loading ? el( 'p', { className: 'description' }, refreshState.message ) : null,
-						refreshState && refreshState.receipt && refreshState.receipt.fetched_at ? el( 'p', { className: 'description' }, 'Fetched at: ' + refreshState.receipt.fetched_at ) : null,
-						el( wp.components.Button, { variant: 'secondary', onClick: refresh, disabled: !! ( refreshState && refreshState.loading ) }, 'Refresh value' ),
-						el( wp.components.Button, { variant: 'tertiary', isDestructive: true, onClick: detach }, 'Detach to static text' )
-					)
-				),
-				el( BlockEdit, props )
-			);
-		};
-	} );
-} )( window.wp );
-JS;
-	}
-
-	/**
-	 * The internal-link runtime under the companion's class name.
-	 *
-	 * A companion runs without this plugin, so the capture-evidence names the
-	 * runtime reads are inlined as literals.
-	 */
-	private static function internal_link_runtime_file( string $source, string $runtime_class ): string {
-		return Static_Site_Importer_Capture_Evidence::inline( str_replace( 'Static_Site_Importer_Internal_Link_Runtime', $runtime_class, $source ) );
 	}
 
 	/**
@@ -2085,7 +1859,7 @@ PHP;
 	 * trusted PHP asset manifests.
 	 *
 	 * @param array<string,mixed> $block    Block payload entry.
-	 * @param array<string,mixed> $assets   Declared static block assets.
+	 * @param array<array-key,mixed> $assets Declared static block assets.
 	 * @param array<string,mixed> $metadata Block metadata, including render normalization.
 	 * @return true|WP_Error
 	 */

@@ -27,7 +27,7 @@ $result      = ( new ArtifactCompiler() )->compile( array(
 $plan        = $result['source_reports']['wordpress_site_plan'];
 $declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 $entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
-$validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $entities ) );
+$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
 $row         = Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 $markup      = (string) $row['block_markup'];
 $overlay     = $row['provider_layout_overlay_css'];
@@ -49,7 +49,7 @@ $find = static function ( array $blocks, string $name ) use ( &$find ): ?array {
 $parsed   = parse_blocks( $markup );
 $checkbox = $find( $parsed, 'jetpack/field-checkbox' ) ?? array();
 $option   = $find( $checkbox['innerBlocks'] ?? array(), 'jetpack/option' ) ?? array();
-preg_match( '/(?:^|\s)ssi-source-choice-label--(ssi-node-[a-f0-9]{12})(?:\s|$)/', (string) ( $option['attrs']['className'] ?? '' ), $choice );
+preg_match( '/(?:^|\s)ssi-source-choice-label--(ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+)(?:\s|$)/', (string) ( $option['attrs']['className'] ?? '' ), $choice );
 $label_class = $choice[1] ?? '';
 
 // Jetpack's render of the field, through the provider runtime filters.

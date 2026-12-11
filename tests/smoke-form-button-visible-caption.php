@@ -11,8 +11,17 @@
 
 // phpcs:ignoreFile -- Standalone CLI regression, using filesystem and output without WordPress.
 require_once __DIR__ . '/fixtures/core-html-api.php';
+$ssi_wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
+require_once $ssi_wp_root . '/wp-includes/compat-utf8.php';
+require_once $ssi_wp_root . '/wp-includes/utf8.php';
+if ( ! function_exists( 'wp_kses_uri_attributes' ) ) {
+	function wp_kses_uri_attributes() { return array( 'action', 'href', 'src' ); }
+}
+if ( ! function_exists( 'esc_attr' ) ) {
+	function esc_attr( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
+}
 require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-form-runtime.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
@@ -32,7 +41,7 @@ $seed = static function ( string $form, callable $adjust ): array {
 	$html        = '<!doctype html><html><head></head><body><main>' . $form . '</main></body></html>';
 	$plan        = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['source_reports']['wordpress_site_plan'];
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-	$validated   = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+	$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
 	foreach ( $validated['forms'][0]['controls'] as $index => $control ) {
 		if ( 'button' === ( $control['tag'] ?? '' ) ) {
 			$validated['forms'][0]['controls'][ $index ] = $adjust( $control );
@@ -58,7 +67,16 @@ $check( str_contains( $markup, '"staticSiteImporterAccessibleName":"Request emai
 // The runtime applies the recorded name to the rendered control.
 $block    = array( 'attrs' => array( 'metadata' => array( Static_Site_Importer_Provider_Form_Runtime_V1::ACCESSIBLE_NAME_METADATA => 'Request email updates' ) ) );
 $rendered = Static_Site_Importer_Provider_Form_Runtime_V1::project_button_accessible_name( '<div class="wp-block-button"><button type="submit" class="wp-block-button__link">↗</button></div>', $block );
-$check( '<div class="wp-block-button"><button type="submit" class="wp-block-button__link" aria-label="Request email updates">↗</button></div>' === $rendered, 'runtime applies the accessible name', $rendered );
+$check( '<div class="wp-block-button"><button aria-label="Request email updates" type="submit" class="wp-block-button__link">↗</button></div>' === $rendered, 'runtime applies the accessible name', $rendered );
+// The name is added as a parsed attribute: a `>` or `aria-label=` inside another
+// attribute's value neither ends the tag early nor counts as the attribute.
+$named   = array( 'attrs' => array( 'metadata' => array( Static_Site_Importer_Provider_Form_Runtime_V1::ACCESSIBLE_NAME_METADATA => 'onmouseover=alert(1) x' ) ) );
+$split   = Static_Site_Importer_Provider_Form_Runtime_V1::project_button_accessible_name( '<a title="x>y aria-label=z" href="/next">↗</a>', $named );
+$parsed  = new WP_HTML_Tag_Processor( $split );
+$parsed->next_tag();
+$names   = $parsed->get_attribute_names_with_prefix( '' ) ?? array();
+sort( $names );
+$check( array( 'aria-label', 'href', 'title' ) === $names && 'onmouseover=alert(1) x' === $parsed->get_attribute( 'aria-label' ) && 'x>y aria-label=z' === $parsed->get_attribute( 'title' ), 'runtime adds the name as one parsed attribute', $split );
 $check( '<button aria-label="Kept">↗</button>' === Static_Site_Importer_Provider_Form_Runtime_V1::project_button_accessible_name( '<button aria-label="Kept">↗</button>', $block ), 'runtime keeps an existing aria-label' );
 $check( '<button>Send</button>' === Static_Site_Importer_Provider_Form_Runtime_V1::project_button_accessible_name( '<button>Send</button>', array( 'attrs' => array() ) ), 'runtime leaves unnamed buttons alone' );
 

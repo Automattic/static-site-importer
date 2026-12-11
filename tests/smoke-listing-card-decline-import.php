@@ -1,11 +1,10 @@
 <?php
 /** Linked paragraph listing declines through the public import path. */
-define( 'SSI_PLAN_HARNESS_ONLY', true );
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';
-foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php' ) as $file ) {
+foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php', 'block-template-utils.php' ) as $file ) {
 	if ( is_file( $core . '/wp-includes/' . $file ) ) {
 		require_once $core . '/wp-includes/' . $file;
 	}

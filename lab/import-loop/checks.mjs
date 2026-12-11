@@ -1,0 +1,679 @@
+// One check implementation for live evaluation and candidate acceptance.
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parse } from 'parse5';
+import { editorPages } from './editor.mjs';
+import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
+import { notApplicable } from '../../lib/authoring-parity.mjs';
+import { blockShape, blockSubject } from './shape.mjs';
+import { coreHtmlFindings } from './core-html.mjs';
+import { compareImports, excess, parityFailureClass, progressSummary, unmeasuredFindings } from './progress.mjs';
+import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
+import { findingSignature, routeDocument } from './lib.mjs';
+import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
+import { wordpressRunner } from './wordpress.mjs';
+import { captureProvenance } from './provenance.mjs';
+import { captureDir } from './capture-dir.mjs';
+import { importTimeFindings, pageWeightFindings } from './performance.mjs';
+import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
+
+import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser, clientCommand, installChromium, rethrowMissingBrowser } from './playwright.mjs';
+import { startSite, stopSite } from './studio.mjs';
+export { WIDTHS } from './visual.mjs';
+const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
+const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent']);
+
+// The plugin's block theme scorecard measures the theme's static properties
+// (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
+// check is a finding `theme_scorecard_<check>`, owned by the layer the
+// scorecard routes it to. A failing check is a blocker, except these, whose
+// thresholds are provisional and noisy:
+export const SCORECARD_ADVISORY = {
+  // Counts provider form blocks (jetpack/*) as custom blocks (#3123); its block
+  // count, raw HTML and depth limits restate the loop's own editor checks.
+  content_quality: 'counts provider form blocks as custom (#3123) and restates the editor checks',
+  // A provisional 3x ratio of shipped theme CSS to source CSS; the loop's
+  // calibrated per-route theme_css_weight measures the CSS a route loads.
+  proportionate_assets: 'provisional shipped-CSS ratio; theme_css_weight measures loaded CSS',
+  // Every engine marker, role and layout class in block content counts against
+  // a limit of 0, and the engine's class vocabulary is one architectural change
+  // (blocks-engine#7613), not a per-site fix: every corpus site but bizcasual
+  // fails it. Measured and reported on every pass; a blocker again once that lands.
+  class_naming: 'engine class vocabulary is one architectural change (blocks-engine#7613), not a per-site fix',
+};
+for (const check of Object.keys(SCORECARD_ADVISORY)) advisory.add(`theme_scorecard_${check}`);
+export const severityOf = (check) => (advisory.has(check) ? 'advisory' : 'blocker');
+const SCORECARD_OWNERS = { 'static-site-importer': 'static-site-importer', 'blocks-engine/php-transformer': 'blocks-engine' };
+
+// How far a check's measures sit past its thresholds (`<measure>_max` or
+// `<measure>_min` beside a numeric `<measure>`), as the loop's generic
+// `evidence.measure`: a fix that only shrinks the excess (76 opaque classes to
+// 44, still failing) is incremental progress, not an unchanged blocker.
+const scorecardMeasure = (measured, threshold) => {
+  let value = 0, compared = 0;
+  for (const [key, bound] of Object.entries(threshold || {})) {
+    const [, name, side] = key.match(/^(.+)_(max|min)$/) || [];
+    const actual = measured?.[name];
+    if (typeof actual !== 'number' || typeof bound !== 'number') continue;
+    compared++;
+    value += Math.max(0, side === 'max' ? actual - bound : bound - actual);
+  }
+  return compared ? { value, limit: 0 } : null;
+};
+
+// A route's structural editability findings from the editor's block walk.
+// Each records `evidence.measure` ({ value, limit }) beside its counts, so a
+// fix that only lowers the depth or the wrapper ratio, with the route still
+// failing, scores as progress (#3689): block_nesting_deep measures the max
+// depth against QUALITY.depth, block_wrapper_heavy groups per leaf against
+// QUALITY.groups_per_leaf.
+export function blockStructureFindings(blocks) {
+  const findings = [];
+  const depth = Math.max(0, ...blocks.map((b) => b.depth));
+  if (depth > QUALITY.depth) findings.push({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } } });
+  const weight = wrapperWeight(blocks);
+  if (weight.heavy) findings.push({ stage: 'editability', check: 'block_wrapper_heavy', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } } });
+  return findings;
+}
+
+// The import report writes one finding packet per failing scorecard check
+// (`finding_packets.packets[]`, type `block_theme_scorecard_check`); the
+// check name is the packet's reason code after `block_theme_scorecard_`.
+export const scorecardFindings = (importReport) => (importReport?.finding_packets?.packets || [])
+  .filter((packet) => packet?.type === 'block_theme_scorecard_check')
+  .map((packet) => {
+    const check = String(packet.observed?.reason_code || '').replace(/^block_theme_scorecard_/, '');
+    const measured = packet.observed?.measured ?? null, pass_threshold = packet.expected?.pass_threshold ?? null;
+    const measure = scorecardMeasure(measured, pass_threshold);
+    return { stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } };
+  });
+
+// The commerce scorecard (Static_Site_Importer_Commerce_Scorecard, in the
+// WooCommerce module) writes one finding packet per failing check, type
+// `commerce_scorecard_check`; each is a finding `commerce_scorecard_<check>`
+// owned by SSI, which writes the store. Every commerce check is a blocker;
+// operator_readiness (store setup, not import quality) is advisory.
+export const commerceScorecardFindings = (importReport) => (importReport?.finding_packets?.packets || [])
+  .filter((packet) => packet?.type === 'commerce_scorecard_check')
+  .map((packet) => {
+    const check = String(packet.observed?.reason_code || '').replace(/^commerce_scorecard_/, '');
+    const measured = packet.observed?.measured ?? null, pass_threshold = packet.expected?.pass_threshold ?? null;
+    const measure = scorecardMeasure(measured, pass_threshold);
+    return { stage: 'commerce', check: `commerce_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'static-site-importer', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } };
+  });
+advisory.add('commerce_scorecard_operator_readiness');
+const findReport = (dir) => {
+  for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && entry.name === 'import-report.json') return full;
+    if (entry.isDirectory()) { const found = findReport(full); if (found) return found; }
+  }
+  return null;
+};
+
+// Pending reasons that name the source side compare could not prove.
+const SOURCE_UNOBSERVED = /\bSource observation missing or ambiguous\b/;
+const SOURCE_UNREADY = /\bSource evidence unready\b/;
+const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
+const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
+
+// Pixel-level failures measure where the copy's pixels drift from the source,
+// not which element is wrong: one upstream defect shifts everything below it
+// and fails every region and text run it pushes. A cell's pixel-level classes
+// are one finding, keyed by the first diverging region (the earliest y where
+// source and copy differ), with each class's failures kept as evidence
+// (asicontaexpert.ro, #3607). Element-identifying classes stay separate.
+const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
+const divergenceY = (failure) => {
+  const text = String(failure);
+  const region = text.match(/^pixel region \d+,(\d+)/);
+  if (region) return Number(region[1]);
+  const height = text.match(/^page height (\d+)px !== source (\d+)px/);
+  if (height) return Math.min(Number(height[1]), Number(height[2]));
+  const runs = [...text.matchAll(/(?:source|copy) \(-?\d+(?:\.\d+)?,(-?\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]));
+  return runs.length ? Math.min(...runs) : Infinity;
+};
+const divergenceReport = (classes) => {
+  const failures = classes.flatMap((c) => c.failures);
+  const first = classes.flatMap((c) => c.failures.map((failure) => ({ y: divergenceY(failure), subject: c.subject, failure })))
+    .reduce((best, f) => (f.y < best.y ? f : best));
+  const key = first.subject.startsWith('pixel_region:') ? first.subject.slice('pixel_region:'.length) : first.subject;
+  return {
+    owner_repo: classes[0].owner_repo, subject: `first_divergence:${key}`,
+    evidence: { count: failures.length, failures, first_divergence: { ...first, y: Number.isFinite(first.y) ? first.y : null }, regions: Object.fromEntries(classes.map((c) => [c.subject, c.failures])) },
+  };
+};
+
+// One per-class report per cell: deduplicated failure strings are the count,
+// so a fix that clears some instances moves the finding before the class is
+// fully gone. A cell with failures but no measured state keeps its classes; a
+// cell that failed without any failure string (pending or missing evidence)
+// stays one unverified finding.
+export const parityCellReports = (cell) => {
+  const classes = new Map();
+  for (const score of cell.scores) {
+    for (const failure of score.failures || []) {
+      const cls = parityFailureClass(failure);
+      const entry = classes.get(cls.subject) || { ...cls, failures: [] };
+      if (!entry.failures.includes(failure)) entry.failures.push(failure);
+      classes.set(cls.subject, entry);
+    }
+  }
+  // A cell with no frozen reference at all (the capture deferred it and
+  // freezing it failed) measured nothing.
+  if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
+  // A route the imported site answers with 404 was never published: which
+  // pages exist is the importer's plan, so it is SSI's finding, not an
+  // unmeasured parity cell for the materializer.
+  const missing = (cell.pending || []).filter((p) => /\bHTTP 404\b/.test(String(p.reason || '')));
+  if (!classes.size && missing.length) return [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: cell.route, reasons: [...new Set(missing.map((p) => p.reason))] } }];
+  // A cell whose source side was never frozen (the capture's reference holds
+  // no single observation for it) is unmeasured on the source; the
+  // materializer cannot prove a cell against nothing.
+  const unobservedReasons = pendingReasons(cell, SOURCE_UNOBSERVED);
+  const unobserved = unobservedReasons.length ? { measured: false, subject: 'source_unobserved', evidence: { route: cell.route, reasons: unobservedReasons } } : null;
+  // A source replay compare could not make ready (images or fonts pending,
+  // motion disagreeing with the capture, a reference over its budget) is a
+  // measurement: compare proved the frozen source does not reproduce on that
+  // profile. That is the capture's finding, owned by the compare client and
+  // counted under visual_parity's measurement (sdnunca /about/@768, #3546).
+  const unreadyReasons = pendingReasons(cell, SOURCE_UNREADY);
+  const unready = unreadyReasons.length ? {
+    stage: 'capture', check: 'capture_source_unready', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'source_unready',
+    evidence: { route: cell.route, profiles: [...new Set((cell.pending || []).filter((p) => SOURCE_UNREADY.test(String(p.reason || ''))).map((p) => p.profile ?? null))], reasons: unreadyReasons },
+  } : null;
+  const source = [unobserved, unready].filter(Boolean);
+  if (!classes.size && source.length) return source;
+  if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
+  const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
+  const reports = [...classes.values()].flatMap((c) => {
+    if (!PIXEL_LEVEL.test(c.subject)) return [{ owner_repo: c.owner_repo, subject: c.subject, evidence: { count: c.failures.length, failures: c.failures } }];
+    return c === pixel[0] ? [divergenceReport(pixel)] : [];
+  });
+  // A cell where one profile scored (with failures) and another is still
+  // pending keeps its classes. A pending profile whose source side compare
+  // could not prove carries that structural reason; only pending evidence
+  // nothing explains is the cell's pending_scores.
+  const unexplained = (cell.pending || []).filter((p) => !SOURCE_PENDING.some((pattern) => pattern.test(String(p.reason || ''))));
+  if (!cell.verified && unexplained.length) reports.push({ measured: false, subject: 'pending_scores', evidence: unexplained });
+  return [...reports, ...source];
+};
+
+// The routes a capture holds, as the paths compare scores them: the capture
+// receipt lists every captured page, whether the source serves a directory
+// (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
+// `/about.html`).
+const readReceipt = (captureRoot) => JSON.parse(fs.readFileSync(path.join(captureRoot, 'capture-receipt.json'), 'utf8'));
+const portableRoutes = (routes) => [...new Set(routes.map(({ path: file }) => receiptRoute(file)))].sort();
+export const captureRoutes = (captureRoot) => portableRoutes(readReceipt(captureRoot).routes || []);
+
+// Match DLA's document identity for slash variants, without conflating query routes.
+const sourceKey = (url) => {
+  const parsed = new URL(url);
+  parsed.hash = '';
+  parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
+  return parsed.href;
+};
+const diagnosticRoutes = (receipt, code) => (receipt.discoveryDiagnostics || []).filter((row) => row.code === code);
+const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
+const missingRouteCodes = new Set([
+  'route_capture_failed', 'route_capture_pending', 'route_capture_skipped_budget', 'route_capture_timeout',
+  'route_export_failed', 'route_path_collision', 'route_path_unsafe', 'route_exceeds_total_budget',
+]);
+// A route the source itself answers 404 (a dead sitemap or link entry) is not
+// a page the import can hold: it is a source limit, reported as an advisory.
+export const absentRoutes = (receipt) => diagnosticRoutes(receipt, 'route_not_found');
+
+export function captureCoverageFindings(receipt, templateReport) {
+  const { summary, captureOptions, templateGroups } = receipt;
+  const derived = derivedKeys(receipt);
+  const missing = (receipt.discoveryDiagnostics || []).filter(({ code }) => missingRouteCodes.has(code));
+  const missingKeys = new Set(missing.map(({ url }) => sourceKey(url)));
+  const held = new Set((receipt.routes || []).filter(({ url }) => url).map(({ url }) => sourceKey(url)));
+  // A member the capture recorded as a redirect alias is held as its canonical route.
+  const canonicalOf = new Map((receipt.duplicateRoutes || []).filter(({ url, canonicalUrl }) => url && canonicalUrl)
+    .map(({ url, canonicalUrl }) => [sourceKey(url), sourceKey(canonicalUrl)]));
+  const groups = templateReport?.groups || [];
+  const groupByMember = new Map(groups.flatMap((group) => group.members.map((url) => [sourceKey(url), group])));
+  // The receipt's selection counts describe admission, not successful capture.
+  const represented = new Set(groups.filter(({ members }) => members.some((url) => {
+    const key = canonicalOf.get(sourceKey(url)) ?? sourceKey(url);
+    return held.has(key) && !derived.has(key) && !missingKeys.has(key);
+  })).map(({ id }) => id));
+  const unmatched = [], uncompared = [];
+  const omissions = diagnosticRoutes(receipt, 'route_omitted_by_budget');
+  for (const [status, rows] of [['derived', diagnosticRoutes(receipt, 'route_template_derived')], ['omitted', omissions]]) {
+    for (const { url, code, reason } of rows) {
+      const key = sourceKey(url);
+      const group = groupByMember.get(key);
+      const detail = { url, template_group: group?.id ?? null, status };
+      if (group && represented.has(group.id) && !missingKeys.has(key) && (status === 'derived' ? held.has(key) : captureOptions?.templateClusters === true)) uncompared.push(detail);
+      else unmatched.push({ ...detail, code, reason });
+    }
+  }
+  const findings = [];
+  const add = (check, subject, evidence) => findings.push({ stage: 'capture', check, owner_repo: compareClient.owner_repo, subject, evidence });
+  const omitted = uncompared.filter(({ status }) => status === 'omitted').length;
+  const derivedCount = uncompared.length - omitted;
+  if (uncompared.length) add('capture_routes_uncompared', 'template_coverage', { routes_derived: derivedCount, routes_omitted: omitted, routes: uncompared });
+  const routesOmitted = Math.max(omissions.length, Number(summary?.routesOmitted) || 0) - omitted;
+  const uncovered = groups.filter(({ id }) => !represented.has(id)).map(({ id }) => id);
+  const groupsOmitted = Math.max(uncovered.length, templateGroups?.selection?.groupsOmitted || 0);
+  if (routesOmitted || groupsOmitted || unmatched.length || (summary?.routesDerived || 0) > derived.size) {
+    add('capture_routes_omitted', 'route_budget', {
+      routes_omitted: routesOmitted, groups_unrepresented: groupsOmitted, template_groups: uncovered,
+      route_limit: captureOptions?.routeLimit ?? null, time_budget_ms: captureOptions?.timeBudgetMs ?? null, routes: unmatched,
+    });
+  }
+  if (missing.length || summary?.routesFailed > 0) {
+    add('capture_routes_missing', 'source_routes', { routes_failed: summary?.routesFailed ?? 0, routes: missing });
+  }
+  const absent = absentRoutes(receipt);
+  if (absent.length) add('capture_routes_absent', 'source_routes', { routes: absent });
+  return findings;
+}
+
+// Routes the compare declares (its capture's reference) that the capture's
+// portable site does not hold. Those pages were never imported, so scoring the
+// import would silently shrink the site instead of measuring it.
+const routeKey = (route, url) => new URL(route, url).pathname.replace(/(.)\/$/, '$1');
+export const unexportedRoutes = (held, parity, url, absent = []) => {
+  const keys = new Set([...held, ...absent].map((route) => routeKey(route, url)));
+  const declared = [...(parity?.scores || []), ...(parity?.pending || [])].map((s) => s.route);
+  return [...new Set(declared.filter((route) => !keys.has(routeKey(route, url))))].sort();
+};
+
+// Form controls a page renders, counted by tag and type: the exported page
+// renumbers ids, but a field the source rendered is a control either way.
+// Dialog and listbox panels the capture injected (hidden, observed states such
+// as a cookie preference panel or a picker's popup with its search field, which
+// the source only renders once its trigger is clicked) are not part of the page
+// at rest the reference froze.
+// Script, style and noscript bodies parse as text and template contents sit
+// outside childNodes, so the walk never counts their markup.
+// An export that ships one document per device shows only one of them at
+// runtime; given that document, the walk skips the other device documents.
+const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
+const formControls = (html, shown = null) => {
+  const counts = new Map();
+  const visit = (node) => {
+    const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
+    if (INTERACTION_PANELS.some((name) => name in attrs)) return;
+    if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
+    if (['input', 'select', 'textarea'].includes(node.tagName)) {
+      const type = (attrs.type || '').trim().toLowerCase();
+      if (type !== 'hidden') {
+        const key = `${node.tagName}${type ? `[type=${type}]` : ''}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    for (const child of node.childNodes || []) visit(child);
+  };
+  visit(parse(html));
+  return counts;
+};
+
+// Reference cells whose frozen document and the exported page disagree on the
+// form controls they render, or whose images the source painted from a file
+// the export does not reference (a per-viewport server rendition it dropped). Compare scores the import of the export against
+// the reference screenshot, so on such a cell the copy is measured against a
+// page it was never given: an import that moves closer to the export can score
+// worse. The capture owns the disagreement (one render for the reference,
+// another for the export, e.g. a field an async load renders late).
+const imageFiles = (html) => [...html.matchAll(/<img\b[^>]*>/gi)].flatMap(([tag]) => [tag.match(/\ssrc="([^"]+)"/)?.[1], ...(tag.match(/\ssrcset="([^"]+)"/)?.[1] || '').split(',').map((c) => c.trim().split(/\s+/)[0])]).filter(Boolean).map((u) => u.replace(/&amp;/g, '&'));
+const fileHash = (file) => createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+// Reference images whose captured bytes (through the export's resource
+// manifest) match no image file the exported page references.
+const missingRenditions = (captureRoot, referenceHtml, exportedHtml) => {
+  const manifest = path.join(captureRoot, 'website', 'manifest.json');
+  if (!fs.existsSync(manifest)) return [];
+  const resources = JSON.parse(fs.readFileSync(manifest, 'utf8')).resources || {};
+  const local = (u) => u.startsWith('/') && path.join(captureRoot, 'website', decodeURIComponent(u.split(/[?#]/)[0]));
+  const have = new Set(imageFiles(exportedHtml).map(local).filter((f) => f && fs.existsSync(f)).map(fileHash));
+  const missing = [];
+  for (const [tag] of referenceHtml.matchAll(/<img\b[^>]*>/gi)) {
+    const src = tag.match(/\ssrc="([^"]+)"/)?.[1]?.replace(/&amp;/g, '&');
+    const captured = src && resources[src]?.path && path.join(captureRoot, resources[src].path);
+    if (captured && fs.existsSync(captured) && !have.has(fileHash(captured)) && !missing.includes(src)) missing.push(src);
+  }
+  return missing;
+};
+// The device document an export shows a capture profile: its visibility
+// stylesheet maps each selected device to the document it displays (a device
+// without its own document falls back, e.g. tablet to desktop), and a device it
+// does not map gets the document shown with no selection.
+const shownDeviceDocument = (html, device) => {
+  const shown = new Map([...html.matchAll(/html\[data-blocks-engine-capture-selected-document="([^"]+)"\]\s+\[data-blocks-engine-capture-device-document="([^"]+)"\]\{display:contents/g)].map(([, selected, document]) => [selected, document]));
+  return shown.get(device) ?? html.match(/html:not\(\[data-blocks-engine-capture-selected-document\]\)\s+\[data-blocks-engine-capture-device-document="([^"]+)"\]/)?.[1] ?? null;
+};
+export const referenceDrift = (captureRoot, url) => {
+  const file = path.join(captureRoot, 'fidelity-reference.json');
+  if (!fs.existsSync(file)) return [];
+  const held = new Map(captureRoutes(captureRoot).map((route) => [routeKey(route, url), route]));
+  const found = [];
+  for (const entry of JSON.parse(fs.readFileSync(file, 'utf8')).entries || []) {
+    const route = held.get(routeKey(entry.route || '/', url));
+    const reference = entry.document?.path && path.join(captureRoot, entry.document.path);
+    const exported = route && routeDocument(path.join(captureRoot, 'website'), route);
+    if (!reference || !exported || !fs.existsSync(reference) || !fs.existsSync(exported)) continue;
+    const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = fs.readFileSync(exported, 'utf8');
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device));
+    const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
+    const missing = diff(want, have), extra = diff(have, want);
+    if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });
+    const renditions = missingRenditions(captureRoot, referenceHtml, exportedHtml);
+    if (renditions.length) found.push({ route, width: entry.viewport, subject: 'image_renditions', evidence: { reference: entry.document.path, missing: renditions } });
+  }
+  return found;
+};
+
+// Routes whose source serves phones a different document than desktops
+// (`responsiveVariants`). A route that ships both documents (`variants > 1`)
+// holds two copies of its content, so editing one leaves the other stale: a
+// blocker. A route reconciled into one document that still ships elements or
+// components per viewport is advisory. A route with no mobile document, or one
+// that collapsed equivalent, reports nothing.
+export const sourceDeviceDocuments = (captureRoot) => {
+  const receipt = JSON.parse(fs.readFileSync(path.join(captureRoot, 'capture-receipt.json'), 'utf8'));
+  const found = [];
+  for (const { path: file, responsiveVariants: rv } of receipt.routes || []) {
+    if (!rv || typeof rv !== 'object' || !file) continue;
+    const evidence = { outcome: rv.outcome ?? null, variants: Number(rv.variants) || 1, matchedNodes: Number(rv.matchedNodes) || 0, desktopOnlyElements: Number(rv.desktopOnlyElements) || 0, mobileOnlyElements: Number(rv.mobileOnlyElements) || 0, divergedComponents: Number(rv.divergedComponents) || 0, css: rv.css ?? null };
+    const route = receiptRoute(file);
+    if (evidence.variants > 1) found.push({ route, severity: 'blocker', subject: 'dual_document', evidence });
+    else if (evidence.divergedComponents || evidence.desktopOnlyElements || evidence.mobileOnlyElements) found.push({ route, severity: 'advisory', subject: 'viewport_divergence', evidence });
+  }
+  return found.sort((a, b) => a.route.localeCompare(b.route));
+};
+
+// Routes the capture folded into another page although they render different
+// text: a folded route never reaches `website/`, so the import cannot make it
+// and no other check sees it. Query renditions fold by design and are skipped.
+const pageText = (file) => fs.readFileSync(file, 'utf8').replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+export const foldedRoutes = (captureRoot) => {
+  const receipt = JSON.parse(fs.readFileSync(path.join(captureRoot, 'capture-receipt.json'), 'utf8'));
+  const manifestPath = path.join(captureRoot, 'screenshots', 'manifest.json');
+  const entries = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')).entries || {} : {};
+  const text = (url) => entries[url]?.html && fs.existsSync(path.join(captureRoot, entries[url].html)) ? pageText(path.join(captureRoot, entries[url].html)) : null;
+  return (receipt.duplicateRoutes || []).filter(({ url, canonicalUrl }) => {
+    if (new URL(url).search) return false;
+    const alias = text(url), canonical = text(canonicalUrl);
+    return alias !== null && canonical !== null && alias !== canonical;
+  }).map(({ url, canonicalUrl }) => ({ route: new URL(url).pathname, canonical: new URL(canonicalUrl).pathname }));
+};
+
+// Content saved twice and shown at disjoint widths (duplicated-content.mjs):
+// one blocker per route, counted by duplicate. A route whose source shipped
+// separate device documents carries that finding's signature, so triage can
+// route the duplicate to capture.
+export const duplicatedContentFindings = (duplicates, route, findings = []) => {
+  if (duplicates?.error) return [{ stage: 'editability', check: 'block_duplicated_content', measured: false, subject: 'duplicated_content', evidence: duplicates.error }];
+  if (!duplicates?.length) return [];
+  const device = findings.filter((f) => f.check === 'source_device_documents' && f.occurrences.some((o) => o.route == null || o.route === route)).map((f) => f.signature);
+  return [{ stage: 'editability', check: 'block_duplicated_content', owner_repo: 'blocks-engine', subject: 'duplicated_content', evidence: { count: duplicates.length, duplicates, ...(device.length ? { source_device_documents: device } : {}) } }];
+};
+
+// Compare exits 1 when it has findings, and also when it stops on SIGTERM: a
+// compare spawnSync killed at its budget returns status 1 with an ETIMEDOUT
+// error and no report. The spawn error is the cause, never the missing report.
+export function compareResult(run, reportPath, { timeoutMs, elapsedMs }) {
+  const base = { status: run.status, signal: run.signal ?? null };
+  if (run.error) {
+    const cause = run.error.code === 'ETIMEDOUT' ? 'compare_timeout' : 'compare_spawn_error';
+    return { failure: { ...base, cause, code: run.error.code ?? null, timeout_ms: timeoutMs, elapsed_ms: elapsedMs, error: `${cause}: ${run.error.message} (budget ${Math.round(timeoutMs / 60_000)} min, ran ${Math.round(elapsedMs / 60_000)} min)` } };
+  }
+  if (![0, 1].includes(run.status)) return { failure: { ...base, cause: 'compare_exit', error: `compare_exit_${run.status ?? run.signal}` } };
+  try {
+    return { parity: JSON.parse(fs.readFileSync(reportPath, 'utf8')) };
+  } catch (error) {
+    return { failure: { ...base, cause: 'compare_report_unreadable', error: error.message } };
+  }
+}
+
+function readPrevious(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
+}
+
+const answers = async (url) => {
+  try { await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }); return true; } catch { return false; }
+};
+
+// The import's server does not outlive a runner restart, and a caller of
+// checkImport other than evaluate.mjs (the tools gate re-evaluating a served
+// pass) does not start it. Every check that reads the site over HTTP would
+// then record a measurement gap. Start a Studio site that does not answer at
+// its URL, and stop it again once measured; a running server is left as is.
+// evaluate.mjs starts and stops the site itself and passes { serve: false }:
+// a second start would only wait out a URL that does not answer.
+async function serveSite(args) {
+  if (!fs.existsSync(path.join(args.site, 'wp-config.php')) || await answers(args['wp-url'])) return false;
+  if (startSite(args.site, args['wp-cli']).status !== 0) return false;
+  for (let tries = 0; tries < 30 && !(await answers(args['wp-url'])); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
+  return true;
+}
+
+export async function checkImport(args, { serve = true } = {}) {
+  for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
+  const started = serve && await serveSite(args);
+  try { return await measureImport(args); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+}
+
+async function measureImport(args) {
+  // Read the previous pass before measuring: a missing or unreadable --before
+  // must stop evaluation now, not discard hours of measurement at the end.
+  const previous = args.before ? readPrevious(args.before) : { findings: [], visual: [] };
+  fs.mkdirSync(args.out, { recursive: true });
+  const captureRoot = captureDir(args.source, args.url);
+  // The release the capture was taken with, from its receipt: compare with the same one.
+  const provenance = captureProvenance(captureRoot);
+  const capturedWith = provenance.package;
+  const scope = args['check-scope'];
+  const scopedCell = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && (c.width == null || width == null || c.width === width)));
+  // Visual cells are scoped only by an exact route and width: the scoped
+  // compare (bisect-compare.mjs) scores exactly those, so a whole-route
+  // finding (no width) never puts unscored visual cells in scope.
+  const scopedVisual = (route, width) => !scope || scope.some((s) => s.cells.some((c) => c.route === route && c.width != null && c.width === width));
+  const receipt = readReceipt(captureRoot);
+  const derived = derivedKeys(receipt);
+  const derivedRoutes = portableRoutes((receipt.routes || []).filter(({ url }) => url && derived.has(sourceKey(url))));
+  const routes = captureRoutes(captureRoot).filter((route) => !derivedRoutes.includes(route) && (!scope || scope.some((s) => s.cells.some((c) => c.route == null || c.route === route))));
+  if (!routes.length) throw new Error('capture_has_no_routes');
+  const findings = new Map();
+  const coverage = [];
+  const measuredCheck = (check) => coverage.push({ check, status: 'measured' });
+  // Wall time per stage, so a slow evaluation names its stage.
+  const timings = {};
+  let mark = Date.now();
+  const report = ({ stage, check, owner_repo, subject, evidence, route = null, width = null, severity = null, measured = true, measurement = check }) => {
+    if (!measured) owner_repo = 'static-site-importer';
+    const signature = findingSignature(stage, check, owner_repo, subject);
+    if (scope && measured && !scope.some((s) => s.signature === signature)) return;
+    if (scope && route != null && !scopedCell(route, width)) return;
+    const finding = findings.get(signature) || { signature, severity: measured ? severity || severityOf(check) : 'blocker', stage, check, owner_repo, subject, evidence, occurrences: [] };
+    if (measurement !== check) finding.measurement = measurement;
+    if (!measured) Object.assign(finding, { measured: false, owner_path: 'lab/import-loop' });
+    finding.occurrences.push({ route, width, evidence });
+    findings.set(signature, finding);
+  };
+  // DLA records counts in the receipt and the member URLs in its group report.
+  const groupFile = path.join(captureRoot, 'template-groups.json');
+  const templateReport = receipt.templateGroups?.report === 'template-groups.json' && fs.existsSync(groupFile)
+    ? JSON.parse(fs.readFileSync(groupFile, 'utf8')) : null;
+  for (const finding of captureCoverageFindings(receipt, templateReport)) report(finding);
+  for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
+  for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
+
+  // Compare writes artifacts into the capture: never mutate a gate input or
+  // reuse stale evidence from another run. The same pinned release checks both.
+  const capture = path.join(args.out, 'parity-capture');
+  fs.rmSync(capture, { recursive: true, force: true });
+  fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
+  // A client candidate (gates/client-candidate.sh) compares with its own package.
+  const clientPackage = process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith;
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
+  fs.rmSync(reportPath, { force: true });
+  let compareCommand = command;
+  if (scope) {
+    const scopeFile = path.resolve(args.out, 'check-scope.json');
+    fs.writeFileSync(scopeFile, JSON.stringify(scope));
+    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
+  }
+  timings.setup = Date.now() - mark; mark = Date.now();
+  const run = spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
+  const compareLog = path.join(args.out, 'compare.log');
+  fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
+  const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
+  const parity = compared.parity;
+  assertClientBrowser(run, parity, compareLog);
+  installChromium();
+  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
+  // The reference compare scored against is the copy's: a capture that
+  // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
+  // that, by compare's first run in the copy.
+  // A cell whose frozen reference drifted from the exported page compares the
+  // import with a page it was not given: its pixel scores measure the capture,
+  // which this drift finding owns, not the materializer.
+  const drift = referenceDrift(capture, args.url);
+  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
+  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
+  const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(readReceipt(captureRoot)).map(({ url }) => url));
+  if (parity && !unexported.length) measuredCheck('capture_route_unexported');
+  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
+  // A capture freezes reference evidence for a sample of its routes (the
+  // capture's --reference-sample; default 1, the homepage, as Studio
+  // captures). An unsampled route has no reference, so its cells are never
+  // measured: each is a blocker, never inferred from the sampled ones. A
+  // sampled route without scores fails too.
+  const measured = visualCells(capture, routes, parity, args.url);
+  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
+  for (const { route, width } of measured.unsampled) {
+    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
+  }
+  for (const cell of visual) {
+    if (drifted.has(`${cell.route}@${cell.width}`)) continue;
+    const reports = parityCellReports(cell);
+    for (const partial of reports) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: cell.route, width: cell.width });
+  }
+
+  if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
+  timings.visual_parity = Date.now() - mark; mark = Date.now();
+  const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
+  if (!reportFile) report({ stage: 'import', check: 'import_report', measured: false, subject: 'import-report.json', evidence: 'No import-report.json in the imported site' });
+  else {
+    const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+    measuredCheck('import_report');
+    const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
+    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
+    // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
+    // captured route's page title and slug, and Media Library ownership of
+    // page images, read from the WordPress the import wrote.
+    try {
+      const desired = imported.source_of_truth?.desired?.pages || [];
+      const snapshot = wordpressSnapshot(wordpressRunner(args.site, args['wp-cli']), desired.map((p) => p.materialized_post_id).filter(Boolean));
+      const identity = receipt?.completed?.site_identity || imported.materialization_receipt?.completed?.site_identity;
+      const planPages = sitePlanPages(args.site, imported.materialization_receipt?.plan_identity || receipt?.plan_identity);
+      for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, measurement: 'owner_metadata', owner_repo, subject, evidence, route });
+      measuredCheck('owner_metadata');
+    } catch (error) { report({ stage: 'owner_metadata', check: 'owner_metadata', measured: false, subject: 'wordpress_snapshot', evidence: error.message }); }
+    for (const finding of scorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
+    for (const finding of commerceScorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
+    for (const finding of coreHtmlFindings(imported, routes)) report({ ...finding, measurement: 'import_report' });
+    const metrics = imported.design_system?.metrics || {};
+    if (metrics.restyle_coverage < 0.5) report({ stage: 'theme', check: 'restyle_coverage_low', measurement: 'import_report', owner_repo: 'blocks-engine', subject: 'restyle_coverage', evidence: metrics });
+    // Each diagnostic is one actual occurrence; do not multiply a site-wide
+    // count by every route when the report has no route attribution.
+    for (const d of imported.diagnostics || []) if (d.type === 'raw_html_companion_block') report({ stage: 'editability', check: 'raw_html_companion_block_count', measurement: 'import_report', owner_repo: 'blocks-engine', subject: slugStem(String(d.context?.block_name || '').split('/').pop() || 'unknown'), evidence: { document: d.source_path, selector: d.selector } });
+  }
+
+  timings.import_report = Date.now() - mark; mark = Date.now();
+  // Performance (performance.mjs): each route's page weight against its
+  // captured source page, and the import's wall time per page.
+  const performance = { routes: {}, import: null };
+  try {
+    const weight = await pageWeightFindings({ wpUrl: args['wp-url'], captureRoot, site: args.site, routes });
+    performance.routes = weight.routes;
+    for (const finding of weight.findings) report(finding);
+    if (!weight.findings.some((f) => f.measured === false)) measuredCheck('page_weight');
+  } catch (error) { report({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', evidence: error.message }); }
+  const time = importTimeFindings(args.site);
+  performance.import = time.time;
+  for (const finding of time.findings) report(finding);
+  if (time.time) measuredCheck('import_time');
+  timings.performance = Date.now() - mark; mark = Date.now();
+  const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
+  try {
+    const reportEditor = (finding) => report({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding });
+    const pages = await editorPages(args['wp-url'], args.site, args['wp-cli'], reportEditor, scope?.flatMap((s) => s.cells), WIDTHS, captureRoot, derivedRoutes);
+    if (pages.length) measuredCheck('editor');
+    else if (!scope) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
+    if (!unmeasuredFindings([...findings.values()]).some((f) => f.check === 'theme_checks')) measuredCheck('theme_checks');
+    const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
+    for (const { route, blocks, duplicates } of pages) {
+      const cell = { route, width: 1440 };
+      for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
+      for (const [subject, count] of tally(blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name) && !rawSlugs.has(slugStem(b.name.split('/').pop()))), (b) => blockSubject(slugStem(b.name.split('/').pop()), blockShape(b)))) report({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length }, ...cell });
+      for (const finding of blockStructureFindings(blocks)) report({ ...finding, ...cell });
+      const repeated = repeatedStructures(blocks);
+      if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
+      for (const finding of duplicatedContentFindings(duplicates, route, [...findings.values()])) report({ ...finding, ...cell });
+    }
+    if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) measuredCheck('block_duplicated_content');
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: error.message });
+  }
+
+  timings.editor = Date.now() - mark; mark = Date.now();
+  let authoring = [];
+  try {
+    authoring = await authoringParity(args.site, args['wp-cli']);
+    if (!Array.isArray(authoring)) throw new Error('No authoring parity evidence');
+    // WooCommerce-assigned pages come back as not-applicable rows with their
+    // reason; only compared clusters are measured or can fail.
+    const compared = authoring.filter(row => !notApplicable(row));
+    const woocommercePages = authoring.length - compared.length;
+    if (!compared.length) {
+      const reason = woocommercePages ? { woocommerce_pages: woocommercePages } : frontPageOnly(args.site, args['wp-cli']);
+      if (!reason) throw new Error('No imported layout clusters');
+      coverage.push({ check: 'authoring_parity', status: 'not_applicable', reason });
+    } else measuredCheck('authoring_parity');
+    for (const row of compared.filter(row => !row.pass)) report({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, evidence: row });
+  } catch (error) {
+    rethrowMissingBrowser(error);
+    report({ stage: 'editability', check: 'authoring_parity', measured: false, subject: 'authoring_parity', evidence: error.message });
+  }
+  timings.authoring_parity = Date.now() - mark; mark = Date.now();
+  // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
+  // purchasable, in-stock product priced above zero. Sites without
+  // WooCommerce or such a product have no flow.
+  let purchase = null;
+  if (!scope || scope.some((s) => s.signature === findingSignature('commerce', 'commerce_scorecard_purchase_flow', 'static-site-importer', 'purchase_flow'))) {
+    try {
+      purchase = await purchaseFlow({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'] });
+      if (purchase.status === 'not_applicable') coverage.push({ check: 'commerce_scorecard_purchase_flow', status: 'not_applicable', reason: purchase.reason });
+      else measuredCheck('commerce_scorecard_purchase_flow');
+      const finding = purchaseFlowFinding(purchase);
+      if (finding) report(finding);
+    } catch (error) {
+      rethrowMissingBrowser(error);
+      report({ stage: 'commerce', check: 'commerce_scorecard_purchase_flow', measured: false, subject: 'purchase_flow', evidence: error.message });
+    }
+  }
+  timings.purchase_flow = Date.now() - mark; mark = Date.now();
+
+  const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
+
+  // `host`: pixel scores are comparable only between evaluations on one host;
+  // an acceptance gate elsewhere re-measures its base beside the candidate.
+  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  result.progress = compareImports(previous, result).blockers;
+  const findingsPath = path.join(args.out, 'findings.json');
+  fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));
+  const output = { verdict: result.verdict, finding_count: list.length, blocker_count: list.filter((f) => f.severity === 'blocker').length, blocker_signatures: list.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${f.occurrences.reduce((n, o) => n + (o.evidence?.count ?? 1), 0)}${excess(f) ? `:${excess(f)}` : ''}`), findings_path: findingsPath, progress: result.progress, progress_summary: progressSummary(result.progress) };
+  return { result, output };
+}

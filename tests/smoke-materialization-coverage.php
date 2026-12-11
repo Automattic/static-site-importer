@@ -37,7 +37,6 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
 				'entity_collection'    => 'forms',
 				'capability'           => 'form',
 				'provider'             => 'jetpack',
-				'rollback_contract_id' => 'static-site-importer/jetpack-form-rollback/v1',
 				'dependencies'         => array(
 					array(
 						'type'                  => 'wp_org_plugin',
@@ -59,56 +58,23 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Seeder' ) ) {
 		}
 	}
 }
-if ( ! class_exists( 'Static_Site_Importer_Woo_Product_Seeder' ) ) {
-	class Static_Site_Importer_Woo_Product_Seeder {
-		public static function adapter(): array {
-			return array(
-				'id'                   => 'woocommerce_simple_product',
-				'entity_type'          => 'product',
-				'entity_collection'    => 'products',
-				'capability'           => 'shop',
-				'provider'             => 'woocommerce',
-				'rollback_contract_id' => 'static-site-importer/woocommerce-product-rollback/v1',
-				'dependencies'         => array(
-					array(
-						'type'                  => 'wp_org_plugin',
-						'slug'                  => 'woocommerce',
-						'plugin_file'           => 'woocommerce/woocommerce.php',
-						'availability_callback' => array( self::class, 'woocommerce_available' ),
-					),
-				),
-			);
-		}
-		public static function woocommerce_available(): bool {
-			return in_array( 'woocommerce', $GLOBALS['ssi_available_plugins'], true );
-		}
-	}
+/** Stub the TEC event repository API. */
+function tribe_events(): void {} // phpcs:ignore WordPress.NamingConventions -- TEC API stub.
+
+/** Stub the TEC venue repository API. */
+function tribe_venues(): void {} // phpcs:ignore WordPress.NamingConventions -- TEC API stub.
+
+/**
+ * Report TEC post types only when the fixture enables the provider.
+ *
+ * @param string $post_type Post type to check.
+ * @return bool Whether the post type is registered.
+ */
+function post_type_exists( string $post_type ): bool { // phpcs:ignore WordPress.NamingConventions -- WordPress API stub.
+	return in_array( $post_type, array( 'tribe_events', 'tribe_venue' ), true ) && in_array( 'the-events-calendar', $GLOBALS['ssi_available_plugins'], true );
 }
-if ( ! class_exists( 'Static_Site_Importer_TEC_Event_Seeder' ) ) {
-	class Static_Site_Importer_TEC_Event_Seeder {
-		public static function adapter(): array {
-			return array(
-				'id'                   => 'tec_event',
-				'entity_type'          => 'event',
-				'entity_collection'    => 'events',
-				'capability'           => 'events',
-				'provider'             => 'the-events-calendar',
-				'rollback_contract_id' => 'static-site-importer/tec-event-rollback/v1',
-				'dependencies'         => array(
-					array(
-						'type'                  => 'wp_org_plugin',
-						'slug'                  => 'the-events-calendar',
-						'plugin_file'           => 'the-events-calendar/the-events-calendar.php',
-						'availability_callback' => array( self::class, 'available' ),
-					),
-				),
-			);
-		}
-		public static function available(): bool {
-			return in_array( 'the-events-calendar', $GLOBALS['ssi_available_plugins'], true );
-		}
-	}
-}
+
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -146,7 +112,7 @@ $assert(
 	) === $form['dependencies'],
 	'each declared dependency reports its own availability'
 );
-$assert( array() === $coverage['native'], 'nothing is native while its provider is missing' );
+$assert( array( 'external_metrics' ) === $coverage['native'], 'only the bundled, dependency-free metrics adapter is native' );
 $events = $coverage['capabilities']['events'];
 $assert( 'the-events-calendar' === $events['provider'] && 'default' === $events['selected_from'], 'events selects the TEC provider' );
 $assert( 'provider_unavailable' === $events['status'] && 'dependencies_unavailable' === $events['reason'], 'missing TEC cannot be reported native' );
@@ -166,11 +132,11 @@ $assert(
 $GLOBALS['ssi_available_plugins'] = array( 'jetpack' );
 $available                        = Static_Site_Importer_Materialization_Coverage::declare_coverage();
 $assert( 'native' === $available['capabilities']['form']['status'] && '' === $available['capabilities']['form']['reason'], 'a satisfied dependency makes the capability native' );
-$assert( array( 'form' ) === $available['native'], 'the native list names exactly the capabilities this runtime can materialize' );
+$assert( array( 'external_metrics', 'form' ) === $available['native'], 'the native list names exactly the capabilities this runtime can materialize' );
 $assert( 'provider_unavailable' === $available['capabilities']['shop']['status'], 'one satisfied provider does not vouch for another' );
 $GLOBALS['ssi_available_plugins'] = array( 'the-events-calendar' );
 $tec_available                    = Static_Site_Importer_Materialization_Coverage::declare_coverage();
-$assert( 'native' === $tec_available['capabilities']['events']['status'] && array( 'events' ) === $tec_available['native'], 'only an available TEC provider makes events native' );
+$assert( 'native' === $tec_available['capabilities']['events']['status'] && array( 'events', 'external_metrics' ) === $tec_available['native'], 'only an available TEC provider makes events native' );
 $assert( 'provider_unavailable' === $tec_available['capabilities']['form']['status'], 'TEC does not vouch for forms' );
 $GLOBALS['ssi_available_plugins'] = array();
 

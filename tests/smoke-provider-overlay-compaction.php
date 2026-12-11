@@ -6,6 +6,8 @@
  */
 
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
+require_once dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Overlay' ) ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-presentation-overlay.php';
 }
@@ -45,6 +47,7 @@ $cases    = array(
 	array( array( '.a{color:red}', '.b{color:red}' ), array( '.a, .b{color:red}' ) ),
 	array( array( '.a{color:red}', '.a{color:blue}', '.b{color:red}' ), array( '.a{color:red}', '.a{color:blue}', '.b{color:red}' ) ),
 	array( array( '@media (min-width:1080px){.a{color:red}}', '@media (max-width:1079px){.a{color:red}}' ), array( '@media (min-width:1080px),(max-width:1079px){.a{color:red}}' ) ),
+	array( array( '@media (min-width:1080px),(orientation:portrait){.a{color:rgb(1,2,3)}}', '@media (max-width:500px){.a{color:rgb(1,2,3)}}' ), array( '@media (min-width:1080px),(orientation:portrait),(max-width:500px){.a{color:rgb(1,2,3)}}' ) ),
 	array( array( '@media (min-width:1080px){.a{color:red}}', '@media (min-width:1080px){.b{color:red}}' ), array( '@media (min-width:1080px){.a, .b{color:red}}' ) ),
 	array( array( '@container (min-width:1080px){.a{color:red}}', '@container (max-width:1079px){.a{color:red}}' ), array( '@container (min-width:1080px){.a{color:red}}', '@container (max-width:1079px){.a{color:red}}' ) ),
 	array( array( '@media (min-width:1080px){@container (min-width:500px){.a{color:red}}}', '@media (min-width:1080px){@container (min-width:500px){.b{color:red}}}' ), array( '@media (min-width:1080px){@container (min-width:500px){.a, .b{color:red}}}' ) ),

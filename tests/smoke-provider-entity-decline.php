@@ -80,11 +80,12 @@ if ( ! function_exists( 'is_wp_error' ) ) {
 	}
 }
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-contract.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-artifact-diagnostics-adapter.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-report-diagnostics.php';
@@ -195,7 +196,7 @@ $degraded = $lifecycle_for(
 	array( $mapped_row, $declined_row ),
 	array( 'mapped' => 1, 'skipped' => 1, 'error' => 0 )
 );
-$degraded_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $degraded['lifecycle'], array( 'seed_entities' => false ) );
+$degraded_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $degraded['lifecycle'], array() );
 $assert( null === $degraded_result['error'], 'declined-bound-entity-does-not-fail-the-import', wp_json_encode( $degraded_result['error'] ) );
 $assert( 1 === ( $degraded_result['reports']['contact-forms']['counts']['mapped'] ?? 0 ), 'the-other-form-still-materializes' );
 
@@ -209,7 +210,7 @@ $errored = $lifecycle_for(
 	array( $mapped_row, array( 'source_path' => 'contact.html', 'selector' => 'form.contact', 'status' => 'error', 'reason' => 'provider_exploded', 'unaccepted_receipt_loss_count' => 3 ) ),
 	array( 'mapped' => 1, 'error' => 1 )
 );
-$errored_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $errored['lifecycle'], array( 'seed_entities' => false ) );
+$errored_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $errored['lifecycle'], array() );
 $assert( 'static_site_importer_entity_materialization_failed' === ( $errored_result['error']['code'] ?? '' ), 'a-provider-error-row-still-fails-materialization' );
 $assert( 'contact.html' === ( $errored_result['error']['diagnostics'][0]['source_path'] ?? '' ) && 'form.contact' === ( $errored_result['error']['diagnostics'][0]['selector'] ?? '' ) && 3 === ( $errored_result['error']['diagnostics'][0]['loss_count'] ?? 0 ), 'terminal-error-normalizes-the-failing-provider-row' );
 $assert( str_contains( (string) ( $errored_result['error']['message'] ?? '' ), 'contact.html' ) && ! str_contains( (string) ( $errored_result['error']['message'] ?? '' ), 'contact-forms' ), 'terminal-error-is-readable-without-a-declaration-hash' );
@@ -239,7 +240,7 @@ $generic_lifecycle = array(
 		),
 	),
 );
-$generic_result      = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $generic_lifecycle, array( 'seed_entities' => false ) );
+$generic_result      = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $generic_lifecycle, array() );
 $generic_diagnostics = $generic_result['error']['diagnostics'] ?? array();
 $assert( 10 === count( $generic_diagnostics ) && false === ( $generic_diagnostics[0]['provider_available'] ?? true ) && 'pages/0.html' === ( $generic_diagnostics[0]['source_path'] ?? '' ) && 'pages/9.html' === ( $generic_diagnostics[9]['source_path'] ?? '' ), 'provider-level-failures-project-declared-generic-row-diagnostics' );
 
@@ -270,7 +271,7 @@ $unicode_message = (string) ( $unicode_diagnostics[0]['message'] ?? '' );
 $assert( 256 >= strlen( $unicode_message ) && preg_match( '//u', $unicode_message ) && 256 >= strlen( (string) ( $unicode_diagnostics[0]['source_path'] ?? '' ) ), 'failure-diagnostics-bound-unicode-bytes-without-invalid-utf8' );
 
 $absent = $lifecycle_for( array( $mapped_row ), array( 'mapped' => 2 ) );
-$absent_result   = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $absent['lifecycle'], array( 'seed_entities' => false ) );
+$absent_result   = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $absent['lifecycle'], array() );
 $absent_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $absent['lifecycle'], $absent_result['reports'] );
 $assert( is_wp_error( $absent_bindings ) && 'static_site_importer_runtime_binding_unresolved' === $absent_bindings->get_error_code(), 'an-absent-provider-result-remains-unresolved' );
 

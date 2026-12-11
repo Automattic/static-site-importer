@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from '../canvas-parity.mjs';
+
+const el = (text, tag = 'P', color = 'rgb(0, 0, 0)') => ({ text, tag, color, font: 'Inter' });
+
+// Issue #3140: the page template places a floating WhatsApp link (an empty
+// paragraph) after the footer template part. The front end renders 40
+// elements before it; the editor, sampled before the footer part loaded,
+// renders the 30 content elements and then the link.
+const content = Array.from({ length: 30 }, (_, i) => el(`Content ${i}`));
+const footer = Array.from({ length: 10 }, (_, i) => el(`Footer ${i}`, 'P', 'rgb(250, 248, 245)'));
+const whatsapp = el('', 'P', 'rgb(255, 255, 255)');
+
+test('chrome after a footer past the 40th element still matches the front end', () => {
+  const frontend = [...content, ...footer, whatsapp];
+  const editor = [...content, whatsapp];
+  assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+  assert.deepEqual(canvasParityMismatches([...content, ...footer, whatsapp], frontend), []);
+});
+
+test('an editor element absent from the front end is still reported', () => {
+  const frontend = [...content, ...footer];
+  const missing = el('Only in the editor', 'H2');
+  assert.deepEqual(canvasParityMismatches([...content, missing], frontend), [missing]);
+  assert.deepEqual(canvasParityMismatches([el('Content 0', 'P', 'rgb(1, 2, 3)')], frontend), [el('Content 0', 'P', 'rgb(1, 2, 3)')]);
+  assert.equal(JSON.parse(canvasParityEvidence([missing], frontend, [missing])).missing[0].text, 'Only in the editor');
+});
+
+test('an empty editor canvas is a mismatch', () => {
+  assert.equal(canvasParityMismatches([], content).length, 1);
+});
+
+test('template parts count as rendered only once each has blocks', () => {
+  const blocks = { a: { innerBlocks: [{}] }, b: { innerBlocks: [] } };
+  globalThis.window = { wp: { data: { select: () => ({ getBlocksByName: () => ['a', 'b'], getBlock: (id) => blocks[id] }) } } };
+  try {
+    assert.equal(templatePartsRendered(), false);
+    blocks.b.innerBlocks.push({});
+    assert.equal(templatePartsRendered(), true);
+  } finally { delete globalThis.window; }
+});
+
+// Issue #3649: a `<label for>` the engine lowers to a core paragraph shows as
+// `<p>` in the editor and is published back as `<label>` on the front end.
+// Same text, color and font: the visitor sees the same label.
+test('an editor paragraph published as a label matches the front-end label', () => {
+  const editor = [el('Search a reference'), el('Format')];
+  const frontend = [el('Search a reference', 'LABEL'), el('Format', 'LABEL')];
+  assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+  assert.deepEqual(canvasParityMismatches([el('Format', 'P', 'rgb(1, 2, 3)')], frontend), [el('Format', 'P', 'rgb(1, 2, 3)')]);
+  assert.deepEqual(canvasParityMismatches([el('Format', 'H2')], frontend), [el('Format', 'H2')]);
+});
+
+test('labels are sampled with headings, paragraphs and figure images', () => {
+  const nodes = [];
+  const root = { querySelectorAll: (selector) => { nodes.push(selector); return [{ tagName: 'LABEL', textContent: ' Format ', getBoundingClientRect: () => ({ width: 282 }) }]; } };
+  globalThis.getComputedStyle = () => ({ color: 'rgb(25, 43, 43)', fontFamily: 'Arial' });
+  try {
+    assert.deepEqual(sampleCanvas(root), [{ text: 'Format', tag: 'LABEL', color: 'rgb(25, 43, 43)', font: 'Arial' }]);
+    assert.ok(nodes[0].split(',').includes('label'));
+  } finally { delete globalThis.getComputedStyle; }
+});
+
+// A Jetpack required field: the editor renders the marker beside the label,
+// the front end inside it. Both read "Email*", so they match. A label that
+// shares its parent with its control keeps its own text, so a caption only
+// the editor shows is still reported.
+test('a label caption split across siblings in the editor matches the front-end label', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main>${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const editor = await sample('<div class="field"><div class="wp-block-jetpack-label"><label>Email</label><span class="required">*</span></div><input type="email"></div>');
+    const frontend = await sample('<div class="field"><label for="e">Email<span aria-hidden="true">*</span></label><input id="e" type="email"></div>');
+    assert.deepEqual(editor.map((e) => e.text), ['Email*']);
+    assert.deepEqual(frontend.map((e) => e.text), ['Email*']);
+    assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+
+    const extra = await sample('<div class="field"><label>Email</label><span class="hint">only in the editor</span><input type="email"></div>');
+    assert.deepEqual(extra.map((e) => e.text), ['Email']);
+    const pair = await sample('<div><label>First</label><label>Last</label></div>');
+    assert.deepEqual(pair.map((e) => e.text), ['First', 'Last']);
+  } finally {
+    await browser.close();
+  }
+});

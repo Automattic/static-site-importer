@@ -35,6 +35,8 @@ if ( ! class_exists( 'Static_Site_Importer_Compilation_Preparation' ) ) {
 }
 
 class Static_Site_Importer_Canonical_Import_Service {
+	private const PAGE_CHOICE_KEYS = array( 'pages', 'page_routes', 'post_status', 'slug', 'navigation' );
+
 	private static string $cli_report_destination = '';
 
 	/**
@@ -55,6 +57,19 @@ class Static_Site_Importer_Canonical_Import_Service {
 
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	public static function import( array $input ): array {
+		$response = self::run_import( $input );
+		if ( 'plan' === ( $input['operation'] ?? '' ) && ! empty( $response['success'] ) && isset( $response['plan'] ) && empty( $response['continuation'] ) ) {
+			$signature = self::plan_signature( $response );
+			if ( null === $signature ) {
+				return self::error( 'static_site_importer_plan_signature_invalid', 'The plan response could not be signed.' );
+			}
+			$response['signature'] = $signature;
+		}
+		return $response;
+	}
+
+	/** @param array<string,mixed> $input @return array<string,mixed> */
+	private static function run_import( array $input ): array {
 		if ( array_key_exists( 'report', $input ) ) {
 			return self::error( 'static_site_importer_report_destination_forbidden', 'Report destinations are owned by the importer and are not accepted through Abilities.' );
 		}
@@ -70,7 +85,7 @@ class Static_Site_Importer_Canonical_Import_Service {
 		if ( ! in_array( $type, array( 'html', 'files', 'zip', 'url', 'figma' ), true ) ) {
 			return self::error( 'static_site_importer_invalid_import_source', 'source.type must be html, files, zip, url, or figma.' );
 		}
-		if ( self::direct_artifact_continuation_available() && in_array( $type, array( 'html', 'files', 'zip', 'figma' ), true ) && '' !== (string) ( $source['import_id'] ?? '' ) ) {
+		if ( 'url' !== $type && '' !== (string) ( $source['import_id'] ?? '' ) ) {
 			$args   = self::direct_artifact_args( $input );
 			$result = Static_Site_Importer_Direct_Artifact_Import::resume( (string) $source['import_id'], $args, $type, $operation, $source );
 			return is_wp_error( $result ) ? self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ) : $result;
@@ -191,53 +206,41 @@ class Static_Site_Importer_Canonical_Import_Service {
 			return self::error( 'static_site_importer_missing_website_artifact', 'The source did not normalize to a website artifact.' );
 		}
 		$args = self::direct_artifact_args( $input );
-		if ( isset( $payload_reader ) ) {
-			$args['_static_site_importer_payload_reader'] = $payload_reader;
+		if ( 'resume' === $args['runtime_lifecycle_phase'] ) {
+			return self::error( 'static_site_importer_direct_artifact_import_id_required', 'Resume a direct artifact import with its import_id and without replacement source data.' );
 		}
-		// Single-page applies need the same fresh-request dependency boundary as
-		// larger imports: activation cannot prove init-time readiness in this request.
-		if ( self::direct_artifact_continuation_available() && in_array( $type, array( 'html', 'files', 'zip', 'figma' ), true ) && 'resume' !== $args['runtime_lifecycle_phase'] && ( 'apply' === $operation || 'prepare' === $args['runtime_lifecycle_phase'] || self::artifact_html_page_count( $artifact ) > 1 || self::artifact_has_payload_references( $artifact ) ) ) {
-			if ( 'apply' === $operation && '' === $args['runtime_lifecycle_phase'] ) {
-				$args['runtime_lifecycle_phase']         = 'prepare';
-				$args['runtime_lifecycle_invocation_id'] = wp_generate_uuid4();
+		if ( 'apply' === $operation && '' === $args['runtime_lifecycle_phase'] ) {
+			$args['runtime_lifecycle_phase']         = 'prepare';
+			$args['runtime_lifecycle_invocation_id'] = self::lifecycle_invocation_id();
+		}
+		$resumable = Static_Site_Importer_Direct_Artifact_Import::find_resumable( $artifact, $args, $type, $operation );
+		if ( '' !== $resumable ) {
+			$result = Static_Site_Importer_Direct_Artifact_Import::resume(
+				$resumable,
+				$args,
+				$type,
+				$operation,
+				array(
+					'type'      => $type,
+					'import_id' => $resumable,
+				)
+			);
+			if ( ! is_wp_error( $result ) ) {
+				return $result;
 			}
-			$resumable = Static_Site_Importer_Direct_Artifact_Import::find_resumable( $artifact, $args, $type, $operation );
-			if ( '' !== $resumable ) {
-				$result = Static_Site_Importer_Direct_Artifact_Import::resume(
-					$resumable,
-					$args,
-					$type,
-					$operation,
-					array(
-						'type'      => $type,
-						'import_id' => $resumable,
-					)
-				);
-				if ( ! is_wp_error( $result ) ) {
-					return $result;
-				}
-				if ( ! self::discovered_resume_may_restart( $result ) ) {
-					return self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() );
-				}
+			if ( ! self::discovered_resume_may_restart( $result ) ) {
+				return self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() );
 			}
-			$result = Static_Site_Importer_Direct_Artifact_Import::start( $artifact, $args, $type, $operation, $provenance, $payload_reader ?? null );
-			return is_wp_error( $result ) ? self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ) : $result;
 		}
-		if ( 'plan' === $operation ) {
-			return self::plan_artifact( $artifact, $args, $type, $provenance );
-		}
-		$result = Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
-		if ( is_wp_error( $result ) ) {
-			return self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() );
-		}
-		return self::success( $result, $input );
+		$result = Static_Site_Importer_Direct_Artifact_Import::start( $artifact, $args, $type, $operation, $provenance, $payload_reader ?? null );
+		return is_wp_error( $result ) ? self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ) : $result;
 	}
 
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	private static function direct_artifact_args( array $input ): array {
 		$args = Static_Site_Importer_Website_Artifact_Import_Input::normalize( $input );
 		if ( '' !== $args['runtime_lifecycle_phase'] ) {
-			$args['runtime_lifecycle_invocation_id'] = wp_generate_uuid4();
+			$args['runtime_lifecycle_invocation_id'] = self::lifecycle_invocation_id();
 		}
 		if ( '' !== self::$cli_report_destination ) {
 			$args['report'] = self::$cli_report_destination;
@@ -245,30 +248,8 @@ class Static_Site_Importer_Canonical_Import_Service {
 		return $args;
 	}
 
-	/** @param array<string,mixed> $artifact */
-	private static function artifact_html_page_count( array $artifact ): int {
-		$count = 0;
-		foreach ( is_array( $artifact['files'] ?? null ) ? $artifact['files'] : array() as $file ) {
-			if ( ! is_array( $file ) ) {
-				continue;
-			}
-			$path = strtolower( (string) ( $file['path'] ?? '' ) );
-			$mime = strtolower( (string) ( $file['mime_type'] ?? '' ) );
-			if ( str_ends_with( $path, '.html' ) || str_ends_with( $path, '.htm' ) || str_contains( $mime, 'html' ) ) {
-				++$count;
-			}
-		}
-		return $count;
-	}
-
-	/** @param array<string,mixed> $artifact */
-	private static function artifact_has_payload_references( array $artifact ): bool {
-		foreach ( is_array( $artifact['files'] ?? null ) ? $artifact['files'] : array() as $file ) {
-			if ( is_array( $file ) && is_array( $file['payload_reference'] ?? null ) ) {
-				return true;
-			}
-		}
-		return false;
+	private static function lifecycle_invocation_id(): string {
+		return function_exists( 'wp_generate_uuid4' ) ? wp_generate_uuid4() : '';
 	}
 
 	/**
@@ -293,15 +274,20 @@ class Static_Site_Importer_Canonical_Import_Service {
 		);
 	}
 
-	private static function direct_artifact_continuation_available(): bool {
-		return function_exists( 'wp_json_encode' ) && function_exists( 'wp_mkdir_p' ) && function_exists( 'wp_upload_dir' );
-	}
-
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	public static function apply_approved_plan( array $input ): array {
-		$approved = $input['plan'];
-		$plan     = isset( $approved['plan'] ) && is_array( $approved['plan'] ) ? $approved['plan'] : $approved;
-		$source   = isset( $input['source'] ) && is_array( $input['source'] ) ? $input['source'] : ( $approved['source'] ?? array() );
+		$approved  = $input['plan'] ?? null;
+		$signature = $approved['signature'] ?? null;
+		if ( ! is_string( $signature ) || ! is_array( $approved['plan'] ?? null ) ) {
+			return self::error( 'static_site_importer_plan_signature_invalid', 'Apply requires an intact plan response from this site.' );
+		}
+		unset( $approved['signature'] );
+		$expected = self::plan_signature( $approved );
+		if ( null === $expected || ! hash_equals( $expected, $signature ) ) {
+			return self::error( 'static_site_importer_plan_signature_invalid', 'Apply requires an intact plan response from this site.' );
+		}
+		$plan   = $approved['plan'];
+		$source = isset( $input['source'] ) && is_array( $input['source'] ) ? $input['source'] : ( $approved['source'] ?? array() );
 		if ( 'url' === ( $source['type'] ?? '' ) ) {
 			$runtime = Static_Site_Importer_URL_Import_Runtime::approved_plan_runtime( $source, $plan );
 			if ( is_wp_error( $runtime ) ) {
@@ -328,12 +314,12 @@ class Static_Site_Importer_Canonical_Import_Service {
 		if ( is_wp_error( $payload_reader ) ) {
 			return self::error( (string) $payload_reader->get_error_code(), $payload_reader->get_error_message(), $payload_reader->get_error_data() );
 		}
-		$classic = isset( $approved['classic_materialization'] ) && is_array( $approved['classic_materialization'] ) ? $approved['classic_materialization'] : ( isset( $input['classic_materialization'] ) && is_array( $input['classic_materialization'] ) ? $input['classic_materialization'] : null );
+		$classic = isset( $approved['classic_materialization'] ) && is_array( $approved['classic_materialization'] ) ? $approved['classic_materialization'] : null;
 		if ( is_array( $classic ) ) {
 			$artifact   = $classic['artifact'] ?? null;
 			$projection = $classic['projection'] ?? null;
 			$args       = $classic['normalized_args'] ?? null;
-			if ( 'static-site-importer/classic-plan-input/v2' !== ( $classic['schema'] ?? '' ) || ! is_array( $args ) || 'classic' !== ( $args['theme_materialization'] ?? '' ) || ! is_array( $artifact ) || ! is_array( $projection ) || ! is_array( $classic['plan_identity'] ?? null ) || $plan['plan_identity'] !== $classic['plan_identity'] || hash( 'sha256', (string) wp_json_encode( $artifact ) ) !== ( $classic['artifact_hash'] ?? '' ) || hash( 'sha256', (string) wp_json_encode( $projection ) ) !== ( $classic['projection_hash'] ?? '' ) || self::handoff_hash( $args ) !== ( $classic['args_hash'] ?? '' ) ) {
+			if ( 'static-site-importer/classic-plan-input/v2' !== ( $classic['schema'] ?? '' ) || ! is_array( $args ) || 'classic' !== ( $args['theme_materialization'] ?? '' ) || ! is_array( $artifact ) || ! is_array( $projection ) || ! is_array( $classic['plan_identity'] ?? null ) || ( $plan['plan_identity'] ?? null ) !== $classic['plan_identity'] || hash( 'sha256', (string) wp_json_encode( $artifact ) ) !== ( $classic['artifact_hash'] ?? '' ) || hash( 'sha256', (string) wp_json_encode( $projection ) ) !== ( $classic['projection_hash'] ?? '' ) ) {
 				return self::error( 'static_site_importer_classic_plan_input_changed', 'The approved classic artifact or projection does not match its immutable plan input.' );
 			}
 			$projection_hash = $classic['projection_hash'];
@@ -341,30 +327,50 @@ class Static_Site_Importer_Canonical_Import_Service {
 			if ( is_wp_error( $rebuilt ) || hash( 'sha256', (string) wp_json_encode( $rebuilt ) ) !== $projection_hash ) {
 				return self::error( 'static_site_importer_classic_projection_changed', 'The approved classic projection could not be reproduced from its immutable artifact.' );
 			}
+			unset( $args['report'], $args['failed_plan_report_destination'], $args['failed_plan_artifact_prefix'] );
+			if ( '' !== self::$cli_report_destination ) {
+				$args['report'] = self::$cli_report_destination;
+			}
 			$args['approved_classic_plan_identity']   = $classic['plan_identity'];
 			$args['approved_classic_projection_hash'] = (string) $projection_hash;
-			if ( is_object( $payload_reader ) ) {
-				$args['_static_site_importer_payload_reader'] = $payload_reader;
+			$import_id                                = (string) ( $source['import_id'] ?? '' );
+			$source_type                              = (string) ( $approved['source']['type'] ?? $source['type'] ?? 'files' );
+			$transport                                = self::direct_artifact_args( $input );
+			foreach ( array( 'runtime_lifecycle_phase', 'runtime_lifecycle_request_id', 'runtime_lifecycle_invocation_id', 'runtime_lifecycle_checkpoint' ) as $key ) {
+				unset( $args[ $key ] );
+				if ( isset( $transport[ $key ] ) ) {
+					$args[ $key ] = $transport[ $key ];
+				}
 			}
-			$result = Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
+			if ( '' === $import_id && empty( $args['runtime_lifecycle_phase'] ) ) {
+				$args['runtime_lifecycle_phase']         = 'prepare';
+				$args['runtime_lifecycle_invocation_id'] = self::lifecycle_invocation_id();
+			}
+			$result = '' !== $import_id
+				? Static_Site_Importer_Direct_Artifact_Import::resume( $import_id, $args, $source_type, 'apply', array(
+					'type'      => $source_type,
+					'import_id' => $import_id,
+				) )
+				: Static_Site_Importer_Direct_Artifact_Import::start( $artifact, $args, $source_type, 'apply', array(), $payload_reader );
 			if ( is_wp_error( $result ) ) {
 				return self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() );
 			}
-			return array_merge(
+			return empty( $result['continuation'] ) && ! empty( $result['success'] ) ? array_merge(
+				$result,
 				array(
-					'operation'             => 'apply',
 					'plan'                  => $plan,
 					'applied_plan'          => $plan,
 					'applied_plan_identity' => $classic['plan_identity'],
-					'error'                 => null,
-				),
-				self::success( $result, $input, false )
-			);
+				)
+			) : $result;
 		}
+		$input = array_merge(
+			self::page_choices( is_array( $approved['page_choices'] ?? null ) ? $approved['page_choices'] : array() ),
+			array_intersect_key( $input, Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES )
+		);
 		if ( is_object( $payload_reader ) ) {
 			$input['_static_site_importer_payload_reader'] = $payload_reader;
 		}
-		$input                = array_merge( $approved['page_choices'] ?? array(), $input );
 		$input['destination'] = $approved['destination'] ?? ( $input['destination'] ?? 'generated_theme' );
 		$input['plan']        = $plan;
 		$receipt              = self::materialize_wordpress_site_plan( $input );
@@ -401,8 +407,9 @@ class Static_Site_Importer_Canonical_Import_Service {
 
 	/** Apply one admitted phase using the normal companion/provider lifecycle. */
 	private static function apply_retained_url_plan( array $input, array $runtime ): array {
-		$args        = self::direct_artifact_args( $input );
-		$args_hash   = self::handoff_hash( $args );
+		// The server owns lifecycle transport for an approved URL application.
+		unset( $input['runtime_lifecycle_phase'], $input['runtime_lifecycle_checkpoint'], $input['runtime_lifecycle_request_id'] );
+		$args_hash   = self::handoff_hash( self::direct_artifact_args( $input ) );
 		$application = $runtime['application'];
 		if ( ! empty( $application ) && ( $application['args_hash'] ?? '' ) !== $args_hash ) {
 			return self::error( 'static_site_importer_url_apply_options_changed', 'The approved URL application options changed during continuation.' );
@@ -411,6 +418,9 @@ class Static_Site_Importer_Canonical_Import_Service {
 			return $application['response'];
 		}
 		if ( ! empty( $application['checkpoint'] ) ) {
+			if ( empty( $application['import_id'] ) ) {
+				return self::error( 'static_site_importer_url_application_restart_required', 'This URL application was prepared by an older importer. Create and approve a new URL plan to restart it.' );
+			}
 			$input['runtime_lifecycle_phase']      = 'resume';
 			$input['runtime_lifecycle_checkpoint'] = $application['checkpoint'];
 			$input['runtime_lifecycle_request_id'] = $application['request_id'];
@@ -419,47 +429,82 @@ class Static_Site_Importer_Canonical_Import_Service {
 		}
 		$args = self::direct_artifact_args( $input );
 
-		$args['compiled_artifact_result']                         = $runtime['terminal']['compiled_artifact_result'];
-		$args['_static_site_importer_payload_reader']             = $runtime['payload_reader'];
-		$args['_static_site_importer_precompiled_source']         = true;
-		$args['import_run_id']                                    = $runtime['record']['identity'];
-		$args['_static_site_importer_lifecycle_reference_backed'] = true;
 		// The URL run admitted its collection once; its findings join this import's report.
 		$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $runtime['terminal']['intake_findings'] ?? null ) ? $runtime['terminal']['intake_findings'] : array() );
 
-		$result = Static_Site_Importer_Theme_Generator::import_website_artifact( $runtime['terminal']['artifact'], $args );
+		$import_id = (string) ( $application['import_id'] ?? '' );
+		$result    = '' !== $import_id
+			? Static_Site_Importer_Direct_Artifact_Import::resume( $import_id, $args, 'url', 'apply', array(
+				'type'      => 'url',
+				'import_id' => $import_id,
+			) )
+			: Static_Site_Importer_Direct_Artifact_Import::start( $runtime['terminal']['artifact'], $args, 'url', 'apply', array(), $runtime['payload_reader'], $runtime['terminal']['compiled_artifact_result'] );
 		if ( is_wp_error( $result ) ) {
 			return self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() );
 		}
-		if ( 'dependencies_prepared' === ( $result['status'] ?? '' ) ) {
-			$saved = Static_Site_Importer_URL_Import_Runtime::checkpoint_plan_application(
-				$runtime,
-				array(
-					'args_hash'  => $args_hash,
-					'checkpoint' => $result['runtime_lifecycle_checkpoint'],
-					'request_id' => $result['fresh_runtime']['request_id'],
-				)
-			);
-			return is_wp_error( $saved ) ? self::error( (string) $saved->get_error_code(), $saved->get_error_message() ) : array(
-				'success'             => true,
-				'continuation'        => true,
-				'continuation_reason' => 'dependencies_prepared',
-			);
+		$state = array( 'args_hash' => $args_hash );
+		if ( ! empty( $result['continuation'] ) ) {
+			$state['import_id']  = $result['import_id'];
+			$state['checkpoint'] = $result['result']['runtime_lifecycle_checkpoint'] ?? '';
+			$state['request_id'] = $result['result']['fresh_runtime']['request_id'] ?? '';
+			// The URL acquisition ID and direct application ID are different handles.
+			$result['import_id'] = $runtime['record']['identity'];
+		} else {
+			unset( $result['import_id'] );
+			$state['response'] = $result;
 		}
-		$response = self::success( $result, $input );
-		$saved    = Static_Site_Importer_URL_Import_Runtime::checkpoint_plan_application(
-			$runtime,
-			array(
-				'args_hash' => $args_hash,
-				'response'  => $response,
-			)
-		);
-		return is_wp_error( $saved ) ? self::error( (string) $saved->get_error_code(), $saved->get_error_message() ) : $response;
+		$saved = Static_Site_Importer_URL_Import_Runtime::checkpoint_plan_application( $runtime, $state );
+		return is_wp_error( $saved ) ? self::error( (string) $saved->get_error_code(), $saved->get_error_message() ) : $result;
 	}
 
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	public static function materialize_wordpress_site_plan( array $input ): array {
-		return Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( isset( $input['plan'] ) && is_array( $input['plan'] ) ? $input['plan'] : array(), $input );
+		return Static_Site_Importer_Site_Plan_Persistence::materialize( isset( $input['plan'] ) && is_array( $input['plan'] ) ? $input['plan'] : array(), $input );
+	}
+
+	/** Bind an unsigned plan read from an explicit WP-CLI file before transporting it to an import worker. */
+	public static function bind_cli_plan( array $plan ): array {
+		if ( ! defined( 'WP_CLI' ) || ! WP_CLI || array_key_exists( 'signature', $plan ) ) {
+			return $plan;
+		}
+		if ( ! isset( $plan['plan'] ) ) {
+			$plan = array( 'plan' => $plan );
+		}
+		if ( is_array( $plan['classic_materialization']['normalized_args'] ?? null ) ) {
+			$plan['classic_materialization']['normalized_args'] = array_intersect_key(
+				$plan['classic_materialization']['normalized_args'],
+				Static_Site_Importer_Website_Artifact_Import_Input::SCHEMA_PROPERTIES
+			);
+		}
+		$plan['signature'] = self::plan_signature( $plan );
+		return $plan;
+	}
+
+	/** @param array<string,mixed> $envelope Complete plan response without its signature. */
+	private static function plan_signature( array $envelope ): ?string {
+		$json = wp_json_encode( self::canonical_plan_value( $envelope ) );
+		if ( false === $json ) {
+			return null;
+		}
+		$key = hash_hmac( 'sha256', 'static-site-importer/plan-envelope/v1:' . get_current_blog_id(), wp_salt( 'auth' ), true );
+		return hash_hmac( 'sha256', $json, $key );
+	}
+
+	/** Sort object keys without changing list order or conflating numeric maps with lists. */
+	private static function canonical_plan_value( mixed $value ): mixed {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		if ( array_is_list( $value ) ) {
+			return array_map( array( self::class, __FUNCTION__ ), $value );
+		}
+		ksort( $value, SORT_STRING );
+		return (object) array_map( array( self::class, __FUNCTION__ ), $value );
+	}
+
+	/** @param array<string,mixed> $args @return array<string,mixed> */
+	private static function page_choices( array $args ): array {
+		return array_intersect_key( $args, array_flip( self::PAGE_CHOICE_KEYS ) );
 	}
 
 	/** @param array<array-key,mixed> $value */
@@ -501,7 +546,7 @@ class Static_Site_Importer_Canonical_Import_Service {
 			'operation'    => 'plan',
 			'pages'        => class_exists( 'Static_Site_Importer_Page_Choices' ) ? Static_Site_Importer_Page_Choices::rows( $prepared['resolved']['pages'] ?? $prepared['receipt']['plan']['pages'] ?? $compiled['plan']['pages'] ) : array(),
 			'navigation'   => $prepared['navigation'] ?? array(),
-			'page_choices' => array_intersect_key( $args, array_flip( array( 'pages', 'page_routes', 'post_status', 'slug', 'navigation' ) ) ),
+			'page_choices' => self::page_choices( $args ),
 			'destination'  => $args['destination'] ?? 'generated_theme',
 			'plan'         => $compiled['plan'],
 			'diagnostics'  => array_merge(
@@ -517,6 +562,8 @@ class Static_Site_Importer_Canonical_Import_Service {
 			),
 		);
 		if ( 'classic' === ( $compiled['args']['theme_materialization'] ?? '' ) ) {
+			$classic_args = $compiled['args'];
+			unset( $classic_args['_static_site_importer_payload_reader'], $classic_args['compiled_artifact_result'], $classic_args['_static_site_importer_precompiled_source'], $classic_args['_static_site_importer_lifecycle_reference_backed'], $classic_args['failed_plan_report_destination'], $classic_args['failed_plan_artifact_prefix'], $classic_args['report'] );
 			$encoded_artifact                    = wp_json_encode( $compiled['artifact'] );
 			$encoded_projection                  = wp_json_encode( $compiled['args']['classic_theme_projection'] ?? array() );
 			$response['classic_materialization'] = array(
@@ -524,10 +571,9 @@ class Static_Site_Importer_Canonical_Import_Service {
 				'plan_identity'   => $compiled['plan']['plan_identity'] ?? array(),
 				'artifact_hash'   => hash( 'sha256', false !== $encoded_artifact ? $encoded_artifact : '' ),
 				'projection_hash' => hash( 'sha256', false !== $encoded_projection ? $encoded_projection : '' ),
-				'args_hash'       => self::handoff_hash( $compiled['args'] ),
 				'artifact'        => $compiled['artifact'],
 				'projection'      => $compiled['args']['classic_theme_projection'],
-				'normalized_args' => $compiled['args'],
+				'normalized_args' => $classic_args,
 			);
 		}
 		$figma_transform_report = isset( $args['source_metadata']['figma_transform_report'] ) && is_array( $args['source_metadata']['figma_transform_report'] ) ? $args['source_metadata']['figma_transform_report'] : array();
@@ -602,7 +648,6 @@ class Static_Site_Importer_Canonical_Import_Service {
 				'plan_identity'   => $terminal['plan']['plan_identity'] ?? array(),
 				'artifact_hash'   => hash( 'sha256', (string) wp_json_encode( $terminal['artifact'] ) ),
 				'projection_hash' => hash( 'sha256', (string) wp_json_encode( $projection ) ),
-				'args_hash'       => self::handoff_hash( $args ),
 				'artifact'        => $terminal['artifact'],
 				'projection'      => $projection,
 				'normalized_args' => $args,
@@ -1090,22 +1135,31 @@ class Static_Site_Importer_Canonical_Import_Service {
 		}
 		foreach ( $inline_keys as $key ) {
 			if ( array_key_exists( $key, $result ) ) {
-				$value   = $result[ $key ];
-				$verdict = array();
+				$value           = $result[ $key ];
+				$verdict         = array();
+				$quality_verdict = array();
 				if ( 'import_validation_result' === $key && is_array( $value ) ) {
 					// Verdict fields are fixed-size evidence, not site-sized detail lists.
 					foreach ( $value as $field => $item ) {
-						if ( is_scalar( $item ) || null === $item || in_array( $field, array( 'failure_reasons', 'counts', 'diagnostic_summary' ), true ) ) {
+						if ( is_scalar( $item ) || null === $item || in_array( $field, array( 'failure_reasons', 'quality_errors', 'counts', 'diagnostic_summary' ), true ) ) {
 							$verdict[ $field ] = $item;
 							unset( $value[ $field ] );
 						}
 					}
 				}
-				if ( 'import_report_summary' === $key && is_array( $value['block_theme_scorecard'] ?? null ) ) {
-					// The scorecard summary is a fixed-size verdict, appended last,
-					// so the shared budget would otherwise run out before it.
-					$verdict['block_theme_scorecard'] = $value['block_theme_scorecard'];
-					unset( $value['block_theme_scorecard'] );
+				if ( is_array( $value ) && in_array( $key, array( 'import_report_summary', 'quality' ), true ) ) {
+					// Keep the quality verdict together even when other detail exhausts the shared budget.
+					$quality_verdict = array_intersect_key( $value, array_flip( array( 'quality_pass', 'pass', 'fail_import', 'failure_reasons', 'quality_errors' ) ) );
+					unset( $value['quality_errors'] );
+					if ( 'import_report_summary' === $key ) {
+						// Scalar counters and scorecard summaries are fixed-size verdicts hosts read by key.
+						foreach ( $value as $field => $item ) {
+							if ( is_scalar( $item ) || null === $item || ( is_array( $item ) && str_ends_with( (string) $field, '_scorecard' ) ) ) {
+								$verdict[ $field ] = $item;
+								unset( $value[ $field ] );
+							}
+						}
+					}
 				}
 				// Paths are executable handles for CLI callers, not display snippets.
 				$bounded[ $key ] = self::bounded_inline_value( $value, $remaining );
@@ -1114,6 +1168,9 @@ class Static_Site_Importer_Canonical_Import_Service {
 				}
 				if ( array() !== $verdict ) {
 					$bounded[ $key ] = array_merge( $verdict, is_array( $bounded[ $key ] ) ? $bounded[ $key ] : array() );
+				}
+				if ( array() !== $quality_verdict ) {
+					$bounded[ $key ] = array_replace( is_array( $bounded[ $key ] ) ? $bounded[ $key ] : array(), $quality_verdict );
 				}
 			}
 		}

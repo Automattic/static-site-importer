@@ -8,19 +8,19 @@
       "type": "package",
       "package": {
         "name": "automattic/blocks-engine-figma-transformer",
-        "version": "0.3.0",
+        "version": "0.3.6",
         "description": "PHP primitives for transforming Figma designs into static HTML website artifacts.",
         "type": "library",
         "license": "GPL-3.0-or-later",
         "source": {
           "type": "git",
           "url": "https://github.com/Automattic/blocks-engine.git",
-          "reference": "42849acef9948e2adb9dd470413bc16d96ed2a1f"
+          "reference": "6902e5ccdac71bf9dbadb2878d2891e5afa00d37"
         },
         "dist": {
           "type": "zip",
-          "url": "https://github.com/Automattic/blocks-engine/archive/refs/tags/figma-transformer-v0.3.0.zip",
-          "reference": "42849acef9948e2adb9dd470413bc16d96ed2a1f"
+          "url": "https://github.com/Automattic/blocks-engine/archive/refs/tags/figma-transformer-v0.3.6.zip",
+          "reference": "6902e5ccdac71bf9dbadb2878d2891e5afa00d37"
         },
         "autoload": {
           "psr-4": {
@@ -43,8 +43,9 @@
   ],
   "require": {
     "php": "^8.3",
-    "automattic/blocks-engine-figma-transformer": "0.3.0",
-    "automattic/blocks-engine-php-transformer": "v0.51.119"
+    "automattic/blocks-engine-figma-transformer": "0.3.6",
+    "automattic/blocks-engine-php-transformer": "^0.60.0@stable",
+    "enshrined/svg-sanitize": "^1.1"
   },
   "minimum-stability": "dev",
   "prefer-stable": true,

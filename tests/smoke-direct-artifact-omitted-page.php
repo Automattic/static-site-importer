@@ -41,6 +41,7 @@ function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
 function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000827'; }
 function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_run_storage_root' === $hook ) { return $GLOBALS['test_root'] . '/static-site-importer'; }
 	foreach ( $GLOBALS['ssi_omitted_filters'][ $hook ] ?? array() as $callback ) {
 		$value = $callback( $value, ...$args );
 	}
@@ -285,9 +286,9 @@ $sleep_command = static function ( array $command, string $import_id, array $pag
 add_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 $started = microtime( true );
 $request = $input();
-$request['import_deadline_seconds'] = 4;
+$request['import_deadline_seconds'] = 43;
 try {
-	$stalled = static_site_importer_cli_run_import_host( $request, 'static_site_importer_cli_import' );
+	$stalled = Static_Site_Importer_Import_Command::run_host( $request, 'static_site_importer_cli_import' );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 }
@@ -311,7 +312,7 @@ $slow_command = static function ( array $command, string $import_id, array $page
 };
 add_filter( 'static_site_importer_cli_compile_worker_command', $slow_command );
 try {
-	$slow = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+	$slow = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $slow_command );
 }
@@ -321,9 +322,9 @@ $assert( ! empty( $slow['response']['success'] ) && 3 === count( $slow['response
 $use_policy( array(
 	'compile_shard_pages' => 2,
 	'compile_fanout_pages' => 4,
-	'compile_fanout' => 'static_site_importer_cli_compile_artifact_pages_fanout',
+	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
-	'import_deadline_seconds' => 4,
+	'import_deadline_seconds' => 52,
 ) );
 $partial_command = static function ( array $command, string $import_id, array $page_ids ): array {
 	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, array_slice( $page_ids, 0, 1 ) );
@@ -332,13 +333,50 @@ $partial_command = static function ( array $command, string $import_id, array $p
 	}
 	return array( PHP_BINARY, '-r', 1 < count( $page_ids ) ? 'fwrite(STDERR, "partial shard stalled"); sleep(60);' : 'exit(0);' );
 };
+$partial_request = $input();
+$partial_request['source']['files'][] = array( 'path' => 'website/contact.html', 'content' => $document( 'Contact', '<p>Contact us.</p>' ) );
 add_filter( 'static_site_importer_cli_compile_worker_command', $partial_command );
 try {
-	$partial = $drive( $input() );
+	$partial = $drive( $partial_request );
 } finally {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $partial_command );
 }
-$assert( ! empty( $partial['success'] ) && 2 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
+$assert( ! empty( $partial['success'] ) && 3 === count( $partial['result']['pages'] ?? array() ), 'partial shard: already published receipts survive worker termination' );
+
+// Expire the deadline before dispatch. Only the entrypoint worker should start,
+// and the child must survive polling long enough to publish its receipt.
+$use_policy( array(
+	'compile_shard_pages'     => 2,
+	'compile_fanout_pages'    => 4,
+	'compile_workers'         => 3,
+	'import_deadline_seconds' => 60,
+	'compile_fanout'          => static function ( string $import_id, array $shards, ?int $workers, array $bounds ) {
+		$bounds['deadline'] = microtime( true ) - 1;
+		return Static_Site_Importer_Compile_Workers::fanout( $import_id, $shards, $workers, $bounds );
+	},
+) );
+$expired_command = static function ( array $command, string $import_id, array $page_ids ) use ( $assert ): array {
+	$assert( array( 'website/index.html' ) === $page_ids, 'expired deadline: only the entrypoint shard starts' );
+	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
+	if ( is_wp_error( $published ) ) {
+		throw new RuntimeException( $published->get_error_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI test failure.
+	}
+	$receipt = $GLOBALS['test_root'] . '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' . $import_id . '/receipts/' . hash( 'sha256', 'website/index.html' ) . '.json';
+	rename( $receipt, $receipt . '.compiling' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Standalone fixture moves a local receipt.
+	return array( PHP_BINARY, '-r', 'usleep(100000); rename($argv[1] . ".compiling", $argv[1]);', $receipt );
+};
+add_filter( 'static_site_importer_cli_compile_worker_command', $expired_command );
+try {
+	$expired = $drive( $input() );
+} finally {
+	remove_filter( 'static_site_importer_cli_compile_worker_command', $expired_command );
+}
+$assert( ! empty( $expired['success'] ) && array( 'website/index.html' ) === array_keys( $expired['result']['pages'] ?? array() ), 'expired deadline: the entrypoint worker finishes and its page is materialized' );
+$expired_import = end( $GLOBALS['ssi_omitted_imports'] );
+$omitted        = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $expired_import['plan']['diagnostics'] ?? array() );
+$omitted_paths  = array_column( $omitted, 'source_path' );
+sort( $omitted_paths );
+$assert( array( 'website/about.html', 'website/pricing.html' ) === $omitted_paths && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are deadline omissions, not stalled workers' );
 
 // An entrypoint that cannot be represented fails the import before any persistence.
 $imports_before = count( $GLOBALS['ssi_omitted_imports'] );

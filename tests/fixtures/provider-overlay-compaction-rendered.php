@@ -1,5 +1,6 @@
 <?php
 define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
+require_once ABSPATH . 'vendor/autoload.php';
 require_once ABSPATH . 'includes/class-static-site-importer-form-presentation-overlay.php';
 $rules  = array(
 	'.form .first{color:red;padding:4px}',

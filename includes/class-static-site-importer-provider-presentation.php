@@ -12,8 +12,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Shared frontend-presentation pipeline for materialized provider blocks.
  *
- * SSI materializes source entities as provider blocks (WooCommerce products,
- * Jetpack forms, and so on). Those blocks render with the provider's own default
+ * SSI materializes source entities as provider blocks (native products,
+ * contact forms, and so on). Those blocks render with the provider's own default
  * chrome, which rarely matches the imported design. A provider presentation
  * subclass supplies scoped CSS that reconciles that chrome with the source, and
  * this base owns the generic delivery: it hooks `wp_enqueue_scripts`, guards on

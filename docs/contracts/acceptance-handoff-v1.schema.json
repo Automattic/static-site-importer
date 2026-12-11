@@ -100,7 +100,7 @@
     },
     "authoring_parity_evidence": {
       "$ref": "#/$defs/reference",
-      "description": "Hash-bound JSON array of authoringCluster records; every cluster must pass."
+      "description": "Hash-bound JSON array of authoringCluster and authoringNotApplicable records; at least one cluster is compared and every compared cluster must pass."
     }
   },
   "$defs": {
@@ -198,6 +198,42 @@
               "$ref": "#/$defs/authoringLandmarks"
             }
           }
+        }
+      }
+    },
+    "authoringNotApplicable": {
+      "type": "object",
+      "description": "A sibling a newly authored item cannot reach, such as a page WooCommerce serves by ID; listed with its reason, not compared.",
+      "required": [
+        "cluster",
+        "sibling",
+        "sibling_template",
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "cluster": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sibling": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sibling_template": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "const": "not_applicable"
+        },
+        "reason": {
+          "type": "object",
+          "examples": [
+            {
+              "woocommerce_page": "cart"
+            }
+          ]
         }
       }
     },

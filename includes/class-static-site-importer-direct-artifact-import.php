@@ -1,6 +1,6 @@
 <?php
 /**
- * Durable, bounded compilation for direct multi-page artifacts.
+ * Durable, bounded compilation and application for direct artifacts.
  *
  * @package StaticSiteImporter
  */
@@ -9,6 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Json_Hash' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-json-hash.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Artifact_Run_Workspace' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-artifact-run.php';
 }
@@ -17,6 +20,9 @@ if ( ! class_exists( 'Static_Site_Importer_Run_Storage' ) ) {
 }
 if ( ! class_exists( 'Static_Site_Importer_Content_Policy' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-content-policy.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-client-script-policy.php';
@@ -37,8 +43,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	private const CLEANUP_HOOK                  = 'static_site_importer_purge_direct_artifact_imports';
 	private static array $checkpoint_read_cache = array();
 
-	/** Start a server-owned run after normal canonical source normalization. */
-	public static function start( array $artifact, array $args, string $source_type, string $operation, array $provenance, ?object $payload_reader = null ) {
+	/** Start a server-owned run. Only the retained URL adapter supplies a server-verified composed view. */
+	public static function start( array $artifact, array $args, string $source_type, string $operation, array $provenance, ?object $payload_reader = null, ?array $composed = null ) {
+		if ( ! self::runtime_available() ) {
+			return self::runtime_unavailable();
+		}
 		self::$checkpoint_read_cache = array();
 
 		$freeze_started  = microtime( true );
@@ -49,7 +58,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			return $workspace;
 		}
 		$verified_text = array();
-		$admission     = Static_Site_Importer_Content_Policy::admit_artifact(
+		$admission     = null !== $composed ? array(
+			'artifact' => $artifact,
+			'findings' => array(),
+		) : Static_Site_Importer_Content_Policy::admit_artifact(
 			$artifact,
 			$payload_reader,
 			static function ( array $file, string $bytes ) use ( $workspace, &$verified_text ) {
@@ -68,8 +80,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$workspace->purge();
 			return $admission;
 		}
-		$artifact = $admission['artifact'];
-		$args     = Static_Site_Importer_Content_Policy::with_intake_findings( $args, $admission['findings'] );
+		$artifact                          = $admission['artifact'];
+		$args                              = Static_Site_Importer_Content_Policy::with_intake_findings( $args, $admission['findings'] );
+		$args['theme_screenshot_evidence'] = $admission['preview_evidence'] ?? null;
 		require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
 		Static_Site_Importer_Consent_Banner::extract( $artifact, $args, $payload_reader );
 		require_once __DIR__ . '/class-static-site-importer-image-assets.php';
@@ -99,8 +112,31 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$workspace->purge();
 			return $redirects;
 		}
-		$artifact                     = $redirects['artifact'];
+		$artifact = $redirects['artifact'];
+
+		// The source catalog is the commerce module's product evidence, not a site file.
+		$intake_catalog = Static_Site_Importer_Entity_Materializer_Registry::operation( 'artifact_commerce_catalog' );
+		$catalog        = null === $intake_catalog ? null : $intake_catalog(
+			array(
+				'artifact'            => $artifact,
+				'catalog'             => null,
+				'image_asset_records' => $args['image_asset_records'] ?? array(),
+			),
+			$payload_reader
+		);
+		if ( is_array( $catalog ) && is_array( $catalog['artifact'] ?? null ) ) {
+			$artifact = $catalog['artifact'];
+			if ( is_array( $catalog['catalog'] ?? null ) ) {
+				$args['commerce_catalog'] = $catalog['catalog'];
+			}
+			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
+		}
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
+		$args['product_categories']   = $content_index['product_categories'];
+		$args['store_pages']          = $content_index['store_pages'];
+		$args['store_address']        = $content_index['store_address'];
+		$args['product_brands']       = $content_index['product_brands'];
+		$args['product_tags']         = $content_index['product_tags'];
 		$artifact                     = Static_Site_Importer_Redirects_Manifest::reserve_alias_routes( $artifact, $args['source_route_aliases'] );
 
 		$retained = self::retain_payloads( $artifact, $payload_reader, $workspace, $verified_text );
@@ -115,7 +151,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					'artifact'       => $artifact,
 					'payload_reader' => self::payload_reader( $workspace ),
 				)
-			)
+			),
+			true
 		);
 		$args['native_site_identity_evidence'] = Static_Site_Importer_Site_Identity::evidence_from_website_artifact(
 			$artifact,
@@ -127,7 +164,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$artifact['block_namespace'] = Static_Site_Importer_Existing_Theme_Runtime::namespace_for( $args, $site_identity['block_namespace'] );
 		$artifact['class_namespace'] = (string) $site_identity['slug'];
 		unset( $args['_static_site_importer_payload_reader'] );
-		$policy                                = Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args );
+		$policy                                = null !== $composed ? array(
+			'artifact' => $artifact,
+			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
+		) : Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args, self::payload_reader( $workspace ) );
 		$artifact                              = $policy['artifact'];
 		$args['client_script_policy_report']   = $policy['report'];
 		$args['source_metadata']['collection'] = is_array( $args['source_metadata']['collection'] ?? null ) ? $args['source_metadata']['collection'] : array();
@@ -156,8 +196,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// Anchors the host's import deadline across continuation steps.
 			'started_at' => (float) call_user_func( self::run_policy()['clock'] ),
 			'work'       => array(
-				'content_policy_applications'       => 1,
-				'client_script_policy_applications' => 1,
+				'content_policy_applications'       => null === $composed ? 1 : 0,
+				'client_script_policy_applications' => null === $composed ? 1 : 0,
 				'payloads_retained'                 => $retained,
 				'shared_prepares'                   => 0,
 				'page_prepare_passes'               => 0,
@@ -195,9 +235,30 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$workspace->purge();
 			return $artifact_ref;
 		}
-		$run['refs']['artifact']  = $artifact_ref;
-		$run['phase']             = 'preparing_shared';
-		$run['progress']['phase'] = 'preparing_shared';
+		$run['refs']['artifact'] = $artifact_ref;
+		$run['phase']            = 'preparing_shared';
+		if ( null !== $composed ) {
+			$ref = self::publish_checkpoint(
+				$workspace,
+				$run,
+				'composed',
+				'composed-result.json',
+				array(
+					'result'        => $composed,
+					'terminal_work' => array(
+						'html_document_transform_count' => 0,
+						'normalization_count'           => 0,
+					),
+				)
+			);
+			if ( is_wp_error( $ref ) ) {
+				$workspace->purge();
+				return $ref;
+			}
+			$run['refs']['composed'] = $ref;
+			$run['phase']            = 'composed';
+		}
+		$run['progress']['phase'] = $run['phase'];
 		$write                    = self::write_run( $workspace, $run );
 		if ( is_wp_error( $write ) ) {
 			return $write;
@@ -210,8 +271,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return self::execute( $workspace, $run, $args );
 	}
 
+	private static function runtime_available(): bool {
+		return function_exists( 'wp_json_encode' ) && function_exists( 'wp_mkdir_p' );
+	}
+
+	private static function runtime_unavailable(): WP_Error {
+		return new WP_Error( 'static_site_importer_direct_artifact_runtime_unavailable', 'Artifact imports require a loaded WordPress runtime with filesystem and JSON support.' );
+	}
+
 	/** Resume an opaque run without reacquiring source bytes. */
 	public static function resume( string $import_id, array $args, string $source_type, string $operation, array $source ) {
+		if ( ! self::runtime_available() ) {
+			return self::runtime_unavailable();
+		}
 		self::$checkpoint_read_cache = array();
 		if ( ! preg_match( '/^[a-f0-9]{64}$/', $import_id ) ) {
 			return new WP_Error( 'static_site_importer_invalid_direct_artifact_import_id', 'The direct artifact import_id is invalid.' );
@@ -268,7 +340,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	 */
 	public static function find_resumable( array $artifact, array $args, string $source_type, string $operation ): string {
 		$root = self::root();
-		if ( ! is_dir( $root ) ) {
+		if ( ! self::runtime_available() || ! is_dir( $root ) ) {
 			return '';
 		}
 		$requested = array(
@@ -645,6 +717,12 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					'compile_memory'  => $policy['compile_memory'] ?? null,
 				);
 				$batches                       = 0;
+				$entry_id                      = (string) ( $shared['analysis']['entry_path'] ?? '' );
+				$compile_deadline              = null !== $policy['import_deadline_seconds'] && isset( $run['started_at'] )
+					? (float) $run['started_at'] + $policy['import_deadline_seconds']
+					: null;
+
+				$compile_budget_exhausted = false;
 				do {
 					self::$checkpoint_read_cache = array_filter(
 						self::$checkpoint_read_cache,
@@ -653,7 +731,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					);
 					$pending                     = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() ) );
 					// Build the entrypoint first so a short budget still produces a usable site.
-					$entry_id = (string) ( $shared['analysis']['entry_path'] ?? '' );
 					if ( in_array( $entry_id, $pending, true ) ) {
 						$pending = array_merge( array( $entry_id ), array_values( array_diff( $pending, array( $entry_id ) ) ) );
 					}
@@ -663,12 +740,38 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					$batch_limit = 'fanout' === $policy['compile_mode']
 					? $policy['compile_fanout_pages']
 					: $policy['compile_in_process_pages'];
-					$batch_ids   = self::deadline_reached( $deadline, $clock ) ? array() : array_slice( $pending, 0, $batch_limit );
+					$batch_ids   = array_slice( $pending, 0, $batch_limit );
 					if ( empty( $batch_ids ) ) {
 						break;
 					}
+					$worker_deadline = $compile_deadline;
+					$mandatory       = null !== $compile_deadline && $entry_id === $batch_ids[0];
+					if ( $mandatory ) {
+						// Measure the mandatory page before committing time to any optional pages.
+						$batch_ids = array( $entry_id );
+					} elseif ( null !== $compile_deadline ) {
+						$compiled = count( $run['refs']['receipts'] ?? array() );
+						$rate     = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
+						$now      = (float) call_user_func( $clock );
+						// Shrink the batch to what still fits. The rate is refreshed after every
+						// batch, so an early overestimate (the entrypoint compiles alone) costs
+						// at most a smaller next batch, not the rest of the site.
+						$fit = count( $batch_ids );
+						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_compose_seconds( $compiled + $fit, $rate ) ) {
+							--$fit;
+						}
+						if ( 0 === $fit ) {
+							$compile_budget_exhausted = true;
+							break;
+						}
+						$batch_ids        = array_slice( $batch_ids, 0, $fit );
+						$worker_deadline -= self::project_compose_seconds( $compiled + $fit, $rate );
+					}
+					if ( ! $mandatory && self::deadline_reached( $deadline, $clock ) ) {
+						break;
+					}
 					{
-					$started = microtime( true );
+					$started = (float) call_user_func( $clock );
 					$entered = self::enter_phase( $workspace, $run, 'compile_pages', $batch_ids );
 					if ( is_wp_error( $entered ) ) {
 						return $entered;
@@ -677,15 +780,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					self::before_phase( 'compile_pages', $run, $batch_ids );
 					$plans  = array();
 					$shards = array_chunk( $batch_ids, $policy['compile_shard_pages'] );
-					// Shards are in dispatch order; the fanout runs at most compile_workers at once
-					// and starts the next shard as soon as a worker frees up.
-					$fanout = 'fanout' === $policy['compile_mode'] && 1 < count( $shards ) ? call_user_func(
+					// Bound optional workers by the compose reservation even for a single shard.
+					$fanout = 'fanout' === $policy['compile_mode'] && ( null !== $compile_deadline || 1 < count( $shards ) ) ? call_user_func(
 						$policy['compile_fanout'],
 						$run['import_id'],
 						$shards,
 						$policy['compile_workers'],
 						array(
-							'deadline' => null === $policy['import_deadline_seconds'] ? null : (float) $run['started_at'] + $policy['import_deadline_seconds'],
+							'deadline' => $worker_deadline,
+							'entry_id' => $entry_id,
 						)
 					) : null;
 					if ( is_wp_error( $fanout ) ) {
@@ -699,7 +802,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$stalled_ids = array();
 						foreach ( is_array( $fanout ) ? ( $fanout['stalled_workers'] ?? array() ) : array() as $stalled ) {
 							foreach ( array_diff( $stalled['page_ids'], array_keys( $adopted ) ) as $page_id ) {
-								$stalled_ids[]                    = $page_id;
+								$stalled_ids[] = $page_id;
+								// A shard the deadline left unstarted is a plain deadline skip.
+								if ( ! empty( $stalled['not_started'] ) ) {
+									continue;
+								}
 								$run['stalled_pages'][ $page_id ] = $stalled;
 							}
 						}
@@ -718,13 +825,17 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$run['work']['pages_compiled']           = count( $adopted );
 						$run['progress']['receipt_count']        = count( $adopted );
 						$run['progress']['updated_at']           = gmdate( 'c' );
-						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + microtime( true ) - $started;
+						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + (float) call_user_func( $clock ) - $started;
 						$write                                   = self::write_run( $workspace, $run );
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
 						}
 						$batch = null;
 					} else {
+						if ( ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock ) ) {
+							$compile_budget_exhausted = true;
+							break;
+						}
 						foreach ( $batch_ids as $page_id ) {
 							$page_state = self::read_checkpoint( $workspace, $run, $run['refs']['pages'][ $page_id ] ?? array(), 'page_plan' );
 							if ( is_wp_error( $page_state ) ) {
@@ -770,7 +881,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 								return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, array( $page_id ) );
 							}
 						}
-						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + microtime( true ) - $started;
+						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + (float) call_user_func( $clock ) - $started;
 						$write                                   = self::write_run( $workspace, $run );
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
@@ -779,21 +890,18 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					self::publish_compile_progress( $run );
 					++$batches;
-				} while ( $policy['compile_batches_per_invocation'] > $batches );
+					$compile_budget_exhausted = ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock );
+				} while ( ! $compile_budget_exhausted && $policy['compile_batches_per_invocation'] > $batches );
 
-				$remaining                = count( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() ) );
-				$compile_deadline_reached = null !== $policy['import_deadline_seconds'] && isset( $run['started_at'] )
-					&& self::deadline_reached( (float) $run['started_at'] + $policy['import_deadline_seconds'], $clock );
-				if ( 0 < $remaining && ! $compile_deadline_reached && empty( $run['deadline_finalized'] ) ) {
+				$remaining                = array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() );
+				$compile_budget_exhausted = $compile_budget_exhausted || ( null !== $compile_deadline && self::deadline_reached( $compile_deadline, $clock ) );
+				if ( ! empty( $remaining ) && ( ! $compile_budget_exhausted || in_array( $entry_id, $remaining, true ) ) && empty( $run['deadline_finalized'] ) ) {
 					return self::continuation( $run, self::deadline_reached( $deadline, $clock ) ? 'deadline_exhausted' : 'pages_remaining' );
 				}
-				if ( $compile_deadline_reached && empty( $run['deadline_finalized'] ) ) {
+				if ( $compile_budget_exhausted && empty( $run['deadline_finalized'] ) ) {
 					$run['deadline_skipped_pages'] = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ) ) );
-					if ( in_array( (string) ( $shared['analysis']['entry_path'] ?? '' ), $run['deadline_skipped_pages'], true ) ) {
-						return self::fail( $workspace, $run, 'compose', new WP_Error( 'static_site_importer_omitted_entrypoint', 'The deadline prevented compilation of the entrypoint page.' ) );
-					}
-					$run['deadline_finalized'] = true;
-					$write                     = self::write_run( $workspace, $run );
+					$run['deadline_finalized']     = true;
+					$write                         = self::write_run( $workspace, $run );
 					if ( is_wp_error( $write ) ) {
 						return $write;
 					}
@@ -822,7 +930,32 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				}
 				$run = $entered;
 				self::before_phase( 'compose', $run, $run['page_ids'] );
-				$result = call_user_func( $compose, $shared, array_values( $receipts ), $payload_reader );
+				$last_published = 0.0;
+				$on_progress    = static function ( string $stage, int $done, int $total ) use ( &$run, &$last_published ): void {
+					$previous_stage                     = $run['progress']['stage'] ?? null;
+					$run['progress']['stage']           = $stage;
+					$run['progress']['completed_units'] = $done;
+					$run['progress']['total_units']     = $total;
+					$run['progress']['updated_at']      = gmdate( 'c' );
+
+					// Stage boundaries bypass the throttle so even short stages are visible.
+					$now = microtime( true );
+					if ( $previous_stage !== $stage || $done >= $total || $now - $last_published >= 5.0 ) {
+						$last_published = $now;
+						try {
+							self::publish_progress( $run, 'compose_in_progress' );
+						} catch ( Throwable $e ) {
+							// Like Blocks Engine's callback, compose progress is advisory.
+							return;
+						}
+					}
+				};
+				try {
+					$on_progress( 'compose', 0, 1 );
+					$result = call_user_func( $compose, $shared, array_values( $receipts ), $payload_reader, $on_progress );
+				} finally {
+					unset( $run['progress']['stage'], $run['progress']['completed_units'], $run['progress']['total_units'] );
+				}
 				if ( ! is_object( $result ) || ! is_callable( array( $result, 'toCompactWordPressSitePlanView' ) ) ) {
 					// ssi-error-class: integrity
 					throw new RuntimeException( 'Blocks Engine returned an invalid composed result.' );
@@ -920,8 +1053,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			if ( is_wp_error( $artifact_state ) ) {
 				return $artifact_state;
 			}
-			$artifact                  = $artifact_state['artifact'];
-			$args                      = $artifact_state['args'];
+			$artifact = $artifact_state['artifact'];
+			$args     = $artifact_state['args'];
+			// Keep the destination pinned to the slug chosen before staged compilation.
+			$args['slug']              = (string) $artifact['class_namespace'];
 			$lifecycle_preparation_ref = self::existing_checkpoint_ref( $workspace, $run, 'lifecycle-preparation-response.json', 'lifecycle_preparation' );
 			if ( is_wp_error( $lifecycle_preparation_ref ) ) {
 				return $lifecycle_preparation_ref;
@@ -976,7 +1111,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$run['work']['lifecycle_preparation_claims']   = 1;
 					$run['work']['lifecycle_preparation_attempts'] = (int) $run['work']['lifecycle_preparation_attempts'] + 1;
-					$args['import_run_id']                         = $run['import_id'];
+					$args['import_run_id']                         = self::run_owner_id( $args, $run );
 
 					$entered = self::enter_phase( $workspace, $run, 'prepare_lifecycle' );
 					if ( is_wp_error( $entered ) ) {
@@ -1042,7 +1177,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						return self::fail( $workspace, $run, 'materialization_claim', $claim );
 					}
 					$run                                     = $claim;
-					$args['import_run_id']                   = $run['import_id'];
+					$args['import_run_id']                   = self::run_owner_id( $args, $run );
 					$run['work']['materialization_attempts'] = (int) $run['work']['materialization_attempts'] + 1;
 					$entered                                 = self::enter_phase( $workspace, $run, 'materialize' );
 					if ( is_wp_error( $entered ) ) {
@@ -1168,7 +1303,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				$omitted[] = array(
 					'source_path' => $file['path'],
 					'reason_code' => null === $stalled ? 'deadline' : 'compile_worker_stalled',
-					'message'     => null === $stalled ? 'Page skipped because the import compile deadline was exhausted.' : sprintf(
+					'message'     => null === $stalled ? 'Page skipped because the import did not have enough time to compile it and compose the site.' : sprintf(
 						'Compile worker stalled: pages=%s; elapsed=%.3fs; peak_memory_bytes=%s; stderr: %s',
 						implode( ', ', $stalled['page_ids'] ),
 						$stalled['elapsed_seconds'],
@@ -1430,11 +1565,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return is_wp_error( $write ) ? $write : $run;
 	}
 
-	/** Publish bounded coordinator progress through the ordinary continuation seam. */
 	private static function publish_compile_progress( array $run ): void {
 		$run['phase'] = 'compile_pages';
+		self::publish_progress( $run, 'pages_remaining' );
+	}
+
+	/** Publish bounded coordinator progress through the ordinary continuation seam. */
+	private static function publish_progress( array $run, string $reason ): void {
 		if ( function_exists( 'do_action' ) ) {
-			do_action( 'static_site_importer_direct_artifact_progress', self::continuation( $run, 'pages_remaining' ) );
+			$event = self::continuation( $run, $reason );
+			if ( 'compose' === $run['phase'] ) {
+				$event['artifact_run']['progress'] += array_intersect_key( $run['progress'], array_flip( array( 'phase', 'stage', 'completed_units', 'total_units', 'updated_at' ) ) );
+			}
+			do_action( 'static_site_importer_direct_artifact_progress', $event );
 		}
 	}
 
@@ -1950,12 +2093,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( wp_mkdir_p( $root ) ) {
 			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $root );
 		}
-		// Sites upgraded from a release that stored run state in the media
-		// library keep their expiry sweep until that tree drains.
-		$legacy = Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/direct-artifact-imports';
-		if ( $legacy !== $root && is_dir( $legacy ) ) {
-			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $legacy );
-		}
 	}
 
 	/** Resolve the importer-owned root that holds retained direct artifact runs. */
@@ -1967,7 +2104,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	private static function compiler() {
 		$class = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler';
 		if ( ! class_exists( $class ) ) {
-			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required for direct multi-page imports.' );
+			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required for direct artifact imports.' );
 		}
 		$compiler = new $class();
 		return function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_direct_artifact_compiler', $compiler ) : $compiler;
@@ -2004,7 +2141,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			return new WP_Error( 'static_site_importer_direct_artifact_payload_reader_missing', 'Reference-backed direct artifacts require a payload reader.' );
 		}
 		foreach ( $references as $id => $contract ) {
-			// Textual bytes were verified, scanned, and frozen together. Do not
+			// Admitted references were verified, scanned, and frozen together. Do not
 			// reread the source or hydrate the artifact just to retain them again.
 			if ( ( $verified_text[ $id ] ?? null ) === $contract ) {
 				continue;
@@ -2073,8 +2210,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'max_invocation_seconds'         => 20.0,
 			// The whole import's budget, measured from the run's start. A host
 			// that stops relaunching continuations at a wall-clock limit sets it;
-			// past it, the import finishes with the pages it has compiled. Null
-			// means continuations run until every page is compiled.
+			// past it, the import finishes with the entrypoint and any other pages
+			// already compiled. Null means every page is compiled.
 			'import_deadline_seconds'        => null,
 			// Keep browser-originated artifacts below the Playground worker deadline by
 			// releasing the source request before compiler and materializer work begins.
@@ -2128,7 +2265,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'Static_Site_Importer_Canonical_Import_Service',
 			'Static_Site_Importer_Theme_Generator',
 			'Static_Site_Importer_Theme_Materialization_Strategy',
-			'Static_Site_Importer_WordPress_Site_Plan_Materializer',
+			'Static_Site_Importer_Site_Plan_Preparation',
+			'Static_Site_Importer_Site_Plan_Persistence',
+			'Static_Site_Importer_Persistence_Journal',
+			'Static_Site_Importer_Prepared_Plan_Application',
 			self::class,
 			'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler',
 		);
@@ -2141,19 +2281,31 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	private static function binding_args( array $args ): array {
-		unset( $args['native_site_identity_evidence'], $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['import_run_id'], $args['source_route_aliases'], $args['image_asset_records'], $args['consent_banner'] );
+		unset( $args['native_site_identity_evidence'], $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['import_run_id'], $args['source_route_aliases'], $args['product_categories'], $args['store_pages'], $args['store_address'], $args['product_brands'], $args['product_tags'], $args['image_asset_records'], $args['consent_banner'], $args['commerce_catalog'] );
 		if ( is_array( $args['source_metadata']['collection'] ?? null ) ) {
 			unset( $args['source_metadata']['collection']['script_policy'] );
 			if ( empty( $args['source_metadata']['collection'] ) ) {
 				unset( $args['source_metadata']['collection'] );
 			}
 		}
-		// Intake findings are derived from the source bytes, which a resume does not resend.
-		unset( $args['source_metadata']['intake_findings'] );
+		// Intake findings and preview evidence are derived from the source, which a resume does not resend.
+		unset( $args['source_metadata']['intake_findings'], $args['theme_screenshot_evidence'] );
 		if ( array() === ( $args['source_metadata'] ?? null ) ) {
 			unset( $args['source_metadata'] );
 		}
 		return self::canonical( $args );
+	}
+
+	/**
+	 * The run id that owns the pages and theme this materialization writes.
+	 *
+	 * A multi-batch URL import materializes each batch as its own direct run
+	 * under one URL run id, so later batches adopt what earlier batches wrote.
+	 * Client input cannot supply import_run_id; only internal callers do.
+	 */
+	private static function run_owner_id( array $args, array $run ): string {
+		$owner = $args['import_run_id'] ?? '';
+		return is_string( $owner ) && preg_match( '/^[a-f0-9]{64}$/', $owner ) ? $owner : (string) $run['import_id'];
 	}
 
 	private static function owner(): string {
@@ -2229,6 +2381,20 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return $directory . '/' . hash( 'sha256', $page_id ) . '.json';
 	}
 
+	/**
+	 * Estimate atomic compose. Locally Pupcare took 13 s for one page and
+	 * 103 s for 12, while Sandaberar took 133 s for 51. Allow 12 s for
+	 * shared work plus 8.5 s/page (Pupcare's ~8.2 s per additional page).
+	 * Use the observed compile rate if it is higher, as a slow-runtime signal
+	 * (#3498: 38 s/page compile, compose still running at 21 s/page).
+	 *
+	 * @param int   $pages                    Receipts already compiled plus the next batch.
+	 * @param float $compile_seconds_per_page Observed wall-clock compile cost per receipt.
+	 */
+	private static function project_compose_seconds( int $pages, float $compile_seconds_per_page ): float {
+		return 12.0 + $pages * max( 8.5, $compile_seconds_per_page );
+	}
+
 	private static function deadline_reached( float $deadline, callable $clock ): bool {
 		return (float) call_user_func( $clock ) >= $deadline;
 	}
@@ -2238,46 +2404,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	private static function hash_json( array $value, bool $canonical ): string {
-		$context = hash_init( 'sha256' );
-		self::hash_json_value( $context, $value, $canonical );
-		return hash_final( $context );
+		return Static_Site_Importer_Json_Hash::sha256( $value, JSON_PRESERVE_ZERO_FRACTION, $canonical );
 	}
-
-	/** Stream JSON tokens so artifact identity never requires an artifact-sized string. */
-	private static function hash_json_value( $context, $value, bool $canonical ): void {
-		if ( ! is_array( $value ) ) {
-			$encoded = wp_json_encode( $value, JSON_PRESERVE_ZERO_FRACTION );
-			hash_update( $context, is_string( $encoded ) ? $encoded : '' );
-			return;
-		}
-		if ( array_is_list( $value ) ) {
-			hash_update( $context, '[' );
-			foreach ( $value as $index => $item ) {
-				if ( 0 !== $index ) {
-					hash_update( $context, ',' );
-				}
-				self::hash_json_value( $context, $item, $canonical );
-			}
-			hash_update( $context, ']' );
-			return;
-		}
-		$keys = array_keys( $value );
-		if ( $canonical ) {
-			sort( $keys, SORT_STRING );
-		}
-		hash_update( $context, '{' );
-		foreach ( $keys as $index => $key ) {
-			if ( 0 !== $index ) {
-				hash_update( $context, ',' );
-			}
-			$encoded_key = wp_json_encode( (string) $key );
-			hash_update( $context, is_string( $encoded_key ) ? $encoded_key : '' );
-			hash_update( $context, ':' );
-			self::hash_json_value( $context, $value[ $key ], $canonical );
-		}
-		hash_update( $context, '}' );
-	}
-
 	private static function canonical( $value ) {
 		if ( ! is_array( $value ) ) {
 			return $value;

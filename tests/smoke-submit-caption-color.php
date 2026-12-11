@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-presentation-overlay.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-presentation.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-readable-substitution.php';
@@ -25,7 +26,7 @@ $assert     = static function ( bool $condition, string $message ) use ( &$asser
 };
 
 $scope      = 'ssi-form-123456789abc';
-$descriptor = Static_Site_Importer_Form_Presentation_Descriptor::presentation_descriptor( $scope, 0, 'submit', array( 'control' => true ), true );
+$descriptor = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $scope, 0, 'submit', array( 'control' => true ), true );
 $caption    = array_values( array_filter( $descriptor['destinations'], static fn( array $destination ): bool => str_ends_with( $destination['selector'], ' > .wp-block-button__link > span' ) ) );
 $assert( 1 === count( $caption ), 'a captioned submit has one caption destination' );
 $assert( in_array( 'color', $caption[0]['properties'], true ), 'the caption destination carries the captured text colour' );
@@ -72,7 +73,9 @@ $presentation_graph = array(
 );
 $compiled           = Static_Site_Importer_Form_Presentation_Overlay::compile( $graph, $map, $presentation_graph );
 $css                = $compiled['css'];
-$assert( 1 === preg_match( '/' . preg_quote( $caption[0]['selector'], '/' ) . '\{[^}]*color:rgb\(255,255,255\)/', $css ), 'the caption span is painted with the button text colour: ' . $css );
+// The restated colour is the fallback for a colour the button saves itself.
+$guarded            = substr( $caption[0]['selector'], 0, -strlen( ' > span' ) ) . ':not(.has-text-color) > span';
+$assert( 1 === preg_match( '/' . preg_quote( $guarded, '/' ) . '\{[^}]*color:rgb\(255,255,255\)/', $css ), 'the caption span is painted with the button text colour: ' . $css );
 $assert( null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $compiled['overlay'] ), 'the overlay is admitted' );
 
 
@@ -138,7 +141,7 @@ $source_button_displays = array(
 	),
 );
 foreach ( $source_button_displays as $source_button_label => $source_button_case ) {
-	$button_descriptor = Static_Site_Importer_Form_Presentation_Descriptor::presentation_descriptor( $scope, 0, 'submit', array( 'control' => true ) );
+	$button_descriptor = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $scope, 0, 'submit', array( 'control' => true ) );
 	$button_descriptor = Static_Site_Importer_Form_Readable_Substitution::with_source_box_submit_wrapper( $button_descriptor );
 	$button_map        = Static_Site_Importer_Form_Presentation_Descriptor::without_parts( array(
 		'schema'               => Static_Site_Importer_Form_Presentation_Overlay::MAP_SCHEMA,

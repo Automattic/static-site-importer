@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+// Trusted comparator. Only checkImport is loaded from the candidate.
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { replayCorpus } from '../corpus.mjs';
+import { gh, linkCapture, mergedHead } from '../lib.mjs';
+import { captureName } from '../capture-dir.mjs';
+import { privateGateEnv } from '../gate-env.mjs';
+import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
+import { STUDIO_WP, wordpressVersion } from '../studio.mjs';
+import { isEntry } from '../entry.mjs';
+import { TOOLS_LANE } from '../decide.mjs';
+import { splitFlaky } from '../flake.mjs';
+import { isToolsPath, TOOLS_PATHS, underPath as under } from '../tools-paths.mjs';
+
+const importer = () => JSON.parse(fs.readFileSync(new URL('../repos.json', import.meta.url), 'utf8'))['static-site-importer'];
+// The importer's candidate paths, as the corpus and confirm read them.
+const importerPaths = () => importer().candidate.paths;
+// Why a head is not a tools head, or null when it is: a tools head changes (or
+// renames from) a tools path (repos.json `tools.paths`) and no candidate path.
+// Other paths (docs, tests, the test manifest) do not reach the gate, which
+// overlays only the tools paths.
+export const toolsHeadRefusal = (files, candidatePaths, toolsPaths = TOOLS_PATHS) => {
+  const paths = (files || []).flatMap(({ path: file, previous_filename }) => [file, previous_filename].filter(Boolean));
+  if (paths.some((file) => candidatePaths.some((p) => under(file, p)))) return 'head changes importer paths';
+  if (!paths.some((file) => isToolsPath(file, toolsPaths))) return `head changes no loop tools path (${toolsPaths.join(', ')})`;
+  return null;
+};
+export const touchesToolsNotCandidate = (files, candidatePaths, toolsPaths = TOOLS_PATHS) => toolsHeadRefusal(files, candidatePaths, toolsPaths) === null;
+const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const notApplicable = (result) => (result.coverage || []).filter((c) => c.status === 'not_applicable');
+const structural = (entry) => entry.reason && typeof entry.reason === 'object' && !Array.isArray(entry.reason) && Object.values(entry.reason).length > 0 && Object.values(entry.reason).every((v) => typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.trim()));
+const measurement = (finding) => finding.measurement || finding.check;
+const covers = (a, b) => (a.route == null || a.route === b.route) && (a.width == null || a.width === b.width);
+const overlaps = (a, b) => (a.route == null || b.route == null || a.route === b.route) && (a.width == null || b.width == null || a.width === b.width);
+
+// A measured target (a finding a design round rerouted to the tools because
+// the check measures it wrongly) may change in one direction: removed, or with
+// fewer occurrences or less excess than the base's finding with its signature.
+// Returns compareToolsCorpus's differences between base and candidate, less
+// that allowed change, and whether the target changed so. The site check and
+// the corpus replay both read a measured target through this one rule.
+export function measuredTargetDifferences(base, candidate, signature) {
+  const differences = compareToolsCorpus(base, candidate);
+  const was = base.findings.find((f) => f.signature === signature && f.measured !== false);
+  if (!was) return { changed: false, differences };
+  const now = candidate.findings.find((f) => f.signature === signature);
+  const changed = !now || (now.measured !== false && (occurrences(now) < occurrences(was) || (occurrences(now) === occurrences(was) && excess(now) < excess(was))));
+  const allowed = `${was.check}: changed or removed measured finding ${signature}`;
+  return { changed, differences: changed ? differences.filter((reason) => reason !== allowed) : differences };
+}
+
+// The site check for a measured target: the candidate's re-evaluation of the
+// pass changes the target as measuredTargetDifferences allows and leaves every
+// other finding and coverage entry as compareToolsCorpus reads them.
+function measuredTargetOutcome(base, candidate, target) {
+  const { signature, check } = target;
+  const { changed, differences: collateral } = measuredTargetDifferences(base, candidate, signature);
+  const reason = !changed ? 'measured target is unchanged' : collateral.length ? `measured target changed with other differences: ${collateral.join('; ')}` : null;
+  return { pass: !reason, check, measured: true, ...(reason ? { reason } : {}), ...(changed && collateral.length ? { differences: collateral } : {}) };
+}
+
+export function toolsSiteOutcome(base, candidate, signature) {
+  const found = base.findings.find((f) => f.signature === signature);
+  if (!found) return { pass: false, reason: 'target is not a finding on the pass' };
+  if (found.measured !== false) return measuredTargetOutcome(base, candidate, found);
+  const target = found;
+  const check = measurement(target);
+  const coverage = (candidate.coverage || []).find((c) => c.check === check);
+  const matches = (f) => measurement(f) === check && f.occurrences.some((o) => target.occurrences.some((t) => overlaps(t, o)));
+  const measured = !unmeasuredFindings(candidate.findings).some(matches);
+  const outcome = coverage?.status === 'not_applicable' ? structural(coverage)
+    : coverage?.status === 'measured' || target.occurrences.every((t) => candidate.findings.some((f) => measurement(f) === check && f.measured !== false && f.occurrences.some((o) => covers(t, o))));
+  return { pass: Boolean(measured && outcome), check, coverage, ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
+}
+
+// A finding's identity: what it measured and where, without its evidence.
+// Evidence carries the measurement's raw output (pixel regions, tile counts),
+// which differs between two evaluations of one materialization.
+const identity = ({ evidence, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, ...cell }) => cell) });
+
+// The finding a difference names; reasons without one name their check.
+const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
+
+export function compareToolsCorpus(base, candidate) {
+  const gaps = unmeasuredFindings(base.findings);
+  const gapAt = (check, { route, width } = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, { route, width })));
+  const gapFor = (f) => f.occurrences.length && f.occurrences.every((o) => gapAt(measurement(f), o));
+  const before = new Map(base.findings.filter((f) => f.measured !== false).map((f) => [f.signature, f]));
+  const after = new Map(candidate.findings.filter((f) => f.measured !== false).map((f) => [f.signature, f]));
+  const measured = new Set([...before.values()].flatMap((f) => [f.check, measurement(f)]));
+  for (const c of base.coverage || []) if (c.status === 'measured') measured.add(c.check);
+  const reasons = [];
+  for (const [signature, finding] of before) if (!after.has(signature) || !isDeepStrictEqual(identity(finding), identity(after.get(signature)))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
+  for (const [signature, finding] of after) if (!before.has(signature) && !gapFor(finding)) reasons.push(`${finding.check}: new finding ${signature} without a base measurement gap`);
+  for (const finding of unmeasuredFindings(candidate.findings)) if (!gapFor(finding)) reasons.push(`${finding.check}: new measurement gap`);
+  for (const entry of base.coverage || []) {
+    if (entry.status === 'measured' && !(candidate.coverage || []).some((c) => c.check === entry.check && c.status === 'measured')) reasons.push(`${entry.check}: lost measured coverage`);
+  }
+  // A structural reason earns not_applicable where the base had a gap, the
+  // same entry, or the same check with a legacy (non-structural) reason.
+  const earnedOnBase = (entry) => notApplicable(base).some((c) => isDeepStrictEqual(c, entry) || (c.check === entry.check && !structural(c)));
+  for (const entry of notApplicable(candidate)) {
+    if (!structural(entry) || measured.has(entry.check) || (!gapAt(entry.check) && !earnedOnBase(entry))) reasons.push(`${entry.check}: unearned not_applicable`);
+  }
+  return [...new Set(reasons)];
+}
+
+// Splits a site's differences between its two base and two candidate
+// evaluations. A difference counts only when it holds for both candidate runs
+// against both base runs. One that every self-comparison on both sides reports
+// (each side against its own second run) is constant on trunk and on the head:
+// pre-existing on trunk, not flicker. One that some pairing or some
+// self-comparison reports, but not all of them, flips between runs: flaky.
+// Neither fails a head. The rule is corpus-pr's (splitFlaky, flake.mjs).
+export function classifyToolsDifferences(differences, { before, again, after, afterAgain }) {
+  const pairs = [[again, after], [before, afterAgain], [again, afterAgain]].map(([b, c]) => new Set(compareToolsCorpus(b, c)));
+  const selves = [[before, again], [again, before], [after, afterAgain], [afterAgain, after]].map(([a, b]) => new Set(compareToolsCorpus(a, b).map(signatureOf)));
+  const constant = (r) => selves.every((self) => self.has(signatureOf(r)));
+  const { regressed, flaky, preexisting } = splitFlaky(differences, {
+    repeated: (r) => constant(r) || pairs.every((held) => held.has(r)),
+    onBase: constant,
+    flipping: (r) => selves.some((self) => self.has(signatureOf(r))),
+  });
+  return { differences: regressed, flaky, preexisting };
+}
+
+// The site check's second sample. A measured target that changed alongside
+// other differences is re-evaluated once on each side: the base tools on the
+// pass (`again`) and the candidate tools (`afterAgain`). The other differences
+// go through classifyToolsDifferences against the pass's findings (`before`):
+// one that flips between runs, or that the base shows too, does not fail the
+// site; one the candidate repeats while the base stays steady still does.
+export function recheckToolsSite(site, samples) {
+  if (site.pass || !site.differences?.length) return site;
+  const { differences, flaky, preexisting } = classifyToolsDifferences(site.differences, samples);
+  const { reason: _, differences: __, ...rest } = site;
+  const notes = { ...(flaky.length ? { flaky } : {}), ...(preexisting.length ? { preexisting } : {}) };
+  if (!differences.length) return { ...rest, pass: true, ...notes };
+  return { ...rest, pass: false, reason: `measured target changed with other differences: ${differences.join('; ')}`, differences, ...notes };
+}
+
+// Overlay only the candidate's tools paths (repos.json `tools.paths`), so an
+// importer change cannot enter this gate; every other directory the tools
+// reach (dependencies, the repository's tools/) comes from the trusted tree.
+export function overlay(base, candidate, out, toolsPaths = TOOLS_PATHS) {
+  fs.mkdirSync(out, { recursive: true });
+  for (const dir of toolsPaths) {
+    if (!fs.existsSync(path.join(candidate, dir))) continue;
+    fs.mkdirSync(path.dirname(path.join(out, dir)), { recursive: true });
+    fs.cpSync(path.join(candidate, dir), path.join(out, dir), { recursive: true });
+  }
+  for (const dir of ['lib', 'node_modules', 'tools']) if (!isToolsPath(dir, toolsPaths)) fs.symlinkSync(path.join(base, dir), path.join(out, dir));
+  return out;
+}
+
+function evaluate(repo, inputs, env, lock) {
+  fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
+  const module = pathToFileURL(path.join(repo, TOOLS_LANE.path, 'checks.mjs')).href;
+  // A separate process also keeps WordPress/Studio environment private per replay.
+  const argv = ['--input-type=module', '-e', `const { checkImport } = await import(process.argv[1]); await checkImport(JSON.parse(process.argv[2]));`, module, JSON.stringify(inputs)];
+  // Editor and authoring checks temporarily write to WordPress. Parallel Cooks
+  // and confirms on one pass must not run those probes at the same time.
+  const run = spawnSync(lock ? 'flock' : process.execPath, lock ? ['--no-fork', lock, process.execPath, ...argv] : argv, { env, encoding: 'utf8', timeout: 60 * 60_000, maxBuffer: 64 << 20 });
+  if (run.status !== 0) throw new Error(run.error?.message || String(run.stderr || run.stdout).trim().slice(-1500));
+  const result = json(path.join(inputs.out, 'findings.json'));
+  if (!Array.isArray(result.findings)) throw new Error('checkImport did not return findings');
+  return result;
+}
+
+// Compare both evaluations of each single materialization before deleting it.
+// Use the same output path on both runs: it is part of some check evidence.
+// baseCache: a directory keyed by base tools, transformer and importer release
+// (corpus-pr.mjs). The base tree's evaluations of a site are saved there and
+// shared by every tools head, as each head imports the same frozen capture
+// with the same transformer and release.
+export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out, baseCache, replay = replayCorpus }) {
+  if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
+  try {
+    const tree = overlay(path.resolve(base), path.resolve(candidate), path.join(scratch, 'candidate'));
+    let site;
+    const inputs = ({ capture, site, url, sourceUrl, dir, wp = wpCli }) => {
+      const source = path.join(dir, 'source');
+      linkCapture(path.resolve(capture), path.join(source, captureName(sourceUrl)));
+      return { url: sourceUrl, 'wp-url': url, site, source, out: path.join(dir, 'checks'), 'wp-cli': wp };
+    };
+    if (findings) {
+      if (!signature || !capture) throw new Error('the site gate needs --signature and --capture');
+      const pass = json(findings);
+      const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
+      const env = privateGateEnv(scratch), lock = path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock');
+      const after = evaluate(tree, args, env, lock);
+      site = toolsSiteOutcome(pass, after, signature);
+      // A finding near its threshold appears in some evaluations of one import
+      // and not others (SSI#3721: visual_parity motion on sdnunca). Take a
+      // second sample of each side before other differences fail the site.
+      if (!site.pass && site.differences?.length) {
+        const again = evaluate(path.resolve(base), args, env, lock);
+        const afterAgain = evaluate(tree, args, env, lock);
+        site = recheckToolsSite(site, { before: pass, again, after, afterAgain });
+      }
+      if (!site.pass) return { pass: false, site, corpus: [] };
+    }
+    // A measured target's allowed change holds on every corpus site, as on the
+    // pass; any other difference, or the target growing, still counts. Without
+    // `findings` (corpus-pr.mjs), `signature` is a corpus target: the tools pull
+    // request's linked issue's (toolsTargetSignature), applied wherever the
+    // base measures it. Without either, the corpus compares as is.
+    const target = findings ? (site.measured ? signature : null) : signature || null;
+    const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ site: name, capture, wp, url, sourceUrl, dir, env }) => {
+      const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
+      // The base tree's nth evaluation of this site, from baseCache when saved.
+      const baseRun = (n) => {
+        const file = baseCache && path.join(baseCache, `${name}.${n}.json`);
+        if (file && fs.existsSync(file)) return json(file);
+        const result = evaluate(path.resolve(base), args, env);
+        if (file) { fs.mkdirSync(baseCache, { recursive: true }); fs.writeFileSync(file, JSON.stringify(result)); }
+        return result;
+      };
+      const before = baseRun(1);
+      const after = evaluate(tree, args, env);
+      const differences = target ? measuredTargetDifferences(before, after, target).differences : compareToolsCorpus(before, after);
+      if (!differences.length) return { differences, flaky: [], preexisting: [] };
+      // A finding near its threshold appears in one evaluation and not the next
+      // (on the Lab, agency's visual-parity region did, with no check code
+      // changed, and sdnunca's editor block controls did on the candidate side).
+      // Evaluate each side again: a difference counts only when it holds for
+      // both candidate runs against both base runs (classifyToolsDifferences).
+      const again = baseRun(2);
+      const afterAgain = evaluate(tree, args, env);
+      return classifyToolsDifferences(differences, { before, again, after, afterAgain });
+    });
+    const results = replayed.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [], preexisting: evaluation?.preexisting || [] }));
+    return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results };
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+
+// A tools Cook needs access to the live pass and its corpus, so it runs locally.
+// Do not fall back to a different import or a remote runner with missing inputs.
+// The scope is the candidate's own changes, measured from the commit the Cook
+// worktree started from, plus untracked files. The pass's pinned tools commit
+// is usually older: importer commits that merged upstream after the pin are
+// already in the Cook base and are not the candidate's. The Cook base is the
+// newest of HEAD's merge-bases with the pin and with the upstream branch
+// (`@{upstream}`, `origin/HEAD`, `origin/main`): a Cook branches from the
+// up-to-date upstream, so that merge-base is where it started, and the pin
+// keeps the check working where no upstream ref exists. The measurement still
+// compares against the pinned tools (`toolsGate` with `base`).
+export function cookBase(repo, base) {
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  const pinned = execFileSync('git', ['-C', base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const refs = [pinned, '@{upstream}', 'origin/HEAD', 'origin/main'];
+  const forks = [...new Set(refs.map((ref) => git('merge-base', 'HEAD', ref)).filter((r) => r.status === 0).map((r) => r.stdout.trim()).filter(Boolean))];
+  if (!forks.length) throw new Error(`tools worktree shares no history with the pinned tools ${pinned}`);
+  return forks.find((fork) => forks.every((other) => other === fork || git('merge-base', '--is-ancestor', other, fork).status === 0)) || forks[0];
+}
+
+export function verifyToolsScope(repo, base) {
+  const fork = cookBase(repo, base);
+  const modified = execFileSync('git', ['-C', repo, 'diff', '--no-renames', '--name-only', '-z', fork], { encoding: 'utf8' });
+  const added = execFileSync('git', ['-C', repo, 'ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' });
+  const files = `${modified}${added}`.split('\0').filter(Boolean);
+  const outside = files.filter((file) => !isToolsPath(file));
+  if (outside.length) throw new Error(`tools worktree changes paths outside the loop tools (${TOOLS_PATHS.join(', ')}): ${outside.join(', ')}`);
+}
+
+export async function toolsHead(item, pr, at) {
+  try {
+    const files = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${pr.github}/pulls/${pr.number}/files?per_page=100`)).flat();
+    const refusal = toolsHeadRefusal(files.map(({ filename, previous_filename }) => ({ path: filename, previous_filename })), importerPaths());
+    if (refusal) return { pass: false, reason: refusal };
+    const base = execFileSync('git', ['-C', at.base, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const candidate = mergedHead(item, pr, { ...at, base, candidate: { paths: TOOLS_PATHS } });
+    if (!fs.existsSync(candidate)) return { pass: false, reason: 'head conflicts with the pinned tools' };
+    return await toolsGate({ ...at, candidate, signature: item.signature });
+  } catch (error) { return { pass: false, error: error.message }; }
+}
+
+// The Cook gate for a tools finding. Cook publishes its gate command for
+// review, so machine-local values travel as gate environment (`gate_env`,
+// Homeboy `--gate-env`) and the command names only the variables.
+export function toolsGateCommand(item, at, studio) {
+  const options = { base: at.base, corpus: at.corpus, sites: at.sites, 'blocks-engine': at.transformer, 'ssi-zip': at.zip, findings: at.findings, capture: at.capture, 'wp-cli': at.wpCli };
+  // The gate's sites run the pass's WordPress version (studio.sh).
+  const env = { IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_WP_VERSION: wordpressVersion(), IMPORT_LOOP_TOOLS_GATE: fileURLToPath(import.meta.url) };
+  // The contracts CI runs that the repository's verify does not (repos.json
+  // `contracts`), from the trusted tools, on the candidate's root, as the
+  // importer lane's acceptance gate runs them.
+  const contracts = importer().contracts;
+  if (contracts) env.IMPORT_LOOP_TOOLS_CONTRACTS = fileURLToPath(new URL(`../${contracts}`, import.meta.url));
+  const args = Object.entries(options).filter(([, value]) => value).map(([key, value]) => {
+    const name = `IMPORT_LOOP_TOOLS_${key.replace(/-/g, '_').toUpperCase()}`;
+    env[name] = value;
+    return `--${key} "$${name}"`;
+  });
+  const command = ['node "$IMPORT_LOOP_TOOLS_GATE" --candidate . --worktree-only', ...args, `--signature ${item.signature}`].join(' ');
+  return {
+    repro: `${contracts ? 'bash "$IMPORT_LOOP_TOOLS_CONTRACTS" || exit 1; ' : ''}${command} & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60; echo "import-loop tools gate running"; done) & heartbeat=$!; wait "$gate"; status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"`,
+    gate_env: Object.entries(env).map(([name, value]) => `${name}=${value}`),
+  };
+}
+
+if (isEntry(import.meta.url)) {
+  try {
+    const { values: a } = parseArgs({ options: { ...Object.fromEntries(['base', 'candidate', 'corpus', 'sites', 'blocks-engine', 'ssi-zip', 'findings', 'signature', 'capture', 'wp-cli', 'wp-url', 'out'].map((key) => [key, { type: 'string' }])), 'worktree-only': { type: 'boolean' } } });
+    if (a['worktree-only']) verifyToolsScope(a.candidate, a.base);
+    const verdict = await toolsGate({ ...a, transformer: a['blocks-engine'], zip: a['ssi-zip'], wpCli: a['wp-cli'], wpUrl: a['wp-url'] });
+    console.log(JSON.stringify(verdict));
+    process.exitCode = verdict.pass ? 0 : 1;
+  } catch (error) {
+    console.log(JSON.stringify({ pass: false, error: error.message }));
+    process.exitCode = 2;
+  }
+}

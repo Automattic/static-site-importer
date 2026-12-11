@@ -1,0 +1,82 @@
+<?php
+/**
+ * Jetpack form DOM vocabulary and overlay selector grammar.
+ *
+ * @package StaticSiteImporter
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+final class Static_Site_Importer_Jetpack_Form_DOM {
+	private const SCOPE = Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN;
+	private const NODE  = Static_Site_Importer_Form_Fallback_Contract::NODE_PATTERN;
+
+	/** DOM names used when substituting native blocks into a readable form. */
+	public static function markup( array $markup ): array {
+		return $markup + array(
+			'field_telephone'         => 'jetpack/field-telephone',
+			'field_phone'             => 'jetpack/field-phone',
+			'input'                   => 'jetpack/input',
+			'phone_input'             => 'jetpack/phone-input',
+			'option'                  => 'jetpack/option',
+			'label'                   => 'jetpack/label',
+			'field_'                  => 'jetpack/field-',
+			'field_radio'             => 'jetpack/field-radio',
+			'field_checkbox_multiple' => 'jetpack/field-checkbox-multiple',
+			'options'                 => 'jetpack/options',
+			'editor_control'          => ' > div.jetpack-field__control',
+			'editor_label'            => ' > div.jetpack-field__control > .wp-block-jetpack-label',
+			'checkbox_wrap'           => ' .contact-form__checkbox-wrap',
+		);
+	}
+
+	/** Extend the portable overlay grammar with bounded provider selectors. */
+	public static function grammar( array $grammar ): array {
+		$element = '[a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*';
+		return $grammar + array(
+			'label_reset'        => '/^\.' . self::SCOPE . ' label:where\(\[class\*="grunion-"\],\[class\*="jetpack-field"\],:not\(\[class\]\)\)\{font-weight:inherit\}$/D',
+			'dropdown_reset'     => '/^\.(' . self::SCOPE . ')(?:\.\1)? \.' . self::NODE . ' \.jetpack-field-dropdown__icon\{display:none\}$/D',
+			'compiled_selector'  => '\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')?(?:\.jetpack-contact-form-container)?(?: > [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link(?: > span)?|:has\(> input:checked\)|:checked| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox(?::checked)?| > input(?:\.jetpack-option__type)?| > div\.jetpack-field__control > \.wp-block-jetpack-label| > \.jetpack-field-multiple__fieldset|\.jetpack-field-multiple| select)?| \.ssi-source-choice-label--' . self::NODE . '(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?| \.grunion-field-wrap \.contact-form__input-error:not\(\.has-errors\)| \.grunion-field-wrap \.contact-form__field-hints| \.grunion-field-wrap \.contact-form__field-format| \.ssi-field-row > (?:label|\.' . self::NODE . ')| div\.form-button-submit| \.grunion-field-wrap > \.ssi-field-row| \.grunion-field-wrap \.grunion-field::placeholder|:not\(:has\(> [a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?',
+			'native_suffixes'    => array( '', '.jetpack-contact-form-container', ' form.jetpack-contact-form__form', '.wp-block-jetpack-contact-form:not(:has(form.jetpack-contact-form__form)):not(form.jetpack-contact-form__form *)', ' > div.jetpack-contact-form', '.wp-block-jetpack-contact-form:has(form.jetpack-contact-form__form)', '.wp-block-jetpack-contact-form:where(form.jetpack-contact-form__form *)', ' form.jetpack-contact-form__form.submission-success', ' :where(.wp-block-button.form-button-submit) > .wp-block-button__link' ),
+			'target_suffix'      => '(?:\.jetpack-contact-form-container)?(?: > ' . $element . '(?::not\(:has\(\.wp-block-jetpack-contact-form\)\))?| \.ssi-source-field-list| \.ssi-context-[a-f0-9]{12}| (?:input)?\.' . self::NODE . '(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31}))?(?: > \.wp-block-button__link| > \.grunion-label-required| > label > \.grunion-label-required| \.contact-form__checkbox-wrap| > \.wp-block-jetpack-option| > label| > input\.jetpack-field-option__checkbox| > input(?:\.jetpack-option__type)?| > div\.jetpack-field__control > \.wp-block-jetpack-label| > \.jetpack-field-multiple__fieldset|\.jetpack-field-multiple)?| \.ssi-source-choice-label--' . self::NODE . '(?: > \.jetpack-field-option__label-wrapper > (?:\.rich-text|\.required))?|:not\(:has\(> ' . $element . '\)\)(?::not\(form\.jetpack-contact-form__form \*\))?)?',
+			'subject_roles'      => array(
+				'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]*$/D' => array( 'div', 'option' ),
+				'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]* > \.jetpack-field-option__label-wrapper > \.rich-text$/D' => array( 'div', 'option_label' ),
+				'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]* > \.jetpack-field-option__label-wrapper > \.required$/D' => array( 'span', 'option_required' ),
+			),
+			'node_selector'      => '/^(?:\.editor-styles-wrapper )?\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? (?:input)?\.(' . self::NODE . ')(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31})| > \.wp-block-button__link| > label(?: > \.grunion-label-required)?| > \.grunion-label-required)?(?:::placeholder)?$/D',
+			'dropdown_icon_rule' => ' .jetpack-field-dropdown__icon{display:none}',
+			'reset_properties'   => array( '--jetpack--contact-form--input-height' ),
+			'native_passthrough' => array( ' .ssi-native-control-shell-wrap', ' .wp-block-button.form-button-submit' ),
+		);
+	}
+
+	/** Add the provider's form wrapper and editor control destinations. */
+	public static function surface( array $surface, string $name ): array {
+		if ( 'front_end' === $name ) {
+			$surface['form_item']['suffix'] = '.jetpack-contact-form-container';
+			return array_replace( $surface, array(
+				'container_passthrough' => array(
+					array(
+						'suffix'       => '.jetpack-contact-form-container > form.jetpack-contact-form__form:has(> .wp-block-jetpack-contact-form):not(.submission-success)',
+						'declarations' => 'display:contents',
+						'strategy'     => 'provider_front_end_form_passthrough',
+					),
+				),
+			) );
+		}
+		return array_replace( $surface, array(
+			'form_passthrough' => array(
+				array(
+					'suffix'       => ' > div.jetpack-contact-form',
+					'declarations' => 'display:contents',
+					'strategy'     => 'provider_editor_inner_blocks_passthrough',
+				),
+			),
+			'field_control'    => array(
+				'suffix'     => ' > div.jetpack-field__control',
+				'properties' => array( 'display', 'flex-direction', 'flex-wrap', 'gap', 'row-gap', 'column-gap', 'align-items', 'align-content', 'justify-content', 'grid-template-columns', 'grid-template-rows' ),
+			),
+		) );
+	}
+}

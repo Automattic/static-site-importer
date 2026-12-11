@@ -52,7 +52,7 @@ for ( $i = 0; $i < 30; ++$i ) {
 }
 $html .= '<button type="submit">Apply</button></form></main>';
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'application.html', 'files' => array( 'application.html' => $html ) ) )->toArray();
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ?? array() ) ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $compiled['fallbacks'][0] ?? array() ) ) );
 $row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ?? array() ) )['forms'][0] ?? array();
 $markup = $row['block_markup'] ?? '';
 $fields = array();

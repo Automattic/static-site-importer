@@ -1,0 +1,382 @@
+// Frozen-capture replay. Each worker owns its capture, WordPress and server.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { captureRoutes } from './checks.mjs';
+import { compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser } from './playwright.mjs';
+import { classCounts, visualScoreRegressed } from './progress.mjs';
+import { mergeRuns, metricRegressions, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { routeWeight, siteImportTime } from './performance.mjs';
+import { captureProvenance } from './provenance.mjs';
+import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
+import { privateGateEnv } from './gate-env.mjs';
+import { isEntry } from './entry.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const save = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+// Why reimport.sh refused a site. A site it would not serve (left in
+// maintenance mode) is named by that reason, so the replay records the site as
+// unmeasured rather than scoring the Maintenance screen as failed cells.
+export function importFailure(stderr, log) {
+  const refusal = String(stderr).split('\n').reverse().find((line) => line.startsWith('site_not_serving: '));
+  return refusal ? `import refused (${log}): ${refusal}` : `import failed (${log}): ${String(stderr).trim().slice(-500)}`;
+}
+
+export function compareCells(before, after) {
+  const regressions = [], improvements = [], unmeasured = [];
+  const key = c => `${c.route}@${c.width}`;
+  const current = new Map(after.map(c => [key(c), c]));
+  for (const was of before) {
+    const now = current.get(key(was));
+    if (!was.verified || !now?.verified) {
+      unmeasured.push(key(was));
+      if (Boolean(was.verified) !== Boolean(now?.verified)) regressions.push(key(was));
+      continue;
+    }
+    let worse = was.pass && !now.pass, better = !was.pass && now.pass;
+    for (const score of was.scores) {
+      const next = now.scores.find(s => s.state === score.state && s.profile === score.profile);
+      if (!next || visualScoreRegressed(score, next)) worse = true;
+      if (next && visualScoreRegressed(next, score)) better = true;
+    }
+    if (worse) regressions.push(key(was));
+    if (better) improvements.push(key(was));
+  }
+  for (const cell of after) if (!cell.verified && !unmeasured.includes(key(cell))) unmeasured.push(key(cell));
+  return { regressions, improvements, unmeasured };
+}
+function run(command, args, env = process.env, timeout = 30 * 60_000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', b => { stdout += b; });
+    child.stderr.on('data', b => { stderr += b; });
+    child.on('error', reject);
+    // A child that exits on its own SIGTERM handler (compare exits 1) still
+    // timed out: `killed` records that the timeout sent the signal.
+    child.on('close', status => resolve({ status, stdout, stderr, timedOut: child.killed }));
+  });
+}
+async function checked(command, args, env) {
+  const result = await run(command, args, env);
+  if (result.status !== 0) throw new Error(`${command}: ${result.stderr || result.stdout}`);
+  return result.stdout.trim();
+}
+// A capture's identity: the digest of its capture receipt, which every
+// capture writes anew. A baseline records the identity of the capture it
+// measured, so a recaptured site's older baselines no longer match it.
+export function captureIdentity(capture) {
+  return `sha256:${crypto.createHash('sha256').update(fs.readFileSync(path.join(capture, 'capture-receipt.json'))).digest('hex')}`;
+}
+// Whether a baseline was recorded from this capture. A baseline recorded
+// before baselines named their capture is matched by its client package.
+export function baselineMatches(expected, capture) {
+  if (expected?.capture) return expected.capture === captureIdentity(capture);
+  if (expected?.client_package) return expected.client_package === captureProvenance(capture).package;
+  return true;
+}
+// Whether a baseline was measured on `wordpress`, the version every loop site
+// now runs (studio.mjs wordpressVersion). A baseline recorded before baselines
+// named their WordPress version is not compared on it. One measured on another
+// version needs a rebaseline: comparing with it would report the WordPress
+// change as regressions and improvements.
+export function wordpressMatches(expected, wordpress = wordpressVersion()) {
+  return !expected?.wordpress || expected.wordpress === wordpress;
+}
+// The corpus baseline for a Blocks Engine trunk and an importer release.
+export const baselineDir = (corpus, trunk, release) => path.join(path.resolve(corpus), '.baselines', `${String(trunk).slice(0, 12)}-${String(release).slice(0, 12)}`);
+// Sites whose baseline under `baseline` was recorded from another capture than
+// the corpus now holds (a recapture made them stale), or on another WordPress
+// version than `wordpress` (a rebaseline). A site without a readable capture or
+// baseline is not stale; replay reports it.
+export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion()) {
+  return sites.filter((site) => {
+    try {
+      const expected = json(path.join(baseline, `${site}.json`));
+      return !wordpressMatches(expected, wordpress) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
+    } catch {
+      return false;
+    }
+  });
+}
+const transformerDir = be => fs.existsSync(path.join(be, 'php-transformer.php')) ? be : path.join(be, 'php-transformer');
+// A plain php-transformer directory (not a git checkout) is named by its VERSION.
+// Only the transformer's own checkout names it, not an enclosing repository.
+async function transformerSha(transformer) {
+  const head = await run('git', ['-C', transformer, 'rev-parse', '--show-prefix', 'HEAD']);
+  const [prefix, commit] = head.status === 0 ? head.stdout.split('\n') : [];
+  return ['', 'php-transformer/'].includes(prefix) && commit ? commit : `VERSION ${fs.readFileSync(path.join(transformer, 'VERSION'), 'utf8').trim()}`;
+}
+function removeTrees(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const full = path.join(dir, e.name);
+    if (e.name === 'box-tree') fs.rmSync(full, { recursive: true });
+    else removeTrees(full);
+  }
+}
+export async function replayCorpus(mode, args, evaluate) {
+  // measure: cells and structure only, with no expected result to record or compare.
+  if (!['record', 'replay', 'measure', 'tools'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree] [--wp-version <version>]');
+  // --repeat N replays each site N times; a cell passes only when every replay passes it (mergeRuns).
+  const repeat = Number(args.repeat || 1);
+  if (!Number.isInteger(repeat) || repeat < 1) throw new Error('repeat must be a positive integer');
+  if (args.variant && (args.variant !== 'no-box-tree' || mode === 'record')) throw new Error('variant is replay-only: no-box-tree');
+  // A replay compares each run with the baseline: corpus-check.mjs repeats regressed sites itself.
+  if (repeat > 1 && mode === 'replay') throw new Error('repeat is for record and measure');
+  const corpus = path.resolve(args.corpus), be = path.resolve(args['blocks-engine']);
+  // Expected results live with each capture, or under --baseline as <site>.json:
+  // one directory per measured transformer and release, so captures stay shared.
+  const expectedPath = site => args.baseline ? path.join(path.resolve(args.baseline), `${site}.json`) : path.join(corpus, site, 'expected.json');
+  if (args.baseline) fs.mkdirSync(path.resolve(args.baseline), { recursive: true });
+  const transformer = transformerDir(be);
+  const known = json(path.join(here, 'sites.json'));
+  const sites = args.sites ? args.sites.split(',') : fs.readdirSync(corpus).filter(s => known[s]);
+  if (!sites.length || sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown or empty site selection');
+  const jobs = Number(args.jobs || Math.max(1, Math.floor(os.availableParallelism() / 2)));
+  if (!Number.isInteger(jobs) || jobs < 1) throw new Error('jobs must be a positive integer');
+  const out = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-'));
+  fs.mkdirSync(out, { recursive: true });
+  const work = fs.mkdtempSync(path.join(out, 'run-'));
+  // The release zip: --ssi-zip or SSI_ZIP when given (no gh auth needed),
+  // otherwise downloaded as the import step does. Its tag is read from the zip.
+  const zip = path.join(work, 'static-site-importer.zip');
+  const given = args['ssi-zip'] || process.env.SSI_ZIP || '';
+  const release = await checked('bash', [path.join(here, 'ssi-release.sh'), zip], { ...process.env, SSI_ZIP: given ? path.resolve(given) : '' });
+  const sha = await transformerSha(transformer);
+  // The WordPress version every site of this run is created on (studio.sh
+  // passes it to `site create --wp`): --wp-version, else the loop's pin.
+  const wordpress = useWordPress(args['wp-version']);
+  // A baseline directory records the version its sites were measured on.
+  if (args.baseline && mode === 'record') fs.writeFileSync(path.join(path.resolve(args.baseline), 'VERSION'), `wordpress=${wordpress}\n`);
+  let index = 0;
+  const results = new Array(sites.length);
+  async function replaySite(site, replay) {
+    const start = Date.now(), dir = path.join(work, replay ? `${site}.${replay}` : site), wp = path.join(dir, 'site');
+    const result = { site, cells: [], regressions: [], improvements: [], unmeasured: [], metrics: null };
+    fs.mkdirSync(dir);
+    try {
+      // A baseline recorded from another capture (the site was recaptured since) measures nothing about this one.
+      const expected = mode === 'replay' ? json(expectedPath(site)) : null;
+      if (expected && !baselineMatches(expected, path.join(corpus, site, 'capture'))) throw new Error(`stale_baseline: ${expectedPath(site)} was recorded from another capture of ${site} (${expected.capture || expected.client_package}); record it again`);
+      // A baseline measured on another WordPress version is a rebaseline, never
+      // a regression or an improvement: nothing is compared with it.
+      if (expected && !wordpressMatches(expected, wordpress)) {
+        result.rebaseline = { baseline: expected.wordpress, measured: wordpress };
+        throw new Error(`rebaseline: ${expectedPath(site)} was measured on WordPress ${expected.wordpress}, this replay runs WordPress ${wordpress}; record it again`);
+      }
+      const capture = path.join(dir, 'capture');
+      fs.cpSync(path.join(corpus, site, 'capture'), capture, { recursive: true, dereference: true });
+      // no-box-tree withholds box-tree evidence from the import only: the
+      // compare still proves the frozen reference from the full capture.
+      let input = capture;
+      if (args.variant) {
+        input = path.join(dir, 'import-capture');
+        fs.cpSync(capture, input, { recursive: true });
+        removeTrees(input);
+      }
+      const client = captureProvenance(capture).package;
+      const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' });
+      const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env);
+      fs.writeFileSync(path.join(dir, 'reimport.log'), imported.stdout + imported.stderr);
+      if (imported.status !== 0) throw new Error(importFailure(imported.stderr, path.join(dir, 'reimport.log')));
+      const url = imported.stdout.trim().split('\n').at(-1);
+      if (evaluate) {
+        result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, dir, env });
+        return result;
+      }
+      // Structure and weight of the import; a failure to measure them never hides the cells.
+      try {
+        const { stylesheet, ...structure } = await siteStructure(STUDIO_WP, wp);
+        const receipt = siteImportTime(wp);
+        result.metrics = { ...structure, stylesheet, css: await routeCss(url, captureRoutes(capture)), page: await routeWeight(url, captureRoutes(capture)), import: receipt };
+      } catch (error) {
+        result.metrics_error = `metrics: ${error.message}`;
+      }
+      const { command, reportPath, timeoutMs } = compareInvocation(capture, url, client);
+      fs.rmSync(reportPath, { force: true });
+      const compared = await run('npx', command, env, timeoutMs);
+      const log = path.join(dir, 'compare.log');
+      fs.writeFileSync(log, compared.stdout + compared.stderr);
+      if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${log})`);
+      assertClientBrowser(compared, null, log);
+      if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
+      const parity = json(reportPath);
+      assertClientBrowser(compared, parity, log);
+      result.cells = visualCells(capture, captureRoutes(capture), parity, known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
+      if (!result.cells.some(c => c.verified)) throw new Error('no measured cells');
+      // Frozen source readiness failures cannot be measured by any candidate.
+      // Keep their original reasons in expected.json, rather than masking a
+      // candidate/compare failure or manufacturing a passing result.
+      const reference = json(path.join(capture, 'fidelity-reference.json'));
+      const frozenUnready = result.cells.filter(c => !c.verified && !c.scores.length && c.pending.length > 0 && c.pending.every(p => String(p.reason).includes('Source evidence unready:')) && reference.entries?.some(e => e.route === c.route && e.viewport === c.width && e.readiness?.ready === false));
+      result.frozen_unmeasured = frozenUnready.map(c => ({ route: c.route, width: c.width, evidence: reference.entries.filter(e => e.route === c.route && e.viewport === c.width) }));
+      if (mode !== 'replay') {
+        result.unmeasured = result.cells.filter(c => !c.verified).map(c => `${c.route}@${c.width}`);
+        // A recording is saved once every replay measured all it can (measure below).
+        if (mode === 'record') result.recordable = { client, capture: captureIdentity(capture), complete: result.unmeasured.length === frozenUnready.length };
+      } else {
+        Object.assign(result, compareCells(expected.cells, result.cells));
+        result.baseline_metrics = expected.metrics ?? null;
+        // Page weight and import time worse than the baseline's beyond their noise floor.
+        result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
+        result.frozen_unmeasured = result.frozen_unmeasured.filter(c => expected.frozen_unmeasured?.some(e => e.route === c.route && e.width === c.width));
+      }
+      result.unmeasured = result.unmeasured.filter(key => !result.frozen_unmeasured.some(c => key === `${c.route}@${c.width}`));
+    } catch (error) {
+      result.unmeasured.push(error.message);
+    } finally {
+      // Stop the site's server, and drop the site from Studio unless --out keeps it.
+      if (fs.existsSync(wp)) args.out ? stopSite(wp) : deleteSite(wp);
+      result.seconds = (Date.now() - start) / 1000;
+      // A site's import and screenshots are gigabytes; only --out keeps them.
+      if (!args.out) fs.rmSync(dir, { recursive: true, force: true });
+    }
+    return result;
+  }
+  async function measure(site) {
+    const runs = [];
+    for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
+    if (evaluate) return runs[0];
+    const { recordable, ...merged } = mergeRuns(runs);
+    if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, wordpress, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
+    return merged;
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, sites.length) }, async () => {
+    while (index < sites.length) { const i = index++; results[i] = await measure(sites[i]); }
+  }));
+  if (!args.out) fs.rmSync(out, { recursive: true, force: true });
+  const regressed = results.some(s => s.regressions.length > 0);
+  const rebaseline = results.filter(s => s.rebaseline).map(s => s.site);
+  return { blocks_engine_sha: sha, ssi_release: release, wordpress, sites: results, regressed, ...(rebaseline.length ? { rebaseline } : {}) };
+}
+
+// A baseline's score: its measured and passing cells.
+export function baselineScore(expected) {
+  if (!expected?.cells) return null;
+  return { cells: expected.cells.length, measured: expected.cells.filter(c => c.verified).length, passed: expected.cells.filter(c => c.pass).length };
+}
+const readJson = file => { try { return json(file); } catch { return null; } };
+const clientVersion = capture => readJson(path.join(capture, 'capture-receipt.json'))?.producer?.version || 'unknown';
+
+// The loop's capture (capture.sh): the latest released client with compare-client.json's arguments.
+export const loopCapture = {
+  package: () => checked('bash', [path.join(here, 'capture.sh'), 'package']),
+  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)]).then(out => out.split('\n').at(-1)),
+};
+
+// The current trunk's baseline directory: the --blocks-engine checkout and the
+// SSI release (--ssi-zip, SSI_ZIP or the newest release), keyed as the corpus
+// check keys it. The release zip is kept for `record` (zip; dropped by cleanup).
+export async function trunkBaseline(args) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-recapture-release-'));
+  const zip = path.join(scratch, 'static-site-importer.zip');
+  const given = args['ssi-zip'] || process.env.SSI_ZIP || '';
+  try {
+    const release = await checked('bash', [path.join(here, 'ssi-release.sh'), zip], { ...process.env, SSI_ZIP: given ? path.resolve(given) : '' });
+    const sha = await transformerSha(transformerDir(path.resolve(args['blocks-engine'])));
+    return { baseline: baselineDir(args.corpus, sha, release), zip, cleanup: () => fs.rmSync(scratch, { recursive: true, force: true }) };
+  } catch (error) {
+    fs.rmSync(scratch, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+// Recapture corpus sites with the latest released capture client, one at a
+// time, and record their baselines (`record`) under --baseline, or by default
+// under the current trunk's baseline (trunkBaseline). The previous site
+// directory stays beside it as <site>.pre-<old client version>. A site whose
+// new capture fails or cannot be fully recorded keeps its previous capture and
+// baseline. Baselines of other trunks keep the previous capture's identity, so
+// the corpus check re-records them (staleBaselines).
+export async function recaptureCorpus(args, { capture = loopCapture, record = recordArgs => replayCorpus('record', recordArgs), trunk = trunkBaseline } = {}) {
+  if (!args.corpus || !args['blocks-engine'] || !args.sites) throw new Error('usage: corpus.mjs recapture --corpus <dir> --sites a,b --blocks-engine <trunk checkout> [--importer-source <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--out <dir>] [--wp-version <version>]');
+  const corpus = path.resolve(args.corpus);
+  const known = json(path.join(here, 'sites.json'));
+  const sites = args.sites.split(',');
+  if (sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown site selection');
+  const client = json(path.join(here, 'compare-client.json'));
+  const wordpress = useWordPress(args['wp-version']);
+  const pkg = await capture.package();
+  const current = args.baseline ? { baseline: path.resolve(args.baseline), cleanup: () => {} } : await trunk(args);
+  try {
+    return { wordpress, ...await recaptureSites(args, { corpus, known, sites, client, pkg, capture, record, baseline: current.baseline, zip: current.zip }) };
+  } finally {
+    current.cleanup();
+  }
+}
+
+async function recaptureSites(args, { corpus, known, sites, client, pkg, capture, record, baseline, zip }) {
+  fs.mkdirSync(baseline, { recursive: true });
+  const expectedPath = site => path.join(baseline, `${site}.json`);
+  const recordArgs = { ...args, baseline, ...(zip ? { 'ssi-zip': zip } : {}) };
+  const results = [];
+  for (const site of sites) {
+    const siteDir = path.join(corpus, site), old = path.join(siteDir, 'capture');
+    const receipt = readJson(path.join(old, 'capture-receipt.json'));
+    const before = readJson(expectedPath(site));
+    const result = { site, url: known[site].url, baseline, old_client: fs.existsSync(old) ? clientVersion(old) : null, new_client: null, before: baselineScore(before), after: null };
+    results.push(result);
+    // Already captured by this release with these options: nothing to refresh.
+    if (receipt?.producer?.package === pkg && Object.entries(client.capture_options).every(([k, v]) => receipt.captureOptions?.[k] === v)) {
+      Object.assign(result, { status: 'current', new_client: result.old_client, after: result.before });
+      continue;
+    }
+    const scratch = fs.mkdtempSync(path.join(corpus, `.recapture-${site}-`));
+    const previous = path.join(corpus, `${site}.pre-${result.old_client || 'none'}`);
+    const baselineText = fs.existsSync(expectedPath(site)) ? fs.readFileSync(expectedPath(site), 'utf8') : null;
+    let moved = false, created = false;
+    try {
+      if (fs.existsSync(siteDir) && fs.existsSync(previous)) throw new Error(`${previous} already exists`);
+      const kept = await capture.run(pkg, known[site].url, path.join(scratch, 'capture'));
+      if (!fs.existsSync(path.join(kept, 'capture-receipt.json'))) throw new Error(`the capture client kept no capture for ${known[site].url}`);
+      result.new_client = clientVersion(kept);
+      // The new site directory: the new capture, and the previous directory's other files.
+      if (fs.existsSync(siteDir)) { fs.renameSync(siteDir, previous); moved = true; }
+      fs.mkdirSync(siteDir, { recursive: true }); created = true;
+      if (moved) for (const entry of fs.readdirSync(previous)) if (entry !== 'capture') fs.cpSync(path.join(previous, entry), path.join(siteDir, entry), { recursive: true });
+      fs.renameSync(kept, path.join(siteDir, 'capture'));
+      const recorded = await record({ ...recordArgs, sites: site, jobs: '1' });
+      const measured = recorded.sites?.find(s => s.site === site);
+      const written = fs.existsSync(expectedPath(site)) ? fs.readFileSync(expectedPath(site), 'utf8') : null;
+      if (!measured || measured.unmeasured.length || written === null || written === baselineText) throw new Error(`record could not measure the new capture: ${(measured?.unmeasured ?? recorded.unmeasured ?? ['no result']).join('; ') || 'no baseline written'}`);
+      Object.assign(result, { status: 'recaptured', previous: moved ? previous : null, after: baselineScore(JSON.parse(written)) });
+    } catch (error) {
+      // Keep the previous capture and baseline.
+      if (created) fs.rmSync(siteDir, { recursive: true, force: true });
+      if (moved) fs.renameSync(previous, siteDir);
+      if (baselineText === null) fs.rmSync(expectedPath(site), { force: true });
+      else fs.writeFileSync(expectedPath(site), baselineText);
+      Object.assign(result, { status: 'failed', error: error.message, after: result.before });
+    } finally {
+      // The capture log stays under --out; the scratch capture is otherwise dropped.
+      if (args.out) fs.cpSync(scratch, path.join(path.resolve(args.out), `recapture-${site}`), { recursive: true });
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+  return { client_package: pkg, sites: results, failed: results.some(r => r.status === 'failed') };
+}
+
+async function main() {
+  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat', 'wp-version'].map(k => [k, { type: 'string' }])) });
+  if (positionals[0] === 'tools') throw new Error('Use gates/tools.mjs for tools replay');
+  if (positionals[0] === 'recapture') {
+    const result = await recaptureCorpus(args);
+    console.log(JSON.stringify(result));
+    process.exitCode = result.failed ? 1 : 0;
+    return;
+  }
+  const result = await replayCorpus(positionals[0], args);
+  console.log(JSON.stringify(result));
+  process.exitCode = result.regressed || result.sites.some(s => s.unmeasured.length) ? 1 : 0;
+}
+if (isEntry(import.meta.url)) main().catch(error => {
+  console.log(JSON.stringify({ sites: [], regressed: false, unmeasured: [error.message] }));
+  process.exitCode = 1;
+});

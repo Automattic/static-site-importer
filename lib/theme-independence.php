@@ -3,7 +3,7 @@
  * Theme-independence outcome collector.
  *
  * Execute inside the imported WordPress runtime; return JSON, not rendered
- * output. The caller (see docs/existing-runtime-acceptance.md, "Theme
+ * output. The caller (see docs/lab/existing-runtime-acceptance.md, "Theme
  * independence evidence") owns transport, exactly as for
  * lib/outcome-inventory.php. The snapshot records every fact #2430 assigns to
  * a native WordPress owner — content, routes, redirects, menus, media, site
@@ -38,8 +38,8 @@ if ( ! function_exists( 'ssi_theme_owner_snapshot' ) ) {
 			if ( '' === (string) $permalink ) {
 				throw new RuntimeException( esc_html( "Post {$post->ID} has no permalink to snapshot." ) );
 			}
-			// Every meta row is an owner surface: route SEO fields (Jetpack SEO
-			// title/description), featured image binding and import provenance
+			// Every meta row is an owner surface: route SEO fields,
+			// featured image binding and import provenance
 			// all live here. A theme-owned override cannot dodge the snapshot.
 			$pages[] = array(
 				'id'      => (int) $post->ID,

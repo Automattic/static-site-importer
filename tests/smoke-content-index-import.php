@@ -22,8 +22,9 @@ if ( is_string( $ssi_engine_root ) && '' !== $ssi_engine_root ) {
 }
 require_once __DIR__ . '/fixtures/direct-import-harness.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-index.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-redirection-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/redirection/class-static-site-importer-redirection-materializer.php';
 class WP {
+	public string $matched_rule = '';
 	public function parse_request() {}
 	public function query_posts() {}
 	public function handle_404() {}
@@ -73,6 +74,8 @@ try {
 	);
 	$travel = $stamped['website/search/label/Travel.html']['metadata'] ?? array();
 	$assert( array( 'term_archive' => array( 'name' => 'Travel' ) ) === ( $travel['declared_content'] ?? null ) && '/search/label/travel' === ( $travel['route_path'] ?? null ) && ! isset( $travel['post_type'] ), 'Label listings declare their term on a canonical route: ' . json_encode( $travel ) );
+	$food = $stamped[ 'website/' . $food_path ]['metadata'] ?? array();
+	$assert( array( 'term_archive' => array( 'name' => 'Food', 'generated' => true ) ) === ( $food['declared_content'] ?? null ), 'A generated label listing declares itself generated: ' . json_encode( $food ) );
 	$aliases = array_column( $extracted['aliases'], 'to', 'from' );
 	$assert( 'search/label/Travel.html' === ( $aliases['search/label/Travel'] ?? null ) && ! isset( $aliases['2025/01/post-0.html'] ), 'Index redirects become aliases; self-redirects drop: ' . json_encode( $aliases ) );
 
@@ -93,6 +96,27 @@ try {
 		$declared = $title_result['artifact']['files'][0]['metadata']['declared_content'];
 		$assert( array_merge( array( 'slug' => 'post' ), $expected ) === $declared, 'Declared title (' . $case . '): ' . json_encode( $declared ) );
 	}
+
+	// A product's `author` is its store vendor (Shopify exports one per
+	// product), not a byline: the product document declares no author, while
+	// an ordinary page keeps its author.
+	$vendor_index  = array(
+		'schema'   => 'data-liberation-agent/content-index/v1',
+		'posts'    => array(
+			array( 'kind' => 'page', 'path' => '/products/hat/index.html', 'permalink' => 'https://shop.example/products/hat', 'slug' => 'hat', 'title' => 'Hat', 'author' => 'Vendor Co' ),
+			array( 'kind' => 'page', 'path' => '/about/index.html', 'permalink' => 'https://shop.example/about', 'slug' => 'about', 'title' => 'About', 'author' => 'Ada' ),
+		),
+		'products' => array( array( 'name' => 'Hat', 'slug' => 'hat', 'regular_price' => '10.00', 'source_route' => '/products/hat', 'source_path' => '/products/hat/index.html' ) ),
+	);
+	$vendor_result = Static_Site_Importer_Content_Index::extract( array( 'files' => array(
+		array( 'path' => 'website/products/hat/index.html', 'content' => '<h1>Hat</h1>' ),
+		array( 'path' => 'website/about/index.html', 'content' => '<h1>About</h1>' ),
+		array( 'path' => 'website/content-index.json', 'content' => json_encode( $vendor_index ) ),
+	) ) );
+	$vendor_files  = array_column( $vendor_result['artifact']['files'], null, 'path' );
+	$hat_declared  = $vendor_files['website/products/hat/index.html']['metadata']['declared_content'] ?? array();
+	$assert( ! isset( $hat_declared['author'] ) && 'Hat' === ( $hat_declared['title'] ?? null ), 'A product document declares no vendor author: ' . json_encode( $hat_declared ) );
+	$assert( 'Ada' === ( $vendor_files['website/about/index.html']['metadata']['declared_content']['author'] ?? null ), 'A non-product page keeps its declared author.' );
 
 	// Artifacts without a content index pass through unchanged, and a
 	// differently shaped content-index.json is an ordinary asset.
@@ -279,8 +303,7 @@ try {
 		'Travel' => 'travel',
 		'Food'   => 'food',
 	) as $label => $slug ) {
-		$link = 'https://native.test/tag/' . $slug . '/';
-		$assert( $link === ( $routes[ '/search/label/' . $label ] ?? null ) && $link === ( $routes[ '/search/label/' . $slug ] ?? null ), 'Label URL redirects to its term: ' . $label . ' ' . json_encode( $routes ) );
+		$assert( ! isset( $routes[ '/search/label/' . $label ] ) && ! isset( $routes[ '/search/label/' . $slug ] ), 'Labels keep their native term archives without claiming WordPress search URLs: ' . $label );
 	}
 	// Non-Latin archive segments must fall back to distinct derived page routes.
 	$archive_files = array( $files[0] );

@@ -1,0 +1,162 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
+import { wordpressVersion } from './studio.mjs';
+
+export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`; }
+
+// Cook promotes only when, where the predicates run this repository's code,
+// the defect is gone from every acceptance cell; CI runs the repository's own
+// checks on the pull request. The gate runs from the root of Cook's worktree, on whichever
+// runner Cook places it. Everything it reads beyond that worktree is a declared
+// Cook gate input (Homeboy `--gate-input`): a content-addressed snapshot that
+// Homeboy ships to the runner and names by environment variable, so the gate
+// carries no machine-local path.
+//   IMPORT_LOOP_GATE     this gate script
+//   IMPORT_LOOP_TOOLS    lab/, tools/ and lib/ plus the Playwright packages its scripts import
+//   IMPORT_LOOP_CAPTURE  the captured source site
+//   IMPORT_LOOP_PAGES    the inlined route pages acceptance cells check
+//   IMPORT_LOOP_SSI_ZIP  the Static Site Importer release zip
+//   IMPORT_LOOP_STUDIO_CLI  the Studio CLI install the pass pinned (tools.sh); the
+//                        gate's sites are Studio sites (studio.sh)
+//   IMPORT_LOOP_BASE     the pass's evaluation at trunk: acceptance's base side
+//   IMPORT_LOOP_TRANSFORMER  the pass's trunk transformer
+//   IMPORT_LOOP_BASE_PLUGINS the plugin versions the pass's import materialized,
+//                        which every re-import pins (gates/reimport.sh)
+export function cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer }) {
+  const gateTools = path.join(args.work, 'gate-tools');
+  function stageTools() {
+    stageGateTools(path.join(here, '..', '..'), gateTools);
+  }
+
+  // Cook lists every file of a directory's evidence in the provider prompt, and a
+  // capture's hundreds of entries overflow the provider's argument. A directory
+  // reaches the agent as one archive instead, built once per pass.
+  const archives = new Map();
+  function evidenceFile(source, id) {
+    if (!fs.statSync(source).isDirectory()) return source;
+    if (!archives.has(id)) archives.set(id, evidenceArchive(source, path.join(args.work, 'evidence', `${id}.tgz`)));
+    return archives.get(id);
+  }
+
+  // What a Cook needs to see a pixel finding: the pass's own compare artifacts for
+  // each of the finding's cells (the reference screenshot, the import's, and their
+  // diff) with the route's exported source page. The whole capture is usually
+  // over the evidence limit, which left Cooks with region coordinates alone.
+  function pixelEvidence(item) {
+    const report = path.join(path.dirname(path.resolve(args.findings)), 'parity-capture', 'compare', 'materialization', 'report.json');
+    if (!item.cells.length || !fs.existsSync(report)) return null;
+    const dir = path.join(args.work, 'pixel-evidence', item.signature);
+    fs.rmSync(dir, { recursive: true, force: true });
+    for (const score of JSON.parse(fs.readFileSync(report, 'utf8')).scores || []) {
+      if (!item.cells.some((cell) => cell.route === score.route && (cell.width == null || cell.width === score.viewport))) continue;
+      const diff = (score.notes || []).map((note) => String(note).match(/pixel evidence → (\S+)/)?.[1]).find((file) => file && fs.existsSync(file));
+      if (!diff) continue;
+      const cell = path.join(dir, `${score.route.replace(/^\/|\/$/g, '').replace(/\//g, '-') || 'home'}@${score.viewport}`, `${score.profile}-${score.state}`);
+      fs.mkdirSync(cell, { recursive: true });
+      for (const file of ['source.png', 'liberated.png', 'diff.png']) if (fs.existsSync(path.join(path.dirname(diff), file))) fs.copyFileSync(path.join(path.dirname(diff), file), path.join(cell, file));
+      const page = routeDocument(path.join(reimport.capture, 'website'), score.route);
+      if (fs.existsSync(page)) fs.copyFileSync(page, path.join(path.dirname(cell), 'source.html'));
+    }
+    return fs.existsSync(dir) ? dir : null;
+  }
+
+  function acceptanceGate(item, repo) {
+    const gate = path.join(args.work, `${item.signature}.accept.sh`);
+    const checked = repo.candidate && item.cells.length;
+    const importer = repo.candidate?.slot === 'importer';
+    const client = repo.candidate?.slot === 'client';
+    // Contracts CI runs that the repository's verify command does not.
+    const contracts = repo.contracts ? `"$tools"/${quote(repo.contracts)}` : null;
+    const reimportLine = (transformer, site) => `SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/reimport.sh" ${transformer} "$IMPORT_LOOP_CAPTURE" ${site}`;
+    fs.writeFileSync(gate, [
+      '#!/usr/bin/env bash',
+      'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; failed=0; scratch=$(mktemp -d); site="$scratch/site"; base_site="$scratch/base-site"',
+      // Every site the gate makes runs the pass's WordPress version (studio.sh).
+      `export IMPORT_LOOP_WP_VERSION=${quote(reimport.wordpress || wordpressVersion())}`,
+      // The gate's sites are Studio sites, made with the Studio CLI the pass pinned.
+      // Cook hands it over sealed read-only, and Studio copies its bundled SQLite
+      // plugin into each site with the source's modes, then replaces that copy on
+      // the next start or import: from a sealed install the replacement fails with
+      // EACCES. The gate runs a writable copy of the install instead.
+      ...(checked || contracts ? [
+        'cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli" && chmod -R u+w "$scratch/studio-cli" || exit 1',
+        'export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"',
+      ] : []),
+      // Hydrated inputs arrive read-only and the site copies them with their modes:
+      // cleanup makes the scratch writable first, so its errors never bury the
+      // acceptance verdict at the end of the gate output (or leak the scratch).
+      `trap 'for s in "$site" "$base_site"; do [ -d "$s" ] && bash "$tools/studio.sh" site delete --path "$s" --no-files >/dev/null 2>&1; done; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT`,
+      // One line per phase, so a gate report shows where its time went.
+      'phase() { echo "import-loop-gate phase=$1 seconds=$((SECONDS - mark))"; mark=$SECONDS; }; mark=$SECONDS',
+      ...(contracts ? [`bash ${contracts} || exit 1; phase contracts`] : []),
+      checked
+        ? `# Acceptance for ${item.issue_url}: the ${item.check} finding drops on the whole re-import, nothing else regresses.`
+        : `# ${item.issue_url}: the predicates do not run ${item.repo} code; the next pass's import checks this fix.`,
+      // The candidate as it would ship: Cook's worktree (committed or not, via a
+      // private index) merged onto the pass's trunk, against that trunk's
+      // evaluation (IMPORT_LOOP_BASE), measured once by the pass.
+      ...(checked ? [
+        'index="$scratch/index"; cp "$(git rev-parse --git-path index)" "$index"; GIT_INDEX_FILE="$index" git add -A || exit 1',
+        // A staged merge (MERGE_HEAD, e.g. trunk merged to resolve a conflict) ships as a merge.
+        'parents=(-p HEAD); while read -r merged; do parents+=(-p "$merged"); done < <(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null)',
+        'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
+        // A candidate that ships the pass's trunk unchanged (Cook's repro check of
+        // its base) is the import the pass already evaluated (IMPORT_LOOP_BASE):
+        // acceptance compares it with itself and cannot pass. That verdict needs
+        // no re-import, which costs every Cook about a quarter hour.
+        `if git diff --quiet ${quote(bases[item.repo])} "$candidate" -- ${repo.candidate.paths.map(quote).join(' ')}; then echo "import-loop-gate: the candidate ships trunk ${bases[item.repo].slice(0, 8)} unchanged; its acceptance is this pass's evaluation of trunk, which still has the finding"; phase trunk_unchanged; exit 1; fi`,
+        `bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')} || exit 1; phase merge_onto_base`,
+        client
+          ? `url=$(SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/client-candidate.sh" "$scratch/merged" ${quote(result.url)} "$IMPORT_LOOP_CAPTURE" "$scratch/capture" "$IMPORT_LOOP_TRANSFORMER/php-transformer" "$site") || exit 1; url=$(tail -n1 <<<"$url"); phase capture_reimport`
+          : importer
+            ? `url=$(SSI_SOURCE="$scratch/merged" ${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$site"')}) || exit 1; url=$(tail -n1 <<<"$url"); phase reimport`
+            : `url=$(${reimportLine(`"$scratch/merged/${repo.candidate.paths[0]}"`, '"$site"')}) || exit 1; url=$(tail -n1 <<<"$url"); phase reimport`,
+        // Pixel scores compare only on one host (#3788): on another host than
+        // the pass's evaluation, trunk is re-imported and measured here too.
+        `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase base_reimport; fi`,
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(item.cells.map(({ route, width }) => ({ route, width }))))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+      ] : []),
+      'exit $failed',
+    ].join('\n') + '\n');
+    // Site findings render no route page: the input directory still exists.
+    fs.mkdirSync(path.join(args.work, 'pages'), { recursive: true });
+    const inputs = [
+      { id: 'acceptance-gate', source: gate, env: 'IMPORT_LOOP_GATE' },
+      { id: 'import-loop-tools', source: gateTools, env: 'IMPORT_LOOP_TOOLS' },
+      ...(checked || contracts ? [{ id: 'studio-cli', source: studioInstall, env: 'IMPORT_LOOP_STUDIO_CLI' }] : []),
+      ...(checked ? [
+        { id: 'capture', source: reimport.capture, env: 'IMPORT_LOOP_CAPTURE' },
+        { id: 'pages', source: path.join(args.work, 'pages'), env: 'IMPORT_LOOP_PAGES' },
+        { id: 'ssi-zip', source: reimport.ssi_zip, env: 'IMPORT_LOOP_SSI_ZIP' },
+        { id: 'base', source: path.resolve(args.findings), env: 'IMPORT_LOOP_BASE' },
+        { id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' },
+        ...(reimport.plugins ? [{ id: 'base-plugins', source: reimport.plugins, env: 'IMPORT_LOOP_BASE_PLUGINS' }] : []),
+      ] : []),
+    ];
+    // Prompts stay free of machine-local paths. Cook's gates receive the inputs
+    // as gate inputs; the agent receives the same files as provider evidence
+    // under the same ids, so it can run the whole-site check itself. The Studio
+    // CLI install is over the evidence limit: the agent installs the same
+    // release (the prompt names it).
+    const pixels = checked ? pixelEvidence(item) : null;
+    const evidence = [...inputs.filter(({ id }) => id !== 'studio-cli'), ...(pixels ? [{ id: 'pixel-evidence', source: pixels }] : [])]
+      .map(({ id, source }) => ({ id, source: evidenceFile(source, id === 'pixel-evidence' ? `pixel-evidence-${item.signature}` : id) }));
+    return {
+      // The gate is whole-site acceptance alone. The repository's own suite is
+      // GitHub CI's job: it runs on every pull request, triage refutes a head
+      // whose CI fails, and the next Cook receives those failures. On the Lab it
+      // took about half the CPU and caught 20 of 244 candidates, each of which
+      // CI catches one pass later. A heartbeat runs for as long as acceptance
+      // does, so a long acceptance never meets Cook's no-output limit. It is a
+      // repro gate: it fails on the Cook's base (the site has the defect) and
+      // passes on a fix, so a candidate that is still red retries with that
+      // failure instead of being excused as inherited from the base.
+      repro: `acceptance=$(mktemp); bash "$IMPORT_LOOP_GATE" >"$acceptance" 2>&1 & gate=$!; (while kill -0 $gate 2>/dev/null; do sleep 60; echo "import-loop-gate acceptance running"; done) & wait $gate; accept=$?; cat "$acceptance"; grep "^import-loop-gate phase=" "$acceptance"; rm -f "$acceptance"; echo "import-loop-gate acceptance_exit=$accept"; [ $accept -eq 0 ]`,
+      gate_inputs: inputs.map((input) => JSON.stringify(input)),
+      provider_evidence: evidence.map((input) => JSON.stringify(input)),
+      pixel_evidence: evidence.some((e) => e.id === 'pixel-evidence'),
+    };
+  }
+  return { stageTools, acceptanceGate };
+}

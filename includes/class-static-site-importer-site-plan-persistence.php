@@ -9,9 +9,41 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
+if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-document-type-classifier.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Editorial_Entity_Materializer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-editorial-entity-materializer.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Template_Writer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-template-writer.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Asset_Publication' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-asset-publication.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Receipt' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-site-plan-receipt.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Route_Document_Metadata' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-document-metadata.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Route_Head_Metadata' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-head-metadata.php';
+}
+
+if ( ! class_exists( 'Static_Site_Importer_Media_Library_Materializer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-media-library-materializer.php';
+}
+
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
 require_once __DIR__ . '/class-static-site-importer-consent-banner.php';
-require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-published-file-mode.php';
 
@@ -34,6 +66,9 @@ if ( ! class_exists( 'Static_Site_Importer_Capture_Evidence' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Internal_Link_Runtime' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-internal-link-runtime.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Route_Link_Rewriter' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-route-link-rewriter.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Source_Route' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-source-route.php';
 }
@@ -49,23 +84,36 @@ if ( ! class_exists( 'Static_Site_Importer_Site_Language' ) ) {
 
 /** Writes posts, files, overlays, and journals for a prepared plan. */
 final class Static_Site_Importer_Site_Plan_Persistence {
-	private const RECONCILIATION_META_KEY          = '_static_site_importer_reconciliation_identity';
-	private const PRODUCER_RECONCILIATION_META_KEY = '_blocks_engine_reconciliation_identity';
-	private const PANEL_SNAPSHOTS                  = array( 'data-blocks-engine-capture-dialog-panel-state', 'data-blocks-engine-capture-existing-panel' );
-	private const PANEL_JSON_FLAGS                 = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
-	// Blocks Engine generators whose blocks carry captured panels.
-	public const PANEL_BLOCK_TYPES = array( 'authored-button', 'layout-shell', 'accessible-link' );
-	private const ROUTE_PATTERNS   = array(
-		'/(\b(?:href|action|data-[a-z0-9_-]*url)\s*=\s*["\'])([^"\']+)(["\'])/i',
-		'/(\b(?:href|action|data-[a-z0-9_-]*url)\s*=\s*\\\\")([^"\\\\]*)(\\\\")/i',
-		'/(\b(?:href|action|data-[a-z0-9_-]*url)\s*=\s*\\\\u0022)(.*?)(\\\\u0022)/i',
-		'/(\b(?:href|action|data-[a-z0-9_-]*url)\s*=\s*\\\\u005cu0022)(.*?)(\\\\u005cu0022)/i',
-		'/("(?:url|href|action)"\s*:\s*")((?:[^"\\\\]|\\\\.)*)(")/i',
-		'/(\'(?:url|href|action)\'\s*:\s*\')([^\']+)(\')/i',
-	);
+	public const RECONCILIATION_META_KEY          = '_static_site_importer_reconciliation_identity';
+	public const PRODUCER_RECONCILIATION_META_KEY = '_blocks_engine_reconciliation_identity';
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	public static function materialize_prepared( array $prepared ): array {
+	/**
+	 * Materialize a fully canonical v2 plan. Compilation and plan validation belong to Blocks Engine.
+	 *
+	 * @param array<string,mixed> $plan Canonical v2 plan.
+	 * @param array<string,mixed> $args Materialization options.
+	 * @return array<string,mixed> Receipt.
+	 */
+	public static function materialize( array $plan, array $args = array() ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
+		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
+		if ( 'prepared' !== ( $prepared['status'] ?? '' ) ) {
+			return $prepared['receipt'];
+		}
+		return self::materialize_prepared( $prepared );
+	}
+
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	public static function materialize_prepared( array $prepared, bool $projects_manifest = false ): array {
+		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
+		}
 		if ( ! defined( 'WP_IMPORTING' ) ) {
 			define( 'WP_IMPORTING', true );
 		}
@@ -73,9 +121,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		wp_defer_comment_counting( true );
 		try {
 			do_action( 'import_start' );
+			$template_plan = $prepared['plan'] ?? array();
+			// Register templates for the classified types that will be written.
+			$template_plan['pages'] = $prepared['ordered_pages'] ?? array();
 			return Static_Site_Importer_Planned_Page_Templates::during(
-				$prepared['plan'] ?? null,
-				static fn(): array => self::materialize_prepared_state( $prepared )
+				$template_plan,
+				static fn(): array => self::materialize_prepared_state( $prepared, $projects_manifest )
 			);
 		} finally {
 			wp_defer_term_counting( false );
@@ -84,9 +135,47 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 	}
 
-	/** @param array<string,mixed> $prepared @return array<string,mixed> */
-	private static function materialize_prepared_state( array $prepared ): array {
-		if ( 'prepared' !== ( $prepared['status'] ?? '' ) || ! isset( $prepared['plan'] ) || ! is_array( $prepared['plan'] ) || ! Static_Site_Importer_Site_Plan_Receipt::valid_receipt_instance_id( $prepared['receipt_instance_id'] ?? null ) ) {
+	/**
+	 * @param array<string,mixed> $prepared          Prepared plan state.
+	 * @param bool                $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed>
+	 */
+	private static function materialize_prepared_state( array $prepared, bool $projects_manifest = false ): array {
+		$state   = $prepared;
+		$package = array();
+		$receipt = self::bootstrap_materialization( $state, $package );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$receipt = self::materialize_entities_and_pages( $state );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$receipt = self::reconcile_materialized_routes( $state );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$destination = array();
+		$receipt     = self::write_files_and_overlays( $state, $package, $destination );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		$receipt = self::activate_materialized_theme( $state, $destination );
+		if ( null !== $receipt ) {
+			return $receipt;
+		}
+		return self::finalize_materialization( $state, $projects_manifest );
+	}
+
+	/**
+	 * Admit and bind the plan, then install any runtime package needed for editor admission.
+	 *
+	 * @param array<array-key,mixed> $state Prepared state, updated in place for later phases.
+	 * @param array<string,mixed>    $package Runtime package output for the theme file phase.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function bootstrap_materialization( array &$state, array &$package ): ?array {
+		if ( 'prepared' !== ( $state['status'] ?? '' ) || ! isset( $state['plan'] ) || ! is_array( $state['plan'] ) || ! Static_Site_Importer_Site_Plan_Receipt::valid_receipt_instance_id( $state['receipt_instance_id'] ?? null ) ) {
 			return Static_Site_Importer_Site_Plan_Receipt::receipt(
 				'rejected',
 				array(
@@ -108,7 +197,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				)
 			);
 		}
-		$state = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $prepared );
+		$state = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $state );
 		if ( 'prepared' !== ( $state['status'] ?? '' ) ) {
 			return $state['receipt'];
 		}
@@ -180,7 +269,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		// The final plan is now loaded, including any media-library rebind.
 		// Reuse bootstrap coverage across all writes and the final invariant.
-		$state['runtime_asset_tokens'] = self::template_asset_tokens( $state['plan'] );
+		$state['runtime_asset_tokens'] = Static_Site_Importer_Template_Writer::template_asset_tokens( $state['plan'] );
 		require_once __DIR__ . '/class-static-site-importer-media-library-materializer.php';
 		// Theme-owned capture records (fonts) are verified against the exact
 		// declared write bytes before any theme file materializes.
@@ -211,7 +300,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				if ( ! isset( $package['files'][ $write['target_path'] ] ) ) {
 					continue;
 				}
-				self::journal_file( $state, $state['theme_dir'] . '/' . $write['target_path'] );
+				Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $write['target_path'] );
 				$result = self::write_file( $state['theme_dir'], $write, $state['payload_reader'], null, $state['runtime_asset_tokens'] );
 				if ( is_wp_error( $result ) ) {
 					return self::failed_receipt_from_error( $state, $result );
@@ -229,10 +318,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$state['failure_reason'] = $error->getMessage();
 			return is_array( $runtime_payload ) || ! empty( $resolutions ) ? self::failed_receipt( $state, $error->getMessage() ) : Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state );
 		}
-		$args                  = $state['args'];
-		$font_overlay          = $state['font_overlay'];
-		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
+		return null;
+	}
 
+	/**
+	 * Resolve handoffs and authors before persisting the pages they affect.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function materialize_entities_and_pages( array &$state ): ?array {
+		$args                          = $state['args'];
 		$state['source_route_aliases'] = Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths(
 			isset( $args['source_route_aliases'] ) && is_array( $args['source_route_aliases'] ) ? $args['source_route_aliases'] : array(),
 			array_values(
@@ -264,7 +360,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( is_wp_error( $handoffs ) ) {
 			return self::failed_receipt_from_error( $state, $handoffs );
 		}
-		$authors = self::materialize_author_entities( $state );
+		$authors = Static_Site_Importer_Editorial_Entity_Materializer::materialize_author_entities( $state );
 		if ( is_wp_error( $authors ) ) {
 			return self::failed_receipt_from_error( $state, $authors );
 		}
@@ -287,8 +383,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( ! empty( $page['skip_materialization'] ) ) {
 				continue;
 			}
-			self::journal_post( $state, $page );
-			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ) );
+			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
+			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
 				return self::failed_receipt( $state, $post->get_error_code() );
 			}
@@ -363,23 +459,34 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$persisted_content = function_exists( 'get_post_field' ) ? get_post_field( 'post_content', $post ) : null;
 			self::complete_entity_bindings( $state, (string) $page['source_path'], is_string( $persisted_content ) ? $persisted_content : '', array( 'post_id' => $post ) );
 		}
-		$comments = self::materialize_comment_entities( $state );
+		return null;
+	}
+
+	/**
+	 * Apply post-dependent entities and reconcile front-page settings and route links.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function reconcile_materialized_routes( array &$state ): ?array {
+		$args     = $state['args'];
+		$comments = Static_Site_Importer_Editorial_Entity_Materializer::materialize_comment_entities( $state );
 		if ( is_wp_error( $comments ) ) {
 			return self::failed_receipt_from_error( $state, $comments );
 		}
 		$state['applied']['comment_entities'] = $comments;
-		$taxonomy_entities                    = self::materialize_taxonomy_entities( $state );
+		$taxonomy_entities                    = Static_Site_Importer_Editorial_Entity_Materializer::materialize_taxonomy_entities( $state );
 		if ( is_wp_error( $taxonomy_entities ) ) {
 			return self::failed_receipt_from_error( $state, $taxonomy_entities );
 		}
 		$state['applied']['taxonomy_entities'] = $taxonomy_entities;
-		$term_references                       = self::resolve_term_references( $state );
+		$term_references                       = Static_Site_Importer_Editorial_Entity_Materializer::resolve_term_references( $state );
 		if ( is_wp_error( $term_references ) ) {
 			return self::failed_receipt_from_error( $state, $term_references );
 		}
 		// Reading settings determine the front-page permalink before links are stored.
 		if ( ! empty( $args['activate'] ) ) {
-			self::journal_runtime( $state );
+			Static_Site_Importer_Persistence_Journal::journal_runtime( $state );
 			foreach ( $state['resolved']['operations'] as $operation ) {
 				if ( 'site_reading' !== $operation['kind'] ) {
 					continue;
@@ -404,9 +511,26 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( ! self::keep_page_routes_reachable( $state ) ) {
 			return self::failed_receipt( $state, 'rewrite_base_not_applied' );
 		}
+		return null;
+	}
 
-		self::prune_replaced_product_photos( $state );
-		self::append_handoff_template_aliases( $state );
+	/**
+	 * Write the final theme projection, apply overlays, and publish media and route metadata.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<string,mixed>    $package Runtime package, if installed during bootstrap.
+	 * @param array<array-key,mixed> $destination Effective destination output for activation.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function write_files_and_overlays( array &$state, array $package, array &$destination ): ?array {
+		$args                  = $state['args'];
+		$font_overlay          = $state['font_overlay'];
+		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
+		$prune                 = Static_Site_Importer_Entity_Materializer_Registry::operation( 'prune_replaced_assets' );
+		if ( null !== $prune ) {
+			$prune( $state );
+		}
+		Static_Site_Importer_Template_Writer::append_handoff_template_aliases( $state );
 		$short_write_attempt = 0;
 		// A prepared state from before this boundary existed described a
 		// generated theme, which owns its directory and may activate.
@@ -429,8 +553,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				continue;
 			}
 			$path        = $state['theme_dir'] . '/' . $write['target_path'];
-			$publication = self::asset_publication_receipt( $destination, $state['theme_dir'], (string) ( $state['theme']['uri'] ?? '' ), (string) ( $write['kind'] ?? '' ) );
-			self::journal_file( $state, $path );
+			$publication = Static_Site_Importer_Asset_Publication::asset_publication_receipt( $destination, $state['theme_dir'], (string) ( $state['theme']['uri'] ?? '' ), (string) ( $write['kind'] ?? '' ) );
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
 			if ( isset( $state['composed_theme_writes'][ $path ] ) && is_file( $path ) && self::file_hash( $path ) === hash( 'sha256', $state['composed_theme_writes'][ $path ] ) ) {
 				$state['applied']['files'][] = self::canonical_file_receipt( $path, $write ) + array( 'publication' => $publication );
 				continue;
@@ -459,7 +583,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$state['applied']['files'][] = $result + array( 'publication' => $publication );
 		}
-		self::complete_template_part_entity_bindings( $state );
+		Static_Site_Importer_Template_Writer::complete_template_part_entity_bindings( $state );
 		$provider_layout_overlays = isset( $args['provider_layout_overlays'] ) && is_array( $args['provider_layout_overlays'] ) ? $args['provider_layout_overlays'] : array();
 		if ( ! empty( $provider_layout_overlays ) ) {
 			$provider_layout_materialization = self::apply_provider_layout_overlays( $state, $provider_layout_overlays );
@@ -468,7 +592,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$state['applied']['provider_layout_overlays'] = $provider_layout_materialization;
 		}
-		$publications = self::verify_asset_publications( $state );
+		$publications = Static_Site_Importer_Asset_Publication::verify_asset_publications( $state );
 		if ( is_wp_error( $publications ) ) {
 			return self::failed_receipt( $state, $publications->get_error_code() );
 		}
@@ -484,7 +608,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		// language are recorded on the imported post, never rendered.
 		$state['applied']['route_languages'] = Static_Site_Importer_Site_Language::materialize_route_languages( $state );
 		$state['applied']['media_library']   = $media_library;
-		$font_materialization                = self::apply_font_overlay( $state, $font_overlay );
+		$font_materialization                = Static_Site_Importer_Asset_Publication::apply_font_overlay( $state, $font_overlay );
 		if ( is_wp_error( $font_materialization ) ) {
 			return self::failed_receipt_from_error( $state, $font_materialization );
 		}
@@ -495,7 +619,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			return self::failed_receipt_from_error( $state, $internal_link_materialization );
 		}
 		$state['applied']['internal_links'] = $internal_link_materialization;
-		$svg_receipts                       = self::verify_svg_font_materialization( $state );
+		$svg_receipts                       = Static_Site_Importer_Asset_Publication::verify_svg_font_materialization( $state );
 		if ( is_wp_error( $svg_receipts ) ) {
 			return self::failed_receipt( $state, $svg_receipts->get_error_code() );
 		}
@@ -503,19 +627,30 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			return self::failed_receipt( $state, 'injected_font_verification_failure' );
 		}
 		if ( ! empty( $font_materialization['svg_receipts'] ) ) {
-			$publications = self::verify_asset_publications( $state );
+			$publications = Static_Site_Importer_Asset_Publication::verify_asset_publications( $state );
 			if ( is_wp_error( $publications ) ) {
 				return self::failed_receipt( $state, $publications->get_error_code() );
 			}
 		}
+		return null;
+	}
 
+	/**
+	 * Apply activation and site-wide settings only for a destination that permits it.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @param array<array-key,mixed> $destination Effective destination used for theme writes.
+	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
+	 */
+	private static function activate_materialized_theme( array &$state, array $destination ): ?array {
+		$args = $state['args'];
 		// Activation is a destination right, not a caller preference: an import
 		// into a theme the site already runs must never switch the active theme.
 		if ( ! empty( $args['activate'] ) && ! Static_Site_Importer_Import_Destination::permits_activation( $destination ) ) {
 			return self::failed_receipt( $state, 'destination_forbids_theme_activation' );
 		}
 		if ( ! empty( $args['activate'] ) ) {
-			self::journal_runtime( $state );
+			Static_Site_Importer_Persistence_Journal::journal_runtime( $state );
 			foreach ( $state['resolved']['operations'] as $operation ) {
 				if ( in_array( $operation['kind'], array( 'create_page', 'site_reading' ), true ) ) {
 					continue;
@@ -542,7 +677,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt_from_error( $state, $identity );
 			}
 			$state['applied']['site_identity']  = $identity;
-			$state['applied']['consent_banner'] = Static_Site_Importer_Consent_Banner::materialize( $state );
+			$materialize_consent                = Static_Site_Importer_Entity_Materializer_Registry::operation( 'materialize_consent_banner' );
+			$state['applied']['consent_banner'] = null !== $materialize_consent ? $materialize_consent( $state ) : array();
 			// Site identity: the source document language becomes the WPLANG
 			// owner through the core language-pack path. Never fails; a pack
 			// that cannot be installed keeps the site default and records an
@@ -557,24 +693,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 					return self::failed_receipt( $state, 'injected_after_use_smilies_failure' );
 				}
 			}
-			if ( ! isset( $args['disable_engagement_buttons'] ) || false !== (bool) $args['disable_engagement_buttons'] ) {
-				// Jetpack Sharing and Likes: an empty `show` list hides both everywhere
-				// (Jetpack substitutes its post/page default only when the key is missing),
-				// and `disabled_likes` is the site-wide Like toggle. Plain options, so no
-				// Jetpack dependency; other sharing settings are kept.
-				$jetpack_defaults = array(
-					'button_style'  => 'icon-text',
-					'sharing_label' => 'Share this:',
-					'open_links'    => 'same',
-					'custom'        => array(),
-				);
-				$stored_sharing   = get_option( 'sharing-options' );
-				$sharing_options  = is_array( $stored_sharing ) ? $stored_sharing : array();
-				$global           = is_array( $sharing_options['global'] ?? null ) ? $sharing_options['global'] : $jetpack_defaults;
-
-				$global['show']            = array();
-				$sharing_options['global'] = $global;
-				if ( ! self::write_option( 'sharing-options', $sharing_options ) || ! self::write_option( 'disabled_likes', 1 ) ) {
+			$disable_engagement = Static_Site_Importer_Entity_Materializer_Registry::operation( 'disable_engagement_buttons' );
+			if ( null !== $disable_engagement && ( ! isset( $args['disable_engagement_buttons'] ) || false !== (bool) $args['disable_engagement_buttons'] ) ) {
+				if ( ! $disable_engagement() ) {
 					return self::failed_receipt( $state, 'disable_engagement_buttons_not_applied' );
 				}
 				$state['applied']['runtime_policy']['disable_engagement_buttons'] = true;
@@ -590,7 +711,18 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
+		return null;
+	}
 
+	/**
+	 * Finish runtime policy and output checks before issuing the completed receipt.
+	 *
+	 * @param array<array-key,mixed> $state             Journaled materialization state.
+	 * @param bool                   $projects_manifest Whether the caller publishes the full manifest before commit.
+	 * @return array<string,mixed> Terminal receipt.
+	 */
+	private static function finalize_materialization( array &$state, bool $projects_manifest ): array {
+		$args = $state['args'];
 		$state['applied']['runtime_policy']['remove_default_content'] = ! empty( $args['remove_default_content'] )
 			? Static_Site_Importer_Default_Content::remove( $state['default_content'] )
 			: array(
@@ -628,414 +760,42 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( is_wp_error( $references ) ) {
 			return self::failed_receipt_from_error( $state, $references );
 		}
+		foreach ( self::build_host_theme_files( $state ) as $target ) {
+			$state['diagnostics'][] = array(
+				'reason_code' => 'theme_file_build_host_reference',
+				'severity'    => 'error',
+				'source_path' => $target,
+				'detail'      => 'Theme file ' . $target . ' references this site\'s own URL. Export rewrites URLs only in the database, so the theme would point back at the build host.',
+			);
+		}
+		// Receipt-only materialization has no public report projection. Record
+		// ownership without replacing a previous source-of-truth manifest.
+		if ( ! $projects_manifest && Static_Site_Importer_Import_Destination::GENERATED_THEME === ( $state['destination']['mode'] ?? '' ) && is_dir( $state['theme_dir'] ) ) {
+			$target = Static_Site_Importer_Import_Destination::MANIFEST_FILE;
+			$path   = $state['theme_dir'] . '/' . $target;
+			if ( ! self::safe_destination( $state['theme_dir'], $target ) || is_dir( $path ) ) {
+				return self::failed_receipt( $state, 'unsafe_destination_path' );
+			}
+			if ( ! file_exists( $path ) ) {
+				Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
+				$manifest = self::write_file(
+					$state['theme_dir'],
+					array(
+						'target_path' => $target,
+						'source_path' => $target,
+						'payload'     => array(
+							'encoding' => 'utf-8',
+							'data'     => wp_json_encode( array( 'schema' => Static_Site_Importer_Import_Destination::MANIFEST_SCHEMA ) ) . "\n",
+						),
+					)
+				);
+				if ( is_wp_error( $manifest ) ) {
+					return self::failed_receipt_from_error( $state, $manifest );
+				}
+			}
+		}
 		$state['deferred_media'] = Static_Site_Importer_Deferred_Media_Stage::register( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'completed', $state );
-	}
-
-	/** Persist captured comments in parent-first order, scoped to their source post. */
-	private static function materialize_comment_entities( array &$state ) {
-		$pending = $state['plan']['comment_entities'] ?? array();
-		$mapping = array();
-		$reports = array();
-		while ( $pending ) {
-			$progress = false;
-			foreach ( $pending as $key => $entity ) {
-				if ( ! is_array( $entity ) || ! is_string( $entity['source_path'] ?? null ) || ! is_string( $entity['source_id'] ?? null ) || '' === $entity['source_id'] || ! is_string( $entity['author_name'] ?? null ) || ! is_string( $entity['content'] ?? null ) || ! is_string( $entity['date'] ?? null ) || false === strtotime( $entity['date'] ) ) {
-					return new WP_Error( 'comment_entity_contract_invalid' );
-				}
-				$path    = $entity['source_path'];
-				$post_id = (int) ( $state['source_ids'][ $path ] ?? 0 );
-				if ( $post_id <= 0 ) {
-					return new WP_Error( 'comment_post_not_materialized' );
-				}
-				if ( isset( $mapping[ $path ][ $entity['source_id'] ] ) ) {
-					return new WP_Error( 'comment_entity_contract_invalid' );
-				}
-				$parent = $entity['parent_source_id'] ?? '';
-				if ( '' !== $parent && ! isset( $mapping[ $path ][ $parent ] ) ) {
-					continue;
-				}
-				$identity             = hash( 'sha256', self::source_origin_url( $state ) . "\n" . $path . "\n" . $entity['source_id'] );
-				$existing             = get_comments(
-					array(
-						'post_id'    => $post_id,
-						'status'     => 'all',
-						'meta_key'   => '_static_site_importer_source_comment',
-						'meta_value' => $identity,
-						'number'     => 1,
-					)
-				);
-				$comment_id           = is_array( $existing ) && isset( $existing[0] ) && $existing[0] instanceof WP_Comment ? (int) $existing[0]->comment_ID : 0;
-				$data                 = array(
-					'comment_post_ID'      => $post_id,
-					'comment_parent'       => $mapping[ $path ][ $parent ] ?? 0,
-					'comment_author'       => $entity['author_name'],
-					'comment_author_url'   => esc_url_raw( (string) ( $entity['author_url'] ?? '' ) ),
-					'comment_author_email' => '',
-					'comment_date_gmt'     => gmdate( 'Y-m-d H:i:s', (int) strtotime( $entity['date'] ) ),
-					'comment_content'      => wp_kses_post( $entity['content'] ),
-					'comment_approved'     => 1,
-					'comment_type'         => 'comment',
-					'user_id'              => 0,
-				);
-				$data['comment_date'] = get_date_from_gmt( $data['comment_date_gmt'] );
-				if ( $comment_id ) {
-					$state['rollback']['comments'][ $comment_id ] ??= array(
-						'comment' => get_comment( $comment_id, ARRAY_A ),
-						'avatar'  => get_comment_meta( $comment_id, '_static_site_importer_avatar_url', true ),
-					);
-					$result = wp_update_comment( wp_slash( array_merge( $data, array( 'comment_ID' => $comment_id ) ) ), true );
-				} else {
-					$result = wp_insert_comment( $data );
-					if ( $result ) {
-						$comment_id                                   = (int) $result;
-						$state['rollback']['comments'][ $comment_id ] = array( 'comment' => null );
-					}
-				}
-				if ( is_wp_error( $result ) || false === $result || $comment_id <= 0 ) {
-					return new WP_Error( 'comment_write_failed' );
-				}
-				$meta = array(
-					'_static_site_importer_source_comment' => $identity,
-					'_static_site_importer_avatar_url'     => esc_url_raw( (string) ( $entity['avatar_url'] ?? '' ) ),
-				);
-				foreach ( $meta as $meta_key => $value ) {
-					update_comment_meta( $comment_id, $meta_key, wp_slash( $value ) );
-					if ( get_comment_meta( $comment_id, $meta_key, true ) !== $value ) {
-						return new WP_Error( 'comment_metadata_write_failed' );
-					}
-				}
-				$mapping[ $path ][ $entity['source_id'] ] = $comment_id;
-				$reports[]                                = array(
-					'comment_id'  => $comment_id,
-					'source_path' => $path,
-					'source_id'   => $entity['source_id'],
-				);
-				unset( $pending[ $key ] );
-				$progress = true;
-			}
-			if ( ! $progress ) {
-				return new WP_Error( 'comment_parent_unresolved' );
-			}
-		}
-		return $reports;
-	}
-
-	/** An author is proven by a captured archive, or by bylines alone when the source has none. */
-	private static function author_evidence_valid( array $entity ) {
-		if ( ! array_key_exists( 'archive', $entity ) ) {
-			return array(
-				'membership' => true,
-				'name'       => true,
-			) === ( $entity['evidence'] ?? null );
-		}
-		return array(
-			'membership' => true,
-			'name'       => true,
-			'archive'    => true,
-		) === ( $entity['evidence'] ?? null ) && ( $entity['archive']['source_route'] ?? '' ) === '/author/' . $entity['slug'];
-	}
-
-	/** Materialize only proven authors; never adopt an unmarked destination user. */
-	private static function materialize_author_entities( array &$state ) {
-		$mapping  = array();
-		$entities = $state['plan']['author_entities'] ?? array();
-		if ( empty( $entities ) ) {
-			return $mapping;
-		}
-		$posts = array();
-		foreach ( $state['ordered_pages'] as $page ) {
-			// A byline proves its author on pages as well as posts.
-			if ( in_array( $page['post_type'] ?? '', array( 'post', 'page' ), true ) && empty( $page['skip_materialization'] ) ) {
-				$posts[ $page['source_path'] ] = true;
-			}
-		}
-		$allow = apply_filters( 'import_allow_create_users', true );
-		foreach ( $entities as $entity ) {
-			if ( ! is_array( $entity ) || 'author' !== ( $entity['kind'] ?? '' ) || ! is_string( $entity['slug'] ?? null ) || ! preg_match( '/^[a-z0-9][a-z0-9-]{0,49}$/', $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ! self::author_evidence_valid( $entity ) ) {
-				return new WP_Error( 'author_entity_contract_invalid' );
-			}
-			$identity = hash( 'sha256', self::source_origin_url( $state ) . "\n" . $entity['slug'] );
-			$user_id  = (int) get_current_user_id();
-			$status   = 'creation_disabled';
-			if ( $allow ) {
-				$marked = get_users(
-					array(
-						'meta_key'   => '_static_site_importer_source_author',
-						'meta_value' => $identity,
-						'number'     => 1,
-						'fields'     => 'ID',
-					)
-				);
-				if ( $marked ) {
-					$user_id = (int) $marked[0];
-					$status  = 'reused';
-				} else {
-					$inserted = wp_insert_user(
-						array(
-							'user_login'    => sanitize_user( $entity['slug'], true ),
-							'user_nicename' => $entity['slug'],
-							'display_name'  => $entity['name'],
-							'user_pass'     => wp_generate_password(),
-							'user_email'    => '',
-						)
-					);
-					if ( is_wp_error( $inserted ) ) {
-						$status = $inserted->get_error_code();
-					} else {
-						$user_id                      = (int) $inserted;
-						$state['rollback']['users'][] = $user_id;
-						if ( ! add_user_meta( $user_id, '_static_site_importer_source_author', $identity, true ) ) {
-							return new WP_Error( 'author_ownership_metadata_write_failed' );
-						}
-						$status = 'created';
-					}
-				}
-			}
-			if ( ! in_array( $status, array( 'created', 'reused' ), true ) ) {
-				$state['diagnostics'][] = array(
-					'reason_code' => 'author_user_fallback',
-					'slug'        => $entity['slug'],
-					'reason'      => $status,
-					'user_id'     => $user_id,
-				);
-			}
-			foreach ( $entity['membership_source_paths'] as $path ) {
-				if ( ! is_string( $path ) || ! isset( $posts[ $path ] ) || isset( $mapping[ $path ] ) ) {
-					return new WP_Error( 'author_membership_invalid' );
-				}
-				$mapping[ $path ] = $user_id;
-			}
-			$state['applied']['author_entities'][] = array(
-				'slug'                    => $entity['slug'],
-				'user_id'                 => $user_id,
-				'status'                  => $status,
-				'membership_source_paths' => $entity['membership_source_paths'],
-			);
-		}
-		return $mapping;
-	}
-
-	/** Apply the producer-proven term set while preserving destination-owned terms. */
-	private static function materialize_taxonomy_entities( array &$state ) {
-		$term_ids_by_source = array();
-		$reports            = array();
-		// Resolve the producer's immediate parent slugs before inserting any child.
-		$pending = $state['plan']['taxonomy_entities'] ?? array();
-		$ordered = array();
-		$seen    = array();
-		while ( $pending ) {
-			$progress = false;
-			foreach ( $pending as $key => $entity ) {
-				if ( isset( $entity['parent'] ) && ! isset( $seen[ ( $entity['taxonomy'] ?? '' ) . ':' . $entity['parent'] ] ) ) {
-					continue;
-				}
-				$ordered[] = $entity;
-				$seen[ ( $entity['taxonomy'] ?? '' ) . ':' . ( $entity['slug'] ?? '' ) ] = true;
-				unset( $pending[ $key ] );
-				$progress = true;
-			}
-			if ( ! $progress ) {
-				return new WP_Error( 'taxonomy_parent_unresolved' );
-			}
-		}
-		$resolved_terms = array();
-		foreach ( $ordered as $entity ) {
-			$has_archive = is_array( $entity ) && array_key_exists( 'archive', $entity );
-			$evidence    = array(
-				'membership' => true,
-				'name'       => true,
-			);
-			if ( $has_archive ) {
-				$evidence['archive'] = true;
-			}
-			if ( ! is_array( $entity ) || 'taxonomy_term' !== ( $entity['kind'] ?? '' ) || ! in_array( $entity['taxonomy'] ?? '', array( 'category', 'post_tag' ), true ) || ( $entity['evidence'] ?? null ) !== $evidence || ! is_string( $entity['slug'] ?? null ) || ! preg_match( '/^[a-z0-9][a-z0-9-]{0,199}$/', $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ( $has_archive && ( ! is_array( $entity['archive'] ) || ! is_string( $entity['archive']['source_route'] ?? null ) ) ) ) {
-				return new WP_Error( 'taxonomy_entity_contract_invalid' );
-			}
-			$taxonomy = $entity['taxonomy'];
-			if ( ! taxonomy_exists( $taxonomy ) ) {
-				return new WP_Error( 'taxonomy_unavailable' );
-			}
-			$parent   = isset( $entity['parent'] ) ? (int) $resolved_terms[ $taxonomy . ':' . $entity['parent'] ] : 0;
-			$existing = term_exists( $entity['slug'], $taxonomy );
-			$created  = false;
-			if ( ! $existing ) {
-				$inserted = wp_insert_term(
-					$entity['name'],
-					$taxonomy,
-					array(
-						'slug'   => $entity['slug'],
-						'parent' => $parent,
-					)
-				);
-				if ( is_wp_error( $inserted ) ) {
-					return $inserted;
-				}
-				$term_id = (int) $inserted['term_id'];
-				$created = true;
-				if ( $term_id > 0 ) {
-					$state['rollback']['terms'][ $taxonomy . ':' . $term_id ] = array(
-						'term_id'  => $term_id,
-						'taxonomy' => $taxonomy,
-					);
-				}
-			} else {
-				$term_id = (int) $existing['term_id'];
-			}
-			if ( $term_id <= 0 || is_wp_error( get_term( $term_id, $taxonomy ) ) ) {
-				return new WP_Error( 'taxonomy_term_resolution_failed' );
-			}
-			$resolved_terms[ $taxonomy . ':' . $entity['slug'] ] = $term_id;
-			if ( isset( $entity['parent'] ) && ! $created && (int) get_term( $term_id, $taxonomy )->parent !== $parent ) {
-				$state['diagnostics'][] = array(
-					'reason_code'     => 'taxonomy_existing_parent_mismatch',
-					'term_id'         => $term_id,
-					'expected_parent' => $parent,
-				);
-			}
-			foreach ( $entity['membership_source_paths'] as $source_path ) {
-				if ( ! is_string( $source_path ) || ! isset( $state['source_ids'][ $source_path ] ) || 'post' !== get_post_type( (int) $state['source_ids'][ $source_path ] ) ) {
-					return new WP_Error( 'taxonomy_member_not_materialized' );
-				}
-				$term_ids_by_source[ $source_path ][ $taxonomy ][] = $term_id;
-			}
-			$reports[] = array(
-				'term_id'                 => $term_id,
-				'taxonomy'                => $taxonomy,
-				'slug'                    => $entity['slug'],
-				'archive_route'           => $entity['archive']['source_route'] ?? '',
-				'membership_source_paths' => $entity['membership_source_paths'],
-				'post_ids'                => array_map( static fn( string $path ): int => (int) $state['source_ids'][ $path ], $entity['membership_source_paths'] ),
-				'created'                 => $created,
-			);
-		}
-
-		foreach ( $state['ordered_pages'] as $page ) {
-			$source_path = (string) ( $page['source_path'] ?? '' );
-			$post_id     = (int) ( $state['source_ids'][ $source_path ] ?? 0 );
-			if ( $post_id <= 0 || 'post' !== get_post_type( $post_id ) ) {
-				continue;
-			}
-			$meta_key   = '_static_site_importer_taxonomy_memberships';
-			$previous   = get_post_meta( $post_id, $meta_key, true );
-			$previous   = is_array( $previous ) ? $previous : array();
-			$desired    = $term_ids_by_source[ $source_path ] ?? array();
-			$taxonomies = array_unique( array_merge( array_keys( $previous ), array_keys( $desired ) ) );
-			$next_owned = array();
-			foreach ( $taxonomies as $taxonomy ) {
-				if ( ! in_array( $taxonomy, array( 'category', 'post_tag' ), true ) ) {
-					continue;
-				}
-				$current = wp_get_object_terms( $post_id, $taxonomy, array( 'fields' => 'ids' ) );
-				if ( is_wp_error( $current ) ) {
-					return $current;
-				}
-				$current     = array_values( array_unique( array_map( 'intval', $current ) ) );
-				$old_owned   = array_values( array_unique( array_map( 'intval', is_array( $previous[ $taxonomy ] ?? null ) ? $previous[ $taxonomy ] : array() ) ) );
-				$desired_ids = array_values( array_unique( array_map( 'intval', $desired[ $taxonomy ] ?? array() ) ) );
-				$new_owned   = array_values( array_unique( array_merge( array_intersect( $desired_ids, $old_owned ), array_diff( $desired_ids, $current ) ) ) );
-				$preserved   = array_values( array_diff( $current, $old_owned ) );
-				// The default is a placeholder unless the producer explicitly assigns it.
-				$default_category = (int) get_option( 'default_category' );
-				if ( 'category' === $taxonomy && array() !== $desired_ids && ! in_array( $default_category, $desired_ids, true ) ) {
-					$preserved = array_values( array_diff( $preserved, array( $default_category ) ) );
-				}
-				$next = array_values( array_unique( array_merge( $preserved, $desired_ids ) ) );
-				if ( $next !== $current ) {
-					$key = $post_id . ':' . $taxonomy;
-					$state['rollback']['term_memberships'][ $key ] ??= array(
-						'post_id'  => $post_id,
-						'taxonomy' => $taxonomy,
-						'term_ids' => $current,
-					);
-					$result = wp_set_object_terms( $post_id, $next, $taxonomy, false );
-					if ( is_wp_error( $result ) ) {
-						return $result;
-					}
-				}
-				if ( array() !== $new_owned ) {
-					$next_owned[ $taxonomy ] = $new_owned;
-				}
-			}
-			if ( $previous !== $next_owned ) {
-				$state['rollback']['taxonomy_post_meta'][ $post_id ] ??= array(
-					'exists' => metadata_exists( 'post', $post_id, $meta_key ),
-					'value'  => $previous,
-				);
-				update_post_meta( $post_id, $meta_key, wp_slash( $next_owned ) );
-				if ( ! metadata_exists( 'post', $post_id, $meta_key ) || get_post_meta( $post_id, $meta_key, true ) !== $next_owned ) {
-					return new WP_Error( 'taxonomy_ownership_metadata_write_failed' );
-				}
-			}
-		}
-		return $reports;
-	}
-
-	/** Resolve quoted JSON term references after destination term IDs exist. */
-	private static function resolve_term_references( array &$state ): ?WP_Error {
-		$refs = array();
-		foreach ( $state['applied']['taxonomy_entities'] as $entity ) {
-			$refs[ '"{{wordpress-site-plan:term:' . $entity['taxonomy'] . ':' . $entity['slug'] . '}}"' ] = (string) (int) $entity['term_id'];
-		}
-		$rewrite = static function ( string $markup ) use ( $refs ) {
-			$markup = strtr( $markup, $refs );
-			return str_contains( $markup, '{{wordpress-site-plan:term:' )
-				? new WP_Error( 'taxonomy_term_reference_unresolved', 'A term reference could not be resolved to a materialized taxonomy term ID.' )
-				: $markup;
-		};
-		foreach ( $state['ordered_pages'] as $page ) {
-			if ( ! empty( $page['skip_materialization'] ) && empty( $page['provider_owned'] ) ) {
-				continue;
-			}
-			$content = self::served_document( $state, $page );
-			if ( ! is_string( $content ) ) {
-				return new WP_Error( 'taxonomy_term_reference_read_failed' );
-			}
-			$markup = $rewrite( $content );
-			if ( is_wp_error( $markup ) ) {
-				return $markup;
-			}
-			if ( $markup !== $content ) {
-				$result = self::write_served_document( $state, $page, $markup, 'taxonomy_term_reference_write_failed' );
-				if ( is_wp_error( $result ) ) {
-					return $result;
-				}
-			}
-		}
-		foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-			if ( 'utf8' !== ( $write['payload']['encoding'] ?? null ) ) {
-				continue;
-			}
-			$path   = $state['theme_dir'] . '/' . $write['target_path'];
-			$source = $state['composed_theme_writes'][ $path ] ?? $write['payload']['data'];
-			$markup = $rewrite( $source );
-			if ( is_wp_error( $markup ) ) {
-				return $markup;
-			}
-			if ( $markup === $source ) {
-				continue;
-			}
-			$state['resolved']['writes'][ $index ]['payload']['data'] = $markup;
-			$state['resolved']['writes'][ $index ]['payload_hash']    = hash( 'sha256', $markup );
-			if ( isset( $state['composed_theme_writes'][ $path ] ) ) {
-				$state['composed_theme_writes'][ $path ] = $markup;
-			}
-		}
-		foreach ( array( 'pages', 'templates', 'template_parts', 'synced_patterns' ) as $group ) {
-			foreach ( $state['resolved'][ $group ] ?? array() as $index => $document ) {
-				foreach ( array( 'resolved_block_markup', 'materialized_block_markup' ) as $field ) {
-					if ( ! is_string( $document[ $field ] ?? null ) ) {
-						continue;
-					}
-					$markup = $rewrite( $document[ $field ] );
-					if ( is_wp_error( $markup ) ) {
-						return $markup;
-					}
-					$state['resolved'][ $group ][ $index ][ $field ] = $markup;
-				}
-			}
-		}
-		return null;
 	}
 
 	/** Apply only a complete provider proof; otherwise normal page writes proceed. */
@@ -1060,7 +820,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				if ( ! $post || (string) get_post_meta( $existing, self::RECONCILIATION_META_KEY, true ) !== $page['reconciliation_identity'] ) {
 					return new WP_Error( 'whole_page_source_route_occupied', 'An unrelated post occupies the source route.' );
 				}
-				self::journal_post( $state, $page );
+				Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
 				if ( is_wp_error(
 					wp_update_post(
 						array(
@@ -1080,7 +840,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				delete_post_meta( $existing, self::RECONCILIATION_META_KEY );
 				delete_post_meta( $existing, self::PRODUCER_RECONCILIATION_META_KEY );
 			}
-			self::journal_post(
+			Static_Site_Importer_Persistence_Journal::journal_post(
 				$state,
 				array(
 					'planned_existing_id' => $destination,
@@ -1114,7 +874,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 			$page['product_data'] = $claim['result']['product_data'] ?? array();
-			$persisted_markup     = 'template' === ( $claim['result']['document_destination'] ?? '' ) ? self::write_whole_page_template( $state, $destination, $source, $page ) : get_post_field( 'post_content', $destination );
+			$persisted_markup     = 'template' === ( $claim['result']['document_destination'] ?? '' ) ? Static_Site_Importer_Template_Writer::write_whole_page_template( $state, $destination, $source, $page ) : get_post_field( 'post_content', $destination );
 			if ( is_wp_error( $persisted_markup ) ) {
 				return $persisted_markup;
 			}
@@ -1155,7 +915,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			unset( $ordered );
 		}
 		self::skip_orphaned_synthetic_parents( $state );
-		return self::share_product_templates( $state );
+		$share = Static_Site_Importer_Entity_Materializer_Registry::operation( 'share_page_templates' );
+		return null === $share ? true : $share( $state );
 	}
 
 	/** Skip synthetic hierarchy pages that no longer have a live descendant. */
@@ -1172,342 +933,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$parent = (string) ( $page['parent_source_path'] ?? '' );
 				if ( '' !== $parent ) {
 					$live_descendants[ $parent ] = true;
-				}
-			}
-		}
-	}
-
-	/**
-	 * Consolidate identical bound documents. The most common layout becomes
-	 * `single-product`; every other repeated layout becomes one assignable
-	 * custom template. Only one-off layouts keep their per-product override.
-	 */
-	private static function share_product_templates( array &$state ) {
-		$groups = array();
-		foreach ( $state['ordered_pages'] as $index => $page ) {
-			if ( 'product' !== ( $page['post_type'] ?? '' ) || empty( $page['product_data'] ) || empty( $page['served_template'] ) ) {
-				continue;
-			}
-			$markup                                = self::served_document( $state, $page );
-			$groups[ hash( 'sha256', $markup ) ][] = $index;
-		}
-		// The most common layout is the default; ties are stable in source order.
-		uasort( $groups, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
-		$layout = 1;
-		foreach ( $groups as $hash => $members ) {
-			if ( 1 === $layout ) {
-				$slug = 1 < count( $members ) || 1 === count( $groups ) ? 'single-product' : null;
-			} else {
-				$slug = 1 < count( $members ) ? 'single-product-shared-' . substr( $hash, 0, 12 ) : null;
-			}
-			if ( null === $slug ) {
-				++$layout;
-				continue;
-			}
-			$shared = self::share_product_template( $state, $members, $slug, 1 === $layout ? null : 'Product layout ' . $layout );
-			if ( is_wp_error( $shared ) ) {
-				return $shared;
-			}
-			++$layout;
-		}
-		return true;
-	}
-
-	/**
-	 * Serve products from one template; a titled template is assigned per product.
-	 *
-	 * @param array<mixed> $state   Materialization state.
-	 * @param int[]        $members Ordered page indexes with identical documents.
-	 * @return true|WP_Error
-	 */
-	private static function share_product_template( array &$state, array $members, string $slug, ?string $title ) {
-		$target = 'templates/' . $slug . '.html';
-		$markup = self::served_document( $state, $state['ordered_pages'][ $members[0] ] );
-		if ( null !== $title ) {
-			$registered = self::register_custom_template( $state, $slug, $title, 'product' );
-			if ( is_wp_error( $registered ) ) {
-				return $registered;
-			}
-		}
-		self::journal_file( $state, $state['theme_dir'] . '/' . $target );
-		$written = self::write_file(
-			$state['theme_dir'],
-			array(
-				'target_path' => $target,
-				'source_path' => $state['ordered_pages'][ $members[0] ]['source_path'],
-				'payload'     => array(
-					'encoding' => 'utf8',
-					'data'     => $markup,
-				),
-			),
-			null,
-			null,
-			$state['runtime_asset_tokens'] ?? array()
-		);
-		if ( is_wp_error( $written ) ) {
-			return $written;
-		}
-		$state['applied']['files'][] = $written;
-		foreach ( $members as $index ) {
-			$obsolete = $state['ordered_pages'][ $index ]['served_template'];
-			foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
-				if ( in_array( $write['target_path'], array( $obsolete, $target ), true ) ) {
-					unset( $state['resolved']['writes'][ $key ] );
-				}
-			}
-			self::journal_file( $state, $state['theme_dir'] . '/' . $obsolete );
-			if ( ! unlink( $state['theme_dir'] . '/' . $obsolete ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Journaled obsolete template removal.
-				return new WP_Error( 'whole_page_route_template_remove_failed' );
-			}
-			foreach ( $state['applied']['files'] as $key => $file ) {
-				if ( ( $file['target_path'] ?? '' ) === $obsolete ) {
-					unset( $state['applied']['files'][ $key ] );
-				}
-			}
-			$state['ordered_pages'][ $index ]['served_template'] = $target;
-			$post = (int) ( $state['source_ids'][ (string) $state['ordered_pages'][ $index ]['source_path'] ] ?? 0 );
-			if ( null !== $title && ( $post <= 0 || ! self::write_post_meta( $post, '_wp_page_template', $slug ) ) ) {
-				return new WP_Error( 'whole_page_shared_template_assignment_failed' );
-			}
-		}
-		return true;
-	}
-
-	/**
-	 * Register a custom template in the pending theme.json write.
-	 *
-	 * @param array<mixed> $state Materialization state.
-	 * @return true|WP_Error
-	 */
-	private static function register_custom_template( array &$state, string $slug, string $title, string $post_type ) {
-		foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
-			if ( 'theme.json' !== ( $write['target_path'] ?? '' ) || 'utf8' !== ( $write['payload']['encoding'] ?? '' ) ) {
-				continue;
-			}
-			$path = $state['theme_dir'] . '/theme.json';
-			// Decode to objects so the round trip preserves empty JSON objects.
-			$theme = json_decode( $state['composed_theme_writes'][ $path ] ?? $write['payload']['data'] );
-			if ( ! $theme instanceof stdClass ) {
-				break;
-			}
-			$theme->customTemplates   = is_array( $theme->customTemplates ?? null ) ? $theme->customTemplates : array(); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
-			$theme->customTemplates[] = array( // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
-				'name'      => $slug,
-				'title'     => $title,
-				'postTypes' => array( $post_type ),
-			);
-
-			$data = wp_json_encode( $theme, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-			if ( ! is_string( $data ) ) {
-				break;
-			}
-			$data .= "\n";
-			$state['resolved']['writes'][ $key ]['payload']['data'] = $data;
-			$state['resolved']['writes'][ $key ]['payload_hash']    = hash( 'sha256', $data );
-			if ( isset( $state['composed_theme_writes'][ $path ] ) ) {
-				$state['composed_theme_writes'][ $path ] = $data;
-			}
-			return true;
-		}
-		return new WP_Error( 'whole_page_shared_template_registration_failed' );
-	}
-
-	/** Copy admitted provider template aliases after route-link rewriting, before journaled writes. */
-	public static function append_handoff_template_aliases( array &$state ): void {
-		$writes = $state['resolved']['writes'];
-		foreach ( $state['handoff_template_aliases'] ?? array() as $target => $template ) {
-			if ( ! is_string( $target ) || ! preg_match( '~^templates/[a-z0-9-]+\.html$~D', $target ) ) {
-				continue;
-			}
-			foreach ( $writes as $write ) {
-				if ( 'theme_template' !== ( $write['kind'] ?? '' ) || $template !== $write['target_path'] ) {
-					continue;
-				}
-				$write['target_path']             = $target;
-				$write['reconciliation_identity'] = hash( 'sha256', $write['source_path'] . "\n" . $target );
-				$state['resolved']['writes'][]    = $write;
-				break;
-			}
-		}
-	}
-
-	/**
-	 * Serve a provider-owned post through its own single template (WordPress's
-	 * single-{post_type}-{slug} hierarchy), so the post keeps its own content and
-	 * the template carries the final page document, editable in the Site Editor.
-	 *
-	 * @param array<mixed>        $state Materialization state.
-	 * @param array<string,mixed> $page  Final resolved page.
-	 * @return string|WP_Error Persisted template document.
-	 */
-	private static function write_whole_page_template( array &$state, int $destination, string $source, array &$page ) {
-		$post_type = (string) get_post_type( $destination );
-		$slug      = get_post_field( 'post_name', $destination );
-		$markup    = (string) ( $page['materialized_block_markup'] ?? $page['resolved_block_markup'] ?? '' );
-		if ( ! is_string( $slug ) || '' === $slug || sanitize_title( $slug ) !== $slug || sanitize_key( $post_type ) !== $post_type || '' === $markup ) {
-			return new WP_Error( 'whole_page_template_target_invalid' );
-		}
-		if ( 'product' === $post_type && ! empty( $page['product_data'] ) ) {
-			$presentations = array();
-			$identities    = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
-			$original      = $markup;
-			$markup        = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, $page['product_data'], $presentations, $identities, Static_Site_Importer_Product_Field_Blocks::undisplayed_image_identities( $state, $identities ), Static_Site_Importer_Product_Field_Blocks::source_css( $state ) );
-			if ( $original !== $markup && str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
-				foreach ( $state['plan']['assets'] ?? array() as $asset ) {
-					$identity          = $identities[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
-					$product_sources   = array_column( $page['product_data']['images'] ?? array(), 'src' );
-					$product_sources[] = $page['product_data']['image'] ?? '';
-					foreach ( $product_sources as $source_url ) {
-						if ( ( $identities[ $source_url ] ?? $source_url ) === $identity ) {
-							$state['replaced_product_photo_targets'][ $asset['target_path'] ] = true;
-						}
-					}
-					foreach ( $identities as $url => $resource ) {
-						if ( $identity === $resource && str_contains( $original, $url ) && ! str_contains( $markup, $url ) ) {
-							$state['replaced_product_photo_targets'][ $asset['target_path'] ] = true;
-						}
-					}
-				}
-			}
-		}
-		// Use the route's planned shell, not a newly invented provider shell.
-		$route_slug = (string) ( $page['slug'] ?? $slug );
-		$route_type = (string) ( $page['post_type'] ?? 'page' );
-		$candidates = array_filter(
-			array(
-				! empty( $page['entrypoint'] ) ? 'front-page' : null,
-				$page['metadata']['post_meta']['_wp_page_template'] ?? null,
-				'page' === $route_type ? 'page-' . $route_slug : 'single-' . $route_type . '-' . $route_slug,
-				'page' === $route_type ? 'page' : 'single-' . $route_type,
-				'page' !== $route_type ? 'single' : null,
-				'index',
-			),
-			static fn( $candidate ): bool => is_string( $candidate ) && '' !== $candidate && 'default' !== $candidate
-		);
-		$writes     = $state['resolved']['writes'] ?? array();
-		foreach ( $candidates as $candidate ) {
-			$route_target = 'templates/' . $candidate . '.html';
-			foreach ( $writes as $write ) {
-				if ( 'theme_template' !== ( $write['kind'] ?? '' ) || $route_target !== $write['target_path'] || 'utf8' !== ( $write['payload']['encoding'] ?? '' ) ) {
-					continue;
-				}
-				// Replace only the slot; preserve the shell's serialization verbatim.
-				$composed = preg_replace_callback( '~<!--\s+wp:post-content\b[^>]*?(?:/-->|-->.*?<!--\s+/wp:post-content\s+-->)~s', static fn(): string => $markup, $write['payload']['data'] );
-				if ( is_string( $composed ) && $composed !== $write['payload']['data'] ) {
-					$markup = $composed;
-				}
-				break 2;
-			}
-		}
-
-		// A page-specific route no longer serves this page. Keep it only if
-		// another planned page explicitly uses it (shared templates stay intact).
-		$obsolete = 'templates/page-' . $route_slug . '.html';
-		$shared   = false;
-		foreach ( $state['ordered_pages'] as $other ) {
-			$other_source   = $other['source_path'] ?? '';
-			$other_template = $other['metadata']['post_meta']['_wp_page_template'] ?? '';
-			$other_slug     = $other['slug'] ?? '';
-			$page_template  = 'page-' . $route_slug;
-			if ( $source !== $other_source && ( $page_template === $other_template || $route_slug === $other_slug ) ) {
-				$shared = true;
-			}
-		}
-		if ( ! $shared ) {
-			foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-				if ( 'theme_template' === ( $write['kind'] ?? '' ) && $obsolete === $write['target_path'] ) {
-					unset( $state['resolved']['writes'][ $index ] );
-				}
-			}
-			if ( is_file( $state['theme_dir'] . '/' . $obsolete ) ) {
-				self::journal_file( $state, $state['theme_dir'] . '/' . $obsolete );
-				if ( ! unlink( $state['theme_dir'] . '/' . $obsolete ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Transactional local theme file removal.
-					return new WP_Error( 'whole_page_route_template_remove_failed' );
-				}
-			}
-		}
-		$target = 'templates/single-' . $post_type . '-' . $slug . '.html';
-		self::journal_file( $state, $state['theme_dir'] . '/' . $target );
-		$written = self::write_file(
-			$state['theme_dir'],
-			array(
-				'target_path' => $target,
-				'source_path' => $source,
-				'payload'     => array(
-					'encoding' => 'utf8',
-					'data'     => $markup,
-				),
-			),
-			null,
-			null,
-			$state['runtime_asset_tokens'] ?? array()
-		);
-		if ( is_wp_error( $written ) ) {
-			return $written;
-		}
-		// The handoff now owns this template. Retire the producer's pending
-		// snapshot so the later journaled theme writer cannot restore the
-		// unbound page document (or keep its replaced photos referenced).
-		foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-			if ( ( $write['target_path'] ?? '' ) === $target ) {
-				unset( $state['resolved']['writes'][ $index ] );
-			}
-		}
-		unset( $state['composed_theme_writes'][ $state['theme_dir'] . '/' . $target ] );
-		$state['applied']['files'][] = $written;
-		$page['served_template']     = $target;
-		$persisted                   = self::served_document( $state, $page );
-		return is_string( $persisted ) && hash_equals( hash( 'sha256', $markup ), hash( 'sha256', $persisted ) ) ? $persisted : new WP_Error( 'whole_page_template_unproven' );
-	}
-
-	/** Withhold replaced photos only when an attachment owns them and no served document needs the theme copy. */
-	public static function prune_replaced_product_photos( array &$state ): void {
-		$aliases = Static_Site_Importer_Product_Field_Blocks::image_identities( $state );
-		foreach ( $state['plan']['assets'] ?? array() as $asset ) {
-			$target = $asset['target_path'];
-			if ( empty( $state['replaced_product_photo_targets'][ $target ] ) ) {
-				continue;
-			}
-			$attachment = $state['resolved']['resolution']['attachment_resolutions'][ $asset['token'] ]['id'] ?? 0;
-			$identity   = $aliases[ $asset['source_path'] ] ?? '/' . ltrim( $asset['source_path'], '/' );
-			$references = array_keys( array_filter( $aliases, static fn( string $value ): bool => $identity === $value ) );
-			foreach ( $references as $url ) {
-				if ( function_exists( 'get_posts' ) && ! $attachment ) {
-					$ids        = get_posts(
-						array(
-							'post_type'      => 'attachment',
-							'post_status'    => 'inherit',
-							'fields'         => 'ids',
-							'posts_per_page' => 1,
-							'meta_key'       => '_static_site_importer_source_image',
-							'meta_value'     => $url,
-						)
-					);
-					$attachment = (int) ( $ids[0] ?? 0 );
-				}
-			}
-			if ( ! $attachment ) {
-				continue;
-			}
-			$documents = array();
-			foreach ( $state['ordered_pages'] ?? array() as $page ) {
-				$documents[] = self::served_document( $state, $page ) ?? '';
-			}
-			foreach ( $state['resolved']['writes'] ?? array() as $write ) {
-				if ( 'utf8' === ( $write['payload']['encoding'] ?? '' ) ) {
-					$documents[] = $write['payload']['data'];
-				}
-			}
-			foreach ( $documents as $document ) {
-				foreach ( $references as $url ) {
-					if ( str_contains( $document, $url ) ) {
-						continue 3;
-					}
-				}
-			}
-			foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-				if ( $target === $write['target_path'] && 'theme_asset' === ( $write['kind'] ?? '' ) ) {
-					unset( $state['resolved']['writes'][ $index ] );
 				}
 			}
 		}
@@ -1581,11 +1006,19 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return true;
 	}
 
-	/** @param array<string,mixed> $page @param array<string,int> $source_ids */
-	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '' ) {
+	/**
+	 * Materialize a plan page or post.
+	 *
+	 * @param array<string,mixed>            $page          Resolved plan page.
+	 * @param array<string,int>              $source_ids    Materialized IDs by source path.
+	 * @param string                         $import_run_id Import run identifier.
+	 * @param array<int,array<string,mixed>> $diagnostics   Materialization diagnostics.
+	 */
+	public static function materialize_page( array $page, array $source_ids, string $import_run_id = '', array &$diagnostics = array() ) {
 		$post_type = sanitize_key( (string) ( $page['post_type'] ?? 'page' ) );
 		if ( ! self::is_valid_post_type( $post_type ) ) {
-			$post_type = 'page';
+			$diagnostics[] = Static_Site_Importer_Document_Type_Classifier::unsupported_type_diagnostic( $page, $post_type );
+			$post_type     = 'page';
 		}
 		// Pages keep the plan's canonical route ancestry as post_parent, resolved
 		// from this run's source ids or a previously materialized run (batch
@@ -1636,9 +1069,24 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				if ( ! is_string( $key ) || '' === $key || ! is_string( $value ) ) {
 					return new WP_Error( 'invalid_source_post_meta', 'Source-backed post fields must be a string map.' );
 				}
+				// Core unslashes meta keys, but wp_slash() only slashes the values.
+				if ( ! in_array( $key, array( '_wp_page_template', self::PRODUCER_RECONCILIATION_META_KEY ), true ) && ! str_starts_with( $key, '_static_site_importer_' ) && is_protected_meta( wp_unslash( $key ), 'post' ) ) {
+					$diagnostics[] = array(
+						'reason_code'   => 'protected_plan_post_meta_dropped',
+						'source_path'   => (string) ( $page['source_path'] ?? '' ),
+						'post_meta_key' => $key,
+					);
+					unset( $fields[ $key ] );
+				}
 			}
 			$post['meta_input'] = wp_slash( $fields );
 		}
+		// The plan owns the template assignment, including the absence of one.
+		// Explicitly pass page_template as well as meta_input so core cannot
+		// carry a previous theme's assignment into this update. journal_post()
+		// already snapshots this owned meta for receipt rollback.
+		$post['meta_input']['_wp_page_template'] ??= 'default';
+		$post['page_template']                     = $post['meta_input']['_wp_page_template'];
 		// A captured document was already public, so a detected date after this
 		// import is not its publication date (e.g. an event's date in its URL).
 		// Persisting it would make WordPress schedule the post instead of
@@ -1732,8 +1180,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$panel_blocks = is_array( $state['args']['panel_block_names'] ?? null ) ? array_values( array_filter( $state['args']['panel_block_names'], 'is_string' ) ) : array();
 		foreach ( $state['ordered_pages'] as $page ) {
 			$source_path  = (string) ( $page['source_path'] ?? '' );
-			$source_route = self::normalized_route_path( '/' . Static_Site_Importer_Source_Route::public_source_route( $source_path ) );
-			$route        = self::normalized_route_path( (string) ( $page['route']['path'] ?? '' ) );
+			$source_route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . Static_Site_Importer_Source_Route::public_source_route( $source_path ) );
+			$route        = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $page['route']['path'] ?? '' ) );
 			$post_id      = (int) ( $state['source_ids'][ $source_path ] ?? 0 );
 			$post_type    = sanitize_key( (string) ( $page['post_type'] ?? 'page' ) );
 			if ( ! self::is_valid_post_type( $post_type ) ) {
@@ -1744,26 +1192,26 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$reference               = $occupant ? wp_make_link_relative( get_permalink( $occupant ) ) : $page['route']['path'];
 				$routes[ $route ]        = $reference;
 				$routes[ $source_route ] = $reference;
-				$routes[ self::normalized_route_path( '/' . $source_path ) ]                = $reference;
-				$routes[ self::normalized_route_path( $page['original_route'] ?? $route ) ] = $reference;
+				$routes[ Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . $source_path ) ]                = $reference;
+				$routes[ Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $page['original_route'] ?? $route ) ] = $reference;
 				continue;
 			}
 			if ( '' !== $route && $post_id > 0 ) {
 				$reference        = wp_make_link_relative( (string) get_permalink( $post_id ) );
 				$routes[ $route ] = $reference;
 				if ( isset( $page['original_route'] ) ) {
-					$routes[ self::normalized_route_path( $page['original_route'] ) ] = $reference;
+					$routes[ Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $page['original_route'] ) ] = $reference;
 				}
 				// Links name the source file (`about.html`) or its public route (`/about`).
-				$routes[ $source_route ]                                     = $reference;
-				$routes[ self::normalized_route_path( '/' . $source_path ) ] = $reference;
+				$routes[ $source_route ] = $reference;
+				$routes[ Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . $source_path ) ] = $reference;
 				foreach ( $state['source_route_aliases'][ $source_path ] ?? array() as $alias ) {
-					$routes[ self::normalized_route_path( '/' . ltrim( $alias, '/' ) ) ] = $reference;
+					$routes[ Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . ltrim( $alias, '/' ) ) ] = $reference;
 				}
 			}
 		}
 		foreach ( $state['applied']['taxonomy_entities'] ?? array() as $entity ) {
-			$source_route = self::normalized_route_path( (string) ( $entity['archive_route'] ?? '' ) );
+			$source_route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $entity['archive_route'] ?? '' ) );
 			$term_id      = (int) ( $entity['term_id'] ?? 0 );
 			$taxonomy     = (string) ( $entity['taxonomy'] ?? '' );
 			if ( '' !== $source_route && $term_id > 0 && in_array( $taxonomy, array( 'category', 'post_tag' ), true ) ) {
@@ -1773,27 +1221,29 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
-		// Date archives keep their source routes, which the runtime serves natively.
-		foreach ( array_keys( self::date_archive_routes( (array) ( $state['plan'] ?? array() ) ) ) as $source_route ) {
+		// Only date archive routes accepted at write time are served by the runtime.
+		foreach ( array_keys( (array) get_option( 'static_site_importer_date_archive_routes', array() ) ) as $source_route ) {
 			$routes[ $source_route ] = user_trailingslashit( $source_route );
 		}
 		$product_routes = array();
 		foreach ( $state['args']['materialized_entity_reports'] ?? array() as $report ) {
 			foreach ( $report['products'] ?? array() as $product ) {
 				$id    = (int) ( $product['id'] ?? 0 );
-				$route = self::normalized_route_path( (string) ( $product['source_route'] ?? '' ) );
+				$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $product['source_route'] ?? '' ) );
 				if ( $id > 0 && '' !== $route ) {
 					$product_routes[ $route ] = wp_make_link_relative( (string) get_permalink( $id ) );
 				}
 			}
 		}
+		$routes += Static_Site_Importer_Entity_Materializer_Registry::filter( 'provider_listing_routes', array(), $state['args'] );
+		$routes += Static_Site_Importer_Entity_Materializer_Registry::filter( 'provider_action_routes', array(), $state['args'] );
 		// Products own their canonical identity even when a captured page shares it.
 		$routes                                      = array_replace( $routes, $product_routes );
 		$source_url                                  = self::source_origin_url( $state );
 		$state['applied']['unresolved_link_targets'] = array();
 		$anchors                                     = array();
 		foreach ( $state['ordered_pages'] as $page ) {
-			$route = self::normalized_route_path( (string) ( $page['route']['path'] ?? '' ) );
+			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $page['route']['path'] ?? '' ) );
 			if ( ! isset( $routes[ $route ] ) ) {
 				continue;
 			}
@@ -1808,7 +1258,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		// The site-wide banner uses the same final route identities as page links.
 		if ( is_array( $state['args']['consent_banner'] ?? null ) ) {
 			$unresolved                                 = array();
-			$state['resolved']['consent_banner_markup'] = self::rewrite_route_references( Static_Site_Importer_Consent_Banner::markup( $state['args']['consent_banner'] ), $routes, $unresolved, $source_url, $product_routes );
+			$state['resolved']['consent_banner_markup'] = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_markup', '', $state['args']['consent_banner'] ), $routes, $unresolved, $source_url, $product_routes );
 			$source_path                                = '';
 			foreach ( $state['ordered_pages'] as $page ) {
 				if ( ! empty( $page['entrypoint'] ) ) {
@@ -1830,7 +1280,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$unresolved = array();
 			$fragments  = array();
-			$rewritten  = self::rewrite_route_references( $content, $routes, $unresolved, $source_url, $product_routes, '/' . $source_path, $anchors, $fragments, $panel_blocks );
+			$rewritten  = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $content, $routes, $unresolved, $source_url, $product_routes, '/' . $source_path, $anchors, $fragments, $panel_blocks );
 			self::record_unresolved_targets( $state, $unresolved, $fragments, $source_path );
 			if ( $rewritten !== $content ) {
 				$updated = self::write_served_document( $state, $page, $rewritten, 'route_link_rewrite_failed' );
@@ -1863,7 +1313,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$source     = is_string( $state['composed_theme_writes'][ $path ] ?? null ) ? $state['composed_theme_writes'][ $path ] : $write['payload']['data'];
 			$unresolved = array();
 			$fragments  = array();
-			$rewritten  = self::rewrite_route_references( $source, $routes, $unresolved, $source_url, $product_routes, '/', $anchors, $fragments, $panel_blocks );
+			$rewritten  = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $source, $routes, $unresolved, $source_url, $product_routes, '/', $anchors, $fragments, $panel_blocks );
 			self::record_unresolved_targets( $state, $unresolved, $fragments, (string) $write['target_path'] );
 			if ( $rewritten === $source ) {
 				continue;
@@ -1883,7 +1333,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$unresolved = array();
 			$fragments  = array();
-			$rewritten  = self::rewrite_route_references( $content, $routes, $unresolved, $source_url, $product_routes, '/', $anchors, $fragments, $panel_blocks );
+			$rewritten  = Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $content, $routes, $unresolved, $source_url, $product_routes, '/', $anchors, $fragments, $panel_blocks );
 			self::record_unresolved_targets( $state, $unresolved, $fragments, (string) $navigation['source_path'] );
 			if ( $content !== $rewritten ) {
 				$updated = wp_update_post(
@@ -1903,7 +1353,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$content    = 'preserved_owner_edit' === $pattern['status'] ? null : get_post_field( 'post_content', (int) $pattern['id'] );
 			$unresolved = array();
 			$fragments  = array();
-			$rewrite    = is_string( $content ) ? self::rewrite_route_references( $content, $routes, $unresolved, $source_url, $product_routes, '/' . (string) $pattern['source_path'], $anchors, $fragments, $panel_blocks ) : null;
+			$rewrite    = is_string( $content ) ? Static_Site_Importer_Route_Link_Rewriter::rewrite_route_references( $content, $routes, $unresolved, $source_url, $product_routes, '/' . (string) $pattern['source_path'], $anchors, $fragments, $panel_blocks ) : null;
 			self::record_unresolved_targets( $state, $unresolved, $fragments, (string) $pattern['source_path'] );
 			if ( null === $rewrite || $rewrite === $content ) {
 				continue;
@@ -1943,821 +1393,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Rewrite portable identities in HTML attributes and serialized block attributes.
-	 *
-	 * @param string                 $content Document markup.
-	 * @param array<string,string>   $routes Route references.
-	 * @param array<int,string>|null $unresolved Unresolved targets.
-	 * @param string                 $source_url Source origin URL.
-	 * @param array<string,string>   $product_routes Canonical product references.
-	 * @param string                 $document_path Current document path.
-	 * @param array                  $anchors Anchor ids by target.
-	 * @param array|null             $fragments Unresolved fragments.
-	 * @param string[]               $panel_blocks Exact names of this import's Blocks Engine panel block types.
-	 */
-	public static function rewrite_route_references( string $content, array $routes, ?array &$unresolved = null, string $source_url = '', array $product_routes = array(), string $document_path = '/', array $anchors = array(), ?array &$fragments = null, array $panel_blocks = array() ): string {
-		// The local reference for one decoded link value, or null to leave it as written.
-		$resolve_route = static function ( string $value, string $attribute ) use ( $routes, &$unresolved, $source_url, $product_routes, $document_path, $anchors, &$fragments ): ?string {
-			// Unlike href/action, data attributes may be flags or identifiers, not links.
-			if ( preg_match( '/^data-[a-z0-9_-]*url\b/i', $attribute ) && ( is_numeric( $value ) || ! preg_match( '~^(?:[a-z][a-z0-9+.-]*:|[?#])|[/.]~i', $value ) ) ) {
-				return null;
-			}
-			$is_local = (bool) preg_match( '~^[#?]~', $value );
-			if ( '' === $value ) {
-				return null;
-			}
-			if ( $is_local ) {
-				$value = $document_path . $value;
-			}
-			if ( preg_match( '~^(?:[a-z][a-z0-9+.-]*:|//)~i', $value ) ) {
-				if ( ! self::same_source_origin( $value, $source_url ) ) {
-					return null;
-				}
-				$value = (string) preg_replace( '~^(?:https?:)?//[^/]+~i', '', $value );
-			} elseif ( ! str_starts_with( $value, '/' ) ) {
-				$value = rtrim( dirname( $document_path ), '/' ) . '/' . $value;
-			}
-			$suffix = '';
-			if ( preg_match( '/^([^?#]*)(.*)$/', $value, $parts ) ) {
-				$value  = $parts[1];
-				$suffix = $parts[2];
-			}
-			$route  = self::normalized_route_path( $value );
-			$target = $routes[ $route ] ?? self::scoped_product_reference( $route, $product_routes );
-			if ( null !== $target ) {
-				$fragment = rawurldecode( (string) ( wp_parse_url( $suffix )['fragment'] ?? '' ) );
-				if ( is_array( $fragments ) && '' !== $fragment && 'top' !== $fragment && isset( $anchors[ $target ] ) && ! isset( $anchors[ $target ]['ids'][ $fragment ] ) ) {
-					$fragments[] = array(
-						'route'    => $anchors[ $target ]['route'],
-						'fragment' => $fragment,
-					);
-				}
-				return $is_local ? null : Static_Site_Importer_Internal_Link_Runtime::join_reference_suffix( $target, $suffix );
-			}
-			if ( in_array( $route, array( '/cart', '/search', '/account' ), true ) && function_exists( 'wc_get_page_id' ) ) {
-				if ( '/search' === $route ) {
-					parse_str( ltrim( $suffix, '?' ), $query );
-					return wp_make_link_relative( home_url( '/?s=' . rawurlencode( is_string( $query['q'] ?? null ) ? $query['q'] : '' ) . '&post_type=product' ) );
-				}
-				$id     = (int) wc_get_page_id( '/account' === $route ? 'myaccount' : 'cart' );
-				$target = $id > 0 ? wp_make_link_relative( (string) get_permalink( $id ) ) : '';
-				if ( '' !== $target ) {
-					return Static_Site_Importer_Internal_Link_Runtime::join_reference_suffix( $target, $suffix );
-				}
-			}
-			if ( is_array( $unresolved ) && self::is_document_route( $route ) ) {
-				$unresolved[] = $route;
-			}
-			return null;
-		};
-		$replace       = static function ( array $matches ) use ( $resolve_route ): string {
-			$is_json = (bool) preg_match( '/^"(?:url|href|action)"\s*:\s*"$/i', $matches[1] );
-			$value   = $is_json ? json_decode( '"' . $matches[2] . '"' ) : str_replace( '\\/', '/', (string) $matches[2] );
-			if ( ! is_string( $value ) ) {
-				return $matches[0];
-			}
-			$reference = $resolve_route( html_entity_decode( $value, ENT_QUOTES, 'UTF-8' ), $matches[1] );
-			if ( null === $reference ) {
-				return $matches[0];
-			}
-			if ( $is_json ) {
-				// Match serialize_block_attributes(), including comment-delimiter protection.
-				$json      = (string) wp_json_encode( $reference, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-				$reference = substr( str_replace( array( '--', '<', '>', '&', '\\"' ), array( '\\u002d\\u002d', '\\u003c', '\\u003e', '\\u0026', '\\u0022' ), $json ), 1, -1 );
-			}
-			return $matches[1] . $reference . $matches[3];
-		};
-		$rewrite       = static function ( string $text ) use ( $replace ): string {
-			foreach ( self::ROUTE_PATTERNS as $pattern ) {
-				$text = preg_replace_callback( $pattern, $replace, $text ) ?? $text;
-			}
-			return $text;
-		};
-
-		$rewritten = $rewrite( $content );
-		$edits     = self::panel_snapshot_edits( $content, $rewritten, $panel_blocks, $resolve_route );
-		if ( array() === $edits ) {
-			return $rewritten;
-		}
-		// The route patterns' output stays as it is; only the snapshot values of
-		// blocks the patterns left untouched around them are written again.
-		$pieces = array();
-		$at     = 0;
-		foreach ( $edits as list( $start, $length, $text ) ) {
-			$pieces[] = substr( $rewritten, $at, $start - $at );
-			$pieces[] = $text;
-			$at       = $start + $length;
-		}
-		$pieces[] = substr( $rewritten, $at );
-		unset( $rewritten, $edits );
-
-		return implode( '', $pieces );
-	}
-
-	/**
-	 * Captured dialog panels keep HTML snapshots as JSON in data attributes, once in
-	 * the block comment and once on the saved tag, where the route patterns can only
-	 * patch the escaped text. For each block of one of the given Blocks Engine panel
-	 * types whose comment and saved markup hold the same valid snapshots, and whose
-	 * bytes around those values the route patterns left unchanged, each value in the
-	 * patterns' output is replaced with the snapshot rewritten from its decoded
-	 * structure. Any other block keeps the patterns' output.
-	 *
-	 * @param string   $content Document markup.
-	 * @param string   $rewritten The same markup after the route patterns.
-	 * @param string[] $panel_blocks Exact names of the Blocks Engine panel block types.
-	 * @param Closure  $resolve Link resolver: (decoded value, attribute name) => reference or null.
-	 * @return array<int,array{int,int,string}> Replacements in the patterns' output, sorted by offset: offset, length, text.
-	 */
-	private static function panel_snapshot_edits( string $content, string $rewritten, array $panel_blocks, Closure $resolve ): array {
-		if ( array() === $panel_blocks || ! class_exists( 'WP_Block_Processor' ) || ! class_exists( 'WP_HTML_Tag_Processor' ) || ! self::mentions_panel_snapshot( $content ) ) {
-			return array();
-		}
-		$openers = '~<!--\s+wp:(?:' . implode( '|', array_map( static fn( string $name ): string => preg_quote( $name, '~' ), $panel_blocks ) ) . ')\s~';
-		if ( ! preg_match( $openers, $content ) ) {
-			return array();
-		}
-		// Blocks are paired in the order they close; the patterns never add or
-		// remove a block delimiter of these types, or the pairing stops.
-		$before = self::panel_slots( $content, $panel_blocks );
-		$after  = self::panel_slots( $rewritten, $panel_blocks );
-		$edits  = array();
-		$sorted = true;
-		$cache  = array();
-		foreach ( $before as $slot ) {
-			if ( ! $after->valid() ) {
-				return array();
-			}
-			$other = $after->current();
-			$after->next();
-			if ( null === $slot || null === $other ) {
-				continue;
-			}
-			foreach ( self::panel_slot_edits( $content, $slot, $rewritten, $other, $resolve, $cache ) as $edit ) {
-				$sorted  = $sorted && ( array() === $edits || end( $edits )[0] < $edit[0] );
-				$edits[] = $edit;
-			}
-		}
-		if ( $after->valid() ) {
-			return array();
-		}
-		if ( ! $sorted ) {
-			usort( $edits, static fn( array $a, array $b ): int => $a[0] <=> $b[0] );
-		}
-
-		return $edits;
-	}
-
-	/**
-	 * Every block of the given types, in the order they close, with its span and the
-	 * snapshot values in its comment and own saved markup, or null for a block whose
-	 * snapshots cannot be read.
-	 *
-	 * @param string   $content Document markup.
-	 * @param string[] $panel_blocks Exact block type names.
-	 * @return Generator<int,array{type:string,start:int,end:int,values:array<int,array{int,int,string,bool}>}|null>
-	 */
-	private static function panel_slots( string $content, array $panel_blocks ): Generator {
-		$blocks = new WP_Block_Processor( $content );
-		/** @var array<int,array{type:string,start:int,end:int|null,opener:array{int,int},spans:list<array{int,int}>}|null> $open */
-		$open = array();
-		while ( true ) {
-			$more  = $blocks->next_token();
-			$depth = 0;
-			$type  = null;
-			$span  = $more ? $blocks->get_span() : null;
-			if ( $more ) {
-				if ( null === $span ) {
-					continue;
-				}
-				$depth = $blocks->get_depth();
-				if ( $blocks->is_html() ) {
-					if ( isset( $open[ $depth - 2 ] ) ) {
-						$open[ $depth - 2 ]['spans'][] = array( $span->start, $span->length );
-					}
-					continue;
-				}
-				$type = $blocks->get_delimiter_type();
-				if ( WP_Block_Processor::CLOSER === $type && isset( $open[ $depth ] ) ) {
-					$open[ $depth ]['end'] = $span->start + $span->length;
-				}
-				$depth = WP_Block_Processor::CLOSER === $type ? $depth : $depth - 1;
-			}
-			for ( $remaining = count( $open ); $remaining > $depth; --$remaining ) {
-				$frame = array_pop( $open );
-				if ( null !== $frame ) {
-					yield self::panel_slot( $content, $frame );
-				}
-			}
-			if ( ! $more ) {
-				return;
-			}
-			if ( WP_Block_Processor::CLOSER === $type ) {
-				continue;
-			}
-			$name = (string) $blocks->get_block_type();
-			if ( ! in_array( $name, $panel_blocks, true ) ) {
-				$open[] = null;
-			} elseif ( WP_Block_Processor::VOID === $type ) {
-				yield null;
-			} else {
-				$open[] = array(
-					'type'   => $name,
-					'start'  => $span->start,
-					'end'    => null,
-					'opener' => array( $span->start, $span->length ),
-					'spans'  => array(),
-				);
-			}
-		}
-	}
-
-	/**
-	 * One block's snapshot values, comment copies flagged true, sorted by offset, or
-	 * null when they cannot be read or the block is not closed.
-	 *
-	 * @param string $content Document markup.
-	 * @param array  $frame Block frame from panel_slots().
-	 * @return array{type:string,start:int,end:int,values:array<int,array{int,int,string,bool}>}|null
-	 */
-	private static function panel_slot( string $content, array $frame ): ?array {
-		if ( null === $frame['end'] ) {
-			return null;
-		}
-		list( $start, $length ) = $frame['opener'];
-		$delimiter              = substr( $content, $start, $length );
-		$open                   = strpos( $delimiter, '{' );
-		$close                  = strrpos( $delimiter, '}' );
-		if ( ! self::mentions_panel_snapshot( $delimiter ) || false === $open || false === $close || $close < $open ) {
-			return null;
-		}
-		$comment = self::json_snapshot_values( substr( $delimiter, $open, $close - $open + 1 ), $start + $open );
-		if ( null === $comment || array() === $comment ) {
-			return null;
-		}
-		$values = array();
-		foreach ( $comment as list( $at, $size, $value ) ) {
-			$values[] = array( $at, $size, $value, true );
-		}
-		foreach ( $frame['spans'] as list( $at, $size ) ) {
-			$markup = self::markup_snapshot_values( substr( $content, $at, $size ), $at );
-			if ( null === $markup ) {
-				return null;
-			}
-			foreach ( $markup as list( $value_at, $value_size, $value ) ) {
-				$values[] = array( $value_at, $value_size, $value, false );
-			}
-		}
-		usort( $values, static fn( array $a, array $b ): int => $a[0] <=> $b[0] );
-
-		return array(
-			'type'   => $frame['type'],
-			'start'  => $frame['start'],
-			'end'    => $frame['end'],
-			'values' => $values,
-		);
-	}
-
-	/**
-	 * Replacements in the route patterns' output for one panel block, or none when
-	 * its snapshot copies are not all valid and identical, when the patterns changed
-	 * any byte of the block outside those values, or when no link in them changes.
-	 *
-	 * @param string  $content Document markup.
-	 * @param array   $before The block in the document, from panel_slot().
-	 * @param string  $rewritten The route patterns' output.
-	 * @param array   $after The same block in that output.
-	 * @param Closure $resolve Link resolver.
-	 * @param array   $cache Rewritten snapshots and value texts already written, by value.
-	 * @return array<int,array{int,int,string}>
-	 */
-	private static function panel_slot_edits( string $content, array $before, string $rewritten, array $after, Closure $resolve, array &$cache ): array {
-		if ( $before['type'] !== $after['type'] || count( $before['values'] ) !== count( $after['values'] ) ) {
-			return array();
-		}
-		$from = $before['start'];
-		$to   = $after['start'];
-		foreach ( $before['values'] as $index => $value ) {
-			$other = $after['values'][ $index ];
-			if ( $value[3] !== $other[3] || $value[0] - $from !== $other[0] - $to || ! self::same_bytes( $content, $from, $rewritten, $to, $value[0] - $from ) ) {
-				return array();
-			}
-			$from = $value[0] + $value[1];
-			$to   = $other[0] + $other[1];
-		}
-		if ( $before['end'] - $from !== $after['end'] - $to || ! self::same_bytes( $content, $from, $rewritten, $to, $before['end'] - $from ) ) {
-			return array();
-		}
-		$comment = array();
-		$saved   = array();
-		foreach ( $before['values'] as $value ) {
-			if ( $value[3] ) {
-				$comment[] = $value[2];
-			} else {
-				$saved[] = $value[2];
-			}
-		}
-		sort( $comment );
-		sort( $saved );
-		if ( $comment !== $saved ) {
-			return array();
-		}
-		$snapshots = array();
-		foreach ( array_unique( $comment ) as $value ) {
-			$snapshot = $cache[ 's' . $value ] ??= self::rewrite_snapshot( $value, $resolve );
-			if ( null === $snapshot ) {
-				return array();
-			}
-			$snapshots[ $value ] = $snapshot;
-		}
-		if ( array_keys( $snapshots ) === array_values( $snapshots ) ) {
-			return array();
-		}
-		$edits = array();
-		foreach ( $before['values'] as $index => list( $start, $length, $value, $in_comment ) ) {
-			list( $at, $size ) = $after['values'][ $index ];
-			$raw               = substr( $content, $start, $length );
-			$editor            = str_contains( $raw, '\\\\' );
-			$text              = $value === $snapshots[ $value ] ? $raw : ( $cache[ ( $in_comment ? ( $editor ? 'e' : 'c' ) : 'm' ) . $value ] ??= ( $in_comment ? substr( self::block_attribute_json( (string) wp_json_encode( $snapshots[ $value ], self::PANEL_JSON_FLAGS ), $editor ), 1, -1 ) : self::escape_attribute( $snapshots[ $value ] ) ) );
-			if ( substr( $rewritten, $at, $size ) !== $text ) {
-				$edits[] = array( $at, $size, $text );
-			}
-		}
-
-		return $edits;
-	}
-
-	/**
-	 * Whether two strings hold the same bytes over a range, compared in slices.
-	 *
-	 * @param string $a First string.
-	 * @param int    $a_at Offset in the first string.
-	 * @param string $b Second string.
-	 * @param int    $b_at Offset in the second string.
-	 * @param int    $length Bytes to compare.
-	 */
-	private static function same_bytes( string $a, int $a_at, string $b, int $b_at, int $length ): bool {
-		for ( $done = 0; $done < $length; $done += 65536 ) {
-			$size = min( 65536, $length - $done );
-			if ( substr( $a, $a_at + $done, $size ) !== substr( $b, $b_at + $done, $size ) ) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	/**
-	 * Snapshot strings in block attribute JSON: values keyed by a snapshot name, and
-	 * values of name/value entries naming one, with their raw offsets in the document.
-	 * A snapshot name anywhere else, such as inside an HTML field, leaves the copies
-	 * ambiguous. The scan is linear, without regular expressions.
-	 *
-	 * @param string $json Attribute JSON text.
-	 * @param int    $base Offset of the JSON text in the document.
-	 * @return array<int,array{int,int,string}>|null Offset, length and decoded value of each, or null for invalid or ambiguous JSON.
-	 */
-	private static function json_snapshot_values( string $json, int $base ): ?array {
-		$values   = array();
-		$mentions = array();
-		/** @var list<array<string,mixed>|null> $stack */
-		$stack  = array();
-		$length = strlen( $json );
-		$at     = 0;
-		while ( $at < $length ) {
-			$char = $json[ $at ];
-			$top  = count( $stack ) - 1;
-			if ( '"' === $char ) {
-				$end = $at + 1;
-				while ( true ) {
-					$end += strcspn( $json, '"\\', $end );
-					if ( $end >= $length ) {
-						return null;
-					}
-					if ( '\\' !== $json[ $end ] ) {
-						break;
-					}
-					$end += 2;
-				}
-				$token = substr( $json, $at, $end - $at + 1 );
-				$start = $at;
-				$at    = $end + 1;
-				if ( $top < 0 ) {
-					continue;
-				}
-				$string = json_decode( $token );
-				if ( ! is_string( $string ) ) {
-					return null;
-				}
-				$named = in_array( strtolower( $string ), self::PANEL_SNAPSHOTS, true );
-				if ( ! is_array( $stack[ $top ] ) ) {
-					if ( self::mentions_panel_snapshot( $string ) ) {
-						return null;
-					}
-				} elseif ( null === $stack[ $top ]['key'] ) {
-					$stack[ $top ]['key'] = $string;
-					if ( ! $named && self::mentions_panel_snapshot( $string ) ) {
-						return null;
-					}
-				} else {
-					$stack[ $top ]['members'][ $stack[ $top ]['key'] ] = array( $base + $start + 1, strlen( $token ) - 2, $string );
-					if ( ! ( $named && 'name' === $stack[ $top ]['key'] ) && self::mentions_panel_snapshot( $string ) ) {
-						$mentions[] = $base + $start + 1;
-					}
-				}
-				continue;
-			}
-			++$at;
-			if ( '{' === $char || '[' === $char ) {
-				$stack[] = '{' === $char ? array(
-					'key'     => null,
-					'members' => array(),
-				) : null;
-			} elseif ( '}' === $char || ']' === $char ) {
-				$frame = array_pop( $stack );
-				if ( is_array( $frame ) ) {
-					foreach ( $frame['members'] as $key => $member ) {
-						if ( in_array( strtolower( (string) $key ), self::PANEL_SNAPSHOTS, true ) ) {
-							$values[] = $member;
-						}
-					}
-					if ( isset( $frame['members']['name'], $frame['members']['value'] ) && in_array( strtolower( $frame['members']['name'][2] ), self::PANEL_SNAPSHOTS, true ) ) {
-						$values[] = $frame['members']['value'];
-					}
-				}
-			} elseif ( ',' === $char && $top >= 0 && is_array( $stack[ $top ] ) ) {
-				$stack[ $top ]['key'] = null;
-			}
-		}
-		usort( $values, static fn( array $a, array $b ): int => $a[0] <=> $b[0] );
-
-		return array() === $stack && array() === array_diff( $mentions, array_column( $values, 0 ) ) ? $values : null;
-	}
-
-	/**
-	 * Snapshot attribute values on the tags of saved block markup, with the raw
-	 * offsets of the quoted value bytes.
-	 *
-	 * @param string $html HTML fragment.
-	 * @param int    $base Offset of the fragment in the document.
-	 * @return array<int,array{int,int,string}>|null Offset, length and decoded value of each, or null when one cannot be read.
-	 */
-	private static function markup_snapshot_values( string $html, int $base ): ?array {
-		if ( ! self::mentions_panel_snapshot( $html ) ) {
-			return array();
-		}
-		$tags   = new class( $html ) extends WP_HTML_Tag_Processor {
-			/** The span of an attribute as written, which set_attribute() records for replacement. */
-			public function attribute_span( string $name ): ?array {
-				if ( ! $this->set_attribute( $name, '' ) || ! isset( $this->lexical_updates[ $name ] ) ) {
-					return null;
-				}
-				$span = array( $this->lexical_updates[ $name ]->start, $this->lexical_updates[ $name ]->length );
-				unset( $this->lexical_updates[ $name ] );
-				return $span;
-			}
-		};
-		$values = array();
-		while ( $tags->next_tag() ) {
-			foreach ( $tags->get_attribute_names_with_prefix( 'data-blocks-engine-capture-' ) ?? array() as $name ) {
-				if ( ! in_array( $name, self::PANEL_SNAPSHOTS, true ) ) {
-					continue;
-				}
-				$span = $tags->attribute_span( $name );
-				if ( null === $span ) {
-					return null;
-				}
-				// Only the bytes between the quotes are replaced; `name = "…"` keeps its spacing.
-				$written = substr( $html, $span[0], $span[1] );
-				$equals  = strpos( $written, '=' );
-				$quote   = false === $equals ? false : $equals + 1 + strspn( $written, " \t\n\r\f", $equals + 1 );
-				if ( false === $quote || ! in_array( $written[ $quote ] ?? '', array( '"', "'" ), true ) || $written[ $quote ] !== $written[ $span[1] - 1 ] || $quote === $span[1] - 1 ) {
-					return null;
-				}
-				$raw   = substr( $written, $quote + 1, $span[1] - $quote - 2 );
-				$value = self::decode_escaped_attribute( $raw ) ?? $tags->get_attribute( $name );
-				if ( ! is_string( $value ) ) {
-					return null;
-				}
-				$values[] = array( $base + $span[0] + $quote + 1, strlen( $raw ), $value );
-			}
-		}
-
-		return $values;
-	}
-
-	/**
-	 * A quoted attribute value decoded without the HTML API when its only character
-	 * references are the ones attribute escaping writes, which decode the same way
-	 * there, or null when the HTML API has to read it.
-	 *
-	 * @param string $raw Attribute value bytes between the quotes.
-	 */
-	private static function decode_escaped_attribute( string $raw ): ?string {
-		$references = array(
-			'&quot;' => '"',
-			'&apos;' => "'",
-			'&#039;' => "'",
-			'&#39;'  => "'",
-			'&lt;'   => '<',
-			'&gt;'   => '>',
-			'&amp;'  => '&',
-		);
-		$counted    = 0;
-		foreach ( array_keys( $references ) as $reference ) {
-			$counted += substr_count( $raw, $reference );
-		}
-		if ( substr_count( $raw, '&' ) !== $counted || strlen( $raw ) !== strcspn( $raw, "\0\r" ) ) {
-			return null;
-		}
-
-		return strtr( $raw, $references );
-	}
-
-	/**
-	 * Whether text names a captured panel snapshot attribute.
-	 *
-	 * @param string $text Markup or attribute JSON.
-	 */
-	private static function mentions_panel_snapshot( string $text ): bool {
-		foreach ( self::PANEL_SNAPSHOTS as $name ) {
-			if ( str_contains( $text, $name ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * A snapshot with its links rewritten, encoded the way it was written. A snapshot
-	 * is a JSON object holding captured HTML in an `html` string, which encodes back
-	 * to the same bytes; anything else gives null.
-	 *
-	 * @param string  $value Snapshot JSON.
-	 * @param Closure $resolve Link resolver.
-	 * @return string|null The rewritten snapshot JSON, the given value when nothing changed, or null.
-	 */
-	private static function rewrite_snapshot( string $value, Closure $resolve ): ?string {
-		$snapshot = json_decode( $value, false, 512, JSON_BIGINT_AS_STRING );
-		$flags    = self::snapshot_json_flags( $value );
-		if ( ! $snapshot instanceof stdClass || ! self::holds_html( $snapshot ) || wp_json_encode( $snapshot, $flags ) !== $value ) {
-			return null;
-		}
-		$changed  = false;
-		$failed   = false;
-		$snapshot = self::rewrite_structure_links( $snapshot, $resolve, $changed, $failed );
-		$json     = $changed ? wp_json_encode( $snapshot, $flags ) : $value;
-
-		return $failed || ! is_string( $json ) ? null : $json;
-	}
-
-	/**
-	 * JSON flags that write snapshot JSON in the style it was written: slashes and
-	 * non-ASCII characters escaped or not.
-	 *
-	 * @param string $json Snapshot JSON.
-	 */
-	private static function snapshot_json_flags( string $json ): int {
-		$flags = JSON_PRESERVE_ZERO_FRACTION;
-		if ( ! str_contains( $json, '\\/' ) ) {
-			$flags |= JSON_UNESCAPED_SLASHES;
-		}
-		if ( 1 !== preg_match( '/\\\\u(?!00[0-7][0-9a-f])[0-9a-f]{4}/i', $json ) || 1 === preg_match( '/[\x80-\xff]/', $json ) ) {
-			$flags |= JSON_UNESCAPED_UNICODE;
-		}
-		return $flags;
-	}
-
-	/**
-	 * Whether a decoded snapshot holds captured HTML in an `html` string.
-	 *
-	 * @param mixed $node Decoded JSON value.
-	 */
-	private static function holds_html( $node ): bool {
-		if ( $node instanceof stdClass && is_string( $node->html ?? null ) ) {
-			return true;
-		}
-		foreach ( ( is_array( $node ) || $node instanceof stdClass ) ? (array) $node : array() as $item ) {
-			if ( self::holds_html( $item ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * Rewrite the link-bearing values of decoded snapshot JSON: name/value attribute
-	 * entries and keyed attributes that name a link, `url` keys, links in HTML under
-	 * `html`, and nested snapshots. Every other value stays as written.
-	 *
-	 * @param mixed   $node Decoded JSON value.
-	 * @param Closure $resolve Link resolver.
-	 * @param bool    $changed Set when a value changes.
-	 * @param bool    $failed Set when a rewritten value cannot be written.
-	 * @return mixed
-	 */
-	private static function rewrite_structure_links( $node, Closure $resolve, bool &$changed, bool &$failed ) {
-		if ( is_array( $node ) ) {
-			foreach ( $node as $index => $item ) {
-				$node[ $index ] = self::rewrite_structure_links( $item, $resolve, $changed, $failed );
-			}
-			return $node;
-		}
-		if ( ! $node instanceof stdClass ) {
-			return $node;
-		}
-		$entry = is_string( $node->name ?? null ) && is_string( $node->value ?? null );
-		if ( $entry ) {
-			$value = self::rewrite_attribute_value( $node->name, $node->value, $resolve, $failed );
-			if ( null !== $value ) {
-				$node->value = $value;
-				$changed     = true;
-			}
-		}
-		foreach ( get_object_vars( $node ) as $key => $value ) {
-			$key = (string) $key;
-			if ( $entry && ( 'name' === $key || 'value' === $key ) ) {
-				continue;
-			}
-			if ( is_string( $value ) ) {
-				if ( 'html' === $key ) {
-					$value = self::rewrite_tag_links( $value, $resolve, $failed );
-				} else {
-					$value = self::rewrite_attribute_value( 0 === strcasecmp( $key, 'url' ) ? 'href' : $key, $value, $resolve, $failed );
-				}
-				if ( null !== $value ) {
-					$node->$key = $value;
-					$changed    = true;
-				}
-			} elseif ( is_array( $value ) || $value instanceof stdClass ) {
-				$node->$key = self::rewrite_structure_links( $value, $resolve, $changed, $failed );
-			}
-		}
-		return $node;
-	}
-
-	/**
-	 * The rewritten value of one attribute inside a snapshot, or null when it stays
-	 * as written. Only links and nested snapshots change.
-	 *
-	 * @param string  $name Attribute name.
-	 * @param string  $value Decoded attribute value.
-	 * @param Closure $resolve Link resolver.
-	 * @param bool    $failed Set when a nested snapshot cannot be rewritten.
-	 */
-	private static function rewrite_attribute_value( string $name, string $value, Closure $resolve, bool &$failed ): ?string {
-		if ( in_array( strtolower( $name ), self::PANEL_SNAPSHOTS, true ) ) {
-			$snapshot = json_decode( $value, false, 512, JSON_BIGINT_AS_STRING );
-			if ( ! is_array( $snapshot ) && ! $snapshot instanceof stdClass ) {
-				return null;
-			}
-			$flags = self::snapshot_json_flags( $value );
-			if ( wp_json_encode( $snapshot, $flags ) !== $value ) {
-				$failed = true;
-				return null;
-			}
-			$changed  = false;
-			$snapshot = self::rewrite_structure_links( $snapshot, $resolve, $changed, $failed );
-			$json     = $changed ? wp_json_encode( $snapshot, $flags ) : false;
-			$failed   = $failed || ( $changed && ! is_string( $json ) );
-			return is_string( $json ) ? $json : null;
-		}
-		$attribute = self::link_attribute( $name );
-		if ( null === $attribute ) {
-			return null;
-		}
-		$reference = self::local_reference( $resolve( $value, $attribute ) );
-		return $reference === $value ? null : $reference;
-	}
-
-	/**
-	 * The part of an attribute name the route patterns match as a link, which the
-	 * resolver reads: href or action (also namespaced or prefixed, like xlink:href)
-	 * and data-*url, or null for any other attribute.
-	 *
-	 * @param string $name Attribute name.
-	 */
-	private static function link_attribute( string $name ): ?string {
-		return 1 === preg_match( '/(?:^|\W)(href|action|data-[a-z0-9_-]*url)$/i', $name, $match ) ? $match[1] : null;
-	}
-
-	/**
-	 * Resolver output written inside a snapshot must stay on this site as a browser
-	 * reads it, after removing tabs and newlines and trimming the ends: a
-	 * root-relative path or a query, with no backslash in the path. The reference
-	 * itself is written exactly as resolved.
-	 *
-	 * @param string|null $reference Resolved reference.
-	 */
-	private static function local_reference( ?string $reference ): ?string {
-		if ( null === $reference ) {
-			return null;
-		}
-		$read = trim( str_replace( array( "\t", "\n", "\r" ), '', $reference ), "\x00..\x20" );
-		$path = (string) preg_replace( '/[?#].*$/s', '', $read );
-
-		return str_starts_with( $read, '?' ) || ( str_starts_with( $path, '/' ) && ! str_starts_with( $path, '//' ) && ! str_contains( $path, '\\' ) ) ? $reference : null;
-	}
-
-	/**
-	 * Double-quoted attribute value escaping, as the HTML API writes it.
-	 *
-	 * @param string $value Decoded value.
-	 */
-	private static function escape_attribute( string $value ): string {
-		return strtr(
-			$value,
-			array(
-				'<' => '&lt;',
-				'>' => '&gt;',
-				'&' => '&amp;',
-				'"' => '&quot;',
-				"'" => '&apos;',
-			)
-		);
-	}
-
-	/**
-	 * Block-attribute JSON escaping, as Blocks Engine's BlockAttributes::escapeJson()
-	 * writes it: serialize_block_attributes() plus escaped backslashes, or as the
-	 * block editor writes it, without them.
-	 *
-	 * @param string $json JSON text.
-	 * @param bool   $editor Whether to keep backslashes, as the block editor does.
-	 */
-	private static function block_attribute_json( string $json, bool $editor = false ): string {
-		return strtr(
-			$json,
-			array(
-				'\\\\' => $editor ? '\\\\' : '\\u005c',
-				'--'   => '\\u002d\\u002d',
-				'<'    => '\\u003c',
-				'>'    => '\\u003e',
-				'&'    => '\\u0026',
-				'\\"'  => '\\u0022',
-			)
-		);
-	}
-
-	/**
-	 * Rewrite link attributes and nested panel snapshots on every tag of an HTML
-	 * fragment. Other attributes and text stay as written.
-	 *
-	 * @param string  $html HTML fragment.
-	 * @param Closure $resolve Link resolver.
-	 * @param bool    $failed Set when a rewritten value cannot be written.
-	 * @return string|null Updated HTML, or null when nothing changed.
-	 */
-	private static function rewrite_tag_links( string $html, Closure $resolve, bool &$failed ): ?string {
-		if ( ! str_contains( $html, '<' ) ) {
-			return null;
-		}
-		$tags    = new class( $html ) extends WP_HTML_Tag_Processor {
-			/** Replace a value with plain attribute escaping, where set_attribute() would apply esc_url(). */
-			public function replace_value( string $name, string $escaped ): bool {
-				$key = strtolower( $name );
-				if ( ! $this->set_attribute( $name, '#' ) || ! isset( $this->lexical_updates[ $key ] ) ) {
-					return false;
-				}
-				$this->lexical_updates[ $key ]->text = $name . '="' . $escaped . '"';
-				return true;
-			}
-		};
-		$changed = false;
-		while ( $tags->next_tag() ) {
-			foreach ( $tags->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
-				$value = $tags->get_attribute( $name );
-				$value = is_string( $value ) ? self::rewrite_attribute_value( $name, $value, $resolve, $failed ) : null;
-				if ( null === $value ) {
-					continue;
-				}
-				if ( ! $tags->replace_value( $name, self::escape_attribute( $value ) ) ) {
-					$failed = true;
-					continue;
-				}
-				$changed = true;
-			}
-		}
-
-		return $changed ? $tags->get_updated_html() : null;
-	}
-
-	/**
-	 * Match only a trailing canonical product path, using its own resource segment.
-	 *
-	 * @param string               $route Target path.
-	 * @param array<string,string> $product_routes Canonical product references.
-	 */
-	public static function scoped_product_reference( string $route, array $product_routes ): ?string {
-		foreach ( $product_routes as $product_route => $reference ) {
-			$segments = explode( '/', trim( $product_route, '/' ) );
-			if ( count( $segments ) >= 2 && str_ends_with( $route, '/' . implode( '/', array_slice( $segments, -2 ) ) ) ) {
-				return $reference;
-			}
-		}
-		return null;
-	}
-
-	/**
 	 * The source site's URL: producer provenance when carried, else the import
 	 * request's own http(s) source path, which every URL import records.
 	 *
@@ -2770,22 +1405,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 		}
 		return '';
-	}
-
-	/**
-	 * Compare scheme, host and effective port; paths never establish origin.
-	 *
-	 * @param string $url Target URL.
-	 * @param string $source_url Import source URL.
-	 */
-	public static function same_source_origin( string $url, string $source_url ): bool {
-		$source = wp_parse_url( $source_url );
-		$target = wp_parse_url( str_starts_with( $url, '//' ) ? ( $source['scheme'] ?? 'https' ) . ':' . $url : $url );
-		if ( ! is_array( $source ) || ! is_array( $target ) || empty( $source['host'] ) || empty( $target['host'] ) ) {
-			return false;
-		}
-		$port = static fn( array $parts ): int => (int) ( $parts['port'] ?? ( 'https' === ( $parts['scheme'] ?? '' ) ? 443 : 80 ) );
-		return strtolower( $source['host'] ) === strtolower( $target['host'] ) && ( $source['scheme'] ?? '' ) === ( $target['scheme'] ?? '' ) && $port( $source ) === $port( $target );
 	}
 
 	/** Record one repair location per distinct unresolved target. */
@@ -2808,38 +1427,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 	}
 
-	public static function is_document_route( string $route ): bool {
-		if ( '' === $route || '/' === $route || str_starts_with( $route, '/?' ) ) {
-			return false;
-		}
-		$leaf = basename( $route );
-		return ! str_contains( $leaf, '.' ) || (bool) preg_match( '/\.html?$/i', $leaf );
-	}
-
-	public static function normalized_route_path( string $path ): string {
-		if ( '' === $path || ! str_starts_with( $path, '/' ) ) {
-			return '';
-		}
-		$segments = array();
-		foreach ( explode( '/', $path ) as $segment ) {
-			if ( '..' === $segment ) {
-				array_pop( $segments );
-			} elseif ( '' !== $segment && '.' !== $segment ) {
-				$segments[] = $segment;
-			}
-		}
-		$normalized = '/' . implode( '/', $segments );
-		$normalized = preg_replace( '#/index\.html?$#i', '', $normalized ) ?? $normalized;
-		$normalized = '' === $normalized ? '/' : $normalized;
-		return '/' === $path ? '/' : $normalized;
-	}
-
 	/** @param array<string,mixed> $write */
 	public static function write_file( string $theme_dir, array $write, ?object $payload_reader = null, ?Closure $chunk_writer = null, array $runtime_asset_tokens = array() ) {
 		$path          = $theme_dir . '/' . $write['target_path'];
 		$declared_hash = self::payload_hash( $write );
-		if ( is_file( $path ) && '' !== $declared_hash && self::file_hash( $path ) === $declared_hash ) {
-			$error = self::validate_output_content( (string) file_get_contents( $path ), $write['target_path'], $runtime_asset_tokens ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Validate the reconciled output without fetching payload bytes.
+		$existing      = is_file( $path ) && '' !== $declared_hash && self::file_hash( $path ) === $declared_hash ? (string) file_get_contents( $path ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Validate the reconciled output without fetching payload bytes.
+		// Reconciled bytes are reused only when they are already inert.
+		if ( null !== $existing && self::inert_output_bytes( $existing, (string) $write['target_path'] ) === $existing ) {
+			$error = self::validate_output_content( $existing, $write['target_path'], $runtime_asset_tokens );
 			if ( $error ) {
 				return $error;
 			}
@@ -2855,7 +1450,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( is_wp_error( $data ) ) {
 			return $data;
 		}
-		$error = self::validate_output_content( $data, $write['target_path'], $runtime_asset_tokens );
+		$data = is_string( $data ) ? self::inert_output_bytes( $data, (string) $write['target_path'] ) : $data;
+		if ( is_wp_error( $data ) ) {
+			return $data;
+		}
+		$error = self::validate_output_content( (string) $data, $write['target_path'], $runtime_asset_tokens );
 		if ( $error ) {
 			return $error;
 		}
@@ -2881,21 +1480,16 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Derive the map keys exactly as ThemeBootstrap::functionsPhp(): the asset tokens its documents reference. */
-	public static function template_asset_tokens( array $plan ): array {
-		$referenced = array();
-		foreach ( array_merge( $plan['templates'] ?? array(), $plan['template_parts'] ?? array(), $plan['pages'] ?? array() ) as $document ) {
-			if ( preg_match_all( '/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', (string) ( $document['canonical_block_markup'] ?? '' ), $matches ) ) {
-				$referenced += array_fill_keys( $matches[1], true );
-			}
-		}
-		$covered = array();
-		foreach ( $plan['reference_tokens'] ?? array() as $token ) {
-			if ( is_string( $token['token'] ?? null ) && isset( $referenced[ $token['token'] ] ) && is_string( $token['target_path'] ?? null ) ) {
-				$covered[ '{{wordpress-site-plan:asset:' . $token['token'] . '}}' ] = true;
-			}
-		}
-		return $covered;
+	/**
+	 * Bytes safe to publish on the site origin at a target path.
+	 *
+	 * @param string $data   Bytes about to be written.
+	 * @param string $target Target path relative to the destination directory.
+	 * @return string|WP_Error
+	 */
+	public static function inert_output_bytes( string $data, string $target ) {
+		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+		return Static_Site_Importer_Inert_Asset_Policy::published_bytes( $data, $target );
 	}
 
 	/** Reject references with no runtime resolver; posts never receive a covered set. */
@@ -2923,6 +1517,37 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			);
 		}
 		return null;
+	}
+
+	/**
+	 * Written theme files that reference this site's own origin. Theme files
+	 * travel with an exported site unchanged, so every URL in them must be
+	 * portable: a token the theme runtime resolves, a relative path, or a
+	 * dynamic block. Only database content is search-replaced on export.
+	 *
+	 * @param array<mixed> $state Materialization state.
+	 * @return array<int,string> Target paths, in write order.
+	 */
+	public static function build_host_theme_files( array $state ): array {
+		$home = function_exists( 'home_url' ) ? wp_parse_url( home_url() ) : null;
+		$host = is_array( $home ) ? (string) ( $home['host'] ?? '' ) : '';
+		if ( '' === $host ) {
+			return array();
+		}
+		$origin  = preg_quote( $host . ( isset( $home['port'] ) ? ':' . $home['port'] : '' ), '~' );
+		$pattern = '~(?:\\\\?/){2}' . $origin . '(?![\w.-]|:\d)~i';
+		$found   = array();
+		foreach ( $state['applied']['files'] ?? array() as $file ) {
+			$target = (string) ( $file['target_path'] ?? '' );
+			if ( isset( $found[ $target ] ) || ! in_array( strtolower( pathinfo( $target, PATHINFO_EXTENSION ) ), array( 'html', 'json', 'css', 'php', 'js' ), true ) ) {
+				continue;
+			}
+			$content = is_file( $state['theme_dir'] . '/' . $target ) ? file_get_contents( $state['theme_dir'] . '/' . $target ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify journaled materialization outputs.
+			if ( is_string( $content ) && 1 === preg_match( $pattern, $content ) ) {
+				$found[ $target ] = $target;
+			}
+		}
+		return array_values( $found );
 	}
 
 	/** Final invariant over persisted files and posts, including late mutations. */
@@ -2958,13 +1583,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( ( $binding_report['source_path'] ?? '' ) !== $source_path ) {
 				continue;
 			}
-			$fragment = (string) ( $binding_report['replacement_block_markup'] ?? '' );
-			// A page that owns its product persists the fragment as written. The
-			// product's own document binds it to the current product instead.
-			if ( '' !== $fragment && ! str_contains( $content, $fragment ) && str_contains( $fragment, 'wp:woocommerce/single-product' ) && str_contains( $content, 'wp:woocommerce/single-product' ) ) {
-				$fragment                                   = Static_Site_Importer_Product_Field_Blocks::bind_document( $fragment, array() );
-				$binding_report['replacement_block_markup'] = $fragment;
-			}
+			$fragment                                   = (string) ( $binding_report['replacement_block_markup'] ?? '' );
+			$fragment                                   = Static_Site_Importer_Entity_Materializer_Registry::filter( 'persisted_binding_fragment', $fragment, $content );
+			$binding_report['replacement_block_markup'] = $fragment;
 			if ( '' === $content || '' === $fragment || ! str_contains( $content, $fragment ) ) {
 				$binding_report['status'] = 'unresolved';
 				continue;
@@ -2974,36 +1595,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$binding_report['status'] = 'completed';
 			// The resolved fragment is the materialized block; its proof hash follows it.
 			$binding_report['materialized_block_hash']   = hash( 'sha256', $fragment );
-			$binding_report['persisted_fragment_hash']   = hash( 'sha256', $fragment );
-			$binding_report['materialized_content_hash'] = hash( 'sha256', $content );
-		}
-		unset( $binding_report );
-	}
-
-	/**
-	 * A binding owned by a template or part completes when the written surface
-	 * file carries the provider fragment, the same proof a page binding gets from
-	 * its persisted post content.
-	 *
-	 * @param array<string,mixed> $state Materialization state.
-	 */
-	public static function complete_template_part_entity_bindings( array &$state ): void {
-		$documents = Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $state['resolved'] );
-		foreach ( $state['applied']['runtime_declarations']['entity_bindings'] as &$binding_report ) {
-			$document = $documents[ (string) ( $binding_report['source_path'] ?? '' ) ] ?? null;
-			if ( ! is_array( $document ) || ! in_array( $document['group'], array( 'templates', 'template_parts' ), true ) ) {
-				continue;
-			}
-			$target   = ( 'templates' === $document['group'] ? 'templates/' : 'parts/' ) . (string) ( $state['resolved'][ $document['group'] ][ $document['index'] ]['slug'] ?? '' ) . '.html';
-			$path     = $state['theme_dir'] . '/' . $target;
-			$fragment = (string) ( $binding_report['replacement_block_markup'] ?? '' );
-			$content  = is_file( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads the just-written local theme part to prove the binding landed.
-			if ( ! is_string( $content ) || '' === $fragment || ! str_contains( $content, $fragment ) ) {
-				$binding_report['status'] = 'unresolved';
-				continue;
-			}
-			$binding_report['status']                    = 'completed';
-			$binding_report['template_part']             = $target;
 			$binding_report['persisted_fragment_hash']   = hash( 'sha256', $fragment );
 			$binding_report['materialized_content_hash'] = hash( 'sha256', $content );
 		}
@@ -3035,7 +1626,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Include generated stylesheet targets in canonical file receipt projections. */
+	/**
+	 * Include generated stylesheet targets in canonical file receipt projections.
+	 *
+	 * @param array<int,array<string,mixed>> $files   File receipts.
+	 * @param string                         $path    File path.
+	 * @param string                         $target  Theme-relative path.
+	 * @param string                         $content File contents.
+	 */
 	public static function record_overlay_stylesheet_file( array &$files, string $path, string $target, string $content ): void {
 		foreach ( $files as $file ) {
 			if ( ( $file['target_path'] ?? null ) === $target ) {
@@ -3044,6 +1642,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$files[] = array(
 			'target_path'             => $target,
+			'producer'                => 'static-site-importer',
+			'origin'                  => 'generated',
 			'hash'                    => self::file_hash( $path ),
 			'payload_hash'            => hash( 'sha256', $content ),
 			'reconciliation_identity' => hash( 'sha256', $target . "\n" . $target ),
@@ -3110,7 +1710,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Persist admitted provider overlay CSS and its frontend delivery bootstrap. */
+	/**
+	 * Persist admitted provider overlay CSS and its frontend stylesheet delivery.
+	 *
+	 * @param array<string,mixed>            $state Materialization state.
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
+	 */
 	public static function apply_provider_layout_overlays( array &$state, array $overlays ) {
 		$admitted = array_filter( $overlays, static fn( $overlay ): bool => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ) );
 		if ( empty( $admitted ) ) {
@@ -3122,6 +1727,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$reports = array();
 		foreach ( $writes as $path => $content ) {
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
 			$target   = ltrim( substr( $path, strlen( trailingslashit( $state['theme_dir'] ) ) ), '/' );
 			$existing = file_exists( $path ) ? ( is_readable( $path ) ? file_get_contents( $path ) : false ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verifies an existing generated stylesheet before reconciliation.
 			if ( false === $existing ) {
@@ -3158,7 +1764,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$reports[]        = $result;
 			foreach ( $state['applied']['files'] as $index => $file ) {
 				if ( ( $file['target_path'] ?? null ) === $target ) {
-					$state['applied']['files'][ $index ] = self::canonical_file_receipt( $path, $file ) + array( 'publication' => self::asset_publication_receipt( $state['destination'] ?? array(), $state['theme_dir'], (string) ( $state['theme']['uri'] ?? '' ), 'provider_layout_stylesheet' ) );
+					$state['applied']['files'][ $index ] = self::canonical_file_receipt( $path, $file ) + array( 'publication' => Static_Site_Importer_Asset_Publication::asset_publication_receipt( $state['destination'] ?? array(), $state['theme_dir'], (string) ( $state['theme']['uri'] ?? '' ), 'provider_layout_stylesheet' ) );
 				}
 			}
 			self::record_overlay_stylesheet_file( $state['applied']['files'], $path, $target, $content );
@@ -3169,7 +1775,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		);
 	}
 
-	/** Derive expected overlay-composed stylesheets and frontend delivery bootstrap. */
+	/**
+	 * Derive expected overlay-composed stylesheets and their frontend delivery.
+	 *
+	 * @param array<string,mixed>            $state Materialization state.
+	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
+	 */
 	public static function provider_layout_stylesheet_writes( array $state, array $overlays ) {
 		if ( empty( $overlays ) ) {
 			return array();
@@ -3223,107 +1834,24 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$writes = array_merge( $writes, $asset_css );
 
-		$bootstrap                                        = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
-		$writes[ $state['theme_dir'] . '/functions.php' ] = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
-		return $writes;
-	}
+		$bootstrap = "\n/* Static Site Importer provider layout overlay delivery. */\nadd_action( 'wp_enqueue_scripts', static function (): void {\n\twp_enqueue_style( 'static-site-importer-theme', get_stylesheet_uri(), array(), wp_get_theme()->get( 'Version' ) );\n}, 20 );\n";
 
-	/** @param array<mixed> $state @param array{writes:array<int,array<string,string>>,diagnostics:array<int,array<string,string>>} $overlay */
-	public static function apply_font_overlay( array &$state, array $overlay ) {
-		$reports = array();
-		foreach ( $overlay['writes'] as $write ) {
-			$target  = (string) ( $write['target_path'] ?? '' );
-			$content = 'base64' === ( $write['encoding'] ?? 'utf8' ) ? base64_decode( (string) ( $write['content'] ?? '' ), true ) : (string) ( $write['content'] ?? '' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes the declared font overlay payload for idempotent reconciliation.
-			if ( false === $content ) {
-				return new WP_Error( 'static_site_importer_font_materialization_payload_invalid' );
-			}
-			if ( str_ends_with( strtolower( $target ), '.svg' ) && ! empty( $overlay['svg_consumers'] ) && ! self::valid_svg_font_receipt( $overlay['svg_receipts'] ?? array(), $state['resolved']['writes'], $write ) ) {
-				return new WP_Error( 'static_site_importer_font_materialization_svg_receipt_invalid' );
-			}
-			if ( ! self::safe_destination( $state['theme_dir'], $target ) ) {
-				return new WP_Error( 'static_site_importer_font_materialization_destination_invalid' );
-			}
-			$path = $state['theme_dir'] . '/' . $target;
-			if ( is_file( $path ) && self::file_hash( $path ) === hash( 'sha256', $content ) ) {
-				$result    = array(
-					'target_path'             => $target,
-					'hash'                    => self::file_hash( $path ),
-					'payload_hash'            => hash( 'sha256', $content ),
-					'reconciliation_identity' => hash( 'sha256', "font-materialization\n" . $target ),
-					'source_path'             => (string) ( $write['source_path'] ?? $target ),
-					'status'                  => 'already_satisfied',
-				);
-				$reports[] = $result;
-				$file      = $result;
-				unset( $file['status'] );
-				$replaced = false;
-				foreach ( $state['applied']['files'] as $index => $applied_file ) {
-					if ( ( $applied_file['target_path'] ?? null ) === $target ) {
-						$state['applied']['files'][ $index ] = $file;
-						$replaced                            = true;
-						break;
-					}
-				}
-				if ( ! $replaced ) {
-					$state['applied']['files'][] = $file;
-				}
-				continue;
-			}
-			self::journal_file( $state, $path );
-			$result = self::write_file(
-				$state['theme_dir'],
-				array(
-					'target_path'             => $target,
-					'source_path'             => (string) ( $write['source_path'] ?? $target ),
-					'payload'                 => array(
-						'encoding' => (string) ( $write['encoding'] ?? 'utf8' ),
-						'data'     => (string) ( $write['content'] ?? '' ),
-					),
-					'payload_hash'            => 'base64' === ( $write['encoding'] ?? 'utf8' ) ? hash( 'sha256', (string) base64_decode( (string) ( $write['content'] ?? '' ), true ) ) : hash( 'sha256', (string) ( $write['content'] ?? '' ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Hashes decoded declared font payload bytes.
-					'reconciliation_identity' => hash( 'sha256', "font-materialization\n" . $target ),
-				),
-				null,
-				null,
-				$state['runtime_asset_tokens'] ?? array()
-			);
-			if ( is_wp_error( $result ) ) {
-				return $result;
-			}
-			$result['source_path'] = (string) ( $write['source_path'] ?? $target );
-			$reports[]             = $result;
-			$replaced              = false;
-			foreach ( $state['applied']['files'] as $index => $file ) {
-				if ( ( $file['target_path'] ?? null ) === $target ) {
-					$state['applied']['files'][ $index ] = $result;
-					$replaced                            = true;
-					break;
-				}
-			}
-			if ( ! $replaced ) {
-				$state['applied']['files'][] = $result;
+		$functions    = str_contains( $functions, $bootstrap ) ? $functions : $functions . $bootstrap;
+		$form_targets = array();
+		foreach ( array_keys( Static_Site_Importer_Stylesheet_Materializer::partition_overlays( $overlays )['forms'] ) as $scope ) {
+			$target = Static_Site_Importer_Stylesheet_Materializer::form_overlay_stylesheet( $scope );
+			if ( isset( $writes[ $state['theme_dir'] . '/' . $target ] ) ) {
+				$form_targets[ $scope ] = $target;
 			}
 		}
-		return array(
-			'status'         => array_filter( $reports, static fn( array $report ): bool => 'already_satisfied' !== ( $report['status'] ?? '' ) ) ? 'completed' : 'already_satisfied',
-			'files'          => $reports,
-			'diagnostics'    => $overlay['diagnostics'],
-			'faces'          => $overlay['faces'] ?? array(),
-			'required_faces' => $overlay['required_faces'] ?? array(),
-			'svg_receipts'   => $overlay['svg_receipts'] ?? array(),
-			'svg_consumers'  => $overlay['svg_consumers'] ?? array(),
-		);
-	}
-
-	/** @return array<string,string> */
-	public static function font_overlay_writes( string $theme_dir, array $overlay ): array {
-		$writes = array();
-		foreach ( $overlay['writes'] ?? array() as $write ) {
-			$target  = (string) ( $write['target_path'] ?? '' );
-			$content = 'base64' === ( $write['encoding'] ?? 'utf8' ) ? base64_decode( (string) ( $write['content'] ?? '' ), true ) : (string) ( $write['content'] ?? '' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes the declared font overlay payload for preflight hashing.
-			if ( '' !== $target && is_string( $content ) ) {
-				$writes[ $theme_dir . '/' . $target ] = $content;
+		if ( ! empty( $form_targets ) ) {
+			$generate_delivery = Static_Site_Importer_Entity_Materializer_Registry::operation( 'form_overlay_delivery' );
+			$delivery          = null === $generate_delivery ? '' : $generate_delivery( '', $form_targets );
+			if ( is_string( $delivery ) && ! str_contains( $functions, $delivery ) ) {
+				$functions .= $delivery;
 			}
 		}
+		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
 	}
 
@@ -3343,7 +1871,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return new WP_Error( 'static_site_importer_internal_link_materialization_invalid' );
 			}
 			$path = $state['theme_dir'] . '/' . $target;
-			self::journal_file( $state, $path );
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
 			$result = self::write_file(
 				$state['theme_dir'],
 				array(
@@ -3387,185 +1915,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 		}
 		return $writes;
-	}
-
-	/**
-	 * Where an asset lands within a receipt.
-	 *
-	 * Generated-theme imports publish into the theme they own. Existing-theme
-	 * imports publish through the companion plugin primitive, so the receipt
-	 * names a theme-independent location for every asset that lands there.
-	 */
-	public static function asset_publication_receipt( array $destination, string $asset_dir, string $asset_uri, string $kind ): array {
-		unset( $kind );
-		$mode = Static_Site_Importer_Import_Destination::EXISTING_THEME === ( $destination['mode'] ?? '' )
-			? 'global_styles'
-			: 'generated_theme';
-		return array(
-			'mode' => $mode,
-			'dir'  => $asset_dir,
-			'uri'  => $asset_uri,
-		);
-	}
-
-	/** Verify every canonical asset publication against its resolved write and references. */
-	public static function verify_asset_publications( array &$state ) {
-		$writes = array();
-		foreach ( $state['resolved']['writes'] as $write ) {
-			$writes[ $write['reconciliation_identity'] ] = $write;
-		}
-		$files = array();
-		foreach ( $state['applied']['files'] as $file ) {
-			$files[ $file['reconciliation_identity'] ] = $file;
-		}
-		$references = array();
-		foreach ( $state['resolved']['resolution']['asset_publication_references'] ?? array() as $reference ) {
-			$references[ $reference['declaration_reconciliation_identity'] ][] = $reference;
-		}
-
-		foreach ( $state['resolved']['runtime_declarations'] as $declaration ) {
-			if ( 'asset_publication' !== ( $declaration['kind'] ?? '' ) ) {
-				continue;
-			}
-			$id    = $declaration['reconciliation_identity'];
-			$write = null;
-			foreach ( $state['resolved']['writes'] as $candidate ) {
-				if ( ( $candidate['source_path'] ?? '' ) === $declaration['source_path'] && ( $candidate['kind'] ?? '' ) === 'theme_asset' ) {
-					$write = $candidate;
-					break;
-				}
-			}
-			$applied     = is_array( $write ) ? ( $files[ $write['reconciliation_identity'] ] ?? null ) : null;
-			$svg_receipt = self::svg_receipt_for_write( $state['applied']['font_materialization']['svg_receipts'] ?? array(), $write );
-			$valid       = is_array( $write ) && is_array( $applied )
-				&& ( is_array( $svg_receipt )
-					? self::valid_svg_font_receipt_binding( $svg_receipt, $write ) && $svg_receipt['output_sha256'] === $applied['hash']
-					: ( $write['canonical_payload_hash'] ?? $write['payload_hash'] ) === $declaration['expected_content_hash'] && $applied['hash'] === $write['payload_hash'] );
-			foreach ( $references[ $id ] ?? array() as $reference ) {
-				$target         = $writes[ $reference['write_reconciliation_identity'] ] ?? null;
-				$target_path    = is_array( $target ) ? $state['theme_dir'] . '/' . $target['target_path'] : '';
-				$target_content = '' !== $target_path && is_file( $target_path ) ? file_get_contents( $target_path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verifies the final declared theme write.
-				$valid          = $valid && is_array( $target )
-					&& $reference['target_path'] === $target['target_path']
-					&& is_string( $target_content )
-					&& hash( 'sha256', $target_content ) === $target['payload_hash']
-					&& substr_count( $target_content, $reference['expected_resolved_url'] ) === $reference['count'];
-			}
-			$state['applied']['runtime_declarations']['asset_publications'][ $id ] = array(
-				'status'                        => $valid ? 'completed' : 'failed',
-				'capability'                    => $declaration['destination']['capability'],
-				'source_path'                   => $declaration['source_path'],
-				'target_path'                   => is_array( $write ) ? $write['target_path'] : '',
-				'write_reconciliation_identity' => is_array( $write ) ? $write['reconciliation_identity'] : '',
-				'expected_content_hash'         => $declaration['expected_content_hash'],
-				'actual_content_hash'           => is_array( $applied ) ? $applied['hash'] : '',
-				'publication_mode'              => (string) ( $state['theme']['asset_publication']['mode'] ?? '' ),
-				'publication_dir'               => $state['theme_dir'],
-				'publication_uri'               => (string) ( $state['theme']['uri'] ?? '' ),
-				'references'                    => $references[ $id ] ?? array(),
-			);
-			if ( ! $valid ) {
-				return new WP_Error( 'static_site_importer_asset_publication_verification_failed' );
-			}
-		}
-		return true;
-	}
-
-	public static function svg_receipt_for_write( array $receipts, mixed $write ): ?array {
-		if ( ! is_array( $write ) ) {
-			return null;
-		}
-		foreach ( $receipts as $receipt ) {
-			if ( is_array( $receipt ) && ( $write['target_path'] ?? null ) === ( $receipt['target_path'] ?? null ) && ( $write['reconciliation_identity'] ?? null ) === ( $receipt['write_reconciliation_identity'] ?? null ) ) {
-				return $receipt;
-			}
-		}
-		return null;
-	}
-
-	/** Verify required SVG receipts even when no asset-publication declaration exists. */
-	public static function verify_svg_font_materialization( array $state ) {
-		$receipts  = $state['applied']['font_materialization']['svg_receipts'] ?? array();
-		$consumers = $state['applied']['font_materialization']['svg_consumers'] ?? array();
-		$files     = $state['applied']['font_materialization']['files'] ?? array();
-		$seen      = array();
-		foreach ( $receipts as $receipt ) {
-			if ( ! is_array( $receipt ) ) {
-				return new WP_Error( 'static_site_importer_font_materialization_svg_receipt_invalid' );
-			}
-			$write = null;
-			foreach ( $state['resolved']['writes'] as $candidate ) {
-				if ( is_array( $candidate ) && ( $receipt['write_reconciliation_identity'] ?? null ) === ( $candidate['reconciliation_identity'] ?? null ) ) {
-					$write = $candidate;
-					break;
-				}
-			}
-			if ( ! self::valid_svg_font_receipt_binding( $receipt, $write ?? array() ) || isset( $seen[ $receipt['consumer_id'] ?? '' ] ) ) {
-				return new WP_Error( 'static_site_importer_font_materialization_svg_receipt_invalid' );
-			}
-			$seen[ $receipt['consumer_id'] ] = true;
-			$path                            = $state['theme_dir'] . '/' . $receipt['target_path'];
-			$file                            = array_values( array_filter( $files, static fn( mixed $row ): bool => is_array( $row ) && ( $receipt['target_path'] ?? null ) === ( $row['target_path'] ?? null ) ) )[0] ?? null;
-			if ( ! is_array( $file ) || ! is_file( $path ) || self::file_hash( $path ) !== $receipt['output_sha256'] || ( $file['hash'] ?? null ) !== $receipt['output_sha256'] ) {
-				return new WP_Error( 'static_site_importer_font_materialization_svg_receipt_invalid' );
-			}
-		}
-		$required_ids = array();
-		foreach ( $consumers as $consumer ) {
-			if ( is_array( $consumer ) && true === ( $consumer['required'] ?? null ) && is_string( $consumer['id'] ?? null ) ) {
-				$required_ids[] = $consumer['id'];
-			}
-		}
-		sort( $required_ids, SORT_STRING );
-		$receipt_ids = array_keys( $seen );
-		sort( $receipt_ids, SORT_STRING );
-		if ( $required_ids !== $receipt_ids ) {
-			return new WP_Error( 'static_site_importer_font_materialization_svg_receipt_invalid' );
-		}
-		if ( ! empty( $consumers ) ) {
-			foreach ( $files as $file ) {
-				if ( is_array( $file ) && str_ends_with( strtolower( (string) ( $file['target_path'] ?? '' ) ), '.svg' ) && ! self::svg_receipt_for_target( $receipts, $file['target_path'] ?? '' ) ) {
-					return new WP_Error( 'static_site_importer_font_materialization_svg_receipt_invalid' );
-				}
-			}
-		}
-		return true;
-	}
-
-	public static function svg_receipt_for_target( array $receipts, string $target ): bool {
-		foreach ( $receipts as $receipt ) {
-			if ( is_array( $receipt ) && ( $receipt['target_path'] ?? null ) === $target ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	public static function valid_svg_font_receipt_binding( array $receipt, array $write ): bool {
-		return 'static-site-importer/svg-font-materialization-receipt/v1' === ( $receipt['schema'] ?? null )
-			&& ( $write['target_path'] ?? null ) === ( $receipt['target_path'] ?? null )
-			&& ( $write['reconciliation_identity'] ?? null ) === ( $receipt['write_reconciliation_identity'] ?? null )
-			&& hash( 'sha256', self::payload_data( $write ) ) === ( $receipt['input_sha256'] ?? null )
-			&& preg_match( '/^[a-f0-9]{64}$/', (string) ( $receipt['output_sha256'] ?? '' ) )
-			&& true === ( $receipt['required'] ?? null )
-			&& ! empty( $receipt['face_ids'] ) && is_array( $receipt['observed_font_sha256'] ?? null ) && ! empty( $receipt['observed_font_sha256'] );
-	}
-
-	/** Validate the only permitted post-canonical SVG mutation. */
-	public static function valid_svg_font_receipt( array $receipts, array $canonical_writes, array $overlay_write ): bool {
-		$target  = $overlay_write['target_path'] ?? null;
-		$content = (string) ( $overlay_write['content'] ?? '' );
-		foreach ( $receipts as $receipt ) {
-			if ( ! is_array( $receipt ) || 'static-site-importer/svg-font-materialization-receipt/v1' !== ( $receipt['schema'] ?? null ) || true !== ( $receipt['required'] ?? null ) || ( $receipt['target_path'] ?? null ) !== $target || ! preg_match( '/^[a-f0-9]{64}$/', (string) ( $receipt['input_sha256'] ?? '' ) ) || ! preg_match( '/^[a-f0-9]{64}$/', (string) ( $receipt['output_sha256'] ?? '' ) ) || ! is_array( $receipt['face_ids'] ?? null ) || empty( $receipt['face_ids'] ) || ! is_array( $receipt['receipt_ids'] ?? null ) || count( $receipt['face_ids'] ) !== count( $receipt['receipt_ids'] ) || ! is_array( $receipt['observed_font_sha256'] ?? null ) || empty( $receipt['observed_font_sha256'] ) ) {
-				continue;
-			}
-			foreach ( $canonical_writes as $canonical ) {
-				if ( ( $receipt['write_reconciliation_identity'] ?? null ) === ( $canonical['reconciliation_identity'] ?? null ) && ( $canonical['target_path'] ?? null ) === $target && hash( 'sha256', self::payload_data( $canonical ) ) === $receipt['input_sha256'] && hash( 'sha256', $content ) === $receipt['output_sha256'] && str_contains( $content, 'data:font/' ) ) {
-					return true;
-				}
-			}
-		}
-		return false;
 	}
 
 	public static function payload_data( array $write ): string {
@@ -3617,19 +1966,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Whether a post type is registered on the runtime import target.
-	 *
-	 * Any registered type is valid; internal types without an object (revision,
-	 * nav_menu_item, wp_template_part) fall back to 'page'.
+	 * Whether a post type is allowed for plan pages.
 	 *
 	 * @param string $post_type Post type name.
 	 * @return bool
 	 */
 	public static function is_valid_post_type( string $post_type ): bool {
-		if ( function_exists( 'get_post_type_object' ) ) {
-			return get_post_type_object( $post_type ) instanceof WP_Post_Type;
-		}
-		return in_array( $post_type, array( 'page', 'post' ), true );
+		return in_array( $post_type, Static_Site_Importer_Document_Type_Classifier::POST_TYPES, true );
 	}
 
 	public static function safe_destination( string $theme_dir, string $target ): bool {
@@ -3720,7 +2063,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$state['diagnostics']     = array_merge( array( $cause ), $state['diagnostics'] ?? array(), $rejected );
 		$state['failure_reason']  = 'media_library_resolution_failed';
 		$state['failure_message'] = Static_Site_Importer_Public_Error_Projection::project_public_error_message( 'media_library_resolution_failed', Static_Site_Importer_Public_Error_Projection::project_public_diagnostics( array( $cause ) ) );
-		self::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'partial', $state );
 	}
 
@@ -3728,14 +2071,14 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	public static function failed_receipt( array $state, int|string $reason ): array {
 		$state['diagnostics'][]  = array( 'reason_code' => (string) $reason );
 		$state['failure_reason'] = (string) $reason;
-		self::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'partial', $state );
 	}
 
 	/** @param array<string,mixed> $state */
 	public static function failed_receipt_from_error( array $state, WP_Error $error ): array {
 		$state = Static_Site_Importer_Site_Plan_Receipt::with_error_diagnostics( $state, $error );
-		self::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'partial', $state );
 	}
 
@@ -3751,7 +2094,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	private static function retire_archive_pages( array &$state ): ?array {
 		foreach ( $state['archive_page_retirements'] ?? array() as $retirement ) {
 			$archive_id = (int) ( $retirement['planned_existing_id'] ?? 0 );
-			self::journal_post( $state, $retirement );
+			Static_Site_Importer_Persistence_Journal::journal_post( $state, $retirement );
 			$updated = wp_update_post(
 				array(
 					'ID'          => $archive_id,
@@ -3774,46 +2117,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return null;
 	}
 
-	/** Journal a post before any insert/update so failed theme writes restore it exactly enough for SSI ownership. */
-	public static function journal_post( array &$state, array $page ): void {
-		$id = (int) ( $page['planned_existing_id'] ?? 0 );
-		if ( isset( $state['rollback']['posts'][ $id ] ) ) {
-			return; }
-		$post = 0 < $id && function_exists( 'get_post' ) ? get_post( $id, ARRAY_A ) : null;
-		if ( $post ) {
-			$state['rollback']['posts'][ $id ] = array(
-				'existing'                                => true,
-				'post'                                    => $post,
-				'provenance'                              => get_post_meta( $id, '_static_site_importer_provenance', true ),
-				'reconciliation_identity'                 => get_post_meta( $id, self::RECONCILIATION_META_KEY, true ),
-				'producer_reconciliation_identity'        => get_post_meta( $id, self::PRODUCER_RECONCILIATION_META_KEY, true ),
-				'producer_reconciliation_identity_exists' => metadata_exists( 'post', $id, self::PRODUCER_RECONCILIATION_META_KEY ),
-				'source_routes'                           => get_post_meta( $id, Static_Site_Importer_Source_Route::META_KEY, false ),
-				'thumbnail'                               => get_post_meta( $id, '_thumbnail_id', false ),
-				'page_template'                           => get_post_meta( $id, '_wp_page_template', false ),
-				'css_section'                             => get_post_meta( $id, '_static_site_importer_css_section', false ),
-				'taxonomy_memberships'                    => get_post_meta( $id, '_static_site_importer_taxonomy_memberships', true ),
-				'taxonomy_memberships_exists'             => metadata_exists( 'post', $id, '_static_site_importer_taxonomy_memberships' ),
-			);
-			return;
-		}
-		$state['rollback']['posts'][ 'new:' . (string) $page['source_path'] ] = array(
-			'existing'    => false,
-			'source_path' => (string) $page['source_path'],
-		);
-	}
-
-	/** Journal original file bytes before atomic replacement. */
-	public static function journal_file( array &$state, string $path ): void {
-		if ( isset( $state['rollback']['files'][ $path ] ) ) {
-			return; }
-		$content                             = is_file( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Captures pre-write importer destination bytes for rollback.
-		$state['rollback']['files'][ $path ] = false !== $content ? array(
-			'exists'  => true,
-			'content' => $content,
-		) : array( 'exists' => false );
-	}
-
 	/**
 	 * Source routes are pretty paths. Under plain permalinks every page, link
 	 * and redirect target would resolve to ?page_id=N, which a pretty-permalink
@@ -3827,7 +2130,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( ! $wp_rewrite instanceof WP_Rewrite || $wp_rewrite->using_permalinks() ) {
 			return true;
 		}
-		self::journal_option( $state, 'permalink_structure' );
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, 'permalink_structure' );
 		$wp_rewrite->set_permalink_structure( '/%postname%/' );
 		flush_rewrite_rules( false );
 		$state['applied']['operations'][] = array(
@@ -3853,18 +2156,24 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				continue;
 			}
 			unset( $routes[ $id ] );
-			if ( 'post' !== get_post_type( $id ) ) {
+			if ( 'post' !== get_post_type( $id ) && empty( $page['serve_source_route'] ) ) {
 				continue;
 			}
-			$route = self::normalized_route_path( '/' . Static_Site_Importer_Source_Route::public_source_route( $page['source_path'] ) );
+			// An owner-kept synthetic parent has no source document, only its route.
+			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( empty( $page['synthetic'] ) ? '/' . Static_Site_Importer_Source_Route::public_source_route( $page['source_path'] ) : (string) $page['route']['path'] );
 			if ( '' !== $route ) {
+				$claim = Static_Site_Importer_Route_Occupant::source_claim( $route );
+				if ( isset( $claim['diagnostic'] ) ) {
+					$state['diagnostics'][] = $claim['diagnostic'];
+					continue;
+				}
 				$routes[ $id ] = $route;
 			}
 		}
 		if ( $routes === $before ) {
 			return true;
 		}
-		self::journal_option( $state, 'static_site_importer_post_routes' );
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, 'static_site_importer_post_routes' );
 		if ( ! self::write_option( 'static_site_importer_post_routes', $routes ) ) {
 			return false;
 		}
@@ -3883,11 +2192,18 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 */
 	public static function serve_date_archive_routes( array &$state ): bool {
 		$routes = self::date_archive_routes( $state['plan'] );
+		foreach ( $routes as $path => $query ) {
+			$claim = Static_Site_Importer_Route_Occupant::source_claim( $path, 0, $query );
+			if ( isset( $claim['diagnostic'] ) ) {
+				$state['diagnostics'][] = $claim['diagnostic'];
+				unset( $routes[ $path ] );
+			}
+		}
 		$before = get_option( 'static_site_importer_date_archive_routes', array() );
 		if ( $routes === $before ) {
 			return true;
 		}
-		self::journal_option( $state, 'static_site_importer_date_archive_routes' );
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, 'static_site_importer_date_archive_routes' );
 		if ( ! self::write_option( 'static_site_importer_date_archive_routes', $routes ) ) {
 			return false;
 		}
@@ -3909,7 +2225,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$routes = array();
 		foreach ( is_array( $plan['date_archives'] ?? null ) ? $plan['date_archives'] : array() as $entry ) {
 			$archive = is_array( $entry['archive'] ?? null ) ? $entry['archive'] : array();
-			$route   = self::normalized_route_path( (string) ( $archive['source_route'] ?? '' ) );
+			$route   = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $archive['source_route'] ?? '' ) );
 			$query   = is_array( $archive['query'] ?? null ) ? $archive['query'] : array();
 			$year    = (int) ( $query['year'] ?? 0 );
 			$month   = (int) ( $query['monthnum'] ?? 0 );
@@ -3945,7 +2261,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$moves = Static_Site_Importer_Rewrite_Base_Collision::planned_moves( $paths );
 		foreach ( $moves as $move ) {
-			self::journal_option( $state, $move['option'] );
+			Static_Site_Importer_Persistence_Journal::journal_option( $state, $move['option'] );
 		}
 		if ( ! Static_Site_Importer_Rewrite_Base_Collision::apply( $moves ) ) {
 			return false;
@@ -3962,32 +2278,6 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		array_push( $state['diagnostics'], ...Static_Site_Importer_Rewrite_Base_Collision::shadowed_route_diagnostics( $paths ) );
 		return true;
-	}
-
-	/** Snapshot all runtime state this materializer can mutate before activation. */
-	public static function journal_runtime( array &$state ): void {
-		// Core's site-logo deletion hook can remove the restored theme's custom
-		// logo. Restore its option after the global logo option during rollback.
-		$stylesheet = (string) get_option( 'stylesheet', '' );
-		if ( '' !== $stylesheet ) {
-			self::journal_option( $state, 'theme_mods_' . $stylesheet );
-		}
-		foreach ( array( 'stylesheet', 'template', 'show_on_front', 'page_on_front', 'use_smilies', 'sharing-options', 'disabled_likes', 'blogname', 'blogdescription', 'site_icon', 'site_logo', 'WPLANG' ) as $option ) {
-			self::journal_option( $state, $option );
-		}
-	}
-
-	/** Snapshot one option's pre-import value once, for rollback. */
-	public static function journal_option( array &$state, string $option ): void {
-		if ( isset( $state['rollback']['options'][ $option ] ) ) {
-			return;
-		}
-		$missing                                 = '__static_site_importer_missing_' . $option . '__';
-		$value                                   = get_option( $option, $missing );
-		$state['rollback']['options'][ $option ] = array(
-			'exists' => $value !== $missing,
-			'value'  => $value,
-		);
 	}
 
 	public static function write_option( string $option, mixed $value ): bool {
@@ -4014,336 +2304,5 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 
 	public static function injected_failure( array $args, string $stage ): bool {
 		return (string) ( $args['inject_materialization_failure'] ?? '' ) === $stage;
-	}
-
-	/** Add a late file mutation to a deferred materialization receipt. */
-	public static function journal_receipt_file( array &$receipt, string $path ): void {
-		if ( isset( $receipt['transaction'] ) && is_object( $receipt['transaction'] ) && is_array( $receipt['transaction']->state ?? null ) ) {
-			self::journal_file( $receipt['transaction']->state, $path );
-		}
-	}
-
-	/** Add a late post mutation to a deferred materialization receipt. */
-	public static function journal_receipt_post( array &$receipt, int $id ): void {
-		if ( $id <= 0 || ! isset( $receipt['transaction'] ) || ! is_object( $receipt['transaction'] ) || ! is_array( $receipt['transaction']->state ?? null ) ) {
-			return;
-		}
-		if ( isset( $receipt['transaction']->state['rollback']['posts'][ $id ] ) ) {
-			return;
-		}
-		$post = function_exists( 'get_post' ) ? get_post( $id, ARRAY_A ) : null;
-		if ( $post ) {
-			$receipt['transaction']->state['rollback']['posts'][ $id ] = array(
-				'existing'                                => true,
-				'post'                                    => $post,
-				'provenance'                              => get_post_meta( $id, '_static_site_importer_provenance', true ),
-				'reconciliation_identity'                 => get_post_meta( $id, self::RECONCILIATION_META_KEY, true ),
-				'producer_reconciliation_identity'        => get_post_meta( $id, self::PRODUCER_RECONCILIATION_META_KEY, true ),
-				'producer_reconciliation_identity_exists' => metadata_exists( 'post', $id, self::PRODUCER_RECONCILIATION_META_KEY ),
-			);
-			$receipt['transaction']->state['applied']['posts'][]       = array( 'id' => $id );
-		}
-	}
-
-	/** Commit a deferred receipt after every durable projection has completed. */
-	public static function commit_receipt( array &$receipt ): void {
-		unset( $receipt['transaction'] );
-	}
-
-	/** Roll back a deferred receipt, including late files and options, in reverse journal order. */
-	public static function rollback_receipt( array &$receipt, string $reason ): array {
-		if ( ! isset( $receipt['transaction'] ) || ! is_object( $receipt['transaction'] ) || ! is_array( $receipt['transaction']->state ?? null ) ) {
-			return $receipt;
-		}
-		$state                   = $receipt['transaction']->state;
-		$state['diagnostics'][]  = array( 'reason_code' => $reason );
-		$state['failure_reason'] = $reason;
-		self::rollback( $state );
-		$result                        = Static_Site_Importer_Site_Plan_Receipt::receipt( 'partial', $state );
-		$receipt['transaction']->state = $state;
-		$result['transaction']         = $receipt['transaction'];
-		return $result;
-	}
-
-	/** Revert importer-owned runtime state, writes, and posts on a failed receipt. */
-	public static function rollback( array &$state ): void {
-		if ( isset( $state['rollback']['global_styles_section'] ) ) {
-			require_once __DIR__ . '/class-static-site-importer-existing-theme-styles.php';
-			$section = $state['rollback']['global_styles_section'];
-			Static_Site_Importer_Existing_Theme_Styles::save( $section['id'], (string) ( $section['previous'] ?? '' ), (int) $section['post_id'] );
-		}
-		if ( ! empty( $state['rollback']['done'] ) ) {
-			return; }
-		$state['rollback']['done'] = true;
-		foreach ( array_reverse( $state['rollback']['comments'] ?? array(), true ) as $comment_id => $before ) {
-			try {
-				if ( null === $before['comment'] ) {
-					$result = wp_delete_comment( $comment_id, true );
-				} else {
-					$result = wp_update_comment( (array) wp_slash( $before['comment'] ), true );
-					update_comment_meta( $comment_id, '_static_site_importer_avatar_url', wp_slash( $before['avatar'] ) );
-				}
-				if ( is_wp_error( $result ) || false === $result ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_comment_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'comment', (string) $comment_id, $error );
-			}
-		}
-		self::restore_runtime( $state );
-		foreach ( array_reverse( $state['rollback']['files'] ?? array(), true ) as $path => $before ) {
-			if ( ! is_array( $before ) ) {
-				continue; }
-			try {
-				if ( ! empty( $before['exists'] ) && is_string( $before['content'] ?? null ) ) {
-					self::restore_file( $path, $before['content'] );
-				} elseif ( is_file( $path ) && ! wp_delete_file( $path ) ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_file_delete_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'file', (string) $path, $error );
-			}
-		}
-		$runtime_directories = array_values( $state['rollback']['existing_theme_runtime_directories'] ?? array() );
-		usort( $runtime_directories, static fn( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
-		foreach ( $runtime_directories as $directory ) {
-			if ( is_dir( $directory ) ) {
-				rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Only empty directories created by this runtime transaction.
-			}
-		}
-		foreach ( array_reverse( $state['applied']['attachments'] ?? array() ) as $attachment_id ) {
-			try {
-				if ( function_exists( 'wp_delete_attachment' ) && ! wp_delete_attachment( (int) $attachment_id, true ) ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_attachment_delete_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'post', (string) $attachment_id, $error );
-			}
-		}
-		$state['applied']['attachments'] = array();
-		foreach ( array_reverse( $state['rollback']['term_memberships'] ?? array(), true ) as $membership ) {
-			try {
-				$restored = wp_set_object_terms( (int) $membership['post_id'], array_map( 'intval', $membership['term_ids'] ), (string) $membership['taxonomy'], false );
-				if ( is_wp_error( $restored ) ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_taxonomy_membership_restore_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'taxonomy_membership', (string) $membership['post_id'], $error );
-			}
-		}
-		foreach ( $state['rollback']['route_seo'] ?? array() as $post_id => $fields ) {
-			try {
-				foreach ( $fields as $key => $values ) {
-					delete_post_meta( (int) $post_id, $key );
-					foreach ( $values as $value ) {
-						add_post_meta( (int) $post_id, $key, wp_slash( $value ) );
-					}
-					if ( get_post_meta( (int) $post_id, $key, false ) !== $values ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_route_seo_restore_failed' );
-					}
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'route_seo', (string) $post_id, $error );
-			}
-		}
-		foreach ( $state['rollback']['route_language'] ?? array() as $post_id => $before ) {
-			try {
-				$key = Static_Site_Importer_Site_Language::ROUTE_META_KEY;
-				if ( ! empty( $before['exists'] ) ) {
-					update_post_meta( (int) $post_id, $key, wp_slash( (string) $before['value'] ) );
-					if ( get_post_meta( (int) $post_id, $key, true ) !== $before['value'] ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_route_language_restore_failed' );
-					}
-				} else {
-					delete_post_meta( (int) $post_id, $key );
-					if ( metadata_exists( 'post', (int) $post_id, $key ) ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_route_language_delete_failed' );
-					}
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'route_language', (string) $post_id, $error );
-			}
-		}
-		foreach ( $state['rollback']['taxonomy_post_meta'] ?? array() as $post_id => $before ) {
-			try {
-				$key = '_static_site_importer_taxonomy_memberships';
-				if ( ! empty( $before['exists'] ) ) {
-					update_post_meta( (int) $post_id, $key, wp_slash( $before['value'] ) );
-					if ( ! metadata_exists( 'post', (int) $post_id, $key ) || get_post_meta( (int) $post_id, $key, true ) !== $before['value'] ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_taxonomy_post_meta_restore_failed' );
-					}
-				} else {
-					delete_post_meta( (int) $post_id, $key );
-					if ( metadata_exists( 'post', (int) $post_id, $key ) ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_taxonomy_post_meta_delete_failed' );
-					}
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'taxonomy_post_meta', (string) $post_id, $error );
-			}
-		}
-		foreach ( array_reverse( $state['rollback']['terms'] ?? array(), true ) as $term ) {
-			try {
-				$deleted = wp_delete_term( (int) $term['term_id'], (string) $term['taxonomy'] );
-				if ( is_wp_error( $deleted ) || false === $deleted ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_taxonomy_term_delete_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'taxonomy_term', (string) $term['term_id'], $error );
-			}
-		}
-		foreach ( array_reverse( $state['applied']['posts'] ?? array() ) as $applied ) {
-			$id     = (int) ( $applied['id'] ?? 0 );
-			$before = $state['rollback']['posts'][ $id ] ?? $state['rollback']['posts'][ 'new:' . (string) ( $applied['source_path'] ?? '' ) ] ?? null;
-			if ( ! is_array( $before ) || $id <= 0 ) {
-				continue; }
-			try {
-				if ( ! empty( $before['existing'] ) ) {
-					wp_update_post( (array) wp_slash( $before['post'] ) );
-					if ( ! self::write_post_meta( $id, '_static_site_importer_provenance', (string) $before['provenance'] ) || ! self::write_post_meta( $id, self::RECONCILIATION_META_KEY, (string) $before['reconciliation_identity'] ) ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_post_meta_restore_failed' );
-					}
-					if ( ! empty( $before['producer_reconciliation_identity_exists'] ) ) {
-						if ( ! self::write_post_meta( $id, self::PRODUCER_RECONCILIATION_META_KEY, (string) $before['producer_reconciliation_identity'] ) ) {
-							// ssi-error-class: operational
-							throw new RuntimeException( 'materialization_rollback_post_meta_restore_failed' );
-						}
-					} else {
-						delete_post_meta( $id, self::PRODUCER_RECONCILIATION_META_KEY );
-						if ( metadata_exists( 'post', $id, self::PRODUCER_RECONCILIATION_META_KEY ) ) {
-							// ssi-error-class: operational
-							throw new RuntimeException( 'materialization_rollback_post_meta_delete_failed' );
-						}
-					}
-					$taxonomy_key = '_static_site_importer_taxonomy_memberships';
-					if ( ! empty( $before['taxonomy_memberships_exists'] ) ) {
-						update_post_meta( $id, $taxonomy_key, wp_slash( $before['taxonomy_memberships'] ) );
-						if ( get_post_meta( $id, $taxonomy_key, true ) !== $before['taxonomy_memberships'] ) {
-							// ssi-error-class: operational
-							throw new RuntimeException( 'materialization_rollback_taxonomy_post_meta_restore_failed' );
-						}
-					} else {
-						delete_post_meta( $id, $taxonomy_key );
-						if ( metadata_exists( 'post', $id, $taxonomy_key ) ) {
-							// ssi-error-class: operational
-							throw new RuntimeException( 'materialization_rollback_taxonomy_post_meta_delete_failed' );
-						}
-					}
-					foreach ( array(
-						'source_routes' => Static_Site_Importer_Source_Route::META_KEY,
-						'thumbnail'     => '_thumbnail_id',
-						'page_template' => '_wp_page_template',
-						'css_section'   => '_static_site_importer_css_section',
-					) as $snapshot => $meta_key ) {
-						if ( ! array_key_exists( $snapshot, $before ) ) {
-							continue;
-						}
-						delete_post_meta( $id, $meta_key );
-						foreach ( is_array( $before[ $snapshot ] ) ? $before[ $snapshot ] : array() as $value ) {
-							if ( ! self::add_post_meta_value( $id, $meta_key, (string) $value ) ) {
-								// ssi-error-class: operational
-								throw new RuntimeException( 'materialization_rollback_route_meta_restore_failed' );
-							}
-						}
-					}
-				} elseif ( function_exists( 'wp_delete_post' ) && ! wp_delete_post( $id, true ) ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_post_delete_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'post', (string) $id, $error );
-			}
-		}
-		$state['applied']['files'] = array();
-		if ( ! empty( $state['rollback']['users'] ) ) {
-			require_once ABSPATH . 'wp-admin/includes/user.php';
-			foreach ( $state['rollback']['users'] as $user_id ) {
-				try {
-					if ( ! wp_delete_user( $user_id ) ) {
-						// ssi-error-class: operational
-						throw new RuntimeException( 'materialization_rollback_user_delete_failed' );
-					}
-				} catch ( Throwable $error ) {
-					self::record_rollback_failure( $state, 'user', (string) $user_id, $error );
-				}
-			}
-		}
-		if ( isset( $state['rollback']['theme_runtime_registration'] ) ) {
-			Static_Site_Importer_Generated_Runtime_Package::restore_registration( $state['rollback']['theme_runtime_registration'] );
-		}
-		$state['applied']['posts'] = array();
-		$state['diagnostics'][]    = array( 'reason_code' => 'materialization_rolled_back' );
-	}
-
-	/** Restore options and the prior active theme before deleting generated theme files. */
-	public static function restore_runtime( array &$state ): void {
-		$options    = $state['rollback']['options'] ?? array();
-		$stylesheet = $options['stylesheet']['value'] ?? null;
-		$template   = $options['template']['value'] ?? null;
-		if ( ! empty( $options['stylesheet']['exists'] ) && ! empty( $options['template']['exists'] ) && is_string( $stylesheet ) && '' !== $stylesheet && is_string( $template ) && '' !== $template && function_exists( 'switch_theme' ) ) {
-			try {
-				switch_theme( $stylesheet );
-				if ( ! self::active_theme_matches( $stylesheet, $template ) ) {
-					// ssi-error-class: operational
-					throw new RuntimeException( 'materialization_rollback_theme_restore_failed' );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'theme', $stylesheet, $error );
-			}
-		}
-		foreach ( array_reverse( $options, true ) as $option => $before ) {
-			try {
-				if ( ! empty( $before['exists'] ) ) {
-					update_option( $option, $before['value'] );
-				} elseif ( function_exists( 'delete_option' ) ) {
-					delete_option( $option );
-				}
-			} catch ( Throwable $error ) {
-				self::record_rollback_failure( $state, 'option', (string) $option, $error );
-			}
-		}
-		if ( isset( $options['category_base'] ) || isset( $options['tag_base'] ) || isset( $options['permalink_structure'] ) || isset( $options['static_site_importer_post_routes'] ) || isset( $options['static_site_importer_date_archive_routes'] ) ) {
-			delete_option( 'rewrite_rules' );
-		}
-	}
-
-	/** Retain bounded failure evidence without replaying the immutable journal on retry. */
-	public static function record_rollback_failure( array &$state, string $kind, string $target, Throwable $error ): void {
-		$state['rollback']['partial'] = true;
-		if ( count( $state['rollback']['failures'] ?? array() ) < 32 ) {
-			$state['rollback']['failures'][] = array(
-				'kind'   => $kind,
-				'target' => $target,
-				'code'   => $error->getMessage(),
-			);
-		}
-		$state['diagnostics'][] = array(
-			'reason_code' => 'materialization_rollback_' . $kind . '_failed',
-			'target'      => $target,
-		);
-	}
-
-	/** Restore a journaled file through the WordPress filesystem abstraction. */
-	public static function restore_file( string $path, string $content ): void {
-		if ( ! function_exists( 'WP_Filesystem' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
-		}
-		WP_Filesystem();
-		global $wp_filesystem;
-		if ( ! is_object( $wp_filesystem ) || ! is_callable( array( $wp_filesystem, 'put_contents' ) ) || ! call_user_func( array( $wp_filesystem, 'put_contents' ), $path, $content, 0644 ) ) {
-			// ssi-error-class: operational
-			throw new RuntimeException( 'materialization_rollback_file_restore_failed' );
-		}
 	}
 }

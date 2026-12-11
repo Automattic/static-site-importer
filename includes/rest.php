@@ -151,9 +151,6 @@ function static_site_importer_rest_import_figma_file( WP_REST_Request $request )
 	}
 
 	$input = static_site_importer_rest_import_args( $request->get_params() );
-	if ( empty( $input['slug'] ) ) {
-		$input['slug'] = sanitize_title( preg_replace( '/\.fig$/i', '', $name ) );
-	}
 	if ( empty( $input['name'] ) ) {
 		$input['name'] = preg_replace( '/\.fig$/i', '', $name );
 	}
@@ -435,11 +432,7 @@ function static_site_importer_rest_apply_to_current_site( array $source, array $
  * @return array<string,mixed>|WP_Error
  */
 function static_site_importer_rest_execute_import_ability( string $ability_name, array $input, string $fallback_callback, bool $prefer_fallback = false ) {
-	if ( $prefer_fallback ) {
-		return call_user_func( $fallback_callback, $input );
-	}
-
-	if ( function_exists( 'wp_get_ability' ) ) {
+	if ( ! $prefer_fallback && function_exists( 'wp_get_ability' ) ) {
 		$ability = wp_get_ability( $ability_name );
 		if ( is_object( $ability ) ) {
 			$result = $ability->execute( $input );
@@ -448,6 +441,9 @@ function static_site_importer_rest_execute_import_ability( string $ability_name,
 		}
 	}
 
+	if ( function_exists( 'static_site_importer_ability_import_file_permission' ) && ! static_site_importer_ability_import_file_permission( $input ) ) {
+		return Static_Site_Importer_Canonical_Import_Service::error( 'static_site_importer_theme_install_forbidden', __( 'You are not allowed to install imported themes on this site.', 'static-site-importer' ) );
+	}
 	return call_user_func( $fallback_callback, $input );
 }
 
@@ -523,7 +519,7 @@ function static_site_importer_rest_route_url_import( array $source, array $input
 	$identity                 = Static_Site_Importer_Site_Identity::resolve( array_merge( $input, array(
 		'plan' => $result['plan'],
 		'url'  => $url,
-	) ) );
+	) ), true );
 	$apply_input              = array_merge( $input, array(
 		'slug'       => $identity['slug'],
 		'name'       => $identity['name'],
@@ -1087,7 +1083,7 @@ function static_site_importer_rest_archive_limits(): array {
  * measured against the second, so that is the one `generated_bytes_headroom`
  * attaches to: static_site_importer_staged_archive_compiler_limits() declares
  * 250 + 64 = 314 MiB as the compiler's budget, the same arithmetic the CLI
- * path does in static_site_importer_cli_request_bundle_limits(). It stays
+ * path does in Static_Site_Importer_Request_Bundle::limits(). It stays
  * under the 320 MiB cap, and resolve() clamps it there regardless.
  *
  * Without that headroom a near-limit archive compiles past the declared budget

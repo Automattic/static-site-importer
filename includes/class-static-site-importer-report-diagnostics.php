@@ -181,7 +181,7 @@ class Static_Site_Importer_Report_Diagnostics {
 			'diagnostics'             => array(),
 			'notes'                   => array(
 				'Blocks Engine owns the website-artifact to WordPress-artifact envelope and transform diagnostics; Static Site Importer materializes the result into WordPress.',
-				'Static Site Importer still owns WordPress writes, dependency materialization, and WooCommerce product seeding, which keeps this report helper from moving wholesale into Blocks Engine.',
+				'Static Site Importer still owns WordPress writes, dependency materialization, and provider entity seeding, which keeps this report helper from moving wholesale into Blocks Engine.',
 				'Generated-theme block validation uses WordPress server-side block parsing and serialization checks; editor-runtime validation remains the exact Gutenberg authority.',
 				'Visual fidelity requires browser rendering; use visual_parity_artifacts for durable Codebox/runtime evidence and explicit pending/not-captured slots.',
 				'Semantic fidelity requires browser DOM extraction; use semantic_fidelity.comparison_targets to compare source static HTML against the generated WordPress URL.',
@@ -372,7 +372,7 @@ class Static_Site_Importer_Report_Diagnostics {
 	/**
 	 * Record a generated companion-plugin dependency into a conversion report.
 	 *
-	 * Mirrors the WooCommerce/Jetpack directory-dependency surface so the gate and
+	 * Mirrors the provider directory-dependency surface so the gate and
 	 * diagnostics treat a generated companion as a first-class declared dependency:
 	 * a present companion emits an info diagnostic, a waived-but-missing one emits a
 	 * warning, and a required-but-missing one increments the dependency-failure

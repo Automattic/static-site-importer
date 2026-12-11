@@ -118,15 +118,9 @@ foreach ( $roots as $label => $root ) {
 	$assert( str_starts_with( $root, WP_CONTENT_DIR . '/static-site-importer' ), $label . '-under-private-root', $root );
 }
 
-// The legacy root stays resolvable so scheduled sweeps can still drain it.
-$assert(
-	$inside_uploads( Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/direct-artifact-imports' ),
-	'legacy-root-still-resolvable',
-	Static_Site_Importer_Run_Storage::legacy_uploads_root()
-);
 
 // Hosts can relocate every working directory with one filter.
-$relocated = sys_get_temp_dir() . '/ssi-run-storage-relocated-' . getmypid();
+$relocated = $GLOBALS['ssi_run_storage_site'] . '/relocated';
 add_filter( 'static_site_importer_run_storage_root', static fn ( string $root ): string => $relocated );
 $assert( $relocated . '/direct-artifact-imports' === Static_Site_Importer_Direct_Artifact_Import::root(), 'run-storage-filter-relocates-direct-artifacts' );
 $assert( $relocated . '/lifecycle-checkpoints' === Static_Site_Importer_Lifecycle_Compile_Checkpoint::root(), 'run-storage-filter-relocates-lifecycle-checkpoints' );
@@ -187,7 +181,7 @@ $figma_response = Static_Site_Importer_Canonical_Import_Service::success(
 	),
 	array( 'source_metadata' => array( 'figma_transform_report' => $figma_report ) )
 );
-$cli_receipt = static_site_importer_cli_import_receipt( $figma_response, 1 );
+$cli_receipt    = Static_Site_Importer_Import_Command::receipt( $figma_response, 1 );
 $serialized   = wp_json_encode( $cli_receipt, JSON_UNESCAPED_SLASHES );
 $studio_tail  = is_string( $serialized ) ? substr( $serialized, -1048576 ) : '';
 $parsed_tail  = json_decode( $studio_tail, true );

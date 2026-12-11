@@ -224,6 +224,38 @@ $parts = $filter( array( 'title' => 'About', 'site' => $brand ) );
 $assert( 'About | Acme' === implode( ' ' . $separator . ' ', $parts ), 'inner title uses route separator without home override' );
 $parts = $filter( array( 'title' => $brand, 'site' => $brand ) );
 $assert( 'Acme' === implode( ' ' . $separator . ' ', $parts ), 'a route titled by the brand alone names the site once' );
+// Routes that lead with the brand ("Brand - Page") keep that order and
+// separator, even when the home title is the bare brand and only one inner
+// route carries it. Routes that trail the brand keep core's order, and a
+// branded home title keeps its own order however many routes trail the brand.
+foreach ( array(
+	'brand first'           => array( 'Example Studio', 'Example Studio - Pricing Plans', 'Example Studio - Pricing Plans', 1 ),
+	'brand last'            => array( 'Example Studio | Design and build', 'Pricing Plans | Example Studio', 'Pricing Plans | Example Studio', 1 ),
+	'brand last, outvoting' => array( 'Example Studio | Design and build', 'Pricing Plans | Example Studio', 'Pricing Plans | Example Studio', 3 ),
+) as $label => list( $home_title, $inner_title, $expected, $inner_routes ) ) {
+	$artifact = array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => '<title>' . $home_title . '</title>' ) ) );
+	for ( $route = 0; $route < $inner_routes; $route++ ) {
+		$artifact['files'][] = array( 'path' => "services/pricing-$route/index.html", 'content' => '<title>' . $inner_title . '</title>' );
+	}
+	$evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact, null, '', 'Example Studio' );
+	$state    = array(
+		'args'      => array( 'native_site_identity_evidence' => $evidence ),
+		'theme_dir' => '/theme',
+		'resolved'  => array( 'writes' => array( array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => "<?php\n" ) ) ) ),
+	);
+	Static_Site_Importer_Site_Identity::compose_title_separator( $state );
+	$GLOBALS['title_filters'] = array();
+	eval( substr( $state['composed_theme_writes']['/theme/functions.php'] ?? '<?php', 5 ) );
+	$filter    = $GLOBALS['title_filters']['document_title_parts'] ?? static fn( array $parts ): array => $parts;
+	$separator = isset( $GLOBALS['title_filters']['document_title_separator'] ) ? $GLOBALS['title_filters']['document_title_separator']( '–' ) : '–';
+	$GLOBALS['title_front_page'] = true;
+	$assert( $home_title === implode( ' ' . $separator . ' ', 'brand first' === $label ? $filter( array( 'title' => 'Example Studio' ) ) : $filter( array( 'title' => 'Example Studio', 'tagline' => 'Design and build' ) ) ), "$label: home title" );
+	$GLOBALS['title_front_page'] = false;
+	$assert( $expected === implode( ' ' . $separator . ' ', $filter( array( 'title' => 'Pricing Plans', 'site' => 'Example Studio' ) ) ), "$label: inner route title" );
+	if ( 'brand first' === $label ) {
+		$assert( 'Example Studio' === implode( ' ' . $separator . ' ', $filter( array( 'title' => 'Example Studio', 'site' => 'Example Studio' ) ) ), "$label: a route titled by the brand alone names the site once" );
+	}
+}
 // A homepage that states its tagline in markup (no head tagline, JSON-LD or
 // description) supplies blogdescription, and the report names that evidence.
 $home = static fn( string $body ): array => array(

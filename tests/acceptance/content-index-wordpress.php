@@ -24,8 +24,7 @@ if ( is_dir( $ssi_candidate . '/src' ) ) {
 }
 require_once $ssi_plugin . '/static-site-importer.php';
 require_once $ssi_plugin . '/includes/class-static-site-importer-compilation-preparation.php';
-require_once $ssi_plugin . '/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
-require_once $ssi_plugin . '/includes/class-static-site-importer-redirection-materializer.php';
+require_once $ssi_plugin . '/includes/class-static-site-importer-site-plan-persistence.php';
 
 $ssi_assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -49,7 +48,7 @@ $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifa
 	)
 );
 $ssi_assert( ! is_wp_error( $compiled ), 'The DLA artifact must compile: ' . ( is_wp_error( $compiled ) ? $compiled->get_error_message() : '' ) );
-$receipt = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $compiled['args'] );
+$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $compiled['args'] );
 $ssi_assert( 'completed' === ( $receipt['status'] ?? '' ), 'The import must complete: ' . wp_json_encode( $receipt['errors'] ?? $receipt['status'] ?? null ) );
 $ids = $receipt['completed']['pages'] ?? array();
 
@@ -99,7 +98,7 @@ foreach ( array(
 	'Travel' => 'travel',
 	'Food'   => 'food',
 ) as $label => $slug ) {
-	$ssi_link = get_term_link( $slug, 'post_tag' );
-	$ssi_assert( ( $redirects[ '/search/label/' . $label ] ?? null ) === $ssi_link, 'Label URL redirects to its term: ' . $label . ' ' . wp_json_encode( $redirects ) );
+	$ssi_assert( ! is_wp_error( get_term_link( $slug, 'post_tag' ) ), 'The native label archive remains available: ' . $label );
+	$ssi_assert( ! isset( $redirects[ '/search/label/' . $label ] ), 'Label URLs cannot claim the WordPress search base: ' . $label );
 }
 echo 'Content index WordPress store acceptance passed.' . "\n";

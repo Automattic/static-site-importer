@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
+
+// A real import, reduced: the lovable-apex capture's entrypoint and four of its
+// routes, the import report's desired pages and the site plan's pages for
+// them, and the WordPress the import wrote (the front page's content reduced
+// to its first image block).
+const fixture = new URL('./fixtures/owner-metadata/', import.meta.url).pathname;
+const read = (file) => JSON.parse(fs.readFileSync(path.join(fixture, file), 'utf8'));
+
+const evaluate = (change = () => {}) => {
+  const state = { receipt: read('capture/capture-receipt.json'), import: read('import.json'), wordpress: read('wordpress.json') };
+  change(state);
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
+  fs.cpSync(path.join(fixture, 'capture'), capture, { recursive: true });
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify(state.receipt));
+  const { site_identity: identity, desired_pages: desired, plan_pages: plan, site_url: url } = state.import;
+  return [
+    ...siteIdentityFindings(capture, state.wordpress, identity),
+    ...pageIdentityFindings(capture, desired, plan, state.wordpress),
+    ...mediaLibraryFindings(desired, state.wordpress, url),
+  ].map(({ check, owner_repo, subject, route = null }) => ({ check, owner_repo, subject, route }));
+};
+
+const ssi = 'static-site-importer';
+const post = (state, id) => state.wordpress.posts[id];
+const planSlug = (state, slug) => { state.import.desired_pages[2].slug = slug; state.import.plan_pages[2].slug = slug; };
+const themeImage = 'http://127.0.0.1:42685/wp-content/themes/apex-atelier/assets/media/hero.jpg';
+
+for (const [name, change, expected] of [
+  ['the imported site as written', undefined, []],
+  // Site identity.
+  ['a Site Title left at the install default', (s) => { s.wordpress.blogname = 'bare'; }, [{ check: 'site_title', owner_repo: ssi, subject: 'blogname', route: null }]],
+  ['a capture whose entrypoint names no site', (s) => { s.receipt.entrypoint = 'website/missing.html'; }, [{ check: 'site_title', owner_repo: 'data-liberation-agent', subject: 'capture_site_title', route: null }, { check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/' }]],
+  ['an empty Tagline where the front page title states one', (s) => { s.wordpress.blogdescription = ''; }, [{ check: 'site_tagline', owner_repo: ssi, subject: 'blogdescription', route: null }]],
+  ['an owner Tagline the import preserved', (s) => { s.wordpress.blogdescription = 'Owner words'; s.import.site_identity.blogdescription = { status: 'preserved_owner_value', source: 'front_page_title' }; }, []],
+  // Page identity.
+  ['a page title other than the plan names it', (s) => { post(s, 29).post_title = 'About'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/about/' }]],
+  ['a plan title that encodes the saved title as HTML', (s) => { s.import.plan_pages[3].title = 'Wheels &amp; Tyres'; }, []],
+  ['a titled front page saved as Home', (s) => { post(s, 28).post_title = 'Home'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/' }]],
+  ['a page slug WordPress made unique', (s) => { post(s, 31).post_name = 'cart-2'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
+  // WordPress stores a non-ASCII slug percent-encoded and lowercase
+  // (sanitize_title_with_dashes); the plan may carry it encoded or decoded.
+  ['an emoji slug WordPress stored as the plan encodes it', (s) => { planSlug(s, '%f0%9f%8f%a1-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart'; }, []],
+  ['an emoji slug the plan carries decoded', (s) => { planSlug(s, '🏡-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart'; }, []],
+  ['an emoji slug WordPress made unique', (s) => { planSlug(s, '%f0%9f%8f%a1-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart-2'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
+  ['a plan page without a slug', (s) => { s.import.desired_pages[2].slug = ''; s.import.plan_pages[2].slug = ''; }, [{ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route: '/cart/' }]],
+  ['a plan page without a title', (s) => { s.import.plan_pages[1].title = ''; }, [{ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route: '/about/' }]],
+  ['no kept plan and an untitled page', (s) => { s.import.plan_pages = null; post(s, 31).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/cart/' }]],
+  // A route a provider claimed whole: a product serves /product/forged-wheel-set/
+  // in place of the planned page. Its post_title is the catalog name, not the
+  // plan title; the source <title> is its rendered document title.
+  ['a provider-claimed route rendering its source document title', undefined, []],
+  ['a provider-claimed route rendering only its entity name', (s) => { post(s, 60).document_title = 'Forged Wheel Set – Apex Atelier'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'document_title', route: '/product/forged-wheel-set/' }]],
+  ['a provider-claimed route with no rendered title measured', (s) => { delete post(s, 60).document_title; }, [{ check: 'page_title', owner_repo: ssi, subject: 'document_title', route: '/product/forged-wheel-set/' }]],
+  ['an untitled provider post', (s) => { post(s, 60).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/product/forged-wheel-set/' }]],
+  ['a provider-claimed route without a kept plan', (s) => { s.import.plan_pages = null; }, []],
+  // An ordinary page stays strict: its post_title is the plan title, whatever it renders.
+  ['a page whose rendered title matches but post_title does not', (s) => { post(s, 29).post_title = 'About'; post(s, 29).document_title = 'About the Atelier | Apex Atelier'; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/about/' }]],
+  // Media Library.
+  ['a page image left in the theme', (s) => { post(s, 29).post_content += `<img src="${themeImage}" alt="">`; }, [{ check: 'media_library_image', owner_repo: ssi, subject: 'not_attachment', route: '/about/' }]],
+  ['an uploads file that is no attachment', (s) => { delete s.wordpress.attachments['2026/12/forged-10-spoke-19-wheel-set.jpg']; }, [{ check: 'media_library_image', owner_repo: ssi, subject: 'not_attachment', route: '/shop/index-query-1.html' }]],
+  ['theme-owned SVG icons and other hosts', (s) => { post(s, 29).post_content += '<img src="/wp-content/themes/apex-atelier/assets/icon.svg"><img src="https://cdn.example/photo.jpg">'; }, []],
+]) {
+  test(`owner metadata: ${name}`, () => {
+    assert.deepEqual(evaluate(change), expected);
+  });
+}

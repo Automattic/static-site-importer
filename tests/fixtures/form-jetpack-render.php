@@ -22,30 +22,7 @@
 
 // Jetpack's own native-topology projection and submit preparation use the
 // core HTML API, as they do in WordPress.
-require_once __DIR__ . '/core-html-api.php';
-// The helpers the tag processor's set_attribute() calls (WordPress 7.x and
-// 6.8 respectively); core defines them in wp-includes/utf8.php,
-// kses.php and formatting.php.
-if ( ! function_exists( 'esc_attr' ) ) {
-	function esc_attr( $text ): string {
-		return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false );
-	}
-}
-if ( ! function_exists( 'esc_url' ) ) {
-	function esc_url( $url ): string {
-		return htmlspecialchars( (string) $url, ENT_QUOTES, 'UTF-8', false );
-	}
-}
-if ( ! function_exists( 'wp_has_noncharacters' ) ) {
-	function wp_has_noncharacters( string $text ): bool {
-		return 1 === preg_match( '~\xEF(?:\xB7[\x90-\xAF]|\xBF[\xBE\xBF])|(?:\xF0[\x9F\xAF\xBF]|[\xF1-\xF3][\x8F\x9F\xAF\xBF]|\xF4\x8F)\xBF[\xBE\xBF]~', $text );
-	}
-}
-if ( ! function_exists( 'wp_kses_uri_attributes' ) ) {
-	function wp_kses_uri_attributes(): array {
-		return array( 'action', 'href', 'src', 'formaction' );
-	}
-}
+require_once __DIR__ . '/core-html-api-attribute-stubs.php';
 
 /**
  * Parse serialized block markup into `{name, attrs, innerBlocks, innerHTML}`.
@@ -94,11 +71,18 @@ function ssi_role_box_esc( string $value ): string {
 
 /** Block-support classes and inline styles Jetpack derives for an inner block. */
 function ssi_role_box_block_support( array $attrs ): array {
-	$style = '';
+	$style   = '';
+	$classes = array();
+	// Core's colour support: a custom text colour is `has-text-color` plus an
+	// inline `color` (wp_apply_colors_support()).
+	if ( is_string( $attrs['style']['color']['text'] ?? null ) ) {
+		$classes[] = 'has-text-color';
+		$style    .= 'color:' . $attrs['style']['color']['text'] . ';';
+	}
 	if ( is_string( $attrs['style']['border']['style'] ?? null ) ) {
 		$style .= 'border-style:' . $attrs['style']['border']['style'] . ';';
 	}
-	return array( 'class' => trim( (string) ( $attrs['className'] ?? '' ) ), 'style' => $style );
+	return array( 'class' => trim( implode( ' ', $classes ) . ' ' . (string) ( $attrs['className'] ?? '' ) ), 'style' => $style );
 }
 
 /** Jetpack's per-field input error region (get_error_div). */
@@ -128,6 +112,7 @@ function ssi_role_box_render_field( array $block ): string {
 	$input_style = '';
 	$option_cls  = '';
 	$options     = array();
+	$options_cls = '';
 	$show_cc     = ! empty( $attrs['showCountrySelector'] );
 	// Contact_Form_Plugin::block_attributes_to_shortcode_attributes().
 	foreach ( $block['innerBlocks'] as $inner ) {
@@ -145,6 +130,7 @@ function ssi_role_box_render_field( array $block ): string {
 			$option_cls  = trim( 'wp-block-jetpack-option ' . $support['class'] );
 			$required_tx = is_string( $inner['attrs']['requiredText'] ?? null ) ? $inner['attrs']['requiredText'] : $required_tx;
 		} elseif ( 'jetpack/options' === $inner['name'] ) {
+			$options_cls = $support['class'];
 			foreach ( $inner['innerBlocks'] as $option ) {
 				$option_support = ssi_role_box_block_support( $option['attrs'] );
 				$options[]      = array(
@@ -215,7 +201,7 @@ function ssi_role_box_render_field( array $block ): string {
 			break;
 		case 'radio':
 			$legend = $label_shown ? '<legend class="' . ssi_role_box_esc( 'grunion-field-label' . ( '' !== $label_cls ? ' ' . $label_cls : '' ) ) . '"><span class="grunion-label-text">' . $label . '</span>' . ( $required ? '<span class="grunion-label-required">' . $required_tx . '</span>' : '' ) . "</legend>\n" : '';
-			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='grunion-radio-options wp-block-jetpack-options' style=''>";
+			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='" . ssi_role_box_esc( trim( 'grunion-radio-options wp-block-jetpack-options ' . $options_cls ) ) . "' style=''>";
 			foreach ( $options as $option ) {
 				$value = $option['label'];
 				$html .= "<label class='contact-form-field " . ssi_role_box_esc( $option['class'] ) . "'><input id='" . ssi_role_box_esc( $id . '-' . $value ) . "' type='radio' name='" . ssi_role_box_esc( $id ) . "' value='" . ssi_role_box_esc( $value ) . "' " . $field_class . ( $required ? "required aria-required='true'" : '' ) . "/> <span class='grunion-radio-label radio'><span class='grunion-field-text'>" . ssi_role_box_esc( $value ) . '</span></span></label>';
@@ -298,7 +284,7 @@ function ssi_role_box_render_block( array $block ): string {
 		return $open . $inner . $close;
 	}
 	// Static core blocks render their saved markup.
-	if ( in_array( $block['name'], array( 'core/heading', 'core/paragraph' ), true ) ) {
+	if ( in_array( $block['name'], array( 'core/heading', 'core/paragraph', 'core/image' ), true ) ) {
 		return trim( (string) $block['innerHTML'] );
 	}
 	fwrite( STDERR, 'unmodelled block ' . $block['name'] . "\n" );
@@ -334,7 +320,7 @@ function ssi_role_box_render_form( array $form ): string {
 		. "\t\t<input type='hidden' name='contact-form-id' value='1' />\n"
 		. "</form>\n</div>";
 	// Contact_Form::parse(): jetpack_contact_form_html, the runtime's container
-	// scope stamp, in the runtime's registered priority order.
-	return Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $html );
+	// scope stamp and control frames, in the runtime's registered priority order.
+	return Static_Site_Importer_Provider_Form_Runtime_V1::project_control_frames( Static_Site_Importer_Provider_Form_Runtime_V1::project_form_container_scope( $html ) );
 }
 

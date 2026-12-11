@@ -20,15 +20,18 @@ class WP_Error {
 	public function get_error_data() { return $this->data; }
 }
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
+function wp_salt( $scheme = 'auth' ): string { return 'plan-test-salt-' . $scheme; }
 function wp_json_encode( $value, int $options = 0 ) { return json_encode( $value, $options ); }
 function wp_mkdir_p( string $path ): bool { return is_dir( $path ) || mkdir( $path, 0777, true ); }
 function trailingslashit( string $path ): string { return rtrim( $path, '/\\' ) . '/'; }
 function sanitize_key( string $key ): string { return strtolower( preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $key ) ) ); }
+function get_theme_root(): string { return $GLOBALS['test_root'] . '/themes'; }
 function wp_upload_dir(): array { return array( 'basedir' => $GLOBALS['test_root'] ); }
 function get_current_blog_id(): int { return 17; }
 function get_current_user_id(): int { return 827; }
 function wp_generate_uuid4(): string { return '00000000-0000-4000-8000-000000000827'; }
 function apply_filters( string $hook, $value, ...$args ) {
+	if ( 'static_site_importer_run_storage_root' === $hook ) { return $GLOBALS['test_root'] . '/static-site-importer'; }
 	foreach ( $GLOBALS['ssi_direct_filters'][ $hook ] ?? array() as $callback ) {
 		$value = $callback( $value, ...$args );
 	}
@@ -357,7 +360,11 @@ file_put_contents( $report_request_path, wp_json_encode( array(
 	'slug' => 'report-budget-regression',
 	'source' => array( 'type' => 'files', 'ref' => 'request-bundle:report-capture' ),
 ) ) );
-$report_request = static_site_importer_cli_import_input( array(), array( 'request' => $report_request_path ) );
+$flags          = array( 'request' => $report_request_path );
+$report_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $report_result = $drive_apply( $report_request );
 $assert( ! empty( $report_result['success'] ) && empty( $report_result['continuation'] ), 'declared 11 MiB interaction-states.json must import through the public request-bundle path: ' . wp_json_encode( $report_result ) );
 echo "PASS: declared 11 MiB interaction-states.json imports\n";
@@ -388,7 +395,11 @@ file_put_contents( $asset_request_path, wp_json_encode( array(
 	'slug' => 'asset-report-budget-regression',
 	'source' => array( 'type' => 'files', 'ref' => 'request-bundle:asset-capture' ),
 ) ) );
-$asset_request = static_site_importer_cli_import_input( array(), array( 'request' => $asset_request_path ) );
+$flags         = array( 'request' => $asset_request_path );
+$asset_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_array( $asset_request ), 'asset receipt request must resolve: ' . wp_json_encode( $asset_request ) );
 $asset_result = $drive_apply( $asset_request );
 $assert( ! empty( $asset_result['success'] ) && empty( $asset_result['continuation'] ), 'declared 11 MiB capture-receipt.json with a valid asset record must import: ' . wp_json_encode( $asset_result ) );
@@ -412,7 +423,11 @@ file_put_contents( $report_root . '/capture-receipt.json', wp_json_encode( array
 	'reports' => array(),
 ) ) );
 copy( $report_root . '/interaction-states.json', $report_root . '/website/interaction-states.json' );
-$undeclared_result = static_site_importer_cli_import_input( array(), array( 'request' => $report_request_path ) );
+$flags             = array( 'request' => $report_request_path );
+$undeclared_result = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_wp_error( $undeclared_result ) && 'static_site_importer_cli_request_bundle_file_too_large' === $undeclared_result->get_error_code(), 'undeclared textual payload of the same size must still be refused: ' . wp_json_encode( $undeclared_result ) );
 echo "PASS: undeclared 11 MiB textual payload is refused\n";
 $GLOBALS['ssi_direct_mutations'] = 0;
@@ -437,7 +452,7 @@ $frozen_terminal = $frozen_resumed;
 for ( $attempt = 0; $attempt < 10 && ! empty( $frozen_terminal['continuation'] ); ++$attempt ) {
 	$frozen_terminal = Static_Site_Importer_Canonical_Import_Service::import( $resume( (string) $frozen['import_id'], 'plan' ) );
 }
-$assert( ! empty( $frozen_terminal['success'] ) && empty( $frozen_terminal['continuation'] ), 'the frozen plan run must drive to its terminal receipt so identical later plan requests own fresh runs' );
+$assert( ! empty( $frozen_terminal['success'] ) && empty( $frozen_terminal['continuation'] ), 'the frozen plan run must drive to its terminal receipt so identical later plan requests own fresh runs: ' . wp_json_encode( $frozen_terminal['error'] ?? array() ) );
 
 $first = Static_Site_Importer_Canonical_Import_Service::import( $input() );
 $assert( ! empty( $first['success'] ) && ! empty( $first['continuation'] ) && 'pages_remaining' === ( $first['continuation_reason'] ?? '' ) && 3 === ( $first['artifact_run']['progress']['prepared_count'] ?? 0 ) && 1 === ( $first['artifact_run']['progress']['receipt_count'] ?? -1 ) && 'continuing' === ( $first['import_report_summary']['status'] ?? '' ), 'the first invocation must durably prepare all page plans in one partition, compile one bounded receipt batch, and explicitly continue' );
@@ -475,8 +490,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $compose_step_timings ) {
 		public function __construct( private object $compiler, private array $timings ) {}
 		public function __call( string $method, array $args ) { return $this->compiler->$method( ...$args ); }
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			return new class( $result, $this->timings ) {
 				public array $metrics;
 				public function __construct( private object $result, array $timings ) {
@@ -487,7 +502,17 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 		}
 	};
 };
+$compose_progress = array();
+$observe_compose  = static function ( array $event ) use ( &$compose_progress, $frozen_workspace ): void {
+	if ( 'compose' === ( $event['artifact_run']['phase'] ?? '' ) && null === $frozen_workspace->read_raw( 'composed-result.json' ) ) {
+		$progress           = Static_Site_Importer_Import_Command::progress( $event, 1, microtime( true ), 'heartbeat' );
+		$compose_progress[] = array( $progress['stage'] ?? null, $progress['completed_units'], $progress['total_units'] );
+	}
+};
+add_action( 'static_site_importer_direct_artifact_progress', $observe_compose );
 $composed = Static_Site_Importer_Canonical_Import_Service::import( $resume( $import_id ) );
+remove_action( 'static_site_importer_direct_artifact_progress', $observe_compose );
+$assert( array( 'compose', 0, 1 ) === ( $compose_progress[0] ?? null ) && in_array( array( 'compose_pages', 3, 3 ), $compose_progress, true ), 'compose must publish its start and Blocks Engine stage progress before the composed checkpoint exists' );
 array_pop( $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'] );
 $timed_run = json_decode( (string) $frozen_workspace->read_raw( 'run.json' ), true );
 $expected_compile_timings = array();
@@ -575,7 +600,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 // Keep this run in-process; the fake WP-CLI worker below covers process fanout.
 $original_argv_zero = $_SERVER['argv'][0] ?? null;
 unset( $_SERVER['argv'][0] );
-$clean_receipt = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+$clean_receipt = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 if ( null !== $original_argv_zero ) {
 	$_SERVER['argv'][0] = $original_argv_zero;
 }
@@ -606,7 +631,7 @@ $assert( $canonical_compiled( $GLOBALS['ssi_direct_compiled_results'][0] ) === $
 
 $original_argv_zero = $_SERVER['argv'][0] ?? null;
 unset( $_SERVER['argv'][0] );
-$no_worker_receipt = static_site_importer_cli_run_import_host( $input(), 'static_site_importer_cli_import' );
+$no_worker_receipt = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
 if ( null === $original_argv_zero ) {
 	unset( $_SERVER['argv'][0] );
 } else {
@@ -618,18 +643,28 @@ $assert( empty( $no_worker['continuation'] ) && 3 === ( $no_worker_work['compile
 $assert( $canonical( $terminal ) === $canonical( $no_worker ), 'in-process CLI fallback must preserve terminal response identity' );
 
 $baseline_plan = $drive_apply( $input( 'plan' ) );
-$slow_clock = 0.0;
-$slow_compiler = static function ( object $compiler ) use ( &$slow_clock ): object {
-	return new class( $compiler, $slow_clock ) {
+$slow_clock    = 0.0;
+$slow_compose  = false;
+$slow_compiler = static function ( object $compiler ) use ( &$slow_clock, &$slow_compose ): object {
+	return new class( $compiler, $slow_clock, $slow_compose ) {
 		private $elapsed;
 
-		public function __construct( private object $compiler, &$elapsed ) {
+		public function __construct( private object $compiler, &$elapsed, private bool $slow_compose ) {
 			$this->elapsed =& $elapsed;
 		}
 
 		public function compilePreparedPages( array $shared, array $plans, ?object $payload_reader = null ) {
 			$this->elapsed += 11.0 * count( $plans );
 			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
+		}
+
+		public function compose( array $shared, array $receipts, ...$arguments ) {
+			$result = $this->compiler->compose( $shared, $receipts, ...$arguments );
+			if ( $this->slow_compose ) {
+				// Deadline omissions have synthetic receipts but no compiled document.
+				$this->elapsed += 11.0 * count( $result->toCompactWordPressSitePlanView()['wordpress_site_plan']['pages'] );
+			}
+			return $result;
 		}
 
 		public function __call( string $method, array $arguments ) {
@@ -684,7 +719,7 @@ $assert( ! empty( $prepare_overrun['success'] ) && array() === Static_Site_Impor
 
 // Request deadlines survive opaque continuations and fresh-runtime request files.
 unset( $_SERVER['argv'][0] ); // Exercise the slow in-process compiler, not receipt workers.
-foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
+foreach ( array( 'absent', 62, '62', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
 	$slow_clock = 0.0;
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( null );
 	$request = $input( 'plan' );
@@ -692,7 +727,11 @@ foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1
 		$request['import_deadline_seconds'] = $deadline;
 	}
 	$path = static_site_importer_cli_write_step_request( $request );
-	$request = static_site_importer_cli_import_input( array(), array( 'request' => $path ) );
+	$flags   = array( 'request' => $path );
+	$request = Static_Site_Importer_Import_Command::prepare_request(
+		Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+		$flags
+	);
 	unlink( $path );
 	if ( 'absent' !== $deadline && ( ! is_numeric( $deadline ) || ! is_finite( (float) $deadline ) || $deadline <= 0 ) ) {
 		$assert( is_wp_error( $request ) && 'static_site_importer_invalid_import_deadline' === $request->get_error_code(), 'CLI rejects invalid request deadline: ' . wp_json_encode( $deadline ) );
@@ -704,9 +743,13 @@ foreach ( array( 'absent', 20, '20', null, 0, -1, 'nope', false, array(), '', '1
 		if ( empty( $result['continuation'] ) ) {
 			break;
 		}
-		$request = static_site_importer_cli_next_import_input( $request, $result );
+		$request = Static_Site_Importer_Import_Command::next_input( $request, $result );
 		$path = static_site_importer_cli_write_step_request( $request );
-		$request = static_site_importer_cli_import_input( array(), array( 'request' => $path ) );
+		$flags   = array( 'request' => $path );
+		$request = Static_Site_Importer_Import_Command::prepare_request(
+			Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+			$flags
+		);
 		unlink( $path );
 	} while ( ++$steps < 10 );
 	$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $result['plan']['diagnostics'] ?? array() );
@@ -720,16 +763,29 @@ if ( null !== $original_argv_zero ) {
 }
 
 // The host's import deadline ends the import with the pages it compiled.
-$slow_clock = 0.0;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 10.0 );
-$slow_first = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
-$slow_work = $slow_first['artifact_run']['work'] ?? array();
-$assert( ! empty( $slow_first['success'] ) && empty( $slow_first['continuation'] ) && 11.0 === $slow_clock && 1 === ( $slow_work['compile_batches'] ?? 0 ) && 1 === ( $slow_first['artifact_run']['progress']['receipt_count'] ?? 0 ), 'a slow compiler must finalize its compiled front page when the deadline expires' );
+$deadline_cases = array(
+	'during entrypoint compile' => 0.0,
+	'before compile starts'     => 11.0,
+);
+foreach ( $deadline_cases as $expires => $prepare_time ) {
+	$slow_clock = 0.0;
+	$GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'][] = static function ( string $phase ) use ( &$slow_clock, $prepare_time ): void {
+		if ( 'prepare_pages' === $phase ) {
+			$slow_clock = $prepare_time;
+		}
+	};
+	$slow_first = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
+	array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
+	$skipped       = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $slow_first['plan']['diagnostics'] ?? array() );
+	$skipped_paths = array_column( $skipped, 'source_path' );
+	sort( $skipped_paths );
+	$assert( ! empty( $slow_first['success'] ) && empty( $slow_first['continuation'] ) && array( 'website/index.html' ) === array_column( $slow_first['plan']['pages'] ?? array(), 'source_path' ) && 1 === ( $slow_first['artifact_run']['progress']['receipt_count'] ?? 0 ), 'deadline ' . $expires . ': compiles exactly the entrypoint and finishes' );
+	$assert( array( 'website/about.html', 'website/contact.html' ) === $skipped_paths && array( 'deadline', 'deadline' ) === array_column( $skipped, 'reason_code' ), 'deadline ' . $expires . ': the plan names both skipped pages with the deadline reason' );
+}
 $slow_first_receipt = $slow_first['artifact_run']['receipt_identities'][0] ?? '';
 $slow_terminal = $drive_slow( $slow_first );
 $assert( ! empty( $slow_terminal['success'] ) && empty( $slow_terminal['continuation'] ) && in_array( $slow_first_receipt, $slow_terminal['artifact_run']['receipt_identities'] ?? array(), true ), 'deadline completion preserves its compiled receipt' );
-$skipped = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $slow_terminal['plan']['diagnostics'] ?? array() );
-$assert( 2 === count( $skipped ) && array( 'deadline' ) === array_values( array_unique( array_column( $skipped, 'reason_code' ) ) ), 'the plan names every skipped page with the deadline reason' );
 foreach ( array( 'product-handoff-contract', 'import-report', 'source-findings', 'diagnostic-contract', 'artifact-diagnostics-adapter', 'report-diagnostics', 'asset-reporter', 'document-metadata-reporter', 'block-document-reporter', 'receipt-projection' ) as $report_class ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $report_class . '.php';
 }
@@ -752,18 +808,20 @@ $mutations_before_deadline = $GLOBALS['ssi_direct_mutations'];
 $slow_clock = 0.0;
 $slow_apply = $drive_apply( $input() );
 $assert( ! empty( $slow_apply['success'] ) && empty( $slow_apply['continuation'] ) && 1 === ( $slow_apply['artifact_run']['work']['materializations'] ?? 0 ), 'deadline imports materialize their compiled pages exactly once' );
-$slow_clock = 0.0;
-$deadline_before_compile = static function ( string $phase ) use ( &$slow_clock ): void {
-	if ( 'prepare_pages' === $phase ) {
-		$slow_clock = 11.0;
-	}
-};
-$GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'][] = $deadline_before_compile;
-$missing_front = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
-$assert( empty( $missing_front['success'] ) && 'static_site_importer_omitted_entrypoint' === ( $missing_front['error']['code'] ?? '' ), 'a deadline that prevents building the front page remains fatal' );
-array_pop( $GLOBALS['ssi_direct_actions']['static_site_importer_direct_artifact_before_phase'] );
-$GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
+
+// The public apply path must budget for atomic compose, not just page compilation.
+$slow_clock   = 0.0;
+$slow_compose = true;
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 62.0 );
+$partial_site = $drive_apply( $input() );
+$applied = end( $GLOBALS['ssi_direct_compiled_results'] );
+$pages   = array_column( $applied['wordpress_site_plan']['pages'] ?? array(), 'source_path' );
+$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied['wordpress_site_plan']['diagnostics'] ?? array() );
+$assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
+$assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
+$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 62-second import deadline' );
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
+$GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
 
 $successful_fanout_shards = array();
@@ -939,10 +997,10 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
 		}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
 			$GLOBALS['ssi_direct_compose_payload_reader'] = $payload_reader;
 			$GLOBALS['ssi_direct_compose_reused_compile_reader'] = null !== $payload_reader && $payload_reader === $this->compile_reader;
-			return $this->compiler->compose( $shared, $receipts, $payload_reader );
+			return $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 		}
 
 		public function __call( string $method, array $arguments ) {
@@ -1061,8 +1119,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $fail_compose ) {
 		public function __construct( private object $compiler, private bool &$fail ) {}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			if ( ! $this->fail ) {
 				return $result;
 			}
@@ -1112,8 +1170,8 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][
 	return new class( $compiler, $unreadable_compose ) {
 		public function __construct( private object $compiler, private ?array &$diagnostic ) {}
 
-		public function compose( array $shared, array $receipts, ?object $payload_reader = null ) {
-			$result = $this->compiler->compose( $shared, $receipts, $payload_reader );
+		public function compose( array $shared, array $receipts, ?object $payload_reader = null, ?callable $on_progress = null ) {
+			$result = $this->compiler->compose( $shared, $receipts, $payload_reader, $on_progress );
 			if ( null === $this->diagnostic ) {
 				return $result;
 			}
@@ -1337,18 +1395,18 @@ $original_argv_zero = $_SERVER['argv'][0] ?? null;
 $original_memory_limit = ini_get( 'memory_limit' );
 ini_set( 'memory_limit', '384M' );
 $_SERVER['argv'][0] = $worker_script;
-$process_fanout = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'a', 64 ), array( array( $worker_events, 'one' ), array( $worker_events, 'two' ), array( $worker_events, 'three' ) ) );
+$process_fanout = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'a', 64 ), array( array( $worker_events, 'one' ), array( $worker_events, 'two' ), array( $worker_events, 'three' ) ) );
 $events = file( $worker_events, FILE_IGNORE_NEW_LINES );
 $starts = array_slice( is_array( $events ) ? $events : array(), 0, 3 );
 sort( $starts, SORT_STRING );
 $assert( true === $process_fanout && array( 'start:one', 'start:three', 'start:two' ) === $starts, 'the CLI fan-out adapter must start every bounded worker before waiting for completion' );
 $bounded_events = $test_root . '/worker-events-bounded.log';
-$bounded_fanout = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'e', 64 ), array( array( $bounded_events, 'one' ), array( $bounded_events, 'two' ), array( $bounded_events, 'three' ) ), 2 );
+$bounded_fanout = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'e', 64 ), array( array( $bounded_events, 'one' ), array( $bounded_events, 'two' ), array( $bounded_events, 'three' ) ), 2 );
 $bounded_log    = (array) file( $bounded_events, FILE_IGNORE_NEW_LINES );
 $third_start    = array_search( 'start:three', $bounded_log, true );
 $first_end      = min( array_keys( array_filter( $bounded_log, static fn ( string $event ): bool => str_starts_with( $event, 'end:' ) ) ) ?: array( PHP_INT_MAX ) );
 $assert( true === $bounded_fanout && array( 'start:one', 'start:two' ) === ( static function ( array $first ): array { sort( $first, SORT_STRING ); return $first; } )( array_slice( $bounded_log, 0, 2 ) ) && false !== $third_start && $third_start > $first_end, 'a bounded CLI fan-out starts the first shards together and dispatches the next shard only when a worker frees up: ' . implode( ' ', $bounded_log ) );
-$process_failure = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'b', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'fail' ) ) );
+$process_failure = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'b', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'fail' ) ) );
 $assert( is_wp_error( $process_failure ) && 'static_site_importer_direct_artifact_worker_process_failed' === $process_failure->get_error_code(), 'the CLI fan-out adapter must surface a nonzero worker exit as a structured compile failure' );
 $assert( is_wp_error( $process_failure ) && 'Compile worker 2 of 2 exited with status 2: Fatal error:  Allowed memory size of 402653184 bytes exhausted in /srv/wp/blocks.php on line 12.' === $process_failure->get_error_message(), 'a failed CLI worker must name itself, its status and its fatal in the error message, not only that some worker failed' );
 $worker_public = Static_Site_Importer_Public_Error_Projection::project_public_error_message(
@@ -1366,20 +1424,20 @@ $worker_public = Static_Site_Importer_Public_Error_Projection::project_public_er
 	)
 );
 $assert( 'Materialization failed (static_site_importer_direct_artifact_worker_process_failed): Compile worker 2 of 2 exited with status 2: Fatal error: Allowed memory size of 402653184 bytes exhausted in [path] on line 12.' === $worker_public, 'the worker failure must reach the public failure message with its path redacted: ' . $worker_public );
-$assert( 'Fatal error:  Uncaught TypeError: bad block' === static_site_importer_cli_worker_failure_cause( "notice one\nPHP Fatal error:  Uncaught TypeError: bad block\nStack trace:\n#0 {main}", '' ), 'the cause is the fatal line, not the stack trace after it' );
-$assert( 'last words' === static_site_importer_cli_worker_failure_cause( '', "noise\nlast words\n" ), 'without stderr the cause falls back to the last stdout line' );
-$assert( '' === static_site_importer_cli_worker_failure_cause( '', '' ), 'a silent worker has no cause to report' );
+$assert( 'Fatal error:  Uncaught TypeError: bad block' === Static_Site_Importer_Compile_Workers::failure_cause( "notice one\nPHP Fatal error:  Uncaught TypeError: bad block\nStack trace:\n#0 {main}", '' ), 'the cause is the fatal line, not the stack trace after it' );
+$assert( 'last words' === Static_Site_Importer_Compile_Workers::failure_cause( '', "noise\nlast words\n" ), 'without stderr the cause falls back to the last stdout line' );
+$assert( '' === Static_Site_Importer_Compile_Workers::failure_cause( '', '' ), 'a silent worker has no cause to report' );
 $worker_warning = WP_CLI::$warnings[0] ?? '';
 $assert( 1 === count( WP_CLI::$warnings ) && str_contains( $worker_warning, 'Compile worker 2 exited with status 2.' ) && str_contains( $worker_warning, "Stderr:\nworker failure" ) && str_contains( $worker_warning, "Stdout:\nworker output" ) && strlen( $worker_warning ) <= 1100, 'a failed CLI worker must emit one bounded operator diagnostic with its exit status, stderr, and stdout' );
-$killed_failure = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'c', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'kill' ) ) );
+$killed_failure = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'c', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'kill' ) ) );
 $assert( is_wp_error( $killed_failure ) && 'Compile worker 2 of 2 was killed by signal 9 (likely out of memory).' === $killed_failure->get_error_message(), 'a SIGKILLed CLI worker must report the signal, not status -1 or a deprecation line: ' . ( is_wp_error( $killed_failure ) ? $killed_failure->get_error_message() : '' ) );
 $kill_starts = array_values( array_filter( (array) file( $worker_events, FILE_IGNORE_NEW_LINES ), static fn ( string $event ): bool => 'start:kill' === $event ) );
 $assert( 2 === count( $kill_starts ) && str_contains( implode( "\n", WP_CLI::$warnings ), 'Compile worker 2 was killed by signal 9 (likely out of memory); retrying its shard on its own.' ), 'a SIGKILLed CLI worker shard must be retried on its own before the import fails with the out-of-memory cause' );
 WP_CLI::$warnings = array();
-$oom_recovered    = static_site_importer_cli_compile_artifact_pages_fanout( str_repeat( 'd', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'oom-once' ) ) );
+$oom_recovered    = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'd', 64 ), array( array( $worker_events, 'ok' ), array( $worker_events, 'oom-once' ) ) );
 $assert( true === $oom_recovered && 1 === count( WP_CLI::$warnings ) && str_contains( WP_CLI::$warnings[0], 'retrying its shard on its own' ), 'a shard whose worker was killed for memory alongside its siblings must complete when retried on its own' );
-$assert( 'Fatal error: boom' === static_site_importer_cli_worker_failure_cause( "Fatal error: boom\nDeprecated: noise on line 369\nPHP Notice:  more noise", '' ), 'deprecation and notice lines never win as the failure cause' );
-$assert( 'last words' === static_site_importer_cli_worker_failure_cause( "Deprecated: noise", "last words" ), 'a stream holding only deprecations falls through to the next stream' );
+$assert( 'Fatal error: boom' === Static_Site_Importer_Compile_Workers::failure_cause( "Fatal error: boom\nDeprecated: noise on line 369\nPHP Notice:  more noise", '' ), 'deprecation and notice lines never win as the failure cause' );
+$assert( 'last words' === Static_Site_Importer_Compile_Workers::failure_cause( "Deprecated: noise", "last words" ), 'a stream holding only deprecations falls through to the next stream' );
 $assert( str_contains( static_site_importer_cli_invalid_step_message( (object) array( 'return_code' => 137, 'stderr' => "Deprecated: noise\nKilled" ) ), 'code 137 (killed by signal 9, likely out of memory) without a JSON response. Killed' ), 'a 137 fresh runtime must name the likely out-of-memory kill and drop deprecation noise' );
 ini_set( 'memory_limit', $original_memory_limit );
 if ( null === $original_argv_zero ) {
@@ -1444,7 +1502,7 @@ echo json_encode(array("success" => file_exists($argv[1]))) . "\\n";
 $_SERVER['argv'][0] = $progress_child;
 $child_progress = array();
 $acknowledge = static function ( array $result ) use ( &$child_progress, $progress_ack ): void {
-	$child_progress[] = static_site_importer_cli_import_progress( $result, 1, microtime( true ), 'heartbeat' );
+	$child_progress[] = Static_Site_Importer_Import_Command::progress( $result, 1, microtime( true ), 'heartbeat' );
 	touch( $progress_ack );
 };
 add_action( 'static_site_importer_direct_artifact_progress', $acknowledge );
@@ -1487,7 +1545,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 		) );
 	},
 );
-static_site_importer_cli_run_import_host(
+Static_Site_Importer_Import_Command::run_host(
 	$progress_input,
 	static function ( array $request ) use ( &$step_returned ): array {
 		$result = Static_Site_Importer_Canonical_Import_Service::import( $request );
@@ -1496,8 +1554,10 @@ static_site_importer_cli_run_import_host(
 	},
 	1,
 	static function ( array $progress ) use ( &$published_progress, &$step_returned, $assert ): void {
-		$assert( ! $step_returned, 'compile progress must publish before the step returns' );
-		$published_progress[] = $progress;
+		if ( 'compile_pages' === $progress['phase'] ) {
+			$assert( ! $step_returned, 'compile progress must publish before the step returns' );
+			$published_progress[] = $progress;
+		}
 	}
 );
 $assert( 3 === $fanout_calls && array( 0, 2, 4, 6 ) === array_column( $published_progress, 'completed_units' ) && array( 6 ) === array_values( array_unique( array_column( $published_progress, 'total_units' ) ) ) && array( 'compile_pages' ) === array_values( array_unique( array_column( $published_progress, 'phase' ) ) ), 'the existing CLI progress record must announce planned pages after preparation and advancing receipts once per fanout batch' );
@@ -1546,7 +1606,7 @@ $assert( array( 1, 1, 1, 1, 1, 1 ) === array_values( $sized['artifact_run']['wor
 // A single inline page used to skip preparation and propagate the dependency
 // manager's pending_fresh_runtime WP_Error as a terminal canonical failure.
 $pending_results = array();
-$pending_receipt = static_site_importer_cli_run_import_host(
+$pending_receipt = Static_Site_Importer_Import_Command::run_host(
 	array(
 		'operation' => 'apply',
 		'slug' => 'pending-fresh-runtime',
@@ -1602,7 +1662,11 @@ file_put_contents( $capture_request_path, wp_json_encode( array(
 		'metadata' => array( 'reports' => $capture_receipt['reports'] ),
 	),
 ) ) );
-$capture_request = static_site_importer_cli_import_input( array(), array( 'request' => $capture_request_path ) );
+$flags           = array( 'request' => $capture_request_path );
+$capture_request = Static_Site_Importer_Import_Command::prepare_request(
+	Static_Site_Importer_Import_Command::resolve_input( array(), $flags ),
+	$flags
+);
 $assert( is_array( $capture_request ), 'capture request-bundle must resolve' );
 $capture_result = $drive_apply( $capture_request );
 $assert( empty( $capture_result['continuation'] ) && ! empty( $capture_result['success'] ), 'capture request-bundle must compile and materialize' );

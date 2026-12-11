@@ -9,29 +9,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-static-site-importer-runtime-declaration-capabilities.php';
+require_once __DIR__ . '/class-static-site-importer-commerce-region-identity.php';
+require_once __DIR__ . '/class-static-site-importer-product-manifest-validator.php';
+
 if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Overlay' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-presentation-overlay.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Provider_Form_Runtime_V1' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-provider-form-runtime.php';
-}
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
+}
+if ( ! class_exists( 'Static_Site_Importer_Form_Manifest_Validator' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-form-manifest-validator.php';
 }
 
 /**
  * Registers import-time entity validators, dependency requirements, and writers.
  */
 class Static_Site_Importer_Entity_Materializer_Registry {
-	/**
-	 * Product slug grammar; underscores are valid WordPress post slugs.
-	 */
-	public const PRODUCT_SLUG_PATTERN = '/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/';
-
-
 	private const FAILURE_DIAGNOSTIC_MAX_ROWS           = 10;
 	private const FAILURE_DIAGNOSTIC_MAX_BYTES          = 256;
 	private const FAILURE_DIAGNOSTIC_SCAN_BUDGET        = 10;
@@ -48,43 +43,27 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 * @return array<string,array<string,string>>
 	 */
 	public static function capabilities(): array {
-		return array(
-			'consent_banner'   => array(
-				'default_provider' => 'jetpack',
-				'option'           => '',
-				'filter'           => '',
-			),
+		$capabilities = array(
 			'external_metrics' => array(
 				'default_provider' => 'external_source',
 				'option'           => '',
 				'filter'           => '',
 			),
 			'form'             => array(
-				'default_provider' => 'jetpack',
+				'default_provider' => '',
 				'option'           => 'static_site_importer_form_plugin',
 				'filter'           => 'ssi_form_plugin',
 			),
-			'shop'             => array(
-				'default_provider' => 'woocommerce',
-				'option'           => 'static_site_importer_shop_plugin',
-				'filter'           => 'ssi_shop_plugin',
-			),
-			'events'           => array(
-				'default_provider' => 'the-events-calendar',
-				'option'           => 'static_site_importer_events_plugin',
-				'filter'           => 'ssi_events_plugin',
-			),
-			'multilingual'     => array(
-				'default_provider' => 'translatepress-multilingual',
-				'option'           => 'static_site_importer_multilingual_plugin',
-				'filter'           => 'ssi_multilingual_plugin',
-			),
-			'redirects'        => array(
-				'default_provider' => 'redirection',
-				'option'           => 'static_site_importer_redirects_plugin',
-				'filter'           => 'ssi_redirects_plugin',
-			),
 		);
+
+		/**
+		 * Filters entity provider selection contracts, keyed by capability.
+		 *
+		 * @param array<string,array<string,string>> $capabilities Default provider, option and filter for each capability.
+		 */
+		/** @var mixed $filtered */
+		$filtered = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_entity_capabilities', $capabilities ) : $capabilities;
+		return is_array( $filtered ) ? $filtered : $capabilities;
 	}
 
 	/**
@@ -296,12 +275,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return is_callable( $rollback ) ? call_user_func( $rollback, $report ) : new WP_Error( 'static_site_importer_entity_rollback_unavailable', 'The selected entity provider does not declare rollback support.' );
 	}
 
-	/** Return a registered immutable identity for the adapter's rollback behavior. */
-	public static function rollback_contract_id( array $adapter ): string {
-		$id = $adapter['rollback_contract_id'] ?? null;
-		return is_string( $id ) && 1 === preg_match( '~^[a-z0-9][a-z0-9._/-]{2,127}$~', $id ) ? $id : '';
-	}
-
 	/** Resolve provider-owned block markup for one canonical entity binding. */
 	public static function binding_block_markup( array $adapter, array $entity, array $result ): string {
 		$callback = $adapter['binding_callback'] ?? null;
@@ -367,10 +340,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$name       = (string) ( $declaration[ 'entity_collection' === $kind ? 'type' : 'capability' ] ?? '' );
 			$capability = self::runtime_declaration_capability( $kind, $name );
-			$required   = self::runtime_declaration_is_required( $declaration, $declarations );
-			// Reference-backed event manifests have no inline rows during prepare.
-			// Their declared capability still requires native provider hydration.
-			$required = $required || in_array( $capability, array( 'multilingual', 'redirects' ), true ) || ( 'entity_collection' === $kind && 'events' === $capability );
+			$required   = self::runtime_declaration_is_required( $declaration, $declarations ) || Static_Site_Importer_Runtime_Declaration_Capabilities::requires_provider( $kind, $capability );
 			if ( '' === $capability ) {
 				if ( $required ) {
 					return new WP_Error(
@@ -392,12 +362,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 			$adapter_key = (string) ( $declaration['adapter_key'] ?? $declaration['payload']['adapter_key'] ?? '' );
 			$adapter     = '' === $adapter_key ? self::adapter_for_capability( $capability, 'entity_collection' === $kind ? $name : '' ) : self::adapter( $adapter_key );
-			if ( 'cart_links' === $name && ! $required && ! Static_Site_Importer_Woo_Cart_Links_Materializer::available() ) {
+			$available   = $adapter['optional_availability_callback'] ?? null;
+			if ( ! $required && is_callable( $available ) && ! $available() ) {
 				$lifecycle['diagnostics'][] = array(
 					'code'                    => 'unsupported_optional_runtime_declaration',
 					'severity'                => 'warning',
 					'reconciliation_identity' => $key,
-					'message'                 => 'WooCommerce is unavailable for optional declaration cart_links.',
+					'message'                 => ( $adapter['unavailable_label'] ?? $adapter['label'] ?? $capability ) . ' is unavailable for optional declaration ' . $name . '.',
 				);
 				continue;
 			}
@@ -512,17 +483,14 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				'adapter'     => $adapter,
 				'manifest'    => $normalized_manifest,
 				'declaration' => $declaration,
-				'required'    => $required || ( 'events' === $capability && ! empty( $entities ) ),
+				'required'    => $required,
 			);
 			if ( ! isset( $lifecycle['dependencies'][ $key ] ) ) {
 				$lifecycle['dependencies'][ $key ] = array(
 					'adapter'     => $adapter,
 					'declaration' => $declaration,
-					'required'    => $required || ( 'events' === $capability && ! empty( $entities ) ),
+					'required'    => $required,
 				);
-			}
-			if ( 'events' === $capability && ! empty( $entities ) ) {
-				$lifecycle['dependencies'][ $key ]['required'] = true;
 			}
 		}
 		// Providers may declare intent from canonical facts or their owned state.
@@ -566,7 +534,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 		}
 		if ( isset( $args['products_manifest'] ) && is_array( $args['products_manifest'] ) && ! empty( $args['products_manifest'] ) ) {
-			$adapter    = self::product_adapter();
+			$adapter = self::product_adapter();
+			if ( empty( $adapter ) ) {
+				return new WP_Error( 'static_site_importer_runtime_provider_unavailable', 'SSI has no configured provider for runtime capability: shop.' );
+			}
 			$validation = self::validate_manifest_generic( $adapter, $args['products_manifest'] );
 			if ( ! empty( $validation['errors'] ) ) {
 				return new WP_Error(
@@ -673,23 +644,13 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	private static function runtime_declaration_capability( string $kind, string $name ): string {
-		$name = strtolower( $name );
-		if ( 'dependency' === $kind && array_key_exists( $name, self::capabilities() ) ) {
+		$name       = strtolower( $name );
+		$capability = Static_Site_Importer_Runtime_Declaration_Capabilities::resolve( $kind, $name );
+		if ( '' === $capability && 'dependency' === $kind && array_key_exists( $name, self::capabilities() ) ) {
+			// Consumer-registered capabilities are also valid dependency names.
 			return $name;
 		}
-		if ( 'entity_collection' === $kind && 'multilingual' === $name ) {
-			return 'multilingual';
-		}
-		if ( 'entity_collection' === $kind && in_array( $name, array( 'event', 'events' ), true ) ) {
-			return 'events';
-		}
-		if ( 'entity_collection' === $kind && in_array( $name, array( 'product', 'products', 'cart', 'carts', 'checkout', 'checkouts', 'product_grids', 'product_listings', 'cart_links', 'order_lookup', 'order_lookups' ), true ) ) {
-			return 'shop';
-		}
-		if ( 'entity_collection' === $kind && 'external_metrics' === $name ) {
-			return 'external_metrics';
-		}
-		return 'entity_collection' === $kind && in_array( $name, array( 'form', 'forms' ), true ) ? 'form' : '';
+		return $capability;
 	}
 
 	/**
@@ -829,20 +790,27 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					}
 					$entity_key = 'products' === $key ? (string) ( $entity['slug'] ?? '' ) : ( 'external_metrics' === $key ? (string) ( $entity['id'] ?? '' ) : self::form_entity_key( $entity ) );
 					if ( '' !== $entity_key ) {
-						$resolved_by_key[ $entity_key ] = $entity;
+						$resolved_by_key[ $entity_key ][] = $entity;
 					}
 				}
+				// Equal entities can share a key (a header's desktop and mobile
+				// copies of one cart link). The resolver keeps entity order, so
+				// each copy pairs with the resolved entity of the same ordinal.
+				$ordinals = array();
 				foreach ( $canonical_entities as $index => $entity ) {
 					if ( ! is_array( $entity ) ) {
 						continue;
 					}
-					$entity_key = 'products' === $key ? (string) ( $entity['slug'] ?? '' ) : ( 'external_metrics' === $key ? (string) ( $entity['id'] ?? '' ) : self::form_entity_key( $entity ) );
+					$entity_key              = 'products' === $key ? (string) ( $entity['slug'] ?? '' ) : ( 'external_metrics' === $key ? (string) ( $entity['id'] ?? '' ) : self::form_entity_key( $entity ) );
+					$ordinal                 = $ordinals[ $entity_key ] ?? 0;
+					$ordinals[ $entity_key ] = $ordinal + 1;
+					$resolved_entity         = $resolved_by_key[ $entity_key ][ $ordinal ] ?? array();
 					// The resolver projects destination references into the markup a
 					// provider renders in place of page content: binding anchors, and
 					// a collection's item template card and per-item slot values.
 					foreach ( array( 'bindings', 'item_template', 'items' ) as $resolved_field ) {
-						if ( isset( $resolved_by_key[ $entity_key ][ $resolved_field ] ) && is_array( $resolved_by_key[ $entity_key ][ $resolved_field ] ) ) {
-							$prepared['manifest'][ $key ][ $index ][ $resolved_field ] = $resolved_by_key[ $entity_key ][ $resolved_field ];
+						if ( isset( $resolved_entity[ $resolved_field ] ) && is_array( $resolved_entity[ $resolved_field ] ) ) {
+							$prepared['manifest'][ $key ][ $index ][ $resolved_field ] = $resolved_entity[ $resolved_field ];
 						}
 					}
 				}
@@ -922,35 +890,46 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 
 	/** Materialize all prepared provider entities and retain their receipts. */
 	public static function materialize_lifecycle_entities( array $lifecycle, array $args ): array {
-		$reports  = array();
-		$required = array_filter( $lifecycle['entities'] ?? array(), static fn( array $prepared ): bool => ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared ) );
-		if ( empty( $args['seed_entities'] ) && empty( $required ) ) {
-			return array(
-				'reports' => $reports,
-				'error'   => null,
-			);
-		}
-		foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
+		// Every declared entity belongs on the imported site, bound to a page or not.
+		$reports = array();
+		// Grids and listings resolve their cards to seeded products, so the
+		// catalog seeds first whatever order the declarations arrived in.
+		$entities            = $lifecycle['entities'] ?? array();
+		$allocate_form_scope = null;
+		uasort( $entities, static fn( array $a, array $b ): int => (int) ( 'products' !== ( $a['adapter']['entity_collection'] ?? '' ) ) <=> (int) ( 'products' !== ( $b['adapter']['entity_collection'] ?? '' ) ) );
+		foreach ( $entities as $id => $prepared ) {
 			$adapter = $prepared['adapter'];
 			if ( ( $adapter['materialization_stage'] ?? 'before_pages' ) !== ( $args['materialization_stage'] ?? 'before_pages' ) ) {
 				continue;
 			}
 			if ( ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? '' ) ] ) ) {
 				$reports[ $id ] = array(
-					'status'   => 'waived',
-					'provider' => $adapter['provider'] ?? '',
+					'status'     => 'waived',
+					'provider'   => $adapter['provider'] ?? '',
+					'adapter_id' => $adapter['id'] ?? '',
 				);
 				continue;
 			}
 			$entity_args                                        = $args;
 			$entity_args['declaration_reconciliation_identity'] = (string) $id;
-			$report = self::materialize( $adapter, $prepared['manifest'], $entity_args );
+			$scope_allocator                                    = $adapter['scope_allocator'] ?? null;
+			if ( is_callable( $scope_allocator ) ) {
+				$allocate_form_scope              ??= $scope_allocator();
+				$entity_args['allocate_form_scope'] = $allocate_form_scope;
+			}
+			// No page binds an optional entity, so its failure is a reported loss, not a failed import.
+			$essential = ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared );
+			$report    = self::materialize( $adapter, $prepared['manifest'], $entity_args );
 			if ( $report instanceof WP_Error ) {
 				$reports[ $id ] = array(
 					'status'     => 'error',
 					'reason'     => $report->get_error_code(),
 					'error_data' => $report->get_error_data(),
+					'adapter_id' => $adapter['id'] ?? '',
 				);
+				if ( ! $essential ) {
+					continue;
+				}
 				return array(
 					'reports' => $reports,
 					'error'   => array(
@@ -960,16 +939,17 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 					),
 				);
 			}
-			$report         = self::normalize_failure_rows( $adapter, $prepared['manifest'], $report );
-			$reports[ $id ] = $report;
-			$counts         = is_array( $report['counts'] ?? null ) ? $report['counts'] : array();
-			$collection     = (string) ( $adapter['entity_collection'] ?? '' );
-			$expected       = count( is_array( $prepared['manifest'][ $collection ] ?? null ) ? $prepared['manifest'][ $collection ] : array() );
+			$report               = self::normalize_failure_rows( $adapter, $prepared['manifest'], $report );
+			$report['adapter_id'] = $adapter['id'] ?? '';
+			$reports[ $id ]       = $report;
+			$counts               = is_array( $report['counts'] ?? null ) ? $report['counts'] : array();
+			$collection           = (string) ( $adapter['entity_collection'] ?? '' );
+			$expected             = count( is_array( $prepared['manifest'][ $collection ] ?? null ) ? $prepared['manifest'][ $collection ] : array() );
 			// A provider that declines one entity reports it as skipped. The compiled
 			// source fallback stays at that binding anchor, so the declaration is
 			// accounted for whether or not the entity carries a page binding.
 			$completed = array_sum( array_map( 'intval', array_intersect_key( $counts, array_flip( array( 'created', 'updated', 'mapped', 'skipped' ) ) ) ) );
-			if ( in_array( $report['status'] ?? '', array( 'failed', 'error' ), true ) || ! empty( $counts['failed'] ) || ! empty( $counts['error'] ) || ( ( ! empty( $prepared['required'] ) || self::lifecycle_entity_has_bindings( $prepared ) ) && $completed < $expected ) ) {
+			if ( $essential && ( in_array( $report['status'] ?? '', array( 'failed', 'error' ), true ) || ! empty( $counts['failed'] ) || ! empty( $counts['error'] ) || $completed < $expected ) ) {
 				$code        = isset( $report['code'] ) && is_scalar( $report['code'] ) ? (string) $report['code'] : 'static_site_importer_entity_materialization_failed';
 				$diagnostics = self::failure_diagnostics( (string) $id, $adapter, $prepared['manifest'], $report );
 				$fallback    = isset( $report['error'] ) && is_scalar( $report['error'] ) ? (string) $report['error'] : ( isset( $report['reason'] ) && is_scalar( $report['reason'] ) && '' !== (string) $report['reason'] ? (string) $report['reason'] : 'Runtime entity materialization failed.' );
@@ -1133,298 +1113,45 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return false;
 	}
 
-	/**
-	 * Attach producer grid and add-to-cart fallback evidence to seeded products.
-	 * Matching is deliberately independent of labels, titles and button text.
-	 *
-	 * @param array<string,mixed> $lifecycle Validated entity lifecycle.
-	 * @param array<string,mixed> $reports Seeded provider reports, extended with binding results.
-	 * @param array<int,mixed>    $fallbacks Producer fallback diagnostics.
-	 * @param array<string,mixed> $resolved Resolved plan containing the binding target documents.
-	 * @return array<string,mixed> Lifecycle including form-only product bindings.
-	 */
-	public static function with_product_form_bindings( array $lifecycle, array &$reports, array $fallbacks, array $resolved ): array {
-		$documents = Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $resolved );
-		// Recover omitted device placements only from a producer-owned purchase
-		// anchor with identical region bytes on the same product page. A title or
-		// button label is never evidence of product ownership.
-		foreach ( $fallbacks as $fallback ) {
-			if ( ! is_array( $fallback ) || 'html_form_fallback' !== ( $fallback['diagnostic_code'] ?? $fallback['code'] ?? '' ) || ! in_array( Static_Site_Importer_Form_Fallback_Contract::intent( $fallback ), array( 'unknown', 'commerce_add_to_cart' ), true ) ) {
-				continue;
-			}
-			foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
-				foreach ( $prepared['manifest']['products'] ?? array() as $product_index => $product ) {
-					foreach ( $product['bindings'] ?? array() as $binding ) {
-						$hash = $binding['projected_anchor']['source_block_hash'] ?? hash( 'sha256', (string) ( $binding['search_block_markup'] ?? '' ) );
-						if ( 'commerce_add_to_cart_form' !== ( $binding['role'] ?? '' ) || ! in_array( $hash, self::fallback_anchor_hashes( $fallback ), true ) || self::product_page_key( (string) ( $binding['source_path'] ?? '' ) ) !== self::product_page_key( (string) ( $fallback['source_path'] ?? $fallback['source'] ?? '' ) ) ) {
-							continue;
-						}
-						$anchors = $fallback['bindings'] ?? array( $fallback['binding'] ?? array() );
-						foreach ( $anchors as $anchor ) {
-							$anchor['source_path'] = $fallback['source_path'] ?? $fallback['source'] ?? '';
-							$exists                = false;
-							foreach ( $product['bindings'] ?? array() as $existing ) {
-								if ( 'commerce_add_to_cart_form' === ( $existing['role'] ?? '' ) && self::binding_matches_fallback( $existing, $fallback ) ) {
-									$exists = true;
-								}
-							}
-							$document = $documents[ $anchor['source_path'] ?? '' ] ?? null;
-							$markup   = null === $document ? '' : (string) ( $resolved[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' );
-							if ( ! $exists && ! empty( $anchor['search_block_markup'] ) && (int) ( $anchor['occurrence'] ?? 0 ) > 0 && substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'] ) {
-								$anchor['role'] = 'commerce_add_to_cart_form';
-								$lifecycle['entities'][ $declaration_id ]['manifest']['products'][ $product_index ]['bindings'][] = $anchor;
-							}
-						}
-						break;
-					}
-				}
-			}
-		}
-		foreach ( $fallbacks as $fallback ) {
-			if ( is_array( $fallback ) && 'html_product_grid_fallback' === ( $fallback['diagnostic_code'] ?? $fallback['code'] ?? '' ) ) {
-				// A grid whose cards cannot share one item template carries no
-				// grid anchor of its own. Its collection members join it by the
-				// shared anchor its own cards declare on its page. A product is
-				// declared once with the selectors of its first sighting, so a
-				// member first seen in another page's grid joins only this way.
-				// A finding without card anchors falls back to the container
-				// the producer declared each member in.
-				$anchorless   = array() === self::fallback_anchor_hashes( $fallback );
-				$card_anchors = $anchorless ? self::collection_card_anchors( $fallback ) : array();
-				$container    = $anchorless && array() === $card_anchors ? (string) ( $fallback['container_selector'] ?? $fallback['selector'] ?? '' ) : '';
-				$page         = self::product_page_key( (string) ( $fallback['source_path'] ?? $fallback['source'] ?? '' ) );
-				foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
-					foreach ( $prepared['manifest']['products'] ?? array() as $product_index => $product ) {
-						$member = '' !== $container && in_array( $container, is_array( $product['source_selectors'] ?? null ) ? $product['source_selectors'] : array(), true );
-						foreach ( $product['bindings'] ?? array() as $binding_index => $binding ) {
-							if ( 'commerce_collection' !== ( $binding['role'] ?? '' ) ) {
-								continue;
-							}
-							$on_page = self::product_page_key( (string) ( $binding['source_path'] ?? '' ) ) === $page;
-							$joins   = array() !== $card_anchors
-								? $on_page && isset( $card_anchors[ self::collection_anchor_key( $binding ) ] )
-								: ( $member ? $on_page : in_array( $binding['projected_anchor']['source_block_hash'] ?? hash( 'sha256', (string) ( $binding['search_block_markup'] ?? '' ) ), self::fallback_anchor_hashes( $fallback ), true ) && self::binding_matches_fallback( $binding, $fallback ) );
-							if ( $joins ) {
-								$lifecycle['entities'][ $declaration_id ]['manifest']['products'][ $product_index ]['bindings'][ $binding_index ]['product_grid_fallback'] = $fallback;
-							}
-						}
-					}
-				}
-			}
-			if ( ! is_array( $fallback ) || ( ! Static_Site_Importer_Form_Fallback_Contract::is_add_to_cart_fallback( $fallback ) && ( 'html_form_fallback' !== ( $fallback['diagnostic_code'] ?? $fallback['code'] ?? '' ) || 'unknown' !== Static_Site_Importer_Form_Fallback_Contract::intent( $fallback ) ) ) ) {
-				continue;
-			}
-			$source                  = (string) ( $fallback['source_path'] ?? $fallback['source'] ?? '' );
-			$fallback['source_path'] = $source;
-			$declared                = false;
-			// Canonical producer anchors own this page region. Carry the form
-			// diagnostic with each binding so its receipt joins the same fallback.
-			// A binding naming its own pre-projection anchor hash joins only the
-			// fallback whose own anchor hashes to it, so two placements of one
-			// purchase form on a page each keep their own fallback instead of the
-			// page's last one overwriting every placement.
-			foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
-				if ( 'products' !== ( $prepared['adapter']['entity_collection'] ?? '' ) ) {
-					continue;
-				}
-				foreach ( $prepared['manifest']['products'] ?? array() as $product_index => $product ) {
-					foreach ( $product['bindings'] ?? array() as $binding_index => $binding ) {
-						if ( 'commerce_add_to_cart_form' !== ( $binding['role'] ?? '' ) || '' === $source || self::product_page_key( $source ) !== self::product_page_key( (string) ( $binding['source_path'] ?? '' ) ) ) {
-							continue;
-						}
-						if ( ! self::binding_matches_fallback( $binding, $fallback ) ) {
-							continue;
-						}
-						$current = $binding['product_form_fallback'] ?? array();
-						if ( 'html_form_fallback' !== ( $current['diagnostic_code'] ?? $current['code'] ?? '' ) ) {
-							$lifecycle['entities'][ $declaration_id ]['manifest']['products'][ $product_index ]['bindings'][ $binding_index ]['product_form_fallback'] = $fallback;
-						}
-						$declared = true;
-					}
-				}
-			}
-			if ( $declared || ! Static_Site_Importer_Form_Fallback_Contract::is_add_to_cart_fallback( $fallback ) ) {
-				continue;
-			}
-			$matches = array( array(), array() );
-			foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
-				if ( 'products' !== ( $prepared['adapter']['entity_collection'] ?? '' ) ) {
-					continue;
-				}
-				foreach ( $prepared['manifest']['products'] ?? array() as $product ) {
-					$result = array();
-					foreach ( $reports[ $declaration_id ]['products'] ?? array() as $row ) {
-						if ( ( $row['slug'] ?? '' ) === ( $product['slug'] ?? '' ) && in_array( $row['status'] ?? '', array( 'created', 'updated' ), true ) && (int) ( $row['id'] ?? 0 ) > 0 ) {
-							$result = $row;
-						}
-					}
-					if ( empty( $result ) ) {
-						continue;
-					}
-					$candidate = array( $prepared['adapter'], $result );
-					foreach ( array( 'source_page', 'source_path', 'url' ) as $field ) {
-						// Card/grid occurrences share the page source, not its product identity.
-						if ( empty( $product['selector'] ) && empty( $product['bindings'] ) && is_string( $product[ $field ] ?? null ) && '' !== $source && self::product_page_key( $source ) === self::product_page_key( $product[ $field ] ) ) {
-							$matches[0][] = $candidate;
-							break;
-						}
-					}
-					foreach ( $fallback['controls'] ?? array() as $control ) {
-						if ( ! is_array( $control ) || 'hidden' !== ( $control['type'] ?? '' ) || 'id' !== ( $control['name'] ?? '' ) || '' === (string) ( $control['value'] ?? '' ) ) {
-							continue;
-						}
-						foreach ( $product['variants'] ?? array() as $variant ) {
-							foreach ( array( 'source_id', 'id', 'sku' ) as $field ) {
-								if ( (string) ( $variant[ $field ] ?? '' ) === (string) $control['value'] ) {
-									$matches[1][ (string) $result['id'] ] = $candidate;
-								}
-							}
-						}
-					}
-				}
-			}
-			if ( 1 < count( $matches[0] ) ) {
-				$id             = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
-				$reports[ $id ] = array( 'product_form_binding_reason' => 'ambiguous_page_product' );
-				continue;
-			}
-			$match = empty( $matches[0] ) ? $matches[1] : $matches[0];
-			if ( 1 !== count( $match ) ) {
-				continue;
-			}
-			list( $adapter, $result ) = array_values( $match )[0];
-			$anchors                  = is_array( $fallback['bindings'] ?? null ) ? $fallback['bindings'] : array();
-			if ( empty( $anchors ) && 'commerce_add_to_cart_form' === ( $fallback['binding']['role'] ?? '' ) ) {
-				$anchors[] = $fallback['binding'];
-			}
-			if ( empty( $anchors ) ) {
-				$region = Static_Site_Importer_Product_Finding_Materializer::serialize_readable_graft_anchor( $fallback['readable_blocks'] ?? array() );
-				if ( '' !== $region ) {
-					$anchors[] = array(
-						'source_path'         => $source,
-						'search_block_markup' => $region,
-						'occurrence'          => 1,
-					);
-				}
-			}
-			$anchors = array_values(
-				array_filter(
-					$anchors,
-					static function ( $anchor ) use ( $documents, $resolved ): bool {
-						if ( ! is_array( $anchor ) || ! is_string( $anchor['search_block_markup'] ?? null ) || '' === trim( $anchor['search_block_markup'] ) || ! is_int( $anchor['occurrence'] ?? null ) || $anchor['occurrence'] < 1 ) {
-							return false;
-						}
-						$document = $documents[ $anchor['source_path'] ?? '' ] ?? null;
-						$markup   = null === $document ? '' : (string) ( $resolved[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' );
-						return substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'];
-					}
-				)
-			);
-			if ( empty( $anchors ) ) {
-				$id             = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
-				$reports[ $id ] = array( 'product_form_binding_reason' => 'anchor_not_in_page' );
-				continue;
-			}
-			foreach ( $anchors as &$anchor ) {
-				$anchor['role'] = 'commerce_add_to_cart_form';
-			}
-			unset( $anchor );
-			$entity                       = $fallback;
-			$entity['entity_kind']        = 'add_to_cart_form';
-			$entity['slug']               = $result['slug'];
-			$entity['bindings']           = $anchors;
-			$id                           = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
-			$lifecycle['entities'][ $id ] = array(
-				'adapter'  => $adapter,
-				'manifest' => array( 'products' => array( $entity ) ),
-			);
-			$reports[ $id ]               = array( 'products' => array( $result ) );
-		}
-		return $lifecycle;
-	}
+	/** Block documents shared across routes (site chrome), where a page-scoped provider view must not land. */
+	public const SHARED_BINDING_SURFACES = array( 'template_parts', 'synced_patterns' );
 
-	/** Match a source placement, not merely bytes shared by device copies. */
-	private static function binding_matches_fallback( array $binding, array $fallback ): bool {
-		$source = (string) ( $fallback['source_path'] ?? $fallback['source'] ?? '' );
-		if ( '' === $source || self::product_page_key( $source ) !== self::product_page_key( (string) ( $binding['source_path'] ?? '' ) ) ) {
-			return false;
+	/** Producer placement of an entity that is site chrome (a cart drawer) wherever it is compiled. */
+	public const SITE_CHROME_PLACEMENT = 'site_chrome';
+
+	/**
+	 * Resolve provider-owned block markup for one binding, honoring the
+	 * adapter's shared-surface variant when the binding lands in site chrome:
+	 * a shared surface document, or an entity the producer marks
+	 * `placement: site_chrome` (a drawer compiled inline into a page or route
+	 * template rather than into the shared header).
+	 *
+	 * @param array<string,mixed> $adapter Adapter definition.
+	 * @param array<string,mixed> $entity  Entity the binding belongs to.
+	 * @param array<string,mixed> $result  Provider result row for the entity.
+	 * @param string              $surface Plan document group the binding targets ('' when unknown).
+	 */
+	public static function surface_binding_block_markup( array $adapter, array $entity, array $result, string $surface ): string {
+		$shared = $adapter['shared_surface_binding_callback'] ?? null;
+		$chrome = in_array( $surface, self::SHARED_BINDING_SURFACES, true ) || self::SITE_CHROME_PLACEMENT === ( $entity['placement'] ?? null );
+		if ( is_callable( $shared ) && $chrome ) {
+			$markup = call_user_func( $shared, $entity, $result );
+			return is_string( $markup ) ? trim( $markup ) : '';
 		}
-		$selector = $fallback['selector'] ?? '';
-		if ( '' !== $selector && in_array( $selector, $binding['superseded_runtime_selectors'] ?? array(), true ) ) {
-			return true;
-		}
-		// Legacy, unprojected bindings match by page and occurrence: their
-		// canonical markup can differ from the diagnostic's source markup.
-		$hash = $binding['projected_anchor']['source_block_hash'] ?? '';
-		if ( '' !== $hash && ! in_array( $hash, self::fallback_anchor_hashes( $fallback ), true ) ) {
-			return false;
-		}
-		$anchors = is_array( $fallback['bindings'] ?? null ) ? $fallback['bindings'] : array( $fallback['binding'] ?? array() );
-		return in_array( $binding['projected_anchor']['source_occurrence'] ?? $binding['occurrence'] ?? null, array_column( $anchors, 'occurrence' ), true );
+		return self::binding_block_markup( $adapter, $entity, $result );
 	}
 
 	/**
-	 * The shared `commerce_collection` anchors an anchorless grid finding's own
-	 * cards declare, keyed by pre-projection anchor hash and occurrence.
+	 * Build exact provider-owned block replacements without consulting diagnostics.
 	 *
-	 * @param array<string,mixed> $fallback Producer product-grid fallback.
-	 * @return array<string,true>
+	 * @param array<string,mixed> $lifecycle Planned runtime lifecycle.
+	 * @param array<string,mixed> $reports   Provider reports keyed by declaration id.
+	 * @param array<string,array{group:string,index:int|string}> $documents Plan documents a binding may target, keyed by
+	 *                                                                      source path (see runtime_binding_documents()).
+	 *                                                                      A binding into a shared surface uses the
+	 *                                                                      adapter's shared-surface markup when it has one.
 	 */
-	private static function collection_card_anchors( array $fallback ): array {
-		$anchors = array();
-		foreach ( is_array( $fallback['products'] ?? null ) ? $fallback['products'] : array() as $product ) {
-			$binding = is_array( $product ) && is_array( $product['binding'] ?? null ) ? $product['binding'] : array();
-			if ( 'commerce_collection' === ( $binding['role'] ?? '' ) && is_string( $binding['search_block_markup'] ?? null ) && '' !== $binding['search_block_markup'] ) {
-				$anchors[ self::collection_anchor_key( $binding ) ] = true;
-			}
-		}
-		return $anchors;
-	}
-
-	/** One collection anchor's pre-projection identity: its source block hash and occurrence. */
-	private static function collection_anchor_key( array $binding ): string {
-		$hash       = $binding['projected_anchor']['source_block_hash'] ?? hash( 'sha256', (string) ( $binding['search_block_markup'] ?? '' ) );
-		$occurrence = $binding['projected_anchor']['source_occurrence'] ?? $binding['occurrence'] ?? '';
-		return (string) $hash . "\n" . (string) $occurrence;
-	}
-
-	/**
-	 * The pre-projection anchor hashes one fallback stands for: its single
-	 * binding anchor, or every anchor in its binding list.
-	 *
-	 * @param array<string,mixed> $fallback Producer fallback diagnostics.
-	 * @return array<int,string>
-	 */
-	private static function fallback_anchor_hashes( array $fallback ): array {
-		$hashes         = array();
-		$single_markup  = is_array( $fallback['binding'] ?? null ) ? ( $fallback['binding']['search_block_markup'] ?? null ) : null;
-		$anchor_markups = is_array( $fallback['bindings'] ?? null ) ? $fallback['bindings'] : array();
-		if ( is_string( $single_markup ) && '' !== $single_markup ) {
-			$hashes[] = hash( 'sha256', $single_markup );
-		}
-		foreach ( $anchor_markups as $anchor ) {
-			$markup = is_array( $anchor ) ? ( $anchor['search_block_markup'] ?? null ) : null;
-			if ( is_string( $markup ) && '' !== $markup ) {
-				$hashes[] = hash( 'sha256', $markup );
-			}
-		}
-		return $hashes;
-	}
-
-	/**
-	 * Canonical route comparison, never basename-only matching across products.
-	 *
-	 * @param string $path Producer URL or source filename.
-	 * @return string
-	 */
-	private static function product_page_key( string $path ): string {
-		$path = (string) parse_url( $path, PHP_URL_PATH ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Also used before WordPress loads.
-		$path = preg_replace( '#^(?:/?website/)|(?:/index\\.html$)|(?:\\.html$)#', '', $path );
-		return trim( (string) $path, '/' );
-	}
-
-	/** Build exact provider-owned block replacements without consulting diagnostics. */
-	public static function block_bindings( array $lifecycle, array $reports ) {
+	public static function block_bindings( array $lifecycle, array $reports, array $documents = array() ) {
 		$bindings = array();
 		foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
 			$manifest = is_array( $prepared['manifest'] ?? null ) ? $prepared['manifest'] : array();
@@ -1493,19 +1220,15 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				if ( 1 === count( $members ) || ! str_starts_with( $group_key, 'collection:' ) ) {
 					foreach ( $members as $member ) {
 						$entity = $member['entity'];
-						if ( 'products' === $entity_key && 'commerce_add_to_cart_form' === ( $member['binding']['role'] ?? '' ) ) {
-							$entity                = array_merge( $entity, $member['binding']['product_form_fallback'] ?? array() );
-							$entity['entity_kind'] = 'add_to_cart_form';
-							require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
-							$entity['variation_wording'] = Static_Site_Importer_Product_Field_Blocks::variation_wording( $member['binding']['search_block_markup'] );
-						}
 						if ( 'commerce_collection' === ( $member['binding']['role'] ?? '' ) ) {
 							$entity = array_merge( $entity, $member['binding']['product_grid_fallback'] ?? array() );
 						}
-						if ( 'cart_links' === $entity_key ) {
-							$entity['bindings'] = array( $member['binding'] );
+						$prepare = $prepared['adapter']['binding_entity_callback'] ?? null;
+						if ( is_callable( $prepare ) ) {
+							$entity = $prepare( $entity, $member['binding'] );
 						}
-						$replacement = self::binding_block_markup( $prepared['adapter'], $entity, $member['result'] );
+						$surface     = (string) ( $documents[ (string) ( $member['binding']['source_path'] ?? '' ) ]['group'] ?? '' );
+						$replacement = self::surface_binding_block_markup( $prepared['adapter'], $entity, $member['result'], $surface );
 						if ( '' === $replacement ) {
 							return new WP_Error(
 								'static_site_importer_runtime_binding_unresolved',
@@ -1516,10 +1239,10 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 								)
 							);
 						}
-						$record = self::block_binding_record( $declaration_id, $member['binding'], $replacement, $entity, $prepared['adapter'] );
-						if ( 'woocommerce_product_listing' === ( $prepared['adapter']['id'] ?? '' ) && 'commerce_listing' === ( $member['binding']['role'] ?? '' ) ) {
-							$record['archive_replacement_block_markup'] = Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $entity );
-							$record['archive_product_count']            = count( $entity['grid']['items'] ?? array() );
+						$record   = self::block_binding_record( $declaration_id, $member['binding'], $replacement, $entity, $prepared['adapter'] );
+						$decorate = $prepared['adapter']['binding_receipt_callback'] ?? null;
+						if ( is_callable( $decorate ) ) {
+							$record = $decorate( $record, $entity );
 						}
 						$bindings[] = $record;
 					}
@@ -1571,16 +1294,14 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		// by the one evidence both sides carry, instead of a preserved-region hash
 		// the finding no longer derives (Automattic/blocks-engine#3088). A store
 		// listing that adopted a grid replaces that grid inside its own region (see
-		// with_adopted_product_regions()), so its receipt answers for the grid.
+		// provider region adoption),
+		// so its receipt answers for the grid.
 		// A cart or checkout binding replaces its whole commerce view the same way
 		// and joins its finding by the view's own selector.
 		$grid_entity                       = in_array( $binding['role'], array( 'commerce_product_grid', 'commerce_cart', 'commerce_checkout' ), true ) ? $entity : ( 'commerce_collection' === $binding['role'] ? ( $binding['product_grid_fallback'] ?? array() ) : ( 'commerce_listing' === $binding['role'] ? ( is_array( $entity['grid'] ?? null ) ? $entity['grid'] : ( ! empty( $entity['empty_listing'] ) ? array( 'selector' => $entity['grid_selector'] ?? '' ) : array() ) ) : array() ) );
 		$grid_selector                     = is_string( $grid_entity['selector'] ?? null ) ? trim( (string) $grid_entity['selector'] ) : '';
-		list( $grid_identity, $grid_hash ) = '' === $grid_selector ? array( '', '' ) : self::page_region_fallback_identity( self::fallback_region( $binding['role'] ), (string) $binding['source_path'], $grid_selector );
-		require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
-		$presentation = 'commerce_add_to_cart_form' === $binding['role'] ? Static_Site_Importer_Product_Presentation::capture( $entity ) : array();
+		list( $grid_identity, $grid_hash ) = '' === $grid_selector ? array( '', '' ) : Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( Static_Site_Importer_Commerce_Region_Identity::fallback_region( $binding['role'] ), (string) $binding['source_path'], $grid_selector );
 		return array(
-			'product_presentation'             => $presentation,
 			'schema'                           => 'static-site-importer/runtime-entity-binding/v1',
 			'source_path'                      => $binding['source_path'],
 			'search_block_markup'              => $binding['search_block_markup'],
@@ -1590,7 +1311,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			'declaration_id'                   => $declaration_id,
 			'selector'                         => $is_form_contract ? (string) ( $entity['selector'] ?? '' ) : $grid_selector,
 			'reconciliation_identity'          => hash( 'sha256', "static-site-importer/runtime-entity-binding/v1\n{$declaration_id}\n{$binding['source_path']}\n{$binding['occurrence']}\n" . hash( 'sha256', $binding['search_block_markup'] ) ),
-			'fallback_reconciliation_identity' => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $entity ) : ( '' !== $grid_selector ? $grid_identity : ( $is_grid ? self::product_grid_fallback_reconciliation_identity( $binding ) : '' ) ),
+			'fallback_reconciliation_identity' => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $entity ) : ( '' !== $grid_selector ? $grid_identity : ( $is_grid ? Static_Site_Importer_Commerce_Region_Identity::product_grid_fallback_reconciliation_identity( $binding ) : '' ) ),
 			'fallback_hash'                    => $is_form_contract ? Static_Site_Importer_Form_Fallback_Contract::reconciliation_hash( $entity ) : ( '' !== $grid_selector ? $grid_hash : ( $is_grid ? hash( 'sha256', $binding['search_block_markup'] ) : '' ) ),
 			'materialized_block_hash'          => $is_form_contract || $is_grid || '' !== $grid_selector ? hash( 'sha256', $replacement ) : '',
 			'provider'                         => $adapter['provider'] ?? '',
@@ -1607,7 +1328,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	 * @param array<string,mixed> $entity Form entity.
 	 * @return array<int,string>
 	 */
-	private static function replaced_fallback_identities( array $entity ): array {
+	public static function replaced_fallback_identities( array $entity ): array {
 		$identities = array();
 		foreach ( is_array( $entity['replaced_fallback_identities'] ?? null ) ? $entity['replaced_fallback_identities'] : array() as $identity ) {
 			if ( is_string( $identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $identity ) ) {
@@ -1615,44 +1336,6 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			}
 		}
 		return array_keys( $identities );
-	}
-
-	/** Derive a product-grid fallback's reconciliation identity from its own resolved binding anchor. */
-	private static function product_grid_fallback_reconciliation_identity( array $binding ): string {
-		$source_path = (string) ( $binding['source_path'] ?? '' );
-		$hash        = hash( 'sha256', (string) ( $binding['search_block_markup'] ?? '' ) );
-		return hash( 'sha256', "static-site-importer/product-grid-fallback/v1\n{$source_path}\n{$hash}" );
-	}
-
-	/** The replaced-region kind a provider binding role reconciles as. */
-	public static function fallback_region( string $role ): string {
-		return 'commerce_cart' === $role ? 'cart-view' : ( 'commerce_checkout' === $role ? 'checkout-view' : 'product-grid' );
-	}
-
-	/**
-	 * Derive a provider-replaced region's fallback reconciliation identity and
-	 * source-evidence hash from the canonical source page plus the region's own
-	 * source selector — the one evidence both the detected finding and a
-	 * completed binding receipt carry. A product grid (`product-grid`) and a
-	 * cart or checkout view (`cart-view`, `checkout-view`) are replaced whole by
-	 * their provider block, and since Automattic/blocks-engine#3088 a grid
-	 * finding carries no `readable_blocks`, so no preserved-region hash exists on
-	 * the finding side; the page-scoped selector is the matching evidence
-	 * instead. Both reconciliation sides call this one derivation, so the pair
-	 * can never drift apart, and the region kind keeps a grid, a cart and a
-	 * checkout on one page apart.
-	 *
-	 * @return array{0:string,1:string} [identity, fallback_hash], both '' when the page/selector pair is incomplete.
-	 */
-	public static function page_region_fallback_identity( string $region, string $source_path, string $selector ): array {
-		$source_path = trim( $source_path );
-		$selector    = trim( $selector );
-		if ( '' === $source_path || '' === $selector ) {
-			return array( '', '' );
-		}
-		$fallback_hash = hash( 'sha256', "static-site-importer/{$region}-fallback/v2\n{$source_path}\n{$selector}" );
-		$identity      = hash( 'sha256', "static-site-importer/{$region}-fallback-reconciliation/v2\n{$source_path}\n{$selector}\n{$fallback_hash}" );
-		return array( $identity, $fallback_hash );
 	}
 
 	/** Build classic bindings from canonical entity selectors. */
@@ -1713,7 +1396,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	/** Return a form's producer identity without collapsing responsive variants. */
-	private static function form_entity_key( array $form ): string {
+	public static function form_entity_key( array $form ): string {
 		$identity = $form['fallback_identity'] ?? $form['source_fallback_identity'] ?? $form['fallback_reconciliation_identity'] ?? '';
 		if ( is_string( $identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $identity ) ) {
 			return $identity;
@@ -1737,25 +1420,43 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	/**
+	 * Find a module callback for a provider extension point.
+	 *
+	 * @param string $name Extension point name.
+	 */
+	public static function operation( string $name ): ?callable {
+		$operations = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_provider_operations', array() ) : array();
+		$callback   = is_array( $operations ) ? ( $operations[ $name ] ?? null ) : null;
+		return is_callable( $callback ) ? $callback : null;
+	}
+
+	/**
+	 * Apply a provider operation, retaining the portable value if none is registered.
+	 *
+	 * @template T
+	 * @param string $name      Extension point name.
+	 * @param T      $value     Portable default.
+	 * @param mixed  ...$context Read-only inputs to the operation.
+	 * @return T
+	 */
+	public static function filter( string $name, mixed $value, mixed ...$context ): mixed {
+		$callback = self::operation( $name );
+		return null === $callback ? $value : $callback( $value, ...$context );
+	}
+
+	/**
 	 * Collect registered entity materializers from their owning seeders.
 	 *
+	 * @param bool $for_packaging Load built-in companion owners even when scaffolding without the plugin bootstrap.
 	 * @return array<string,array<string,mixed>>
 	 */
-	private static function adapters(): array {
+	public static function adapters( bool $for_packaging = false ): array {
 		$adapters = array();
-		if ( ! class_exists( 'Static_Site_Importer_TEC_Event_Seeder' ) ) {
-			require_once __DIR__ . '/class-static-site-importer-tec-event-seeder.php';
+		if ( $for_packaging || class_exists( 'Static_Site_Importer_External_Metric_Runtime', false ) ) {
+			require_once __DIR__ . '/integrations/external-metrics/class-static-site-importer-external-metrics-runtime-adapter.php';
 		}
-		require_once __DIR__ . '/class-static-site-importer-translatepress-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-redirection-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-cart-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-checkout-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-order-lookup-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-product-grid-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-cart-links-materializer.php';
-		require_once __DIR__ . '/class-static-site-importer-woo-product-listing-materializer.php';
 		// A capability's first adapter is its default; collection adapters follow it.
-		foreach ( array( 'Static_Site_Importer_Woo_Product_Seeder', 'Static_Site_Importer_Woo_Cart_Materializer', 'Static_Site_Importer_Woo_Checkout_Materializer', 'Static_Site_Importer_Woo_Order_Lookup_Materializer', 'Static_Site_Importer_Woo_Product_Grid_Materializer', 'Static_Site_Importer_Woo_Cart_Links_Materializer', 'Static_Site_Importer_Woo_Product_Listing_Materializer', 'Static_Site_Importer_Form_Seeder', 'Static_Site_Importer_Consent_Banner', 'Static_Site_Importer_TEC_Event_Seeder', 'Static_Site_Importer_External_Metric_Runtime', 'Static_Site_Importer_TranslatePress_Materializer', 'Static_Site_Importer_Redirection_Materializer' ) as $owner ) {
+		foreach ( array( Static_Site_Importer_External_Metrics_Runtime_Adapter::class ) as $owner ) {
 			// Seeders may be absent or stubbed in standalone harnesses.
 			// @phpstan-ignore-next-line booleanNot.alwaysFalse -- Optional classes are stubbed in standalone coverage harnesses.
 			if ( ! is_callable( array( $owner, 'adapter' ) ) ) {
@@ -1784,7 +1485,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			return $adapters;
 		}
 		foreach ( $filtered as $id => $adapter ) {
-			if ( ! is_array( $adapter ) || (string) ( $adapter['id'] ?? '' ) !== (string) $id || '' === self::rollback_contract_id( $adapter ) ) {
+			if ( ! is_array( $adapter ) || (string) ( $adapter['id'] ?? '' ) !== (string) $id ) {
 				unset( $filtered[ $id ] );
 				continue;
 			}
@@ -1796,6 +1497,49 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			$filtered[ $id ]              = $adapter;
 		}
 		return $filtered;
+	}
+
+	/**
+	 * Return distinct import argument names declared by the registered adapters.
+	 *
+	 * An optional `waiver_arg` is a snake_case boolean input; the CLI uses
+	 * the same name with hyphens. Shared waivers appear only once.
+	 *
+	 * @return list<string>
+	 */
+	public static function waiver_args(): array {
+		$args = array();
+		foreach ( self::adapters() as $adapter ) {
+			$arg = $adapter['waiver_arg'] ?? '';
+			if ( is_string( $arg ) && preg_match( '/^[a-z][a-z0-9_]*$/D', $arg ) ) {
+				$args[ $arg ] = true;
+			}
+		}
+		return array_keys( $args );
+	}
+
+	/**
+	 * Register runtime classes once per phase, in adapter order.
+	 *
+	 * @param string $phase Bootstrap phase. The default is after layout hooks.
+	 */
+	public static function register_runtimes( string $phase = 'after_layout' ): void {
+		$registered = array();
+		foreach ( self::adapters() as $adapter ) {
+			$runtime = $adapter['runtime'] ?? array();
+			$class   = $runtime['class'] ?? '';
+			if ( ( $runtime['phase'] ?? 'after_layout' ) !== $phase || ! is_string( $class ) || isset( $registered[ $class ] ) ) {
+				continue;
+			}
+			if ( isset( $runtime['source'] ) ) {
+				require_once $runtime['source'];
+			}
+			$register = array( $class, 'register' );
+			if ( is_callable( $register ) ) {
+				$registered[ $class ] = true;
+				$register();
+			}
+		}
 	}
 
 	/**
@@ -1841,1292 +1585,20 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 	}
 
 	/**
-	 * Validate a `generic/carts/v1` manifest: each cart view names its source
-	 * page and selector and carries exactly its canonical `commerce_cart` anchor.
-	 *
-	 * @param mixed $data Decoded manifest.
-	 * @return array{carts:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_carts_manifest( mixed $data ): array {
-		list( $carts, $errors ) = self::validate_commerce_views_manifest( $data, 'carts', 'commerce_cart', 'carts must be a list of cart views.', 'cart view must carry source_path, selector and canonical commerce_cart generic/block-binding/v1 anchors.' );
-		return array(
-			'carts'  => $carts,
-			'errors' => $errors,
-		);
-	}
-
-	/**
-	 * Validate a `generic/checkouts/v1` manifest: each checkout view names its
-	 * source page and selector and carries exactly its canonical
-	 * `commerce_checkout` anchor.
-	 *
-	 * @param mixed $data Decoded manifest.
-	 * @return array{checkouts:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_checkouts_manifest( mixed $data ): array {
-		list( $checkouts, $errors ) = self::validate_commerce_views_manifest( $data, 'checkouts', 'commerce_checkout', 'checkouts must be a list of checkout views.', 'checkout view must carry source_path, selector and canonical commerce_checkout generic/block-binding/v1 anchors.' );
-		return array(
-			'checkouts' => $checkouts,
-			'errors'    => $errors,
-		);
-	}
-
-	/**
-	 * Shared validator for the script-owned commerce views (cart, checkout) one
-	 * provider block replaces whole: each view names its source page and
-	 * selector and carries only its collection's canonical anchor role.
-	 *
-	 * @param mixed  $data          Decoded manifest.
-	 * @param string $collection    Validated manifest key.
-	 * @param string $role          The collection's one canonical binding role.
-	 * @param string $shape_message Rejection message for a manifest that is not a list of views.
-	 * @param string $row_message   Rejection message for one invalid view row.
-	 * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,string>>} Validated views, then validator errors.
-	 */
-	private static function validate_commerce_views_manifest( mixed $data, string $collection, string $role, string $shape_message, string $row_message ): array {
-		$rows   = is_array( $data ) && is_array( $data[ $collection ] ?? null ) && array_is_list( $data[ $collection ] ) ? $data[ $collection ] : null;
-		$errors = array();
-		$views  = array();
-		if ( null === $rows ) {
-			return array(
-				array(),
-				array(
-					array(
-						'path'    => '$.' . $collection,
-						'message' => $shape_message,
-					),
-				),
-			);
-		}
-		foreach ( $rows as $index => $row ) {
-			$path     = '$.' . $collection . '[' . $index . ']';
-			$bindings = is_array( $row ) && is_array( $row['bindings'] ?? null ) && array_is_list( $row['bindings'] ) ? array_map( static fn( mixed $binding ): ?array => self::normalize_block_binding( $binding ), $row['bindings'] ) : array();
-			$valid    = array() !== $bindings && array() === array_filter( $bindings, static fn( ?array $binding ): bool => empty( $binding ) || $role !== $binding['role'] );
-			if ( ! is_array( $row ) || '' === trim( (string) ( $row['source_path'] ?? '' ) ) || '' === trim( (string) ( $row['selector'] ?? '' ) ) || ! $valid ) {
-				$errors[] = array(
-					'path'    => $path,
-					'message' => $row_message,
-				);
-				continue;
-			}
-			$views[] = array(
-				'source_path' => (string) $row['source_path'],
-				'selector'    => (string) $row['selector'],
-				'bindings'    => $bindings,
-			);
-		}
-		return array( $views, $errors );
-	}
-
-	/**
-	 * Validate a `generic/order-lookups/v1` manifest: each order-lookup form
-	 * names its source page and selector, its order and email fields plus submit
-	 * label, and carries exactly its canonical `order_lookup` anchor. The form
-	 * fallback reconciliation metadata a producer stamps on the entity is kept so
-	 * its completed binding receipt proves which source form fallback it replaced.
-	 *
-	 * @param mixed $data Decoded manifest.
-	 * @return array{order_lookups:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_order_lookups_manifest( mixed $data ): array {
-		$rows   = is_array( $data ) && is_array( $data['order_lookups'] ?? null ) && array_is_list( $data['order_lookups'] ) ? $data['order_lookups'] : null;
-		$errors = array();
-		$forms  = array();
-		if ( null === $rows ) {
-			return array(
-				'order_lookups' => array(),
-				'errors'        => array(
-					array(
-						'path'    => '$.order_lookups',
-						'message' => 'order_lookups must be a list of order-lookup forms.',
-					),
-				),
-			);
-		}
-		foreach ( $rows as $index => $row ) {
-			$path     = '$.order_lookups[' . $index . ']';
-			$bindings = is_array( $row ) && is_array( $row['bindings'] ?? null ) && array_is_list( $row['bindings'] ) ? array_map( static fn( mixed $binding ): ?array => self::normalize_block_binding( $binding ), $row['bindings'] ) : array();
-			$fields   = is_array( $row ) && is_array( $row['fields'] ?? null ) ? $row['fields'] : array();
-			$valid    = 1 === count( $bindings ) && ! empty( $bindings[0] ) && 'order_lookup' === $bindings[0]['role'];
-			foreach ( array( 'order', 'email' ) as $field_key ) {
-				$field = is_array( $fields[ $field_key ] ?? null ) ? $fields[ $field_key ] : null;
-				$valid = $valid && null !== $field && is_string( $field['label'] ?? null ) && '' !== trim( $field['label'] ) && ( ! isset( $field['placeholder'] ) || is_string( $field['placeholder'] ) );
-			}
-			$valid = $valid && '' !== trim( (string) ( $row['submit_label'] ?? '' ) );
-			if ( ! is_array( $row ) || '' === trim( (string) ( $row['source_path'] ?? '' ) ) || '' === trim( (string) ( $row['selector'] ?? '' ) ) || ! $valid ) {
-				$errors[] = array(
-					'path'    => $path,
-					'message' => 'order-lookup form must carry source_path, selector, labelled order and email fields, a submit label and one canonical order_lookup generic/block-binding/v1 anchor.',
-				);
-				continue;
-			}
-			$form = array(
-				'source_path'  => (string) $row['source_path'],
-				'selector'     => (string) $row['selector'],
-				'fields'       => array(
-					'order' => array_filter( array_intersect_key( $fields['order'], array_flip( array( 'label', 'placeholder' ) ) ), 'is_string' ),
-					'email' => array_filter( array_intersect_key( $fields['email'], array_flip( array( 'label', 'placeholder' ) ) ), 'is_string' ),
-				),
-				'submit_label' => (string) $row['submit_label'],
-				'bindings'     => $bindings,
-			);
-			// A producer that stamps the replaced form fallback onto the entity keeps
-			// that metadata through validation: the identity names the fallback and
-			// the captured form facts hash it, the way form entities carry them.
-			if ( isset( $row['form'] ) && is_array( $row['form'] ) ) {
-				$form['form'] = $row['form'];
-			}
-			if ( isset( $row['controls'] ) && is_array( $row['controls'] ) ) {
-				$form['controls'] = array_values( array_filter( $row['controls'], 'is_array' ) );
-			}
-			$fallback_identity = $row['fallback_identity'] ?? $row['source_fallback_identity'] ?? $row['fallback_reconciliation_identity'] ?? '';
-			if ( is_string( $fallback_identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $fallback_identity ) ) {
-				$form['fallback_identity'] = $fallback_identity;
-			}
-			$replaced = self::replaced_fallback_identities( $row );
-			if ( array() !== $replaced ) {
-				$form['replaced_fallback_identities'] = $replaced;
-			}
-			$forms[] = $form;
-		}
-		return array(
-			'order_lookups' => $forms,
-			'errors'        => $errors,
-		);
-	}
-
-	/**
-	 * Validate a producer product-grid manifest: each grid names its products,
-	 * one card's block markup with the slots that vary per product, and one
-	 * canonical `commerce_product_grid` anchor.
-	 *
-	 * @return array{product_grids:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_product_grids_manifest( mixed $data ): array {
-		$rows   = is_array( $data ) && is_array( $data['product_grids'] ?? null ) && array_is_list( $data['product_grids'] ) ? $data['product_grids'] : null;
-		$errors = array();
-		$grids  = array();
-		if ( null === $rows ) {
-			return array(
-				'product_grids' => array(),
-				'errors'        => array(
-					array(
-						'path'    => '$.product_grids',
-						'message' => 'product_grids must be a list of product grids.',
-					),
-				),
-			);
-		}
-		foreach ( $rows as $index => $row ) {
-			$path     = '$.product_grids[' . $index . ']';
-			$template = is_array( $row ) && is_array( $row['item_template'] ?? null ) ? $row['item_template'] : array();
-			$bindings = is_array( $row ) && is_array( $row['bindings'] ?? null ) && array_is_list( $row['bindings'] ) ? array_map( static fn( mixed $binding ): ?array => self::normalize_block_binding( $binding ), $row['bindings'] ) : array();
-			$slots    = is_array( $template['slots'] ?? null ) && array_is_list( $template['slots'] ) ? $template['slots'] : array();
-			$items    = is_array( $row ) && is_array( $row['items'] ?? null ) && array_is_list( $row['items'] ) ? $row['items'] : array();
-			$anchored = 1 === count( $bindings ) && ! empty( $bindings[0] ) && 'commerce_product_grid' === $bindings[0]['role'];
-			// An empty collection declares its empty-state region with no
-			// items and no card template.
-			$empty = is_array( $row ) && array() === ( $row['items'] ?? null ) && ! isset( $row['item_template'] );
-			$valid = $anchored && ( $empty || ( 'generic/collection-item-template/v1' === ( $template['schema'] ?? null ) && is_string( $template['block_markup'] ?? null ) && '' !== trim( $template['block_markup'] )
-				&& array() !== $slots && array() === array_filter( $slots, static fn( mixed $slot ): bool => ! is_array( $slot ) || ! is_string( $slot['id'] ?? null ) || ! is_string( $slot['role'] ?? null ) || ! is_array( $slot['path'] ?? null ) || ! array_is_list( $slot['path'] ) || array() !== array_filter( $slot['path'], static fn( mixed $step ): bool => ! is_int( $step ) || $step < 0 ) )
-				&& array() !== $items && array() === array_filter( $items, static fn( mixed $item ): bool => ! is_array( $item ) || ! is_string( $item['product'] ?? null ) || '' === trim( $item['product'] ) || ( isset( $item['slots'] ) && ! is_array( $item['slots'] ) ) ) ) );
-			if ( ! is_array( $row ) || '' === trim( (string) ( $row['source_path'] ?? '' ) ) || '' === trim( (string) ( $row['selector'] ?? '' ) ) || ! $valid ) {
-				$errors[] = array(
-					'path'    => $path,
-					'message' => 'product grid must carry source_path, selector, one canonical commerce_product_grid anchor, and either products with a generic/collection-item-template/v1 item template or an empty item list.',
-				);
-				continue;
-			}
-			$grids[] = array(
-				'source_path'   => (string) $row['source_path'],
-				'selector'      => (string) $row['selector'],
-				'item_template' => $template,
-				'items'         => $items,
-				'bindings'      => $bindings,
-			);
-		}
-		return array(
-			'product_grids' => $grids,
-			'errors'        => $errors,
-		);
-	}
-
-	/**
-	 * Validate `generic/product-listings/v1` store listings: a listing region,
-	 * the grid it lists, and its filter, sort and count controls, each control
-	 * anchored on its own source block.
-	 *
-	 * @return array{product_listings:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_product_listings_manifest( mixed $data ): array {
-		$rows     = is_array( $data ) && is_array( $data['product_listings'] ?? null ) && array_is_list( $data['product_listings'] ) ? $data['product_listings'] : null;
-		$errors   = array();
-		$listings = array();
-		if ( null === $rows ) {
-			return array(
-				'product_listings' => array(),
-				'errors'           => array(
-					array(
-						'path'    => '$.product_listings',
-						'message' => 'product_listings must be a list of product listings.',
-					),
-				),
-			);
-		}
-		foreach ( $rows as $index => $row ) {
-			$controls = is_array( $row ) && is_array( $row['controls'] ?? null ) && array_is_list( $row['controls'] ) ? $row['controls'] : array();
-			$bindings = is_array( $row ) && is_array( $row['bindings'] ?? null ) && array_is_list( $row['bindings'] ) ? array_map( static fn( mixed $binding ): ?array => self::normalize_block_binding( $binding ), $row['bindings'] ) : array();
-			$ids      = array();
-			foreach ( $controls as $control ) {
-				$ids[] = is_array( $control ) && is_string( $control['id'] ?? null ) && is_string( $control['kind'] ?? null ) ? $control['id'] : '';
-			}
-			$regions = 0;
-			$valid   = array() !== $bindings && ! in_array( '', $ids, true ) && count( $ids ) === count( array_unique( $ids ) );
-			foreach ( $valid ? $bindings : array() as $binding ) {
-				$regions += 'commerce_listing' === ( $binding['role'] ?? '' ) ? 1 : 0;
-				$valid    = $valid && ! empty( $binding ) && ( 'commerce_listing' === $binding['role'] || ( 'commerce_listing_control' === $binding['role'] && in_array( $binding['control'] ?? '', $ids, true ) ) );
-			}
-			if ( ! is_array( $row ) || ! $valid || 1 !== $regions || '' === trim( (string) ( $row['source_path'] ?? '' ) ) || '' === trim( (string) ( $row['selector'] ?? '' ) ) || '' === trim( (string) ( $row['grid_selector'] ?? '' ) ) ) {
-				$errors[] = array(
-					'path'    => '$.product_listings[' . $index . ']',
-					'message' => 'product listing must carry source_path, selector, grid_selector, controls with unique ids and kinds, one commerce_listing anchor and commerce_listing_control anchors naming those controls.',
-				);
-				continue;
-			}
-			$listings[] = array(
-				'source_path'   => (string) $row['source_path'],
-				'selector'      => (string) $row['selector'],
-				'grid_selector' => (string) $row['grid_selector'],
-				'controls'      => $controls,
-				'bindings'      => $bindings,
-			);
-		}
-		return array(
-			'product_listings' => $listings,
-			'errors'           => $errors,
-		);
-	}
-
-	/**
-	 * Filter/sort form fallbacks fully replaced by bound listing controls.
-	 * Every entry control (excluding buttons) must resolve to a query parameter, with its
-	 * projected anchor span inside the form's producer span. Both spans use
-	 * producer coordinates in the same source document, so the form may sit
-	 * inside or beside the listing region. Extra unbound controls keep it.
-	 *
-	 * @param array<string,mixed> $listing   Product listing.
-	 * @param array<int,mixed>    $fallbacks Source plan quality fallbacks.
-	 * @return array<int,string>
-	 */
-	private static function listing_form_fallback_identities( array $listing, array $fallbacks ): array {
-		$controls = array();
-		foreach ( is_array( $listing['controls'] ?? null ) ? $listing['controls'] : array() as $control ) {
-			if ( is_array( $control ) && isset( Static_Site_Importer_Woo_Product_Listing_Materializer::control_parameter( $control )['param'] ) ) {
-				$controls[ (string) ( $control['id'] ?? '' ) ] = true;
-			}
-		}
-		$spans = array();
-		foreach ( array() === $controls ? array() : $listing['control_bindings'] as $binding ) {
-			$span = self::source_span( $binding['projected_anchor']['source_position'] ?? null );
-			if ( isset( $controls[ (string) ( $binding['control'] ?? '' ) ] ) && null !== $span ) {
-				$spans[ (string) $binding['control'] ] = $span;
-			}
-		}
-		$identities = array();
-		foreach ( array() === $spans ? array() : $fallbacks as $fallback ) {
-			$form = is_array( $fallback ) ? self::source_span( $fallback['binding']['position'] ?? null ) : null;
-			if ( null === $form || 'filter_sort' !== ( $fallback['form_intent'] ?? '' ) || ( $fallback['source'] ?? $fallback['source_path'] ?? '' ) !== ( $listing['source_path'] ?? '' ) ) {
-				continue;
-			}
-			$entries   = array_filter(
-				is_array( $fallback['controls'] ?? null ) ? $fallback['controls'] : array(),
-				static function ( mixed $control ): bool {
-					$tag  = is_array( $control ) ? strtolower( trim( (string) ( $control['tag'] ?? '' ) ) ) : '';
-					$type = is_array( $control ) ? strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) : '';
-					return 'button' !== $tag && ! ( 'input' === $tag && in_array( $type, array( 'submit', 'reset', 'button', 'image' ), true ) );
-				}
-			);
-			$contained = array_filter( $spans, static fn( array $span ): bool => $form[0] <= $span[0] && $span[1] <= $form[1] );
-			if ( array() !== $entries && count( $contained ) === count( $entries ) ) {
-				$identities[] = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
-			}
-		}
-		return array_values( array_unique( $identities ) );
-	}
-
-	/**
 	 * A producer runtime-binding position as a [start, end) byte span.
 	 *
 	 * @param mixed $position Producer position.
 	 * @return array{0:int,1:int}|null
 	 */
-	private static function source_span( mixed $position ): ?array {
+	public static function source_span( mixed $position ): ?array {
 		if ( ! is_array( $position ) || ! is_int( $position['offset'] ?? null ) || ! is_int( $position['length'] ?? null ) || $position['offset'] < 0 || $position['length'] < 1 ) {
 			return null;
 		}
 		return array( $position['offset'], $position['offset'] + $position['length'] );
 	}
 
-	/**
-	 * A product grid replaces its whole source region with one provider loop,
-	 * so every other provider binding that claims a range inside that region —
-	 * each card's own controls, or the region itself as a product collection —
-	 * is superseded by it. Grids whose script hooks cannot be retired, and
-	 * grids whose region is not on its page, adopt nothing and keep the
-	 * per-card bindings.
-	 *
-	 * A store listing whose region holds an adopted grid adopts that grid in
-	 * turn: the listing becomes one WooCommerce archive collection around the
-	 * listing region, the grid lists the archive's products, and the listing's
-	 * controls become WooCommerce's filter, sort and count blocks. The listing
-	 * then replaces its whole region, so its control anchors and the grid's
-	 * own anchor are carried inside it. A listing without an adopted grid in
-	 * its region, or whose only control is a result count, keeps its source
-	 * controls, and its grid keeps its own product collection.
-	 *
-	 * @param array<string,mixed> $lifecycle Lifecycle with resolved manifests.
-	 * @param array<string,mixed> $plan      Resolved site plan.
-	 * @param array<int,mixed>    $fallbacks Source plan quality fallbacks; the resolved plan carries none.
-	 * @return array<string,mixed>
-	 */
-	public static function with_adopted_product_regions( array $lifecycle, array $plan, array $fallbacks ): array {
-		$pages      = array();
-		$categories = array();
-		$members    = array();
-		foreach ( Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $plan ) as $source_path => $document ) {
-			$page                  = $plan[ $document['group'] ][ $document['index'] ];
-			$pages[ $source_path ] = (string) ( $page['resolved_block_markup'] ?? '' );
-			// A listing page is its product category; a template listing is
-			// the catalog archive itself.
-			if ( 'pages' === $document['group'] ) {
-				$categories[ $source_path ] = array(
-					// WordPress term names hold at most 200 characters.
-					'name' => trim( mb_substr( (string) ( $page['title'] ?? '' ), 0, 200 ) ),
-					'slug' => (string) ( $page['slug'] ?? '' ),
-				);
-			}
-		}
-		$range   = static function ( array $binding ) use ( $pages ): ?array {
-			$content = $pages[ (string) ( $binding['source_path'] ?? '' ) ] ?? '';
-			$search  = (string) ( $binding['search_block_markup'] ?? '' );
-			$found   = -1;
-			for ( $occurrence = 0; '' !== $search && $occurrence < (int) ( $binding['occurrence'] ?? 0 ); ++$occurrence ) {
-				$found = strpos( $content, $search, $found + 1 );
-				if ( false === $found ) {
-					return null;
-				}
-			}
-			return $found < 0 ? null : array( (string) $binding['source_path'], $found, $found + strlen( $search ) );
-		};
-		$within  = static fn( array $inner, array $outer ): bool => $outer[0] === $inner[0] && $outer[1] <= $inner[1] && $inner[2] <= $outer[2];
-		$adopted = array();
-		$grids   = array();
-		foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
-			if ( 'product_grids' !== ( $prepared['adapter']['entity_collection'] ?? '' ) ) {
-				continue;
-			}
-			$kept = array();
-			foreach ( $prepared['manifest']['product_grids'] ?? array() as $grid ) {
-				$binding = is_array( $grid ) && is_array( $grid['bindings'][0] ?? null ) ? $grid['bindings'][0] : array();
-				$claim   = array() !== $binding && null !== Static_Site_Importer_Woo_Product_Grid_Materializer::retirable_hooks( $binding['superseded_runtime_selectors'] ?? array() ) ? $range( $binding ) : null;
-				if ( null === $claim ) {
-					continue;
-				}
-				$grids[] = array( $claim, $grid );
-				// An empty grid has no cards to materialize; only its listing,
-				// which queries the category, can own it.
-				if ( array() !== ( $grid['items'] ?? array() ) ) {
-					$adopted[] = array( $claim, (string) $id );
-					$kept[]    = $grid;
-				}
-			}
-			$lifecycle['entities'][ $id ]['manifest']['product_grids'] = $kept;
-		}
-		foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
-			if ( 'product_listings' !== ( $prepared['adapter']['entity_collection'] ?? '' ) ) {
-				continue;
-			}
-			foreach ( $prepared['manifest']['product_listings'] ?? array() as $index => $listing ) {
-				$listing['category'] = $categories[ (string) ( $listing['source_path'] ?? '' ) ] ?? array(
-					'name' => '',
-					'slug' => '',
-				);
-				$region              = array_values( array_filter( is_array( $listing['bindings'] ?? null ) ? $listing['bindings'] : array(), static fn( mixed $binding ): bool => is_array( $binding ) && 'commerce_listing' === ( $binding['role'] ?? '' ) ) );
-				// Pages own a category query even when their only control is a
-				// result count. Template listings still need a query control.
-				$queried = array_filter( is_array( $listing['controls'] ?? null ) ? $listing['controls'] : array(), static fn( mixed $control ): bool => is_array( $control ) && 'result_count' !== ( $control['kind'] ?? '' ) );
-				$claim   = 1 === count( $region ) && ( array() !== $queried || '' !== $listing['category']['slug'] ) ? $range( $region[0] ) : null;
-				$owned   = null;
-				foreach ( null === $claim ? array() : $grids as $grid ) {
-					if ( null === $owned && $within( $grid[0], $claim ) && ( $grid[1]['source_path'] ?? null ) === ( $listing['source_path'] ?? null ) && ( $grid[1]['selector'] ?? null ) === ( $listing['grid_selector'] ?? null ) ) {
-						$owned = $grid[1];
-					}
-				}
-				// The region anchor is the listing's one binding; its controls
-				// are replaced inside that region. An owned grid with no items
-				// is the empty state a category query replaces.
-				$empty                        = null !== $owned && array() === ( $owned['items'] ?? array() ) && '' !== $listing['category']['slug'];
-				$listing['empty_listing']     = $empty;
-				$listing['empty_grid_markup'] = $empty ? (string) ( $owned['bindings'][0]['search_block_markup'] ?? '' ) : '';
-				if ( null !== $owned && ! $empty ) {
-					// Archive queries can include products captured on another adopted
-					// listing. Carry those grids without changing category membership.
-					$owned['captured_grids'] = array_column( array_filter( $grids, static fn( array $grid ): bool => array() !== ( $grid[1]['items'] ?? array() ) ), 1 );
-				}
-				$listing['grid']                         = $empty ? null : $owned;
-				$listing['control_bindings']             = array_values( array_filter( is_array( $listing['bindings'] ?? null ) ? $listing['bindings'] : array(), static fn( mixed $binding ): bool => is_array( $binding ) && 'commerce_listing_control' === ( $binding['role'] ?? '' ) ) );
-				$listing['replaced_fallback_identities'] = null === $owned ? array() : self::listing_form_fallback_identities( $listing, $fallbacks );
-				$listing['bindings']                     = null !== $owned ? $region : array();
-				if ( null !== $owned ) {
-					$adopted[] = array( $claim, (string) $id );
-				}
-				$lifecycle['entities'][ $id ]['manifest']['product_listings'][ $index ] = $listing;
-				foreach ( is_array( $owned['items'] ?? null ) && '' !== $listing['category']['name'] ? $owned['items'] : array() as $item ) {
-					$slug = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
-					if ( '' !== $slug ) {
-						$members[ $slug ][] = $listing['category']['name'];
-					}
-				}
-			}
-		}
-		// Listing membership is product data: the seeder assigns each product's
-		// categories in one pass, whichever entity materializes first.
-		foreach ( $members as $slug => $names ) {
-			foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
-				if ( 'products' !== ( $prepared['adapter']['entity_collection'] ?? '' ) ) {
-					continue;
-				}
-				foreach ( $prepared['manifest']['products'] ?? array() as $index => $product ) {
-					if ( is_array( $product ) && sanitize_title( (string) ( $product['slug'] ?? '' ) ) === $slug ) {
-						$categories = is_array( $product['categories'] ?? null ) ? $product['categories'] : array();
-						$lifecycle['entities'][ $id ]['manifest']['products'][ $index ]['categories'] = array_values( array_unique( array_merge( $categories, $names ) ) );
-					}
-				}
-			}
-		}
-		foreach ( empty( $adopted ) ? array() : $lifecycle['entities'] as $id => $prepared ) {
-			$collection = (string) ( $prepared['adapter']['entity_collection'] ?? '' );
-			if ( ! is_array( $prepared['manifest'][ $collection ] ?? null ) ) {
-				continue;
-			}
-			foreach ( $prepared['manifest'][ $collection ] as $index => $entity ) {
-				if ( ! is_array( $entity ) || ! is_array( $entity['bindings'] ?? null ) ) {
-					continue;
-				}
-				$kept = array_values(
-					array_filter(
-						$entity['bindings'],
-						static function ( mixed $binding ) use ( $range, $adopted, $within, $id ): bool {
-							$claim = is_array( $binding ) ? $range( $binding ) : null;
-							foreach ( null === $claim ? array() : $adopted as $owner ) {
-								// A region's own anchor is the one claim it keeps.
-								if ( $within( $claim, $owner[0] ) && ( (string) $id !== $owner[1] || $claim !== $owner[0] ) ) {
-									return false;
-								}
-							}
-							return true;
-						}
-					)
-				);
-				$lifecycle['entities'][ $id ]['manifest'][ $collection ][ $index ]['bindings'] = $kept;
-			}
-		}
-		return self::with_collection_subsumed_bindings( $lifecycle, $range, $within );
-	}
-
-	/**
-	 * A bound `commerce_collection` region becomes one native product block
-	 * that renders every member card whole, so it subsumes every other
-	 * provider binding that lies strictly inside it on the same page: a card's
-	 * own controls, a card's nested cart or quick-add view, or a smaller
-	 * collection. A product of the collection's own declaration joins the
-	 * collection (members are grouped per declaration, see block_bindings()),
-	 * so its card still renders with its own cart button. Any other binding,
-	 * from any declaration, is dropped because the region replacement already
-	 * removes the markup it anchored on. Only outermost regions own; a binding
-	 * outside every region, one that only partly overlaps a region, and one
-	 * that claims a region's exact range keep their claims, so preflight still
-	 * rejects real conflicts.
-	 *
-	 * @param array<string,mixed> $lifecycle Lifecycle with resolved manifests.
-	 * @param callable            $range     Binding to its [source, start, end) page range.
-	 * @param callable            $within    Whether one range lies inside another.
-	 * @return array<string,mixed>
-	 */
-	private static function with_collection_subsumed_bindings( array $lifecycle, callable $range, callable $within ): array {
-		$regions = array();
-		foreach ( $lifecycle['entities'] ?? array() as $id => $prepared ) {
-			if ( 'products' !== ( $prepared['adapter']['entity_collection'] ?? '' ) || ! is_array( $prepared['manifest']['products'] ?? null ) ) {
-				continue;
-			}
-			foreach ( $prepared['manifest']['products'] as $product ) {
-				foreach ( is_array( $product ) && is_array( $product['bindings'] ?? null ) ? $product['bindings'] : array() as $binding ) {
-					$claim = is_array( $binding ) && 'commerce_collection' === ( $binding['role'] ?? '' ) ? $range( $binding ) : null;
-					if ( null !== $claim ) {
-						$regions[] = array( $claim, $binding, (string) $id );
-					}
-				}
-			}
-		}
-		$strictly = static fn( array $inner, array $outer ): bool => $inner !== $outer && $within( $inner, $outer );
-		$owners   = array_values(
-			array_filter(
-				$regions,
-				static function ( array $region ) use ( $regions, $strictly ): bool {
-					foreach ( $regions as $outer ) {
-						if ( $strictly( $region[0], $outer[0] ) ) {
-							return false;
-						}
-					}
-					return true;
-				}
-			)
-		);
-		foreach ( array() === $owners ? array() : $lifecycle['entities'] as $id => $prepared ) {
-			$collection = (string) ( $prepared['adapter']['entity_collection'] ?? '' );
-			if ( ! is_array( $prepared['manifest'][ $collection ] ?? null ) ) {
-				continue;
-			}
-			foreach ( $prepared['manifest'][ $collection ] as $index => $entity ) {
-				if ( ! is_array( $entity ) || ! is_array( $entity['bindings'] ?? null ) ) {
-					continue;
-				}
-				$joins   = 'products' === $collection;
-				$members = array();
-				foreach ( $joins ? $entity['bindings'] : array() as $binding ) {
-					$claim = is_array( $binding ) && 'commerce_collection' === ( $binding['role'] ?? '' ) ? $range( $binding ) : null;
-					if ( null !== $claim ) {
-						$members[ implode( "\n", $claim ) ] = true;
-					}
-				}
-				$bindings = array();
-				foreach ( $entity['bindings'] as $binding ) {
-					$claim = is_array( $binding ) ? $range( $binding ) : null;
-					$owner = null;
-					foreach ( null === $claim ? array() : $owners as $candidate ) {
-						if ( $strictly( $claim, $candidate[0] ) && ( null === $owner || ( (string) $id === $candidate[2] && (string) $id !== $owner[2] ) ) ) {
-							$owner = $candidate;
-						}
-					}
-					if ( null === $owner ) {
-						$bindings[] = $binding;
-						continue;
-					}
-					// A member card's own binding becomes its membership in the
-					// enclosing collection, in its place and once per collection.
-					$key = implode( "\n", $owner[0] );
-					if ( $joins && (string) $id === $owner[2] && ! isset( $members[ $key ] ) ) {
-						$members[ $key ] = true;
-						$bindings[]      = $owner[1];
-					}
-				}
-				$lifecycle['entities'][ $id ]['manifest'][ $collection ][ $index ]['bindings'] = $bindings;
-			}
-		}
-		return $lifecycle;
-	}
-
-	/**
-	 * Validate the generated Woo products manifest contract.
-	 *
-	 * @param mixed $data Decoded JSON data.
-	 * @return array{products:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_woo_products_manifest( mixed $data ): array {
-		$products   = array();
-		$errors     = array();
-		$seen_slugs = array();
-
-		if ( ! is_array( $data ) || array_is_list( $data ) ) {
-			return array(
-				'products' => array(),
-				'errors'   => array(
-					array(
-						'path'    => '$',
-						'message' => 'products_manifest must be an object with schema_version and products fields.',
-					),
-				),
-			);
-		}
-
-		if ( 1 !== (int) ( $data['schema_version'] ?? 0 ) ) {
-			$errors[] = array(
-				'path'    => '$.schema_version',
-				'message' => 'schema_version must be 1.',
-			);
-		}
-		if ( ! isset( $data['products'] ) || ! is_array( $data['products'] ) || ! array_is_list( $data['products'] ) ) {
-			$errors[] = array(
-				'path'    => '$.products',
-				'message' => 'products must be a JSON array.',
-			);
-			return array(
-				'products' => array(),
-				'errors'   => $errors,
-			);
-		}
-
-		foreach ( $data['products'] as $index => $product ) {
-			$path_prefix     = '$.products[' . $index . ']';
-			$row_error_count = count( $errors );
-			if ( ! is_array( $product ) || array_is_list( $product ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix,
-					'message' => 'Product must be an object.',
-				);
-				continue;
-			}
-
-			$name          = self::manifest_string( $product, 'name' );
-			$slug          = self::manifest_string( $product, 'slug' );
-			$regular_price = self::manifest_string( $product, 'regular_price' );
-			$sale_price    = self::manifest_string( $product, 'sale_price', false );
-			if ( '' === $name ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.name',
-					'message' => 'name is required and must be a non-empty string.',
-				);
-			}
-			if ( '' === $slug || ! preg_match( self::PRODUCT_SLUG_PATTERN, $slug ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.slug',
-					'message' => 'slug is required and must be a lowercase URL slug.',
-				);
-			}
-			if ( '' !== $slug && isset( $seen_slugs[ $slug ] ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.slug',
-					'message' => 'slug must be unique within one product collection.',
-				);
-			}
-			$seen_slugs[ $slug ] = true;
-			// A price-on-request product publishes a captured label instead of
-			// a price; it is seeded as an unpriced simple product.
-			$price_label = '' === $regular_price && ! array_key_exists( 'regular_price', $product ) ? self::manifest_string( $product, 'price_label' ) : '';
-			if ( '' === $price_label && ( '' === $regular_price || ! self::is_manifest_price( $regular_price ) ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.regular_price',
-					'message' => 'regular_price is required and must be a decimal string such as "19.00", unless the product declares a price_label instead.',
-				);
-			}
-			if ( '' !== $sale_price && ! self::is_manifest_price( $sale_price ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.sale_price',
-					'message' => 'sale_price must be a decimal string such as "15.00" when provided.',
-				);
-			}
-			foreach ( array( 'description', 'short_description', 'status', 'stock_status', 'sku', 'sale_price' ) as $field ) {
-				if ( array_key_exists( $field, $product ) && ! is_string( $product[ $field ] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.' . $field,
-						'message' => $field . ' must be a string when provided.',
-					);
-				}
-			}
-			$image = array(
-				'src' => '',
-				'alt' => '',
-			);
-			if ( array_key_exists( 'image', $product ) ) {
-				$image = self::manifest_product_image( $product['image'] );
-				if ( null === $image ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.image',
-						'message' => 'image must be a string source path, or an { src, alt } object with a non-empty src, when provided.',
-					);
-					$image    = array(
-						'src' => '',
-						'alt' => '',
-					);
-				}
-			}
-			if ( isset( $product['image_alt'] ) && ! is_string( $product['image_alt'] ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.image_alt',
-					'message' => 'image_alt must be a string when provided.',
-				);
-			} elseif ( '' === $image['alt'] && isset( $product['image_alt'] ) && is_string( $product['image_alt'] ) ) {
-				// A sibling `image_alt` field carries alt text for producers that
-				// keep `image` a bare source path (e.g. the product-finding bridge).
-				$image['alt'] = trim( $product['image_alt'] );
-			}
-			foreach ( array( 'categories', 'source_selectors', 'tags' ) as $field ) {
-				if ( ! array_key_exists( $field, $product ) ) {
-					continue;
-				}
-				$values = self::manifest_string_collection( $product[ $field ] );
-				if ( null === $values || ( 'tags' === $field && ! array_is_list( $values ) ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.' . $field,
-						'message' => $field . ' must be an array of strings when provided.',
-					);
-					continue;
-				}
-				foreach ( $values as $value_index => $value ) {
-					if ( '' === trim( $value ) ) {
-						$errors[] = array(
-							'path'    => $path_prefix . '.' . $field . '[' . $value_index . ']',
-							'message' => $field . ' entries must be non-empty strings.',
-						);
-					}
-				}
-			}
-			// A producer's single shopper-facing `category` joins `categories`.
-			if ( isset( $product['category'] ) ) {
-				if ( ! is_string( $product['category'] ) || '' === trim( $product['category'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.category',
-						'message' => 'category must be a non-empty string when provided.',
-					);
-				} else {
-					$product['categories'] = array_values( array_unique( array_merge( is_array( $product['categories'] ?? null ) ? $product['categories'] : array(), array( trim( $product['category'] ) ) ) ) );
-				}
-			}
-			if ( isset( $product['attributes'] ) ) {
-				$attributes = self::manifest_product_attributes( $product['attributes'] );
-				if ( null === $attributes ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.attributes',
-						'message' => 'attributes must be a list of { key, label, value, value_label } objects with non-empty key, label, and value strings when provided.',
-					);
-				} else {
-					$product['attributes'] = $attributes;
-				}
-			}
-			if ( isset( $product['stock_quantity'] ) && ! is_int( $product['stock_quantity'] ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.stock_quantity',
-					'message' => 'stock_quantity must be an integer when provided.',
-				);
-			}
-
-			if ( array_key_exists( 'stock_status', $product ) && ! in_array( $product['stock_status'], array( 'instock', 'outofstock' ), true ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.stock_status',
-					'message' => 'stock_status must be instock or outofstock.',
-				);
-			}
-			if ( array_key_exists( 'images', $product ) ) {
-				$images = $product['images'];
-				if ( ! is_array( $images ) || ! array_is_list( $images ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.images',
-						'message' => 'images must be a list of {src, alt} objects.',
-					);
-				} else {
-					foreach ( $images as $entry ) {
-						if ( ! is_array( $entry ) || ! is_string( $entry['src'] ?? null ) || '' === trim( $entry['src'] ) || ! is_string( $entry['alt'] ?? null ) ) {
-							$errors[] = array(
-								'path'    => $path_prefix . '.images',
-								'message' => 'images must contain {src, alt} strings with non-empty src.',
-							);
-						}
-					}
-					if ( ! empty( $images ) && empty( $errors ) ) {
-						$image = $images[0];
-					}
-				}
-			}
-			unset( $product['losses'] );
-			if ( array_key_exists( 'variants', $product ) ) {
-				$variants = self::manifest_product_variants( $product['variants'] );
-				if ( null === $variants ) {
-					unset( $product['variants'] );
-					$product['losses'][] = array(
-						'dimension'   => 'product',
-						'reason_code' => 'unsupported_control_attribute',
-						'attribute'   => 'variants',
-					);
-				} else {
-					$product['variants'] = $variants;
-				}
-			}
-
-			$summary = array(
-				'name'          => $name,
-				'slug'          => $slug,
-				'regular_price' => $regular_price,
-			);
-			if ( '' !== $price_label ) {
-				$summary['price_label'] = $price_label;
-			}
-			foreach ( array( 'sale_price', 'description', 'short_description', 'categories', 'attributes', 'status', 'stock_status', 'stock_quantity', 'source_selectors', 'sku', 'images', 'tags', 'variants', 'losses', 'source_page', 'source_path', 'url', 'id', 'whole_page_candidate' ) as $field ) {
-				if ( array_key_exists( $field, $product ) ) {
-					$summary[ $field ] = $product[ $field ];
-				}
-			}
-			if ( '' !== $image['src'] ) {
-				$summary['image'] = $image['src'];
-			}
-			if ( '' !== $image['alt'] ) {
-				$summary['image_alt'] = $image['alt'];
-			}
-			if ( isset( $product['bindings'] ) ) {
-				if ( ! is_array( $product['bindings'] ) || ! array_is_list( $product['bindings'] ) || empty( $product['bindings'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.bindings',
-						'message' => 'bindings must be a non-empty list of canonical source-page replacement anchors.',
-					);
-				} else {
-					$bindings = array();
-					foreach ( $product['bindings'] as $binding_index => $candidate ) {
-						$binding = self::normalize_block_binding( $candidate );
-						if ( null === $binding || empty( $binding ) ) {
-							$errors[] = array(
-								'path'    => $path_prefix . '.bindings[' . $binding_index . ']',
-								'message' => 'binding must be a canonical generic/block-binding/v1 source-page replacement anchor.',
-							);
-							continue;
-						}
-						$bindings[] = $binding;
-					}
-					if ( ! empty( $bindings ) ) {
-						$summary['bindings'] = $bindings;
-					}
-				}
-			}
-			// Older producers carry a URL or a slug, but not a canonical route.
-			// A URL at the site root (`/#pricing`) points into the home page,
-			// not at a product of its own, so it keeps the slug route.
-			$route = self::manifest_string( $product, 'source_route', false );
-			if ( '' === $route ) {
-				$url_path = parse_url( self::manifest_string( $product, 'url', false ), PHP_URL_PATH ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Manifest validation also runs before WordPress loads.
-				$route    = is_string( $url_path ) && '' !== trim( $url_path, '/' ) ? $url_path : '/products/' . $slug;
-			}
-			if ( ! preg_match( '~^/(?!/)[^?#\s]+$~', $route ) && ! preg_match( '~^[a-zA-Z0-9_./-]+$~', $route ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.source_route',
-					'message' => 'source_route must be a root-relative path.',
-				);
-			} else {
-				$summary['source_route'] = '/' . trim( $route, '/' );
-			}
-			if ( count( $errors ) === $row_error_count ) {
-				$products[] = $summary;
-			}
-		}
-
-		return array(
-			'products' => $products,
-			'errors'   => $errors,
-		);
-	}
-
-	/**
-	 * Validate detected form runtime islands into a normalized forms manifest.
-	 *
-	 * Each form carries the preserved <form> fallback metadata (action/method
-	 * form attributes plus the source control list). A form is only seedable when
-	 * it exposes at least one control the provider can map; submit-only forms are
-	 * rejected because they cannot reach feature parity.
-	 *
-	 * @param mixed $data Forms manifest data.
-	 * @return array{forms:array<int,array<string,mixed>>,errors:array<int,array<string,string>>}
-	 */
-	public static function validate_forms_manifest( mixed $data ): array {
-		$forms      = array();
-		$errors     = array();
-		$seen_forms = array();
-
-		if ( ! is_array( $data ) ) {
-			return array(
-				'forms'  => array(),
-				'errors' => array(
-					array(
-						'path'    => '$',
-						'message' => 'forms_manifest must be an object or array of forms.',
-					),
-				),
-			);
-		}
-
-		$rows = isset( $data['forms'] ) && is_array( $data['forms'] ) ? $data['forms'] : $data;
-
-		$index = 0;
-		foreach ( $rows as $form ) {
-			$path_prefix = '$.forms[' . $index . ']';
-			++$index;
-			if ( ! is_array( $form ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix,
-					'message' => 'Form must be an object.',
-				);
-				continue;
-			}
-
-			if ( 'form' !== Static_Site_Importer_Form_Fallback_Contract::route( $form ) ) {
-				continue; // Non-contact intents retain their commerce or preserved runtime route.
-			}
-
-			$controls = isset( $form['controls'] ) && is_array( $form['controls'] ) ? array_values( array_filter( $form['controls'], 'is_array' ) ) : array();
-			$mappable = array_filter(
-				$controls,
-				static function ( array $control ): bool {
-					$type = strtolower( trim( (string) ( $control['type'] ?? '' ) ) );
-					$tag  = strtolower( trim( (string) ( $control['tag'] ?? '' ) ) );
-					return ! in_array( $type, array( 'submit', 'hidden', 'reset', 'image', 'file', 'button' ), true ) && '' !== ( $type . $tag );
-				}
-			);
-
-			if ( empty( $mappable ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix . '.controls',
-					'message' => 'Form must declare at least one mappable input control.',
-				);
-				continue;
-			}
-
-			$row = array(
-				'selector'    => isset( $form['selector'] ) && is_scalar( $form['selector'] ) ? (string) $form['selector'] : '',
-				'source_path' => isset( $form['source_path'] ) && is_scalar( $form['source_path'] ) ? (string) $form['source_path'] : '',
-				'form'        => isset( $form['form'] ) && is_array( $form['form'] ) ? $form['form'] : array(),
-				'controls'    => $controls,
-				'form_intent' => Static_Site_Importer_Form_Fallback_Contract::intent( $form ),
-			);
-			foreach ( array( 'readable_blocks', 'choice_groups' ) as $fact ) {
-				if ( is_array( $form[ $fact ] ?? null ) ) {
-					$row[ $fact ] = $form[ $fact ];
-				}
-			}
-			// Source HTML is inspected, never rendered, to retain description classes
-			// that older producers omit from control metadata.
-			if ( is_string( $form['html'] ?? null ) ) {
-				$row['html'] = $form['html'];
-			}
-			$fallback_identity = $form['fallback_identity'] ?? $form['source_fallback_identity'] ?? $form['fallback_reconciliation_identity'] ?? '';
-			if ( is_string( $fallback_identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $fallback_identity ) ) {
-				$row['fallback_identity'] = $fallback_identity;
-			}
-			$replaced = self::replaced_fallback_identities( $form );
-			if ( array() !== $replaced ) {
-				$row['replaced_fallback_identities'] = $replaced;
-			}
-			if ( array_key_exists( 'control_topology', $form ) ) {
-				$topology = self::normalize_form_control_topology( $form['control_topology'], count( $controls ) );
-				if ( isset( $topology['error'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.control_topology',
-						'message' => $topology['error'],
-					);
-					continue;
-				}
-				if ( ! array_key_exists( 'topology', $topology ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.control_topology',
-						'message' => 'Control topology normalization did not produce a topology.',
-					);
-					continue;
-				}
-				$row['control_topology'] = $topology['topology'];
-			}
-			if ( array_key_exists( 'sibling_relations', $form ) ) {
-				$relations = self::normalize_form_sibling_relations( $form['sibling_relations'], count( $controls ) );
-				if ( isset( $relations['error'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.sibling_relations',
-						'message' => $relations['error'],
-					);
-					continue;
-				}
-				if ( ! array_key_exists( 'relations', $relations ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.sibling_relations',
-						'message' => 'Sibling relation normalization did not produce relations.',
-					);
-					continue;
-				}
-				$row['sibling_relations'] = $relations['relations'];
-			}
-			if ( array_key_exists( 'layout_graph', $form ) ) {
-				$graph = self::normalize_computed_layout_graph( $form['layout_graph'] );
-				if ( isset( $graph['error'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.layout_graph',
-						'message' => $graph['error'],
-					);
-					continue; }
-				if ( ! array_key_exists( 'graph', $graph ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.layout_graph',
-						'message' => 'Computed layout normalization did not produce a graph.',
-					);
-					continue;
-				}
-				$row['layout_graph'] = $graph['graph'];
-			}
-			if ( array_key_exists( 'source_contract_losses', $form ) ) {
-				// The producer withheld an exhausted source graph and named why. Carry
-				// those names so the materializer reports a partial contract as partial.
-				$source_losses = $form['source_contract_losses'];
-				if ( ! is_array( $source_losses ) || ! array_is_list( $source_losses ) || array() === $source_losses || count( $source_losses ) > 32 || array_filter( $source_losses, static fn( $loss ): bool => ! is_string( $loss ) || '' === trim( $loss ) || strlen( $loss ) > 1100 ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.source_contract_losses',
-						'message' => 'source_contract_losses must be a bounded list of producer diagnostics.',
-					);
-					continue;
-				}
-				$row['source_contract_losses'] = array_values( array_unique( $source_losses ) );
-			}
-			if ( array_key_exists( 'presentation_graph', $form ) ) {
-				$presentation = self::normalize_form_presentation_graph( $form['presentation_graph'] );
-				if ( isset( $presentation['error'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.presentation_graph',
-						'message' => $presentation['error'],
-					);
-					continue;
-				}
-				if ( ! array_key_exists( 'graph', $presentation ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.presentation_graph',
-						'message' => 'Form presentation normalization did not produce a graph.',
-					);
-					continue;
-				}
-				$row['presentation_graph'] = $presentation['graph'];
-			}
-			$form_key = self::form_entity_key( $row );
-			if ( isset( $seen_forms[ $form_key ] ) ) {
-				$errors[] = array(
-					'path'    => $path_prefix,
-					'message' => 'fallback identity, or source_path and selector when unavailable, must identify one unique form.',
-				);
-				continue;
-			}
-			$seen_forms[ $form_key ] = true;
-			if ( isset( $form['bindings'] ) ) {
-				if ( ! is_array( $form['bindings'] ) || ! array_is_list( $form['bindings'] ) || empty( $form['bindings'] ) ) {
-					$errors[] = array(
-						'path'    => $path_prefix . '.bindings',
-						'message' => 'bindings must be a non-empty list of canonical source-page replacement anchors.',
-					);
-					continue;
-				}
-				$bindings = array();
-				foreach ( $form['bindings'] as $binding_index => $candidate ) {
-					$binding = self::normalize_block_binding( $candidate );
-					if ( null === $binding || empty( $binding ) ) {
-						$errors[] = array(
-							'path'    => $path_prefix . '.bindings[' . $binding_index . ']',
-							'message' => 'binding must be a canonical generic/block-binding/v1 source-page replacement anchor.',
-						);
-						continue;
-					}
-					$bindings[] = $binding;
-				}
-				if ( ! empty( $bindings ) ) {
-					$row['bindings'] = $bindings;
-				}
-			}
-			$forms[] = $row;
-		}
-
-		// Forms validate per row: a single unmappable form (for example a
-		// submit-only search form) is rejected without discarding the other
-		// mappable forms, so partial feature parity is still materialized.
-		return array(
-			'forms'  => $forms,
-			'errors' => $errors,
-		);
-	}
-	/**
-	 * Admit a producer form layout graph.
-	 *
-	 * Blocks Engine owns the graph contract and validates it with
-	 * FormLayoutGraphBuilder::assertValid(), including safe source identity.
-	 * The importer adds only its own materialization policy: a truncated graph
-	 * is incomplete evidence, presentation facts must be ones the provider can
-	 * express, and diagnostics are bounded.
-	 *
-	 * @return array{graph?:array<string,mixed>,error?:string}
-	 */
-	private static function normalize_computed_layout_graph( mixed $candidate ): array {
-		if ( ! is_array( $candidate ) ) {
-			return array( 'error' => 'layout_graph must be a producer computed-layout graph.' );
-		}
-		try {
-			\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormLayoutGraphBuilder::assertValid( $candidate );
-		} catch ( InvalidArgumentException $error ) {
-			return array( 'error' => 'layout_graph violates the producer contract: ' . $error->getMessage() );
-		}
-		if ( $candidate['truncated'] ) {
-			return array( 'error' => 'layout_graph is truncated.' );
-		}
-		$nodes = array();
-		foreach ( $candidate['nodes'] as $node ) {
-			$clean = array(
-				'id'         => $node['id'],
-				'kind'       => $node['kind'],
-				'parent'     => $node['parent'] ?? null,
-				'order'      => $node['order'],
-				'source'     => $node['source'],
-				'layout'     => $node['layout'],
-				'provenance' => $node['provenance'],
-			);
-			if ( array_key_exists( 'presentation', $node ) ) {
-				// Resolved presentation belongs to a source container element, never to
-				// the provider-owned form root or a native control.
-				$presentation = 'form' !== $node['id'] ? self::normalize_element_presentation( $node['presentation'] ) : array( 'error' => 'layout_graph presentation may only describe a source container element.' );
-				if ( ! isset( $presentation['presentation'] ) ) {
-					return array( 'error' => $presentation['error'] ?? 'layout_graph presentation normalization did not produce presentation facts.' );
-				}
-				$clean['presentation'] = $presentation['presentation'];
-			}
-			if ( array_key_exists( 'content', $node ) ) {
-				$clean['content'] = $node['content'];
-			}
-			if ( isset( $node['for_control'] ) ) {
-				$clean['for_control'] = $node['for_control'];
-			}
-			if ( array_key_exists( 'in_flow_children', $node ) ) {
-				$clean['in_flow_children'] = $node['in_flow_children'];
-			}
-			if ( is_array( $node['sizing'] ?? null ) ) {
-				$clean['sizing'] = $node['sizing'];
-			}
-			$nodes[] = $clean;
-		}
-		return array(
-			'graph' => array(
-				'schema'      => $candidate['schema'],
-				'basis'       => $candidate['basis'],
-				'truncated'   => false,
-				'limits'      => $candidate['limits'],
-				'nodes'       => $nodes,
-				'variants'    => $candidate['variants'],
-				'diagnostics' => array_slice( $candidate['diagnostics'], 0, 32 ),
-			),
-		);
-	}
-
-	/**
-	 * Admit a producer form presentation graph.
-	 *
-	 * Blocks Engine owns the graph contract and validates it with
-	 * FormPresentationGraphBuilder::assertValid(). The importer adds only its
-	 * own materialization policy: a truncated graph is incomplete evidence, and
-	 * every style fact must be one the provider layout overlay can express.
-	 *
-	 * @return array{graph?:array<string,mixed>,error?:string}
-	 */
-	private static function normalize_form_presentation_graph( mixed $candidate ): array {
-		if ( ! is_array( $candidate ) ) {
-			return array( 'error' => 'presentation_graph must be a producer form presentation graph.' );
-		}
-		try {
-			\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder::assertValid( $candidate );
-		} catch ( InvalidArgumentException $error ) {
-			return array( 'error' => 'presentation_graph violates the producer contract: ' . $error->getMessage() );
-		}
-		if ( true === $candidate['truncated'] ) {
-			return array( 'error' => 'presentation_graph is truncated and cannot be materialized.' );
-		}
-		$properties = Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map();
-		$roles      = array_merge(
-			...array_map(
-				static fn( array $row ): array => array_values( array_intersect_key( $row, array_flip( array( 'control', 'label', 'required_marker' ) ) ) ),
-				$candidate['controls']
-			)
-		);
-		$roles      = array_merge( $roles, $candidate['control_containers'] ?? array() );
-		// Control-row facts describe shared row geometry for native layouts (for
-		// example product purchase rows); the provider overlay never paints them.
-		$variants = array_filter( $candidate['variants'], static fn( array $variant ): bool => ! in_array( $variant['role'] ?? null, array( 'control_row', 'control_row_item' ), true ) );
-		$styles   = array_merge( array_column( $roles, 'styles' ), array_column( $variants, 'style_patch' ) );
-		foreach ( $styles as $role_styles ) {
-			foreach ( array_keys( $role_styles ) as $key ) {
-				if ( ! isset( $properties[ $key ] ) ) {
-					return array( 'error' => 'presentation_graph contains a style fact the provider cannot materialize.' );
-				}
-			}
-		}
-
-		return array( 'graph' => $candidate );
-	}
-
-
-	/**
-	 * Admit a producer control topology.
-	 *
-	 * Blocks Engine owns the contract (FormControlTopologyBuilder::assertValid());
-	 * the importer refuses a truncated topology, which cannot preserve parentage.
-	 *
-	 * @return array{topology?:array<string,mixed>,error?:string}
-	 */
-	private static function normalize_form_control_topology( mixed $candidate, int $control_count ): array {
-		if ( ! is_array( $candidate ) ) {
-			return array( 'error' => 'control_topology must be a producer control topology.' );
-		}
-		if ( true === ( $candidate['truncated'] ?? false ) ) {
-			return array( 'error' => 'control_topology is truncated and cannot preserve source control parentage.' );
-		}
-		try {
-			\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder::assertValid( $candidate, $control_count );
-		} catch ( InvalidArgumentException $error ) {
-			return array( 'error' => 'control_topology violates the producer contract: ' . $error->getMessage() );
-		}
-		foreach ( $candidate['nodes'] as $index => $node ) {
-			if ( isset( $node['legend'] ) ) {
-				$candidate['nodes'][ $index ]['legend'] = trim( preg_replace( '/\s+/', ' ', $node['legend'] ) ?? '' );
-			}
-			$candidate['nodes'][ $index ]['parent'] = $node['parent'] ?? null;
-		}
-		return array( 'topology' => $candidate );
-	}
-
-	/**
-	 * Admit producer sibling relations (FormControlTopologyBuilder::assertSiblingRelations());
-	 * the importer refuses truncated relations, which cannot preserve adjacency.
-	 *
-	 * @return array{relations?:array<string,mixed>,error?:string}
-	 */
-	private static function normalize_form_sibling_relations( mixed $candidate, int $control_count ): array {
-		if ( ! is_array( $candidate ) ) {
-			return array( 'error' => 'sibling_relations must be producer sibling relations.' );
-		}
-		try {
-			\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder::assertSiblingRelations( $candidate, $control_count );
-		} catch ( InvalidArgumentException $error ) {
-			return array( 'error' => 'sibling_relations violates the producer contract: ' . $error->getMessage() );
-		}
-		if ( $candidate['truncated'] ) {
-			return array( 'error' => 'sibling_relations is truncated and cannot preserve direct source adjacency.' );
-		}
-		return array( 'relations' => $candidate );
-	}
-
-	/**
-	 * Admit the resolved source presentation a v3 graph attaches to a container.
-	 *
-	 * Blocks Engine owns the envelope contract through
-	 * FormPresentationGraphBuilder::assertElement(); the importer refuses a
-	 * truncated presentation and any style the provider overlay cannot express.
-	 *
-	 * @return array{presentation?:array<string,mixed>,error?:string}
-	 */
-	private static function normalize_element_presentation( mixed $candidate ): array {
-		if ( ! is_array( $candidate ) ) {
-			return array( 'error' => 'layout_graph element presentation must be a producer element presentation.' );
-		}
-		try {
-			\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder::assertElement( $candidate );
-		} catch ( InvalidArgumentException $error ) {
-			return array( 'error' => 'layout_graph element presentation violates the producer contract: ' . $error->getMessage() );
-		}
-		if ( false !== $candidate['truncated'] ) {
-			return array( 'error' => 'layout_graph element presentation is truncated.' );
-		}
-		$properties = Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map();
-		foreach ( array_merge( array( $candidate['styles'] ), array_column( $candidate['variants'], 'styles' ) ) as $styles ) {
-			if ( array_diff_key( $styles, $properties ) ) {
-				return array( 'error' => 'layout_graph element presentation contains a style the provider cannot materialize.' );
-			}
-		}
-		return array( 'presentation' => $candidate );
-	}
-
 	/** @return array<string,mixed>|null */
-	private static function normalize_block_binding( mixed $binding ): ?array {
+	public static function normalize_block_binding( mixed $binding ): ?array {
 		if ( null === $binding ) {
 			return array();
 		}
@@ -3174,163 +1646,5 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 			$normalized['superseded_runtime_selectors'] = $selectors;
 		}
 		return $normalized;
-	}
-
-	/**
-	 * Read a string field from a decoded manifest object.
-	 *
-	 * @param array<string,mixed> $data     Manifest object.
-	 * @param string              $key      Field key.
-	 * @param bool                $required Whether missing fields should return an empty string.
-	 * @return string
-	 */
-	private static function manifest_string( array $data, string $key, bool $required = true ): string {
-		if ( ! array_key_exists( $key, $data ) || ! is_string( $data[ $key ] ) ) {
-			return '';
-		}
-
-		$value = trim( $data[ $key ] );
-		return $required || '' !== $value ? $value : '';
-	}
-
-	/**
-	 * Normalize list or keyed-map string collections from products_manifest.
-	 *
-	 * @param mixed $value Raw manifest field value.
-	 * @return array<int|string,string>|null
-	 */
-	private static function manifest_string_collection( mixed $value ): ?array {
-		if ( ! is_array( $value ) ) {
-			return null;
-		}
-
-		$normalized = array();
-		foreach ( $value as $key => $entry ) {
-			if ( ! is_string( $entry ) ) {
-				return null;
-			}
-			$normalized[ $key ] = $entry;
-		}
-
-		return $normalized;
-	}
-
-	/** Normalize variants atomically: partial option sets must never be seeded. */
-	private static function manifest_product_variants( mixed $value ): ?array {
-		if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
-			return null;
-		}
-		$seen = array();
-		foreach ( $value as &$variant ) {
-			if ( ! is_array( $variant ) || ! is_string( $variant['regular_price'] ?? null ) || ! self::is_manifest_price( $variant['regular_price'] ) || ! in_array( $variant['stock_status'] ?? null, array( 'instock', 'outofstock' ), true ) ) {
-				return null;
-			}
-			foreach ( array( 'sku', 'image', 'sale_price' ) as $field ) {
-				if ( array_key_exists( $field, $variant ) && ( ! is_string( $variant[ $field ] ) || ( 'sale_price' === $field && ! self::is_manifest_price( $variant[ $field ] ) ) ) ) {
-					return null;
-				}
-			}
-			$attributes = self::manifest_product_attributes( $variant['attributes'] ?? null );
-			if ( empty( $attributes ) ) {
-				return null;
-			}
-			$combination = array();
-			foreach ( $attributes as $attribute ) {
-				$key = $attribute['key'];
-				if ( ! preg_match( '/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/', $key ) || ! preg_match( '/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/', $attribute['value'] ) || isset( $combination[ $key ] ) ) {
-					return null;
-				}
-				$combination[ $key ] = $attribute['value'];
-			}
-			ksort( $combination );
-			$signature = http_build_query( $combination );
-			if ( isset( $seen[ $signature ] ) ) {
-				return null;
-			}
-			$seen[ $signature ]    = true;
-			$variant['attributes'] = $attributes;
-		}
-		return $value;
-	}
-
-	/**
-	 * Normalize shopper-facing global attribute values.
-	 *
-	 * @param mixed $value Candidate attribute list.
-	 * @return array<int,array{key:string,label:string,value:string,value_label:string}>|null Null when malformed.
-	 */
-	private static function manifest_product_attributes( mixed $value ): ?array {
-		if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
-			return null;
-		}
-		$attributes = array();
-		foreach ( $value as $attribute ) {
-			if ( ! is_array( $attribute ) ) {
-				return null;
-			}
-			$text = array();
-			foreach ( array( 'key', 'label', 'value', 'value_label' ) as $field ) {
-				// Label and value must be declared; only a declared-but-empty
-				// one drops its attribute below.
-				$candidate = 'value_label' === $field ? ( $attribute[ $field ] ?? '' ) : ( $attribute[ $field ] ?? null );
-				if ( ! is_string( $candidate ) || ( 'key' === $field && '' === trim( $candidate ) ) ) {
-					return null;
-				}
-				$text[ $field ] = trim( $candidate );
-			}
-			if ( '' === $text['label'] || '' === $text['value'] ) {
-				// An attribute without a shopper-facing label or value is left
-				// out; its product is kept.
-				continue;
-			}
-			$attributes[] = array(
-				'key'         => $text['key'],
-				'label'       => $text['label'],
-				'value'       => $text['value'],
-				'value_label' => '' === $text['value_label'] ? $text['value'] : $text['value_label'],
-			);
-		}
-		return $attributes;
-	}
-
-	/**
-	 * Check whether a manifest price uses a stable decimal string format.
-	 *
-	 * @param string $price Price string.
-	 * @return bool
-	 */
-	private static function is_manifest_price( string $price ): bool {
-		return 1 === preg_match( '/^(?:0|[1-9][0-9]*)(?:\.[0-9]{2})?$/', $price );
-	}
-
-	/**
-	 * Normalize a manifest product `image` field into its src/alt parts.
-	 *
-	 * A producer may declare an image as a bare artifact-relative source path
-	 * (the current Blocks Engine shape) or as an `{ src, alt }` object (the
-	 * shape a producer carrying detected alt text emits). Both are admitted so
-	 * the seeder always reads one normalized shape.
-	 *
-	 * @param mixed $image Raw manifest `image` field.
-	 * @return array{src:string,alt:string}|null Null when the field is present but malformed.
-	 */
-	private static function manifest_product_image( mixed $image ): ?array {
-		if ( is_string( $image ) ) {
-			return array(
-				'src' => trim( $image ),
-				'alt' => '',
-			);
-		}
-
-		if ( is_array( $image ) && ! array_is_list( $image ) ) {
-			$src = isset( $image['src'] ) && is_string( $image['src'] ) ? trim( $image['src'] ) : '';
-			$alt = isset( $image['alt'] ) && is_string( $image['alt'] ) ? trim( $image['alt'] ) : '';
-			return '' === $src ? null : array(
-				'src' => $src,
-				'alt' => $alt,
-			);
-		}
-
-		return null;
 	}
 }

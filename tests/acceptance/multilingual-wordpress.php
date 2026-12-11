@@ -74,7 +74,6 @@ $settings = get_option( 'trp_settings' );
 $assert( array( 'en_US', 'fr_FR' ) === ( $settings['publish-languages'] ?? null ) && 'en_US' === ( $settings['default-language'] ?? '' ), 'Declared native language settings persist.' );
 $again = $import( $request );
 $assert( true === ( $again['success'] ?? false ) && get_option( 'trp_settings' ) === $settings, 'Reimport preserves exact native settings.' );
-require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-translatepress-materializer.php';
 // Load the newly activated provider in the parent proof request through its own bootstrap.
 if ( ! class_exists( 'TRP_Translate_Press' ) ) {
 	require_once WP_PLUGIN_DIR . '/translatepress-multilingual/index.php'; }

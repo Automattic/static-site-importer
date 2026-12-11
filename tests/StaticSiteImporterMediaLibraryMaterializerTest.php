@@ -280,7 +280,7 @@ class StaticSiteImporterMediaLibraryMaterializerTest extends WP_UnitTestCase {
 		$attachment = $state['applied']['attachments'][0];
 		$this->assertInstanceOf( WP_Post::class, get_post( $attachment ) );
 
-		Static_Site_Importer_Site_Plan_Persistence::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 
 		$this->assertNull( get_post( $attachment ) );
 	}
@@ -309,7 +309,7 @@ class StaticSiteImporterMediaLibraryMaterializerTest extends WP_UnitTestCase {
 		$this->assertSame( $report['site_icon'], (int) get_option( 'site_icon' ) );
 		$this->assertSame( 1, $report['attachment_count'], 'the icon reuses the page image attachment for the same file' );
 
-		Static_Site_Importer_Site_Plan_Persistence::rollback( $state );
+		Static_Site_Importer_Persistence_Journal::rollback( $state );
 		$this->assertSame( 0, (int) get_option( 'site_icon', 0 ) );
 	}
 
@@ -494,7 +494,7 @@ class StaticSiteImporterMediaLibraryMaterializerTest extends WP_UnitTestCase {
 	/** Generated companion hooks distinguish authored auto from core's addition. */
 	public function test_companion_preserves_only_authored_auto_through_the_content(): void {
 		$method = new ReflectionMethod( Static_Site_Importer_Companion_Plugin::class, 'main_plugin_file' );
-		$source = $method->invoke( null, 'Image test', array(), 'ssi-image-test', 'sizes', 'Forms', 'Links', 'Metrics', 'Grid', 'Routes' );
+		$source = $method->invoke( null, 'Image test', array(), 'ssi-image-test', 'sizes' );
 		$start  = strpos( $source, '/** Remember source-authored auto sizes' );
 		$end    = strpos( $source, '/** Register and enqueue declared editor-only scripts.' );
 		// Execute the generated image hooks without loading unrelated companion runtimes.

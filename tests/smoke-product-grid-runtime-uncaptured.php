@@ -125,7 +125,7 @@ add_filter( 'pre_render_block', static fn( mixed $content, array $block ): strin
 if ( ! defined( 'OBJECT' ) ) {
 	define( 'OBJECT', 'OBJECT' );
 }
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-grid-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-grid-materializer.php';
 
 $content = '<article class="card"><a href="/products/alpha/" title="Alpha &amp; Item"><span>Alpha &amp; Item</span></a><img src="/images/alpha.jpg" srcset="/images/alpha.jpg 320w" sizes="320px" alt="Alpha image" width="320" height="240"><img src="/images/alpha-gallery.jpg" alt="Alpha gallery"></article>';
 $markup  = '<!-- wp:html -->' . $content . '<!-- /wp:html -->';
@@ -254,7 +254,7 @@ $assert( Static_Site_Importer_Product_Grid_Runtime::render_slot( $dynamic_alpha,
 $price_method = method_exists( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) ? new ReflectionMethod( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) : null;
 $assert( null !== $price_method && '2.345,75 €' === $price_method->invoke( null, '1.234,50 €', '1234.50', '2345.75' ), 'decimal comma and trailing currency preserved' );
 // Exercise the public collection binding, not just the field mapper.
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$image_attrs = 'native' === $crop_source ? ' {"className":"card-photo","aspectRatio":"1.3/1","scale":"cover"}' : ' {"className":"card-photo"}';
 	$ratio_style = 'image' === $crop_source ? 'aspect-ratio:1.3/1;' : '';
@@ -280,7 +280,7 @@ foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$assert( 'woocommerce/product-image' === ( $loop_image['blockName'] ?? '' ), $crop_source . ': collection card uses loop image' );
 	$attrs = $loop_image['attrs'] ?? array();
 	$assert( '1.3/1' === ( $attrs['aspectRatio'] ?? '' ) && 'cover' === ( $attrs['scale'] ?? '' ), $crop_source . ': source crop survives portrait replacement' );
-	$assert( true === ( $attrs['isLink'] ?? false ) && true === ( $attrs['isDescendentOfQueryLoop'] ?? false ) && 'card-photo' === ( $attrs['className'] ?? '' ), $crop_source . ': linked image retains class and loop context' );
+	$assert( true === ( $attrs['isLink'] ?? false ) && true === ( $attrs['isDescendentOfQueryLoop'] ?? false ) && 'card-photo ssi-item-template-card' === ( $attrs['className'] ?? '' ), $crop_source . ': linked image retains class and loop context' );
 	$assert( ! str_contains( $output, 'product-image-gallery' ) && ! str_contains( $output, 'woocommerce-product-gallery__trigger' ), $crop_source . ': no single-product gallery or zoom trigger' );
 	$single = Static_Site_Importer_Product_Field_Blocks::field( parse_blocks( $image )[0], 'image' );
 	$assert( 'woocommerce/product-image-gallery' === $single['blockName'], 'single-product gallery mapping unchanged' );
@@ -305,6 +305,37 @@ $linked_item = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer:
 $linked_img  = $linked_item['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $assert( str_starts_with( (string) ( $linked_item['innerContent'][0] ?? '' ), '<a class="item"' ), 'linked card keeps its source anchor' );
 $assert( 'woocommerce/product-image' === ( $linked_img['blockName'] ?? '' ) && false === ( $linked_img['attrs']['isLink'] ?? null ), 'loop image inside a linked card does not link again' );
+// A locale-formatted card price (ponte-bonita018.rdi.store) lives in a styled
+// inline element inside an unstyled carrier paragraph. The live price keeps
+// that element's typography; a non-price number in the card stays literal.
+$price_span   = '<span data-v-96b9e5e1="" class="text-lg font-bold leading-[27px] sm:text-[22px] text-pickled-bluewood">€ 15,00</span>';
+$locale_card  = '<!-- wp:group --><div class="wp-block-group card"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">Aretes colgantes de mariposa dorados</h3><!-- /wp:heading --><!-- wp:paragraph {"className":"reviews"} --><p class="reviews">15 opiniones</p><!-- /wp:paragraph --><!-- wp:group {"className":"mt-auto flex flex-col"} --><div class="wp-block-group mt-auto flex flex-col"><!-- wp:paragraph {"className":"blocks-engine-inline-layout-carrier"} --><p class="blocks-engine-inline-layout-carrier">' . $price_span . '</p><!-- /wp:paragraph --></div><!-- /wp:group --></div><!-- /wp:group -->';
+$locale_grid  = array(
+	'source_path'   => 'website/index.html',
+	'selector'      => '.grid',
+	'bindings'      => array( array( 'search_block_markup' => '<!-- wp:group --><div class="grid">' . $locale_card . '</div><!-- /wp:group -->' ) ),
+	'items'         => array( array( 'product' => 'aretes-colgantes-de-mariposa-dorados' ) ),
+	'item_template' => array(
+		'block_markup' => $locale_card,
+		'slots'        => array(
+			array(
+				'id'   => 'name',
+				'role' => 'name',
+				'path' => array( 0 ),
+			),
+			array(
+				'id'   => 'price',
+				'role' => 'price',
+				'path' => array( 2, 0 ),
+			),
+		),
+	),
+);
+$locale_item  = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $locale_grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0] ?? array();
+$locale_price = $locale_item['innerBlocks'][2]['innerBlocks'][0] ?? array();
+$assert( 'woocommerce/product-price' === ( $locale_price['blockName'] ?? '' ) && true === ( $locale_price['attrs']['isDescendentOfQueryLoop'] ?? null ), 'locale card price binds to the live product price' );
+$assert( 'blocks-engine-inline-layout-carrier text-lg font-bold leading-[27px] sm:text-[22px] text-pickled-bluewood' === ( $locale_price['attrs']['className'] ?? '' ), 'live price keeps the source price element typography: ' . ( $locale_price['attrs']['className'] ?? '' ) );
+$assert( 'core/paragraph' === ( $locale_item['innerBlocks'][1]['blockName'] ?? '' ) && str_contains( (string) ( $locale_item['innerBlocks'][1]['innerHTML'] ?? '' ), '15 opiniones' ), 'non-price numeric text stays a literal paragraph' );
 if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );

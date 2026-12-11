@@ -51,11 +51,12 @@ if ( ! is_file( $provider_evidence ) ) {
 	$provider_evidence = dirname( __DIR__ ) . '/includes/class-static-site-importer-provider-submission-evidence.php';
 }
 require_once $provider_evidence;
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 
 $failures   = array();
 $assertions = 0;
@@ -67,9 +68,12 @@ $assert     = static function ( bool $condition, string $label, string $detail =
 };
 
 $receipt = array(
-	'schema'    => 'static-site-importer/materialization-receipt/v2',
-	'status'    => 'completed',
-	'plan_hash' => str_repeat( 'b', 64 ),
+	'schema'        => 'static-site-importer/materialization-receipt/v2',
+	'status'        => 'completed',
+	'plan_identity' => array(
+		'schema' => 'blocks-engine/wordpress-site-plan-identity/v1',
+		'hash'   => str_repeat( 'b', 64 ),
+	),
 );
 $sidecar = sys_get_temp_dir() . '/ssi-provider-submission-sidecar-' . bin2hex( random_bytes( 4 ) ) . '.json';
 $output  = sys_get_temp_dir() . '/ssi-provider-submission-evidence-' . bin2hex( random_bytes( 4 ) ) . '.json';
@@ -148,7 +152,6 @@ $register_alternate     = static function ( array $adapters ) use ( &$alternate_
 		'id'                   => 'alternate_contact_form',
 		'capability'           => 'form',
 		'provider'             => 'alternate',
-		'rollback_contract_id' => 'test/alternate-contact-form-rollback/v1',
 		'submission_evidence'  => array(
 			'can_accept_callback' => static fn(): bool => true,
 			'submit'              => static function ( array $form, string $mode ) use ( &$alternate_submissions ): array {
@@ -168,7 +171,6 @@ $register_alternate     = static function ( array $adapters ) use ( &$alternate_
 		'id'                   => 'legacy_non_form',
 		'capability'           => 'widget',
 		'provider'             => 'legacy',
-		'rollback_contract_id' => 'test/legacy-non-form-rollback/v1',
 	);
 	return $adapters;
 };

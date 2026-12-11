@@ -39,8 +39,6 @@ if ( ! function_exists( 'wp_strip_all_tags' ) ) {
 	function wp_strip_all_tags( string $text ): string { return strip_tags( $text ); }
 }
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-url-import-runtime.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-final-hydration-adapter.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-default-final-hydration-adapter.php';
 
 $failures = array();
 $assert   = static function ( bool $condition, string $label ) use ( &$failures ): void {
@@ -167,7 +165,7 @@ $import_url = static function ( string $url, string $slug ): array {
 			array(
 				'operation' => 'apply',
 				'slug'      => $slug,
-				'plan'      => $plan['plan'],
+				'plan'      => $plan,
 				'source'    => array(
 					'type'      => 'url',
 					'url'       => $url,

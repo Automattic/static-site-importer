@@ -15,8 +15,8 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Loss_Classes' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
 }
-if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Projection' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-diagnostic-projection.php';
+if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Normalizer' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-diagnostic-normalizer.php';
 }
 
 /** Seeds provider products from report findings and grafts cart shortcodes. */
@@ -133,7 +133,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 	 * the shop adapter's manifest validator + seeder. Stamps the runtime-mapped /
 	 * acceptable-preservation signal onto each finding whose products were actually
 	 * seeded. Findings whose products could not be seeded (for example because
-	 * WooCommerce is unavailable) keep no signal and stay an unacceptable parity
+	 * the shop provider is unavailable) keep no signal and stay an unacceptable parity
 	 * loss, which lets the existing commerce dependency gate report the missing
 	 * runtime.
 	 *
@@ -224,7 +224,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 		$seeding['finding_count'] = count( $indexes );
 		$seeding['product_count'] = count( $manifest_products );
 		$seeding['mapped_count']  = 0;
-		$seeding['waived']        = ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? 'allow_missing_woocommerce' ) ] );
+		$seeding['waived']        = ! empty( $args[ (string) ( $adapter['waiver_arg'] ?? '' ) ] );
 		$seeding['manifest']      = $manifest;
 		if ( ! empty( $validation['errors'] ) ) {
 			$seeding['validation_errors'] = $validation['errors'];
@@ -279,12 +279,12 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 	 * arbitrary HTML island or fakes cart state.
 	 *
 	 * @param array<string,mixed>        $finding                 Product-grid finding.
-	 * @param array<string,array<mixed>> $seeded_products_by_slug Seeded Woo rows keyed by slug.
+	 * @param array<string,array<mixed>> $seeded_products_by_slug Seeded product rows keyed by slug.
 	 * @param array<string,string>       $page_contents           Materialized page post_content keyed by source filename.
 	 * @return array{grafted:bool,finding:array<string,mixed>,diagnostic:?array<string,mixed>}
 	 */
 	public static function graft_product_add_to_cart_shortcodes_into_page_contents( array $adapter, array $finding, array $seeded_products_by_slug, array &$page_contents ): array {
-		$source_path = Static_Site_Importer_Diagnostic_Projection::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
+		$source_path = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
 		$selector    = isset( $finding['selector'] ) && is_scalar( $finding['selector'] ) ? (string) $finding['selector'] : '';
 
 		$unanchorable = static function ( string $reason ) use ( &$finding, $source_path, $selector ): array {
@@ -465,7 +465,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 	}
 
 	/**
-	 * Normalize active product-grid findings into the Woo manifest row contract.
+	 * Normalize active product-grid findings into the portable product manifest row contract.
 	 *
 	 * This is intentionally limited to the Blocks Engine product-grid discriminator.
 	 * Callers own how the rows are declared or materialized; this helper owns only
@@ -527,7 +527,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 			if ( '' === $region ) {
 				continue;
 			}
-			$source_path = Static_Site_Importer_Diagnostic_Projection::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
+			$source_path = Static_Site_Importer_Diagnostic_Normalizer::first_scalar( $finding, array( 'graft_source_path', 'source_path', 'source' ) );
 			if ( '' === $source_path ) {
 				continue;
 			}
@@ -568,7 +568,7 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 		}
 
 		$slug = isset( $product['slug'] ) && is_scalar( $product['slug'] ) ? trim( (string) $product['slug'] ) : '';
-		if ( '' === $slug || 1 !== preg_match( Static_Site_Importer_Entity_Materializer_Registry::PRODUCT_SLUG_PATTERN, $slug ) ) {
+		if ( '' === $slug || 1 !== preg_match( Static_Site_Importer_Product_Manifest_Validator::PRODUCT_SLUG_PATTERN, $slug ) ) {
 			return null;
 		}
 
@@ -589,6 +589,10 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 				'slug'          => $slug,
 				'regular_price' => $regular_price,
 			);
+		}
+
+		if ( array_key_exists( 'currency', $product ) ) {
+			$row['currency'] = $product['currency'];
 		}
 
 		$sale_price = isset( $product['sale_price'] ) && is_scalar( $product['sale_price'] ) ? trim( (string) $product['sale_price'] ) : '';
@@ -750,11 +754,11 @@ final class Static_Site_Importer_Product_Finding_Materializer {
 	 */
 	public static function mark_product_finding_mapped( array $diagnostic, string $provider ): array {
 		$diagnostic['runtime_mapped']  = true;
-		$diagnostic['mapped_provider'] = '' !== $provider ? $provider : 'woocommerce';
+		$diagnostic['mapped_provider'] = '' !== $provider ? $provider : Static_Site_Importer_Entity_Materializer_Registry::provider_for( 'shop' );
 		$diagnostic['acceptability']   = 'acceptable_preservation';
 		$diagnostic['block_name']      = isset( $diagnostic['block_name'] ) && is_scalar( $diagnostic['block_name'] ) && '' !== (string) $diagnostic['block_name']
 			? (string) $diagnostic['block_name']
-			: 'woocommerce/product-collection';
+			: Static_Site_Importer_Entity_Materializer_Registry::filter( 'product_collection_block', '', $diagnostic['mapped_provider'] );
 
 		return $diagnostic;
 	}

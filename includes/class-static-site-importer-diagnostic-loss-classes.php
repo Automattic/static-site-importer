@@ -129,67 +129,67 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	 * @var array<string,array{loss_class:string,unit:string,owning_layer:string}>
 	 */
 	private const REPORTED_LOSS_CODES = array(
-		'page_compile_omitted'                           => array(
+		'page_compile_omitted'                            => array(
 			'loss_class'   => self::PAGE_COMPILE_OMITTED,
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'editability_policy_degraded'                    => array(
+		'editability_policy_degraded'                     => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'html_include_budget_exceeded'                   => array(
+		'html_include_budget_exceeded'                    => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'html_include_directive_ignored'                 => array(
+		'html_include_directive_ignored'                  => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'glyph_color_undecodable'                        => array(
+		'glyph_color_undecodable'                         => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'wordpress_site_plan_unresolved_navigation_link' => array(
+		'wordpress_site_plan_unresolved_navigation_link'  => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'runtime_dependency_target_missing'              => array(
+		'runtime_dependency_target_missing'               => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'block',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'wordpress_site_plan_colliding_asset_target'     => array(
+		'wordpress_site_plan_colliding_asset_target'      => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'asset',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'wordpress_site_plan_omitted_link_declaration'   => array(
+		'wordpress_site_plan_omitted_link_declaration'    => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'runtime_entity_dropped'                         => array(
+		'runtime_entity_dropped'                          => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'runtime_declaration_dropped'                    => array(
+		'runtime_declaration_dropped'                     => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'declaration',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'runtime_entity_binding_unanchored'              => array(
+		'runtime_entity_binding_unanchored'               => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'binding',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'runtime_form_graph_rejected'                    => array(
+		'runtime_form_graph_rejected'                     => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
@@ -198,62 +198,76 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 		// (a layout graph, presentation graph or control topology that breaks the
 		// Blocks Engine producer contract). The declaration is dropped, its element
 		// keeps the compiled static markup, and its bindings are ignored.
-		'runtime_declaration_rejected'                   => array(
+		'runtime_declaration_rejected'                    => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		'document_head_element_dropped'                  => array(
+		'document_head_element_dropped'                   => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
 		// Static-content admission: an asset skipped or a non-entry page
 		// dropped because it is not static content.
-		'static_site_importer_non_static_file_skipped'   => array(
+		'static_site_importer_non_static_file_skipped'    => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
-		'static_site_importer_non_static_page_dropped'   => array(
+		'static_site_importer_non_static_page_dropped'    => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// Static-content admission: an SVG kept as inert artwork after its
+		// script or other active content was removed.
+		'static_site_importer_svg_active_content_removed' => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'file',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// An archive entry skipped unread at a per-entry size or ratio limit.
-		'static_site_importer_archive_entry_skipped'     => array(
+		'static_site_importer_archive_entry_skipped'      => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
 		// A non-entry URL route that could not be collected.
-		'static_site_importer_url_route_omitted'         => array(
+		'static_site_importer_url_route_omitted'          => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'route',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
 		// A web font face that could not be fetched or resolved is dropped, or
 		// its remote stylesheet import is kept instead of a local copy.
-		'font_face_unavailable'                          => array(
+		'font_face_unavailable'                           => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'asset',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
 		// An image the Media Library would not hold is served from its theme
 		// destination instead.
-		'media_library_asset_unavailable'                => array(
+		'media_library_asset_unavailable'                 => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'asset',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// A provider's native block replaced a source region without one of its
+		// controls, such as a direct-checkout button beside the cart action.
+		'provider_purchase_action_omitted'                => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'control',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// Source files the compiler dropped at a declared file-count or byte
 		// limit, re-owned by {@see reown_compiler_file_drop()}.
-		self::OMITTED_ARTIFACT_FILES_TYPE                => array(
+		self::OMITTED_ARTIFACT_FILES_TYPE                 => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
-		self::OMITTED_ARTIFACT_FILE_TYPE                 => array(
+		self::OMITTED_ARTIFACT_FILE_TYPE                  => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
@@ -764,6 +778,7 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 					'runtime_dependency_parity_issue',
 					'commerce_dependency_failure',
 					'visual_parity',
+					'deadline_exhausted',
 				)
 			)
 		) {

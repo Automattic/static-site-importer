@@ -11,7 +11,7 @@ require ABSPATH . WPINC . '/utf8.php';
 require ABSPATH . WPINC . '/formatting.php';
 require ABSPATH . WPINC . '/functions.php';
 require ABSPATH . WPINC . '/kses.php';
-require dirname( __DIR__, 3 ) . '/includes/class-static-site-importer-consent-banner.php';
+require_once dirname( __DIR__, 3 ) . '/includes/integrations/jetpack/module.php';
 $bytes = file_get_contents( __DIR__ . ( 'card' === ( $argv[1] ?? '' ) ? '/card.json' : ( isset( $argv[1] ) ? '/presentation.json' : '/consent-banner.json' ) ) );
 $artifact = array( 'files' => array( array( 'path' => 'website/consent-banner.json', 'content_base64' => base64_encode( $bytes ) ), array( 'path' => 'website/index.html', 'content' => '<h1>Example</h1>' ) ) );
 $args = array();
@@ -37,7 +37,7 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 } elseif ( 'link-color' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['colors']['link'] = $argv[2];
-	echo Static_Site_Importer_Consent_Banner::markup( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact );
 } elseif ( 'legacy-markup' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	foreach ( array( 'border_width', 'border_style', 'border_color' ) as $key ) {
@@ -46,30 +46,30 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	foreach ( $fact['presentation']['layout'] as &$entry ) {
 		unset( $entry['text_margin'] );
 	}
-	echo Static_Site_Importer_Consent_Banner::markup( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact );
 } elseif ( 'gap' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['presentation'] = array( 'gap' => json_decode( $argv[2], true ) );
-	echo Static_Site_Importer_Consent_Banner::markup( $fact ) . Static_Site_Importer_Consent_Banner::stylesheet( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ) . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'card' === ( $argv[1] ?? '' ) ) {
-	echo Static_Site_Importer_Consent_Banner::markup( $args['consent_banner'] ) . "\n---\n" . Static_Site_Importer_Consent_Banner::stylesheet( $args['consent_banner'] );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $args['consent_banner'] ) . "\n---\n" . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $args['consent_banner'] );
 } elseif ( 'modal' === ( $argv[1] ?? '' ) ) {
 	// A card resting mid-viewport: no edge offset, centered, width not recorded.
 	$fact             = $args['consent_banner'];
 	$fact['position'] = 'center';
 	unset( $fact['presentation']['edge_offset'] );
 	$fact['presentation']['layout'] = array( array( 'direction' => 'column', 'align_items' => 'center', 'border_radius' => '40px', 'span' => 'inset', 'inline' => 'center' ) );
-	echo Static_Site_Importer_Consent_Banner::stylesheet( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'css' === ( $argv[1] ?? '' ) ) {
-	echo Static_Site_Importer_Consent_Banner::stylesheet( $args['consent_banner'] );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $args['consent_banner'] );
 } elseif ( 'top' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['position'] = 'top';
-	echo Static_Site_Importer_Consent_Banner::stylesheet( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'legacy' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	unset( $fact['presentation']['text_margin'], $fact['presentation']['layout'], $fact['presentation']['button']['line_height'] );
-	echo Static_Site_Importer_Consent_Banner::stylesheet( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'hostile' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	foreach ( array( 'edge_offset', 'padding', 'font_family', 'font_size', 'line_height', 'text_margin', 'box_shadow' ) as $key ) {
@@ -88,7 +88,7 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	foreach ( $fact['presentation']['button'] as &$value ) {
 		$value = '0px;}body{display:none';
 	}
-	echo Static_Site_Importer_Consent_Banner::markup( $fact ) . Static_Site_Importer_Consent_Banner::stylesheet( $fact );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ) . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } else {
-	echo Static_Site_Importer_Consent_Banner::markup( $args['consent_banner'] );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $args['consent_banner'] );
 }

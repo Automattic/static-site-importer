@@ -31,15 +31,10 @@ function is_wp_error( mixed $value ): bool {
 function wp_json_encode( mixed $value ): string|false {
 	return json_encode( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
 }
-function apply_filters( string $hook, mixed $value ): mixed {
-	foreach ( $GLOBALS['ssi_test_filters'][ $hook ] ?? array() as $callback ) {
-		$value = $callback( $value );
-	}
-	return $value;
-}
+require_once __DIR__ . '/fixtures/integration-modules.php';
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 
 $failures   = array();
@@ -144,25 +139,112 @@ $assert(
 );
 $assert( 'rolled_back' === ( Static_Site_Importer_Woo_Cart_Materializer::rollback( $mapped )['status'] ?? '' ), 'cart-rollback-has-nothing-to-restore' );
 
+// --- 3b. A cart drawer in shared site chrome becomes the mini-cart, not a second cart page.
+// Reduced from a Shopify header: the hidden `<cart-drawer>` holds an item list, an
+// estimated total and a checkout button, and the producer moved it into the shared
+// header part. The full Cart block belongs only on the cart page; every route that
+// renders the header would otherwise render a cart, twice on the cart page itself.
+$drawer_anchor  = '<!-- wp:group {"className":"drawer__inner"} --><div class="wp-block-group drawer__inner"><!-- wp:heading --><h2 class="wp-block-heading">Your cart</h2><!-- /wp:heading --><!-- wp:paragraph --><p class="totals__total">Estimated total</p><!-- /wp:paragraph --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/checkout">Check out</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->';
+$header_path    = 'wordpress-site-plan/shared/header#header';
+$drawer_binding = array_merge(
+	$binding,
+	array(
+		'source_path'                  => $header_path,
+		'search_block_markup'          => $drawer_anchor,
+		'superseded_runtime_selectors' => array( 'cart-drawer' ),
+	)
+);
+$drawer_cart    = array(
+	'source_path' => 'index.html',
+	'selector'    => 'sticky-header > header > div:nth-of-type(2) > cart-drawer > div > div:nth-of-type(2)',
+	'bindings'    => array( $drawer_binding ),
+);
+$chrome_plan    = $plan;
+$chrome_plan['runtime_declarations'][2]['payload']['entities'] = array( $cart, $drawer_cart );
+$chrome_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $chrome_plan, array() );
+$chrome_prepared  = is_wp_error( $chrome_lifecycle ) ? array() : ( $chrome_lifecycle['entities'][ $cart_id ] ?? array() );
+$chrome_mapped    = Static_Site_Importer_Entity_Materializer_Registry::materialize( $carts, $chrome_prepared['manifest'] ?? array() );
+$documents        = array(
+	'cart.html'  => array(
+		'group' => 'pages',
+		'index' => 0,
+	),
+	$header_path => array(
+		'group' => 'template_parts',
+		'index' => 0,
+	),
+);
+$chrome_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $cart_id => $chrome_prepared ) ), array( $cart_id => $chrome_mapped ), $documents );
+$by_path         = is_array( $chrome_bindings ) ? array_column( $chrome_bindings, 'replacement_block_markup', 'source_path' ) : array();
+$assert( 2 === count( $by_path ), 'page-cart-and-chrome-drawer-each-bind', (string) wp_json_encode( $chrome_bindings ) );
+$assert( str_starts_with( (string) ( $by_path['cart.html'] ?? '' ), '<!-- wp:woocommerce/cart -->' ), 'cart-page-view-keeps-the-full-cart-block', (string) ( $by_path['cart.html'] ?? '' ) );
+$assert( '<!-- wp:woocommerce/mini-cart /-->' === ( $by_path[ $header_path ] ?? '' ), 'chrome-cart-drawer-becomes-the-mini-cart', (string) ( $by_path[ $header_path ] ?? '' ) );
+$assert( ! str_contains( (string) ( $by_path[ $header_path ] ?? '' ), 'wp:woocommerce/cart ' ) && ! str_contains( (string) ( $by_path[ $header_path ] ?? '' ), 'wp:woocommerce/cart -->' ), 'template-part-never-carries-a-full-cart-block' );
+$chrome_record = array_values( array_filter( is_array( $chrome_bindings ) ? $chrome_bindings : array(), static fn( array $row ): bool => $header_path === $row['source_path'] ) )[0] ?? array();
+$assert( 'commerce_cart' === ( $chrome_record['role'] ?? '' ) && array( 'cart-drawer' ) === ( $chrome_record['superseded_runtime_selectors'] ?? array() ) && hash( 'sha256', '<!-- wp:woocommerce/mini-cart /-->' ) === ( $chrome_record['materialized_block_hash'] ?? '' ), 'chrome-drawer-receipt-retires-the-source-drawer-and-proves-the-mini-cart', (string) wp_json_encode( $chrome_record ) );
+$synced_documents = array( $header_path => array( 'group' => 'synced_patterns', 'index' => 0 ) ) + $documents;
+$synced_bindings  = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $cart_id => $chrome_prepared ) ), array( $cart_id => $chrome_mapped ), $synced_documents );
+$assert( '<!-- wp:woocommerce/mini-cart /-->' === ( array_column( is_array( $synced_bindings ) ? $synced_bindings : array(), 'replacement_block_markup', 'source_path' )[ $header_path ] ?? '' ), 'synced-pattern-cart-drawer-becomes-the-mini-cart' );
+
+// --- 3c. A drawer the producer marks `placement: site_chrome` is the mini-cart in any document.
+// Some routes compile the Shopify drawer inline in their own page or route template
+// rather than in the shared header (Automattic/blocks-engine#8011). The producer's
+// placement, not the binding's document, then tells the drawer from the cart page.
+$inline_drawer              = $drawer_cart;
+$inline_drawer['source_path'] = 'pages/press/index.html';
+$inline_drawer['placement']   = 'site_chrome';
+$inline_drawer['bindings'][0]['source_path'] = 'pages/press/index.html';
+$templated_drawer              = $inline_drawer;
+$templated_drawer['source_path'] = 'collections/all/no_purchase/index.html';
+$templated_drawer['selector']    = 'cart-drawer > div > div:nth-of-type(2)';
+$templated_drawer['bindings'][0]['source_path'] = 'collections/all/no_purchase/index.html';
+$placement_plan = $plan;
+$placement_plan['runtime_declarations'][2]['payload']['entities'] = array( $cart, $inline_drawer, $templated_drawer );
+$placement_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $placement_plan, array() );
+$placement_prepared  = is_wp_error( $placement_lifecycle ) ? array() : ( $placement_lifecycle['entities'][ $cart_id ] ?? array() );
+$assert( array( '', 'site_chrome', 'site_chrome' ) === array_map( static fn( array $view ): string => (string) ( $view['placement'] ?? '' ), $placement_prepared['manifest']['carts'] ?? array() ), 'validated-cart-manifest-keeps-the-site-chrome-placement', (string) wp_json_encode( $placement_prepared['manifest']['carts'] ?? array() ) );
+$placement_mapped    = Static_Site_Importer_Entity_Materializer_Registry::materialize( $carts, $placement_prepared['manifest'] ?? array() );
+$placement_documents = array(
+	'cart.html'                              => array(
+		'group' => 'pages',
+		'index' => 0,
+	),
+	'pages/press/index.html'                 => array(
+		'group' => 'pages',
+		'index' => 1,
+	),
+	'collections/all/no_purchase/index.html' => array(
+		'group' => 'templates',
+		'index' => 0,
+	),
+);
+$placement_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $cart_id => $placement_prepared ) ), array( $cart_id => $placement_mapped ), $placement_documents );
+$placed_by_path     = is_array( $placement_bindings ) ? array_column( $placement_bindings, 'replacement_block_markup', 'source_path' ) : array();
+$assert( 3 === count( $placed_by_path ), 'page-cart-and-both-inline-drawers-bind', (string) wp_json_encode( $placement_bindings ) );
+$assert( str_starts_with( (string) ( $placed_by_path['cart.html'] ?? '' ), '<!-- wp:woocommerce/cart -->' ), 'unplaced-cart-page-view-keeps-the-full-cart-block', (string) ( $placed_by_path['cart.html'] ?? '' ) );
+$assert( '<!-- wp:woocommerce/mini-cart /-->' === ( $placed_by_path['pages/press/index.html'] ?? '' ), 'site-chrome-drawer-in-page-content-becomes-the-mini-cart', (string) ( $placed_by_path['pages/press/index.html'] ?? '' ) );
+$assert( '<!-- wp:woocommerce/mini-cart /-->' === ( $placed_by_path['collections/all/no_purchase/index.html'] ?? '' ), 'site-chrome-drawer-in-a-route-template-becomes-the-mini-cart', (string) ( $placed_by_path['collections/all/no_purchase/index.html'] ?? '' ) );
+$checkouts = Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( 'shop', 'checkouts' );
+$assert( ! isset( $checkouts['shared_surface_binding_callback'] ), 'checkout-view-has-no-chrome-variant' );
+
 // --- 4. The validator accepts only canonical commerce_cart anchors.
 $wrong_role = $cart;
 $wrong_role['bindings'][0]['role'] = 'commerce_collection';
-$rejected = Static_Site_Importer_Entity_Materializer_Registry::validate_carts_manifest( array( 'carts' => array( $wrong_role, $cart ) ) );
+$rejected = Static_Site_Importer_Commerce_Manifest_Validator::validate_carts_manifest( array( 'carts' => array( $wrong_role, $cart ) ) );
 $assert( 1 === count( $rejected['carts'] ) && '$.carts[0]' === ( $rejected['errors'][0]['path'] ?? '' ), 'validator-rejects-a-non-cart-anchor-row', (string) wp_json_encode( $rejected ) );
 $unanchored = $cart;
 unset( $unanchored['bindings'] );
-$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::validate_carts_manifest( array( 'carts' => array( $unanchored ) ) )['carts'], 'validator-rejects-a-cart-without-an-anchor' );
+$assert( array() === Static_Site_Importer_Commerce_Manifest_Validator::validate_carts_manifest( array( 'carts' => array( $unanchored ) ) )['carts'], 'validator-rejects-a-cart-without-an-anchor' );
 
 // --- 5. A shop provider with no cart adapter leaves the optional cart as a warning.
-$GLOBALS['ssi_test_filters']['static_site_importer_entity_materializers'][] = static function ( array $adapters ): array {
+add_filter( 'static_site_importer_entity_materializers', static function ( array $adapters ): array {
 	$alternate                         = $adapters['woocommerce_simple_product'];
 	$alternate['id']                   = 'alternate_shop_products';
 	$alternate['provider']             = 'alternate-shop';
-	$alternate['rollback_contract_id'] = 'static-site-importer/alternate-shop-rollback/v1';
 	$adapters[ $alternate['id'] ]      = $alternate;
 	return $adapters;
-};
-$GLOBALS['ssi_test_filters']['ssi_shop_plugin'][] = static fn(): string => 'alternate-shop';
+} );
+add_filter( 'ssi_shop_plugin', static fn(): string => 'alternate-shop' );
 $alternate_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $plan, array() );
 $assert( 'alternate_shop_products' === ( Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( 'shop' )['id'] ?? '' ), 'alternate-provider-serves-the-shop-capability' );
 $assert( ! is_wp_error( $alternate_lifecycle ) && ! isset( $alternate_lifecycle['entities'][ $cart_id ] ), 'alternate-provider-does-not-plan-the-cart', is_wp_error( $alternate_lifecycle ) ? $alternate_lifecycle->get_error_message() : '' );

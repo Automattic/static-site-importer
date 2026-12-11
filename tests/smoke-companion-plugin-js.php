@@ -5,7 +5,7 @@
  * Proves that preserved custom JS rides the generated companion plugin
  * (scoped, enqueued from the plugin, theme-independent) and NOT the generated
  * theme. Producer ownership is covered by the released-producer integration
- * assertions in smoke-wordpress-site-plan-materializer.php.
+ * assertions in smoke-site-plan-materializer-templates.php.
  *
  * Run from the repository root:
  * php tests/smoke-companion-plugin-js.php
@@ -64,6 +64,7 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-companio
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+require_once __DIR__ . '/fixtures/integration-modules.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-report-diagnostics.php';
 
 $failures   = array();

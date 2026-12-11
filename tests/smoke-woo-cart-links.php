@@ -6,12 +6,11 @@
  */
 
 // phpcs:ignoreFile -- Standalone shop smoke harness with in-memory WordPress/Woo APIs.
-define( 'SSI_PLAN_HARNESS_ONLY', true );
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $core = require __DIR__ . '/fixtures/wordpress-core-root.php';
 require_once $core . '/wp-includes/utf8.php';
-foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php' ) as $file ) {
+foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php', 'block-template-utils.php' ) as $file ) {
 	if ( is_file( $core . '/wp-includes/' . $file ) ) {
 		require_once $core . '/wp-includes/' . $file;
 	}
@@ -130,7 +129,7 @@ $assert( str_contains( $front, 'cart-btn' ) && str_contains( $front, 'be-inline-
 $marker_block = array( 'attrs' => array( 'metadata' => array( Static_Site_Importer_Product_Grid_Runtime::CART_LINK_KEY => array( 'id' => str_repeat( 'a', 24 ) ) ) ) );
 $anchor = Static_Site_Importer_Product_Grid_Runtime::render_cart_link( '<a href="/old" class="cart-btn">Cart</a>', $marker_block );
 $assert( str_contains( $anchor, 'href="https://example.test/cart/"' ) && str_contains( $anchor, 'class="cart-btn"' ), 'Existing anchors keep their classes and get the cart URL.' );
-$without_woo = 'define("ABSPATH", ' . var_export( dirname( __DIR__ ) . '/', true ) . '); require ' . var_export( dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php', true ) . '; $result = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(' . var_export( array( 'runtime_declarations' => $cart_declarations ), true ) . ', array()); echo json_encode($result);';
+$without_woo = 'define("ABSPATH", ' . var_export( dirname( __DIR__ ) . '/', true ) . '); require ' . var_export( dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php', true ) . '; require ' . var_export( __DIR__ . '/fixtures/integration-modules.php', true ) . '; $result = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle(' . var_export( array( 'runtime_declarations' => $cart_declarations ), true ) . ', array()); echo json_encode($result);';
 exec( escapeshellarg( PHP_BINARY ) . ' -r ' . escapeshellarg( $without_woo ), $output, $exit );
 $optional = json_decode( implode( '', $output ), true );
 $assert( 0 === $exit && empty( $optional['entities'] ) && 'unsupported_optional_runtime_declaration' === ( $optional['diagnostics'][0]['code'] ?? '' ), 'Without WooCommerce the optional declaration is skipped exactly as before.' );

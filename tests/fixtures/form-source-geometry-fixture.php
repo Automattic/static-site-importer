@@ -146,6 +146,26 @@ namespace {
 				. '<div><button type="submit" class="btn">Send</button></div></form>',
 			'<div class="column">',
 		),
+		// Fields whose control sits in a relative frame with an absolutely
+		// placed leading icon, the caption outside that frame (#3203): the
+		// frame stays around the control alone, below the caption gap. Only
+		// the front end is held to the source here: the runtime moves the
+		// frame in Jetpack's render, and the editor canvas still shows the
+		// field inside the frame.
+		'decorated_control_frame' => array(
+			'*,::before,::after{box-sizing:border-box}.grid{display:grid;grid-template-columns:1fr;gap:16px}@media(min-width:640px){.grid{grid-template-columns:1fr 1fr}}'
+				. '.field{display:flex;flex-direction:column;gap:8px}.field label{font-size:14px}.wrap{position:relative;display:flex;align-items:center}'
+				. '.lead{position:absolute;left:14px;width:16px;height:16px;pointer-events:none}.wrap input{width:100%;padding:13px 16px 13px 40px;border:1px solid #ccc;background:#fff}'
+				. '.full{grid-column:1 / -1}.full textarea{width:100%;padding:12px}',
+			'<form><div class="grid">'
+				. '<div class="field"><label for="n">Name</label><div class="wrap"><img class="lead" alt="" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22/%3E%3C/svg%3E"><input id="n" name="n"></div></div>'
+				. '<div class="field"><label for="e">Email</label><div class="wrap"><img class="lead" alt="" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22/%3E%3C/svg%3E"><input id="e" name="e" type="email"></div></div>'
+				. '<div class="field"><label for="p">Phone</label><div class="wrap"><img class="lead" alt="" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%228%22/%3E%3C/svg%3E"><input id="p" name="p" type="tel"></div></div>'
+				. '<div class="field full"><label for="m">Message</label><textarea id="m" name="m" rows="3"></textarea></div>'
+				. '</div><button type="submit">Send</button></form>',
+			'',
+			false,
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.
@@ -166,7 +186,7 @@ namespace {
 		$source   = '<style>' . $base . $css . '</style><main>' . $wrap . $form_html . $close . '</main>';
 		$compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'contact.html', 'files' => array( 'contact.html' => $source ) ) )->toArray();
 		$fallback = $compiled['fallbacks'][0] ?? array();
-		$valid    = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
+		$valid    = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
 		$row      = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
 		if ( 'mapped' !== ( $row['status'] ?? null ) ) {
 			fwrite( STDERR, "source form {$name} did not map: " . wp_json_encode( array( 'status' => $row['status'] ?? null, 'reason' => $row['reason'] ?? null, 'losses' => $row['form_receipt_unaccepted_losses'] ?? null ) ) . "\n" );
@@ -184,7 +204,9 @@ namespace {
 			'blocks'     => $blocks,
 			'frontHtml'  => ssi_role_box_render_form( $blocks[0] ),
 			'outerWrap'  => $wrap,
-			'css'        => $writes['/theme/style.css'],
+			'editorParity' => (bool) ( $cases[ $name ][3] ?? true ),
+			// The frontend loads style.css before the scoped form overlay stylesheet.
+			'css'        => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ),
 			'editorCss'  => $writes['/theme/assets/css/editor-style.css'],
 		);
 	}

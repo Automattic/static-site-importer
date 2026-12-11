@@ -38,6 +38,26 @@ jobs:
           PLAYGROUND_FIXTURE_REPO: ${{ github.workspace }}/.playground-fixtures
           PLAYGROUND_EXPECT_RESPONSE_ARTIFACTS: not_retained
         run: npm run test:playground-inputs
+      # Daily run of the import loop's editor checks against a disposable
+      # WordPress (lab/import-loop/tests/editor-smoke.test.mjs): a Gutenberg
+      # release that breaks a check fails here. test.yml runs it on changes.
+      - uses: shivammathur/setup-php@v2
+        if: ${{ !cancelled() }}
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Import loop editor smoke
+        if: ${{ !cancelled() }}
+        env:
+          IMPORT_LOOP_EDITOR_SMOKE: require
+        # Every loop site is a Studio site, made with the loop's Studio CLI (studio.sh).
+        run: |
+          # Studio's trunk nightly (the standalone CLI every trunk build publishes), so a
+          # Studio change that breaks the loop fails here before it ships in a release.
+          # The Lab loop pins a released wp-studio (tools.sh).
+          mkdir -p .studio-cli/nightly
+          curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
+          IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/editor-smoke.test.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

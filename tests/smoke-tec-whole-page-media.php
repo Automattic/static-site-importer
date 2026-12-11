@@ -4,6 +4,7 @@ define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 define( 'OBJECT', 'OBJECT' );
 define( 'ARRAY_A', 'ARRAY_A' );
 class WP_Post {
+	public string $post_title = '';
 	public function __construct( public int $ID, public string $post_status, public string $post_content, public string $post_type = 'tribe_events' ) {}
 }
 class WP_Error {

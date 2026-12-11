@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { measurePresentation, evaluateEditorPresentation, presentationEvidencePassed, markRestingCanvas, measureSelectedPresentation } from '../lib/editor-presentation.mjs';
-import { compareVisualParityPngFiles } from '../lib/fixture-matrix/image-comparison.mjs';
+import { compareVisualParityPngFiles } from '../lab/fixture-matrix/image-comparison.mjs';
 import { captureAlignedRegion } from '../lib/aligned-region-capture.mjs';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
@@ -83,7 +83,8 @@ test('imported product image links fill source aspect-ratio boxes without affect
     const image = '<img width="256" height="340" alt="Product" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22256%22 height=%22340%22/%3E">';
     // Woo's native linked product-image structure; classes come from the import.
     const box = `<div class="wc-block-components-product-image ${fixture.imageClass}"><a href="/product/">${image}</a></div>`;
-    await page.setContent(`<style>${fixture.css}</style><article class="${fixture.cardClass}">${box}</article><aside>${box}</aside>`);
+    const nativeBox = box.replace(' ssi-item-template-card', '');
+    await page.setContent(`<style>${fixture.css}</style><article>${box}</article><aside>${nativeBox}</aside>`);
     await page.locator('img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
     const geometry = await page.locator('article .card-img').evaluate(box => {
       const rect = node => { const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };

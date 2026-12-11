@@ -50,11 +50,12 @@ namespace {
 			return $value instanceof WP_Error; }
 	}
 
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-woo-product-seeder.php';
-	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+	require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
+	require_once __DIR__ . '/fixtures/integration-modules.php';
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-finding-materializer.php';
 
 	$failures   = array();
@@ -137,7 +138,7 @@ namespace {
 			),
 			$slugs
 		);
-		$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+		$validated = Static_Site_Importer_Product_Manifest_Validator::validate(
 			array(
 				'schema_version' => 1,
 				'products'       => $products,
@@ -150,7 +151,7 @@ namespace {
 		}
 	}
 
-	$duplicate_products = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+	$duplicate_products = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -169,7 +170,7 @@ namespace {
 	);
 	$assert( ! empty( $duplicate_products['errors'] ), 'duplicate-product-slugs-reject-provider-result-ambiguity' );
 	// A price-on-request product declares its captured label instead of a price.
-	$unpriced = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+	$unpriced = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -197,7 +198,7 @@ namespace {
 	);
 	$assert( is_array( $row ) && 'Price on request' === ( $row['price_label'] ?? null ) && ! isset( $row['regular_price'] ), 'price-on-request-finding-becomes-a-manifest-row', wp_json_encode( $row ) );
 	// A producer's shopper-facing category and attribute values reach the seeder.
-	$described = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+	$described = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -243,7 +244,7 @@ namespace {
 		'product-attributes-survive-validation-with-a-value-label',
 		wp_json_encode( $described )
 	);
-	$malformed = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+	$malformed = Static_Site_Importer_Product_Manifest_Validator::validate(
 		array(
 			'schema_version' => 1,
 			'products'       => array(
@@ -265,7 +266,7 @@ namespace {
 		'https://example.com'          => '/products/plan',
 		'/shop/plan/'                  => '/shop/plan',
 	) as $url => $route ) {
-		$routed = Static_Site_Importer_Entity_Materializer_Registry::validate_woo_products_manifest(
+		$routed = Static_Site_Importer_Product_Manifest_Validator::validate(
 			array(
 				'schema_version' => 1,
 				'products'       => array(
@@ -280,7 +281,7 @@ namespace {
 		);
 		$assert( empty( $routed['errors'] ) && $route === ( $routed['products'][0]['source_route'] ?? null ), 'product-url-route:' . $url, wp_json_encode( $routed ) );
 	}
-	$duplicate_forms = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest(
+	$duplicate_forms = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest(
 		array(
 			'forms' => array(
 				array(
@@ -334,6 +335,29 @@ namespace {
 	$assert( array( 'before_pages' ) === $stage_calls && array( 'before_pages' ) === array_keys( $before_stage['reports'] ), 'Deferred providers cannot run before canonical page persistence.' );
 	$after_stage = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $staged, array( 'materialization_stage' => 'after_pages' ) );
 	$assert( array( 'before_pages', 'after_pages' ) === $stage_calls && array( 'after_pages' ) === array_keys( $after_stage['reports'] ), 'The committed stage runs only deferred providers and never replays early providers.' );
+	// A listing declared before the catalog still finds its products seeded.
+	$order_calls = array();
+	$ordered     = array( 'entities' => array() );
+	foreach ( array( 'product_listings', 'products', 'forms' ) as $collection ) {
+		$ordered['entities'][ $collection ] = array(
+			'required' => true,
+			'manifest' => array( $collection => array() ),
+			'adapter'  => array(
+				'provider'          => 'neutral-order-fixture',
+				'entity_collection' => $collection,
+				'materializer'      => static function () use ( $collection, &$order_calls ): array {
+					$order_calls[] = $collection;
+					return array(
+						'status'   => 'completed',
+						'counts'   => array(),
+						'entities' => array(),
+					);
+				},
+			),
+		);
+	}
+	Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $ordered, array() );
+	$assert( array( 'products', 'product_listings', 'forms' ) === $order_calls, 'The catalog seeds before the listings and grids that resolve its products.', implode( ',', $order_calls ) );
 	$bound_adapter   = array(
 		'provider'          => 'test-provider',
 		'entity_collection' => 'forms',
@@ -370,8 +394,57 @@ namespace {
 			),
 		),
 	);
-	$bound_result    = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $bound_lifecycle, array( 'seed_entities' => false ) );
+	$bound_result    = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $bound_lifecycle, array() );
 	$assert( 1 === $materializer_calls && 2 === ( $bound_result['reports']['forms']['counts']['mapped'] ?? 0 ), 'bound-entities-materialize-without-opt-in-seeding' );
+
+	// Every declared entity materializes, whether a page binds it, it is required, or neither.
+	// A provider failure fails the import only for an entity a page binds or that is required.
+	$declared_cases = array(
+		'unbound-non-required-declared-entity-materializes' => array( false, array(), 'completed', false ),
+		'bound-non-required-declared-entity-materializes'   => array( false, array( array( 'role' => 'form' ) ), 'completed', false ),
+		'unbound-required-declared-entity-materializes'     => array( true, array(), 'completed', false ),
+		'unbound-non-required-entity-error-is-reported-not-fatal' => array( false, array(), 'error', false ),
+		'unbound-non-required-entity-wp-error-is-reported-not-fatal' => array( false, array(), 'wp_error', false ),
+		'bound-entity-error-fails-the-import'               => array( false, array( array( 'role' => 'form' ) ), 'error', true ),
+		'required-entity-wp-error-fails-the-import'         => array( true, array(), 'wp_error', true ),
+	);
+	foreach ( $declared_cases as $case_name => list( $case_required, $case_bindings, $case_outcome, $case_fails ) ) {
+		$case_calls                   = 0;
+		$case_adapter                 = $bound_adapter;
+		$case_adapter['materializer'] = static function ( array $manifest ) use ( &$case_calls, $case_outcome ) {
+			++$case_calls;
+			if ( 'wp_error' === $case_outcome ) {
+				return new WP_Error( 'provider_unavailable', 'Provider unavailable.' );
+			}
+			$count = count( $manifest['forms'] ?? array() );
+			return array(
+				'status' => $case_outcome,
+				'counts' => 'completed' === $case_outcome ? array( 'created' => $count ) : array( 'error' => $count ),
+				'forms'  => $manifest['forms'] ?? array(),
+			);
+		};
+		$case_entity = array(
+			'source_path' => 'catalog.html',
+			'selector'    => 'form.declared',
+		);
+		if ( array() !== $case_bindings ) {
+			$case_entity['bindings'] = $case_bindings;
+		}
+		$case_result = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities(
+			array(
+				'entities' => array(
+					'forms' => array(
+						'adapter'  => $case_adapter,
+						'manifest' => array( 'forms' => array( $case_entity ) ),
+						'required' => $case_required,
+					),
+				),
+			),
+			array()
+		);
+		$case_status = (string) ( $case_result['reports']['forms']['status'] ?? '' );
+		$assert( 1 === $case_calls && $case_fails === ( null !== $case_result['error'] ) && ( 'wp_error' === $case_outcome ? 'error' : $case_outcome ) === $case_status, $case_name );
+	}
 
 	$event_materializer_calls = 0;
 	$event_adapter            = array(
@@ -431,7 +504,7 @@ namespace {
 			),
 		),
 	);
-	$event_result             = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $event_lifecycle, array( 'seed_entities' => false ) );
+	$event_result             = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $event_lifecycle, array() );
 	$assert( 1 === $event_materializer_calls && 2 === ( $event_result['reports']['events']['counts']['mapped'] ?? 0 ), 'adapter-declared-generic-collection-materializes-bound-entities' );
 	$assert( Static_Site_Importer_Entity_Materializer_Registry::page_ready_requires_final_hydration( $event_lifecycle, array() ), 'adapter-declared-generic-collection-requires-final-hydration-for-bindings' );
 	$event_block_bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $event_lifecycle, $event_result['reports'] );
@@ -542,6 +615,42 @@ namespace {
 	$incomplete_entity_resolution = $manifest_resolved;
 	$incomplete_entity_resolution['runtime_entity_resolution'][0]['entities'][1]['controls'] = array();
 	$assert( is_wp_error( Static_Site_Importer_Entity_Materializer_Registry::with_resolved_binding_manifests( $manifest_lifecycle, $incomplete_entity_resolution ) ), 'resolver-expanded-manifest-rejects-incomplete-expanded-entity-data' );
+	// Equal inline entities (a header's desktop and mobile cart links) keep their own resolved bindings.
+	$cart_id      = str_repeat( 'c', 64 );
+	$cart_binding = static fn( int $occurrence, string $href ): array => array(
+		'schema'              => 'generic/block-binding/v1',
+		'role'                => 'commerce_cart_link',
+		'source_path'         => 'wordpress-site-plan/shared/header#header',
+		'search_block_markup' => '<!-- wp:paragraph --><p><a href="' . $href . '">Cart</a></p><!-- /wp:paragraph -->',
+		'occurrence'          => $occurrence,
+	);
+	$cart_entity  = static fn( int $occurrence, string $href ): array => array(
+		'source_path' => 'wordpress-site-plan/shared/header#header',
+		'selector'    => 'header li.cart > a',
+		'bindings'    => array( $cart_binding( $occurrence, $href ) ),
+	);
+	$cart_lifecycle = array(
+		'entities' => array(
+			$cart_id => array(
+				'adapter'     => array( 'entity_collection' => 'cart_links' ),
+				'manifest'    => array( 'cart_links' => array( $cart_entity( 1, '{{token}}' ), $cart_entity( 2, '{{token}}' ) ) ),
+				'declaration' => array(),
+			),
+		),
+	);
+	$cart_resolved  = array(
+		'runtime_declarations' => array(
+			array(
+				'reconciliation_identity' => $cart_id,
+				'kind'                    => 'entity_collection',
+				'type'                    => 'cart_links',
+				'payload'                 => array( 'entities' => array( $cart_entity( 1, '/cart/' ), $cart_entity( 2, '/cart/' ) ) ),
+			),
+		),
+	);
+	$cart_expanded  = Static_Site_Importer_Entity_Materializer_Registry::with_resolved_binding_manifests( $cart_lifecycle, $cart_resolved );
+	$cart_rows      = is_wp_error( $cart_expanded ) ? array() : $cart_expanded['entities'][ $cart_id ]['manifest']['cart_links'];
+	$assert( array( 1, 2 ) === array_map( static fn( array $row ): int => $row['bindings'][0]['occurrence'], $cart_rows ) && str_contains( $cart_rows[0]['bindings'][0]['search_block_markup'], '/cart/' ), 'resolved-equal-inline-entities-keep-their-own-bindings' );
 	// --- Entity validators report per row, so the lifecycle keeps the valid rows -
 	$mixed_id         = str_repeat( 'c', 64 );
 	$mappable_control = array(

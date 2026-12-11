@@ -12,6 +12,7 @@ namespace Automattic\Jetpack\Forms\ContactForm {
 }
 
 namespace {
+	require_once __DIR__ . '/core-html-api-attribute-stubs.php';
 	if ( ! function_exists( 'wp_json_encode' ) ) {
 		function wp_json_encode( $value, int $flags = 0, int $depth = 512 ) {
 			return json_encode( $value, $flags, max( 1, $depth ) );
@@ -139,7 +140,7 @@ namespace {
 		class Grunion_Contact_Form {}
 	}
 	require_once dirname( __DIR__, 2 ) . '/vendor/autoload.php';
-	require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-form-seeder.php';
+	require_once dirname( __DIR__, 2 ) . '/includes/integrations/jetpack/module.php';
 	require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 	require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-stylesheet-materializer.php';
 }

@@ -14,13 +14,12 @@ function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
 			'provider' => 'fixture-provider',
 			'capability' => 'shop',
 			'entity_collection' => 'products',
-			'rollback_contract_id' => 'fixture/v1',
 			'materializer' => static fn( array $manifest ): array => array( 'products' => $manifest['products'], 'status' => 'completed' ),
 		);
 	}
 	return $value;
 }
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-form-seeder.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-form-seeder.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-quality-gates.php';
 
@@ -76,7 +75,7 @@ foreach ( $without_html['quality']['fallbacks'] as &$finding ) {
 }
 unset( $finding );
 $assert( array( 'form.contact' ) === array_column( Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $entities, $without_html ), 'selector' ), 'Intent recovery does not depend on HTML' );
-$validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $fixture ) );
+$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $fixture ) );
 $assert( array( 'form.contact' ) === array_column( $validated['forms'], 'selector' ), 'Direct manifests also exclude cart and sort' );
 // The released commerce target selects the shop, not the form provider.
 $shop = Static_Site_Importer_Entity_Materializer_Registry::adapter_for_capability( $fixture[0]['materialization_target']['capability'] );
@@ -88,14 +87,14 @@ $assert( Static_Site_Importer_Quality_Gates::is_form_fallback_diagnostic( $fixtu
 $assert( ! Static_Site_Importer_Quality_Gates::is_form_fallback_diagnostic( $fixture[1] ), 'Sort never receives a form loss decision' );
 $legacy = $fixture[2];
 unset( $legacy['form_intent'] );
-$assert( 1 === count( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $legacy ) ) )['forms'] ), 'Absent intent retains provider behavior' );
+$assert( 1 === count( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $legacy ) ) )['forms'] ), 'Absent intent retains provider behavior' );
 $assert( Static_Site_Importer_Quality_Gates::is_form_fallback_diagnostic( $legacy ), 'Absent intent retains gate behavior' );
 foreach ( array( 'search', 'login', 'filter_sort' ) as $intent ) {
 	$row = array_merge( $fixture[2], array( 'form_intent' => $intent ) );
-	$assert( array() === Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $row ) ) )['forms'], $intent . ' is preserved, not converted to a contact form' );
+	$assert( array() === Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $row ) ) )['forms'], $intent . ' is preserved, not converted to a contact form' );
 }
 $row = array_merge( $fixture[2], array( 'form_intent' => 'newsletter' ) );
-$assert( 1 === count( Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => array( $row ) ) )['forms'] ), 'Newsletter retains provider behavior' );
+$assert( 1 === count( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $row ) ) )['forms'] ), 'Newsletter retains provider behavior' );
 // #2428: unknown POST forms need contact evidence, not merely mappable choices.
 $unknown_forms = array(
 	array(
@@ -120,7 +119,7 @@ $unknown_forms = array(
 $unknown_plan = array( 'quality' => array( 'fallbacks' => $unknown_forms ) );
 $assert( 'runtime' === Static_Site_Importer_Form_Fallback_Contract::route( $unknown_forms[0] ), 'Unknown choice-only POST retains the preserved runtime route' );
 $assert( array( 'form.message' ) === array_column( Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $unknown_forms, $unknown_plan ), 'selector' ), 'Only unknown POST with contact evidence reaches the provider' );
-$unknown_validated = Static_Site_Importer_Entity_Materializer_Registry::validate_forms_manifest( array( 'forms' => $unknown_forms ) );
+$unknown_validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $unknown_forms ) );
 $assert( array( 'form.message' ) === array_column( $unknown_validated['forms'], 'selector' ), 'Direct validation excludes unknown choices but keeps name/email/message' );
 $assert( Static_Site_Importer_Quality_Gates::is_form_fallback_diagnostic( $unknown_forms[0] ) && Static_Site_Importer_Quality_Gates::is_form_fallback_diagnostic( $unknown_forms[1] ), 'Unknown choices remain tracked fallbacks without a contact-provider route' );
 $unknown_report = Static_Site_Importer_Import_Report::from_array(

@@ -407,7 +407,7 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 						$state['rollback']['existing_theme_runtime_directories'][ $parent ] = $parent;
 						$parent = dirname( $parent );
 					}
-					Static_Site_Importer_Site_Plan_Persistence::journal_file( $state, $projection['host']['dir'] . '/' . $write['target_path'] );
+					Static_Site_Importer_Persistence_Journal::journal_file( $state, $projection['host']['dir'] . '/' . $write['target_path'] );
 					$result = Static_Site_Importer_Site_Plan_Persistence::write_file( $projection['host']['dir'], $write );
 					if ( is_wp_error( $result ) ) {
 						return Static_Site_Importer_Site_Plan_Persistence::failed_receipt_from_error( $state, $result );
@@ -432,7 +432,7 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 					);
 				}
 				if ( $projection['writes'] ) {
-					Static_Site_Importer_Site_Plan_Persistence::journal_option( $state, 'ssi_runtime_fold_' . $id );
+					Static_Site_Importer_Persistence_Journal::journal_option( $state, 'ssi_runtime_fold_' . $id );
 					update_option( 'ssi_runtime_fold_' . $id, $ownership );
 				}
 			}
@@ -459,8 +459,8 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 			$align                             = '' !== $template ? '"align":"full",' : '';
 			$align_class                       = '' !== $template ? 'alignfull ' : '';
 			$page['materialized_block_markup'] = '<!-- wp:group {' . $align . '"className":"' . $class . '","layout":{"type":"default"}} --><div class="wp-block-group ' . $align_class . $class . '">' . $markup . '</div><!-- /wp:group -->';
-			Static_Site_Importer_Site_Plan_Persistence::journal_post( $state, $page );
-			$post = Static_Site_Importer_Site_Plan_Persistence::materialize_page( $page, $state['source_ids'], (string) ( $state['args']['import_run_id'] ?? '' ) );
+			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
+			$post = Static_Site_Importer_Site_Plan_Persistence::materialize_page( $page, $state['source_ids'], (string) ( $state['args']['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
 				return Static_Site_Importer_Site_Plan_Persistence::failed_receipt_from_error( $state, $post );
 			}
@@ -491,6 +491,9 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 				'id'          => $post,
 				'source_path' => $page['source_path'],
 			);
+		}
+		if ( ! Static_Site_Importer_Site_Plan_Persistence::serve_post_source_routes( $state ) ) {
+			return Static_Site_Importer_Site_Plan_Persistence::failed_receipt( $state, 'post_source_routes_not_applied' );
 		}
 		$links = Static_Site_Importer_Site_Plan_Persistence::rewrite_materialized_route_links( $state );
 		if ( is_wp_error( $links ) ) {

@@ -1,30 +1,20 @@
 <?php
 /**
- * Field presentation helpers for readable Jetpack forms.
+ * Portable form presentation facts.
  *
  * @package StaticSiteImporter
  */
 
-if ( ! defined( 'ABSPATH' ) ) {
-	exit;
+defined( 'ABSPATH' ) || exit;
+
+if ( ! class_exists( 'Static_Site_Importer_Form_Fallback_Contract' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-form-fallback-contract.php';
 }
 
-if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Overlay' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-presentation-overlay.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Form_Field_Markup' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-field-markup.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Form_Textarea_Rows' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-textarea-rows.php';
-}
-if ( ! class_exists( 'Static_Site_Importer_Form_Presentation_Descriptor' ) ) {
-	require_once __DIR__ . '/class-static-site-importer-form-presentation-descriptor.php';
+if ( ! class_exists( 'Static_Site_Importer_Capture_Evidence' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-capture-evidence.php';
 }
 
-/**
- * Resolves source field visibility, scope and presentation destinations.
- */
 final class Static_Site_Importer_Form_Presentation {
 	/**
 	 * The four physical inset sides.
@@ -77,7 +67,9 @@ final class Static_Site_Importer_Form_Presentation {
 				if ( ! is_array( $row ) || ! in_array( $box[ $fact ], is_array( $row['properties'] ?? null ) ? $row['properties'] : array(), true ) ) {
 					continue;
 				}
-				$parts     = preg_split( '/\s*[\s>+~]\s*/', trim( (string) ( $row['selector'] ?? '' ) ) );
+				// A device-document gate scopes the rule to its document, not to
+				// an ancestor of the subject.
+				$parts     = preg_split( '/\s*[\s>+~]\s*/', Static_Site_Importer_Capture_Evidence::without_device_document_gate( (string) ( $row['selector'] ?? '' ) ) );
 				$rightmost = false === $parts ? '' : (string) end( $parts );
 				if ( ( $subject_only && ( false === $parts || count( $parts ) !== 1 || ! str_starts_with( $rightmost, '.' ) ) ) || null !== ( $row['condition'] ?? null ) || ! preg_match( '/^(?:[a-z][a-z0-9-]*)?((?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/D', $rightmost, $compound ) || array_diff( explode( '.', ltrim( $compound[1], '.' ) ), $class_tokens ) ) {
 					$owners = -1;
@@ -169,35 +161,6 @@ final class Static_Site_Importer_Form_Presentation {
 		return 'hidden' !== $type;
 	}
 
-	/**
-	 * Collapse each field's inactive provider error. Jetpack renders it as a
-	 * zero-height flex item, which still takes a gap slot in a flex field box.
-	 *
-	 * @param array<string,mixed> $overlay Compiled provider overlay.
-	 * @param string              $scope   Provider form scope.
-	 * @return array<string,mixed>
-	 */
-	public static function collapse_inactive_field_errors( array $overlay, string $scope ): array {
-		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $scope ) ) {
-			return $overlay;
-		}
-		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope ) );
-		$overlay['css']     = $overlay['overlay']['css'];
-		return $overlay;
-	}
-
-	/**
-	 * Inactive field errors take no space, and a placeholder without an
-	 * authored colour keeps the browser default over the provider's `inherit`.
-	 * Labels the provider renders, and classless labels its bold default
-	 * would capture, inherit source weight instead; authored node weights
-	 * keep their higher specificity. Source labels with their own classes
-	 * stay with the source cascade, whose class rules already follow the
-	 * provider stylesheet.
-	 */
-	private static function provider_base_rules( string $scope ): array {
-		return array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit}' );
-	}
 
 	/**
 	 * Leave class-owned submit colours with the source stylesheet. Its rules
@@ -241,20 +204,116 @@ final class Static_Site_Importer_Form_Presentation {
 		return $graph;
 	}
 
-	/** Stable generated classes are provider hooks, never source presentation hooks. */
-	public static function layout_scope( array $form ): string {
-		if ( is_string( $form['layout_scope'] ?? null ) && 1 === preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $form['layout_scope'] ) ) {
-			return $form['layout_scope'];
+	/**
+	 * The text colour a provider block can own natively for one presentation role.
+	 *
+	 * The editor's colour control only reaches the front end when the block
+	 * saves the colour itself; an overlay literal at scope specificity makes the
+	 * control a no-op. A colour moves onto the block only when the overlay would
+	 * have stated one plain value unconditionally: every source fact for it is
+	 * unconditional, no responsive variant restates it, and no interaction
+	 * state rule addresses the role's own source classes, since a saved inline
+	 * colour would outrank that state's paint. Anything else stays CSS.
+	 *
+	 * @param array<string,mixed> $graph   Presentation graph.
+	 * @param int                 $index   Control index.
+	 * @param string              $role    Presentation role (`label` or `control`).
+	 * @param array<int,string>   $tokens  Source class tokens the role's element carries.
+	 * @return string|null Lowercase hex colour, or null when the colour stays CSS.
+	 * @internal
+	 */
+	public static function native_text_color( array $graph, int $index, string $role, array $tokens ): ?string {
+		$row = null;
+		foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $candidate ) {
+			if ( is_array( $candidate ) && ( $candidate['index'] ?? null ) === $index ) {
+				$row = is_array( $candidate[ $role ] ?? null ) ? $candidate[ $role ] : null;
+				break;
+			}
 		}
-		$identity = $form['fallback_identity'] ?? '';
-		if ( is_string( $identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $identity ) ) {
-			return 'ssi-form-' . substr( $identity, 0, 12 );
+		$color = self::hex_color( $row['styles']['color'] ?? null );
+		if ( null === $color ) {
+			return null;
 		}
-		return 'ssi-form-' . substr( hash( 'sha256', (string) ( $form['source_path'] ?? '' ) . "\n" . (string) ( $form['selector'] ?? '' ) ), 0, 12 );
+		foreach ( is_array( $row['provenance'] ?? null ) ? $row['provenance'] : array() as $fact ) {
+			if ( is_array( $fact ) && in_array( 'color', (array) ( $fact['properties'] ?? array() ), true ) && null !== ( $fact['condition'] ?? null ) ) {
+				return null;
+			}
+		}
+		foreach ( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array() as $variant ) {
+			if ( is_array( $variant ) && ( $variant['index'] ?? null ) === $index && ( $variant['role'] ?? null ) === $role && array_key_exists( 'color', is_array( $variant['style_patch'] ?? null ) ? $variant['style_patch'] : array() ) ) {
+				return null;
+			}
+		}
+		$tokens = array_values( array_filter( $tokens, static fn( string $token ): bool => '' !== $token ) );
+		foreach ( is_array( $graph['diagnostics'] ?? null ) ? $graph['diagnostics'] : array() as $diagnostic ) {
+			if ( ! is_string( $diagnostic ) || ! preg_match( '/:(?:hover|focus|focus-within|focus-visible|active)\b/', $diagnostic ) ) {
+				continue;
+			}
+			foreach ( $tokens as $token ) {
+				if ( preg_match( '/\.' . preg_quote( $token, '/' ) . '(?![\w-])/', $diagnostic ) ) {
+					return null;
+				}
+			}
+		}
+		return $color;
 	}
 
+	/**
+	 * The presentation graph without the text colour of the roles a provider
+	 * block now owns natively (see native_text_color()).
+	 *
+	 * @param array<string,mixed>      $graph  Presentation graph.
+	 * @param array<int,array<string>> $native Roles per control index whose colour is native.
+	 * @return array<string,mixed>
+	 * @internal
+	 */
+	public static function without_native_text_colors( array $graph, array $native ): array {
+		foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $offset => $row ) {
+			foreach ( $native[ $row['index'] ?? -1 ] ?? array() as $role ) {
+				unset( $graph['controls'][ $offset ][ $role ]['styles']['color'] );
+			}
+		}
+		return $graph;
+	}
+
+	/** A plain opaque CSS colour as lowercase hex, or null. */
+	private static function hex_color( mixed $value ): ?string {
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$value = strtolower( trim( $value ) );
+		if ( preg_match( '/^#([0-9a-f]{3}|[0-9a-f]{6})$/D', $value, $hex ) ) {
+			return 3 === strlen( $hex[1] ) ? '#' . $hex[1][0] . $hex[1][0] . $hex[1][1] . $hex[1][1] . $hex[1][2] . $hex[1][2] : $value;
+		}
+		if ( ! preg_match( '/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(1|1\.0+)\s*)?\)$/D', $value, $rgb ) ) {
+			return null;
+		}
+		$channels = array( (int) $rgb[1], (int) $rgb[2], (int) $rgb[3] );
+		if ( max( $channels ) > 255 ) {
+			return null;
+		}
+		return vsprintf( '#%02x%02x%02x', $channels );
+	}
+
+	/** Return the allocated scope, or a provisional scope for fingerprinting. */
+	public static function layout_scope( array $form ): string {
+		$scope = $form['layout_scope'] ?? null;
+		return is_string( $scope ) && preg_match( '/^' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . '$/D', $scope ) ? $scope : 'ssi-form-contact--0';
+	}
+
+	/** Name provider hooks by role and source position within the form scope. */
 	public static function layout_node_class( string $scope, string $node ): string {
-		return 'ssi-node-' . substr( hash( 'sha256', $scope . "\n" . $node ), 0, 12 );
+		// Preserve hooks for callers compiling an existing legacy scope.
+		if ( preg_match( '/^ssi-form-[a-f0-9]{12}$/D', $scope ) ) {
+			return 'ssi-node-' . substr( hash( 'sha256', $scope . "\n" . $node ), 0, 12 );
+		}
+		// Keep the form's identity in the hook as well as in the ancestor selector.
+		// The same field index in a different form is not the same CSS destination.
+		$prefix = 'ssi-form__' . str_replace( '--', '_', substr( $scope, strlen( 'ssi-form-' ) ) ) . '__';
+		if ( preg_match( '/^presentation-([0-9]+)-([a-z]+)(?:-([a-z]+))?$/D', $node, $parts ) ) {
+			return $prefix . $parts[2] . '-' . $parts[1] . ( isset( $parts[3] ) ? '--' . $parts[3] : '' );
+		}
+		return $prefix . ( str_starts_with( $node, 'control-' ) ? 'field-' . substr( $node, 8 ) : $node );
 	}
 
 	/**
@@ -363,40 +422,5 @@ final class Static_Site_Importer_Form_Presentation {
 	 */
 	public static function control_type( mixed $control, bool $tag_fallback = true ): string {
 		return strtolower( trim( (string) ( $control['type'] ?? ( $tag_fallback ? $control['tag'] ?? '' : '' ) ) ) );
-	}
-
-	public static function provider_layout_target_map( array $form, string $scope, array $presentation_descriptors ): array {
-		$selector_scope       = '.' . $scope;
-		$targets              = array();
-		$presentation_targets = array();
-		foreach ( $presentation_descriptors as $index => $descriptor ) {
-			if ( ! $descriptor['has_presentation'] ) {
-				continue;
-			}
-			$target          = array(
-				'index'        => $index,
-				'destinations' => $descriptor['destinations'],
-			);
-			$offscreen_label = Static_Site_Importer_Form_Presentation_Descriptor::source_label_moved_off_screen( $form, (int) $index );
-			foreach ( $target['destinations'] as &$destination ) {
-				unset( $destination['class'] );
-				// A label the source moves off-screen keeps its accessible name
-				// only while it is out of flow. Its offsets alone would shift a
-				// visible caption, so the label destination carries the position
-				// too.
-				if ( $offscreen_label && 'label' === ( $destination['part'] ?? null ) && ! in_array( 'position', $destination['properties'], true ) ) {
-					$destination['properties'][] = 'position';
-				}
-			}
-			unset( $destination );
-			$presentation_targets[] = $target;
-		}
-		return array(
-			'schema'               => Static_Site_Importer_Form_Presentation_Overlay::MAP_SCHEMA,
-			'provider'             => Static_Site_Importer_Form_Seeder::PROVIDER_ID,
-			'scope'                => $selector_scope,
-			'targets'              => $targets,
-			'presentation_targets' => $presentation_targets,
-		);
 	}
 }

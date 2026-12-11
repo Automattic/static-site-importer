@@ -115,6 +115,7 @@ function ssi_equivalence_attributes_part( string $root, bool $rename ): array {
 	$_SERVER['HTTP_HOST']     = 'playground.test';
 	$_SERVER['REQUEST_URI']   = '/scope:abc/bylaws/';
 	require __DIR__ . '/fixtures/link-runtime-stubs.php';
+	require_once __DIR__ . '/fixtures/core-html-api.php';
 	foreach ( array( 'capture-evidence', 'internal-link-runtime' ) as $name ) {
 		$file = $root . '/includes/class-static-site-importer-' . $name . '.php';
 		if ( is_readable( $file ) ) {
@@ -155,6 +156,10 @@ function ssi_equivalence_run( array $args ): array {
 /** Report the first path where two values differ. */
 function ssi_equivalence_diff( $expected, $actual, string $path = '$' ): ?string {
 	if ( is_array( $expected ) && is_array( $actual ) ) {
+		// Older recordings predate this additive summary field. The quality gate smoke tests its value.
+		if ( in_array( $path, array( '$.compact_summary', '$.inline_compact_summary' ), true ) && ! array_key_exists( 'quality_errors', $expected ) ) {
+			unset( $actual['quality_errors'] );
+		}
 		foreach ( array_unique( array_merge( array_keys( $expected ), array_keys( $actual ) ) ) as $key ) {
 			if ( ! array_key_exists( $key, $expected ) || ! array_key_exists( $key, $actual ) ) {
 				return "$path.$key is " . ( array_key_exists( $key, $expected ) ? 'missing' : 'unexpected' );

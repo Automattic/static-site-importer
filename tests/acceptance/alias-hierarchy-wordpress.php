@@ -92,28 +92,16 @@ $synthetic['source']['files'] = array(
 		'content' => '<html><head><title>Child</title></head><body><p>Captured child without a captured parent</p></body></html>',
 	),
 );
-$synthetic_checks             = static function ( array $result, string $phase ) use ( $assert ): array {
+$synthetic_checks             = static function ( array $result, string $phase ) use ( $assert ): int {
 	$assert( ! empty( $result['success'] ), $phase . ' synthetic parent import must complete: ' . wp_json_encode( $result['error'] ?? array() ) );
-	$parent = get_page_by_path( 'parent', OBJECT, 'page' );
-	$child  = get_page_by_path( 'parent/child', OBJECT, 'page' );
-	$assert( $parent instanceof WP_Post && 'draft' === $parent->post_status, $phase . ': a synthetic parent no source document backs is a draft.' );
-	$assert( $child instanceof WP_Post && 'publish' === $child->post_status && (int) $child->post_parent === (int) $parent->ID, $phase . ': the published child keeps its native draft parent.' );
-	$assert( url_to_postid( home_url( '/parent/child/' ) ) === (int) $child->ID && home_url( '/parent/child/' ) === get_permalink( $child ), $phase . ': /parent/child/ resolves to the published child.' );
-	$public = new WP_Query( array(
-		'pagename'    => 'parent',
-		'post_status' => 'publish',
-	) );
-	$assert( ! in_array( (int) $parent->ID, wp_list_pluck( $public->posts, 'ID' ), true ), $phase . ': /parent/ is not publicly served.' );
-	return array( (int) $parent->ID, (int) $child->ID );
+	$child = get_page_by_path( 'child', OBJECT, 'page' );
+	$assert( null === get_page_by_path( 'parent', OBJECT, 'page' ), $phase . ': a synthetic parent no source document backs is not materialized.' );
+	$assert( $child instanceof WP_Post && 'publish' === $child->post_status && 0 === (int) $child->post_parent, $phase . ': the published child is a top-level page.' );
+	$assert( '/parent/child' === ( get_option( 'static_site_importer_post_routes' )[ $child->ID ] ?? null ), $phase . ': the child keeps its /parent/child/ source route.' );
+	return (int) $child->ID;
 };
-$synthetic_ids                = $synthetic_checks( $import( $synthetic ), 'Import' );
-$assert( $synthetic_ids === $synthetic_checks( $import( $synthetic ), 'Reimport' ), 'Reimport keeps the same draft parent and published child.' );
-wp_update_post( array(
-	'ID'          => $synthetic_ids[0],
-	'post_status' => 'publish',
-) );
-$owner_published = $import( $synthetic );
-$assert( ! empty( $owner_published['success'] ) && 'publish' === get_post_status( $synthetic_ids[0] ), 'Reimport never demotes a synthetic parent the owner published.' );
+$synthetic_id                 = $synthetic_checks( $import( $synthetic ), 'Import' );
+$assert( $synthetic_id === $synthetic_checks( $import( $synthetic ), 'Reimport' ), 'Reimport keeps the same published child.' );
 
 $protected = wp_insert_post( array(
 	'post_type'    => 'page',
@@ -128,7 +116,7 @@ $shadow    = wp_insert_post( array(
 	'post_name'   => 'protected',
 	'post_title'  => 'Draft same slug',
 ), true );
-$assert( (int) Static_Site_Importer_Redirection_Materializer::published_route_owner( '/protected' )->ID === (int) $protected, 'Draft same-slug content never conceals a genuine published route owner.' );
+$assert( (int) Static_Site_Importer_Route_Occupant::published_route_owner( '/protected' )->ID === (int) $protected, 'Draft same-slug content never conceals a genuine published route owner.' );
 $blocked                                  = $request;
 $blocked['slug']                          = 'alias-protected-neutral';
 $blocked['overwrite']                     = true;
@@ -159,7 +147,7 @@ $before   = array(
 	'theme'         => get_stylesheet(),
 	'front'         => get_option( 'page_on_front' ),
 );
-$failed   = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $plan, array(
+$failed   = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array(
 	'slug'                           => 'alias-hierarchy-neutral',
 	'overwrite'                      => true,
 	'activate'                       => true,
@@ -194,8 +182,8 @@ $tilde['source']['files'] = $tilde_files;
 $tilde_result             = $import( $tilde );
 $about                    = get_page_by_path( 'about', OBJECT, 'page' );
 $assert( ! empty( $tilde_result['success'] ), 'A tilde route beside its sanitized twin imports: ' . wp_json_encode( $tilde_result['error'] ?? array() ) );
-$assert( $about instanceof WP_Post && (int) Static_Site_Importer_Redirection_Materializer::published_route_owner( '/about' )->ID === (int) $about->ID, 'The page whose URI is /about still owns /about.' );
-$assert( null === Static_Site_Importer_Redirection_Materializer::published_route_owner( '/~about' ), 'No page owns /~about merely by sanitizing to it.' );
+$assert( $about instanceof WP_Post && (int) Static_Site_Importer_Route_Occupant::published_route_owner( '/about' )->ID === (int) $about->ID, 'The page whose URI is /about still owns /about.' );
+$assert( null === Static_Site_Importer_Route_Occupant::published_route_owner( '/~about' ), 'No page owns /~about merely by sanitizing to it.' );
 echo wp_json_encode( array(
 	'status'            => 'passed',
 	'parent_id'         => $parent->ID,

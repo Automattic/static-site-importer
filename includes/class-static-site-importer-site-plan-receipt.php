@@ -18,7 +18,9 @@ if ( ! class_exists( 'Static_Site_Importer_Public_Error_Projection' ) ) {
 
 /** Projects stable materialization receipts without performing writes. */
 final class Static_Site_Importer_Site_Plan_Receipt {
-	private const BLOCK_PROVENANCE_LIMIT = 50;
+	public const RECEIPT_SCHEMA           = 'static-site-importer/materialization-receipt/v2';
+	public const ENTITY_ROLLBACK_CONTRACT = 'static-site-importer/entity-rollback/v1';
+	private const BLOCK_PROVENANCE_LIMIT  = 50;
 
 	/** Public source-resource to destination mapping, including reused attachments. */
 	private static function image_assets( array $state ): array {
@@ -58,7 +60,7 @@ final class Static_Site_Importer_Site_Plan_Receipt {
 	public static function with_error_diagnostics( array $state, WP_Error $error ): array {
 		$state['diagnostics'][]  = array( 'reason_code' => $error->get_error_code() );
 		$state['failure_reason'] = $error->get_error_code();
-		if ( 'post_conflict' === $error->get_error_code() ) {
+		if ( in_array( $error->get_error_code(), array( 'post_conflict', 'theme_ownership_conflict' ), true ) ) {
 			$state['failure_message'] = $error->get_error_message();
 		}
 		$data = $error->get_error_data();
@@ -118,7 +120,8 @@ final class Static_Site_Importer_Site_Plan_Receipt {
 		}
 		$receipt = array(
 			'media'                     => $state['deferred_media'] ?? array(),
-			'schema'                    => Static_Site_Importer_WordPress_Site_Plan_Materializer::RECEIPT_SCHEMA,
+			'schema'                    => self::RECEIPT_SCHEMA,
+			'rollback_contract'         => self::ENTITY_ROLLBACK_CONTRACT,
 			'status'                    => $status,
 			'plan_identity'             => $state['plan_identity'],
 			'receipt_instance_id'       => self::valid_receipt_instance_id( $state['receipt_instance_id'] ?? null ) ? $state['receipt_instance_id'] : self::receipt_instance_id(),

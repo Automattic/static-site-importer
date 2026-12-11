@@ -93,7 +93,7 @@ jobs:
           ARTIFACT_ROOT="$RUN_DIR/evidence"
           mkdir -p "$ARTIFACT_ROOT" "$RUN_DIR/homeboy-shared-state"
           FIXTURE_TREE_SHA=$(git -C blocks-engine rev-parse "${BLOCKS_ENGINE_SHA}:fixtures/solved")
-          SOLVED_FIXTURE_IDS=$(node static-site-importer/tools/list-solved-fixture-ids.mjs "$GITHUB_WORKSPACE/blocks-engine/fixtures")
+          SOLVED_FIXTURE_IDS=$(node static-site-importer/lab/solved-site/list-solved-fixture-ids.mjs "$GITHUB_WORKSPACE/blocks-engine/fixtures")
           SOLVED_FIXTURE_COUNT=$(printf '%s' "$SOLVED_FIXTURE_IDS" | awk -F, '{print NF}')
           {
             echo "RUN_ID=$RUN_ID"
@@ -160,7 +160,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
-          import { buildFixtureMatrixRecipe } from './lib/fixture-matrix/steps/recipe-builder.mjs';
+          import { buildFixtureMatrixRecipe } from './lab/fixture-matrix/steps/recipe-builder.mjs';
 
           const recipe = buildFixtureMatrixRecipe({
             matrix: { id: 'solved-site-contract', fixtures: [{ id: 'solved-site', label: 'solved-site', directory: '/fixtures/solved-site', entrypoint: 'index.html' }] },
@@ -192,7 +192,7 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          node tools/run-fixture-matrix.mjs \
+          node lab/fixture-matrix/run-fixture-matrix.mjs \
             --solved-only \
             --local \
             --static-site-importer "$GITHUB_WORKSPACE/static-site-importer" \
@@ -228,7 +228,7 @@ jobs:
           mapfile -t registries < <(find "$ARTIFACT_ROOT" -name '*gutenberg-incompatibility-registry.json' -type f)
           test "${#matrix_results[@]}" -eq 1
           test "${#registries[@]}" -eq 1
-          node tools/verify-solved-site-promotion.mjs \
+          node lab/solved-site/verify-solved-site-promotion.mjs \
             --matrix-result "${matrix_results[0]}" \
             --registry "${registries[0]}" \
             --runtime-inputs "$ARTIFACT_ROOT/runtime-inputs.json" \

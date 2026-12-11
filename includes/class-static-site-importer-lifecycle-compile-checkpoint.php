@@ -3,6 +3,9 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+if ( ! class_exists( 'Static_Site_Importer_Json_Hash' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-json-hash.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Artifact_Run_Workspace' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-artifact-run.php';
 }
@@ -210,12 +213,6 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 		if ( wp_mkdir_p( $root ) ) {
 			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $root );
 		}
-		// Sites upgraded from a release that stored checkpoints in the media
-		// library keep their expiry sweep until that tree drains.
-		$legacy = Static_Site_Importer_Run_Storage::legacy_uploads_root() . '/lifecycle-checkpoints';
-		if ( $legacy !== $root && is_dir( $legacy ) ) {
-			Static_Site_Importer_Artifact_Run_Workspace::purge_expired_in( $legacy );
-		}
 	}
 
 	public static function current_owner(): string {
@@ -251,7 +248,7 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 	}
 
 	private static function binding( array $artifact, array $args, string $owner ): array {
-		unset( $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['plan_checkpoint'], $args['retain_compile_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['report'], $args['failed_plan_report_destination'], $args['failed_plan_artifact_prefix'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['_static_site_importer_lifecycle_reference_backed'], $args['import_run_id'], $args['source_route_aliases'] );
+		unset( $args['runtime_lifecycle_phase'], $args['runtime_lifecycle_request_id'], $args['runtime_lifecycle_invocation_id'], $args['runtime_lifecycle_checkpoint'], $args['plan_checkpoint'], $args['retain_compile_checkpoint'], $args['_static_site_importer_lifecycle_checkpoint_root'], $args['report'], $args['failed_plan_report_destination'], $args['failed_plan_artifact_prefix'], $args['client_script_policy_report'], $args['missing_author_stylesheet_diagnostics'], $args['unsafe_layout_constraint_diagnostics'], $args['captured_interaction_diagnostics'], $args['captured_interaction_state_count'], $args['compiled_artifact_result'], $args['_static_site_importer_precompiled_source'], $args['_static_site_importer_payload_reader'], $args['_static_site_importer_lifecycle_reference_backed'], $args['import_run_id'], $args['source_route_aliases'], $args['product_categories'], $args['store_pages'], $args['store_address'], $args['product_brands'], $args['product_tags'], $args['commerce_catalog'] );
 		if ( is_array( $args['source_metadata']['collection'] ?? null ) ) {
 			unset( $args['source_metadata']['collection']['script_policy'] );
 			if ( empty( $args['source_metadata']['collection'] ) ) {
@@ -290,40 +287,7 @@ final class Static_Site_Importer_Lifecycle_Compile_Checkpoint {
 
 	/** Stream the request artifact binding without assembling a second artifact-sized JSON string. */
 	private static function hash_json( array $value ): string {
-		$context = hash_init( 'sha256' );
-		self::hash_json_value( $context, $value );
-		return hash_final( $context );
-	}
-
-	private static function hash_json_value( $context, $value ): void {
-		if ( ! is_array( $value ) ) {
-			$encoded = wp_json_encode( $value );
-			hash_update( $context, is_string( $encoded ) ? $encoded : '' );
-			return;
-		}
-		if ( array_is_list( $value ) ) {
-			hash_update( $context, '[' );
-			foreach ( $value as $index => $item ) {
-				if ( 0 !== $index ) {
-					hash_update( $context, ',' );
-				}
-				self::hash_json_value( $context, $item );
-			}
-			hash_update( $context, ']' );
-			return;
-		}
-		hash_update( $context, '{' );
-		$first = true;
-		foreach ( $value as $key => $item ) {
-			if ( ! $first ) {
-				hash_update( $context, ',' );
-			}
-			$first = false;
-			self::hash_json_value( $context, (string) $key );
-			hash_update( $context, ':' );
-			self::hash_json_value( $context, $item );
-		}
-		hash_update( $context, '}' );
+		return Static_Site_Importer_Json_Hash::sha256( $value );
 	}
 
 	private static function implementation_binding(): array {

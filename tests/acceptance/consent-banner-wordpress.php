@@ -27,21 +27,21 @@ foreach ( $receipt['completed']['pages'] ?? array() as $id ) {
 	$assert( ! str_contains( get_post_field( 'post_content', $id ), 'cookie-consent' ), 'No consent markup in page content.' );
 }
 $css = file_get_contents( get_stylesheet_directory() . '/style.css' );
-$assert( str_contains( $css, Static_Site_Importer_Consent_Banner::stylesheet( $presentation_fact ) ), 'Generated theme delivers consent typography and edge offset.' );
+$assert( str_contains( $css, Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $presentation_fact ) ), 'Generated theme delivers consent typography and edge offset.' );
 $assert( str_contains( $css, ' > p{flex:1 1 auto;margin:0px;}' ), 'Message flex and margin are delivered.' );
 $assert( str_contains( $css, '@media (max-width:767px)' ) && str_contains( $css, 'flex-direction:column;' ) && str_contains( $css, 'margin-left:auto;' ), 'Mobile layout right-aligns buttons.' );
 $assert( str_contains( $css, '@media (min-width:768px)' ) && str_contains( $css, 'flex-direction:row;align-items:center;' ), 'Desktop layout keeps buttons inline.' );
 $top = $presentation_fact;
 $top['position'] = 'top';
-$top_css = Static_Site_Importer_Consent_Banner::stylesheet( $top );
+$top_css = Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $top );
 $assert( str_contains( $top_css, '{top:0px;bottom:auto;' ), 'Top-positioned edge offset resets Jetpack bottom default.' );
 $bottom = $presentation_fact;
 $bottom['position'] = 'bottom';
-$bottom_css = Static_Site_Importer_Consent_Banner::stylesheet( $bottom );
+$bottom_css = Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $bottom );
 $assert( str_contains( $bottom_css, '{bottom:' ) && str_contains( $bottom_css, 'top:auto;' ), 'Bottom-positioned edge offset resets the opposite edge.' );
 $hostile = $presentation_fact;
 $hostile['presentation']['edge_offset'] = '0px;}body{display:none';
-$assert( ! str_contains( Static_Site_Importer_Consent_Banner::stylesheet( $hostile ), 'display:none' ), 'Hostile CSS is rejected.' );
+$assert( ! str_contains( Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $hostile ), 'display:none' ), 'Hostile CSS is rejected.' );
 $available = WP_Block_Type_Registry::get_instance()->is_registered( 'jetpack/cookie-consent' );
 if ( $available ) {
 	$markup = get_option( 'cookie_consent_template' );
@@ -77,9 +77,9 @@ $prepared = $compiled['args'];
 $prepared['activate'] = true;
 $prepared['overwrite'] = true;
 $prepared['defer_materialization_commit'] = true;
-$deferred = Static_Site_Importer_WordPress_Site_Plan_Materializer::materialize( $compiled['plan'], $prepared );
+$deferred = Static_Site_Importer_Site_Plan_Persistence::materialize( $compiled['plan'], $prepared );
 $assert( ! is_wp_error( $deferred ), 'Deferred materialization succeeds.' );
-Static_Site_Importer_WordPress_Site_Plan_Materializer::rollback_receipt( $deferred, 'consent_acceptance' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $deferred, 'consent_acceptance' );
 $assert( false === get_option( 'cookie_consent_template', false ), 'Rollback removes newly created option.' );
 // Leave the site imported for the browser acceptance.
 Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );

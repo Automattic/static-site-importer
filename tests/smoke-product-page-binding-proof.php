@@ -17,9 +17,7 @@ ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-
  * @param mixed  $value Filter value.
  * @param mixed  ...$args Additional arguments.
  */
-function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress stub.
-	return $value;
-}
+require_once __DIR__ . '/fixtures/integration-modules.php';
 /**
  * Encode block attributes.
  *
@@ -30,7 +28,7 @@ function wp_json_encode( mixed $value, int $flags = 0 ): string|false {
 	return json_encode( $value, $flags ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- WordPress stub.
 }
 require_once ABSPATH . 'vendor/autoload.php';
-foreach ( array( 'woo-product-seeder', 'product-field-blocks', 'site-plan-persistence' ) as $file ) {
+foreach ( array( 'site-plan-persistence' ) as $file ) {
 	require_once ABSPATH . 'includes/class-static-site-importer-' . $file . '.php';
 }
 

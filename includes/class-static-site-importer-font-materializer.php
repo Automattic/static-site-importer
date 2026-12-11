@@ -5,6 +5,8 @@
  * @package StaticSiteImporter
  */
 
+require_once __DIR__ . '/class-static-site-importer-url-fetcher.php';
+
 final class Static_Site_Importer_Font_Materializer {
 	private const PLAN_SCHEMA      = 'blocks-engine/php-transformer/font-materialization-plan/v1';
 	private const CSS_LIMIT        = 262144;
@@ -404,6 +406,7 @@ final class Static_Site_Importer_Font_Materializer {
 	 * @param array<int,array<string,mixed>>                                                                                      $diagnostics Diagnostics, appended in place.
 	 */
 	private static function materialize_producer_faces( array $producer, array &$diagnostics ) {
+		$deadline           = microtime( true ) + self::request_budget();
 		$writes             = array();
 		$css                = array();
 		$materialized_faces = array();
@@ -424,7 +427,7 @@ final class Static_Site_Importer_Font_Materializer {
 			$failed_url  = $url;
 			if ( 'direct' === $import['provider'] ) {
 				if ( ! isset( $asset_cache[ $url ] ) ) {
-					$asset_cache[ $url ] = self::download_font_asset( $url, $total, $diagnostics, (string) ( $face['expected_sha256'] ?? '' ) );
+					$asset_cache[ $url ] = self::download_font_asset( $url, $total, $diagnostics, $deadline, (string) ( $face['expected_sha256'] ?? '' ) );
 				}
 				$asset = $asset_cache[ $url ];
 				if ( is_wp_error( $asset ) ) {
@@ -441,12 +444,10 @@ final class Static_Site_Importer_Font_Materializer {
 				}
 			} else {
 				if ( ! isset( $stylesheet_cache[ $url ] ) ) {
-					$response   = self::request( $url, self::CSS_LIMIT );
-					$stylesheet = is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ? '' : (string) wp_remote_retrieve_body( $response );
+					$response   = self::request( $url, self::CSS_LIMIT, $deadline );
+					$stylesheet = is_wp_error( $response ) || 200 !== $response['metadata']['status_code'] ? '' : $response['body'];
 					if ( '' === $stylesheet ) {
-						$stylesheet_cache[ $url ] = array( 'unavailable' => 'producer_stylesheet_fetch_failed' );
-					} elseif ( strlen( $stylesheet ) > self::CSS_LIMIT ) {
-						$stylesheet_cache[ $url ] = array( 'unavailable' => 'producer_stylesheet_too_large' );
+						$stylesheet_cache[ $url ] = array( 'unavailable' => self::response_too_large( $response ) ? 'producer_stylesheet_too_large' : 'producer_stylesheet_fetch_failed' );
 					} elseif ( ! self::expected_digest_matches( (string) ( $import['expected_digest'] ?? '' ), $stylesheet ) ) {
 						$diagnostics[] = self::diagnostic( 'producer_stylesheet_digest_mismatch' );
 						return new WP_Error( 'static_site_importer_font_materialization_producer_stylesheet_digest_mismatch', '', $diagnostics );
@@ -468,7 +469,7 @@ final class Static_Site_Importer_Font_Materializer {
 					$svg_rewritten = $block;
 					foreach ( self::font_urls( $block ) as $source_url ) {
 						if ( ! isset( $asset_cache[ $source_url ] ) ) {
-							$asset_cache[ $source_url ] = self::download_font_asset( $source_url, $total, $diagnostics, (string) ( $face['expected_sha256'] ?? '' ) );
+							$asset_cache[ $source_url ] = self::download_font_asset( $source_url, $total, $diagnostics, $deadline, (string) ( $face['expected_sha256'] ?? '' ) );
 						}
 						$asset = $asset_cache[ $source_url ];
 						if ( is_wp_error( $asset ) ) {
@@ -659,18 +660,19 @@ final class Static_Site_Importer_Font_Materializer {
 	 * @param string                         $url             HTTPS font URL.
 	 * @param int                            $total           Bytes downloaded so far, updated in place.
 	 * @param array<int,array<string,mixed>> $diagnostics     Diagnostics, appended in place.
+	 * @param float                          $deadline        Shared request deadline.
 	 * @param string                         $expected_sha256 Expected SHA-256 digest, or '' when none is declared.
 	 * @return array<string,string>|string|WP_Error The asset, the reason it is unavailable, or a digest mismatch.
 	 */
-	private static function download_font_asset( string $url, int &$total, array &$diagnostics, string $expected_sha256 = '' ) {
+	private static function download_font_asset( string $url, int &$total, array &$diagnostics, float $deadline, string $expected_sha256 = '' ) {
 		$parts = wp_parse_url( $url );
 		$path  = is_array( $parts ) ? strtolower( (string) ( $parts['path'] ?? '' ) ) : '';
 		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! preg_match( '/\.woff2?$/', $path ) ) {
 			return 'producer_font_url_invalid';
 		}
-		$response = self::request( $url, self::FONT_LIMIT );
-		$payload  = is_wp_error( $response ) ? '' : (string) wp_remote_retrieve_body( $response );
-		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) || '' === $payload || strlen( $payload ) > self::FONT_LIMIT || self::TOTAL_FONT_LIMIT < $total + strlen( $payload ) ) {
+		$response = self::request( $url, self::FONT_LIMIT, $deadline );
+		$payload  = is_wp_error( $response ) ? '' : $response['body'];
+		if ( is_wp_error( $response ) || 200 !== $response['metadata']['status_code'] || '' === $payload || strlen( $payload ) > self::FONT_LIMIT || self::TOTAL_FONT_LIMIT < $total + strlen( $payload ) ) {
 			return 'producer_font_fetch_failed';
 		}
 		$total += strlen( $payload );
@@ -796,7 +798,7 @@ final class Static_Site_Importer_Font_Materializer {
 				return new WP_Error( 'static_site_importer_font_materialization_stylesheet_invalid' );
 			}
 			$path = self::safe_path( (string) $row['path'] );
-			if ( '' === $path ) {
+			if ( '' === $path || ! str_ends_with( strtolower( $path ), '.css' ) || preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $path ) ) ) {
 				return new WP_Error( 'static_site_importer_font_materialization_stylesheet_path_invalid' );
 			}
 			$content = (string) $row['content'];
@@ -881,11 +883,11 @@ final class Static_Site_Importer_Font_Materializer {
 		$font_payload_bytes = 0;
 		foreach ( $imports as $import ) {
 			$response = self::request( $import, self::CSS_LIMIT, $deadline );
-			$css      = is_wp_error( $response ) ? '' : (string) wp_remote_retrieve_body( $response );
+			$css      = is_wp_error( $response ) ? '' : $response['body'];
 			if ( self::request_deadline_exhausted( $response ) ) {
 				return self::preserved_google_font_faces( $import );
 			}
-			if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) || '' === $css ) {
+			if ( ! self::response_too_large( $response ) && ( is_wp_error( $response ) || 200 !== $response['metadata']['status_code'] || '' === $css ) ) {
 				$details       = array(
 					'url'            => $import,
 					'observed_bytes' => strlen( $css ),
@@ -900,19 +902,20 @@ final class Static_Site_Importer_Font_Materializer {
 					'url'            => $import,
 				);
 			}
-			if ( strlen( $css ) > self::CSS_LIMIT ) {
+			if ( self::response_too_large( $response ) ) {
+				// The fetcher stops reading at the cap, so the diagnostic records a lower bound.
 				$diagnostics[] = self::diagnostic_with_detail(
 					'google_fonts_stylesheet_preserved_due_to_size',
 					array(
 						'url'            => $import,
-						'observed_bytes' => strlen( $css ),
+						'observed_bytes' => self::CSS_LIMIT + 1,
 						'limit_bytes'    => self::CSS_LIMIT,
 					)
 				);
 				return array(
 					'state'          => 'preserved',
 					'reason'         => 'google_fonts_stylesheet_preserved_due_to_size',
-					'observed_bytes' => strlen( $css ),
+					'observed_bytes' => self::CSS_LIMIT + 1,
 					'url'            => $import,
 				);
 			}
@@ -983,16 +986,17 @@ final class Static_Site_Importer_Font_Materializer {
 				}
 				if ( ! isset( $payloads[ $url ] ) ) {
 					$response = self::request( $url, self::FONT_LIMIT, $deadline );
-					$payload  = is_wp_error( $response ) ? '' : (string) wp_remote_retrieve_body( $response );
-					$observed = strlen( $payload );
+					$payload  = is_wp_error( $response ) ? '' : $response['body'];
+					$observed = self::response_too_large( $response ) ? self::FONT_LIMIT + 1 : strlen( $payload );
 					if ( self::request_deadline_exhausted( $response ) ) {
 						return self::preserved_google_font_faces( $url );
 					}
-					if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) || '' === $payload ) {
+					if ( ! self::response_too_large( $response ) && ( is_wp_error( $response ) || 200 !== $response['metadata']['status_code'] || '' === $payload ) ) {
 						$details       = array(
 							'url'            => $url,
 							'observed_bytes' => $observed,
 							'limit_bytes'    => self::FONT_LIMIT,
+							'fetch_error'    => is_wp_error( $response ) ? $response->get_error_code() : null,
 						);
 						$diagnostics[] = self::diagnostic_with_detail( 'font_payload_fetch_failed', $details );
 						$diagnostics[] = self::face_unavailable( 'font_payload_fetch_failed', 'remote_import_retained', array_merge( $details, array( 'family' => trim( $family[2] ) ) ) );
@@ -1054,35 +1058,52 @@ final class Static_Site_Importer_Font_Materializer {
 		);
 	}
 
-	private static function request( string $url, int $limit, ?float $deadline = null ) {
+	/**
+	 * Fetch a stylesheet or font within the shared budget.
+	 *
+	 * @param string $url      Resource URL.
+	 * @param int    $limit    Maximum body size in bytes.
+	 * @param float  $deadline Shared request deadline.
+	 * @return array|WP_Error
+	 */
+	private static function request( string $url, int $limit, float $deadline ) {
 		$args     = array(
-			'timeout'             => 15,
-			'redirection'         => 0,
-			'limit_response_size' => $limit,
-			'headers'             => array( 'User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' ),
+			'timeout'          => 4,
+			'deadline'         => $deadline,
+			'follow_redirects' => false,
+			'max_bytes'        => $limit,
+			'content_types'    => array(),
+			'headers'          => array( 'User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' ),
 		);
 		$response = null;
 		for ( $attempt = 1; $attempt <= self::REQUEST_ATTEMPTS; ++$attempt ) {
-			if ( null !== $deadline ) {
-				$remaining = $deadline - microtime( true );
-				if ( $remaining <= 0 ) {
-					return new WP_Error( 'static_site_importer_font_request_deadline_exhausted' );
-				}
-				$args['timeout'] = min( $args['timeout'], max( 1, (int) ceil( $remaining ) ) );
+			if ( microtime( true ) >= $deadline ) {
+				return new WP_Error( 'static_site_importer_url_deadline_exhausted', 'The URL request deadline was exhausted.' );
 			}
-			$response = wp_safe_remote_get( $url, $args );
-			if ( null !== $deadline && $deadline <= microtime( true ) ) {
-				return new WP_Error( 'static_site_importer_font_request_deadline_exhausted' );
+			$response = Static_Site_Importer_URL_Fetcher::fetch( $url, $args );
+			if ( ! is_wp_error( $response ) ) {
+				break;
 			}
-			$status = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
-			if ( ! is_wp_error( $response ) && 0 !== $status && ! in_array( $status, array( 408, 429 ), true ) && $status < 500 ) {
+			$code   = $response->get_error_code();
+			$status = 'static_site_importer_url_http_status' === $code ? (int) ( $response->get_error_data()['status'] ?? 0 ) : 0;
+			if ( ! in_array( $code, array( 'static_site_importer_url_connect_failed', 'static_site_importer_url_timeout', 'static_site_importer_url_tls_failed', 'static_site_importer_url_dns_failed' ), true ) && ! in_array( $status, array( 408, 429 ), true ) && $status < 500 ) {
 				break;
 			}
 			if ( $attempt < self::REQUEST_ATTEMPTS ) {
-				usleep( self::RETRY_DELAY * $attempt );
+				usleep( min( self::RETRY_DELAY * $attempt, max( 0, (int) ( ( $deadline - microtime( true ) ) * 1000000 ) ) ) );
 			}
 		}
 		return $response;
+	}
+
+	/**
+	 * Distinguish a body size rejection from a failed request or oversized headers.
+	 *
+	 * @param array|WP_Error $response Fetch result.
+	 * @return bool
+	 */
+	private static function response_too_large( $response ): bool {
+		return is_wp_error( $response ) && 'static_site_importer_url_too_large' === $response->get_error_code() && 'body' === ( $response->get_error_data()['limit'] ?? '' );
 	}
 
 	private static function request_budget(): float {
@@ -1094,7 +1115,7 @@ final class Static_Site_Importer_Font_Materializer {
 	}
 
 	private static function request_deadline_exhausted( $response ): bool {
-		return is_wp_error( $response ) && 'static_site_importer_font_request_deadline_exhausted' === $response->get_error_code();
+		return is_wp_error( $response ) && 'static_site_importer_url_deadline_exhausted' === $response->get_error_code();
 	}
 
 	/** @return array{state:'preserved',reason:string,observed_bytes:int,url:string} */

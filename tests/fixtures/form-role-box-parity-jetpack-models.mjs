@@ -77,6 +77,7 @@ export const JETPACK_FRONT_CSS = `
 :where(.jetpack-contact-form-container) { border-width: 0; }
 .wp-block-jetpack-contact-form .grunion-field-wrap { box-sizing: border-box; position: relative; flex: 1 1 100%; width: 100%; }
 .wp-block-jetpack-contact-form .grunion-field-wrap :where(:not(.is-single-input-form) > .grunion-field-wrap) { display: flex; flex-direction: column; }
+.wp-block-jetpack-contact-form .jetpack-field-multiple__fieldset { border: 0; margin: 0; padding: 8px 0 0; }
 .contact-form .contact-form__select-wrapper { position: relative; padding: 0; }
 .contact-form :where(.contact-form__select-wrapper) {
 	background-color: var(--jetpack--contact-form--input-background, field);
@@ -450,6 +451,7 @@ export function editorBlockHtml( block, parent = null ) {
 		// block list classes and the block type merged onto it.
 		case 'core/heading':
 		case 'core/paragraph':
+		case 'core/image':
 			return block.innerHTML.trim().replace( /^<([a-z0-9]+)((?:\s[^>]*)?)>/i, ( tag, element, rest ) => {
 				const saved = /\sclass="([^"]*)"/.exec( rest )?.[1] ?? '';
 				return `<${ element }${ rest.replace( /\sclass="[^"]*"/, '' ) } class="${ escapeAttr( classes( 'block-editor-block-list__block wp-block', saved ) ) }" data-type="${ escapeAttr( name ) }">`;

@@ -34,12 +34,13 @@ function wp_json_encode( $value ) {
 }
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
-require_once ABSPATH . 'includes/class-static-site-importer-woo-product-seeder.php';
-require_once ABSPATH . 'includes/class-static-site-importer-product-field-blocks.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-field-blocks.php';
 require_once ABSPATH . 'includes/class-static-site-importer-stylesheet-materializer.php';
 require_once ABSPATH . 'includes/class-static-site-importer-site-plan-persistence.php';
 $fixture = json_decode( file_get_contents( __DIR__ . '/fixtures/product-presentation/captured.json' ), true );
 require_once ABSPATH . 'includes/class-static-site-importer-entity-materializer-registry.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 $binding = array(
 	'source_path'           => $fixture['source_path'],
 	'search_block_markup'   => '<!-- wp:html --><form>Captured purchase controls</form><!-- /wp:html -->',
@@ -305,6 +306,94 @@ foreach ( $stepper_cases as $label => list( $quantity, $before_type, $after_type
 		throw new RuntimeException( $label . ': quantity stepper recognition or native binding changed.' );
 	}
 }
+// SSI #3775: a formless purchase region (no <form> owner) whose producer marks
+// its cart action. Its stepper buttons carry no type attribute, so they read as
+// submit; the marker, not the type or wording, names the purchase action.
+$formless = array(
+	'selector'           => '.purchase',
+	'controls'           => array(
+		array( 'tag' => 'button', 'name' => 'decrement', 'type' => 'submit', 'text' => 'Decrement', 'disabled' => true ),
+		array( 'tag' => 'input', 'type' => 'number', 'role' => 'spinbutton', 'label' => 'Quantity', 'label_visible' => false, 'min' => '1' ),
+		array( 'tag' => 'button', 'name' => 'increment', 'type' => 'submit', 'text' => 'Increment' ),
+		array( 'tag' => 'button', 'type' => 'button', 'text' => 'Add to Cart', 'purchase_action' => true ),
+		array( 'tag' => 'button', 'type' => 'button', 'text' => 'Buy Now' ),
+	),
+	'presentation_graph' => array(
+		'schema'       => 'generic/computed-form-presentation/v3',
+		'controls'     => array(
+			array( 'index' => 3, 'control' => array( 'styles' => array( 'background_color' => 'rgb(10,25,47)', 'color' => 'rgb(255,255,255)', 'height' => '40px' ) ) ),
+		),
+		'control_rows' => array(
+			array( 'index' => 0, 'styles' => array( 'border' => '0', 'display' => 'inline-flex' ), 'members' => array_map( static fn( $index ) => array( 'index' => $index, 'styles' => array() ), range( 0, 2 ) ) ),
+			array( 'index' => 1, 'styles' => array( 'border' => '0' ), 'flow' => 'stacked', 'members' => array_map( static fn( $index ) => array( 'index' => $index, 'styles' => array() ), range( 0, 4 ) ) ),
+		),
+	),
+);
+$formless_record = static function ( array $form ): array {
+	$region = '<!-- wp:html --><div class="purchase">Formless purchase controls</div><!-- /wp:html -->';
+	return Static_Site_Importer_Entity_Materializer_Registry::block_bindings(
+		array(
+			'entities' => array(
+				'catalog' => array(
+					'adapter'  => Static_Site_Importer_Woo_Product_Seeder::adapter(),
+					'manifest' => array(
+						'products' => array(
+							array(
+								'slug'     => 'bac-water',
+								'bindings' => array(
+									array(
+										'source_path'           => 'product/bac-water.html',
+										'search_block_markup'   => $region,
+										'occurrence'            => 1,
+										'role'                  => 'commerce_add_to_cart_form',
+										'product_form_fallback' => $form,
+									),
+								),
+							),
+						),
+					),
+				),
+			),
+		),
+		array( 'catalog' => array( 'products' => array( array( 'slug' => 'bac-water', 'id' => 42, 'status' => 'created' ) ) ) )
+	)[0];
+};
+$record = $formless_record( $formless );
+if ( ! str_contains( $record['replacement_block_markup'], '"quantitySelectorStyle":"stepper"' ) ) {
+	throw new RuntimeException( 'Formless purchase: the marked cart action must leave the flanks to the native stepper.' );
+}
+if ( array( 'label' => 'Add to Cart' ) !== ( $record['product_presentation']['purchase_wording']['submit'] ?? null ) ) {
+	throw new RuntimeException( 'Formless purchase: the native button must carry the marked cart action, got ' . wp_json_encode( $record['product_presentation']['purchase_wording'] ?? null ) );
+}
+if ( ! str_contains( $record['product_presentation']['rules']['submit'] ?? '', 'background-color:rgb(10,25,47) !important;' ) || ! isset( $record['product_presentation']['rules']['quantity-frame'] ) || ! str_contains( $record['product_presentation']['rules']['layout:simple-row'] ?? '', 'display:block !important;' ) ) {
+	throw new RuntimeException( 'Formless purchase: cart action paint, stepper frame or stacked rows missing: ' . wp_json_encode( $record['product_presentation']['rules'] ?? null ) );
+}
+$expected_losses = array(
+	array(
+		'code'          => 'provider_purchase_action_omitted',
+		'reason_code'   => 'provider_purchase_action_omitted',
+		'unit'          => 'control',
+		'control_index' => 4,
+		'label'         => 'Buy Now',
+	),
+);
+if ( $expected_losses !== ( $record['losses'] ?? null ) ) {
+	throw new RuntimeException( 'Formless purchase: the uncarried action must be a reported loss, got ' . wp_json_encode( $record['losses'] ?? null ) );
+}
+// A marker inside the stepper row is not a stepper; an unmarked region keeps
+// the existing submit-type contract and reports nothing.
+$inside = $formless;
+unset( $inside['controls'][3]['purchase_action'] );
+$inside['controls'][2]['purchase_action'] = true;
+if ( Static_Site_Importer_Product_Presentation::quantity_stepper( $inside ) ) {
+	throw new RuntimeException( 'Formless purchase: a marked flank must not become a stepper button.' );
+}
+$unmarked = $formless;
+unset( $unmarked['controls'][3]['purchase_action'] );
+$unmarked_record = $formless_record( $unmarked );
+if ( isset( $unmarked_record['losses'] ) || Static_Site_Importer_Product_Presentation::quantity_stepper( $unmarked ) ) {
+	throw new RuntimeException( 'Formless purchase: an unmarked region must keep the existing contract.' );
+}
 $unknown_width = $fixture;
 unset( $unknown_width['presentation_graph']['controls'][1]['control']['styles']['width'], $unknown_width['presentation_graph']['controls'][0]['control']['styles']['width'] );
 if ( ! str_contains( Static_Site_Importer_Product_Presentation::capture( $unknown_width )['css'], 'grid-template-columns:auto minmax(0,1fr)' ) ) {
@@ -340,7 +429,7 @@ $template = Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, a
 if ( str_contains( $template, 'productId' ) || ! str_contains( $template, $capture['className'] ) ) {
 	throw new RuntimeException( 'Single-product template must keep presentation and inherit product context.' );
 }
-foreach ( array( 'name', 'price', 'description', 'image', 'breadcrumb' ) as $role ) {
+foreach ( array( 'name', 'price', 'description', 'image' ) as $role ) {
 	$attrs = array(
 		'className' => 'captured-source',
 		'style'     => array( 'border' => array( 'radius' => '24px' ) ),
@@ -502,7 +591,7 @@ foreach ( $replacement_cases as $label => list( $classes, $scope ) ) {
 	$node['innerHTML'] = '<div><img src="one.jpg" style="width:100%;height:100%" /></div>';
 	$node['innerContent'] = array( $node['innerHTML'] );
 	$overlays = array();
-	$bound = Static_Site_Importer_Product_Field_Blocks::bind_document( serialize_block( $node ), array( 'image' => 'one.jpg' ), $overlays );
+	$bound = Static_Site_Importer_Product_Field_Blocks::bind_document( serialize_block( $node ), array( 'image' => 'one.jpg', 'gallery' => array( 'class_name' => $classes, 'identity_attributes' => array( 'data-be-source-scope' => $scope, 'onclick' => 'unsafe()' ) ) ), $overlays );
 	$block = parse_blocks( $bound )[0];
 	if ( 'woocommerce/product-image-gallery' !== $block['blockName'] || str_contains( $bound, '<img' ) || 1 !== count( $overlays ) ) {
 		throw new RuntimeException( $label . ': public replacement path lost the native gallery.' );
@@ -513,8 +602,9 @@ foreach ( $replacement_cases as $label => list( $classes, $scope ) ) {
 			throw new RuntimeException( $label . ': missing replacement class ' . $class );
 		}
 	}
-	if ( array( 'data-be-source-scope' => $scope ) !== ( $block['attrs']['metadata']['staticSiteImporterGalleryIdentity'] ?? null ) ) {
-		throw new RuntimeException( $label . ': lost inert source identity.' );
+	// Saved data-* attributes would fail editor validation, so none are persisted.
+	if ( str_contains( $bound, 'data-be-source-scope' ) || str_contains( $bound, 'onclick' ) ) {
+		throw new RuntimeException( $label . ': saved editor-invalid gallery identity.' );
 	}
 	$rules = array(
 		'layout:gallery-block' => array( 'display:block', 'overflow:visible', 'min-width:0', 'max-width:none' ),
@@ -560,7 +650,7 @@ function get_post_meta( $id, $key, $single = true ) { // phpcs:ignore Generic.Co
 function sanitize_title( $text ) {
 	return strtolower( str_replace( ' ', '-', $text ) );
 }
-require_once ABSPATH . 'includes/class-static-site-importer-product-grid-runtime.php';
+require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 Static_Site_Importer_Product_Grid_Runtime::register();
 // One table-driven served-route regression through the registered runtime hook.
 foreach ( array(

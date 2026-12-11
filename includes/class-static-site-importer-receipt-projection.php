@@ -11,6 +11,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
+}
+
 if ( ! class_exists( 'Static_Site_Importer_Compiler_Diagnostic_Normalizer' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-compiler-diagnostic-normalizer.php';
 }
@@ -76,7 +80,8 @@ class Static_Site_Importer_Receipt_Projection {
 		$diagnostics    = array_merge(
 			$diagnostics,
 			$lifecycle['diagnostics'] ?? array(),
-			Static_Site_Importer_Diagnostic_Projection::provider_entity_decline_diagnostics( $entities )
+			Static_Site_Importer_Diagnostic_Projection::provider_entity_decline_diagnostics( $entities ),
+			Static_Site_Importer_Diagnostic_Projection::completed_entity_binding_losses( $receipt )
 		);
 		$diagnostics    = array_merge( $diagnostics, $receipt['completed']['consent_banner']['findings'] ?? array(), $receipt['completed']['unresolved_link_targets'] ?? array() );
 		$gutenberg_gaps = is_array( $receipt['extensions']['gutenberg_gaps'] ?? null ) ? $receipt['extensions']['gutenberg_gaps'] : array();
@@ -133,9 +138,10 @@ class Static_Site_Importer_Receipt_Projection {
 				max( 0, (int) $args['captured_interaction_state_count'] )
 			);
 		}
-		$omitted_paths = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics, array_column( $plan['pages'], 'source_path' ) );
-		require_once __DIR__ . '/class-static-site-importer-woo-storefront-readiness.php';
-		$storefront                = Static_Site_Importer_Woo_Storefront_Readiness::project( $lifecycle, $entities, $receipt );
+		$omitted_paths             = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics, array_column( $plan['pages'], 'source_path' ) );
+		$project_storefront        = Static_Site_Importer_Entity_Materializer_Registry::operation( 'storefront_receipt' );
+		$storefront                = null === $project_storefront ? array() : $project_storefront( array(), $lifecycle, $entities, $receipt );
+		$commerce_scorecard        = Static_Site_Importer_Entity_Materializer_Registry::filter( 'commerce_scorecard', array(), $storefront, $args, $receipt, $entities );
 		$report                    = Static_Site_Importer_Import_Report::from_array(
 			array(
 				'schema'                           => Static_Site_Importer_Import_Report::SCHEMA,
@@ -151,6 +157,7 @@ class Static_Site_Importer_Receipt_Projection {
 				'theme_materialization'            => $receipt['theme_materialization'] ?? array(),
 				'diagnostics'                      => $diagnostics,
 				'commerce'                         => empty( $storefront ) ? array() : array( 'storefront' => $storefront ),
+				'commerce_scorecard'               => $commerce_scorecard,
 				'entity_lifecycle'                 => array(
 					'status'       => $lifecycle['status'] ?? 'not_requested',
 					'entities'     => $entities,
@@ -304,8 +311,10 @@ class Static_Site_Importer_Receipt_Projection {
 		// and scaffold writes, which must remain owned rather than becoming stale.
 		$desired_files = array_map(
 			static fn( array $write ): array => array(
-				'path' => $write['target_path'],
-				'kind' => $write['kind'],
+				'path'     => $write['target_path'],
+				'kind'     => $write['kind'],
+				'producer' => $write['producer'] ?? 'static-site-importer',
+				'origin'   => $write['origin'] ?? 'generated',
 			),
 			array_values( array_filter( $plan['writes'] ?? array(), static fn( $write ): bool => is_array( $write ) && is_scalar( $write['target_path'] ?? null ) && is_scalar( $write['kind'] ?? null ) ) )
 		);
@@ -315,8 +324,10 @@ class Static_Site_Importer_Receipt_Projection {
 			if ( '' !== $path && ! isset( $desired_paths[ $path ] ) ) {
 				$desired_paths[ $path ] = true;
 				$desired_files[]        = array(
-					'path' => $path,
-					'kind' => is_scalar( $file['kind'] ?? null ) ? (string) $file['kind'] : 'materialized_theme_file',
+					'path'     => $path,
+					'kind'     => is_scalar( $file['kind'] ?? null ) ? (string) $file['kind'] : 'materialized_theme_file',
+					'producer' => $file['producer'] ?? 'static-site-importer',
+					'origin'   => $file['origin'] ?? 'generated',
 				);
 			}
 		}
@@ -334,8 +345,10 @@ class Static_Site_Importer_Receipt_Projection {
 			if ( '' !== $path && ! isset( $desired_paths[ $path ] ) ) {
 				$desired_paths[ $path ] = true;
 				$desired_files[]        = array(
-					'path' => $path,
-					'kind' => 'font_materialization',
+					'path'     => $path,
+					'kind'     => 'font_materialization',
+					'producer' => $file['producer'] ?? 'static-site-importer',
+					'origin'   => $file['origin'] ?? 'generated',
 				);
 				$desired_assets[]       = array(
 					'source_path' => (string) ( $file['source_path'] ?? 'theme.font_materialization' ),
@@ -346,7 +359,7 @@ class Static_Site_Importer_Receipt_Projection {
 		$manifest = array(
 			'schema'          => 'static-site-importer/source-of-truth-manifest/v1',
 			'version'         => 1,
-			'import_run_id'   => $report['import_run_id'],
+			'import_run_hash' => hash( 'sha256', $import_run_id ),
 			'build'           => $build,
 			'artifact'        => array_merge( $artifact, array( 'provenance' => $plan['source']['provenance'] ) ),
 			'manifest_path'   => 'static-site-importer-manifest.json',
@@ -360,8 +373,10 @@ class Static_Site_Importer_Receipt_Projection {
 					$desired_files,
 					array(
 						array(
-							'path' => 'static-site-importer-manifest.json',
-							'kind' => 'ssi_manifest',
+							'path'     => 'static-site-importer-manifest.json',
+							'kind'     => 'ssi_manifest',
+							'producer' => 'static-site-importer',
+							'origin'   => 'generated',
 						),
 					)
 				),
@@ -453,6 +468,7 @@ class Static_Site_Importer_Receipt_Projection {
 	 * @return array<array-key,mixed>
 	 */
 	private static function report_receipt( array $receipt ): array {
+		// Keep rollback_contract on the receipt, not on individual entity reports.
 		unset( $receipt['transaction'], $receipt['plan'] );
 		foreach ( $receipt['completed']['materialized_pages'] ?? array() as $source_path => $page ) {
 			unset( $receipt['completed']['materialized_pages'][ $source_path ]['block_markup'] );

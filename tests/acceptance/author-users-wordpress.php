@@ -10,7 +10,8 @@ if ( ! defined( 'SSI_AUTHOR_DISPOSABLE_TEST' ) || ! SSI_AUTHOR_DISPOSABLE_TEST )
 }
 require_once '/wordpress/wp-content/plugins/static-site-importer/vendor/autoload.php';
 require_once '/wordpress/wp-content/plugins/static-site-importer/static-site-importer.php';
-require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-wordpress-site-plan-materializer.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-preparation.php';
+require_once '/wordpress/wp-content/plugins/static-site-importer/includes/class-static-site-importer-site-plan-persistence.php';
 
 $assert = static function ( bool $ok, string $message ): void {
 	if ( ! $ok ) {
@@ -173,8 +174,8 @@ $native_author = new WP_Query( array( 'author_name' => 'proven-writer' ) );
 $assert( $native_author->is_author() && in_array( $story_id, wp_list_pluck( $native_author->posts, 'ID' ), true ), 'Core author archive resolves the imported membership.' );
 $repeat = $persist( $plan );
 $assert( 'completed' === $repeat['status'] && (int) get_post_field( 'post_author', $story_id ) === (int) $user->ID && 'reused' === $repeat['completed']['author_entities'][0]['status'], 'Reimport reuses marked user.' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $repeat, 'test_repeat' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $receipt, 'test_initial' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $repeat, 'test_repeat' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $receipt, 'test_initial' );
 $assert( false === get_userdata( $user->ID ) && ! get_post( $story_id ), 'Rollback removes created posts then users.' );
 
 $failed = $persist( $plan, array( 'inject_materialization_failure' => 'font_verification' ) );
@@ -184,7 +185,7 @@ add_filter( 'import_allow_create_users', '__return_false' );
 $disabled = $persist( $plan );
 $assert( 'completed' === $disabled['status'] && ! get_user_by( 'login', 'proven-writer' ) && 1 === (int) get_post_field( 'post_author', $disabled['completed']['pages']['story.html'] ) && 'creation_disabled' === $disabled['completed']['author_entities'][0]['status'], 'Creation gate falls back and records the outcome.' );
 remove_filter( 'import_allow_create_users', '__return_false' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $disabled, 'test_disabled' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $disabled, 'test_disabled' );
 $existing_id = wp_insert_user( array(
 	'user_login'   => 'proven-writer',
 	'user_pass'    => 'existing-password',
@@ -195,7 +196,7 @@ $existing_id = wp_insert_user( array(
 $before      = get_userdata( $existing_id )->to_array();
 $collision   = $persist( $plan );
 $assert( 'completed' === $collision['status'] && 1 === (int) get_post_field( 'post_author', $collision['completed']['pages']['story.html'] ) && 'existing_user_login' === $collision['completed']['author_entities'][0]['status'] && get_userdata( $existing_id )->to_array() === $before, 'Unmarked user collision falls back without changing owner.' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $collision, 'test_collision' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $collision, 'test_collision' );
 $assert( get_userdata( $existing_id )->to_array() === $before, 'Rollback preserves unmarked owner.' );
 $other_parent   = wp_insert_term( 'Destination parent', 'category', array( 'slug' => 'destination-parent' ) );
 $existing_child = wp_insert_term( 'Ssi-child', 'category', array(
@@ -204,13 +205,13 @@ $existing_child = wp_insert_term( 'Ssi-child', 'category', array(
 ) );
 $mismatch       = $persist( $plan );
 $assert( 'completed' === $mismatch['status'] && (int) get_term( $existing_child['term_id'], 'category' )->parent === (int) $other_parent['term_id'] && in_array( 'taxonomy_existing_parent_mismatch', array_column( $mismatch['diagnostics'], 'reason_code' ), true ), 'Existing term is never reparented; mismatch is diagnosed.' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $mismatch, 'test_mismatch' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $mismatch, 'test_mismatch' );
 wp_delete_term( $existing_child['term_id'], 'category' );
 wp_delete_term( $other_parent['term_id'], 'category' );
 unset( $plan['author_entities'], $plan['taxonomy_entities'][0]['parent'] );
 $legacy = $persist( $plan );
 $assert( 'completed' === $legacy['status'] && 1 === (int) get_post_field( 'post_author', $legacy['completed']['pages']['story.html'] ), 'Legacy plan keeps importing user.' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $legacy, 'test_legacy' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $legacy, 'test_legacy' );
 // A source without author archives proves its authors through bylines alone,
 // on its pages as well as its posts.
 require_once ABSPATH . 'wp-admin/includes/user.php';
@@ -252,8 +253,20 @@ $byline                  = $persist( $plan );
 $byline_user             = get_user_by( 'login', 'proven-writer' );
 $byline_owned            = array_map( fn( $path ) => (int) get_post_field( 'post_author', $byline['completed']['pages'][ $path ] ?? 0 ), array( 'about.html', 'story.html' ) );
 $assert( 'completed' === $byline['status'] && $byline_user instanceof WP_User && array( $byline_user->ID, $byline_user->ID ) === $byline_owned, 'A byline-proven author owns its posts and pages.' );
-Static_Site_Importer_Site_Plan_Persistence::rollback_receipt( $byline, 'test_byline' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $byline, 'test_byline' );
 $byline_author['archive'] = $author['archive'];
 $plan['author_entities']  = array( $byline_author );
-$assert( 'completed' !== $persist( $plan )['status'], 'An archive needs its archive evidence.' );
+
+$unproven = $persist( $plan );
+$assert( 'completed' === $unproven['status'] && in_array( 'author_entity_contract_invalid', array_column( $unproven['diagnostics'], 'reason_code' ), true ) && array() === ( $unproven['completed']['author_entities'] ?? array() ) && 1 === (int) get_post_field( 'post_author', $unproven['completed']['pages']['story.html'] ), 'An archive without its archive evidence is skipped and diagnosed; the import still completes.' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $unproven, 'test_unproven' );
+$byline_author['archive']                 = $author['archive'];
+$byline_author['evidence']['archive']     = true;
+$byline_author['membership_source_paths'] = array( 'about.html', 'missing.html', 'story.html' );
+$plan['author_entities']                  = array( $byline_author );
+$partial_membership                       = $persist( $plan );
+$partial_user                             = get_user_by( 'login', 'proven-writer' );
+$partial_story_author                     = (int) get_post_field( 'post_author', $partial_membership['completed']['pages']['story.html'] );
+$assert( 'completed' === $partial_membership['status'] && $partial_user instanceof WP_User && $partial_user->ID === $partial_story_author && in_array( 'author_membership_unmaterialized', array_column( $partial_membership['diagnostics'], 'reason_code' ), true ), 'An unmaterialized membership is dropped and diagnosed; valid memberships still apply.' );
+Static_Site_Importer_Persistence_Journal::rollback_receipt( $partial_membership, 'test_partial_membership' );
 echo "Author users WordPress acceptance passed.\n";

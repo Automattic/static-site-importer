@@ -1,7 +1,8 @@
 <?php
 /** Run in isolation with the full site-plan WordPress harness. */
-define( 'SSI_PLAN_HARNESS_ONLY', true );
-require __DIR__ . '/smoke-wordpress-site-plan-materializer.php';
+require __DIR__ . '/support/site-plan-materializer-harness.inc';
+// Product bindings read markup with the real Core HTML API.
+require_once __DIR__ . '/fixtures/core-html-api.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -111,11 +112,13 @@ $responsive_small = $plan['assets'][ array_search( $responsive_paths[100], array
 $markup = str_replace( '{{wordpress-site-plan:asset:' . $responsive_original['token'] . '}}', '{{wordpress-site-plan:asset:' . $responsive_small['token'] . '}}', $markup );
 $assert( str_contains( $markup, '{{wordpress-site-plan:asset:' . $responsive_small['token'] . '}}' ), 'Carousel slides and thumbnails use the 100w rendition.' );
 $index = array_search( $source, array_column( $plan['pages'], 'source_path' ), true );
-$plan['pages'][ $index ]['canonical_block_markup'] = $markup;
-$plan['pages'][ $index ]['content_hash'] = hash( 'sha256', $markup );
+// Copy only this page shows keeps its layout a one-off override.
+$own_markup = $markup . '<!-- wp:paragraph --><p>Care instructions</p><!-- /wp:paragraph -->';
+$plan['pages'][ $index ]['canonical_block_markup'] = $own_markup;
+$plan['pages'][ $index ]['content_hash'] = hash( 'sha256', $own_markup );
 // A producer-generated single template is also a pending canonical write.
 $target = 'templates/single-product-' . $product['slug'] . '.html';
-$plan['writes'][] = array( 'kind' => 'theme_template', 'source_path' => $source, 'target_path' => $target, 'reconciliation_identity' => WordPressSitePlan::identity( 'write', $source, $target ), 'payload' => array( 'encoding' => 'utf8', 'data' => $markup ), 'payload_hash' => hash( 'sha256', $markup ) );
+$plan['writes'][] = array( 'kind' => 'theme_template', 'source_path' => $source, 'target_path' => $target, 'reconciliation_identity' => WordPressSitePlan::identity( 'write', $source, $target ), 'payload' => array( 'encoding' => 'utf8', 'data' => $own_markup ), 'payload_hash' => hash( 'sha256', $own_markup ) );
 $other_index = array_search( $other_source, array_column( $plan['pages'], 'source_path' ), true );
 $other_candidate = $plan['pages'][ $other_index ]['whole_page_candidates'][0];
 $other_markup = $markup . '<!-- wp:paragraph --><p>Other product details</p><!-- /wp:paragraph -->';
@@ -231,7 +234,8 @@ $assert( 3 === substr_count( $written, '<img ' ), 'The 27 gallery images and nin
 $assert( count( $fixture['plan_assets'] ) + 1 <= count( $plan['assets'] ), 'Real photo assets participate in materialization.' );
 $draft_routes = array_filter( $GLOBALS['ssi_plan_posts'], static fn( array $post ): bool => 'page' === $post['post_type'] && 'draft' === $post['post_status'] );
 $assert( array() === $draft_routes, 'Nested whole-page handoffs leave no empty synthetic draft parent pages.' );
-$other_written = file_get_contents( $GLOBALS['ssi_plan_root'] . '/real-gallery/templates/single-product-other.html' );
+// With two one-off layouts, the first in source order serves as the default single-product template.
+$other_written = file_get_contents( $GLOBALS['ssi_plan_root'] . '/real-gallery/templates/single-product.html' );
 $assert( 1 === substr_count( $other_written, 'wp:woocommerce/product-image-gallery' ) && ! preg_match( '~<!-- wp:[^\s]+/authored-carousel\b~', $other_written ), 'Shared-photo product also persists exactly one gallery.' );
 foreach ( $plan['assets'] as $asset ) {
 	if ( str_starts_with( $asset['source_path'], 'media/asset-' ) ) {
