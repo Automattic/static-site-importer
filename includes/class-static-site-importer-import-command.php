@@ -102,6 +102,9 @@ final class Static_Site_Importer_Import_Command {
 		if ( array_key_exists( 'import_deadline_seconds', $input ) && ( ! is_numeric( $input['import_deadline_seconds'] ) || ! is_finite( (float) $input['import_deadline_seconds'] ) || 0 >= (float) $input['import_deadline_seconds'] ) ) {
 			return new WP_Error( 'static_site_importer_invalid_import_deadline', 'import_deadline_seconds must be a positive finite number of seconds from the run start.' );
 		}
+		if ( array_key_exists( 'retain_replay', $input ) && ! is_bool( $input['retain_replay'] ) ) {
+			return new WP_Error( 'static_site_importer_invalid_retain_replay', 'retain_replay must be a boolean.' );
+		}
 		$input['operation'] = $operation;
 		if ( isset( $assoc_args['import-id'] ) ) {
 			$input = static_site_importer_cli_apply_import_id( $input, (string) $assoc_args['import-id'] );
