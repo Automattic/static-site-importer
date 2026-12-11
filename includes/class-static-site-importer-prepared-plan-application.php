@@ -143,6 +143,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			$entity_args['whole_page_documents']    = Static_Site_Importer_Whole_Page_Handoff::documents( $prepared['resolved']['pages'] ?? array() );
 			$entity_args['resolved_entity_images']  = self::resolve_product_image_references( $lifecycle, $prepared );
 			$entity_args['resolved_product_images'] = $entity_args['resolved_entity_images'];
+			$entity_args['theme_palette']           = self::planned_palette( $prepared['resolved']['writes'] ?? array() );
 		}
 		$entity_result                                   = $page_ready ? array(
 			'reports' => array(),
@@ -267,6 +268,23 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			'dependencies' => $dependencies,
 			'entities'     => $entities,
 		);
+	}
+
+	/**
+	 * The palette the planned theme.json defines, so a provider can save a
+	 * colour as the preset with the same value before the theme is active.
+	 *
+	 * @param array<int,mixed> $writes Resolved theme writes.
+	 * @return array<int,mixed>
+	 */
+	private static function planned_palette( array $writes ): array {
+		foreach ( $writes as $write ) {
+			if ( is_array( $write ) && 'theme.json' === ( $write['target_path'] ?? '' ) && 'utf8' === ( $write['payload']['encoding'] ?? '' ) ) {
+				$theme = json_decode( (string) ( $write['payload']['data'] ?? '' ), true );
+				return is_array( $theme['settings']['color']['palette'] ?? null ) ? $theme['settings']['color']['palette'] : array();
+			}
+		}
+		return array();
 	}
 
 	/** Flatten opt-in provider receipts without interpreting provider HTML. */

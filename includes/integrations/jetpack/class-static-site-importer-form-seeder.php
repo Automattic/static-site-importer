@@ -196,8 +196,9 @@ class Static_Site_Importer_Form_Seeder {
 		}
 
 		$allocate_scope = $args['allocate_form_scope'] ?? self::scope_allocator();
+		$palette        = is_array( $args['theme_palette'] ?? null ) ? $args['theme_palette'] : array();
 		foreach ( $forms as $form ) {
-			$row               = $available ? self::seed_form( $form, true, $allocate_scope ) : self::unavailable_form_row( $form );
+			$row               = $available ? self::seed_form( $form, true, $allocate_scope, $palette ) : self::unavailable_form_row( $form );
 			$fallback_identity = $form['fallback_identity'] ?? '';
 			if ( is_string( $fallback_identity ) && 1 === preg_match( '/^[a-f0-9]{64}$/D', $fallback_identity ) ) {
 				$row['fallback_identity'] = $fallback_identity;
@@ -285,13 +286,14 @@ class Static_Site_Importer_Form_Seeder {
 	 * @param array<string, mixed> $form           Validated form row.
 	 * @param bool                 $available      Whether the Jetpack runtime is active.
 	 * @param Closure              $allocate_scope Import-scoped presentation class allocator.
+	 * @param array<int, mixed>    $palette        Planned theme palette (`settings.color.palette`).
 	 * @return array<string, mixed>
 	 */
-	private static function seed_form( array $form, bool $available, Closure $allocate_scope ): array {
+	private static function seed_form( array $form, bool $available, Closure $allocate_scope, array $palette = array() ): array {
 		if ( 'donation' === Static_Site_Importer_Form_Fallback_Contract::intent( $form ) ) {
 			return Static_Site_Importer_Jetpack_Donations::seed_form( $form, $available );
 		}
-		$report = self::plan_form( $form, $available )->to_report();
+		$report = self::plan_form( $form, $available, $palette )->to_report();
 		if ( empty( $report['runtime_mapped'] ) || ! is_string( $report['block_markup'] ?? null ) ) {
 			return $report;
 		}
@@ -301,7 +303,7 @@ class Static_Site_Importer_Form_Seeder {
 		$slug     = rtrim( substr( ltrim( $slug, '-0123456789' ), 0, 40 ), '-' );
 
 		$form['layout_scope'] = $allocate_scope( $identity, '' === $slug ? 'contact' : $slug );
-		return self::plan_form( $form, $available )->to_report();
+		return self::plan_form( $form, $available, $palette )->to_report();
 	}
 
 	/** Allocate readable, collision-free scopes across all form declarations in one import. */
@@ -343,12 +345,13 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/** Prepare readable fields, presentation destinations and the support decision. */
-	private static function plan_form( array $form, bool $available ): Static_Site_Importer_Form_Mapping_Plan {
+	private static function plan_form( array $form, bool $available, array $palette = array() ): Static_Site_Importer_Form_Mapping_Plan {
 		$form = Static_Site_Importer_Form_Field_Markup::with_hidden_controls( $form );
 		if ( ! Static_Site_Importer_Form_Readable_Substitution::supports( $form ) ) {
 			return self::skipped_plan( $form, (string) ( $form['selector'] ?? '' ), (string) ( $form['source_path'] ?? '' ), 'incomplete_readable_form_tree' );
 		}
-		$state = self::normalized_plan_state( $form );
+		$state          = self::normalized_plan_state( $form );
+		$state->palette = $palette;
 		self::group_controls( $state );
 		foreach ( $state->controls as $control_index => $control ) {
 			if ( is_array( $control ) ) {
@@ -1069,8 +1072,8 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/label' !== ( $inner_block['name'] ?? '' ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
 				continue;
 			}
-			$field_block['innerBlocks'][ $offset ]['attrs']['style']['color']['text'] = $color;
-			$state->native_text_colors[ $control_index ][]                            = 'label';
+			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
+			$state->native_text_colors[ $control_index ][]  = 'label';
 		}
 		return $field_block;
 	}
@@ -1101,10 +1104,28 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/phone-input' !== ( $inner_block['name'] ?? '' ) ) {
 				continue;
 			}
-			$field_block['innerBlocks'][ $offset ]['attrs']['style']['color']['text'] = $color;
-			$state->native_text_colors[ $control_index ][]                            = 'control';
+			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
+			$state->native_text_colors[ $control_index ][]  = 'control';
 		}
 		return $field_block;
+	}
+
+	/**
+	 * Save a block's text colour as the planned palette preset that has the
+	 * same value, so the colour follows Global Styles; any other colour stays
+	 * a literal. Core renders the preset class for the same colour.
+	 *
+	 * @param array<string,mixed> $attrs Block attributes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_text_color( Static_Site_Importer_Form_Plan_State $state, array $attrs, string $color ): array {
+		$slug = Static_Site_Importer_Form_Presentation::palette_slug( $state->palette, $color );
+		if ( null === $slug ) {
+			$attrs['style']['color']['text'] = $color;
+		} else {
+			$attrs['textColor'] = $slug;
+		}
+		return $attrs;
 	}
 
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */
