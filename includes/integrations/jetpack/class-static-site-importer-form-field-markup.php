@@ -473,6 +473,19 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$attrs['defaultValue'] = $default;
 			}
 		}
+		// A typed input's authored value is its default the same way: the source
+		// shows it filled in, so an imported field must not render empty.
+		$value = self::input_default_value( $lookup, $control );
+		if ( '' !== $value ) {
+			$attrs['defaultValue'] = $value;
+		}
+		// Jetpack's date field is a text input with its own picker, not a native
+		// date control, so an empty one shows nothing where the source shows the
+		// browser's date mask. Its format hint is hidden in imports; name the
+		// format Jetpack's picker writes (its default `yy-mm-dd`) as the placeholder.
+		if ( 'date' === $lookup && '' === $placeholder ) {
+			$placeholder = __( 'YYYY-MM-DD', 'static-site-importer' );
+		}
 		if ( 'radio' === $lookup ) {
 			// An option-less Jetpack radio field renders nothing. Callers must
 			// report the declined control rather than serialize an invisible field.
@@ -687,6 +700,31 @@ final class Static_Site_Importer_Form_Field_Markup {
 			'wrapper'     => 'div',
 			'losses'      => $losses,
 		);
+	}
+
+	/**
+	 * Read a typed input's authored value as a Jetpack field default.
+	 *
+	 * Telephone fields are left out (their `default` names the country
+	 * selector's country) and so are passwords. A date default must use the
+	 * ISO form a native date input holds, which is also Jetpack's default
+	 * `yy-mm-dd` date format.
+	 *
+	 * @param string               $lookup  Field-map key.
+	 * @param array<string, mixed> $control Source control metadata.
+	 */
+	private static function input_default_value( string $lookup, array $control ): string {
+		if ( ! in_array( $lookup, array( 'text', 'search', 'email', 'url', 'number', 'date' ), true ) ) {
+			return '';
+		}
+		$value = isset( $control['value'] ) && is_scalar( $control['value'] ) ? trim( (string) $control['value'] ) : '';
+		if ( 'number' === $lookup && ! is_numeric( $value ) ) {
+			return '';
+		}
+		if ( 'date' === $lookup && 1 !== preg_match( '/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $value ) ) {
+			return '';
+		}
+		return $value;
 	}
 
 	/**
