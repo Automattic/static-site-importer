@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from '../canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from '../canvas-parity.mjs';
 
 const el = (text, tag = 'P', color = 'rgb(0, 0, 0)') => ({ text, tag, color, font: 'Inter' });
 
@@ -39,6 +39,79 @@ test('template parts count as rendered only once each has blocks', () => {
     blocks.b.innerBlocks.push({});
     assert.equal(templatePartsRendered(), true);
   } finally { delete globalThis.window; }
+});
+
+// Issue #3843: at editor-ready the editor is still in `post-only` mode and
+// shows the post title field; a theme that declares `default-mode:
+// template-locked` for pages switches it to the template a moment later.
+const editorState = ({ mode, editor, preference, settings }) => {
+  const state = { mode, postType: { supports: { editor } }, resolved: true, template: 'theme//page' };
+  globalThis.window = { wp: { data: { select: (store) => ({
+    'core/editor': { getRenderingMode: () => state.mode, getCurrentPostType: () => 'page', getEditorSettings: () => ({ defaultRenderingMode: settings }), getCurrentTemplateId: () => (state.mode === 'template-locked' ? state.template : null) },
+    core: { getPostType: () => state.postType, getCurrentTheme: () => ({ stylesheet: 'theme' }), hasFinishedResolution: () => state.resolved },
+    'core/preferences': { get: () => (preference ? { theme: { page: preference } } : undefined) },
+  })[store] } } };
+  return state;
+};
+
+test('the canvas waits for the rendering mode the post type declares', () => {
+  try {
+    const state = editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }] });
+    assert.equal(renderingModeSettled(0), false);
+    state.mode = 'template-locked';
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+test('a post type with no declared mode settles in post-only mode', () => {
+  try {
+    editorState({ mode: 'post-only', editor: true });
+    assert.equal(renderingModeSettled(0), true);
+    editorState({ mode: 'post-only', editor: true, settings: 'template-locked' });
+    assert.equal(renderingModeSettled(0), false);
+    editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }], preference: 'post-only' });
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+// At editor-ready the post type can still be loading: with no entity, or one
+// without its `supports`, the expected mode falls back to `post-only`, the
+// mode the editor shows at that moment, and the title field was sampled.
+test('the mode is not decided until the post type and theme resolve', () => {
+  try {
+    const state = editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }] });
+    state.resolved = false;
+    state.postType = undefined;
+    assert.equal(renderingModeSettled(0), false);
+    state.postType = { supports: {} };
+    assert.equal(renderingModeSettled(0), false);
+    state.resolved = true;
+    state.postType = { supports: { editor: [{ 'default-mode': 'template-locked' }] } };
+    assert.equal(renderingModeSettled(0), false);
+    state.mode = 'template-locked';
+    state.template = null;
+    assert.equal(renderingModeSettled(0), false);
+    state.template = 'theme//page';
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+test('the mode must hold for a quiet period', () => {
+  const now = Date.now;
+  try {
+    let t = 1000;
+    Date.now = () => t;
+    const state = editorState({ mode: 'template-locked', editor: [{ 'default-mode': 'template-locked' }] });
+    assert.equal(renderingModeSettled(), false);
+    t += 499;
+    assert.equal(renderingModeSettled(), false);
+    t += 1;
+    assert.equal(renderingModeSettled(), true);
+    state.mode = 'post-only';
+    assert.equal(renderingModeSettled(), false);
+    state.mode = 'template-locked';
+    assert.equal(renderingModeSettled(), false);
+  } finally { Date.now = now; delete globalThis.window; }
 });
 
 // Issue #3649: a `<label for>` the engine lowers to a core paragraph shows as
