@@ -134,7 +134,7 @@ foreach ( $receipt['diagnostics'] as $diagnostic ) {
 $ssi_request = static function ( string $path ): void {
 	$_SERVER['REQUEST_URI']  = wp_parse_url( home_url( $path ), PHP_URL_PATH );
 	$_SERVER['PHP_SELF']     = '/index.php';
-	$GLOBALS['wp']          = new WP();
+	$GLOBALS['wp']           = new WP();
 	$GLOBALS['wp_the_query'] = new WP_Query();
 	$GLOBALS['wp_query']     = $GLOBALS['wp_the_query'];
 	$GLOBALS['wp']->main();
