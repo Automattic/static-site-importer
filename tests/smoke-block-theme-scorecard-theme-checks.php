@@ -94,10 +94,16 @@ try {
 	theme_checks_assert( 0.1 === $checks['design_tokens']['pass_threshold']['literal_style_share_max'], 'Literal share limit' );
 
 	// Shell landmarks: a page carrying its own site header fails; an article's
-	// or section's own header is content.
+	// or section's own header is content, and so is a page's introductory
+	// header that holds the page title and no site navigation or identity.
 	$landmark = '<!-- wp:group {"tagName":"header"} --><header class="wp-block-group"><!-- wp:paragraph --><p>Site</p><!-- /wp:paragraph --></header><!-- /wp:group -->';
 	$section  = '<!-- wp:group {"tagName":"section"} --><section class="wp-block-group">' . $landmark . '</section><!-- /wp:group -->';
-	foreach ( array( array( $landmark, 'fail', array( '/' => array( 'header' ) ) ), array( $section, 'pass', array() ) ) as list( $content, $status, $landmarks ) ) {
+	$title    = '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Page title</h1><!-- /wp:heading -->';
+	$intro    = '<!-- wp:group {"tagName":"header"} --><header class="wp-block-group"><!-- wp:group --><div class="wp-block-group">' . $title . '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph --></div><!-- /wp:group --></header><!-- /wp:group -->';
+	$with_nav = str_replace( '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', $nav, $intro );
+	$logo     = str_replace( '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', '<!-- wp:site-logo /-->', $intro );
+	$subtitle = str_replace( array( '"level":1', 'h1' ), array( '"level":2', 'h2' ), $intro );
+	foreach ( array( array( $landmark, 'fail', array( '/' => array( 'header' ) ) ), array( $section, 'pass', array() ), array( $intro, 'pass', array() ), array( $with_nav, 'fail', array( '/' => array( 'header' ) ) ), array( $logo, 'fail', array( '/' => array( 'header' ) ) ), array( $subtitle, 'fail', array( '/' => array( 'header' ) ) ) ) as list( $content, $status, $landmarks ) ) {
 		$checks = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $content ) ) );
 		theme_checks_assert( $status === $checks['shared_shell']['status'] && $landmarks === $checks['shared_shell']['measured']['page_shell_landmarks'], 'Page shell landmarks: ' . json_encode( $checks['shared_shell']['measured'] ) );
 	}
