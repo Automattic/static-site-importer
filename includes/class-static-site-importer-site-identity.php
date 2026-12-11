@@ -364,6 +364,9 @@ class Static_Site_Importer_Site_Identity {
 		// Template-part includes are HTML fragments, not independently served routes.
 		$route_count  = 0;
 		$shared_title = '' !== $evidence['front_page_title'];
+		// Each route's verbatim title, by source path, for routes WordPress
+		// serves from a template (native archives) rather than an imported post.
+		$evidence['route_titles'] = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
 			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
 				continue;
@@ -372,7 +375,11 @@ class Static_Site_Importer_Site_Identity {
 				continue;
 			}
 			++$route_count;
-			if ( self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false ) !== $evidence['front_page_title'] ) {
+			$route_title = self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false );
+			if ( '' !== $route_title && strlen( $route_title ) <= 1000 ) {
+				$evidence['route_titles'][ self::normalize_route_path( (string) $file['path'] ) ] = $route_title;
+			}
+			if ( $route_title !== $evidence['front_page_title'] ) {
 				$shared_title = false;
 			}
 		}

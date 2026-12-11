@@ -145,10 +145,16 @@ $assert( str_contains( $logo_markup, '<!-- wp:image ' ) || str_contains( $logo_m
 if ( preg_match( '/<!-- wp:custom\/responsive-media (\{.*?\})\s*\/-->/s', $logo_markup, $logo_block ) ) {
 	$logo_markup = json_decode( $logo_block[1], true )['content'] ?? '';
 }
+// A native image carries its source selection as block metadata the front end replays.
+$logo_selection = array();
+if ( preg_match( '/<!-- wp:image (\{.*?\}) -->/s', $logo_markup, $logo_block ) ) {
+	$logo_selection = json_decode( $logo_block[1], true )['metadata']['blocksEngineImageSelection'] ?? array();
+}
 $logo_tags = new WP_HTML_Tag_Processor( $logo_markup );
 $assert( $logo_tags->next_tag( array( 'tag_name' => 'IMG' ) ), 'The bound block must contain an image.' );
-$assert( $logo_url === $logo_tags->get_attribute( 'src' ) && str_replace( '/media/388028.png', $logo_url, $logo_srcset ) === $logo_tags->get_attribute( 'srcset' ), 'The saved image and all its candidates must use the attachment URL and retain the source descriptors.' );
-$assert( '100vw' === $logo_tags->get_attribute( 'sizes' ) && null === $logo_tags->get_attribute( 'width' ) && null === $logo_tags->get_attribute( 'height' ), 'The saved image must keep its source size without pinning its dimensions.' );
+$logo_attr = static fn( string $name ): ?string => $logo_selection[ $name ] ?? $logo_tags->get_attribute( $name );
+$assert( $logo_url === $logo_tags->get_attribute( 'src' ) && $logo_url === $logo_attr( 'src' ) && str_replace( '/media/388028.png', $logo_url, $logo_srcset ) === $logo_attr( 'srcset' ), 'The saved image and all its candidates must use the attachment URL and retain the source descriptors.' );
+$assert( '100vw' === $logo_attr( 'sizes' ) && null === $logo_tags->get_attribute( 'width' ) && null === $logo_tags->get_attribute( 'height' ), 'The saved image must keep its source size without pinning its dimensions.' );
 
 $stale = $bound;
 $stale['files'][ count( $stale['files'] ) - 1 ]['content'] = json_encode( array_merge( $box_tree, array( 'source_hash' => str_repeat( '0', 64 ) ) ) );

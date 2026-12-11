@@ -64,9 +64,10 @@ final class Static_Site_Importer_Route_Occupant {
 	 * @param array  $date_query Previously stored date queries can keep their own path.
 	 * @param bool   $exact_only Count only an exact or canonical core route as native, never core's
 	 *                           404 slug guess (a prefix fallback a filter can turn off).
+	 * @param array  $term_archive Destination of an exact declared term archive, if any.
 	 * @return array{diagnostic:array}|array{native:bool}
 	 */
-	public static function source_claim( string $path, int $post_id = 0, array $date_query = array(), bool $exact_only = false ): array {
+	public static function source_claim( string $path, int $post_id = 0, array $date_query = array(), bool $exact_only = false, array $term_archive = array() ): array {
 		global $wp_rewrite;
 		// Category and tag bases are not reserved: their archives answer only for
 		// an existing term, which the core route check below reports as occupied.
@@ -75,7 +76,12 @@ final class Static_Site_Importer_Route_Occupant {
 		if ( 'index.php' === $segment ) {
 			$segment = $first_segment( substr( ltrim( rawurldecode( $path ), '/' ), strlen( 'index.php' ) ) );
 		}
-		$bases = array(
+		$search_base = $wp_rewrite->search_base ?? 'search';
+		$search_path = strtolower( trim( rawurldecode( $path ), '/' ) );
+		$search_path = str_starts_with( $search_path, 'index.php/' ) ? substr( $search_path, strlen( 'index.php/' ) ) : $search_path;
+		// Only a declared route below the actual search base may displace core search.
+		$allow_search = $term_archive && $wp_rewrite instanceof WP_Rewrite && str_starts_with( $search_path, strtolower( $search_base ) . '/' );
+		$bases        = array(
 			'wp-admin',
 			'wp-login.php',
 			'wp-json',
@@ -84,24 +90,39 @@ final class Static_Site_Importer_Route_Occupant {
 			'wp-content',
 			'wp-includes',
 			'comments',
-			'search',
 			$wp_rewrite->feed_base ?? 'feed',
-			$wp_rewrite->search_base ?? 'search',
 			$wp_rewrite->comments_base ?? 'comments',
 			$wp_rewrite->pagination_base ?? 'page',
 			$wp_rewrite->author_base ?? 'author',
 			function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json',
 		);
+		if ( ! $allow_search || 'search' !== $first_segment( $search_base ) ) {
+			$bases[] = 'search';
+		}
+		if ( ! $allow_search ) {
+			$bases[] = $search_base;
+		}
 		if ( str_starts_with( $segment, 'wp-sitemap' ) || in_array( $segment, array_map( $first_segment, $bases ), true ) ) {
 			return array( 'diagnostic' => self::claim_diagnostic( $path, 'source_route_reserved', 'WordPress reserves this source path.' ) );
 		}
 
-		$core = self::core_route( $path, $post_id, $date_query, $exact_only );
+		$ignored_rules = array();
+		if ( $allow_search ) {
+			$search_permastruct = $wp_rewrite->get_search_permastruct();
+			if ( false !== $search_permastruct ) {
+				$ignored_rules = $wp_rewrite->generate_rewrite_rules( $search_permastruct, EP_SEARCH );
+			}
+		}
+		if ( $term_archive && ( get_option( 'static_site_importer_term_archive_routes', array() )[ $path ] ?? null ) === $term_archive ) {
+			require_once __DIR__ . '/class-static-site-importer-post-source-route-runtime.php';
+			$ignored_rules += Static_Site_Importer_Post_Source_Route_Runtime::term_archive_rewrite_rules( $path, $term_archive );
+		}
+		$core = self::core_route( $path, $post_id, $date_query, $exact_only, $ignored_rules );
 		$id   = $core['id'];
 		if ( $id <= 0 && function_exists( 'sanitize_title_for_query' ) && function_exists( 'get_posts' ) && function_exists( 'get_page_uri' ) ) {
 			$id = (int) ( self::published_route_owner( $path )->ID ?? 0 );
 		}
-		if ( $core['occupied'] || ( $id > 0 && ! self::is_imported_document( $id ) ) ) {
+		if ( $core['occupied'] || ( $id > 0 && ( $term_archive || ! self::is_imported_document( $id ) ) ) ) {
 			return array( 'diagnostic' => self::claim_diagnostic( $path, 'source_route_occupied', 'An existing WordPress route owns this source path.' ) );
 		}
 		return array( 'native' => $post_id > 0 && ( $core['id'] === $post_id || $core['canonical_id'] === $post_id ) );
@@ -129,9 +150,10 @@ final class Static_Site_Importer_Route_Occupant {
 	 * @param int    $post_id Destination post ID, if any.
 	 * @param array  $date_query Requested date archive query, if any.
 	 * @param bool   $exact_only Ignore core's 404 slug guess.
+	 * @param array  $ignored_rules Rules a term archive may replace, matched by pattern and query.
 	 * @return array{id:int,occupied:bool,canonical_id:int}
 	 */
-	private static function core_route( string $path, int $post_id, array $date_query, bool $exact_only = false ): array {
+	private static function core_route( string $path, int $post_id, array $date_query, bool $exact_only, array $ignored_rules ): array {
 		if ( ! class_exists( 'WP' ) || ! class_exists( 'WP_Query' ) ) {
 			// Prefix checks already ran; resolve singular URLs if that API is available.
 			return array(
@@ -141,6 +163,7 @@ final class Static_Site_Importer_Route_Occupant {
 			);
 		}
 
+		global $wp_rewrite;
 		// phpcs:disable WordPress.Security.NonceVerification, WordPress.WP.GlobalVariablesOverride.Prohibited -- Internal request simulation, restored in finally; no user mutation.
 		$names = array( 'wp', 'wp_query', 'wp_the_query', 'post', 'posts', 'request', 'query_string', 'more', 'single', 'authordata', 'currentday', 'currentmonth', 'page', 'pages', 'multipage', 'numpages' );
 		$saved = array();
@@ -156,6 +179,12 @@ final class Static_Site_Importer_Route_Occupant {
 		$rest_priority = function_exists( 'has_action' ) ? has_action( 'parse_request', 'rest_api_loaded' ) : false;
 		if ( false !== $rest_priority ) {
 			remove_action( 'parse_request', 'rest_api_loaded', $rest_priority );
+		}
+		// Inspect lower-priority owners too, without changing the stored rewrite table.
+		$without_ignored_rules = static fn( $rules ) => is_array( $rules ) ? array_diff_assoc( $rules, $ignored_rules ) : $rules;
+		if ( $ignored_rules ) {
+			$saved_rules = $wp_rewrite->rules;
+			add_filter( 'option_rewrite_rules', $without_ignored_rules );
 		}
 		try {
 			$url                       = home_url( $path );
@@ -213,6 +242,10 @@ final class Static_Site_Importer_Route_Occupant {
 				'canonical_id' => $redirect ? (int) url_to_postid( $redirect ) : 0,
 			);
 		} finally {
+			if ( $ignored_rules ) {
+				remove_filter( 'option_rewrite_rules', $without_ignored_rules );
+				$wp_rewrite->rules = $saved_rules;
+			}
 			if ( false !== $rest_priority ) {
 				add_action( 'parse_request', 'rest_api_loaded', $rest_priority );
 			}
