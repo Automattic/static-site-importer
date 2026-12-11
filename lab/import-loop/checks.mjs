@@ -298,20 +298,27 @@ export const unexportedRoutes = (held, parity, url, absent = []) => {
 // outside childNodes, so the walk never counts their markup.
 // An export that ships one document per device shows only one of them at
 // runtime; the walk skips other device documents and responsive-assembly
-// wrappers hidden at the reference profile and width.
+// wrappers hidden at the reference profile and width. An assembly without a
+// phone or middle document shows its desktop document at every width.
 const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
 const assemblyDocument = (node) => {
   if (node.tagName !== 'div' || !node.attrs.some(({ name }) => name === 'data-blocks-engine-capture-document-scope')) return null;
   const classes = node.attrs.find(({ name }) => name === 'class')?.value.split(/[\t\n\f\r ]+/) || [];
   return ['desktop', 'mobile', 'middle'].find((device) => classes.includes(`data-blocks-engine-capture-${device}-document`)) ?? null;
 };
-const hasMiddleDocument = (node) => assemblyDocument(node) === 'middle' || node.childNodes?.some(hasMiddleDocument);
+const assemblyDocuments = (node, found = new Set()) => {
+  const device = assemblyDocument(node);
+  if (device) found.add(device);
+  for (const child of node.childNodes || []) assemblyDocuments(child, found);
+  return found;
+};
 const formControls = (html, shown = null, entry = null) => {
   const document = parse(html);
   let shownAssembly = null;
   if (entry) {
-    if ((entry.profile ?? entry.device) === 'mobile') shownAssembly = 'mobile';
-    else shownAssembly = entry.viewport < 1024 && hasMiddleDocument(document) ? 'middle' : 'desktop';
+    const shipped = assemblyDocuments(document);
+    if ((entry.profile ?? entry.device) === 'mobile' && shipped.has('mobile')) shownAssembly = 'mobile';
+    else shownAssembly = entry.viewport < 1024 && shipped.has('middle') ? 'middle' : 'desktop';
   }
   const counts = new Map();
   const visit = (node) => {
