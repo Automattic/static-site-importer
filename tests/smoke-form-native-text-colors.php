@@ -11,7 +11,7 @@ require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-$seed = static function ( string $css ): array {
+$seed = static function ( string $css, array $args = array() ): array {
 	$html   = '<!doctype html><html><head><style>' . $css . '</style></head><body><main><form class="contact" action="/thanks" method="post">'
 		. '<div class="field"><label class="field-label" for="name">Name</label><input class="field-input" id="name" name="name" type="text"></div>'
 		. '<div class="field"><label class="field-label" for="email">Email</label><input class="field-input" id="email" name="email" type="email" required></div>'
@@ -21,7 +21,7 @@ $seed = static function ( string $css ): array {
 	$plan   = $result['source_reports']['wordpress_site_plan'];
 	$forms  = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 	$valid  = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $forms['payload']['entities'], $plan ) ) );
-	$row    = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ) )['forms'][0];
+	$row    = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ), $args )['forms'][0];
 	preg_match_all( '/<!-- wp:jetpack\/label (\{.*?\}) \/?-->/', $row['block_markup'], $found );
 	$labels = array_map( static fn( string $json ): array => (array) json_decode( $json, true ), $found[1] );
 	preg_match( '/<!-- wp:(?:core\/)?button (\{.*?\}) -->/', $row['block_markup'], $button );
@@ -42,9 +42,11 @@ $label_color = static fn( string $css ): bool => (bool) preg_match( '/__label-\d
 $link_color  = static fn( string $css, string $guard = '' ): bool => (bool) preg_match( '/__control-\d+ > \.wp-block-button__link' . preg_quote( $guard, '/' ) . '(?: > span)?\{[^}]*(?<![-\w])color:/', $css );
 
 $plain = $seed( '.field-label{color:#eaea9e;font-weight:700}.field-input{color:#eaea9e;background:#515b2a}.send{color:rgb(81,91,42);background:#eaea9e}' );
+// The planned theme's palette names the label colour under another spelling.
+$preset = $seed( '.field-label{color:#eaea9e}.send{color:#515b2a;background:#eaea9e}', array( 'theme_palette' => array( array( 'slug' => 'ink', 'color' => '#0b0b0b' ), array( 'slug' => 'butter', 'color' => '#EAEA9E' ) ) ) );
 $state = $seed( '.field-label{color:#eaea9e}.field-label:hover{color:#ffffff}@media (max-width:600px){.field-label{color:#000000}}.send{color:#515b2a;background:#eaea9e}.send:hover{color:#ffffff}' );
 if ( in_array( '--json', $argv, true ) ) {
-	echo json_encode( compact( 'plain', 'state' ), JSON_PRETTY_PRINT );
+	echo json_encode( compact( 'plain', 'preset', 'state' ), JSON_PRETTY_PRINT );
 	exit;
 }
 $checks = array(
@@ -55,6 +57,8 @@ $checks = array(
 	'plain submit colour is the button block colour'    => '#515b2a' === ( $plain['button']['style']['color']['text'] ?? null ),
 	'plain submit link saves core colour markup'        => str_contains( ' ' . $plain['link']['class'] . ' ', ' has-text-color ' ) && 'color:#515b2a' === $plain['link']['style'],
 	'plain submit colour leaves both overlays'          => ! $link_color( $plain['front'] ) && ! $link_color( $plain['editor'] ),
+	'palette label colour is the preset slug'           => array( 'butter', 'butter' ) === array_map( static fn( array $attrs ): ?string => $attrs['textColor'] ?? null, $preset['labels'] ) && array( null, null ) === array_map( static fn( array $attrs ): ?string => $attrs['style']['color']['text'] ?? null, $preset['labels'] ),
+	'palette label colour leaves the front overlay'     => ! $label_color( $preset['front'] ),
 	'state fixture maps'                                => 'mapped' === $state['status'] && empty( $state['errors'] ) && 2 === count( $state['labels'] ),
 	'responsive label colour stays imported CSS'        => array( null, null ) === array_map( static fn( array $attrs ): ?string => $attrs['style']['color']['text'] ?? null, $state['labels'] ) && $label_color( $state['front'] ),
 	'hover-painted submit colour stays imported CSS'    => ! isset( $state['button']['style']['color'] ) && ! str_contains( $state['link']['class'], 'has-text-color' ),
