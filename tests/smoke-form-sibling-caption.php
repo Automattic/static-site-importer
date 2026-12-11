@@ -39,7 +39,8 @@ foreach ( $cases as $name => $html ) {
 			$valid = $valid && str_contains( $label['className'] ?? '', 'caption' ) && ! empty( $label['style'] );
 		}
 	} elseif ( 'explicit-label' === $name ) {
-		$valid = $valid && 'Full name' === ( $label['label'] ?? '' ) && str_contains( $markup, '>Name</p>' );
+		// Jetpack renders a field's helpText, not copy nested in the field.
+		$valid = $valid && 'Full name' === ( $label['label'] ?? '' ) && str_contains( $markup, '"helpText":"Name"' ) && ! str_contains( $markup, '>Name</p>' );
 	} else {
 		$valid = $valid && 'NAME' === ( $label['label'] ?? '' ) && false === ( $label['metadata']['blockVisibility'] ?? null ) && str_contains( $markup, '>Name</p>' );
 	}
