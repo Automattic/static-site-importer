@@ -161,17 +161,21 @@ test('an export with one document per device counts only the document the refere
   const visibility = `<style>[data-blocks-engine-capture-device-document]{display:none!important}html:not([data-blocks-engine-capture-selected-document]) [data-blocks-engine-capture-device-document="desktop"]{display:contents!important}${show('desktop', 'desktop')}${show('mobile', 'mobile')}${show('tablet', 'desktop')}</style>`;
   const form = (...fields) => `<form><input type="text"><input type="email"><textarea></textarea>${fields.join('')}</form>`;
   const copy = (device, ...fields) => `<div data-blocks-engine-capture-device-document="${device}">${form(...fields)}</div>`;
-  for (const [name, exported, profile, reference, drift] of [
-    ['one copy per device', visibility + copy('desktop') + copy('mobile'), 'mobile', form(), null],
-    ['tablet shown the desktop copy', visibility + copy('desktop') + copy('mobile', '<select></select>'), 'tablet', form(), null],
-    ['no device documents', form() + form(), 'mobile', form(), { missing: {}, extra: { 'input[type=text]': 1, 'input[type=email]': 1, textarea: 1 } }],
-    ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), 'mobile', form(), { missing: {}, extra: { select: 1 } }],
+  const search = '<form><input type="search"></form>';
+  const assembly = (device) => `<div class="data-blocks-engine-capture-${device}-document" data-blocks-engine-capture-document-scope>${search}</div>`;
+  const phone = [[390, 'mobile']];
+  for (const [name, exported, profiles, reference, drift] of [
+    ['one copy per device', visibility + copy('desktop') + copy('mobile'), phone, form(), null],
+    ['tablet shown the desktop copy', visibility + copy('desktop') + copy('mobile', '<select></select>'), [[390, 'tablet']], form(), null],
+    ['no device documents', form() + form(), phone, form(), { missing: {}, extra: { 'input[type=text]': 1, 'input[type=email]': 1, textarea: 1 } }],
+    ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
+    ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));
     const write = (file, body) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), body); };
     write('website/contact/index.html', exported);
     write('reference/contact.html', reference);
-    write('fidelity-reference.json', JSON.stringify({ entries: [{ route: '/contact/', viewport: 390, profile, document: { path: 'reference/contact.html' } }] }));
+    write('fidelity-reference.json', JSON.stringify({ entries: profiles.map(([viewport, profile]) => ({ route: '/contact/', viewport, profile, document: { path: 'reference/contact.html' } })) }));
     write('capture-receipt.json', JSON.stringify({ routes: [{ path: 'website/contact/index.html' }] }));
     assert.deepEqual(referenceDrift(root, 'https://spa.example/'), drift ? [{ route: '/contact/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/contact.html', ...drift } }] : [], name);
   }

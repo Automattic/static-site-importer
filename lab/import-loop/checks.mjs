@@ -297,14 +297,29 @@ export const unexportedRoutes = (held, parity, url, absent = []) => {
 // Script, style and noscript bodies parse as text and template contents sit
 // outside childNodes, so the walk never counts their markup.
 // An export that ships one document per device shows only one of them at
-// runtime; given that document, the walk skips the other device documents.
+// runtime; the walk skips other device documents and responsive-assembly
+// wrappers hidden at the reference profile and width.
 const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
-const formControls = (html, shown = null) => {
+const assemblyDocument = (node) => {
+  if (node.tagName !== 'div' || !node.attrs.some(({ name }) => name === 'data-blocks-engine-capture-document-scope')) return null;
+  const classes = node.attrs.find(({ name }) => name === 'class')?.value.split(/[\t\n\f\r ]+/) || [];
+  return ['desktop', 'mobile', 'middle'].find((device) => classes.includes(`data-blocks-engine-capture-${device}-document`)) ?? null;
+};
+const hasMiddleDocument = (node) => assemblyDocument(node) === 'middle' || node.childNodes?.some(hasMiddleDocument);
+const formControls = (html, shown = null, entry = null) => {
+  const document = parse(html);
+  let shownAssembly = null;
+  if (entry) {
+    if ((entry.profile ?? entry.device) === 'mobile') shownAssembly = 'mobile';
+    else shownAssembly = entry.viewport < 1024 && hasMiddleDocument(document) ? 'middle' : 'desktop';
+  }
   const counts = new Map();
   const visit = (node) => {
     const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
     if (INTERACTION_PANELS.some((name) => name in attrs)) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
+    const assembly = shownAssembly && assemblyDocument(node);
+    if (assembly && assembly !== shownAssembly) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
       if (type !== 'hidden') {
@@ -314,7 +329,7 @@ const formControls = (html, shown = null) => {
     }
     for (const child of node.childNodes || []) visit(child);
   };
-  visit(parse(html));
+  visit(document);
   return counts;
 };
 
@@ -362,7 +377,7 @@ export const referenceDrift = (captureRoot, url) => {
     const exported = route && routeDocument(path.join(captureRoot, 'website'), route);
     if (!reference || !exported || !fs.existsSync(reference) || !fs.existsSync(exported)) continue;
     const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = fs.readFileSync(exported, 'utf8');
-    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device));
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);
     if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });
