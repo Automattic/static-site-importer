@@ -504,6 +504,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( ! self::serve_date_archive_routes( $state ) ) {
 			return self::failed_receipt( $state, 'date_archive_routes_not_applied' );
 		}
+		if ( ! self::serve_term_archive_routes( $state ) ) {
+			return self::failed_receipt( $state, 'term_archive_routes_not_applied' );
+		}
 		$route_links = self::rewrite_materialized_route_links( $state );
 		if ( is_wp_error( $route_links ) ) {
 			return self::failed_receipt_from_error( $state, $route_links );
@@ -2211,6 +2214,62 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		$state['applied']['operations'][] = array(
 			'kind'        => 'set_date_archive_source_routes',
 			'reason_code' => 'native_date_archives_keep_source_routes',
+			'routes'      => $routes,
+		);
+		return true;
+	}
+
+	/** Serve declared term aliases without changing the native term links. */
+	private static function serve_term_archive_routes( array &$state ): bool {
+		$option  = 'static_site_importer_term_archive_routes';
+		$sources = array();
+		foreach ( $state['plan']['taxonomy_entities'] ?? array() as $entity ) {
+			if ( ! empty( $entity['archive']['source_path'] ) ) {
+				$sources[ $entity['taxonomy'] . ':' . $entity['slug'] ] = $entity['archive']['source_path'];
+			}
+		}
+		// Content indexes can preserve the original spelling as an exact alias
+		// to the archive document when the compiler requires a canonical path.
+		$aliases = Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths( $state['args']['source_route_aliases'] ?? array(), array_values( $sources ) );
+		$routes  = array();
+		foreach ( $state['applied']['taxonomy_entities'] ?? array() as $entity ) {
+			$term_id  = (int) $entity['term_id'];
+			$taxonomy = $entity['taxonomy'];
+			$source   = $sources[ $taxonomy . ':' . $entity['slug'] ] ?? '';
+			$link     = get_term_link( $term_id, $taxonomy );
+			if ( '' === $entity['archive_route'] || is_wp_error( $link ) ) {
+				continue;
+			}
+			$destination = array(
+				'taxonomy' => $taxonomy,
+				'term_id'  => $term_id,
+				'slug'     => $entity['slug'],
+			);
+			foreach ( array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), $aliases[ $source ] ?? array() ) ) as $route ) {
+				$path = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $route );
+				if ( '' === $path || '/' === $path || rtrim( rawurldecode( $link ), '/' ) === rtrim( rawurldecode( home_url( $path ) ), '/' ) ) {
+					continue;
+				}
+				$claim = Static_Site_Importer_Route_Occupant::source_claim( $path, term_archive: $destination );
+				if ( isset( $claim['diagnostic'] ) ) {
+					$state['diagnostics'][] = $claim['diagnostic'];
+					continue;
+				}
+				$routes[ $path ] = $destination;
+			}
+		}
+		$before = get_option( $option, array() );
+		if ( $routes === $before ) {
+			return true;
+		}
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, $option );
+		if ( ! self::write_option( $option, $routes ) ) {
+			return false;
+		}
+		flush_rewrite_rules( false );
+		$state['applied']['operations'][] = array(
+			'kind'        => 'set_term_archive_source_routes',
+			'reason_code' => 'native_term_archives_keep_source_routes',
 			'routes'      => $routes,
 		);
 		return true;
