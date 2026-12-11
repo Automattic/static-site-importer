@@ -18,6 +18,13 @@
 # The version is IMPORT_LOOP_WP_VERSION (the loop's `wp_version` input), or,
 # when that is empty, loop.json's `wp_version` default: the one place the pin
 # lives. `studio.sh wp-version` prints the version a site created now gets.
+#
+# Loop sites whose directory was removed without `site delete` stay registered,
+# and their PHP servers keep running. Before every `site create` or `site start`,
+# studio.sh reaps them: it reads `site list --format json` and unregisters every
+# site whose `path` is no longer a directory with one `site delete --no-files`,
+# which also stops its server. Sites whose directory exists are left alone. A
+# failed reap is ignored; it never blocks the create or start that triggered it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 wp_version() {
@@ -44,6 +51,30 @@ while IFS= read -r key; do
   case "$key" in GH_* | GITHUB_TOKEN | GITHUB_ENTERPRISE_TOKEN | XDG_CONFIG_HOME) unset "$key" ;; esac
 done < <(compgen -e)
 export HOME=$home
+studio() {
+  case $bin in
+    *.mjs | *.js) node "$bin" "$@" ;;
+    *) "$bin" "$@" ;;
+  esac
+}
+reap() {
+  local listing gone=()
+  listing=$(studio site list --format json 2> /dev/null) || return 0
+  mapfile -t gone < <(node -e '
+    const fs = require("fs");
+    const text = fs.readFileSync(0, "utf8");
+    const sites = JSON.parse(text.slice(text.indexOf("[")));
+    for (const site of sites) {
+      const path = site && site.path;
+      if (typeof path !== "string" || path === "" || path.includes("\n")) continue;
+      let dir = false;
+      try { dir = fs.statSync(path).isDirectory(); } catch {}
+      if (!dir) console.log(path);
+    }' <<< "$listing" 2> /dev/null) || return 0
+  [ "${#gone[@]}" -gt 0 ] || return 0
+  studio site delete --no-files "${gone[@]}" > /dev/null 2>&1 < /dev/null || return 0
+}
+if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then reap || true; fi
 case $bin in
   *.mjs | *.js) exec node "$bin" "$@" ;;
   *) exec "$bin" "$@" ;;

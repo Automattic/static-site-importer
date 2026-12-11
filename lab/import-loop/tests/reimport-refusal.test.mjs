@@ -225,7 +225,9 @@ exit 1
     assert.equal(run.status, 1, run.error?.message || run.stderr);
     assert.match(run.stderr, /playwright_browser_unavailable: .*Executable doesn't exist/);
     assert.equal(fs.existsSync(path.join(out, 'findings.json')), false, 'do not publish no_score findings');
+    // studio.sh lists the registered sites before a start, to reap leaked ones.
     assert.deepEqual(fs.readFileSync(f.log, 'utf8').trim().split('\n'), [
+      'site list --format json',
       `site start --path ${f.site} --skip-browser --skip-log-details`,
       `site stop --path ${f.site}`,
     ]);

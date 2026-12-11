@@ -50,7 +50,9 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     const { dir, bin, site, calls, run } = fakeStudio();
     // studio.sh runs IMPORT_LOOP_STUDIO under its shared Studio HOME.
     run('', { IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home'), STUDIO_TAG: 'loop' });
+    // studio.sh lists the registered sites before a start, to reap leaked ones.
     assert.deepEqual(calls(), [
+      'loop site list --format json',
       `loop site start --path ${site} --skip-browser --skip-log-details`,
       `loop site stop --path ${site}`,
     ]);
