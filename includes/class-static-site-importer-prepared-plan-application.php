@@ -58,10 +58,12 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		// Keep the established companion/dependency transaction ordering. A companion
 		// failure must occur before any runtime dependency can require compensation.
 		$runtime_payload = self::with_runtime_companion_configuration( $companion_payload, $lifecycle, $args );
-		// Routing is a runtime dependency even when the import declares no blocks.
+		// Routing, including each route's captured source document title, is a
+		// runtime dependency even when the import declares no blocks.
 		$serves_routes = ! empty( $prepared['plan']['date_archives'] );
 		foreach ( $prepared['resolved']['pages'] ?? array() as $page ) {
-			$serves_routes = $serves_routes || ( ( 'post' === ( $page['post_type'] ?? '' ) || ! empty( $page['serve_source_route'] ) ) && ! empty( $page['source_path'] ) && empty( $page['skip_materialization'] ) );
+			$imported      = ! empty( $page['source_path'] ) && empty( $page['skip_materialization'] );
+			$serves_routes = $serves_routes || ( $imported && ( 'post' === ( $page['post_type'] ?? '' ) || ! empty( $page['serve_source_route'] ) || '' !== Static_Site_Importer_Route_Document_Metadata::title_from_page( $page ) ) );
 		}
 		if ( $serves_routes ) {
 			$runtime_payload                       = is_array( $runtime_payload ) ? $runtime_payload : self::runtime_payload( (string) $prepared['theme']['slug'], (string) $prepared['theme']['name'], $args );

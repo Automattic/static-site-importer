@@ -504,6 +504,9 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( ! self::serve_date_archive_routes( $state ) ) {
 			return self::failed_receipt( $state, 'date_archive_routes_not_applied' );
 		}
+		if ( ! self::serve_route_document_titles( $state ) ) {
+			return self::failed_receipt( $state, 'route_document_titles_not_applied' );
+		}
 		$route_links = self::rewrite_materialized_route_links( $state );
 		if ( is_wp_error( $route_links ) ) {
 			return self::failed_receipt_from_error( $state, $route_links );
@@ -2214,6 +2217,61 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			'routes'      => $routes,
 		);
 		return true;
+	}
+
+	/**
+	 * Persist the captured source document title of each native archive route
+	 * (term, author and date archives), which no imported post owns, keyed by
+	 * the path WordPress serves it at. Imported posts keep theirs in provenance.
+	 * The plan's archives replace the importer-owned option on every import.
+	 */
+	public static function serve_route_document_titles( array &$state ): bool {
+		$evidence = is_array( $state['args']['native_site_identity_evidence']['route_titles'] ?? null ) ? $state['args']['native_site_identity_evidence']['route_titles'] : array();
+		$sources  = array();
+		$dates    = (array) get_option( 'static_site_importer_date_archive_routes', array() );
+		foreach ( array() !== $evidence ? array( 'taxonomy_entities', 'author_entities', 'date_archives' ) : array() as $kind ) {
+			foreach ( is_array( $state['plan'][ $kind ] ?? null ) ? $state['plan'][ $kind ] : array() as $entity ) {
+				$archive = is_array( $entity['archive'] ?? null ) ? $entity['archive'] : array();
+				$route   = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $archive['source_route'] ?? '' ) );
+				$title   = $evidence[ Static_Site_Importer_Site_Identity::normalize_route_path( (string) ( $archive['source_path'] ?? '' ) ) ] ?? '';
+				// Only date archive routes accepted at write time are served.
+				if ( '' !== $route && is_string( $title ) && '' !== $title && ( 'date_archives' !== $kind || isset( $dates[ $route ] ) ) ) {
+					$sources[ $route ] = $title;
+				}
+			}
+		}
+		// Term archives are served at their native term link, not the source route.
+		$served = array();
+		foreach ( $state['applied']['taxonomy_entities'] ?? array() as $entity ) {
+			$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $entity['archive_route'] ?? '' ) );
+			if ( ! isset( $sources[ $route ] ) || (int) ( $entity['term_id'] ?? 0 ) <= 0 ) {
+				continue;
+			}
+			$link = get_term_link( (int) $entity['term_id'], (string) ( $entity['taxonomy'] ?? '' ) );
+			$path = is_wp_error( $link ) ? '' : self::home_relative_path( (string) $link );
+			if ( '' !== $path ) {
+				$served[ $path ] = $sources[ $route ];
+			}
+			unset( $sources[ $route ] );
+		}
+		$titles = $served + $sources;
+		ksort( $titles );
+		$before = get_option( 'static_site_importer_route_document_titles', array() );
+		if ( $titles === $before ) {
+			return true;
+		}
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, 'static_site_importer_route_document_titles' );
+		return self::write_option( 'static_site_importer_route_document_titles', $titles );
+	}
+
+	/** A URL's path relative to the site home, without a trailing slash. */
+	private static function home_relative_path( string $url ): string {
+		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+		$home = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+		if ( '' !== $home && str_starts_with( $path, $home . '/' ) ) {
+			$path = substr( $path, strlen( $home ) );
+		}
+		return Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $path );
 	}
 
 	/**
