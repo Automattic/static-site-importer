@@ -1269,14 +1269,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			if ( is_wp_error( $final_ref ) ) {
 				return self::fail( $workspace, $run, 'terminal_checkpoint', $final_ref );
 			}
-			$retain_composition = empty( $response['success'] ) || false === ( $response['fixture_diagnostics']['success'] ?? true );
+			$retain_composition = empty( $response['success'] ) || false === ( $response['fixture_diagnostics']['success'] ?? true ) || self::run_policy()['retain_replay'];
 			$run['refs']        = $retain_composition ? array_merge( $run['refs'], array( 'final' => $final_ref ) ) : array( 'final' => $final_ref );
 			$write              = self::write_run( $workspace, $run );
 			if ( is_wp_error( $write ) ) {
 				return self::fail( $workspace, $run, 'terminal_checkpoint', $write );
 			}
 			// A clean completed run replays only its terminal response. Failed
-			// quality verdicts retain composition inputs for diagnostic replay.
+			// quality verdicts, and runs whose host requested retain_replay,
+			// retain composition inputs for diagnostic replay.
 			// A returned plan still references retained payloads by identity.
 			$retained = self::terminal_retention( 'plan' === $run['binding']['operation'], $retain_composition );
 			if ( isset( $response['result']['response_artifacts']['artifacts']['wordpress_site_plan']['json_pointer'] ) ) {
@@ -1737,7 +1738,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	/** Shared terminal evidence set; resumable materialization failures retain their required workspace data. */
 	private static function terminal_retention( bool $retain_payloads, bool $retain_composition = false ): array {
 		$keep = array( 'workspace.json', 'run.json', 'final-response.json', 'execution.lock', 'materialization-claim', 'failed-plan' );
-		// Failed composition or later keeps the complete replay boundary; success prunes as before.
+		// Failed composition or later, or a requested retain_replay, keeps the complete replay boundary; success prunes as before.
 		if ( $retain_composition ) {
 			$keep = array_merge( $keep, array( 'artifact.json', 'artifact-files', 'shared-plan.json', 'shared-files', 'page-plans', 'receipts' ) );
 		}
@@ -2267,6 +2268,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// past it, the import finishes with the entrypoint and any other pages
 			// already compiled. Null means every page is compiled.
 			'import_deadline_seconds'        => null,
+			// Keep the compose replay boundary on a clean completed run so
+			// `recompose` can replay it; workspace retention still expires it.
+			'retain_replay'                  => false,
 			// Keep browser-originated artifacts below the Playground worker deadline by
 			// releasing the source request before compiler and materializer work begins.
 			'freeze_continuation_bytes'      => 64 * 1024,
@@ -2290,6 +2294,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy['compile_mode']                   = null === $policy['compile_fanout'] ? 'in_process' : 'fanout';
 		$policy['max_invocation_seconds']         = max( 0.001, (float) $policy['max_invocation_seconds'] );
 		$policy['import_deadline_seconds']        = null === $policy['import_deadline_seconds'] ? null : max( 0.001, (float) $policy['import_deadline_seconds'] );
+		$policy['retain_replay']                  = ! empty( $policy['retain_replay'] );
 		$policy['freeze_continuation_bytes']      = max( 1, (int) $policy['freeze_continuation_bytes'] );
 		$policy['yield_after_compose']            = ! empty( $policy['yield_after_compose'] );
 		$policy['clock']                          = is_callable( $policy['clock'] ) ? $policy['clock'] : static fn (): float => microtime( true );

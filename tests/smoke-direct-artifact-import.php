@@ -726,10 +726,15 @@ $assert( ! empty( $prepare_overrun['success'] ) && array() === Static_Site_Impor
 
 // Request deadlines survive opaque continuations and fresh-runtime request files.
 unset( $_SERVER['argv'][0] ); // Exercise the slow in-process compiler, not receipt workers.
-foreach ( array( 'absent', 62, '62', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
+foreach ( array( 'absent', 'retain', 62, '62', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
 	$slow_clock = 0.0;
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( null );
 	$request = $input( 'plan' );
+	$retain  = 'retain' === $deadline;
+	$deadline = $retain ? 'absent' : $deadline;
+	if ( $retain ) {
+		$request['retain_replay'] = true;
+	}
 	if ( 'absent' !== $deadline ) {
 		$request['import_deadline_seconds'] = $deadline;
 	}
@@ -763,6 +768,12 @@ foreach ( array( 'absent', 62, '62', null, 0, -1, 'nope', false, array(), '', '1
 	$assert( ! empty( $result['success'] ) && empty( $result['continuation'] ) && $steps > 0, 'CLI slow compiler completes across request-file continuations' );
 	$assert( ( 'absent' === $deadline ? 3 : 2 ) === count( $result['plan']['pages'] ?? array() ), 'CLI request deadline retains compiled pages: ' . wp_json_encode( $deadline ) );
 	$assert( ( 'absent' === $deadline ? 0 : 1 ) === count( $omitted ) && ( 'absent' === $deadline || array( 'deadline' ) === array_column( $omitted, 'reason_code' ) ), 'CLI request deadline reports remaining pages as deadline omissions' );
+	if ( 'absent' === $deadline ) {
+		$replay_workspace = new Static_Site_Importer_Artifact_Run_Workspace( $test_root . '/static-site-importer/direct-artifact-imports', 'direct-' . $result['import_id'] );
+		$replay_kept      = array_map( static fn( string $file ): bool => null !== $replay_workspace->read_raw( $file ), array( 'artifact.json', 'shared-plan.json' ) );
+		$assert( empty( $result['fixture_diagnostics'] ) || false !== $result['fixture_diagnostics']['success'], 'the CLI no-deadline run is a clean completed run' );
+		$assert( ( $retain ? array( true, true ) : array( false, false ) ) === $replay_kept && ( ! $retain || is_array( Static_Site_Importer_Direct_Artifact_Import::recompose( (string) $result['import_id'] ) ) ), $retain ? 'retain_replay keeps the compose replay boundary on a clean completed run and recompose replays it' : 'a clean completed run without retain_replay prunes its compose replay boundary' );
+	}
 }
 
 if ( null !== $original_argv_zero ) {
