@@ -11,7 +11,7 @@ if ( ! function_exists( 'wp_parse_url' ) ) {
 	}
 }
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
-require_once __DIR__ . '/fixtures/core-html-api.php';
+require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-image-assets.php';
 if ( ! class_exists( 'WP_Error' ) ) {
@@ -31,10 +31,11 @@ $record = array(
 	'original' => array( 'source_url' => 'https://example.org/photo.png', 'content_type' => 'image/png', 'width' => 20, 'height' => 20, 'alpha' => false, 'sha256' => hash( 'sha256', $bytes ) ),
 	'references' => array( array( 'kind' => 'content', 'document_url' => 'https://example.org/', 'location' => 'img:0', 'source_url' => 'https://example.org/photo-small.png' ) ),
 );
+$photo_image = '<img src="photo.png" width="20" height="20" srcset="photo.png 10w, photo.png 20w" sizes="100vw" alt="Garden photo">';
 $artifact = array(
 	'entrypoint' => 'website/index.html',
 	'files' => array(
-		array( 'path' => 'website/index.html', 'content' => '<html><head><title>Record fixture</title></head><body><main><h1>Record fixture</h1><a href="photo.png"><img src="photo.png" srcset="photo.png 10w, photo.png 20w" sizes="100vw" alt="Garden photo"></a></main></body></html>' ),
+		array( 'path' => 'website/index.html', 'content' => '<html><head><title>Record fixture</title></head><body><main><h1>Record fixture</h1><a href="photo.png">' . $photo_image . '</a></main></body></html>' ),
 		array( 'path' => 'website/photo.png', 'content_base64' => base64_encode( $bytes ) ),
 		array( 'path' => 'image-assets.json', 'content' => json_encode( array( 'version' => 1, 'images' => array( $record ) ) ) ),
 	),
@@ -70,7 +71,7 @@ foreach ( $document_cases as $label => $case ) {
 $assert( is_array( $extracted ), 'Valid record must be consumed.' );
 $assert( 2 === count( $extracted['artifact']['files'] ), 'Evidence must not become a theme asset.' );
 $assert( $record === $extracted['records']['website/photo.png'], 'Source aliases and provenance must survive.' );
-$assert( ! str_contains( $extracted['artifact']['files'][0]['content'], 'srcset' ), 'Destination WordPress owns image sizes.' );
+$assert( ! str_contains( $extracted['artifact']['files'][0]['content'], 'srcset' ) && ! str_contains( $extracted['artifact']['files'][0]['content'], 'sizes=' ), 'Destination WordPress owns responsive sizes for an explicitly sized image.' );
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( $extracted['artifact'] )->toArray();
 $plan = $compiled['source_reports']['wordpress_site_plan'];
 $asset = array_values( array_filter( $plan['assets'], static fn( array $candidate ): bool => 'website/photo.png' === $candidate['source_path'] ) )[0];
@@ -98,6 +99,57 @@ $assert( hash( 'sha256', $bound_html ) === ( $rebound['source_hash'] ?? null ) &
 $assert( $record === ( $bound_extracted['records']['website/photo.png'] ?? null ), 'A bound document must still bind its image record.' );
 $bound_compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( $bound_extracted['artifact'] )->toArray();
 $assert( ! str_contains( json_encode( $bound_compiled['diagnostics'] ?? array() ), 'box_tree_' ), 'Blocks Engine must accept the bound box-tree evidence.' );
+// Blogger header: data-original-* is capture metadata, not a declared layout size.
+// At 1440px the 800w candidate gives 224 * 1440 / 800 ≈ 403px, not 224px.
+$logo_bytes  = base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAOAAAADgAQAAAAAyVldMAAAAHUlEQVR42u3BMQEAAADCoPVPbQZ/oAAAAAAAAHgMGWAAAQrTbh4AAAAASUVORK5CYII=' );
+$logo_source = 'https://example.org/media/388028.png';
+$logo_record = array(
+	'source_urls' => array( $logo_source ),
+	'original'    => array( 'source_url' => $logo_source, 'content_type' => 'image/png', 'width' => 224, 'height' => 224, 'alpha' => false, 'sha256' => hash( 'sha256', $logo_bytes ) ),
+	'references'  => array( array( 'kind' => 'content', 'document_url' => 'https://example.org/', 'location' => 'img:0', 'source_url' => $logo_source ) ),
+);
+$logo_srcset = '/media/388028.png 120w, /media/388028.png 240w, /media/388028.png 480w, /media/388028.png 640w, /media/388028.png 800w';
+$logo_image  = '<img alt="TrendKatha" data-original-height="224" data-original-width="224" src="/media/388028.png" srcset="' . $logo_srcset . '">';
+$logo_html   = str_replace( array( 'href="photo.png"', $photo_image ), array( 'href="/"', $logo_image ), $box_tree_document );
+$logo_artifact = $bound;
+$logo_artifact['files'][0]['content'] = $logo_html;
+$logo_artifact['files'][1] = array( 'path' => 'website/media/388028.png', 'content_base64' => base64_encode( $logo_bytes ) );
+$logo_artifact['files'][2]['content'] = json_encode( array( 'version' => 1, 'images' => array( $logo_record ) ) );
+$logo_tree = array_merge( $box_tree, array( 'source_hash' => hash( 'sha256', $logo_html ) ) );
+$logo_artifact['files'][3]['content'] = json_encode( $logo_tree );
+$logo_extracted = Static_Site_Importer_Image_Assets::extract( $logo_artifact );
+$assert( $logo_artifact['files'][0] === $logo_extracted['artifact']['files'][0], 'An unsized image must keep the exact source descriptors when its candidate URLs already match src.' );
+$assert( $logo_artifact['files'][3] === $logo_extracted['artifact']['files'][2], 'An unchanged document must keep its exact box-tree binding.' );
+
+// Keep an explicit sizes attr and exercise URL normalization and sidecar rebinding.
+$logo_image_with_sizes = str_replace( array( '/media/388028.png 120w', '">' ), array( 'media/388028.png 120w', '" sizes="100vw">' ), $logo_image );
+$logo_artifact['files'][0]['content'] = str_replace( $logo_image, $logo_image_with_sizes, $logo_html );
+$logo_tree['source_hash'] = hash( 'sha256', $logo_artifact['files'][0]['content'] );
+$logo_artifact['files'][3]['content'] = json_encode( $logo_tree );
+$logo_extracted = Static_Site_Importer_Image_Assets::extract( $logo_artifact );
+$rewritten_logo_html = $logo_extracted['artifact']['files'][0]['content'];
+$assert( str_contains( $rewritten_logo_html, 'srcset="' . $logo_srcset . '" sizes="100vw"' ), 'Candidate URLs must normalize to src without changing descriptors or sizes.' );
+$logo_tree['source_hash'] = hash( 'sha256', $rewritten_logo_html );
+$assert( $logo_tree === json_decode( $logo_extracted['artifact']['files'][2]['content'], true ), 'A candidate URL rewrite must rebind the box tree without changing its evidence.' );
+$logo_compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( $logo_extracted['artifact'] )->toArray();
+$assert( ! str_contains( json_encode( $logo_compiled['diagnostics'] ?? array() ), 'box_tree_' ), 'Blocks Engine must accept the rebound box-tree evidence.' );
+$logo_plan = $logo_compiled['source_reports']['wordpress_site_plan'];
+$logo_assets = array_column( $logo_plan['assets'], null, 'source_path' );
+$logo_asset = $logo_assets['website/media/388028.png'];
+$assert( 'media_library' === $logo_asset['destination'], 'Retained candidates must still bind to the recorded attachment.' );
+$logo_url = 'https://destination.example/uploads/388028.png';
+$logo_resolved = ( new Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver() )->resolve( $logo_plan, array( 'theme_uri' => 'https://destination.example/themes/fixture', 'attachment_resolutions' => array( $logo_asset['token'] => array( 'id' => 74, 'url' => $logo_url ) ) ) );
+$logo_markup = $logo_resolved['pages'][0]['resolved_block_markup'];
+// Responsive-media is dynamic: its saved image HTML lives in the content attribute.
+$assert( str_contains( $logo_markup, '<!-- wp:image ' ) || str_contains( $logo_markup, '<!-- wp:custom/responsive-media ' ), 'The responsive logo must survive in a saved image block.' );
+if ( preg_match( '/<!-- wp:custom\/responsive-media (\{.*?\})\s*\/-->/s', $logo_markup, $logo_block ) ) {
+	$logo_markup = json_decode( $logo_block[1], true )['content'] ?? '';
+}
+$logo_tags = new WP_HTML_Tag_Processor( $logo_markup );
+$assert( $logo_tags->next_tag( array( 'tag_name' => 'IMG' ) ), 'The bound block must contain an image.' );
+$assert( $logo_url === $logo_tags->get_attribute( 'src' ) && str_replace( '/media/388028.png', $logo_url, $logo_srcset ) === $logo_tags->get_attribute( 'srcset' ), 'The saved image and all its candidates must use the attachment URL and retain the source descriptors.' );
+$assert( '100vw' === $logo_tags->get_attribute( 'sizes' ) && null === $logo_tags->get_attribute( 'width' ) && null === $logo_tags->get_attribute( 'height' ), 'The saved image must keep its source size without pinning its dimensions.' );
+
 $stale = $bound;
 $stale['files'][ count( $stale['files'] ) - 1 ]['content'] = json_encode( array_merge( $box_tree, array( 'source_hash' => str_repeat( '0', 64 ) ) ) );
 $assert( ! str_contains( Static_Site_Importer_Image_Assets::extract( $stale )['artifact']['files'][0]['content'], 'srcset' ), 'An unbound document still yields responsive sizes to WordPress.' );

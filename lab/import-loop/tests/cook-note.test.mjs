@@ -49,7 +49,7 @@ if (op === 'comment') {
 process.exit(1);
 `;
 
-function stage(root, { runStep = 'cook', argStep } = {}) {
+function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_refused' } } = {}) {
   const bin = path.join(root, 'bin');
   const dir = path.join(root, 'fake');
   fs.mkdirSync(bin);
@@ -63,7 +63,7 @@ function stage(root, { runStep = 'cook', argStep } = {}) {
     [cook(0)]: { kind: 'no_change' },
     [cook(1)]: { kind: 'agent_declined' },
     [cook(2)]: { kind: 'published', pr: 'https://github.com/Automattic/blocks-engine/pull/6300' },
-    [cook(3)]: { kind: 'gate_refused' },
+    [cook(3)]: reworkOutcome,
   }));
   fs.writeFileSync(path.join(dir, 'reviews.json'), JSON.stringify({
     [cook(0)]: path.join(fixtures, 'review-check-right.json'),
@@ -118,14 +118,19 @@ test('--step selects the Cook step whose Cooks get notes', () => {
     { name: 'import-failure Cooks', runStep: 'cook_import_failed', argStep: 'cook_import_failed', step: 'cook_import_failed', posted: 3 },
     { name: 'another step\'s Cooks are not noted', runStep: 'cook', argStep: 'cook_import_failed', step: 'cook_import_failed', posted: 0 },
     { name: 'the default ignores import-failure Cooks', runStep: 'cook_import_failed', argStep: undefined, step: 'cook', posted: 0 },
+    { name: 'infrastructure failure gets no note', step: 'cook', posted: 2, reworkOutcome: { kind: 'infrastructure', error_code: 'runner.lab_unavailable' }, reworkReason: 'infrastructure: runner.lab_unavailable' },
+    { name: 'agent failure still gets a note', step: 'cook', posted: 3, reworkOutcome: { kind: 'agent_failed' } },
   ];
-  for (const { name, runStep, argStep, step, posted } of cases) {
+  for (const { name, runStep, argStep, step, posted, reworkOutcome, reworkReason } of cases) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cook-note-'));
     try {
-      const out = stage(root, { runStep, argStep }).run();
+      const { run, posts } = stage(root, { runStep, argStep, reworkOutcome });
+      const out = run();
       assert.equal(out.step, step, name);
       assert.equal(out.posted, posted, name);
-      assert.deepEqual(out.cooks.map((c) => c.result), posted ? ['posted', 'posted', 'skipped', 'posted'] : [], name);
+      assert.deepEqual(out.cooks.map((c) => c.result), posted ? ['posted', 'posted', 'skipped', reworkReason ? 'skipped' : 'posted'] : [], name);
+      assert.equal(out.cooks.at(-1)?.reason, reworkReason, name);
+      if (posted) assert.deepEqual(posts(), [`issue ${toolsIssue}`, `issue ${ownerIssue}`, ...(reworkReason ? [] : [`pr ${reworkPr}`])], name);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
 });

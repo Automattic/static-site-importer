@@ -36,6 +36,12 @@ if ( ! class_exists( 'Static_Site_Importer_Site_Identity' ) ) {
 
 final class Static_Site_Importer_Direct_Artifact_Import {
 	private const RUN_SCHEMA                    = 'static-site-importer/direct-artifact-run/v1';
+	private const RECEIPT_OBSERVATIONS          = array(
+		'page_compile_ms'   => true,
+		'peak_memory_bytes' => true,
+	);
+	private const RUN_OBSERVATIONS              = self::RECEIPT_OBSERVATIONS + array( 'step_timings' => true );
+	private const PEAK_MEMORY_PHASES            = array( 'freeze', 'prepare_shared', 'prepare_pages', 'compile_pages', 'compose', 'materialize' );
 	private const CHECKPOINT_SCHEMA             = 'static-site-importer/direct-artifact-checkpoint/v1';
 	private const EVIDENCE_SCHEMA               = 'static-site-importer/direct-artifact-run-evidence/v1';
 	private const RECEIPT_SCHEMAS               = array( 'blocks-engine/php-transformer/compiled-page-receipt/v3' );
@@ -258,6 +264,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$run['refs']['composed'] = $ref;
 			$run['phase']            = 'composed';
 		}
+		self::record_peak_memory( $run, 'freeze', memory_get_peak_usage( true ) );
 		$run['progress']['phase'] = $run['phase'];
 		$write                    = self::write_run( $workspace, $run );
 		if ( is_wp_error( $write ) ) {
@@ -317,7 +324,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		}
 		if ( 'completed' === ( $run['state'] ?? '' ) ) {
 			$final = self::read_checkpoint( $workspace, $run, $run['refs']['final'] ?? array(), 'final' );
-			return is_wp_error( $final ) ? $final : $final['response'];
+			return is_wp_error( $final ) ? $final : self::with_run_observations( $final['response'], $run );
 		}
 
 		return self::execute( $workspace, $run, $args );
@@ -455,8 +462,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				++$published;
 			}
 			return array(
-				'success'   => true,
-				'published' => $published,
+				'success'           => true,
+				'published'         => $published,
+				'peak_memory_bytes' => memory_get_peak_usage( true ),
 			);
 		} catch ( Throwable $error ) {
 			return new WP_Error( 'static_site_importer_direct_artifact_worker_failed', $error->getMessage() );
@@ -508,7 +516,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$run['progress']['phase']      = 'completed';
 			$run['progress']['updated_at'] = gmdate( 'c' );
 			$write                         = self::write_run( $workspace, $run );
-			return is_wp_error( $write ) ? self::fail( $workspace, $run, 'terminal_checkpoint', $write ) : $final['response'];
+			return is_wp_error( $write ) ? self::fail( $workspace, $run, 'terminal_checkpoint', $write ) : self::with_run_observations( $final['response'], $run );
 		}
 
 		try {
@@ -579,6 +587,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					$run['refs']['shared'] = $ref;
 					$run['page_ids']       = array_values( $shared['analysis']['page_ids'] );
 					sort( $run['page_ids'], SORT_STRING );
+					self::record_peak_memory( $run, 'prepare_shared', memory_get_peak_usage( true ) );
 					$run['work']['shared_prepares']           = 1;
 					$run['timings']['prepare_shared_seconds'] = microtime( true ) - $started;
 					$run['phase']                             = 'preparing_pages';
@@ -653,6 +662,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						if ( is_wp_error( $ref ) ) {
 							return self::fail( $workspace, $run, 'prepare_pages', $ref, array( $page_id ) );
 						}
+						self::record_peak_memory( $run, 'prepare_pages', memory_get_peak_usage( true ) );
 						$run['refs']['pages'][ $page_id ] = $ref;
 						// Payload size orders fanout dispatch; it is never part of a checkpoint identity.
 						$run['page_bytes'][ $page_id ]          = (int) ( $page_plan['summary']['bytes'] ?? 0 );
@@ -791,6 +801,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							'entry_id' => $entry_id,
 						)
 					) : null;
+
+					$worker_metrics = is_wp_error( $fanout ) ? $fanout->get_error_data() : $fanout;
+					if ( ! empty( $worker_metrics['peak_memory_bytes'] ) ) {
+						self::record_peak_memory( $run, 'compile_pages', (int) $worker_metrics['peak_memory_bytes'] );
+					}
 					if ( is_wp_error( $fanout ) ) {
 						return self::fail( $workspace, $run, 'compile_pages', $fanout, $batch_ids );
 					}
@@ -821,6 +836,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						foreach ( array_keys( $adopted ) as $page_id ) {
 							$run['work']['page_compile_counts'][ $page_id ] = 1;
 						}
+						self::record_peak_memory( $run, 'compile_pages', memory_get_peak_usage( true ) );
 						$run['work']['compile_batches']          = (int) $run['work']['compile_batches'] + count( $shards );
 						$run['work']['pages_compiled']           = count( $adopted );
 						$run['progress']['receipt_count']        = count( $adopted );
@@ -871,6 +887,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							if ( is_wp_error( $ref ) ) {
 								return self::fail( $workspace, $run, 'compile_pages', $ref, $batch_ids );
 							}
+							self::record_peak_memory( $run, 'compile_pages', memory_get_peak_usage( true ) );
 							$run['refs']['receipts'][ $page_id ]            = $ref;
 							$run['work']['pages_compiled']                  = (int) $run['work']['pages_compiled'] + 1;
 							$run['work']['page_compile_counts'][ $page_id ] = (int) ( $run['work']['page_compile_counts'][ $page_id ] ?? 0 ) + 1;
@@ -999,6 +1016,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				if ( is_wp_error( $ref ) ) {
 					return self::fail( $workspace, $run, 'compose', $ref, $run['page_ids'] );
 				}
+				self::record_peak_memory( $run, 'compose', memory_get_peak_usage( true ) );
 				$run['refs']['composed']           = $ref;
 				$run['work']['compositions']       = 1;
 				$run['timings']['compose_seconds'] = microtime( true ) - $started;
@@ -1068,7 +1086,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					return $prepared;
 				}
 				if ( '' === trim( (string) ( $request_args['runtime_lifecycle_checkpoint'] ?? '' ) ) ) {
-					return $prepared['response'];
+					return self::with_run_observations( $prepared['response'], $run );
 				}
 				$prepared_result     = $prepared['response']['result'];
 				$prepared_request_id = (string) ( $prepared_result['fresh_runtime']['request_id'] ?? '' );
@@ -1159,7 +1177,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$run['refs']['lifecycle_preparation'] = $lifecycle_preparation_ref;
 					$write                                = self::write_run( $workspace, $run );
-					return is_wp_error( $write ) ? self::fail( $workspace, $run, 'lifecycle_preparation_checkpoint', $write ) : $response;
+					return is_wp_error( $write ) ? self::fail( $workspace, $run, 'lifecycle_preparation_checkpoint', $write ) : self::with_run_observations( $response, $run );
 				}
 				if ( empty( $run['refs']['materialization'] ) ) {
 					$materialization_ref = self::existing_checkpoint_ref( $workspace, $run, 'materialization-result.json', 'materialization' );
@@ -1206,6 +1224,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					if ( is_wp_error( $ref ) ) {
 						return self::fail( $workspace, $run, 'materialize', $ref );
 					}
+					self::record_peak_memory( $run, 'materialize', memory_get_peak_usage( true ) );
 					$run['refs']['materialization']        = $ref;
 					$run['work']['materializations']       = 1;
 					$run['timings']['materialize_seconds'] = microtime( true ) - $started;
@@ -1250,21 +1269,22 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			if ( is_wp_error( $final_ref ) ) {
 				return self::fail( $workspace, $run, 'terminal_checkpoint', $final_ref );
 			}
-			$retain_composition = empty( $response['success'] ) || false === ( $response['fixture_diagnostics']['success'] ?? true );
+			$retain_composition = empty( $response['success'] ) || false === ( $response['fixture_diagnostics']['success'] ?? true ) || self::run_policy()['retain_replay'];
 			$run['refs']        = $retain_composition ? array_merge( $run['refs'], array( 'final' => $final_ref ) ) : array( 'final' => $final_ref );
 			$write              = self::write_run( $workspace, $run );
 			if ( is_wp_error( $write ) ) {
 				return self::fail( $workspace, $run, 'terminal_checkpoint', $write );
 			}
 			// A clean completed run replays only its terminal response. Failed
-			// quality verdicts retain composition inputs for diagnostic replay.
+			// quality verdicts, and runs whose host requested retain_replay,
+			// retain composition inputs for diagnostic replay.
 			// A returned plan still references retained payloads by identity.
 			$retained = self::terminal_retention( 'plan' === $run['binding']['operation'], $retain_composition );
 			if ( isset( $response['result']['response_artifacts']['artifacts']['wordpress_site_plan']['json_pointer'] ) ) {
 				$retained[] = 'composed-result.json';
 			}
 			$workspace->prune_except( $retained );
-			return $response;
+			return self::with_run_observations( $response, $run );
 		} catch ( Throwable $error ) {
 			return self::fail( $workspace, $run, (string) ( $run['progress']['phase'] ?? $run['phase'] ?? 'runtime' ), $error );
 		}
@@ -1582,7 +1602,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	private static function continuation( array $run, string $reason ): array {
-		return array(
+		$response = array(
 			'success'               => true,
 			'operation'             => $run['binding']['operation'],
 			'import_id'             => $run['import_id'],
@@ -1591,6 +1611,18 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'import_report_summary' => array( 'status' => 'continuing' ),
 			'artifact_run'          => self::evidence( $run ),
 		);
+		return self::with_run_observations( $response, $run );
+	}
+
+	/** Attach observations to the outward response, not the retained response checkpoint. */
+	private static function with_run_observations( array $response, array $run ): array {
+		$response['artifact_run'] += array_intersect_key( $run, self::RECEIPT_OBSERVATIONS );
+		return $response;
+	}
+
+	private static function record_peak_memory( array &$run, string $phase, int $bytes ): void {
+		$run['peak_memory_bytes'][ $phase ] = max( $run['peak_memory_bytes'][ $phase ] ?? 0, $bytes );
+		$run['peak_memory_bytes']['max']    = max( $run['peak_memory_bytes']['max'] ?? 0, $bytes );
 	}
 
 	private static function evidence( array $run, array $terminal_work = array() ): array {
@@ -1706,7 +1738,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	/** Shared terminal evidence set; resumable materialization failures retain their required workspace data. */
 	private static function terminal_retention( bool $retain_payloads, bool $retain_composition = false ): array {
 		$keep = array( 'workspace.json', 'run.json', 'final-response.json', 'execution.lock', 'materialization-claim', 'failed-plan' );
-		// Failed composition or later keeps the complete replay boundary; success prunes as before.
+		// Failed composition or later, or a requested retain_replay, keeps the complete replay boundary; success prunes as before.
 		if ( $retain_composition ) {
 			$keep = array_merge( $keep, array( 'artifact.json', 'artifact-files', 'shared-plan.json', 'shared-files', 'page-plans', 'receipts' ) );
 		}
@@ -1785,7 +1817,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 
 		$data = is_array( $data ) ? Static_Site_Importer_Public_Error_Projection::project_public_error_data( $data ) : $data;
 
-		$failure                       = array(
+		$failure = array(
 			'phase'              => $phase,
 			'exception_class'    => get_class( $error ),
 			'artifact_identity'  => (string) ( $run['binding']['artifact_identity'] ?? '' ),
@@ -1800,6 +1832,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'diagnostics'        => array_slice( $diagnostics, 0, Static_Site_Importer_Public_Error_Projection::FAILURE_EVIDENCE_MAX_DIAGNOSTICS ),
 			'at'                 => gmdate( 'c' ),
 		);
+		if ( in_array( $phase, self::PEAK_MEMORY_PHASES, true ) ) {
+			self::record_peak_memory( $run, $phase, memory_get_peak_usage( true ) );
+		}
 		$run['failures'][]             = $failure;
 		$run['failures']               = array_slice( $run['failures'], -20 );
 		$run['state']                  = 'failed';
@@ -1845,17 +1880,26 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( true !== $allowed ) {
 			return new WP_Error( 'static_site_importer_direct_artifact_checkpoint_rejected', 'The direct artifact checkpoint publication was rejected.' );
 		}
+		$observations = array();
 		if ( 'receipt' === $kind ) {
-			// Keep observations durable for worker adoption, but outside checkpoint identities.
-			$timings = $payload['receipt']['work']['step_timings'] ?? array();
-			unset( $payload['receipt']['work']['step_timings'] );
-			$write = $workspace->publish_json_once( $relative . '.timings', $timings );
+			// The engine already measures each page, even when a compiler call batches pages.
+			$observations = array(
+				'step_timings'    => $payload['receipt']['work']['step_timings'] ?? array(),
+				'page_compile_ms' => $payload['receipt']['work']['compile_duration_ms'] ?? null,
+			);
+			unset( $payload['receipt']['work']['step_timings'], $payload['receipt']['work']['compile_duration_ms'] );
+		}
+		$payload_hash = self::hash( $payload );
+		if ( 'receipt' === $kind ) {
+			// Shard observations travel beside the receipt, not in its identity. Replace
+			// any orphaned sidecar left by an attempt that never published the receipt.
+			$observations['peak_memory_bytes'] = memory_get_peak_usage( true );
+			$write                             = $workspace->publish_json( $relative . '.timings', $observations );
 			if ( is_wp_error( $write ) ) {
 				return $write;
 			}
 		}
-		$payload_hash = self::hash( $payload );
-		$shards       = array();
+		$shards = array();
 		if ( in_array( $kind, array( 'artifact', 'shared' ), true ) ) {
 			$sharded = self::publish_file_shards( $workspace, $payload, $kind );
 			if ( is_wp_error( $sharded ) ) {
@@ -1999,8 +2043,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				if ( ! isset( $run['refs']['receipts'][ $page_id ] ) ) {
 					continue;
 				}
-				$raw = $workspace->read_raw( self::page_file( 'receipts', $page_id ) . '.timings' );
-				foreach ( ( is_string( $raw ) ? json_decode( $raw, true ) : null ) ?? array() as $timing ) {
+				$raw          = $workspace->read_raw( self::page_file( 'receipts', $page_id ) . '.timings' );
+				$observations = ( is_string( $raw ) ? json_decode( $raw, true ) : null ) ?? array();
+				if ( isset( $observations['page_compile_ms'] ) ) {
+					$run['page_compile_ms'][ $page_id ] = $observations['page_compile_ms'];
+				}
+				if ( isset( $observations['peak_memory_bytes'] ) ) {
+					self::record_peak_memory( $run, 'compile_pages', (int) $observations['peak_memory_bytes'] );
+				}
+				foreach ( $observations['step_timings'] ?? $observations as $timing ) {
 					$name = $timing['step'];
 					if ( ! isset( $steps[ $name ] ) ) {
 						$steps[ $name ] = array(
@@ -2022,19 +2073,23 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( true !== $allowed ) {
 			return new WP_Error( 'static_site_importer_direct_artifact_checkpoint_rejected', 'The direct artifact run checkpoint publication was rejected.' );
 		}
-		// Observational step timings are deliberately outside the run checksum too.
-		$record = array(
-			'schema'         => self::RUN_SCHEMA,
-			'payload_sha256' => self::hash( array_diff_key( $run, array( 'step_timings' => true ) ) ),
-			'payload'        => $run,
+		// Observations are deliberately outside the run checksum too.
+		$payload                    = $run;
+		$payload['page_compile_ms'] = (object) ( $run['page_compile_ms'] ?? array() );
+		return $workspace->publish_json(
+			'run.json',
+			array(
+				'schema'         => self::RUN_SCHEMA,
+				'payload_sha256' => self::hash( array_diff_key( $run, self::RUN_OBSERVATIONS ) ),
+				'payload'        => $payload,
+			)
 		);
-		return $workspace->publish_json( 'run.json', $record );
 	}
 
 	private static function read_run( Static_Site_Importer_Artifact_Run_Workspace $workspace, string $import_id ) {
 		$raw    = $workspace->read_raw( 'run.json' );
 		$record = is_string( $raw ) ? json_decode( $raw, true ) : null;
-		if ( ! is_array( $record ) || self::RUN_SCHEMA !== ( $record['schema'] ?? '' ) || ! is_array( $record['payload'] ?? null ) || ! hash_equals( (string) ( $record['payload_sha256'] ?? '' ), self::hash( array_diff_key( $record['payload'], array( 'step_timings' => true ) ) ) ) || ( $record['payload']['import_id'] ?? '' ) !== $import_id || ! is_array( $record['payload']['binding'] ?? null ) ) {
+		if ( ! is_array( $record ) || self::RUN_SCHEMA !== ( $record['schema'] ?? '' ) || ! is_array( $record['payload'] ?? null ) || ! hash_equals( (string) ( $record['payload_sha256'] ?? '' ), self::hash( array_diff_key( $record['payload'], self::RUN_OBSERVATIONS ) ) ) || ( $record['payload']['import_id'] ?? '' ) !== $import_id || ! is_array( $record['payload']['binding'] ?? null ) ) {
 			return new WP_Error( 'static_site_importer_direct_artifact_run_not_found', 'The direct artifact run was not found or failed validation.' );
 		}
 		return $record['payload'];
@@ -2213,6 +2268,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// past it, the import finishes with the entrypoint and any other pages
 			// already compiled. Null means every page is compiled.
 			'import_deadline_seconds'        => null,
+			// Keep the compose replay boundary on a clean completed run so
+			// `recompose` can replay it; workspace retention still expires it.
+			'retain_replay'                  => false,
 			// Keep browser-originated artifacts below the Playground worker deadline by
 			// releasing the source request before compiler and materializer work begins.
 			'freeze_continuation_bytes'      => 64 * 1024,
@@ -2236,6 +2294,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy['compile_mode']                   = null === $policy['compile_fanout'] ? 'in_process' : 'fanout';
 		$policy['max_invocation_seconds']         = max( 0.001, (float) $policy['max_invocation_seconds'] );
 		$policy['import_deadline_seconds']        = null === $policy['import_deadline_seconds'] ? null : max( 0.001, (float) $policy['import_deadline_seconds'] );
+		$policy['retain_replay']                  = ! empty( $policy['retain_replay'] );
 		$policy['freeze_continuation_bytes']      = max( 1, (int) $policy['freeze_continuation_bytes'] );
 		$policy['yield_after_compose']            = ! empty( $policy['yield_after_compose'] );
 		$policy['clock']                          = is_callable( $policy['clock'] ) ? $policy['clock'] : static fn (): float => microtime( true );

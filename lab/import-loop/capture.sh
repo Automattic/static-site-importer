@@ -10,7 +10,8 @@
 #     Captures <url> into <scratch prefix>-source (log: <scratch prefix>.log),
 #     resuming while each resume captures more missing routes, and prints the
 #     kept capture's directory. The client runs without GitHub credentials
-#     (gate-env.mjs, its home under <gate dir>). Exits 1 when no capture is kept.
+#     (gate-env.mjs, its home under <gate dir>). Exits 1 when no capture is kept,
+#     or 78 if the client's browser could not be prepared.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 client="$here/compare-client.json"
@@ -29,8 +30,8 @@ run)
   package=$2; url=$3; first=$4; gate=$5
   rm -rf "$first-source"; mkdir -p "$(dirname "$first")"
   capture_args=(--producer-package "$package"); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
-  capture_source() { node "$here/gate-env.mjs" "$gate" npx --yes "--package=$package" "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@"; }
-  capture_source 2>&1 | tee "$first.log" >&2 || true
+  capture_source() { node "$here/gate-env.mjs" "$gate" npx --yes "--package=$package" -- node "$here/playwright.mjs" "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@"; }
+  capture_source 2>&1 | tee "$first.log" >&2 || { status=${PIPESTATUS[0]}; [ "$status" -ne 78 ] || exit "$status"; }
   # The client names the capture after the site's host and path.
   receipts=("$first-source"/*/capture-receipt.json)
   kept=$(dirname "${receipts[0]}")
@@ -44,7 +45,7 @@ run)
     before=$(missing)
     [ "$before" -gt 0 ] || break
     echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
-    capture_source --resume 2>&1 | tee -a "$first.log" >&2 || true
+    capture_source --resume 2>&1 | tee -a "$first.log" >&2 || { status=${PIPESTATUS[0]}; [ "$status" -ne 78 ] || exit "$status"; }
     [ "$(missing)" -lt "$before" ] || break
   done
   [ -f "$kept/capture-receipt.json" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }

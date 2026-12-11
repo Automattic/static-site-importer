@@ -59,9 +59,21 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     await page.fill('#user_login', user);
     await page.fill('#user_pass', pass);
     // Logging in lands on the first wp-admin load of a fresh import, which runs
-    // one-time admin work and can take longer than the 10s default. Give it
-    // the same budget as an editor boot.
-    await Promise.all([page.waitForNavigation({ timeout: 120_000 }), page.click('#wp-submit')]);
+    // one-time admin work that can outlast even an editor-boot budget on a
+    // loaded host. Wait only for the redirect to wp-admin to commit, not for
+    // that page's load event: the editor checks navigate on their own.
+    try {
+      await Promise.all([
+        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
+        page.click('#wp-submit'),
+      ]);
+    } catch (error) {
+      if (new URL(page.url()).pathname.includes('wp-login.php')) {
+        const message = await page.locator('#login_error').textContent({ timeout: 1_000 }).catch(() => null);
+        throw new Error(`Login as ${user} failed: still on wp-login.php${message ? ` (${message.trim()})` : ''}`);
+      }
+      throw error;
+    }
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
@@ -220,10 +232,14 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // CSS that outranks block settings (a class rule on the block or on a
         // span inside it) fails here, so the design is not editable even when
         // the editor opens. Text inside a block with its own color setting
-        // keeps that setting. Each block that fails counts once.
+        // keeps that setting. A block with a link color control gets the
+        // color there too, as an owner recoloring its text would: core's
+        // text color never reaches links, which the global link element
+        // (theme.json `elements.link`) paints. Each block that fails counts once.
         await check('editor_block_controls', async () => {
           const picked = await page.evaluate(({ per }) => {
             const { select, dispatch } = window.wp.data;
+            const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
             // The block editor's own tree: in template mode the post's blocks
             // sit under core/post-content, beside the template's inert blocks.
             const be = select('core/block-editor');
@@ -235,7 +251,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const color = `#0b1c${(16 + i).toString(16)}`;
               const style = b.attributes.style || {};
               // As the inspector does: a custom value replaces the block's preset.
-              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
+              const elements = links(b.name) ? { elements: { ...style.elements, link: { ...style.elements?.link, color: { ...style.elements?.link?.color, text: color } } } } : {};
+              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
           }, { per: BLOCK_CONTROL_PROBES });
