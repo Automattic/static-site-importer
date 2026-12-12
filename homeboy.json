@@ -239,6 +239,7 @@
           "tests/smoke-fieldset-radio-legend-wrapper.php",
           "tests/smoke-fieldset-radio-option-wrappers.php",
           "tests/smoke-form-caption-presentation.php",
+          "tests/smoke-form-caption-text-frame.php",
           "tests/smoke-shared-part-form.php",
           "tests/smoke-form-control-box-shell.php",
           "tests/smoke-form-flex-control-shell.php",

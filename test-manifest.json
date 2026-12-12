@@ -119,6 +119,7 @@
     { "path": "tests/smoke-fieldset-radio-legend-wrapper.php", "environment": "standalone-php" },
     { "path": "tests/smoke-fieldset-radio-option-wrappers.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-caption-presentation.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-caption-text-frame.php", "environment": "standalone-php" },
     { "path": "tests/smoke-shared-part-form.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-control-box-shell.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-flex-control-shell.php", "environment": "standalone-php" },
