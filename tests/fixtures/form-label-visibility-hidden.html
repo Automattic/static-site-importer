@@ -1,0 +1,13 @@
+<!doctype html><html><head><style>
+.field-label{display:inline-block;margin-bottom:8px;font-size:14px}
+.field-label.is-placeholder{display:block;height:0;margin:0;padding:0;visibility:hidden}
+.marker{margin-inline-start:4px;display:inline-block}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+</style></head><body><main>
+<form action="/contact" method="post">
+<div class="row">
+<div><label for="first" class="field-label">Name<span aria-hidden="true" class="marker">*</span></label><input id="first" name="first" type="text" required placeholder="First"></div>
+<div><label for="last" class="field-label is-placeholder">Last Name<span aria-hidden="true" class="marker">*</span></label><input id="last" name="last" type="text" required placeholder="Last Name" aria-label="Last Name"></div>
+</div>
+<button type="submit">Send</button>
+</form></main></body></html>
