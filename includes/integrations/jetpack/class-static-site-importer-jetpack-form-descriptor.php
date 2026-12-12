@@ -12,6 +12,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * Editor `::placeholder` resets: Jetpack's editor placeholder styles yield to
 	 * the browser default under the authored control chrome.
 	 */
+	/** Paint-visibility facts the producer reports on a label or required-marker role. */
+	private const LABEL_PAINT_PROPERTIES = array( 'visibility' );
+
 	private const EDITOR_PLACEHOLDER_RESETS = array(
 		'color'   => 'revert',
 		'opacity' => 'revert',
@@ -330,6 +333,16 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'font-weight' => 'inherit',
 				),
 			);
+			// A source label hidden by its paint (`visibility:hidden`) stays
+			// unpainted on the front end, with the marker inside it. The editor
+			// keeps the label visible so its text stays editable.
+			$destinations[] = array(
+				'part'       => $choice_box ? 'choice_label_visibility' : 'label_visibility',
+				'role'       => 'label',
+				'selector'   => '.' . $scope . ' .' . $label_class . ( $choice_box ? ' > label' : '' ),
+				'properties' => self::LABEL_PAINT_PROPERTIES,
+				'editor'     => array( 'drop' => true ),
+			);
 			if ( $wrapping_label && ! $choice_box ) {
 				// A source label that wraps its control is the whole field box, and
 				// the rebuilt field row already spaces that box. Its block margin
@@ -384,6 +397,15 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'margin-right' => '0',
 				),
 				'priority'   => 'important',
+			);
+			// A marker that declares its own visibility inside a hidden label.
+			$destinations[] = array(
+				'part'       => $choice_box ? 'choice_required_marker_visibility' : 'required_marker_visibility',
+				'role'       => 'required_marker',
+				'selector'   => '.' . $scope . ' .' . $label_class . ( $choice_box ? ' > label' : '' ) . ' > .grunion-label-required',
+				'properties' => self::LABEL_PAINT_PROPERTIES,
+				'priority'   => 'important',
+				'editor'     => array( 'drop' => true ),
 			);
 		}
 
