@@ -165,7 +165,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   if (action.intermittent) item.intermittent = true;
   const repo = repos[item.repo];
   const prompt = path.join(args.work, `${item.signature}.prompt.md`);
-  const verifyOnly = action.gate !== 'repro';
+  const verifyOnly = tools || action.gate === 'verify';
   const request = { signature: item.signature, repo: item.repo, lane: item.lane || 'product', placement: tools ? 'local' : args['cook-placement'] || 'auto', issue_url: item.issue_url, task_url: action.task || item.issue_url, prompt: `@${prompt}` };
   if (replay) { cook_items.push(request); return; }
   // A structural editability Cook gets a target: the most repeated
@@ -280,11 +280,9 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   if (item.refuted && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${REWORK_NOTE}\nPass ${args.iteration} on ${result.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.\n\n${disclosure}`);
   if (item.intermittent && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${UNREPRODUCED_NOTE}\nPass ${args.iteration} on ${result.url} did not reproduce on a fresh base capture: the last Cook's acceptance gate passed on base. The finding is intermittent; a Cook fixes it with a deterministic regression test, with acceptance as its verify gate. This counts toward the issue's Cook cap.\n\n${disclosure}`);
   if (item.design && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${DESIGN_NOTICE}\n${designScope({ site: result.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} on ${result.url}: ${action.reason}. The next Cook decides this finding's scope on this site from their reports (narrow, change approach, accept it as correct output, or reroute it to the repository the defect originates in) and acts on it.\n\n${disclosure}`);
-  // A rework starts at the PR head. If the head still has the defect or
-  // fails to import, acceptance is the repro: it must fail on the base and
-  // pass on the candidate. A red verify gate would stop Cook before dispatch
-  // even under require-pass. Use verify for intermittent findings and
-  // reworks with no evidence that the head still reproduces the finding.
+  // Homeboy checks gates on the Cook base, not on the refuted PR head.
+  // For a non-intermittent finding, acceptance must fail on base and pass
+  // on the candidate, even when reworking a PR. The tools gate is separate.
   const { repro, pixel_evidence, ...cook } = gate;
   cook_items.push({ ...request, gate_env: [], ...cook, repro: verifyOnly ? [] : [repro], verify: verifyOnly ? [repro] : [] });
 }

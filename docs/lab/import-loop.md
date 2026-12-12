@@ -380,6 +380,12 @@ finding takes the `reopen` path.
 | A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
 
+Product Cooks use acceptance as a `repro` gate: it fails on the Cook base and
+must pass on the candidate. This includes reworks, because Homeboy checks the
+PR's base, not its refuted head, before dispatch. Only a finding that did not
+reproduce on a fresh base capture and has no refuted head uses `verify` for
+acceptance. The tools lane keeps its separate gate.
+
 A refutation carries forward to later passes (`previousRefutations` in
 `triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
 which confirm reads) as `{ pr, head, bases }`. A tools-lane refutation is the
@@ -589,9 +595,9 @@ then:
      the design notice and its Cook gets the design choices. An exception posts
      the cap notice and Cooks nothing. An open linked fix that still fails the
      frozen import is refuted: a rework note is posted and its Cook continues
-     on that branch with the repro as a verify gate. An open fix that is not
-     refuted Cooks nothing; confirm judges it. A closed issue awaiting release
-     Cooks nothing.
+     on that branch with the same repro gate as a fresh Cook. An open fix
+     that is not refuted Cooks nothing; confirm judges it. A closed issue
+     awaiting release Cooks nothing.
    - It queues one Cook item in the issue's repository with a repro gate
      (`<pass>-import-failure/<signature>.repro.sh`). From Cook's worktree root
      the gate merges the worktree onto the commit the failing import ran for
