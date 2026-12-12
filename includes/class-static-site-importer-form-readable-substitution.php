@@ -1691,9 +1691,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$root    = $doc->getElementsByTagName( 'div' )->item( 0 );
 		$text    = $root ? trim( $root->textContent ) : ''; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
 		$classes = array();
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-		for ( $frame = '' !== $text ? $root->firstElementChild : null; $frame instanceof DOMElement && trim( $frame->textContent ) === $text; $frame = $frame->firstElementChild ) {
+		$frame   = '' !== $text ? $root->firstElementChild : null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		while ( $frame instanceof DOMElement && trim( $frame->textContent ) === $text ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
 			$classes[] = trim( $frame->getAttribute( 'class' ) );
+			$frame     = $frame->firstElementChild; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
 		}
 		return trim( implode( ' ', array_filter( $classes ) ) );
 	}
