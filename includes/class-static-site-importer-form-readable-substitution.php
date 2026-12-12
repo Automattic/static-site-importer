@@ -770,6 +770,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				return null;
 			}
 			$field = $state->field_blocks[ $index ];
+			if ( 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
+				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
+			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
 				$field['attrs']['className'] .= ' ' . implode( ' ', $source[1] );
@@ -1647,21 +1650,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param array<string,mixed> $attrs Readable legend presentation, when carried separately.
 	 */
 	private static function with_legend_caption( array $field, string $html, array $attrs = array() ): array {
-		if ( '' === $html || ! class_exists( 'DOMDocument' ) ) {
+		$title = self::text_frame_classes( $html );
+		if ( '' === $title && array() === $attrs ) {
 			return $field;
 		}
-		$doc      = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-		$root      = $doc->getElementsByTagName( 'div' )->item( 0 );
-		$title     = $root ? $root->firstElementChild : null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-		$has_title = $title instanceof DOMElement && trim( $title->textContent ) === trim( $root->textContent ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-		if ( ! $has_title && array() === $attrs ) {
-			return $field;
-		}
-		$class = trim( str_replace( 'blocks-engine-synthetic-paragraph', '', ( $attrs['className'] ?? '' ) . ' ' . ( $has_title ? $title->getAttribute( 'class' ) : '' ) ) );
+		$class = trim( str_replace( 'blocks-engine-synthetic-paragraph', '', ( $attrs['className'] ?? '' ) . ' ' . $title ) );
 		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
 			if ( self::provider_markup( 'label' ) !== ( $child['name'] ?? '' ) ) {
 				continue;
@@ -1673,6 +1666,55 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( is_array( $attrs['style'] ?? null ) ) {
 				$field['innerBlocks'][ $key ]['attrs']['style'] = $attrs['style'];
 			}
+		}
+		return $field;
+	}
+
+	/**
+	 * Classes of the elements a caption's markup frames its whole text in,
+	 * outermost first (a legend's title, a label's caption-text element).
+	 *
+	 * The source paints the caption text with those elements' rules, and the
+	 * provider caption renders the text directly, so it carries their classes.
+	 *
+	 * @param string $html Source caption content.
+	 */
+	private static function text_frame_classes( string $html ): string {
+		if ( '' === $html || ! class_exists( 'DOMDocument' ) ) {
+			return '';
+		}
+		$doc      = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$root    = $doc->getElementsByTagName( 'div' )->item( 0 );
+		$text    = $root ? trim( $root->textContent ) : ''; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		$classes = array();
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		for ( $frame = '' !== $text ? $root->firstElementChild : null; $frame instanceof DOMElement && trim( $frame->textContent ) === $text; $frame = $frame->firstElementChild ) {
+			$classes[] = trim( $frame->getAttribute( 'class' ) );
+		}
+		return trim( implode( ' ', array_filter( $classes ) ) );
+	}
+
+	/**
+	 * A provider label also carries the classes of the source label's text frame.
+	 *
+	 * @param array<string,mixed> $field Provider field.
+	 * @param string              $html  Source label content.
+	 */
+	private static function with_label_text_frame( array $field, string $html ): array {
+		$frame = self::text_frame_classes( $html );
+		if ( '' === $frame ) {
+			return $field;
+		}
+		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
+			if ( self::provider_markup( 'label' ) !== ( $child['name'] ?? '' ) ) {
+				continue;
+			}
+			$tokens = preg_split( '/\s+/', trim( (string) ( $child['attrs']['className'] ?? '' ) . ' ' . $frame ), -1, PREG_SPLIT_NO_EMPTY );
+			$field['innerBlocks'][ $key ]['attrs']['className'] = implode( ' ', array_unique( false === $tokens ? array() : $tokens ) );
 		}
 		return $field;
 	}
@@ -2098,6 +2140,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$attrs = is_array( $field['label_attributes'] ?? null ) ? array_intersect_key( $field['label_attributes'], array_flip( array( 'className', 'style' ) ) ) : array();
+		// The legend's title element sizes its text, so the copy keeps its classes.
+		$frame = self::text_frame_classes( $field['label'] );
+		if ( '' !== $frame ) {
+			$attrs['className'] = trim( ( $attrs['className'] ?? '' ) . ' ' . $frame );
+		}
 		return self::parsed_block( array(
 			'name'    => 'core/paragraph',
 			'attrs'   => $attrs,
