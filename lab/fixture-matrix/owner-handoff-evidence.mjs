@@ -51,7 +51,7 @@ const OWNERS = {
   owner_tasks: 'static-site-importer',
 };
 const ACTIONS = {
-  route_content_completeness: 'Supply a completed materialization receipt bound to the canonical plan hash.',
+  route_content_completeness: 'Supply a completed materialization receipt with route observations bound to the canonical plan hash.',
   visual_acceptance: 'Provide desktop and mobile visual acceptance evidence for every materialized route.',
   editability_shared_regions: 'Record the Blocks Engine editability policy decision for the canonical plan.',
   editor_presentation_persistence: 'Provide editor presentation coverage and persisted edit/save/reload evidence.',
@@ -163,7 +163,15 @@ export function emitFixtureMatrixOwnerHandoffs({ outputDirectory, result }) {
   const handoffs = [];
   for (const fixture of array(result?.fixtures)) {
     const evidence = object(fixture.matrix_evidence);
-    const receipt = object(evidence.materialization_receipt);
+    const compactReceipt = object(evidence.materialization_receipt);
+    const importReceipt = object(fixture.import_report?.materialization_receipt);
+    const matchingReport = importReceipt.schema === compactReceipt.schema &&
+      importReceipt.status === compactReceipt.status &&
+      sha256(compactReceipt.plan_identity?.hash || compactReceipt.plan_hash) &&
+      importReceipt.plan_identity?.hash === (compactReceipt.plan_identity?.hash || compactReceipt.plan_hash);
+    const receipt = !Object.hasOwn(compactReceipt, 'route_content_evidence') &&
+      Object.hasOwn(importReceipt, 'route_content_evidence') &&
+      (Object.keys(compactReceipt).length === 0 || matchingReport) ? importReceipt : compactReceipt;
     const plan = object(receipt.plan_identity || evidence.wordpress_site_plan?.plan_identity);
     const handoffRoot = path.join(root, fixture.fixture_id, 'owner-handoff');
     const document = produceOwnerHandoffEvidence({
@@ -229,7 +237,7 @@ function projectDimension(id, evidence, receipt) {
   let referenceValue = reference(evidence);
   if (id === 'route_content_completeness') {
     const value = Object.keys(object(receipt)).length > 0 ? receipt : evidence;
-    return dimension(id, receiptStatus(value), owner, action, reference(value), '', 'materialization_receipt');
+    return routeDimension(object(value), owner, action);
   }
   if (id === 'visual_acceptance') return dimension(id, visualStatus(evidence), owner, action, referenceValue, '', 'visual');
   if (id === 'editability_shared_regions') return dimension(id, editabilityStatus(evidence), owner, action, referenceValue, '', 'editability_report');
@@ -245,6 +253,45 @@ function projectDimension(id, evidence, receipt) {
   }
   const ownerTasks = ownerTasksFrom(evidence);
   return { status: ownerTasks.status, owning_repository: owner, evidence_reference: referenceValue, findings: ownerTaskFindings(ownerTasks, owner, action, referenceValue), owner_tasks: ownerTasks };
+}
+
+function routeDimension(receipt, owner, action) {
+  const id = 'route_content_completeness';
+  const referenceValue = reference(receipt);
+  const receiptState = receiptStatus(receipt);
+  if (receiptState !== 'pass') {
+    return dimension(id, receiptState, owner, action, referenceValue, '', 'materialization_receipt');
+  }
+  const { routes, route_count: routeCount } = object(receipt.route_content_evidence);
+  if (!Array.isArray(routes) || routes.length !== routeCount) {
+    return dimension(id, 'evidence_gap', owner, action, referenceValue, '', 'route_content_evidence');
+  }
+
+  const result = dimension(id, 'pass', owner, action, referenceValue, '', 'route_content_evidence');
+  const seen = new Set();
+  for (const observation of routes) {
+    const row = object(observation);
+    const source = typeof row.source_path === 'string' ? row.source_path : '';
+    const route = typeof row.route === 'string' ? row.route : '';
+    let { status, reason } = row;
+    const saved = typeof row.saved_status === 'string' ? row.saved_status : 'unknown';
+    const planned = typeof row.expected_status === 'string' ? row.expected_status : 'unknown';
+    if (!source || seen.has(source) || !route || !['pass', 'hard_failure', 'evidence_gap'].includes(status) ||
+        typeof reason !== 'string' || (status === 'pass') !== (reason === '') ||
+        (status === 'pass' && (!Number.isInteger(row.post_id) || row.post_id < 1 ||
+          saved === 'unknown' || !saved || saved !== planned))) {
+      status = 'evidence_gap';
+      reason = 'invalid_route_evidence';
+    }
+    seen.add(source);
+    result.status = worse(result.status, status);
+    if (status !== 'pass') {
+      const detail = 'Reason ' + reason + '. Saved status ' + saved +
+        ', expected ' + planned + '. Permalink path ' + (typeof row.permalink_path === 'string' ? row.permalink_path : 'unknown') + '.';
+      result.findings.push(finding(id, status, route, source, owner, detail, referenceValue));
+    }
+  }
+  return result;
 }
 
 function receiptStatus(evidence) {

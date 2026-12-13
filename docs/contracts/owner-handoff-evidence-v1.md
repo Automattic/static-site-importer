@@ -11,6 +11,21 @@ Bindings require `blocks-engine/wordpress-site-plan-identity/v1` and the SHA-256
 of the terminal `static-site-importer/materialization-receipt/v2`. The
 producer never fills absent facts from aggregate status.
 
+## Imported routes
+
+A completed materialization receipt carries `route_content_evidence` with a
+route count and one observation per selected source-backed page. The importer
+records the intended destination, post ID, expected and saved statuses, and
+the permalink path for published posts. Published routes must resolve to the
+saved post. Intentional non-public posts must retain their stored route
+identity. Synthetic hierarchy and unselected pages are outside this check.
+
+A persisted mismatch fails the route dimension and names the source, route,
+saved status and reason. A missing observation yields an evidence gap; this
+also applies to historical receipts with only a terminal status. In either
+case the import's mechanical completion status remains unchanged. The PHP
+owner-handoff report and Node replay read the same route evidence.
+
 ## Result statuses
 
 - `pass` — required evidence is present and the owning layer already passed.

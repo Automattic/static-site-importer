@@ -509,6 +509,7 @@ export function collectMatrixEvidence(payload, options = {}) {
     }),
     materialization_receipt: compactObject({
       schema: materializationReceipt.schema,
+      route_content_evidence: materializationReceipt.route_content_evidence,
       status: materializationReceipt.status,
       plan_hash: materializationReceipt.plan_hash || materializationReceipt.planHash || planIdentity.hash,
       plan_identity: Object.keys(planIdentity).length > 0 ? compactObject({ schema: planIdentity.schema, hash: planIdentity.hash }) : undefined,

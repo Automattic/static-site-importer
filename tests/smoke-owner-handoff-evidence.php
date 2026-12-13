@@ -24,11 +24,13 @@ $plan = array(
 	'schema' => Static_Site_Importer_Owner_Handoff_Evidence::PLAN_IDENTITY_SCHEMA,
 	'hash'   => $hash,
 );
+$route_fixture = json_decode( file_get_contents( __DIR__ . '/fixtures/owner-handoff-route-observations.json' ), true, 512, JSON_THROW_ON_ERROR )['routes'];
 $receipt = array(
 	'schema'        => 'static-site-importer/materialization-receipt/v2',
 	'status'        => 'completed',
 	'plan_identity' => $plan,
 	'rollback'      => array( 'status' => 'not_requested' ),
+	'route_content_evidence' => array( 'route_count' => 2, 'routes' => array( $route_fixture['published'], $route_fixture['draft'] ) ),
 );
 
 $complete_tasks = array();
@@ -97,6 +99,29 @@ $assert( $hash === $passed['plan_identity']['hash'], 'plan identity hash is boun
 $assert( 64 === strlen( (string) $passed['materialization_receipt_sha256'] ), 'receipt hash is bound' );
 $assert( str_contains( $passed['report_card'], 'Accepted/built allowed: yes' ), 'report card renders pass' );
 $assert( array() === $passed['findings'], 'passing report has no findings' );
+
+$cases = array(
+	'wrong_status'   => 'hard_failure',
+	'wrong_route'    => 'hard_failure',
+	'missing'        => 'evidence_gap',
+	'missing_status' => 'evidence_gap',
+);
+foreach ( $cases as $label => $expect ) {
+	$input = $complete;
+	$row   = $route_fixture[ $label ];
+	$input['materialization_receipt']['route_content_evidence'] = array( 'route_count' => 2, 'routes' => array( $route_fixture['published'], $row ) );
+	$document = Static_Site_Importer_Owner_Handoff_Evidence::compose( $input );
+	$assert( false === $document['accepted_built_allowed'], "$label must block handoff" );
+	$finding = $document['findings'][0];
+	$assert( 'route_content_completeness' === $finding['dimension'] && $expect === $finding['status'], "$label must have the expected disposition" );
+	$assert( $row['route'] === $finding['route'] && $row['source_path'] === $finding['component'], "$label must name its intended route and source" );
+	$assert( str_contains( $finding['recommended_next_action'], $row['reason'] ), "$label must name its cause" );
+}
+$legacy = $complete;
+unset( $legacy['materialization_receipt']['route_content_evidence'] );
+$assert( 'not_proven' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $legacy )['disposition'], 'Historical completed receipts do not prove routes.' );
+$legacy['materialization_receipt']['route_content_evidence'] = array( 'route_count' => 2, 'routes' => array( $route_fixture['published'] ) );
+$assert( 'not_proven' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $legacy )['disposition'], 'A missing observation prevents acceptance.' );
 
 $missing = Static_Site_Importer_Owner_Handoff_Evidence::compose(
 	array(
