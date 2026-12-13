@@ -25,7 +25,7 @@ $assert = static function ( bool $ok, string $message ): void {
 	}
 };
 $mode   = getenv( 'SSI_V159_MODE' ) ?: 'guard';
-$assert( in_array( $mode, array( 'guard', 'draft', 'clean', 'status', 'route' ), true ), 'Unknown fixture mode.' );
+$assert( in_array( $mode, array( 'guard', 'draft', 'clean', 'status', 'route', 'provider' ), true ), 'Unknown fixture mode.' );
 $assert( class_exists( 'Static_Site_Importer_Theme_Generator' ), 'Activate the fixture importer and install its locked dependencies.' );
 
 $admin = get_user_by( 'login', 'admin' );
@@ -34,6 +34,57 @@ $assert( empty( get_page_by_path( 'ssi-check-hours' ) ), 'Use a fresh fixture; t
 wp_set_current_user( $admin->ID );
 update_option( 'permalink_structure', '/%postname%/' );
 flush_rewrite_rules( false );
+if ( 'provider' === $mode ) {
+	$provider_source = 'products/provider.html';
+	$provider_route  = '/products/provider';
+	$artifact        = array(
+		'entrypoint'           => 'index.html',
+		'files'                => array( 'index.html' => '<main><h1>Home</h1></main>', $provider_source => '<main><h1>Provider item</h1></main>' ),
+		'runtime_declarations' => array(
+			array(
+				'kind' => 'entity_collection', 'type' => 'products', 'source_path' => 'index.html',
+				'payload' => array( 'schema' => 'generic/products/v1', 'entities' => array(
+					array(
+						'id' => 'provider-item', 'name' => 'Provider item', 'slug' => 'provider-item', 'regular_price' => '20',
+						'source_path' => $provider_source, 'source_route' => $provider_route,
+						'whole_page_candidate' => 'blocks-engine/whole-page-candidate/v1',
+					),
+				) ),
+			),
+		),
+	);
+	$compiler = new \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler();
+	$plan     = $compiler->compile( $artifact )->toArray()['source_reports']['wordpress_site_plan'];
+	$page     = array_column( $plan['pages'], null, 'source_path' )[ $provider_source ];
+	$claim    = $page['whole_page_candidates'][0];
+	$destination = wp_insert_post(
+		array( 'post_type' => 'page', 'post_name' => 'provider-drift', 'post_title' => 'Provider item', 'post_status' => 'publish' ),
+		true
+	);
+	$assert( is_int( $destination ) && $destination > 0, 'The fixture must save a real provider destination.' );
+	$claim['schema']              = Static_Site_Importer_Whole_Page_Handoff::SCHEMA;
+	$claim['status']              = 'committed';
+	$claim['destination_post_id'] = $destination;
+	$claim['post_type']           = 'page';
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
+		$plan,
+		array( 'slug' => 'ssi-v159-provider', 'activate' => true, 'whole_page_provider_results' => array( $claim ) )
+	);
+	$assert( 'completed' === ( $receipt['status'] ?? null ), 'Provider route materialization must complete.' );
+	$assert( $destination === ( $receipt['completed']['pages'][ $provider_source ] ?? null ), 'The provider destination must own the stored source record.' );
+	$assert( 'publish' === get_post_status( $destination ) && home_url( '/provider-drift/' ) === get_permalink( $destination ), 'The provider fixture must persist the wrong permalink.' );
+	$document = Static_Site_Importer_Owner_Handoff_Evidence::compose_from_import( array( 'materialization_receipt' => $receipt ) );
+	$findings = array_filter(
+		$document['findings'],
+		static fn ( array $row ): bool => 'route_content_completeness' === $row['dimension'] && $provider_source === $row['component']
+	);
+	echo "Provider destination and drift were physically verified.\n";
+	$assert( 1 === count( $findings ), 'The handoff must include the provider-owned mismatch.' );
+	$finding = reset( $findings );
+	$assert( 'hard_failure' === $finding['status'] && str_contains( $finding['recommended_next_action'], 'permalink_mismatch' ), 'Provider route drift must fail handoff.' );
+	echo "Provider route drift correctly blocked handoff.\n";
+	return;
+}
 
 $files = array(
 	array(

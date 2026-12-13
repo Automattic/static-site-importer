@@ -25,13 +25,28 @@ $plan = array(
 	'hash'   => $hash,
 );
 $route_fixture = json_decode( file_get_contents( __DIR__ . '/fixtures/owner-handoff-route-observations.json' ), true, 512, JSON_THROW_ON_ERROR )['routes'];
+$with_routes = static function ( array $receipt, array $routes ): array {
+	$targets = array();
+	$pages   = array();
+	foreach ( $routes as $route ) {
+		$target    = array_intersect_key( $route, array_flip( array( 'source_path', 'route', 'post_id' ) ) );
+		$targets[] = $target;
+		if ( $route['post_id'] > 0 ) {
+			$pages[ 'website/' . $route['source_path'] ] = $route['post_id'];
+		}
+	}
+	$receipt['completed']['pages'] = $pages;
+	$receipt['route_content_evidence'] = array( 'route_count' => count( $routes ), 'targets' => $targets, 'excluded_source_paths' => array(), 'routes' => $routes );
+	return $receipt;
+};
+
 $receipt = array(
 	'schema'        => 'static-site-importer/materialization-receipt/v2',
 	'status'        => 'completed',
 	'plan_identity' => $plan,
 	'rollback'      => array( 'status' => 'not_requested' ),
-	'route_content_evidence' => array( 'route_count' => 2, 'routes' => array( $route_fixture['published'], $route_fixture['draft'] ) ),
 );
+$receipt = $with_routes( $receipt, array( $route_fixture['published'], $route_fixture['draft'] ) );
 
 $complete_tasks = array();
 foreach ( Static_Site_Importer_Owner_Handoff_Evidence::OWNER_TASK_IDS as $id ) {
@@ -109,7 +124,7 @@ $cases = array(
 foreach ( $cases as $label => $expect ) {
 	$input = $complete;
 	$row   = $route_fixture[ $label ];
-	$input['materialization_receipt']['route_content_evidence'] = array( 'route_count' => 2, 'routes' => array( $route_fixture['published'], $row ) );
+	$input['materialization_receipt'] = $with_routes( $receipt, array( $route_fixture['published'], $row ) );
 	$document = Static_Site_Importer_Owner_Handoff_Evidence::compose( $input );
 	$assert( false === $document['accepted_built_allowed'], "$label must block handoff" );
 	$finding = $document['findings'][0];
@@ -122,6 +137,19 @@ unset( $legacy['materialization_receipt']['route_content_evidence'] );
 $assert( 'not_proven' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $legacy )['disposition'], 'Historical completed receipts do not prove routes.' );
 $legacy['materialization_receipt']['route_content_evidence'] = array( 'route_count' => 2, 'routes' => array( $route_fixture['published'] ) );
 $assert( 'not_proven' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $legacy )['disposition'], 'A missing observation prevents acceptance.' );
+
+$unbacked = $complete;
+$unbacked['materialization_receipt']['route_content_evidence']['routes'][0]['permalink_path'] = null;
+$assert( 'not_proven' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $unbacked )['disposition'], 'A published route must have a saved permalink.' );
+$unbacked = $complete;
+$unbacked['materialization_receipt']['completed']['pages'] = array( 'website/shop/index.html' => 11 );
+$unbacked['materialization_receipt']['route_content_evidence'] = array( 'route_count' => 0, 'targets' => array(), 'excluded_source_paths' => array(), 'routes' => array() );
+$assert( 'not_proven' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $unbacked )['disposition'], 'Completed selected writes cannot pass with empty route evidence.' );
+
+$unbacked['materialization_receipt'] = $with_routes( $receipt, array() );
+$unbacked['materialization_receipt']['completed']['pages'] = array( 'website/hierarchy/index.html' => 22 );
+$unbacked['materialization_receipt']['route_content_evidence']['excluded_source_paths'] = array( 'hierarchy/index.html' );
+$assert( 'passed' === Static_Site_Importer_Owner_Handoff_Evidence::compose( $unbacked )['disposition'], 'Only explicitly excluded hierarchy writes can leave an empty route set.' );
 
 $missing = Static_Site_Importer_Owner_Handoff_Evidence::compose(
 	array(

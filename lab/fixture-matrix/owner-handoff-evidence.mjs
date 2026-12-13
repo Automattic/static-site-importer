@@ -167,6 +167,8 @@ export function emitFixtureMatrixOwnerHandoffs({ outputDirectory, result }) {
     const importReceipt = object(fixture.import_report?.materialization_receipt);
     const matchingReport = importReceipt.schema === compactReceipt.schema &&
       importReceipt.status === compactReceipt.status &&
+      sha256(compactReceipt.receipt_instance_id) &&
+      importReceipt.receipt_instance_id === compactReceipt.receipt_instance_id &&
       sha256(compactReceipt.plan_identity?.hash || compactReceipt.plan_hash) &&
       importReceipt.plan_identity?.hash === (compactReceipt.plan_identity?.hash || compactReceipt.plan_hash);
     const receipt = !Object.hasOwn(compactReceipt, 'route_content_evidence') &&
@@ -262,8 +264,10 @@ function routeDimension(receipt, owner, action) {
   if (receiptState !== 'pass') {
     return dimension(id, receiptState, owner, action, referenceValue, '', 'materialization_receipt');
   }
-  const { routes, route_count: routeCount } = object(receipt.route_content_evidence);
-  if (!Array.isArray(routes) || routes.length !== routeCount) {
+  const observations = object(receipt.route_content_evidence);
+  const { routes, route_count: routeCount } = observations;
+  const targets = routeTargets(receipt, observations);
+  if (!targets || !Array.isArray(routes) || routes.length !== targets.size || routes.length !== routeCount) {
     return dimension(id, 'evidence_gap', owner, action, referenceValue, '', 'route_content_evidence');
   }
 
@@ -276,10 +280,14 @@ function routeDimension(receipt, owner, action) {
     let { status, reason } = row;
     const saved = typeof row.saved_status === 'string' ? row.saved_status : 'unknown';
     const planned = typeof row.expected_status === 'string' ? row.expected_status : 'unknown';
-    if (!source || seen.has(source) || !route || !['pass', 'hard_failure', 'evidence_gap'].includes(status) ||
+    const target = targets.get(source);
+    const publishedProof = typeof row.permalink_path === 'string' && !!row.permalink_path &&
+      row.permalink_path === row.expected_permalink_path && row.post_id === row.resolved_post_id;
+    if (!target || seen.has(source) || target.route !== route || target.post_id !== row.post_id ||
+        !['pass', 'hard_failure', 'evidence_gap'].includes(status) ||
         typeof reason !== 'string' || (status === 'pass') !== (reason === '') ||
-        (status === 'pass' && (!Number.isInteger(row.post_id) || row.post_id < 1 ||
-          saved === 'unknown' || !saved || saved !== planned))) {
+        (status === 'pass' && (!route || row.post_id < 1 || saved === 'unknown' || !saved || saved !== planned ||
+          (saved === 'publish' && !publishedProof)))) {
       status = 'evidence_gap';
       reason = 'invalid_route_evidence';
     }
@@ -292,6 +300,34 @@ function routeDimension(receipt, owner, action) {
     }
   }
   return result;
+}
+
+function routeTargets(receipt, observations) {
+  const { targets, excluded_source_paths: excluded } = observations;
+  const completed = receipt.completed?.pages;
+  if (!Array.isArray(targets) || !Array.isArray(excluded) ||
+      (!isObject(completed) && !(Array.isArray(completed) && completed.length === 0))) return null;
+  if (excluded.some((path) => typeof path !== 'string' || !path)) return null;
+  const excludedPaths = new Set(excluded);
+  const bySource = new Map();
+  for (const row of targets) {
+    const target = object(row);
+    const { source_path: source, route, post_id: postId } = target;
+    if (typeof source !== 'string' || !source || bySource.has(source) || excludedPaths.has(source) ||
+        typeof route !== 'string' || !Number.isInteger(postId) || postId < 0) return null;
+    bySource.set(source, target);
+  }
+  const matched = new Set();
+  for (const [rawSource, id] of Object.entries(completed)) {
+    const source = rawSource.startsWith('website/') ? rawSource.slice('website/'.length) : rawSource;
+    if (excludedPaths.has(source)) continue;
+    if (bySource.get(source)?.post_id !== id) return null;
+    matched.add(source);
+  }
+  for (const [source, target] of bySource) {
+    if (target.post_id > 0 && !matched.has(source)) return null;
+  }
+  return bySource;
 }
 
 function receiptStatus(evidence) {

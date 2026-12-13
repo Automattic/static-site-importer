@@ -314,7 +314,9 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 		}
 		$observations = self::object( $receipt['route_content_evidence'] ?? null );
 		$routes       = $observations['routes'] ?? null;
-		if ( ! is_array( $routes ) || ! array_is_list( $routes ) || count( $routes ) !== ( $observations['route_count'] ?? null ) ) {
+		$targets      = self::route_targets( $receipt, $observations );
+		if ( null === $targets || ! is_array( $routes ) || ! array_is_list( $routes ) ||
+			count( $routes ) !== count( $targets ) || count( $routes ) !== ( $observations['route_count'] ?? null ) ) {
 			return self::dimension( $id, 'evidence_gap', $owner, $action, $reference, '', 'route_content_evidence' );
 		}
 
@@ -328,11 +330,17 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 			$reason  = $row['reason'] ?? null;
 			$saved   = is_string( $row['saved_status'] ?? null ) ? $row['saved_status'] : 'unknown';
 			$planned = is_string( $row['expected_status'] ?? null ) ? $row['expected_status'] : 'unknown';
-			if ( '' === $source || isset( $seen[ $source ] ) || '' === $route ||
+			$target = $targets[ $source ] ?? null;
+			$published_proof = is_string( $row['permalink_path'] ?? null ) && '' !== $row['permalink_path'] &&
+				$row['permalink_path'] === ( $row['expected_permalink_path'] ?? null ) &&
+				( $row['post_id'] ?? null ) === ( $row['resolved_post_id'] ?? null );
+			if ( null === $target || isset( $seen[ $source ] ) ||
+				$route !== $target['route'] || ( $row['post_id'] ?? null ) !== $target['post_id'] ||
 				! in_array( $status, array( 'pass', 'hard_failure', 'evidence_gap' ), true ) ||
 				! is_string( $reason ) || ( 'pass' === $status ) !== ( '' === $reason ) ||
-				( 'pass' === $status && ( ! is_int( $row['post_id'] ?? null ) || $row['post_id'] < 1 ||
-					'unknown' === $saved || '' === $saved || $saved !== $planned ) ) ) {
+				( 'pass' === $status && ( '' === $route || $row['post_id'] < 1 ||
+					'unknown' === $saved || '' === $saved || $saved !== $planned ||
+					( 'publish' === $saved && ! $published_proof ) ) ) ) {
 				$status = 'evidence_gap';
 				$reason = 'invalid_route_evidence';
 			}
@@ -350,6 +358,53 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 			}
 		}
 		return $result;
+	}
+
+	/** Bind selected source targets back to the completed destination map. */
+	private static function route_targets( array $receipt, array $observations ): ?array {
+		$targets   = $observations['targets'] ?? null;
+		$excluded  = $observations['excluded_source_paths'] ?? null;
+		$completed = $receipt['completed']['pages'] ?? null;
+		if ( ! is_array( $targets ) || ! array_is_list( $targets ) || ! is_array( $excluded ) ||
+			! array_is_list( $excluded ) || ! is_array( $completed ) ) {
+			return null;
+		}
+		$excluded_paths = array();
+		foreach ( $excluded as $path ) {
+			if ( ! is_string( $path ) || '' === $path ) {
+				return null;
+			}
+			$excluded_paths[ $path ] = true;
+		}
+		$by_source = array();
+		foreach ( $targets as $row ) {
+			$target = self::object( $row );
+			$source = $target['source_path'] ?? null;
+			if ( ! is_string( $source ) || '' === $source || isset( $by_source[ $source ] ) ||
+				isset( $excluded_paths[ $source ] ) || ! is_string( $target['route'] ?? null ) ||
+				! is_int( $target['post_id'] ?? null ) || $target['post_id'] < 0 ) {
+				return null;
+			}
+			$by_source[ $source ] = $target;
+		}
+		$matched = array();
+		foreach ( $completed as $source => $id ) {
+			$source = (string) $source;
+			$source = str_starts_with( $source, 'website/' ) ? substr( $source, strlen( 'website/' ) ) : $source;
+			if ( isset( $excluded_paths[ $source ] ) ) {
+				continue;
+			}
+			if ( ( $by_source[ $source ]['post_id'] ?? null ) !== $id ) {
+				return null;
+			}
+			$matched[ $source ] = true;
+		}
+		foreach ( $by_source as $source => $target ) {
+			if ( $target['post_id'] > 0 && ! isset( $matched[ $source ] ) ) {
+				return null;
+			}
+		}
+		return $by_source;
 	}
 
 	/**

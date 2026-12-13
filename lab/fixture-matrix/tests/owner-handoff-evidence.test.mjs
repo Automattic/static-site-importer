@@ -16,13 +16,21 @@ import {
 const ROUTES = JSON.parse(readFileSync(new URL('../../../tests/fixtures/owner-handoff-route-observations.json', import.meta.url), 'utf8')).routes;
 const HASH = 'a'.repeat(64);
 const PLAN = { schema: 'blocks-engine/wordpress-site-plan-identity/v1', hash: HASH };
-const RECEIPT = {
+function withRoutes(receipt, routes) {
+  const pages = Object.fromEntries(routes.filter((row) => row.post_id > 0).map((row) => ['website/' + row.source_path, row.post_id]));
+  const targets = routes.map(({ source_path, route, post_id }) => ({ source_path, route, post_id }));
+  return {
+    ...receipt, completed: { pages },
+    route_content_evidence: { route_count: routes.length, targets, excluded_source_paths: [], routes },
+  };
+}
+
+const RECEIPT = withRoutes({
   schema: 'static-site-importer/materialization-receipt/v2',
   status: 'completed',
   plan_identity: PLAN,
   rollback: { status: 'not_requested' },
-  route_content_evidence: { route_count: 2, routes: [ROUTES.published, ROUTES.draft] },
-};
+}, [ROUTES.published, ROUTES.draft]);
 const EDITOR_PRESENTATION = {
   schema: 'static-site-importer/editor-presentation-evidence/v3',
   provider_schema: 'wp-codebox/editor-presentation/v1',
@@ -106,7 +114,7 @@ test('owner handoff replays persisted route mismatches and missing observations'
   for (const [name, status] of Object.entries(cases)) {
     const input = completeInput();
     const row = ROUTES[name];
-    input.materializationReceipt = { ...RECEIPT, route_content_evidence: { route_count: 2, routes: [ROUTES.published, row] } };
+    input.materializationReceipt = withRoutes(RECEIPT, [ROUTES.published, row]);
     const document = produceOwnerHandoffEvidence(input);
     assert.equal(document.accepted_built_allowed, false);
     const finding = document.findings[0];
@@ -116,6 +124,26 @@ test('owner handoff replays persisted route mismatches and missing observations'
     assert.equal(finding.component, row.source_path);
     assert.ok(finding.recommended_next_action.includes(row.reason));
   }
+  const noPermalink = completeInput();
+  noPermalink.materializationReceipt = {
+    ...RECEIPT,
+    route_content_evidence: { ...RECEIPT.route_content_evidence, routes: [{ ...ROUTES.published, permalink_path: null }, ROUTES.draft] },
+  };
+  assert.equal(produceOwnerHandoffEvidence(noPermalink).disposition, 'not_proven');
+
+  const empty = completeInput();
+  empty.materializationReceipt = {
+    ...RECEIPT, completed: { pages: { 'website/shop/index.html': 11 } },
+    route_content_evidence: { route_count: 0, targets: [], excluded_source_paths: [], routes: [] },
+  };
+  assert.equal(produceOwnerHandoffEvidence(empty).disposition, 'not_proven');
+  const onlyHierarchy = completeInput();
+  onlyHierarchy.materializationReceipt = {
+    ...RECEIPT, completed: { pages: { 'website/hierarchy/index.html': 22 } },
+    route_content_evidence: { route_count: 0, targets: [], excluded_source_paths: ['hierarchy/index.html'], routes: [] },
+  };
+  assert.equal(produceOwnerHandoffEvidence(onlyHierarchy).disposition, 'passed');
+
   const input = completeInput();
   input.materializationReceipt = { ...RECEIPT };
   delete input.materializationReceipt.route_content_evidence;
@@ -250,13 +278,19 @@ test('fixture matrix emission consumes existing receipts and leaves typed gaps',
 test('matrix replays the matching import receipt behind a compact materialization receipt', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'ssi-handoff-routes-'));
   try {
-    const compact = { schema: RECEIPT.schema, status: RECEIPT.status, plan_identity: PLAN };
-    const reportReceipt = { ...RECEIPT, route_content_evidence: { route_count: 1, routes: [ROUTES.wrong_route] } };
+    const compact = { schema: RECEIPT.schema, status: RECEIPT.status, plan_identity: PLAN, receipt_instance_id: HASH };
+    const reportReceipt = withRoutes({ ...RECEIPT, receipt_instance_id: HASH }, [ROUTES.wrong_route]);
     const fixture = { fixture_id: 'synthetic', matrix_evidence: { materialization_receipt: compact }, import_report: { materialization_receipt: reportReceipt } };
     const emitted = emitFixtureMatrixOwnerHandoffs({ outputDirectory: directory, result: { fixtures: [fixture] } });
     assert.equal(emitted.handoffs[0].disposition, 'failed');
     const report = JSON.parse(readFileSync(path.join(directory, emitted.handoffs[0].path), 'utf8'));
     assert.ok(report.findings.some((finding) => finding.route === ROUTES.wrong_route.route && finding.status === 'hard_failure'));
+    reportReceipt.receipt_instance_id = 'b'.repeat(64);
+    assert.equal(emitFixtureMatrixOwnerHandoffs({ outputDirectory: directory, result: { fixtures: [fixture] } }).handoffs[0].disposition, 'not_proven');
+    delete compact.receipt_instance_id;
+    assert.equal(emitFixtureMatrixOwnerHandoffs({ outputDirectory: directory, result: { fixtures: [fixture] } }).handoffs[0].disposition, 'not_proven');
+    compact.receipt_instance_id = HASH;
+    reportReceipt.receipt_instance_id = HASH;
     reportReceipt.plan_identity = { ...PLAN, hash: 'b'.repeat(64) };
     assert.equal(emitFixtureMatrixOwnerHandoffs({ outputDirectory: directory, result: { fixtures: [fixture] } }).handoffs[0].disposition, 'not_proven');
   } finally {
