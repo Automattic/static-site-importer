@@ -353,9 +353,10 @@ function taxonomy_exists( string $taxonomy ): bool {
 	return in_array( $taxonomy, array( 'product_cat', 'category', 'post_tag' ), true ); }
 function term_exists( string $term, string $taxonomy ) {
 	return $GLOBALS['ssi_plan_terms'][ $taxonomy . ':' . $term ] ?? null; }
-function wp_insert_term( string $term, string $taxonomy ) {
-	$id = 9000 + count( $GLOBALS['ssi_plan_terms'] ) + 1;
-	$GLOBALS['ssi_plan_terms'][ $taxonomy . ':' . sanitize_title( $term ) ] = array( 'term_id' => $id, 'name' => $term, 'slug' => sanitize_title( $term ), 'taxonomy' => $taxonomy );
+function wp_insert_term( string $term, string $taxonomy, array $args = array() ) {
+	$id   = 9000 + count( $GLOBALS['ssi_plan_terms'] ) + 1;
+	$slug = $args['slug'] ?? sanitize_title( $term );
+	$GLOBALS['ssi_plan_terms'][ $taxonomy . ':' . $slug ] = array( 'term_id' => $id, 'name' => $term, 'slug' => $slug, 'taxonomy' => $taxonomy );
 	return array( 'term_id' => $id ); }
 function wp_set_object_terms( int $object_id, array $terms, string $taxonomy ) {
 	$GLOBALS['ssi_plan_term_memberships'][ $object_id ][ $taxonomy ] = array_values( array_unique( array_map( 'intval', $terms ) ) );

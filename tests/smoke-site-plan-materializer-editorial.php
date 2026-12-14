@@ -111,6 +111,23 @@ require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
 	$assert( 'completed' !== ( $section_failure['status'] ?? '' ) && str_contains( wp_json_encode( $section_failure ), 'taxonomy_term_reference_unresolved' ), 'Undeclared term references fail import instead of persisting dangling tokens.' );
 }
 
+// A non-ASCII term keeps WordPress's percent-encoded slug from the producer.
+{
+	$files = array( 'index.html' => '<main><h1>Sections</h1></main>' );
+	foreach ( array( 'journal', 'चेकलिस्ट' ) as $section ) {
+		foreach ( range( 1, 2 ) as $number ) {
+			$files[] = array( 'path' => $section . '/post-' . $number . '.html', 'content' => '<article><h1>Post ' . $number . '</h1><p>Section body.</p></article>', 'metadata' => array( 'post_type' => 'post' ) );
+		}
+	}
+	$plan     = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => $files ) )->toArray()['source_reports']['wordpress_site_plan'];
+	$entities = array_column( $plan['taxonomy_entities'] ?? array(), null, 'slug' );
+	$slug     = strtolower( rawurlencode( 'चेकलिस्ट' ) );
+	$assert( isset( $entities[ $slug ] ), 'The producer projects the non-ASCII section as a percent-encoded term slug: ' . wp_json_encode( array_keys( $entities ) ) );
+	$state    = array( 'plan' => array( 'taxonomy_entities' => array( array( 'membership_source_paths' => array() ) + $entities[ $slug ] ) ), 'ordered_pages' => array(), 'source_ids' => array(), 'rollback' => array() );
+	$result   = Static_Site_Importer_Editorial_Entity_Materializer::materialize_taxonomy_entities( $state );
+	$assert( ! is_wp_error( $result ) && term_exists( $slug, 'category' ), 'A percent-encoded term slug materializes: ' . ( is_wp_error( $result ) ? $result->get_error_code() : 'ok' ) );
+}
+
 $taxonomy_source_for = static function ( bool $recategorized ): array {
 	$members = $recategorized
 		? array( 'personal' => array( 1, 3 ), 'work' => array( 2, 3, 4 ) )

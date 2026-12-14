@@ -5,6 +5,8 @@
  * @package StaticSiteImporter
  */
 
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -271,7 +273,7 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 			if ( $has_archive ) {
 				$evidence['archive'] = true;
 			}
-			if ( ! is_array( $entity ) || 'taxonomy_term' !== ( $entity['kind'] ?? '' ) || ! in_array( $entity['taxonomy'] ?? '', array( 'category', 'post_tag' ), true ) || ( $entity['evidence'] ?? null ) !== $evidence || ! is_string( $entity['slug'] ?? null ) || ! preg_match( '/^[a-z0-9][a-z0-9-]{0,199}$/', $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ( $has_archive && ( ! is_array( $entity['archive'] ) || ! is_string( $entity['archive']['source_route'] ?? null ) ) ) ) {
+			if ( ! is_array( $entity ) || 'taxonomy_term' !== ( $entity['kind'] ?? '' ) || ! in_array( $entity['taxonomy'] ?? '', array( 'category', 'post_tag' ), true ) || ( $entity['evidence'] ?? null ) !== $evidence || ! is_string( $entity['slug'] ?? null ) || ! RouteSlug::isPublicTermSlug( $entity['slug'] ) || ! is_string( $entity['name'] ?? null ) || '' === trim( $entity['name'] ) || ! is_array( $entity['membership_source_paths'] ?? null ) || ( $has_archive && ( ! is_array( $entity['archive'] ) || ! is_string( $entity['archive']['source_route'] ?? null ) ) ) ) {
 				return new WP_Error( 'taxonomy_entity_contract_invalid' );
 			}
 			$taxonomy = $entity['taxonomy'];
