@@ -66,6 +66,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'navigation_anchor',
 		'navigation_container',
 		'navigation_header_offset',
+		'navigation_item_whitespace',
 		'navigation_links',
 		'navigation_opener',
 		'navigation_reference_items',
