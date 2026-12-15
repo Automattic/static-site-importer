@@ -30,6 +30,21 @@ const visible = (locator) => locator.filter({ visible: true });
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
 const SAVED_IMAGE_PROBES = 5;
+
+// A point of an image block that the block itself receives, relative to its
+// box, or null when other blocks cover all of it. A source can lay a badge or
+// caption over the middle of a picture; an owner clicks the uncovered part,
+// so the probe does too instead of always clicking the centre. Runs in the
+// editor canvas; the block must be scrolled into view.
+export function uncoveredPoint(figure) {
+  const box = figure.getBoundingClientRect();
+  const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
+  for (const [fx, fy] of spots) {
+    const hit = figure.ownerDocument.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
+    if (hit && figure.contains(hit)) return { x: box.width * fx, y: box.height * fy };
+  }
+  return null;
+}
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
@@ -192,7 +207,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const image = images.nth(index);
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
-              await image.click();
+              await image.scrollIntoViewIfNeeded();
+              const point = await image.evaluate(uncoveredPoint);
+              await image.click(point ? { position: point } : {});
               await page.getByRole('button', { name: /replace/i }).first().click();
               await page.getByRole('menuitem', { name: /media library/i }).click();
               const dialog = page.getByRole('dialog');
