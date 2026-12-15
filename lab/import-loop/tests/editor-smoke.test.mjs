@@ -67,6 +67,10 @@ function png(file, [r, g, b], size = 64) {
 // site's CSS hides (display:none, as an import reproduces the source), and a
 // stacked slideshow whose inactive slide is transparent (opacity:0) under the
 // active one. The checks probe what the owner sees, so these must not fail them.
+// Its first visible paragraph holds only an inline logo image, as an import
+// keeps an inline SVG logo: the site's CSS makes the paragraph inline and the
+// image a block. The block editor (WordPress 7.2) then loses text typed by
+// script into the heading after it; the saved-text probe edits as a person does.
 const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","layout":{"type":"constrained"}} -->
 <div class="wp-block-group smoke-hidden"><!-- wp:paragraph -->
 <p>Hidden top of page anchor text.</p>
@@ -76,6 +80,10 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <figure class="wp-block-image size-full"><img src="${hidden.url}" alt="Hidden image" class="wp-image-${hidden.id}"/></figure>
 <!-- /wp:image --></div>
 <!-- /wp:group -->
+
+<!-- wp:paragraph {"className":"smoke-logo"} -->
+<p class="smoke-logo"><img src="${image.url}" alt="" class="smoke-logo-image"/></p>
+<!-- /wp:paragraph -->
 
 <!-- wp:heading -->
 <h2 class="wp-block-heading">Editor smoke heading</h2>
@@ -178,12 +186,13 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
     wp('post', 'create', file, '--post_type=page', '--post_status=publish', `--post_title=${slug}`, `--post_name=${slug}`, `--user=${admin}`, '--porcelain');
     return `/${slug}/`;
   };
-  // Site CSS that hides the good page's leading group and stacks its slides,
-  // in the editor canvas and on the front end, and a global link colour. Saved
+  // Site CSS that hides the good page's leading group, stacks its slides and
+  // lays out its logo paragraph, in the editor canvas and on the front end,
+  // and a global link colour. Saved
   // as the administrator: global styles keep custom CSS only for a user who can edit CSS.
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
-wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
