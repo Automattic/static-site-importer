@@ -127,7 +127,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 */
 	public static function with_field_box_label( array $descriptor, string $scope, int $index ): array {
 		$destinations = array();
-		foreach ( $descriptor['destinations'] as $destination ) {
+		foreach ( self::with_item_facts_on_control( $descriptor['destinations'] ) as $destination ) {
 			$part = $destination['part'] ?? null;
 			if ( in_array( $part, array( 'control_container', 'wrapping_label_reset' ), true ) ) {
 				continue;
@@ -1138,7 +1138,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'selector' => '{scope} .' . $editor_class,
 				'priority' => 'important',
 			);
-			$descriptors[ $index ]['destinations'] = self::with_control_box_container( $descriptors[ $index ]['destinations'], $scope, $class, $editor );
+			$descriptors[ $index ]['destinations'] = self::with_control_box_container( self::with_item_facts_on_control( $descriptors[ $index ]['destinations'] ), $scope, $class, $editor );
 			if ( array() === $facts || '' === $control_class ) {
 				continue;
 			}
@@ -1154,6 +1154,30 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$descriptors[ $index ]['has_presentation'] = true;
 		}
 		return $descriptors;
+	}
+
+	/**
+	 * A field wrapper that stands for a source label or frame around the
+	 * control is not where the control stood, so the control keeps its own
+	 * placement facts instead of passing them to that wrapper.
+	 *
+	 * @param array<int,array<string,mixed>> $destinations Descriptor destinations.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function with_item_facts_on_control( array $destinations ): array {
+		$item = array();
+		foreach ( $destinations as $key => $destination ) {
+			if ( 'field_wrapper_item' === ( $destination['part'] ?? null ) ) {
+				$item = $destination['properties'];
+				unset( $destinations[ $key ] );
+			}
+		}
+		foreach ( $destinations as $key => $destination ) {
+			if ( 'control' === ( $destination['part'] ?? null ) ) {
+				$destinations[ $key ]['properties'] = array_values( array_unique( array_merge( $destination['properties'], $item ) ) );
+			}
+		}
+		return array_values( $destinations );
 	}
 
 	/**

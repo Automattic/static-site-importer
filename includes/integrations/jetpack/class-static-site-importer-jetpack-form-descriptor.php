@@ -8,6 +8,10 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Static_Site_Importer_Jetpack_Form_Descriptor {
+
+	/** A wrapped control's placement in its source container, which its field wrapper takes. */
+	private const FIELD_WRAPPER_ITEM_PROPERTIES = array( 'align_self', 'justify_self', 'order', 'flex', 'flex_basis', 'flex_grow' );
+
 	/**
 	 * Editor `::placeholder` resets: Jetpack's editor placeholder styles yield to
 	 * the browser default under the authored control chrome.
@@ -250,7 +254,28 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						'forced'       => array( 'line-height' => 'normal' ),
 					);
 				}
+				// Jetpack renders a text-like control inside its field wrapper,
+				// which stands where the source control stood. The wrapper is the
+				// item of the source container, so the control's placement there
+				// belongs on it; otherwise the wrapper keeps Jetpack's full-row
+				// `flex: 1 1 100%` and `width: 100%`, and pushes its siblings to
+				// the row's end. An auto width fills a block or grid line as that
+				// percentage did, and sizes a flex item to its control.
+				$field_wrapper = 'control' === $destination['part'] && '' === $inner_suffix;
+				if ( $field_wrapper ) {
+					$destination['properties'] = array_values( array_diff( $properties, self::FIELD_WRAPPER_ITEM_PROPERTIES ) );
+				}
 				$destinations[] = $destination;
+				if ( $field_wrapper ) {
+					$destinations[] = array(
+						'part'       => 'field_wrapper_item',
+						'role'       => 'control',
+						// The provider renders the control's class on the wrapper with a `-wrap` suffix.
+						'selector'   => '.' . $scope . ' .' . $control_class . '-wrap',
+						'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
+						'resets'     => array( 'width' => 'auto' ),
+					);
+				}
 				if ( $core_button && $has_caption ) {
 					// The caption span keeps its source classes, so a source rule
 					// that paints the label (Wix's `.mu5PoX .OR4Nv8{color:rgb(var(--txt))}`)
@@ -539,6 +564,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			'checkbox_layout'           => array( 'retarget' => array( '-wrap .contact-form__checkbox-wrap', ' > .wp-block-jetpack-option' ) ),
 			'sibling_stacked'           => array( 'placeholder' => $placeholder ),
 			'control_container'         => array(),
+			// The editor field block is `display: contents`, so its control is
+			// the item of the source container there, and keeps its own width.
+			'field_wrapper_item'        => array(
+				'retarget'     => array( '-wrap', '' ),
+				'unset_resets' => array( 'width' ),
+			),
 			// The editor option block carries the control hook on its wrapper,
 			// around the native checkbox. Jetpack's editor nudges that checkbox
 			// down (`translateY(0.15em)`), which its front end does only for

@@ -166,6 +166,15 @@ namespace {
 			'',
 			false,
 		),
+		// A one-line signup row: the form is a flex row of an email input with a
+		// minimum width and its submit. The provider field wrapper stands where
+		// the input stood, so it is the row's item and keeps the input's size.
+		'inline_signup_row' => array(
+			$tailwind . '.flex{display:flex}.gap-3{gap:12px}.min-w-260{min-width:260px}',
+			'<form class="w-full flex gap-3">'
+				. '<input type="email" required placeholder="Your email" class="px-4 py-3 border text-sm min-w-260">'
+				. '<button type="submit" class="btn">Subscribe</button></form>',
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.

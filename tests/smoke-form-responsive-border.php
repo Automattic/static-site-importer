@@ -72,7 +72,7 @@ $field_rules = static function ( string $class ) use ( $overlay ): array {
 		return $rules;
 	}
 	foreach ( explode( "\n", $overlay ) as $line ) {
-		if ( str_contains( $line, $match[0] ) ) {
+		if ( 1 === preg_match( '/\\.' . preg_quote( $match[0], '/' ) . '(?![\\w-])/', $line ) ) {
 			$rules[] = $line;
 		}
 	}
