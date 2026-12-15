@@ -1493,11 +1493,24 @@ class Static_Site_Importer_Form_Seeder {
 			);
 		}
 		ksort( $owned );
+		$owned = array_values( $owned );
+		// Icon-font glyphs the producer reports on the control itself: empty
+		// elements whose class rules paint the icon.
+		$control = $state->controls[ $control_index ] ?? array();
+		foreach ( is_array( $control['icon_glyphs'] ?? null ) ? $control['icon_glyphs'] : array() as $glyph ) {
+			$markup = is_array( $glyph ) ? Static_Site_Importer_Provider_Form_Runtime_V1::icon_glyph_markup( $glyph['tag'] ?? null, $glyph['classes'] ?? null ) : null;
+			if ( null !== $markup && in_array( $glyph['side'] ?? null, array( 'before', 'after' ), true ) ) {
+				$owned[] = array(
+					'side'   => $glyph['side'],
+					'markup' => $markup,
+				);
+			}
+		}
 		$icons = array(
 			'icon'       => array(),
 			'icon_after' => array(),
 		);
-		foreach ( array_slice( array_values( $owned ), 0, 4 ) as $part ) {
+		foreach ( array_slice( $owned, 0, 4 ) as $part ) {
 			$icons[ 'before' === $part['side'] ? 'icon' : 'icon_after' ][] = $part['markup'];
 		}
 		return $icons;
