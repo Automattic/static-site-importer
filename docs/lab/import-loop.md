@@ -831,7 +831,12 @@ homeboy workflow run lab/import-loop/supervise.json \
   --input notification_transport=discord.run-completion --input notification_route=<route>
 ```
 
-The supervisor relaunches through `ops/launch.sh --by supervisor <site> <slug>`
+The `sites` input accepts names from `sites.json` and slug bases of chains
+started from a URL. For a chain started with `ops/launch.sh <url> <base>-s1`,
+list `<base>`; if it is not in `sites.json`, the supervisor uses the `url`
+input recorded by that chain's latest workflow instance.
+
+The supervisor relaunches through `ops/launch.sh --by supervisor <name-or-url> <slug>`
 (a `launcher` input replaces the program), which records every relaunch in
 `<runs>/interventions.jsonl` as the supervisor's own. `homeboy workflow cancel import-loop-supervisor`
 stops the supervisor.

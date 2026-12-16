@@ -141,6 +141,42 @@ test('a Homeboy upgrade or a trunk move relaunches only the chain whose stop dep
   }
 });
 
+test('the supervisor relaunches an unlisted scored chain with its recorded URL', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-url-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const tools = path.resolve(import.meta.dirname, '..');
+  const site = 'unlisted-site';
+  const url = 'https://example.test/source/?a=1&b=2';
+  const sites = JSON.parse(fs.readFileSync(path.join(tools, 'sites.json'), 'utf8'));
+  assert.ok(!Object.hasOwn(sites, site));
+
+  const at = '2020-01-01T00:00:00Z';
+  const git = (...argv) => execFileSync('git', ['-C', root, ...argv], { env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } });
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=t@localhost', '-c', 'user.name=t', 'commit', '-qm', 'base', '--allow-empty');
+  git('remote', 'add', 'origin', root);
+
+  const scored = { instance: 'wf-import-findings-loop-aaaaaaaaaaaa', workflow: 'import-findings-loop', status: 'succeeded' };
+  const tail = { ...scored, instance: 'wf-import-findings-loop-bbbbbbbbbbbb', parent: scored.instance, status: 'failed' };
+  const executable = (name, script) => fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  executable('homeboy', `case "$*" in
+  'runs list --kind workflow') echo '${JSON.stringify({ data: { entities: [scored, tail] } })}' ;;
+  'runs show ${tail.instance}') echo '${JSON.stringify({ success: false, data: { ...tail, inputs: { url, slug: `${site}-s1` } } })}'; exit 1 ;;
+  *) exit 2 ;;
+esac`);
+  fs.utimesSync(path.join(root, 'homeboy'), new Date(at), new Date(at));
+  executable('gh', `echo '{"tagName":"v1","publishedAt":"${at}"}'`);
+  executable('launch', 'printf "%s\\n" "$@" > "$LAUNCH_ARGS"\necho wf-import-findings-loop-0123456789ab');
+  fs.writeFileSync(path.join(root, `${site}-s1-scoreboard.jsonl`), JSON.stringify({ at, iteration: 1, instance: scored.instance, solved: false, blocker_count: 1, occurrences: 1 }));
+
+  const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(root, 'out.json'), LAUNCH_ARGS: path.join(root, 'launch-args') };
+  execFileSync(process.execPath, [path.join(tools, 'supervise.mjs'), '--sites', site, '--runs', root, '--launcher', path.join(root, 'launch'), '--repo', root], { env });
+  const [decision] = JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8')).decisions;
+  assert.equal(decision.action, 'launch');
+  assert.equal(decision.slug, `${site}-s2`);
+  assert.deepEqual(fs.readFileSync(env.LAUNCH_ARGS, 'utf8').trimEnd().split('\n'), ['--by', 'supervisor', url, `${site}-s2`]);
+});
+
 test('the supervisor treats a merged owning-repo fix linking an excepted issue as guidance', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-owner-fix-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
