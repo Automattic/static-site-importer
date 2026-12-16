@@ -159,4 +159,9 @@ $gate = $report['import_validation_result']['quality_gates']['fallback_blocks'] 
 provider_refs_check( 1 === ( $gate['count'] ?? -1 ) && array( 'diag-cookies-form' ) === ( $gate['diagnostic_refs'] ?? null ), 'fallback-blocks-gate-cites-only-unsupported-fallbacks' );
 provider_refs_check( count( $gate['diagnostic_refs'] ) === $gate['count'], 'fallback-blocks-gate-refs-match-count' );
 
+// A resolved form is a conversion: only the unresolved form is still a warning.
+$severities = array_column( $report->diagnostics(), 'severity', 'id' );
+provider_refs_check( 'info' === ( $severities['diag-home-form'] ?? '' ) && 'info' === ( $severities['diag-about-form'] ?? '' ) && 'warning' === ( $severities['diag-cookies-form'] ?? '' ), 'provider-resolved-forms-are-info-unresolved-stays-warning' );
+provider_refs_check( 1 === ( $report['import_validation_result']['diagnostic_summary']['warning'] ?? -1 ), 'warning-count-omits-provider-resolved-forms' );
+
 echo "provider-resolved fallback gate refs: ok\n";

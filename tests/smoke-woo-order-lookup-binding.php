@@ -215,6 +215,8 @@ $resolutions = $reconciled_report['quality_resolutions'];
 $assert( 1 === ( $resolutions['source_fallback_count'] ?? 0 ) && 1 === ( $resolutions['resolved_by_provider'] ?? 0 ) && 0 === ( $resolutions['unresolved_fallback_count'] ?? -1 ), 'quality-reconciliation-resolves-the-order-lookup-form-fallback-with-a-completed-receipt', (string) wp_json_encode( $resolutions ) );
 $assert( 'resolved_by_provider' === ( $resolutions['resolutions'][0]['state'] ?? '' ) && 'order_lookup' === ( $resolutions['resolutions'][0]['receipt']['role'] ?? '' ), 'order-lookup-reconciliation-receipt-keeps-the-order-lookup-role', (string) wp_json_encode( $resolutions['resolutions'][0] ?? array() ) );
 $assert( 0 === ( $reconciled_report->quality()['fallback_count'] ?? -1 ), 'quality-reconciliation-decrements-fallback-count-to-zero' );
+$lookup_finding = $reconciled_report->diagnostics()[0] ?? array();
+$assert( 'info' === ( $lookup_finding['severity'] ?? '' ) && 'native_conversion' === ( $lookup_finding['loss_class'] ?? '' ), 'resolved-order-lookup-form-reads-as-a-conversion', (string) wp_json_encode( $lookup_finding ) );
 
 // --- 5. The validator accepts only canonical order_lookup anchors with both fields.
 $wrong_role = $order_lookup;
