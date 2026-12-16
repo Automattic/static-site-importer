@@ -5,6 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
+import { readCaptureHtml } from '../capture-includes.mjs';
+
+test('capture includes stop after eight levels and preserve unresolved markers', (t) => {
+  const website = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-includes-'));
+  t.after(() => fs.rmSync(website, { recursive: true, force: true }));
+  const include = (href) => `<!--#include virtual="${href}" -->`;
+  const page = path.join(website, 'index.html');
+  const unresolved = include('/missing.html') + include('https://other.example/part.html');
+  fs.mkdirSync(path.join(website, 'parts'));
+  fs.writeFileSync(page, include('/parts/1.html') + unresolved);
+  for (let n = 1; n <= 9; n++) fs.writeFileSync(path.join(website, 'parts', `${n}.html`), `[${n}]` + include(`${n + 1}.html`));
+  assert.equal(readCaptureHtml(website, page), '[1][2][3][4][5][6][7][8]' + include('9.html') + unresolved);
+});
 
 test('routes come from the capture receipt for directory and file sites', () => {
   for (const [paths, routes] of [
@@ -148,7 +161,8 @@ test('a reference image painted from a rendition the export does not reference i
   write('resources/w348.webp', 'small'); write('resources/w379.webp', 'large');
   write('website/media/photo-4.webp', 'large');
   write('website/manifest.json', JSON.stringify({ resources: { [cdn(348)]: { path: 'resources/w348.webp' }, [cdn(379)]: { path: 'resources/w379.webp' } } }));
-  write('website/booking/index.html', '<img src="/media/photo-4.webp" srcset="/media/photo-4.webp 1x">');
+  write('website/booking/index.html', '<!--#include virtual="../parts/header.html" -->');
+  write('website/parts/header.html', '<img src="/media/photo-4.webp" srcset="/media/photo-4.webp 1x">');
   write('reference/390.html', `<img src="${cdn(348)}">`);
   write('reference/1440.html', `<img src="${cdn(379)}">`);
   write('fidelity-reference.json', JSON.stringify({ entries: [390, 1440].map((viewport) => ({ route: '/booking/', viewport, document: { path: `reference/${viewport}.html` } })) }));
@@ -164,17 +178,20 @@ test('an export with one document per device counts only the document the refere
   const search = '<form><input type="search"></form>';
   const assembly = (device) => `<div class="data-blocks-engine-capture-${device}-document" data-blocks-engine-capture-document-scope>${search}</div>`;
   const phone = [[390, 'mobile']];
-  for (const [name, exported, profiles, reference, drift] of [
+  const contact = '<form><input type="text"></form>';
+  for (const [name, exported, profiles, reference, drift, parts = {}] of [
     ['one copy per device', visibility + copy('desktop') + copy('mobile'), phone, form(), null],
     ['tablet shown the desktop copy', visibility + copy('desktop') + copy('mobile', '<select></select>'), [[390, 'tablet']], form(), null],
     ['no device documents', form() + form(), phone, form(), { missing: {}, extra: { 'input[type=text]': 1, 'input[type=email]': 1, textarea: 1 } }],
     ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
     ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
     ['responsive assembly without a mobile document at phone and desktop widths', assembly('desktop'), [...phone, [1440, 'desktop']], search, null],
+    ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));
     const write = (file, body) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), body); };
     write('website/contact/index.html', exported);
+    for (const [file, html] of Object.entries(parts)) write(`website/${file}`, html);
     write('reference/contact.html', reference);
     write('fidelity-reference.json', JSON.stringify({ entries: profiles.map(([viewport, profile]) => ({ route: '/contact/', viewport, profile, document: { path: 'reference/contact.html' } })) }));
     write('capture-receipt.json', JSON.stringify({ routes: [{ path: 'website/contact/index.html' }] }));
