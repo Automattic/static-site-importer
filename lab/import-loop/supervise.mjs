@@ -53,7 +53,7 @@
 //
 // Usage: supervise.mjs --sites <a,b> --runs <dir> --repo <tools checkout>
 //          [--launcher <program>] [--transport <id> --route <route>] [--wp-version <version>]
-// The launcher starts a chain: `<launcher> --by supervisor <site> <slug>`
+// The launcher starts a chain: `<launcher> --by supervisor <name-or-url> <slug>`
 // (default ops/launch.sh, which records the relaunch in the interventions
 // ledger as the supervisor's own, not a human intervention). Reports go to the transport and route through
 // report.json; without them they are printed only.
@@ -238,6 +238,14 @@ const tailOf = (instance, instances) => {
   return tail ?? null;
 };
 
+// The run listing has no inputs. `runs show` returns the record even when it
+// exits nonzero for a failed or cancelled workflow.
+function recordedUrl(instance) {
+  if (!instance) return null;
+  const { stdout } = spawnSync('homeboy', ['runs', 'show', instance], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  try { return JSON.parse(stdout)?.data?.inputs?.url; } catch { return null; }
+}
+
 // The site's latest chain: the highest <site>-s<N> with a scoreboard, and the
 // newest instance descended from its last scored pass.
 function latestChain(site, runs, instances) {
@@ -376,6 +384,7 @@ if (isEntry(import.meta.url)) {
   else {
     const launcher = args.launcher || new URL('./ops/launch.sh', import.meta.url).pathname;
     const sites = args.sites.split(',').filter(Boolean);
+    const namedSites = JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'));
     cost = costSummary(siteBoards(sites, runs));
     const report = (message, site) => send(`${message}\n${costNote(cost, site)}`);
     for (const site of sites) {
@@ -398,7 +407,8 @@ if (isEntry(import.meta.url)) {
         // `wp_version` input (run.sh LOOP_WP_VERSION); empty keeps the loop's pin.
         const { IMPORT_LOOP_STUDIO: _, ...env } = process.env;
         if (args['wp-version']) env.LOOP_WP_VERSION = args['wp-version'];
-        const run = spawnSync(launcher, ['--by', 'supervisor', site, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
+        const source = namedSites[site]?.url ? site : recordedUrl((pending ?? chain)?.tail?.instance) || site;
+        const run = spawnSync(launcher, ['--by', 'supervisor', source, decision.slug], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 20 * 60_000, env });
         const instance = run.status === 0 ? run.stdout.match(/wf-import-findings-loop-[0-9a-f]{12}/)?.[0] ?? null : null;
         if (instance) state.sites[site] = { ...state.sites[site], launched: decision.slug, instance };
         else state.sites[site] = memory; // nothing launched: the same decision comes due next tick
