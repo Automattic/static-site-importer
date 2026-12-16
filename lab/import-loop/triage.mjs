@@ -109,7 +109,7 @@ const linkedOf = (url) => {
   return linked.get(url);
 };
 
-const { reroute, reduceAndFile, siteFinding, acceptanceCells } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist });
+const { reroute, reduceAndFile, siteFinding, acceptanceCells, unresolvedRoute } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist });
 
 // Triage does not wait for bisect: use a complete result from this pass or
 // the previous one, before choosing the issue and destination for each Cook.
@@ -371,7 +371,7 @@ function prepare(finding) {
   const route = destination(finding, facts);
   const owned = { ...finding, owner_repo: route.repo };
   const entry = replay ? (saved || { status: 'untracked', reason: 'no retained measurement' })
-    : repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` };
+    : unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
   // A reroute that tracks an existing issue (named by the decision, or filed
   // this pass for the same cause) reads that issue's pull requests and history.
   const recordIssue = !route.reroute ? route.issue

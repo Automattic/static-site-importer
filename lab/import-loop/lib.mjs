@@ -102,15 +102,30 @@ export function prHealth({ statusCheckRollup: checks = [], mergeable }) {
 // (`/shop/index-query-1/` from `shop/index-query-1.html`) reads that file.
 const capturePath = (website, relative) => relative.split('/').filter(Boolean).reduce((at, segment) => {
   const exact = path.join(at, segment);
-  if (fs.existsSync(exact) || !fs.existsSync(at)) return exact;
+  if (fs.existsSync(exact) || !fs.statSync(at, { throwIfNoEntry: false })?.isDirectory()) return exact;
   return path.join(at, fs.readdirSync(at).find((name) => name.toLowerCase() === segment.toLowerCase()) ?? segment);
 }, website);
-export const routeDocument = (website, route = '/') => {
-  if (route.endsWith('.html')) return capturePath(website, route);
-  const index = capturePath(website, `${route}/index.html`);
-  const file = route.replace(/\/+$/, '') && capturePath(website, `${route.replace(/\/+$/, '')}.html`);
-  return fs.existsSync(index) || !file || !fs.existsSync(file) ? index : file;
-};
+// Cells retain the measured route for browser checks and the source route for
+// capture evidence. Older findings only have `route`.
+export function routeDocument(website, cell = '/') {
+  const route = typeof cell === 'string' ? cell : cell.source_route ?? cell.route ?? '/';
+  const safeSegment = (segment) => segment !== '..' && !/[\\/\0]/.test(segment);
+  if (!route.startsWith('/') || !route.split('/').every(safeSegment)) return null;
+  const stem = route.replace(/\/+$/, '');
+  const candidates = /\.html?$/i.test(route) ? [route] : [`${stem}/index.html`, ...(stem ? [`${stem}.html`] : [])];
+  for (const candidate of candidates) {
+    const file = capturePath(website, candidate);
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+    // URLs may encode a segment the capture stored literally. Prefer the
+    // captured spelling, and never let decoding introduce a path separator.
+    let decoded;
+    try { decoded = candidate.split('/').map(decodeURIComponent); } catch { continue; }
+    if (!decoded.every(safeSegment) || decoded.join('/') === candidate) continue;
+    const literal = capturePath(website, decoded.join('/'));
+    if (fs.statSync(literal, { throwIfNoEntry: false })?.isFile()) return literal;
+  }
+  return null;
+}
 
 // Homeboy posts one note per Cook that stopped without a pull request; Cooks
 // lost to runner mechanics leave none. Those since the last guidance count
@@ -470,7 +485,7 @@ export const cookHistory = (comments, site, contains = null) => {
 
 export const predicateEnv = (subject, cell, site) => ({
   ...process.env,
-  PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', width: cell.width || 1440, evidence: cell.evidence }),
+  PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', source_route: cell.source_route, width: cell.width || 1440, evidence: cell.evidence }),
   WORDPRESS_PATH: site,
   // The loop's Studio (studio.sh), which finds its sites under any HOME.
   WP_CLI: args['wp-cli'] || process.env.WP_CLI || STUDIO_WP,

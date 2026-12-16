@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 const [entry, capture, candidateUrl, scopeFile] = process.argv.slice(2);
 const { checkFidelity } = await import(pathToFileURL(path.join(path.dirname(entry), 'capture-engine.bundle.mjs')));
 const scope = JSON.parse(fs.readFileSync(scopeFile, 'utf8'));
-const cells = scope.flatMap((s) => s.cells).filter((c) => c.route != null && c.width != null);
+const cells = scope.flatMap((s) => s.cells).filter((c) => c.route != null && c.width != null).map((c) => ({ ...c, route: c.source_route ?? c.route }));
 const reports = [];
 // Group identical width scopes so a route/width not in the findings is never
 // scored just because another route requested it.
