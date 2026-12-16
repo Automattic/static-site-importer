@@ -21,6 +21,8 @@
 # a running chain on its next pass. A commit is a ref too, and holds a run on
 # fixed tools. A change to loop.json itself takes effect on the next launch.
 set -euo pipefail
+# shellcheck source=lab/import-loop/git-network.sh
+. "$(dirname "$0")/git-network.sh"
 url=${1:?usage: run.sh <site name | url> [slug] [homeboy workflow run options]}; shift
 if [ "${url#*://}" = "$url" ]; then
   slug=$url
@@ -39,7 +41,7 @@ ref=${LOOP_TOOLS_REF:-origin/main}
 here=$(HOMEBOY_STEP_OUTPUT='' bash "$(dirname "$0")/tools.sh" "$repo" "$ref" "$runs" | jq -r .dir)
 be="$runs/clones/blocks-engine"
 mkdir -p "$runs/clones"
-[ -d "$be/.git" ] || git clone -q https://github.com/Automattic/blocks-engine.git "$be"
+[ -d "$be/.git" ] || git_network clone -q https://github.com/Automattic/blocks-engine.git "$be"
 optional=()
 [ -n "${LOOP_BLOCKS_ENGINE_SHA:-}" ] && optional+=(--input "blocks_engine_sha=$LOOP_BLOCKS_ENGINE_SHA")
 [ -n "${LOOP_COOK_PLACEMENT:-}" ] && optional+=(--input "cook_placement=$LOOP_COOK_PLACEMENT")

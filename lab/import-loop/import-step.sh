@@ -30,6 +30,8 @@
 set -euo pipefail
 url=$1; pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lab/import-loop/git-network.sh
+. "$here/git-network.sh"
 [ -z "${6:-}" ] || export IMPORT_LOOP_WP_VERSION=$6
 wordpress=$(bash "$here/studio.sh" wp-version)
 # The capture's name under a source directory: Data Liberation Agent's <host and path>.
@@ -44,11 +46,11 @@ for old in "${pass%-p*}"-p[0-9]*/site; do [ -f "$old/wp-config.php" ] && { bash 
 # FETCH_HEAD: other loops share this clone and may be fetching other refs.
 engine=${5:-}
 if [ -z "$engine" ]; then
-  git -C "$be" fetch -q --no-write-fetch-head origin '+refs/heads/trunk:refs/remotes/origin/trunk'
+  git_network -C "$be" fetch -q --no-write-fetch-head origin '+refs/heads/trunk:refs/remotes/origin/trunk'
   engine=$(git -C "$be" rev-parse 'refs/remotes/origin/trunk^{commit}')
 else
   [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || { echo 'import: expected a full Blocks Engine commit SHA' >&2; exit 2; }
-  git -C "$be" cat-file -e "$engine^{commit}" 2>/dev/null || git -C "$be" fetch -q --no-write-fetch-head origin "$engine"
+  git -C "$be" cat-file -e "$engine^{commit}" 2>/dev/null || git_network -C "$be" fetch -q --no-write-fetch-head origin "$engine"
   [ "$(git -C "$be" cat-file -t "$engine")" = commit ] || { echo 'import: Blocks Engine SHA must identify a commit' >&2; exit 2; }
 fi
 

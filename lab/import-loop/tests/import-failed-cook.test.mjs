@@ -183,7 +183,7 @@ test('the repro gate fails on the base and passes once the candidate fixes the f
     // Loop tools whose re-import fails until the transformer carries the fix.
     const tools = path.join(f.root, 'gate-tools');
     fs.mkdirSync(path.join(tools, 'lab', 'import-loop', 'gates'), { recursive: true });
-    for (const file of ['gates/merge-onto.sh', 'gate-env.mjs', 'entry.mjs']) fs.copyFileSync(path.join(loop, file), path.join(tools, 'lab', 'import-loop', file));
+    for (const file of ['gates/merge-onto.sh', 'git-network.sh', 'gate-env.mjs', 'entry.mjs']) fs.copyFileSync(path.join(loop, file), path.join(tools, 'lab', 'import-loop', file));
     fs.writeFileSync(path.join(tools, 'lab', 'import-loop', 'studio.sh'), 'exit 0\n');
     fs.writeFileSync(path.join(tools, 'lab', 'import-loop', 'gates', 'reimport.sh'), [
       '[ -f "$2/capture-receipt.json" ] && [ -f "$SSI_ZIP" ] && [ -f "$1/php-transformer.php" ] || { echo "missing frozen input" >&2; exit 2; }',

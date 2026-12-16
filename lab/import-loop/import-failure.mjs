@@ -44,6 +44,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
+import { gitNetwork } from './git-network.mjs';
 
 export const AXES = ['capture', 'importer', 'transformer'];
 export const IMPORT_FAILED_NOTICE = '<!-- import-loop:import-failed -->';
@@ -213,7 +214,7 @@ function reimportProbe({ dir, clone, gateEnv }) {
     fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
     const commit = inputs.transformer.id;
-    if (spawnSync('git', ['-C', clone, 'cat-file', '-e', `${commit}^{commit}`]).status !== 0) execFileSync('git', ['-C', clone, 'fetch', '-q', '--no-write-fetch-head', 'origin', commit]);
+    if (spawnSync('git', ['-C', clone, 'cat-file', '-e', `${commit}^{commit}`]).status !== 0) gitNetwork(['-C', clone, 'fetch', '-q', '--no-write-fetch-head', 'origin', commit]);
     execFileSync('bash', ['-c', 'git -C "$1" archive "$2" php-transformer | tar -x -C "$3"', '_', clone, commit, work]);
     const site = path.join(work, 'site');
     const run = spawnSync('bash', [new URL('./gates/reimport.sh', import.meta.url).pathname, path.join(work, 'php-transformer'), inputs.capture.path, site],
