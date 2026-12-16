@@ -29,6 +29,8 @@ if [ "${1:-}" = --by ]; then
 fi
 [ $# -ge 1 ] || { echo "usage: launch.sh [--by supervisor] <site name | url> [slug] [homeboy workflow run options]" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lab/import-loop/git-network.sh
+. "$here/../git-network.sh"
 repo=$(cd "$here/../.." && pwd)
 runs=${LOOP_RUNS_DIR:-$HOME/loop-runs}
 ref=${LOOP_TOOLS_REF:-origin/main}
@@ -50,7 +52,7 @@ if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then slug=$1; shift; fi
 # Run the loop's current tools, like the chain it starts will. A pin or
 # checkout already at the ref (the supervisor's, a refetch that found nothing
 # new) is not moved, so pins stay immutable in practice.
-git -C "$repo" fetch -q origin
+git_network -C "$repo" fetch -q origin
 target=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
 if [ "$(git -C "$repo" rev-parse HEAD)" != "$target" ]; then git -C "$repo" checkout -q "$target"; fi
 status=0

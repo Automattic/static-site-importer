@@ -742,6 +742,12 @@ a newer one is released or its arguments change, the next pass captures the
 site again, and evaluate, triage and every gate compare with the client the
 capture was taken with.
 
+The loop retries Git clones, fetches and remote ref lookups on transport
+errors, with up to three attempts and waits of one and two seconds by default.
+Missing refs and authentication errors fail immediately. If retries are
+exhausted, Git's last error is reported. For local tests,
+`IMPORT_LOOP_GIT_RETRY_DELAY=0` disables the waits.
+
 A pass runs one Cook and one confirm per tracked blocker, each with retries, so
 its step budget (`max_step_runs`, 400) only guards against a runaway pass; the
 36-hour deadline bounds a stuck one.

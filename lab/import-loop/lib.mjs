@@ -10,6 +10,7 @@ import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
+import { gitNetwork } from './git-network.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
@@ -526,7 +527,7 @@ export function waitingLandings(runs, now = Date.now()) {
 
 export function repoClone(github, runs) {
   const dir = path.join(runs, 'clones', github.split('/')[1]);
-  if (!fs.existsSync(path.join(dir, '.git'))) execFileSync('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
+  if (!fs.existsSync(path.join(dir, '.git'))) gitNetwork(['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
   return dir;
 }
 
@@ -536,7 +537,8 @@ export function containsCommit(clone, base, commit) {
   const ancestor = () => spawnSync('git', ['-C', clone, 'merge-base', '--is-ancestor', commit, base], { stdio: 'ignore' }).status;
   let status = ancestor();
   if (status !== 0 && status !== 1) {
-    spawnSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, commit], { stdio: 'ignore' });
+    try { gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, commit], { quiet: true }); }
+    catch { /* Best effort: only the ancestry check determines the result. */ }
     status = ancestor();
   }
   return status === 0 ? true : status === 1 ? false : null;
@@ -602,7 +604,7 @@ const heads = new Map();
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
   if (!heads.has(dir) && !fs.existsSync(dir)) {
-    execFileSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
+    gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
     const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8' });
     if (merge.status) heads.set(dir, Object.assign(new Error(merge.stderr.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`), { import_failed: true }));
   }

@@ -24,6 +24,7 @@ import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignature, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
+import { gitNetwork } from './git-network.mjs';
 import { useWordPress } from './studio.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
@@ -72,7 +73,7 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
   fs.mkdirSync(work, { recursive: true });
   // Clones are fetched once per run; trunk is the transformer every importer head runs on.
   const clone = (name) => repoClone(repos[name].github, runs);
-  const tip = (name) => { execFileSync('git', ['-C', clone(name), 'fetch', '-q', 'origin', repos[name].branch]); return execFileSync('git', ['-C', clone(name), 'rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(); };
+  const tip = (name) => { gitNetwork(['-C', clone(name), 'fetch', '-q', 'origin', repos[name].branch]); return execFileSync('git', ['-C', clone(name), 'rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(); };
   const be = repos['blocks-engine'], trunk = tip('blocks-engine');
   const trunkDir = path.join(work, `trunk-${trunk.slice(0, 12)}`);
   if (!fs.existsSync(trunkDir)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), clone('blocks-engine'), trunk, trunk, trunkDir, ...be.candidate.paths]);

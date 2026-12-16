@@ -63,6 +63,7 @@ import path from 'node:path';
 import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, NEAR_MISS, owningPulls, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isEntry } from './entry.mjs';
+import { gitNetwork } from './git-network.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { costSummary, formatCost } from './cost.mjs';
 
@@ -307,7 +308,7 @@ function changesSince(chain, runs, repo, cancelled = null) {
   const noteFixes = (label, urls, pulls) => {
     for (const { pr, issue } of toolsFixesSince(urls, pulls, since)) { changes.push(`${label} ${pr} links ${issue}`); guided = true; }
   };
-  execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin'], { stdio: 'ignore' });
+  gitNetwork(['-C', repo, 'fetch', '-q', 'origin']);
   if (issues.length) noteFixes('tools fix', issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts(), { clone: repo, base: 'origin/main' }));
   const exceptions = (record?.tracked || []).filter((item) => item.excepted && item.issue_url);
   for (const owner of new Set(exceptions.map((item) => item.repo))) {
@@ -345,7 +346,7 @@ function liveInputs(triage) {
     return [pr, { state: view.state, head: view.headRefOid }];
   }));
   const engine = repos['blocks-engine'];
-  const trunk = execFileSync('git', ['ls-remote', `https://github.com/${engine.github}.git`, `refs/heads/${engine.branch}`], { encoding: 'utf8' }).split(/\s/)[0] || null;
+  const trunk = gitNetwork(['ls-remote', `https://github.com/${engine.github}.git`, `refs/heads/${engine.branch}`]).split(/\s/)[0] || null;
   const importer = repos['static-site-importer'].github;
   const tag = JSON.parse(gh('release', 'view', '-R', importer, '--json', 'tagName')).tagName;
   const release = gh('api', `repos/${importer}/commits/${tag}`, '--jq', '.sha').trim() || null;
