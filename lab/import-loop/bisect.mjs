@@ -67,7 +67,7 @@ async function run() {
     const before = read(previousFindings);
     signatures = regressed.map(({ signature }) => {
       const finding = current.findings.find((f) => f.signature === signature);
-      const cells = finding.occurrences.map(({ route, width }) => ({ route, width }));
+      const cells = finding.occurrences.map(({ route, source_route, width }) => ({ route, source_route, width }));
       return { signature, cells, before: occurrences(before.findings.find((f) => f.signature === signature), cells), after: occurrences(finding, cells) };
     });
     const engineClone = path.resolve(args[engine]);

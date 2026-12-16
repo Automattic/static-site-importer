@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { captureDir } from './capture-dir.mjs';
+import { createHash } from 'node:crypto';
 import { checkRight, checkWrong, gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
@@ -105,17 +105,23 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     return entry;
   }
 
-  // One standalone HTML file per captured route, stylesheets inlined.
+  const captureDocument = (cell) => routeDocument(path.join(reimport.capture, 'website'), cell);
+  function unresolvedRoute(finding) {
+    const missing = finding.occurrences.find((cell) => cell.route && !captureDocument(cell));
+    return missing ? { status: 'untracked', reason: `unresolved route: no capture document for ${missing.source_route ?? missing.route}` } : null;
+  }
+
+  // One standalone HTML file per capture document, stylesheets inlined.
   const pages = new Map();
-  function routePage(route) {
-    if (!pages.has(route)) {
-      const website = path.join(captureDir(args.source, result.url), 'website');
-      const file = path.join(args.work, 'pages', `${route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'}.html`);
+  function routePage(document) {
+    if (!pages.has(document)) {
+      const id = createHash('sha1').update(path.relative(reimport.capture, document)).digest('hex').slice(0, 12);
+      const file = path.join(args.work, 'pages', `${id}.html`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      execFileSync('node', [path.join(here, 'inline.mjs'), routeDocument(website, route), file], { stdio: 'ignore' });
-      pages.set(route, file);
+      execFileSync('node', [path.join(here, 'inline.mjs'), document, file], { stdio: 'ignore' });
+      pages.set(document, file);
     }
-    return pages.get(route);
+    return pages.get(document);
   }
   const predicatePath = (check) => path.join(here, 'predicates', `${check}.mjs`);
   // The page a finding is checked and reduced on: the inlined route page, or the
@@ -124,11 +130,12 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   // inlining rewrites (predicates/emits.mjs).
   const findingPages = new Map();
   function findingPage(finding, cell, env = predicateEnv(finding.subject, cell, result.site)) {
-    const key = `${finding.signature}@${cell.route}`;
+    const document = captureDocument(cell);
+    if (!document) return null;
+    const key = JSON.stringify([finding.signature, document, env.PREDICATE_TARGET]);
     if (!findingPages.has(key)) {
-      const inlined = routePage(cell.route || '/');
-      const document = routeDocument(path.join(reimport.capture, 'website'), cell.route || '/');
-      const page = predicateExit(predicatePath(finding.check), transformer, inlined, env) !== 0 && fs.existsSync(document) && predicateExit(predicatePath(finding.check), transformer, document, env) === 0 ? document : inlined;
+      const inlined = routePage(document);
+      const page = predicateExit(predicatePath(finding.check), transformer, inlined, env) !== 0 && predicateExit(predicatePath(finding.check), transformer, document, env) === 0 ? document : inlined;
       findingPages.set(key, page);
     }
     return findingPages.get(key);
@@ -143,8 +150,9 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   const siteFinding = (finding) => !repos[finding.owner_repo]?.predicate_root || !fs.existsSync(predicatePath(finding.check));
   function acceptanceCells(finding) {
     if (finding.measured === false) return finding.occurrences;
-    if (siteFinding(finding)) return finding.occurrences.map((o) => ({ route: o.route ?? null, width: o.width ?? null, evidence: o.evidence }));
-    const cells = finding.occurrences.filter((o) => o.route).map((o) => ({ route: o.route, width: o.width, evidence: o.evidence, page: findingPage(finding, o) }));
+    if (siteFinding(finding)) return finding.occurrences;
+    const cells = finding.occurrences.filter((o) => o.route).map((o) => ({ ...o, page: findingPage(finding, o) })).filter((cell) => cell.page);
+    if (!cells.length) return cells;
     if (!trunkSite) {
       trunkSite = reimportSite(transformer, reimport, path.join(args.work, 'trunk-site'));
     }
@@ -156,15 +164,19 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const predicate = predicatePath(finding.check);
     const repo = repos[finding.owner_repo];
     if (!repo) return { status: 'untracked', reason: `no repository config for ${finding.owner_repo}` };
+    const unresolved = unresolvedRoute(finding);
+    if (unresolved) return unresolved;
     if (finding.measured === false || siteFinding(finding)) return fileIssue(finding, repo, siteFindingBody(finding));
     const dir = path.join(args.work, finding.signature);
     fs.mkdirSync(dir, { recursive: true });
     const occurrence = finding.occurrences.find((o) => o.route) || finding.occurrences[0];
     const env = predicateEnv(finding.subject, occurrence, result.site);
     const page = findingPage(finding, occurrence, env);
+    if (!page) return { status: 'untracked', reason: 'no capture document for the predicate' };
+    const inlined = page === routePage(captureDocument(occurrence));
     if (predicateExit(predicate, transformer, page, env) !== 0) return { status: 'untracked', reason: 'predicate does not reproduce on the captured page' };
     log(`reducing ${finding.signature} (${finding.check}) from ${fs.statSync(page).size} bytes`);
-    const run = spawnSync('node', [reducer, '--input', page, '--output', path.join(dir, 'out'), '--predicate', `node ${predicate} ${transformer} {candidate}`, '--stage', finding.stage, '--name', finding.signature, '--max-calls', page === routePage(occurrence.route || '/') ? '1500' : '300', '--timeout-ms', String(2 * 3600 * 1000)], { encoding: 'utf8', maxBuffer: 64 << 20, env });
+    const run = spawnSync('node', [reducer, '--input', page, '--output', path.join(dir, 'out'), '--predicate', `node ${predicate} ${transformer} {candidate}`, '--stage', finding.stage, '--name', finding.signature, '--max-calls', inlined ? '1500' : '300', '--timeout-ms', String(2 * 3600 * 1000)], { encoding: 'utf8', maxBuffer: 64 << 20, env });
     const reduced = path.join(dir, 'out', 'source.html');
     if (run.status !== 0 || !fs.existsSync(reduced) || predicateExit(predicate, transformer, reduced, env) !== 0) return { status: 'untracked', reason: `reduction failed: ${(run.stderr || '').slice(-300)}` };
     const html = fs.readFileSync(reduced, 'utf8');
@@ -189,7 +201,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       untrustedData([
         `PREDICATE_TARGET=${quote(env.PREDICATE_TARGET)}`,
         `WORDPRESS_PATH=<Studio site with static-site-importer active> WP_CLI='studio wp'`,
-        ...(page === routePage(occurrence.route || '/') ? [] : [`PREDICATE_CAPTURE=<the site capture: its interaction-states.json and other evidence feed this block>`]),
+        ...(inlined ? [] : [`PREDICATE_CAPTURE=<the site capture: its interaction-states.json and other evidence feed this block>`]),
         `node lab/import-loop/predicates/${finding.check}.mjs <blocks-engine>/php-transformer reduced.html`,
       ].join(' \\\n  ')),
       '',
@@ -243,5 +255,5 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  return { reroute, reduceAndFile, siteFinding, acceptanceCells, fileIssue };
+  return { reroute, reduceAndFile, siteFinding, acceptanceCells, fileIssue, unresolvedRoute };
 }

@@ -9,11 +9,14 @@
 // slug stem also matches the hashed slugs it names (block → block-<sha256>).
 // A subject `<slug>@<shape>` matches only blocks of that source shape.
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { routeDocument } from '../lib.mjs';
 import { blockShape, parseBlockSubject } from '../shape.mjs';
 
 export function exitWhileEmitted() {
   const [transformer, candidate] = process.argv.slice(2);
-  const { subject } = JSON.parse(process.env.PREDICATE_TARGET || '{}');
+  const cell = JSON.parse(process.env.PREDICATE_TARGET || '{}');
+  const { subject } = cell;
   if (!subject) process.exit(2);
   const { slug: target, shape } = parseBlockSubject(subject);
   const attrs = (m) => { try { return JSON.parse(m[2] || '{}'); } catch { return {}; } };
@@ -29,9 +32,12 @@ export function exitWhileEmitted() {
   // Blocks built from capture evidence (captured dialogs and the controls that
   // open them) exist only when the page compiles with that evidence, as the
   // importer compiles it. PREDICATE_CAPTURE names the capture directory.
-  const { route = '/' } = JSON.parse(process.env.PREDICATE_TARGET || '{}');
   let emitted = emittedBy();
-  if (!emitted.length && process.env.PREDICATE_CAPTURE) emitted = emittedBy('capture', process.env.PREDICATE_CAPTURE, route);
+  const capture = process.env.PREDICATE_CAPTURE;
+  if (!emitted.length && capture) {
+    const document = routeDocument(path.join(capture, 'website'), cell);
+    if (document) emitted = emittedBy('capture', capture, path.relative(capture, document));
+  }
   // Forms reach the editor through the importer's form materialization (the
   // engine hands each whole form over as core/html), so a block the importer
   // emits inside a materialized form is checked there. Needs an imported site

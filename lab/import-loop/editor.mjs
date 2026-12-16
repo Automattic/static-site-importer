@@ -33,7 +33,7 @@ const SAVED_IMAGE_PROBES = 5;
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = []) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -81,7 +81,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const derived = new Set(derivedRoutes.map(routeKey));
     const todo = pages.filter(({ url }) => {
       const route = new URL(url).pathname;
-      return !derived.has(routeKey(route)) && (!cells || cells.some((c) => c.route == null || (c.route === route && (c.width == null || c.width === 1440))));
+      const sourceRoute = sourceRoutes.get(route) ?? route;
+      return !derived.has(routeKey(sourceRoute)) && (!cells || cells.some((c) => c.route == null || ((c.source_route ?? c.route) === sourceRoute && (c.width == null || c.width === 1440))));
     });
     const result = new Array(todo.length);
     const checkPage = async (page, { ID, url }) => {
@@ -301,7 +302,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       try { while (next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); } } finally { await own.close(); }
     };
     await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
-    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site); }
+    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site, sourceRoutes); }
     catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
     return result;
   } finally {
