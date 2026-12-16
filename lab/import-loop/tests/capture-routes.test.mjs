@@ -6,6 +6,8 @@ import path from 'node:path';
 import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
 import { readCaptureHtml } from '../capture-includes.mjs';
+import { issueEffects } from '../triage-issues.mjs';
+import { importedSourceRoutes } from '../site-metadata.mjs';
 
 test('capture includes stop after eight levels and preserve unresolved markers', (t) => {
   const website = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-includes-'));
@@ -19,17 +21,52 @@ test('capture includes stop after eight levels and preserve unresolved markers',
   assert.equal(readCaptureHtml(website, page), '[1][2][3][4][5][6][7][8]' + include('9.html') + unresolved);
 });
 
-test('routes come from the capture receipt for directory and file sites', () => {
+test('routes come from the capture receipt for directory and file sites', (t) => {
   for (const [paths, routes] of [
     [['website/index.html', 'website/privacy-policy/index.html', 'website/about/index.html'], ['/', '/about/', '/privacy-policy/']],
     [['website/index.html', 'website/store.html', 'website/about.html', 'website/products.html'], ['/', '/about.html', '/products.html', '/store.html']],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-routes-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    for (const file of paths) {
+      const document = path.join(root, file);
+      fs.mkdirSync(path.dirname(document), { recursive: true });
+      fs.writeFileSync(document, '');
+    }
     fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify({ routes: paths.map((p) => ({ path: p })) }));
     assert.deepEqual(captureRoutes(root), routes);
     // Each route reads back the document it was captured from.
     assert.deepEqual(captureRoutes(root).map((route) => path.relative(root, routeDocument(path.join(root, 'website'), route))).sort(), [...paths].sort());
   }
+});
+
+test('triage inlines a finding’s source route when WordPress changes the slug', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-triage-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  const source_route = '/%C3%A0-propos/';
+  const document = path.join(capture, 'website', source_route, 'index.html');
+  const html = '<h1>À propos</h1>';
+  fs.mkdirSync(path.dirname(document), { recursive: true });
+  fs.writeFileSync(document, html);
+  const here = path.join(root, 'loop');
+  fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
+  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  // Triage should complete even when the page predicate cannot reproduce the finding.
+  fs.writeFileSync(path.join(here, 'predicates', 'non_core_block.mjs'), 'process.exit(1);');
+  const work = path.join(root, 'triage');
+  const { reduceAndFile } = issueEffects({ here, args: { work }, result: { site: root }, repos: { 'blocks-engine': { predicate_root: true } }, transformer: root, reimport: { capture } });
+  const permalink = new URL('/a-propos/', 'https://example.test');
+  const routes = importedSourceRoutes([{ source_path: path.relative(capture, document), materialized_post_id: 17 }], { posts: { 17: { permalink: permalink.href } } });
+  const route = permalink.pathname;
+  assert.equal(routes.get(route), source_route);
+  const finding = { signature: 'accented-route', check: 'non_core_block', owner_repo: 'blocks-engine', occurrences: [{ route, source_route: routes.get(route) }] };
+  assert.deepEqual(reduceAndFile(finding), { status: 'untracked', reason: 'predicate does not reproduce on the captured page' });
+  const pages = path.join(work, 'pages');
+  assert.deepEqual(fs.readdirSync(pages).map((file) => fs.readFileSync(path.join(pages, file), 'utf8')), [html]);
+  const missing = reduceAndFile({ ...finding, occurrences: [{ route: '/missing/' }] });
+  assert.equal(missing.status, 'untracked');
+  assert.match(missing.reason, /no capture document.*\/missing\//);
 });
 
 test('template sampling advises only for members with a captured representative', () => {

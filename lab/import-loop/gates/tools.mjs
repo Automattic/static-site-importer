@@ -35,8 +35,9 @@ const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const notApplicable = (result) => (result.coverage || []).filter((c) => c.status === 'not_applicable');
 const structural = (entry) => entry.reason && typeof entry.reason === 'object' && !Array.isArray(entry.reason) && Object.values(entry.reason).length > 0 && Object.values(entry.reason).every((v) => typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.trim()));
 const measurement = (finding) => finding.measurement || finding.check;
-const covers = (a, b) => (a.route == null || a.route === b.route) && (a.width == null || a.width === b.width);
-const overlaps = (a, b) => (a.route == null || b.route == null || a.route === b.route) && (a.width == null || b.width == null || a.width === b.width);
+const routeOf = (cell) => cell.source_route ?? cell.route;
+const covers = (a, b) => (a.route == null || routeOf(a) === routeOf(b)) && (a.width == null || a.width === b.width);
+const overlaps = (a, b) => (a.route == null || b.route == null || routeOf(a) === routeOf(b)) && (a.width == null || b.width == null || a.width === b.width);
 
 // A measured target (a finding a design round rerouted to the tools because
 // the check measures it wrongly) may change in one direction: removed, or with
@@ -81,14 +82,14 @@ export function toolsSiteOutcome(base, candidate, signature) {
 // A finding's identity: what it measured and where, without its evidence.
 // Evidence carries the measurement's raw output (pixel regions, tile counts),
 // which differs between two evaluations of one materialization.
-const identity = ({ evidence, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, ...cell }) => cell) });
+const identity = ({ evidence, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, source_route, ...cell }) => ({ ...cell, route: source_route ?? cell.route })) });
 
 // The finding a difference names; reasons without one name their check.
 const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
 
 export function compareToolsCorpus(base, candidate) {
   const gaps = unmeasuredFindings(base.findings);
-  const gapAt = (check, { route, width } = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, { route, width })));
+  const gapAt = (check, cell = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, cell)));
   const gapFor = (f) => f.occurrences.length && f.occurrences.every((o) => gapAt(measurement(f), o));
   const before = new Map(base.findings.filter((f) => f.measured !== false).map((f) => [f.signature, f]));
   const after = new Map(candidate.findings.filter((f) => f.measured !== false).map((f) => [f.signature, f]));
