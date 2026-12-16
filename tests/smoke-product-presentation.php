@@ -264,6 +264,19 @@ foreach ( $frame_cases as $label => $entity ) {
 		throw new RuntimeException( $label . ': open frame grammar.' );
 	}
 }
+// SSI #3883: a stepper frame and a gallery wrapper in one capture must keep
+// the capture's slot order through validation (the order feeds the class hash).
+$stepper_gallery            = $frame_cases['quantity stepper'];
+$stepper_gallery['gallery'] = array( 'main' => array( 'width' => '' ) );
+$stepper_gallery_overlay    = Static_Site_Importer_Product_Presentation::capture( $stepper_gallery );
+if ( ! isset( $stepper_gallery_overlay['rules']['quantity-frame'], $stepper_gallery_overlay['rules']['layout:product-row'] ) || $stepper_gallery_overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $stepper_gallery_overlay ) ) {
+	throw new RuntimeException( 'Stepper plus gallery receipt rejected: ' . implode( ',', array_keys( $stepper_gallery_overlay['rules'] ?? array() ) ) );
+}
+$missing_slot = $stepper_gallery_overlay;
+unset( $missing_slot['rules']['layout:gallery-block'] );
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $missing_slot ) ) {
+	throw new RuntimeException( 'Stepper plus gallery receipt accepted a dropped slot.' );
+}
 // SSI #3211: row structure plus numeric semantics, not button labels or names.
 $stepper_cases = array(
 	'number with default buttons' => array( array( 'type' => 'number' ), '', '', 'submit', true ),
