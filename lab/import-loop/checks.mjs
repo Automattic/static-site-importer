@@ -17,6 +17,7 @@ import { mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityF
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
+import { readCaptureHtml } from './capture-includes.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
@@ -378,12 +379,13 @@ export const referenceDrift = (captureRoot, url) => {
   if (!fs.existsSync(file)) return [];
   const held = new Map(captureRoutes(captureRoot).map((route) => [routeKey(route, url), route]));
   const found = [];
+  const website = path.join(captureRoot, 'website');
   for (const entry of JSON.parse(fs.readFileSync(file, 'utf8')).entries || []) {
     const route = held.get(routeKey(entry.route || '/', url));
     const reference = entry.document?.path && path.join(captureRoot, entry.document.path);
-    const exported = route && routeDocument(path.join(captureRoot, 'website'), route);
+    const exported = route && routeDocument(website, route);
     if (!reference || !exported || !fs.existsSync(reference) || !fs.existsSync(exported)) continue;
-    const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = fs.readFileSync(exported, 'utf8');
+    const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = readCaptureHtml(website, exported);
     const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);

@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { routeDocument } from './lib.mjs';
+import { readCaptureHtml } from './capture-includes.mjs';
 import { QUALITY } from './quality.mjs';
 import { themeCssProvenance } from './source-css.mjs';
 import { receiptRoute } from './site-metadata.mjs';
@@ -97,14 +98,10 @@ export function captureBody(capture) {
     const document = routeDocument(root, at.pathname);
     return fs.existsSync(document) ? document : null;
   };
-  const include = (target, depth = 0) => fs.readFileSync(target, 'utf8').replace(/<!--#include\s+virtual=["']([^"']+)["']\s*-->/gi, (_, href) => {
-    const included = depth < 8 && file(new URL(href, CAPTURE + '/' + path.relative(root, target)).href);
-    return included ? include(included, depth + 1) : '';
-  });
   return async (url) => {
     const target = file(url);
     if (!target) return null;
-    return /\.html?$/i.test(target) ? Buffer.from(include(target)) : fs.readFileSync(target);
+    return /\.html?$/i.test(target) ? Buffer.from(readCaptureHtml(root, target)) : fs.readFileSync(target);
   };
 }
 
