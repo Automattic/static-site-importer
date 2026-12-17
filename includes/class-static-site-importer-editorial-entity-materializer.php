@@ -230,6 +230,10 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 			foreach ( $members as $path ) {
 				$mapping[ $path ] = $user_id;
 			}
+			$archive_source = $entity['archive']['source_path'] ?? null;
+			if ( is_string( $archive_source ) && '' !== $archive_source ) {
+				self::record_archive_route( $state, 'native_author_archive', $archive_source, get_author_posts_url( $user_id ) );
+			}
 			$state['applied']['author_entities'][] = array(
 				'slug'                    => $entity['slug'],
 				'user_id'                 => $user_id,
@@ -323,6 +327,10 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 				}
 				$term_ids_by_source[ $source_path ][ $taxonomy ][] = $term_id;
 			}
+			$archive_source = $entity['archive']['source_path'] ?? null;
+			if ( is_string( $archive_source ) && '' !== $archive_source ) {
+				self::record_archive_route( $state, 'native_taxonomy_archive', $archive_source, get_term_link( $term_id, $taxonomy ) );
+			}
 			$reports[] = array(
 				'term_id'                 => $term_id,
 				'taxonomy'                => $taxonomy,
@@ -393,6 +401,14 @@ final class Static_Site_Importer_Editorial_Entity_Materializer {
 			}
 		}
 		return $reports;
+	}
+
+	/** Keep the path (including any trailing slash) exactly as core serves it. */
+	private static function record_archive_route( array &$state, string $reason, string $source_path, $link ): void {
+		$path = is_string( $link ) ? wp_parse_url( $link, PHP_URL_PATH ) : null;
+		if ( is_string( $path ) && '' !== $path ) {
+			$state['native_archive_routes'][ $reason ][ $source_path ] = $path;
+		}
 	}
 
 	/** Resolve quoted JSON term references after destination term IDs exist. */

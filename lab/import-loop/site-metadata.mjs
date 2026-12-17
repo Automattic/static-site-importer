@@ -205,12 +205,16 @@ const capturedFiles = (captureRoot) => {
 // `/about.html`).
 export const receiptRoute = (file) => '/' + file.replace(/^website\//, '').replace(/(?:^|\/)index\.html$/, (m) => (m.startsWith('/') ? '/' : ''));
 // Join the actual permalink (not the planned slug) to the capture path via
-// the same materialized post ID that page identity uses.
-export function importedSourceRoutes(desired, snapshot) {
+// the same materialized post ID that page identity uses. Native archive
+// documents have no post ID, so their links come from the receipt instead.
+export function importedSourceRoutes(desired, snapshot, receipt) {
   const routes = new Map();
   for (const page of desired) {
     const permalink = snapshot.posts?.[page.materialized_post_id]?.permalink;
     if (permalink && page.source_path?.startsWith('website/')) routes.set(new URL(permalink).pathname, receiptRoute(page.source_path));
+  }
+  for (const target of receipt?.skipped_targets || []) {
+    if (target.wordpress_route && target.source_path) routes.set(target.wordpress_route, receiptRoute(target.source_path));
   }
   return routes;
 }

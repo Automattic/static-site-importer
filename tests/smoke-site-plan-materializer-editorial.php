@@ -247,6 +247,7 @@ $GLOBALS['ssi_plan_meta'][ 99002 ] = array( '_static_site_importer_reconciliatio
 $retirement_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $recategorized_plan, array( 'slug' => 'taxonomy-archive-contract', 'overwrite' => true ) );
 $retirement_skips = array_values( array_filter( $retirement_receipt['skipped_targets'] ?? array(), static fn( $row ): bool => is_array( $row ) && 'native_taxonomy_archive' === ( $row['reason'] ?? '' ) && 'archives/personal.html' === ( $row['source_path'] ?? '' ) ) );
 $assert( 'completed' === ( $retirement_receipt['status'] ?? '' ) && 'draft' === get_post_status( 99002 ) && ! metadata_exists( 'post', 99002, '_static_site_importer_reconciliation_identity' ) && ! metadata_exists( 'post', 99002, '_blocks_engine_reconciliation_identity' ) && 1 === count( $retirement_skips ) && in_array( 99002, array_column( $retirement_receipt['wordpress'] ?? array(), 'id' ), true ), 'Re-import retires an earlier archive page found by entity identity to draft and records the native archive skip: ' . wp_json_encode( array( 'status' => $retirement_receipt['status'] ?? null, 'errors' => $retirement_receipt['errors'] ?? array(), 'skipped' => $retirement_receipt['skipped_targets'] ?? null, 'post' => $GLOBALS['ssi_plan_posts'][ 99002 ] ) ) );
+$assert( '/category/personal/' === ( $retirement_skips[0]['wordpress_route'] ?? null ), 'The native taxonomy archive skip records the WordPress link path with its trailing slash.' );
 unset( $GLOBALS['ssi_plan_posts'][ 99002 ], $GLOBALS['ssi_plan_meta'][ 99002 ] );
 $author_source = array(
 	'entrypoint' => 'index.html',
@@ -557,6 +558,14 @@ $assert( 'post' === $defaulted_route['post_type'] && 'dated_route' === $defaulte
 		function sanitize_user( string $login, bool $strict = false ): string {
 			return $login;
 		}
+	}
+	function get_author_posts_url( int $user_id ): string {
+		return home_url( '/contributors/' . $GLOBALS['ssi_author_inserted'][ $user_id ]['user_nicename'] . '/' );
+	}
+	if ( $taxonomy_contract_available ) {
+		$author_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $author_plan, array( 'slug' => 'author-archive-contract' ) );
+		$author_skip    = array_column( $author_receipt['skipped_targets'] ?? array(), null, 'source_path' )['author/jane.html'] ?? array();
+		$assert( 'completed' === ( $author_receipt['status'] ?? '' ) && 'native_author_archive' === ( $author_skip['reason'] ?? '' ) && '/contributors/jane/' === ( $author_skip['wordpress_route'] ?? null ), 'The native author archive skip records the WordPress link path, including the destination author base: ' . wp_json_encode( $author_receipt['errors'] ?? array() ) );
 	}
 	$byline = static fn( string $slug, array $paths ): array => array(
 		'kind'                    => 'author',
