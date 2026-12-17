@@ -15,10 +15,11 @@
 # .studio-cli, which studio.sh runs. IMPORT_LOOP_STUDIO (a Studio CLI the
 # caller supplies) skips the install.
 set -euo pipefail
+# shellcheck source=lab/import-loop/git-network.sh
+. "$(dirname "$0")/git-network.sh"
 repo=$1; ref=$2; runs=$3
 mkdir -p "$runs/loops"
-# Concurrent fetches into one checkout race on its ref locks: retry.
-for try in 1 2 3 4 5; do git -C "$repo" fetch -q origin 2> /dev/null && break; [ $try = 5 ] && git -C "$repo" fetch -q origin; sleep $((RANDOM % 5 + 1)); done
+git_network -C "$repo" fetch -q origin
 commit=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
 pinned="$runs/loops/$commit"
 # Chains pin concurrently: each builds under its own name and the first to

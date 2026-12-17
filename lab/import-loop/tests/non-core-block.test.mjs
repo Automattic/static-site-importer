@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { nonCoreBlockFindings, severityOf } from '../checks.mjs';
+
+// Blocks as editor.mjs's walk records them. Blocks Engine keeps
+// `<ns>/authored-input` for controls no core block holds (blocks-engine#6168):
+// those are advisory, while a text-like field that did not lower to core
+// still blocks under the unchanged `non_core_block` / `authored-input` subject.
+const input = (type) => ({ name: 'ssi-site/authored-input', valid: true, depth: 1, parent: -1, ...(type === undefined ? {} : { inputType: type }) });
+const blocks = [
+  ...['checkbox', 'checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range', 'file'].map(input),
+  { name: 'core/paragraph', valid: true, depth: 1, parent: -1 },
+];
+
+test('authored-input controls with no core block are advisory, not non_core_block blockers', () => {
+  const found = nonCoreBlockFindings(blocks);
+  assert.equal(found.filter((f) => f.check === 'non_core_block').length, 0);
+  const kept = found.find((f) => f.check === 'non_core_block_no_core_equivalent');
+  assert.ok(kept, 'kept controls are still reported');
+  assert.equal(severityOf(kept.check), 'advisory');
+  assert.equal(kept.subject, 'authored-input');
+  assert.equal(kept.evidence.count, 11);
+  assert.deepEqual(kept.evidence.types, { checkbox: 2, radio: 1, date: 1, time: 1, 'datetime-local': 1, month: 1, week: 1, color: 1, range: 1, file: 1 });
+});
+
+test('text-like authored-input stays a non_core_block blocker with a stable subject', () => {
+  for (const type of [undefined, '', 'text', 'email', 'search', 'tel', 'url', 'number', 'password', 'TEXT']) {
+    const found = nonCoreBlockFindings([input(type), input('checkbox')]);
+    const blocker = found.find((f) => f.check === 'non_core_block');
+    assert.ok(blocker, `type ${type} blocks`);
+    assert.equal(blocker.subject, 'authored-input');
+    assert.equal(blocker.evidence.count, 1);
+    assert.equal(severityOf(blocker.check), 'blocker');
+  }
+});
+
+test('other generated blocks are non_core_block blockers; raw companion slugs are skipped', () => {
+  const found = nonCoreBlockFindings([{ name: 'ssi-site/accessible-link', valid: true, depth: 1, parent: -1 }, { name: 'custom/raw', valid: true, depth: 1, parent: -1 }], new Set(['raw']));
+  assert.deepEqual(found.map((f) => [f.check, f.subject, f.evidence.count]), [['non_core_block', 'accessible-link', 1]]);
+});

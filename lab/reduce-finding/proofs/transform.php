@@ -1,5 +1,5 @@
 <?php
-// Usage: php transform.php <php-transformer dir> <page.html> [html|artifact|static|capture <capture dir> <route>]
+// Usage: php transform.php <php-transformer dir> <page.html> [html|artifact|static|capture <capture dir> <relative document path>]
 [$_, $root, $page] = $argv; $mode = $argv[3] ?? 'html';
 spl_autoload_register(static function ($c) use ($root) {
     $p = 'Automattic\\BlocksEngine\\PhpTransformer\\';
@@ -11,8 +11,7 @@ if ($mode === 'capture') {
     // evidence (interaction states, styles, reports) with the candidate as the
     // route's document. Other routes' documents and bulky per-viewport
     // evidence stay out; they do not feed this route's blocks.
-    [$capture, $route] = array($argv[4], trim($argv[5] ?? '/', '/'));
-    $document = 'website/' . ('' === $route ? '' : "$route/") . 'index.html';
+    [$capture, $document] = array($argv[4], $argv[5]);
     $files = array(array('path' => $document, 'content' => $html));
     $skip = '#^(website/.*\.html?|reference/|semantic-evidence/|layout-geometry/|screenshots/|html/|html-mobile/|sections/|sections-mobile/|media/|resources/)#i';
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($capture, FilesystemIterator::SKIP_DOTS)) as $f) {

@@ -25,7 +25,9 @@ test('tools.sh pins the loop directory the pinned commit has', () => {
     for (const dir of ['tools/import-loop', 'lab/import-loop']) {
       fs.rmSync(path.join(repo, 'tools'), { recursive: true, force: true });
       fs.mkdirSync(path.join(repo, dir), { recursive: true });
-      fs.copyFileSync(tools, path.join(repo, dir, 'tools.sh'));
+      for (const file of ['tools.sh', 'git-network.sh']) {
+        fs.copyFileSync(path.join(path.dirname(tools), file), path.join(repo, dir, file));
+      }
       fs.writeFileSync(path.join(repo, dir, 'loop.json'), '{}');
       git('add', '-A'); git('commit', '-qm', dir);
       commits[dir] = git('rev-parse', 'HEAD');

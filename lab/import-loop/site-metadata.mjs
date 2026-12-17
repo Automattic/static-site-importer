@@ -204,6 +204,21 @@ const capturedFiles = (captureRoot) => {
 // (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
 // `/about.html`).
 export const receiptRoute = (file) => '/' + file.replace(/^website\//, '').replace(/(?:^|\/)index\.html$/, (m) => (m.startsWith('/') ? '/' : ''));
+// Join the actual permalink (not the planned slug) to the capture path via
+// the same materialized post ID that page identity uses. Native archive
+// documents have no post ID, so their links come from the receipt instead.
+export function importedSourceRoutes(desired, snapshot, receipt) {
+  const routes = new Map();
+  for (const page of desired) {
+    const permalink = snapshot.posts?.[page.materialized_post_id]?.permalink;
+    if (permalink && page.source_path?.startsWith('website/')) routes.set(new URL(permalink).pathname, receiptRoute(page.source_path));
+  }
+  for (const target of receipt?.skipped_targets || []) {
+    if (target.wordpress_route && target.source_path) routes.set(target.wordpress_route, receiptRoute(target.source_path));
+  }
+  return routes;
+}
+
 // WordPress stores a non-ASCII slug percent-encoded (sanitize_title_with_dashes);
 // a plan slug may be encoded or decoded, so both sides compare decoded.
 const decodeSlug = (slug) => { try { return decodeURIComponent(slug); } catch { return slug; } };
@@ -292,7 +307,7 @@ $out = array( 'blogname' => $decode( get_option( 'blogname' ) ), 'blogdescriptio
 foreach ( $ids as $id ) {
   $post = get_post( $id );
   if ( ! $post ) { continue; }
-  $row = array( 'post_title' => $decode( $post->post_title ), 'post_name' => $post->post_name, 'post_type' => $post->post_type, 'post_content' => $post->post_content );
+  $row = array( 'post_title' => $decode( $post->post_title ), 'post_name' => $post->post_name, 'post_type' => $post->post_type, 'post_content' => $post->post_content, 'permalink' => get_permalink( $post ) );
   // The <title> the post's view renders, as its singular main query sets it.
   $query = new WP_Query( array( 'p' => $id, 'post_type' => $post->post_type, 'post_status' => 'any' ) );
   $GLOBALS['wp_query'] = $query;

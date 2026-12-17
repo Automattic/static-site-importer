@@ -10,6 +10,7 @@ import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
+import { gitNetwork } from './git-network.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
@@ -102,15 +103,30 @@ export function prHealth({ statusCheckRollup: checks = [], mergeable }) {
 // (`/shop/index-query-1/` from `shop/index-query-1.html`) reads that file.
 const capturePath = (website, relative) => relative.split('/').filter(Boolean).reduce((at, segment) => {
   const exact = path.join(at, segment);
-  if (fs.existsSync(exact) || !fs.existsSync(at)) return exact;
+  if (fs.existsSync(exact) || !fs.statSync(at, { throwIfNoEntry: false })?.isDirectory()) return exact;
   return path.join(at, fs.readdirSync(at).find((name) => name.toLowerCase() === segment.toLowerCase()) ?? segment);
 }, website);
-export const routeDocument = (website, route = '/') => {
-  if (route.endsWith('.html')) return capturePath(website, route);
-  const index = capturePath(website, `${route}/index.html`);
-  const file = route.replace(/\/+$/, '') && capturePath(website, `${route.replace(/\/+$/, '')}.html`);
-  return fs.existsSync(index) || !file || !fs.existsSync(file) ? index : file;
-};
+// Cells retain the measured route for browser checks and the source route for
+// capture evidence. Older findings only have `route`.
+export function routeDocument(website, cell = '/') {
+  const route = typeof cell === 'string' ? cell : cell.source_route ?? cell.route ?? '/';
+  const safeSegment = (segment) => segment !== '..' && !/[\\/\0]/.test(segment);
+  if (!route.startsWith('/') || !route.split('/').every(safeSegment)) return null;
+  const stem = route.replace(/\/+$/, '');
+  const candidates = /\.html?$/i.test(route) ? [route] : [`${stem}/index.html`, ...(stem ? [`${stem}.html`] : [])];
+  for (const candidate of candidates) {
+    const file = capturePath(website, candidate);
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+    // URLs may encode a segment the capture stored literally. Prefer the
+    // captured spelling, and never let decoding introduce a path separator.
+    let decoded;
+    try { decoded = candidate.split('/').map(decodeURIComponent); } catch { continue; }
+    if (!decoded.every(safeSegment) || decoded.join('/') === candidate) continue;
+    const literal = capturePath(website, decoded.join('/'));
+    if (fs.statSync(literal, { throwIfNoEntry: false })?.isFile()) return literal;
+  }
+  return null;
+}
 
 // Homeboy posts one note per Cook that stopped without a pull request; Cooks
 // lost to runner mechanics leave none. Those since the last guidance count
@@ -470,7 +486,7 @@ export const cookHistory = (comments, site, contains = null) => {
 
 export const predicateEnv = (subject, cell, site) => ({
   ...process.env,
-  PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', width: cell.width || 1440, evidence: cell.evidence }),
+  PREDICATE_TARGET: JSON.stringify({ subject, route: cell.route || '/', source_route: cell.source_route, width: cell.width || 1440, evidence: cell.evidence }),
   WORDPRESS_PATH: site,
   // The loop's Studio (studio.sh), which finds its sites under any HOME.
   WP_CLI: args['wp-cli'] || process.env.WP_CLI || STUDIO_WP,
@@ -511,7 +527,7 @@ export function waitingLandings(runs, now = Date.now()) {
 
 export function repoClone(github, runs) {
   const dir = path.join(runs, 'clones', github.split('/')[1]);
-  if (!fs.existsSync(path.join(dir, '.git'))) execFileSync('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
+  if (!fs.existsSync(path.join(dir, '.git'))) gitNetwork(['clone', '-q', '--filter=blob:none', '--no-checkout', `https://github.com/${github}.git`, dir]);
   return dir;
 }
 
@@ -521,7 +537,8 @@ export function containsCommit(clone, base, commit) {
   const ancestor = () => spawnSync('git', ['-C', clone, 'merge-base', '--is-ancestor', commit, base], { stdio: 'ignore' }).status;
   let status = ancestor();
   if (status !== 0 && status !== 1) {
-    spawnSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, commit], { stdio: 'ignore' });
+    try { gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, commit], { quiet: true }); }
+    catch { /* Best effort: only the ancestry check determines the result. */ }
     status = ancestor();
   }
   return status === 0 ? true : status === 1 ? false : null;
@@ -587,7 +604,7 @@ const heads = new Map();
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
   if (!heads.has(dir) && !fs.existsSync(dir)) {
-    execFileSync('git', ['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
+    gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
     const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8' });
     if (merge.status) heads.set(dir, Object.assign(new Error(merge.stderr.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`), { import_failed: true }));
   }
@@ -661,11 +678,14 @@ const collaterals = new Map();
 // the head unconfirmed instead of refuting it and charging the issue a rework.
 const verdictLine = (stdout = '') => stdout.trim().split('\n').reverse().some((line) => { try { return JSON.parse(line)?.pass === false; } catch { return false; } });
 export const collateralResult = (run) => ({ exit: run.status === 1 && !verdictLine(run.stdout) ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
+// Acceptance matches only these fields; large evidence can exceed argv limits.
+export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
+
 // The candidate's whole import against the pass's evaluation (gates/accept.mjs).
 // A client candidate is compared on its own capture with its own package.
-function compareRun(item, head, { reimport, base_findings, candidate, url }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url }) {
   const client = candidate.slot === 'client';
-  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(item.cells), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
+  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
 }
 

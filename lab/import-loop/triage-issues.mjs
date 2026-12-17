@@ -1,10 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { captureDir } from './capture-dir.mjs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
 import { checkRight, checkWrong, gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
+import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
+
+const exec = promisify(execFile);
+const probePage = (predicate, transformer, page, env) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [predicate, transformer, page], { env, stdio: 'ignore' });
+  child.once('error', () => resolve(null));
+  child.once('close', resolve);
+});
 
 const failuresOf = (evidence) => [...new Set(evidence?.failures || (evidence?.scores || []).flatMap((score) => score.failures || []))];
 export const evidenceText = (evidence) => {
@@ -105,17 +114,23 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     return entry;
   }
 
-  // One standalone HTML file per captured route, stylesheets inlined.
+  const captureDocument = (cell) => routeDocument(path.join(reimport.capture, 'website'), cell);
+  function unresolvedRoute(finding) {
+    const missing = finding.occurrences.find((cell) => cell.route && !captureDocument(cell));
+    return missing ? { status: 'untracked', reason: `unresolved route: no capture document for ${missing.source_route ?? missing.route}` } : null;
+  }
+
+  // One standalone HTML file per capture document, stylesheets inlined.
   const pages = new Map();
-  function routePage(route) {
-    if (!pages.has(route)) {
-      const website = path.join(captureDir(args.source, result.url), 'website');
-      const file = path.join(args.work, 'pages', `${route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'}.html`);
+  function routePage(document) {
+    if (!pages.has(document)) {
+      const id = createHash('sha1').update(path.relative(reimport.capture, document)).digest('hex').slice(0, 12);
+      const file = path.join(args.work, 'pages', `${id}.html`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      execFileSync('node', [path.join(here, 'inline.mjs'), routeDocument(website, route), file], { stdio: 'ignore' });
-      pages.set(route, file);
+      execFileSync('node', [path.join(here, 'inline.mjs'), document, file], { stdio: 'ignore' });
+      pages.set(document, file);
     }
-    return pages.get(route);
+    return pages.get(document);
   }
   const predicatePath = (check) => path.join(here, 'predicates', `${check}.mjs`);
   // The page a finding is checked and reduced on: the inlined route page, or the
@@ -124,12 +139,17 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   // inlining rewrites (predicates/emits.mjs).
   const findingPages = new Map();
   function findingPage(finding, cell, env = predicateEnv(finding.subject, cell, result.site)) {
-    const key = `${finding.signature}@${cell.route}`;
+    const document = captureDocument(cell);
+    if (!document) return null;
+    const key = JSON.stringify([finding.signature, document, env.PREDICATE_TARGET]);
     if (!findingPages.has(key)) {
-      const inlined = routePage(cell.route || '/');
-      const document = routeDocument(path.join(reimport.capture, 'website'), cell.route || '/');
-      const page = predicateExit(predicatePath(finding.check), transformer, inlined, env) !== 0 && fs.existsSync(document) && predicateExit(predicatePath(finding.check), transformer, document, env) === 0 ? document : inlined;
-      findingPages.set(key, page);
+      const inlined = routePage(document);
+      const predicate = predicatePath(finding.check);
+      findingPages.set(key, (async () => {
+        if (await probePage(predicate, transformer, inlined, env) === 0) return { page: inlined, inlined: true, reproduces: true };
+        if (await probePage(predicate, transformer, document, env) === 0) return { page: document, inlined: false, reproduces: true };
+        return { page: inlined, inlined: true, reproduces: false };
+      })());
     }
     return findingPages.get(key);
   }
@@ -141,10 +161,15 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   // Use a page predicate only when it runs the owning repository's code.
   // Otherwise the whole-site gate measures the recorded occurrences directly.
   const siteFinding = (finding) => !repos[finding.owner_repo]?.predicate_root || !fs.existsSync(predicatePath(finding.check));
-  function acceptanceCells(finding) {
+  async function acceptanceCells(finding) {
     if (finding.measured === false) return finding.occurrences;
-    if (siteFinding(finding)) return finding.occurrences.map((o) => ({ route: o.route ?? null, width: o.width ?? null, evidence: o.evidence }));
-    const cells = finding.occurrences.filter((o) => o.route).map((o) => ({ route: o.route, width: o.width, evidence: o.evidence, page: findingPage(finding, o) }));
+    if (siteFinding(finding)) return finding.occurrences;
+    const cells = [];
+    for (const occurrence of finding.occurrences) {
+      const selected = occurrence.route && await findingPage(finding, occurrence);
+      if (selected) cells.push({ ...occurrence, page: selected.page });
+    }
+    if (!cells.length) return cells;
     if (!trunkSite) {
       trunkSite = reimportSite(transformer, reimport, path.join(args.work, 'trunk-site'));
     }
@@ -152,23 +177,83 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   }
 
   const git = (dir, ...command) => execFileSync('git', ['-C', dir, ...command], { encoding: 'utf8' }).trim();
-  function reduceAndFile(finding) {
+  // Run only reduction work concurrently. Other record effects (tracking,
+  // reopening, rerouting) are callbacks so all filing and dedupe stay ordered.
+  async function reduceAndFile(jobs) {
+    const slots = predicateSlots();
+    const requestedCandidates = candidateWidth(slots >= 4 ? 2 : 1);
+    const width = poolWidth(process.env.IMPORT_LOOP_REDUCTION_CONCURRENCY, Math.max(1, Math.floor(slots / requestedCandidates)));
+    const pending = new Map();
+    for (const job of jobs) {
+      if (typeof job !== 'function' && !pending.has(job.signature)) pending.set(job.signature, job);
+    }
+    const findings = [...pending.values()];
+    const workers = Math.min(width, findings.length);
+    const concurrency = candidateWidth(Math.max(1, Math.min(2, Math.floor(slots / Math.max(1, workers)))));
+    const prepared = new Map();
+    let next = 0;
+    const results = await Promise.allSettled(Array.from({ length: workers }, async () => {
+      while (next < findings.length) {
+        const finding = findings[next++];
+        prepared.set(finding.signature, await prepareReduction(finding, concurrency));
+      }
+    }));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+
+    const filed = new Map();
+    const entries = [];
+    for (const job of jobs) {
+      if (typeof job === 'function') {
+        entries.push(await job());
+        continue;
+      }
+      if (filed.has(job.signature)) {
+        const entry = filed.get(job.signature);
+        entries.push(entry.status === 'tracked' ? { ...entry, filed: false } : entry);
+        continue;
+      }
+      const record = prepared.get(job.signature);
+      const entry = typeof record === 'function' ? record() : record;
+      filed.set(job.signature, entry);
+      entries.push(entry);
+    }
+    return entries;
+  }
+
+  async function prepareReduction(finding, concurrency) {
     const predicate = predicatePath(finding.check);
     const repo = repos[finding.owner_repo];
     if (!repo) return { status: 'untracked', reason: `no repository config for ${finding.owner_repo}` };
-    if (finding.measured === false || siteFinding(finding)) return fileIssue(finding, repo, siteFindingBody(finding));
+    const unresolved = unresolvedRoute(finding);
+    if (unresolved) return unresolved;
+    if (finding.measured === false || siteFinding(finding)) return () => fileIssue(finding, repo, siteFindingBody(finding));
     const dir = path.join(args.work, finding.signature);
     fs.mkdirSync(dir, { recursive: true });
     const occurrence = finding.occurrences.find((o) => o.route) || finding.occurrences[0];
+    log?.(`reducing ${finding.signature} (${finding.check})`);
     const env = predicateEnv(finding.subject, occurrence, result.site);
-    const page = findingPage(finding, occurrence, env);
-    if (predicateExit(predicate, transformer, page, env) !== 0) return { status: 'untracked', reason: 'predicate does not reproduce on the captured page' };
-    log(`reducing ${finding.signature} (${finding.check}) from ${fs.statSync(page).size} bytes`);
-    const run = spawnSync('node', [reducer, '--input', page, '--output', path.join(dir, 'out'), '--predicate', `node ${predicate} ${transformer} {candidate}`, '--stage', finding.stage, '--name', finding.signature, '--max-calls', page === routePage(occurrence.route || '/') ? '1500' : '300', '--timeout-ms', String(2 * 3600 * 1000)], { encoding: 'utf8', maxBuffer: 64 << 20, env });
-    const reduced = path.join(dir, 'out', 'source.html');
-    if (run.status !== 0 || !fs.existsSync(reduced) || predicateExit(predicate, transformer, reduced, env) !== 0) return { status: 'untracked', reason: `reduction failed: ${(run.stderr || '').slice(-300)}` };
+    const selected = await findingPage(finding, occurrence, env);
+    if (!selected) return { status: 'untracked', reason: 'no capture document for the predicate' };
+    const { page, inlined, reproduces } = selected;
+    if (!reproduces) return { status: 'untracked', reason: 'predicate does not reproduce on the captured page' };
+    const output = path.join(dir, 'out');
+    const reduced = path.join(output, 'source.html');
+    try {
+      await exec(process.execPath, [reducer, '--input', page, '--output', output,
+        '--predicate', `${quote(process.execPath)} ${quote(predicate)} ${quote(transformer)} '{candidate}'`,
+        '--stage', finding.stage, '--finding-check', finding.check, '--name', finding.signature,
+        '--max-calls', inlined ? '1500' : '300', '--timeout-ms', String(2 * 3600 * 1000)],
+      { encoding: 'utf8', maxBuffer: 64 << 20, env: { ...env, REDUCE_FINDING_CANDIDATE_CONCURRENCY: String(concurrency) } });
+    } catch (error) {
+      return { status: 'untracked', reason: `reduction failed: ${(error.stderr || error.message).slice(-300)}` };
+    }
+    if (!fs.existsSync(reduced) || await probePage(predicate, transformer, reduced, env) !== 0) return { status: 'untracked', reason: 'reduction failed: reduced page does not reproduce' };
+    return () => fileReducedIssue(finding, repo, { reduced, output, predicate, env, inlined });
+  }
+
+  function fileReducedIssue(finding, repo, { reduced, output, predicate, env, inlined }) {
     const html = fs.readFileSync(reduced, 'utf8');
-    const reduction = JSON.parse(fs.readFileSync(path.join(dir, 'out', 'reduction.json'), 'utf8'));
+    const reduction = JSON.parse(fs.readFileSync(path.join(output, 'reduction.json'), 'utf8'));
     const body = [
       `## Finding`,
       '',
@@ -189,7 +274,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       untrustedData([
         `PREDICATE_TARGET=${quote(env.PREDICATE_TARGET)}`,
         `WORDPRESS_PATH=<Studio site with static-site-importer active> WP_CLI='studio wp'`,
-        ...(page === routePage(occurrence.route || '/') ? [] : [`PREDICATE_CAPTURE=<the site capture: its interaction-states.json and other evidence feed this block>`]),
+        ...(inlined ? [] : [`PREDICATE_CAPTURE=<the site capture: its interaction-states.json and other evidence feed this block>`]),
         `node lab/import-loop/predicates/${finding.check}.mjs <blocks-engine>/php-transformer reduced.html`,
       ].join(' \\\n  ')),
       '',
@@ -243,5 +328,5 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  return { reroute, reduceAndFile, siteFinding, acceptanceCells, fileIssue };
+  return { reroute, reduceAndFile, siteFinding, acceptanceCells, fileIssue, unresolvedRoute };
 }

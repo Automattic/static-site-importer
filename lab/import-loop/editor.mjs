@@ -1,7 +1,8 @@
 // What an editor gets: every imported page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
-// className and anchor, and whether the editor validated it, plus the wrapper
-// tags and attribute names a generated block keeps (see shape.mjs). An invalid
+// className and anchor (and an authored-input's control `inputType`), and
+// whether the editor validated it, plus the wrapper tags and attribute names a
+// generated block keeps (see shape.mjs). An invalid
 // block shows "This block contains unexpected or invalid content" and cannot
 // be edited until recovered.
 //
@@ -33,7 +34,7 @@ const SAVED_IMAGE_PROBES = 5;
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = []) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -81,7 +82,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const derived = new Set(derivedRoutes.map(routeKey));
     const todo = pages.filter(({ url }) => {
       const route = new URL(url).pathname;
-      return !derived.has(routeKey(route)) && (!cells || cells.some((c) => c.route == null || (c.route === route && (c.width == null || c.width === 1440))));
+      const sourceRoute = sourceRoutes.get(route) ?? route;
+      return !derived.has(routeKey(sourceRoute)) && (!cells || cells.some((c) => c.route == null || ((c.source_route ?? c.route) === sourceRoute && (c.width == null || c.width === 1440))));
     });
     const result = new Array(todo.length);
     const checkPage = async (page, { ID, url }) => {
@@ -95,8 +97,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const blocks = await page.evaluate(() => {
         const all = [];
         const walk = (list, depth, parent) => list.forEach((b) => {
-          const { className, anchor } = b.attributes || {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          const { className, anchor, type } = b.attributes || {};
+          // An authored-input's control type decides whether core could hold it (checks.mjs).
+          const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
@@ -301,7 +305,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       try { while (next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); } } finally { await own.close(); }
     };
     await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
-    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site); }
+    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site, sourceRoutes); }
     catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
     return result;
   } finally {

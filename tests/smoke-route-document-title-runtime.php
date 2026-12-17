@@ -2,8 +2,8 @@
 /**
  * Standalone smoke: every imported route renders its captured source <title>.
  *
- * Post routes read their provenance; native archive routes (terms, dates) read
- * the title persisted for their served path. Without one, core composes it.
+ * Post routes read their provenance; archive and search views read the title
+ * persisted for their served path. Without one, core composes it.
  *
  * @package StaticSiteImporter
  */
@@ -40,6 +40,12 @@ function get_term_link( int $term_id, string $taxonomy ): string {
 function is_404(): bool {
 	return $GLOBALS['title_is_404'] ?? false;
 }
+function is_archive(): bool {
+	return 'archive' === ( $GLOBALS['title_view'] ?? '' );
+}
+function is_search(): bool {
+	return 'search' === ( $GLOBALS['title_view'] ?? '' );
+}
 function get_queried_object(): ?object {
 	return $GLOBALS['title_queried_object'] ?? null;
 }
@@ -52,28 +58,36 @@ $check = static function ( bool $ok, string $message ): void {
 
 // The captured source titles: posts carry only the post title, archives only the brand.
 $artifact = array(
-	'entrypoint' => 'index.html',
+	'entrypoint' => 'website/index.html',
 	'files'      => array(
 		array(
-			'path'    => 'index.html',
+			'path'    => 'website/index.html',
 			'content' => '<html><head><title>TrendKatha</title></head><body><h1>Home</h1></body></html>',
 		),
 		array(
-			'path'    => '2026/11/q-and-a.html',
+			'path'    => 'website/2026/11/q-and-a.html',
 			'content' => '<html><head><title>Q&amp;A: what&#39;s new</title></head><body><h1>Q&amp;A</h1></body></html>',
 		),
 		array(
-			'path'    => 'search/label/news/index.html',
+			'path'    => 'website/search/label/news/index.html',
 			'content' => '<html><head><title>TrendKatha</title></head><body><h1>News</h1></body></html>',
 		),
 		array(
-			'path'    => '2026/11/index.html',
+			'path'    => 'website/2026/11/index.html',
 			'content' => '<html><head><title>TrendKatha: November</title></head><body><h1>November</h1></body></html>',
+		),
+		array(
+			'path'    => 'website/2026/12/index.html',
+			'content' => '<html><head><title>TrendKatha: December</title></head><body><h1>December</h1></body></html>',
+		),
+		array(
+			'path'    => 'website/search/news/index.html',
+			'content' => '<html><head><title>News search | TrendKatha</title></head><body><h1>Search</h1></body></html>',
 		),
 	),
 );
 $evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact, null, '', 'TrendKatha' );
-$check( "Q&A: what's new" === ( $evidence['route_titles']['2026/11/q-and-a.html'] ?? null ), 'Evidence must keep each route title verbatim.' );
+$check( "Q&A: what's new" === ( $evidence['route_titles']['website/2026/11/q-and-a.html'] ?? null ), 'Evidence must keep each route title verbatim.' );
 
 // Native archives are served by templates, so their titles persist by served path.
 $GLOBALS['ssi_companion_options']['static_site_importer_date_archive_routes'] = array( '/2026/11' => array( 'year' => 2026, 'monthnum' => 11 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact date query.
@@ -94,9 +108,9 @@ $archive = static fn( string $source_path, string $route ): array => array(
 $state   = array(
 	'args'        => array( 'native_site_identity_evidence' => $evidence ),
 	'plan'        => array(
-		'taxonomy_entities' => array( $archive( 'search/label/news/index.html', '/search/label/news' ) ),
+		'taxonomy_entities' => array( $archive( 'website/search/label/news/index.html', '/search/label/news' ) ),
 		'author_entities'   => array(),
-		'date_archives'     => array( $archive( '2026/11/index.html', '/2026/11' ), $archive( '2026/12/index.html', '/2026/12' ) ),
+		'date_archives'     => array( $archive( 'website/2026/11/index.html', '/2026/11' ), $archive( 'website/2026/12/index.html', '/2026/12' ) ),
 	),
 	'applied'     => array(
 		'taxonomy_entities' => array(
@@ -110,13 +124,10 @@ $state   = array(
 	'diagnostics' => array(),
 );
 $check( Static_Site_Importer_Site_Plan_Persistence::serve_route_document_titles( $state ), 'Route title persistence must complete.' );
+$titles = get_option( 'static_site_importer_route_document_titles' );
 $check(
-	array(
-		'/2026/11'                   => 'TrendKatha: November',
-		'/category/news-3'           => 'TrendKatha',
-		'/search/label/Local%20News' => 'TrendKatha',
-	) === get_option( 'static_site_importer_route_document_titles' ),
-	'Archive titles must persist by the path WordPress serves them at: ' . wp_json_encode( get_option( 'static_site_importer_route_document_titles' ) )
+	'TrendKatha: November' === ( $titles['/2026/11'] ?? null ) && 'TrendKatha' === ( $titles['/category/news-3'] ?? null ) && 'TrendKatha' === ( $titles['/search/label/Local%20News'] ?? null ),
+	'Native archive titles must persist by the path WordPress serves them at: ' . wp_json_encode( $titles )
 );
 $check( array_key_exists( 'static_site_importer_route_document_titles', $state['rollback']['options'] ?? array() ), 'The title option write must be journaled for rollback.' );
 
@@ -153,6 +164,7 @@ try {
 	$GLOBALS['title_queried_object'] = new WP_Post( 102 );
 	$check( '<title>Core default &#8211; Blog</title>' === $render(), 'A post without a captured title keeps the core title.' );
 	$GLOBALS['title_queried_object'] = null;
+	$GLOBALS['title_view']           = 'archive';
 	$GLOBALS['wp']                   = (object) array( 'request' => 'category/news-3' );
 	$check( '<title>TrendKatha</title>' === $render(), 'A native term archive must render its captured source title.' );
 	// Core parses the request decoded; the source route persists encoded.
@@ -160,6 +172,15 @@ try {
 	$check( '<title>TrendKatha</title>' === $render(), 'A term archive served at its encoded source route must render its captured source title.' );
 	$GLOBALS['wp']->request = '2026/11';
 	$check( '<title>TrendKatha: November</title>' === $render(), 'A native date archive must render its captured source title.' );
+	// WordPress already serves this month, so SSI did not claim its rewrite.
+	$GLOBALS['wp']->request = '2026/12';
+	$check( '<title>TrendKatha: December</title>' === $render(), 'A captured date archive without a registered source rewrite must render its source title: ' . $render() );
+	$GLOBALS['title_view']  = 'search';
+	$GLOBALS['wp']->request = 'search/news';
+	$check( '<title>News search | TrendKatha</title>' === $render(), 'A captured search path must render its source title.' );
+	$GLOBALS['wp']->request = '';
+	$check( '<title>Core default &#8211; Blog</title>' === $render(), 'A query-string search at the home path does not inherit the home title.' );
+	$GLOBALS['title_view']  = 'archive';
 	$GLOBALS['wp']->request = '2026/11/page/2';
 	$check( '<title>Core default &#8211; Blog</title>' === $render(), 'An uncaptured route keeps the core title.' );
 	$GLOBALS['wp']->request = '2026/11';

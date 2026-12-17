@@ -118,6 +118,14 @@ final class Static_Site_Importer_Site_Plan_Receipt {
 				'message' => $state['failure_message'] ?? ( class_exists( 'Static_Site_Importer_Public_Error_Projection' ) ? Static_Site_Importer_Public_Error_Projection::project_public_error_message( $state['failure_reason'] ) : 'Materialization failed.' ),
 			);
 		}
+		$skipped = $state['skipped'];
+		foreach ( $skipped as &$row ) {
+			$path = $state['native_archive_routes'][ $row['reason'] ?? '' ][ $row['source_path'] ?? '' ] ?? null;
+			if ( null !== $path ) {
+				$row['wordpress_route'] = $path;
+			}
+		}
+		unset( $row );
 		$receipt = array(
 			'media'                     => $state['deferred_media'] ?? array(),
 			'schema'                    => self::RECEIPT_SCHEMA,
@@ -195,7 +203,7 @@ final class Static_Site_Importer_Site_Plan_Receipt {
 			'wordpress'                 => $state['applied']['posts'],
 			'generated_files'           => $state['applied']['files'],
 			'operations'                => $state['applied']['operations'],
-			'skipped_targets'           => $state['skipped'],
+			'skipped_targets'           => $skipped,
 			'existing_matches'          => $state['existing_matches'],
 			'rollback'                  => array(
 				'status'   => ! empty( $state['rollback']['partial'] ) ? 'partial' : ( ! empty( $state['rollback']['done'] ) ? 'rolled_back' : 'not_requested' ),

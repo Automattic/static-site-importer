@@ -10,7 +10,7 @@ A source is accepted when the homepage and the captured routes that represent it
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
 - **visual parity** with the capture at each width;
-- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`), and selection, List View, saved text and Media Library image replacement work in the editor.
+- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
 
 `evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
@@ -98,8 +98,8 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
-- `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen).
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `non_core_block_no_core_equivalent`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen). Route-bearing cells include `source_route`, the capture route, even when `route` is a different WordPress permalink. Triage uses `source_route` to find capture documents (falling back to `route` for older results). If a document is missing, triage marks that finding untracked with an unresolved-route reason and continues.
 
 ## 4. Find the owning repository
 
@@ -147,6 +147,15 @@ node lab/reduce-finding.mjs --input /tmp/loop/example-source/example.com/website
 `lab/reduce-finding.mjs` parses HTML with parse5 and CSS with a block-aware parser. It runs hierarchical delta debugging: ddmin over each level of the element tree, then unwrapping elements, dropping attributes and shortening text, then ddmin over CSS rules (including whole at-rule blocks and rules nested in `@media`/`@layer`) and declarations. It repeats until a round changes nothing or `--max-calls`/`--timeout-ms` runs out. Instead of `--predicate`, `--report-command '<cmd {candidate}>' --check '<path> <op> <value>'` checks a JSON report the command prints for each candidate, for example `--check 'metrics.raw_html_block_count > 0' --stage editability`.
 
 The output directory holds `source.html` (the reduced page), `reduction.json` (counts, budget use and a failure signature) and `fixture.json`, a `blocks-engine/php-transformer/visual-parity-fixture/v1` fixture with 390 px and 1440 px viewports. Pass `--target-command '<cmd {source}>'` to write the transformer's WordPress render to `target.html`; without it the target is a placeholder (`metadata.target_status: "placeholder"`). The signature digests stage, check, blocks and structural features (tags, CSS property names, at-rules, selector features, value functions) and ignores names, text and literal values. Predicates can also be functions: `reportPredicate`, `editabilityPredicate` (Blocks Engine editability metrics such as `raw_html_block_count` or `max_nesting_depth`) and `visualParityPredicate` (visual parity report `reason_code`).
+
+Triage reduces new findings in a bounded pool and applies issue actions in finding order, regardless of which reduction finishes first. The default uses the smaller of the available CPU count (`os.availableParallelism()`) and one slot per 4 GiB of free memory (`os.freemem()`), with a minimum of one slot. By default triage reserves two candidate slots per reduction on hosts with at least four slots, otherwise one. If fewer findings are queued than there are reduction workers, triage can use the spare capacity for a second candidate. Standalone reducer runs use up to four slots.
+
+| Environment variable | Override |
+| --- | --- |
+| `IMPORT_LOOP_REDUCTION_CONCURRENCY` | Maximum findings reduced at a time. |
+| `REDUCE_FINDING_CANDIDATE_CONCURRENCY` | Maximum parallel ddmin candidates per reduction; also applies to standalone reducer runs. |
+
+Set either override to a positive integer (`1` makes that pool serial). When overriding pool sizes, keep their product within the host's capacity. Candidate results are considered in serial order, so with a repeatable predicate and enough budget to finish, concurrent ddmin keeps the same page as serial. Speculative tests count toward `--max-calls`, and `--timeout-ms` stops new calls from starting rather than interrupting in-flight calls, so budget- or deadline-limited runs may stop at different pages. Triage supplies the finding's check as `--finding-check`; this labels the fixture signature without changing the loop signature used for issue dedupe.
 
 A check with no predicate yet cannot be reduced automatically; write the predicate first.
 
@@ -384,7 +393,7 @@ Product Cooks use acceptance as a `repro` gate: it fails on the Cook base and
 must pass on the candidate. This includes reworks, because Homeboy checks the
 PR's base, not its refuted head, before dispatch. Only a finding that did not
 reproduce on a fresh base capture and has no refuted head uses `verify` for
-acceptance. The tools lane keeps its separate gate.
+acceptance. The tools lane uses its own repro gate.
 
 A refutation carries forward to later passes (`previousRefutations` in
 `triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
@@ -742,6 +751,12 @@ a newer one is released or its arguments change, the next pass captures the
 site again, and evaluate, triage and every gate compare with the client the
 capture was taken with.
 
+The loop retries Git clones, fetches and remote ref lookups on transport
+errors, with up to three attempts and waits of one and two seconds by default.
+Missing refs and authentication errors fail immediately. If retries are
+exhausted, Git's last error is reported. For local tests,
+`IMPORT_LOOP_GIT_RETRY_DELAY=0` disables the waits.
+
 A pass runs one Cook and one confirm per tracked blocker, each with retries, so
 its step budget (`max_step_runs`, 400) only guards against a runaway pass; the
 36-hour deadline bounds a stuck one.
@@ -788,7 +803,13 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   released, or the importer is released. An unrelated loop tools change or a
   Homeboy upgrade can't fix the crash, so neither relaunches the site or lifts
   its halt;
-- retries once a chain whose pass failed or ran out of budget, including a
+- holds a chain when the failed step's attempts all report the same error at
+  the same stack location inside that pass's tools snapshot (`loops/<sha>/lab/`).
+  The supervisor uses Homeboy's `runs show` record and, if needed, the attempts'
+  recorded stderr. It reports the crash once and relaunches with a new slug
+  only when the loop tools on `origin/main` differ from the failed pass's pin;
+  guidance, releases, and Homeboy upgrades do not release this hold;
+- retries once for other failed or budget-exhausted passes, including a
   relaunch that stopped before its first score. The retry is keyed by the
   chain's slug, so a chain whose retried relaunch also fails (a new instance
   of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
@@ -806,9 +827,9 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   `-s<N>`, or a newer launch in `<runs>/interventions.jsonl`, by a human or
   by the supervisor. It clears that pending memory, reports nothing about the
   superseded chain and follows the newer one: a running newer launch is waited
-  on, an unscored one that stopped becomes the pending chain (retried once if
-  it failed), and a scored one is handled as the site's latest chain. A
-  superseded relaunch settles no strike;
+  on, an unscored one that stopped becomes the pending chain (subject to the
+  same hold and retry rules), and a scored one is handled as the site's latest
+  chain. A superseded relaunch settles no strike;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
@@ -820,9 +841,12 @@ its merge commit, so the next pass measures with the fix and can lift it.
 An unrelated loop tools change or an open fix as above lifts the halt only while its last pass is unmeasured. State lives
 in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
 for the site and for all listed sites: cumulative CPU and Cook hours, blockers
-removed, cost per removed blocker and Cook hours per merged fix. Reports go through `report.json`, whose step
-output carries a `notify` message that Homeboy delivers once to the given
-notification route, one message per decision:
+removed, cost per removed blocker and Cook hours per merged fix. Each ratio
+counts outcomes only in passes that report its cost. The note gives both the
+number of covered passes and the number of outcomes in those passes; a ratio
+with no covered outcomes is shown as `unknown`. Reports go through
+`report.json`, whose step output carries a `notify` message that Homeboy
+delivers once to the given notification route, one message per decision:
 
 ```sh
 homeboy workflow run lab/import-loop/supervise.json \
@@ -831,7 +855,12 @@ homeboy workflow run lab/import-loop/supervise.json \
   --input notification_transport=discord.run-completion --input notification_route=<route>
 ```
 
-The supervisor relaunches through `ops/launch.sh --by supervisor <site> <slug>`
+The `sites` input accepts names from `sites.json` and slug bases of chains
+started from a URL. For a chain started with `ops/launch.sh <url> <base>-s1`,
+list `<base>`; if it is not in `sites.json`, the supervisor uses the `url`
+input recorded by that chain's latest workflow instance.
+
+The supervisor relaunches through `ops/launch.sh --by supervisor <name-or-url> <slug>`
 (a `launcher` input replaces the program), which records every relaunch in
 `<runs>/interventions.jsonl` as the supervisor's own. `homeboy workflow cancel import-loop-supervisor`
 stops the supervisor.
@@ -977,8 +1006,10 @@ page. A result whose rows are all WooCommerce-assigned pages (`status:
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
-Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
-existing served import. Cook's gate first runs Static Site Importer's
+Cook's repro gate and the confirm step run `gates/tools.mjs` on the pass's
+existing served import. The repro gate must fail on the unchanged base, where
+the target is still unmeasured or its measurement is unchanged, and pass on
+the candidate. Cook's gate first runs Static Site Importer's
 `contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
 on the candidate. They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and
@@ -1298,7 +1329,12 @@ its merged fix (until then it is `awaiting_release`).
 reports what Cook effort turns into merged fixes, read from the scoreboards and
 confirm records the loop already writes:
 
-- `cook_hours_per_merged_fix` and `cooks_per_merged_fix`: the cost of a landed fix.
+- `cook_hours_per_merged_fix` and `cooks_per_merged_fix`: cost per unique merged
+  fix, counting only fixes in passes with known Cook hours or a recorded Cook
+  list, respectively. Older rows without a Cook-hours total can supply one
+  from complete Cook timings. `cost_coverage` reports the covered passes and
+  fixes for each ratio. With no covered fixes, the ratio is `null` in JSON and
+  `unknown` in text.
 - `cooks_without_pr_by_cause`: no-change, declined and infrastructure Cooks.
 - `repeated_no_change`: issues Cooked again after an attempt that changed nothing.
 - `reworked_prs` and `refuted_remeasures`: churn on pull requests that already exist.

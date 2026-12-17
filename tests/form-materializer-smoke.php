@@ -233,6 +233,9 @@ $donation_gate    = Static_Site_Importer_Import_Report::from_array(
 Static_Site_Importer_Quality_Gates::reconcile_provider_materialized_fallbacks( $donation_gate );
 $checks['donation binding replaces the fallback with the block'] = $donation_markup === ( $donation_binding['replacement_block_markup'] ?? null ) && str_contains( $donation_content, $donation_markup ) && ! str_contains( $donation_content, '<form' );
 $checks['no html_form_fallback remains unresolved'] = 0 === ( $donation_gate['quality']['fallback_count'] ?? -1 ) && 'resolved_by_provider' === ( $donation_gate['quality_resolutions']['resolutions'][0]['state'] ?? '' );
+// The source finding stays for audit, but reads as a conversion.
+$donation_finding = $donation_gate->diagnostics()[0] ?? array();
+$checks['resolved form reads as a conversion'] = 'info' === ( $donation_finding['severity'] ?? '' ) && 'native_conversion' === ( $donation_finding['loss_class'] ?? '' ) && 'native_conversion' === ( $donation_finding['diagnostic_class'] ?? '' ) && 'html_form_fallback' === ( $donation_finding['diagnostic_code'] ?? '' ) && str_starts_with( (string) ( $donation_finding['message'] ?? '' ), 'Converted to a working WordPress form block' ) && 'native_conversion' === ( $donation_finding['repair_bucket'] ?? '' );
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 foreach ( $failures as $failure ) {
 	fwrite( STDERR, 'FAIL: ' . $failure . "\n" );

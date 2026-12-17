@@ -46,10 +46,15 @@ exec /bin/bash "$@"
 `, { mode: 0o755 });
     // The capture client may exit non-zero; only a kept capture lets the pass continue.
     fs.writeFileSync(path.join(dir, 'npx'), `#!/bin/bash
-[[ "$3" == data-liberation && "$5" == --output ]] || exit 1
+# Match the Playwright launcher after npx's options, then read its output flag.
+while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
+[[ "$1" == -- && "$2" == node && "$3" == */playwright.mjs && "$4" == data-liberation ]] || exit 1
+shift 4
+while [[ $# -gt 0 && "$1" != --output ]]; do shift; done
+[[ "$1" == --output && -n "$2" ]] || exit 1
 if [[ "$CREATE_CAPTURE" == yes ]]; then
-  mkdir -p "$6/example.org"
-  echo '{}' > "$6/example.org/capture-receipt.json"
+  mkdir -p "$2/example.org"
+  echo '{}' > "$2/example.org/capture-receipt.json"
 fi
 echo static_site_importer_quality_failed
 exit 1
@@ -63,7 +68,8 @@ exit 1
     // The loop's Studio (studio.sh's IMPORT_LOOP_STUDIO seam) logs each call.
     fs.writeFileSync(path.join(dir, 'studio'), '#!/bin/bash\necho "$*" >> "$STUDIO_LOG"\n', { mode: 0o755 });
     const output = path.join(dir, 'output.json');
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: output, START_LOG: path.join(dir, 'starts'), STUDIO_LOG: path.join(dir, 'studio.log'), IMPORT_LOOP_STUDIO: path.join(dir, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'studio-home'), ENGINE_ROOT: engine, CREATE_CAPTURE: 'yes' };
+    const wordpress = '7.1.5';
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: output, START_LOG: path.join(dir, 'starts'), STUDIO_LOG: path.join(dir, 'studio.log'), IMPORT_LOOP_STUDIO: path.join(dir, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'studio-home'), IMPORT_LOOP_WP_VERSION: wordpress, ENGINE_ROOT: engine, CREATE_CAPTURE: 'yes' };
     let attempt = 0;
     const run = () => {
       const capture = path.join(dir, `capture-${attempt++}`);
@@ -72,7 +78,7 @@ exit 1
     const preserved = run();
     assert.equal(preserved.status, 0, preserved.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(output)), {
-      url: 'https://example.org/', site: `${site}/site`, site_url: 'http://localhost:9000', log: `${site}/reimport.log`, source: `${site}/source`,
+      imported: true, wordpress, url: 'https://example.org/', site: `${site}/site`, site_url: 'http://localhost:9000', log: `${site}/reimport.log`, source: `${site}/source`,
       wp_cli: `${root}/lab/import-loop/studio.sh wp`, blocks_engine: 'example-engine-sha', ssi_zip: `${site}/static-site-importer.zip`, ssi_release: 'vexample',
     });
     assert.equal(fs.readFileSync(env.START_LOG, 'utf8'), 'reimported\n');
@@ -85,7 +91,10 @@ exit 1
     assert.equal(JSON.parse(manual.stdout).site_url, 'http://localhost:9000');
     assert.match(manual.stderr, /static_site_importer_quality_failed/);
     env.CREATE_CAPTURE = 'no';
-    assert.notEqual(run().status, 0);
+    const missing = run();
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /the capture client kept no capture/);
+    assert.equal(fs.readFileSync(env.START_LOG, 'utf8'), 'reimported\nreimported\n');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 test('core HTML findings retain evidence and stable subjects, with route fallback', () => {

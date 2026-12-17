@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 
 export const EDITABILITY_REPORT_SCHEMA_PREFIX = 'blocks-engine/php-transformer/editability-report/';
 export const VISUAL_PARITY_REPORT_SCHEMA = 'blocks-engine/php-transformer/visual-parity-report/v1';
@@ -43,9 +43,13 @@ export function resolvePredicate(predicate) {
  * runs directly. Exit status 0 means the candidate reproduces.
  */
 export function commandPredicate(command, { timeoutMs } = {}) {
-  return async (html) => withCandidateFile(html, (file) => {
-    const result = runCommand(command, { candidate: file }, { stdio: 'ignore', timeout: timeoutMs });
-    return result.status === 0;
+  return async (html) => withCandidateFile(html, async (file) => {
+    const [program, ...args] = commandArgs(command, { candidate: file });
+    return new Promise((resolve) => {
+      const child = spawn(program, args, { stdio: 'ignore', timeout: timeoutMs });
+      child.once('error', () => resolve(false));
+      child.once('close', (status) => resolve(status === 0));
+    });
   });
 }
 
@@ -55,15 +59,14 @@ export function commandPredicate(command, { timeoutMs } = {}) {
  */
 export function commandReport(command, { timeoutMs } = {}) {
   return async (html) => withCandidateFile(html, (file) => {
-    const result = runCommand(command, { candidate: file }, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
-    if (result.status !== 0) {
-      return null;
-    }
-    try {
-      return JSON.parse(result.stdout);
-    } catch {
-      return null;
-    }
+    const [program, ...args] = commandArgs(command, { candidate: file });
+    return new Promise((resolve) => {
+      const child = execFile(program, args, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+        if (error) return resolve(null);
+        try { resolve(JSON.parse(stdout)); } catch { resolve(null); }
+      });
+      child.stdin.end();
+    });
   });
 }
 
@@ -180,10 +183,11 @@ async function withCandidateFile(html, run) {
  * Runs a shell string or argv array with `{name}` placeholders substituted.
  */
 export function runCommand(command, placeholders, spawnOptions = {}) {
+  const [program, ...args] = commandArgs(command, placeholders);
+  return spawnSync(program, args, spawnOptions);
+}
+
+function commandArgs(command, placeholders) {
   const substitute = (text) => Object.entries(placeholders).reduce((result, [name, value]) => result.replaceAll(`{${name}}`, value), text);
-  if (Array.isArray(command)) {
-    const argv = command.map(substitute);
-    return spawnSync(argv[0], argv.slice(1), spawnOptions);
-  }
-  return spawnSync('sh', ['-c', substitute(command)], spawnOptions);
+  return Array.isArray(command) ? command.map(substitute) : ['sh', '-c', substitute(command)];
 }

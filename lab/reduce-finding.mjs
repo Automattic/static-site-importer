@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
  */
 import { isRuleLike, parseStylesheet, removeStylesheetItems, serializeStylesheet, walkStylesheet } from './reduce-finding/css.mjs';
 import { ddmin } from './reduce-finding/ddmin.mjs';
+import { candidateWidth, poolWidth } from './reduce-finding/concurrency.mjs';
 import { materializationFixture, SOURCE_HTML_PATH, TARGET_HTML_PATH } from './reduce-finding/fixture.mjs';
 import {
   attributeTargets,
@@ -74,6 +75,7 @@ const PASSES = [
  *   or a command with a `{candidate}` placeholder that exits 0 to reproduce.
  * @param {object} [options]
  * @param {number} [options.maxCalls] Predicate call budget.
+ * @param {number} [options.concurrency] Concurrent ddmin tests (default: 1).
  * @param {number} [options.deadline] Epoch milliseconds after which no call starts.
  * @param {number} [options.timeoutMs] Relative alternative to `deadline`.
  * @param {number} [options.maxRounds] Upper bound on fixpoint rounds.
@@ -146,6 +148,7 @@ function createSession(predicate, options) {
   const session = {
     calls: 0,
     stopped: null,
+    concurrency: poolWidth(options.concurrency, 1),
     maxRounds: options.maxRounds ?? DEFAULT_MAX_ROUNDS,
     shouldStop: () => session.stopped !== null,
     async test(html) {
@@ -164,7 +167,9 @@ function createSession(predicate, options) {
         return false;
       }
       session.calls++;
-      const reproduces = await predicate(html);
+      // Cache in-flight evaluations too: independent subsets can serialize
+      // to identical HTML and must not consume two calls.
+      const reproduces = predicate(html);
       cache.set(html, reproduces);
       return reproduces;
     },
@@ -365,6 +370,7 @@ export async function runCli(options) {
     ? reportPredicate({ evaluate: commandReport(options['report-command']), check: parseCheck(requireOption(options, 'check')) })
     : options.predicate;
   const reduction = await reduceFinding(options.input, predicate, {
+    concurrency: candidateWidth(),
     maxCalls: options['max-calls'] === undefined ? undefined : Number(options['max-calls']),
     timeoutMs: options['timeout-ms'] === undefined ? undefined : Number(options['timeout-ms']),
   });

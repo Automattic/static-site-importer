@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collateralResult, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
+import { collateralResult, compareRun, cookHistory, withPullRequestNotes, toolsFixNotes, toolsFixesSince, toolsPulls, nearMiss, fixesIssue, designScope, passInstance, containsCommit, ownIssue, rerouteScope, COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE, UNREPRODUCED_NOTE } from '../lib.mjs';
 import { passToolsCommit } from '../triage-history.mjs';
 
 test('Cook history counts failures and design rounds since guidance', () => {
@@ -298,6 +298,23 @@ test('A site tracks a finding on its own rerouted issue, else the shared one', (
     [[theirs], null],
     [[hit('elsewhere', 'open')], null],
   ]) assert.deepEqual(ownIssue(hits, 'abc', 'https://a.test/', ['engine', 'capture'], ['operator']), picked);
+});
+
+test('Head comparison passes only acceptance cell coordinates even with large evidence', (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-compare-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const coordinates = { route: '/imported/', source_route: '/original/', width: 1440 };
+  const [argv] = compareRun({ signature: 'abc', cells: [{ ...coordinates, evidence: 'x'.repeat(300 * 1024) }] }, path.join(work, 'head'), {
+    reimport: { capture: path.join(work, 'capture') },
+    base_findings: path.join(work, 'findings.json'),
+    candidate: { slot: 'importer' },
+    url: 'https://example.com/',
+  });
+  const cellsArg = argv.indexOf('--cells');
+  assert.notEqual(cellsArg, -1);
+  const cells = JSON.parse(argv[cellsArg + 1]);
+  assert.deepEqual(Object.keys(cells[0]).sort(), ['route', 'source_route', 'width']);
+  assert.deepEqual(cells, [coordinates]);
 });
 
 test('Only a printed verdict refutes a head; a crashed comparison leaves it unconfirmed', () => {

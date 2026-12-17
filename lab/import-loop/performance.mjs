@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { routeDocument } from './lib.mjs';
+import { readCaptureHtml } from './capture-includes.mjs';
 import { QUALITY } from './quality.mjs';
 import { themeCssProvenance } from './source-css.mjs';
 import { receiptRoute } from './site-metadata.mjs';
@@ -94,17 +95,12 @@ export function captureBody(capture) {
     const target = path.resolve(root, '.' + decodeURIComponent(at.pathname));
     if (target !== root && !target.startsWith(root + path.sep)) return null;
     if (fs.existsSync(target) && fs.statSync(target).isFile()) return target;
-    const document = routeDocument(root, at.pathname);
-    return fs.existsSync(document) ? document : null;
+    return routeDocument(root, at.pathname);
   };
-  const include = (target, depth = 0) => fs.readFileSync(target, 'utf8').replace(/<!--#include\s+virtual=["']([^"']+)["']\s*-->/gi, (_, href) => {
-    const included = depth < 8 && file(new URL(href, CAPTURE + '/' + path.relative(root, target)).href);
-    return included ? include(included, depth + 1) : '';
-  });
   return async (url) => {
     const target = file(url);
     if (!target) return null;
-    return /\.html?$/i.test(target) ? Buffer.from(include(target)) : fs.readFileSync(target);
+    return /\.html?$/i.test(target) ? Buffer.from(readCaptureHtml(root, target)) : fs.readFileSync(target);
   };
 }
 
@@ -149,18 +145,20 @@ export function pageWeight(imported, source, producer = resourceProducer()) {
 
 // page_weight per route, as findings checkImport reports. A route either side
 // cannot serve is unmeasured, never passed.
-export async function pageWeightFindings({ wpUrl, captureRoot, site, routes, get = fetchBody }) {
+export async function pageWeightFindings({ wpUrl, captureRoot, site, routes, importedRoutes = new Map(), get = fetchBody }) {
   const findings = [], measured = {};
   const source = captureBody(captureRoot), producer = resourceProducer(site);
-  for (const route of routes) {
-    const [imported, captured] = [await measurePage(new URL(route, wpUrl).href, get), await measurePage(new URL(route, CAPTURE).href, source)];
+  for (const sourceRoute of routes) {
+    const route = importedRoutes.get(sourceRoute) ?? sourceRoute;
+    const cell = { route, ...(route === sourceRoute ? {} : { source_route: sourceRoute }) };
+    const [imported, captured] = [await measurePage(new URL(route, wpUrl).href, get), await measurePage(new URL(sourceRoute, CAPTURE).href, source)];
     if (!imported || !captured) {
-      findings.push({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', route, evidence: { route, imported: imported ? 'measured' : 'not served', source: captured ? 'measured' : 'not captured' } });
+      findings.push({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', ...cell, evidence: { route, imported: imported ? 'measured' : 'not served', source: captured ? 'measured' : 'not captured' } });
       continue;
     }
-    measured[route] = { bytes: imported.bytes, requests: imported.requests };
+    measured[sourceRoute] = { bytes: imported.bytes, requests: imported.requests };
     const { heavy, ...evidence } = pageWeight(imported, captured, producer);
-    if (heavy) findings.push({ stage: 'performance', check: 'page_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'page_weight', route, evidence });
+    if (heavy) findings.push({ stage: 'performance', check: 'page_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'page_weight', ...cell, evidence });
   }
   return { findings, routes: measured };
 }

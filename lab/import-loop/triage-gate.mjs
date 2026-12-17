@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
+import { acceptanceCells, evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
 import { wordpressVersion } from './studio.mjs';
 
 export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`; }
@@ -49,14 +49,16 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     const dir = path.join(args.work, 'pixel-evidence', item.signature);
     fs.rmSync(dir, { recursive: true, force: true });
     for (const score of JSON.parse(fs.readFileSync(report, 'utf8')).scores || []) {
-      if (!item.cells.some((cell) => cell.route === score.route && (cell.width == null || cell.width === score.viewport))) continue;
+      const route = new URL(score.route, result.url).pathname;
+      const matching = item.cells.find((cell) => (cell.source_route ?? cell.route) === route && (cell.width == null || cell.width === score.viewport));
+      if (!matching) continue;
       const diff = (score.notes || []).map((note) => String(note).match(/pixel evidence → (\S+)/)?.[1]).find((file) => file && fs.existsSync(file));
       if (!diff) continue;
-      const cell = path.join(dir, `${score.route.replace(/^\/|\/$/g, '').replace(/\//g, '-') || 'home'}@${score.viewport}`, `${score.profile}-${score.state}`);
+      const cell = path.join(dir, `${route.replace(/^\/|\/$/g, '').replace(/\//g, '-') || 'home'}@${score.viewport}`, `${score.profile}-${score.state}`);
       fs.mkdirSync(cell, { recursive: true });
       for (const file of ['source.png', 'liberated.png', 'diff.png']) if (fs.existsSync(path.join(path.dirname(diff), file))) fs.copyFileSync(path.join(path.dirname(diff), file), path.join(cell, file));
-      const page = routeDocument(path.join(reimport.capture, 'website'), score.route);
-      if (fs.existsSync(page)) fs.copyFileSync(page, path.join(path.dirname(cell), 'source.html'));
+      const page = routeDocument(path.join(reimport.capture, 'website'), matching);
+      if (page) fs.copyFileSync(page, path.join(path.dirname(cell), 'source.html'));
     }
     return fs.existsSync(dir) ? dir : null;
   }
@@ -115,7 +117,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // Pixel scores compare only on one host (#3788): on another host than
         // the pass's evaluation, trunk is re-imported and measured here too.
         `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase base_reimport; fi`,
-        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(item.cells.map(({ route, width }) => ({ route, width }))))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',
     ].join('\n') + '\n');

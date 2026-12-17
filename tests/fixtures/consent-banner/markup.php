@@ -6,6 +6,8 @@ define( 'ABSPATH', $wp_root . '/' );
 define( 'WPINC', 'wp-includes' );
 require ABSPATH . WPINC . '/plugin.php';
 add_filter( 'pre_option_blog_charset', static fn() => 'UTF-8' );
+// Route link rewriting reads the accepted date archive routes; this import has none.
+add_filter( 'pre_option_static_site_importer_date_archive_routes', static fn() => array() );
 require ABSPATH . WPINC . '/compat.php';
 require ABSPATH . WPINC . '/utf8.php';
 require ABSPATH . WPINC . '/formatting.php';
