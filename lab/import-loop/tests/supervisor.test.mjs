@@ -221,6 +221,39 @@ esac`);
   }
 });
 
+test('the supervisor skips the slug of a cancelled launch that never scored', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-next-slug-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const at = '2020-01-01T00:00:00Z';
+  const git = (...argv) => execFileSync('git', ['-C', root, ...argv], { env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } });
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=t@localhost', '-c', 'user.name=t', 'commit', '-qm', 'base', '--allow-empty');
+  git('remote', 'add', 'origin', root);
+
+  const scored = { instance: 'wf-import-findings-loop-aaaaaaaaaaaa', workflow: 'import-findings-loop', status: 'cancelled' };
+  const unscored = { slug: 'agency-s6', instance: 'wf-import-findings-loop-bbbbbbbbbbbb', by: 'human' };
+  fs.writeFileSync(path.join(root, 'agency-s5-scoreboard.jsonl'), JSON.stringify({ at, iteration: 1, instance: scored.instance, blocker_count: 1, occurrences: 1 }));
+  fs.writeFileSync(path.join(root, 'interventions.jsonl'), [
+    { action: 'launch', slug: 'agency-s5', instance: scored.instance, by: 'supervisor' },
+    { action: 'launch', ...unscored },
+    { action: 'cancel', ...unscored },
+  ].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+
+  // The newer chain is recorded in the ledger but no longer listed by Homeboy.
+  const executable = (name, script) => fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  executable('homeboy', `echo '${JSON.stringify({ data: { entities: [scored] } })}'`);
+  fs.utimesSync(path.join(root, 'homeboy'), new Date(at), new Date(at));
+  executable('gh', `echo '{"tagName":"v2","publishedAt":"2021-01-01T00:00:00Z"}'`);
+  executable('launch', 'printf "%s\\n" "$@" > "$LAUNCH_ARGS"\necho wf-import-findings-loop-0123456789ab');
+
+  const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(root, 'out.json'), LAUNCH_ARGS: path.join(root, 'launch-args') };
+  execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../supervise.mjs'), '--sites', 'agency', '--runs', root, '--launcher', path.join(root, 'launch'), '--repo', root], { env });
+  const [decision] = JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8')).decisions;
+  assert.equal(decision.action, 'launch');
+  assert.equal(decision.slug, 'agency-s7');
+  assert.deepEqual(fs.readFileSync(env.LAUNCH_ARGS, 'utf8').trimEnd().split('\n'), ['--by', 'supervisor', 'agency', 'agency-s7']);
+});
+
 test('the supervisor relaunches an unlisted scored chain with its recorded URL', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-url-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
