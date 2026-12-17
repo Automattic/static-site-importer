@@ -803,7 +803,13 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   released, or the importer is released. An unrelated loop tools change or a
   Homeboy upgrade can't fix the crash, so neither relaunches the site or lifts
   its halt;
-- retries once a chain whose pass failed or ran out of budget, including a
+- holds a chain when the failed step's attempts all report the same error at
+  the same stack location inside that pass's tools snapshot (`loops/<sha>/lab/`).
+  The supervisor uses Homeboy's `runs show` record and, if needed, the attempts'
+  recorded stderr. It reports the crash once and relaunches with a new slug
+  only when the loop tools on `origin/main` differ from the failed pass's pin;
+  guidance, releases, and Homeboy upgrades do not release this hold;
+- retries once for other failed or budget-exhausted passes, including a
   relaunch that stopped before its first score. The retry is keyed by the
   chain's slug, so a chain whose retried relaunch also fails (a new instance
   of the same slug) is reported, not relaunched again. A pass that ended `cancelled`
@@ -821,9 +827,9 @@ import-loop chain runs, `supervise.mjs` takes each listed site's latest chain
   `-s<N>`, or a newer launch in `<runs>/interventions.jsonl`, by a human or
   by the supervisor. It clears that pending memory, reports nothing about the
   superseded chain and follows the newer one: a running newer launch is waited
-  on, an unscored one that stopped becomes the pending chain (retried once if
-  it failed), and a scored one is handled as the site's latest chain. A
-  superseded relaunch settles no strike;
+  on, an unscored one that stopped becomes the pending chain (subject to the
+  same hold and retry rules), and a scored one is handled as the site's latest
+  chain. A superseded relaunch settles no strike;
 - otherwise reports once why the chain stopped, and once when a site is solved.
 
 A site whose last two relaunches did not reduce its blockers or occurrences is
