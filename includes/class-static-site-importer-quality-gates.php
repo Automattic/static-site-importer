@@ -995,6 +995,14 @@ final class Static_Site_Importer_Quality_Gates {
 				$diagnostic['fallback_resolution']['evidence'] = $evidence;
 				$resolution['evidence']                        = $evidence;
 			}
+			if ( $resolved_by_provider && in_array( $receipt['role'] ?? '', array( 'form', 'order_lookup' ), true ) ) {
+				// The row stays for audit; it now says what the import did.
+				$diagnostic['severity']         = 'info';
+				$diagnostic['loss_class']       = Static_Site_Importer_Diagnostic_Loss_Classes::NATIVE_CONVERSION;
+				$diagnostic['diagnostic_class'] = Static_Site_Importer_Diagnostic_Loss_Classes::NATIVE_CONVERSION;
+				$diagnostic['repair_bucket']    = Static_Site_Importer_Diagnostic_Loss_Classes::NATIVE_CONVERSION;
+				$diagnostic['message']          = 'Converted to a working WordPress form block that handles submissions on the site, in place of the source form and its own submit script.';
+			}
 			$diagnostics[ $index ] = $diagnostic;
 			if ( $resolved_by_provider ) {
 				++$resolved;
