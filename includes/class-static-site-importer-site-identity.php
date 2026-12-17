@@ -486,8 +486,10 @@ class Static_Site_Importer_Site_Identity {
 	}
 
 	/**
-	 * The source's title separator is presentation, so the theme carries it;
-	 * WordPress's own default (`–`) needs nothing.
+	 * The source's title separator is presentation, so the theme carries it,
+	 * an en dash included: core's default is `-`, rendered as `–` only by
+	 * wptexturize, which generated theme bootstraps turn off to keep captured
+	 * text verbatim.
 	 *
 	 * @param array<string,mixed> $state Prepared materialization state.
 	 */
@@ -495,7 +497,7 @@ class Static_Site_Importer_Site_Identity {
 		$evidence  = $state['args']['native_site_identity_evidence'] ?? array();
 		$separator = $evidence['title_separator'] ?? '';
 		$filters   = '';
-		if ( in_array( $separator, array( '-', '—', '|', '·', '•', ':' ), true ) ) {
+		if ( in_array( $separator, self::TITLE_SEPARATORS, true ) ) {
 			$filters .= "add_filter( 'document_title_separator', static fn() => '{$separator}' );\n";
 		}
 		// A standalone home title (no `brand SEP tagline` shape) is reproduced

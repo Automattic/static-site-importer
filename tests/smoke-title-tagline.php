@@ -92,7 +92,10 @@ foreach ( $cases as $index => $case ) {
 		}
 		Static_Site_Importer_Site_Identity::compose_title_separator( $run );
 		$bootstrap = $run['composed_theme_writes']['/theme/functions.php'] ?? '';
-		$needed    = '' !== $separator && '–' !== $separator;
+		// Every detected separator is declared, `–` included: core's default
+		// is `-`, and generated themes disable the wptexturize pass that
+		// would otherwise render it as `–` (#3909).
+		$needed    = '' !== $separator;
 		$assert( $needed === str_contains( $bootstrap, "add_filter( 'document_title_separator'" ), "$index filter presence" );
 		if ( $needed && str_contains( $bootstrap, "add_filter( 'document_title_separator'" ) ) {
 			$assert( str_contains( $bootstrap, $composed ? '// Prior overlay.' : '// Plan bootstrap.' ), "$index bootstrap preserved" );
@@ -102,7 +105,7 @@ foreach ( $cases as $index => $case ) {
 			$assert( $before === $run['composed_theme_writes']['/theme/functions.php'], "$index idempotent" );
 			$GLOBALS['title_filters'] = array();
 			eval( substr( $bootstrap, 5 ) );
-			$actual = $GLOBALS['title_filters']['document_title_separator']( '–' );
+			$actual = $GLOBALS['title_filters']['document_title_separator']( '-' );
 			$assert( $separator === $actual, "$index executable separator" );
 		}
 	}
@@ -243,7 +246,7 @@ $assert( $bootstrap === $state['composed_theme_writes']['/theme/functions.php'],
 $GLOBALS['title_filters'] = array();
 eval( substr( $bootstrap, 5 ) );
 $filter = $GLOBALS['title_filters']['document_title_parts'];
-$separator = $GLOBALS['title_filters']['document_title_separator']( '–' );
+$separator = $GLOBALS['title_filters']['document_title_separator']( '-' );
 $GLOBALS['title_front_page'] = true;
 $parts = $filter( array( 'title' => $brand, 'tagline' => $evidence['tagline'] ) );
 $assert( 'Acme Widgets Company' === implode( ' ' . $separator . ' ', $parts ), 'standalone source home title renders through composed filters' );
@@ -275,7 +278,7 @@ foreach ( array(
 	$GLOBALS['title_filters'] = array();
 	eval( substr( $state['composed_theme_writes']['/theme/functions.php'] ?? '<?php', 5 ) );
 	$filter    = $GLOBALS['title_filters']['document_title_parts'] ?? static fn( array $parts ): array => $parts;
-	$separator = isset( $GLOBALS['title_filters']['document_title_separator'] ) ? $GLOBALS['title_filters']['document_title_separator']( '–' ) : '–';
+	$separator = isset( $GLOBALS['title_filters']['document_title_separator'] ) ? $GLOBALS['title_filters']['document_title_separator']( '-' ) : '-';
 	$GLOBALS['title_front_page'] = true;
 	$assert( $home_title === implode( ' ' . $separator . ' ', 'brand first' === $label ? $filter( array( 'title' => 'Example Studio' ) ) : $filter( array( 'title' => 'Example Studio', 'tagline' => 'Design and build' ) ) ), "$label: home title" );
 	$GLOBALS['title_front_page'] = false;
