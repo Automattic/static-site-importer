@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -93,6 +94,28 @@ test('ddmin finds a 1-minimal subset', async () => {
   const result = await ddmin([...Array(16).keys()], async (subset) => [...needed].every((item) => subset.includes(item)));
   assert.deepEqual(result, [3, 11, 12]);
   assert.deepEqual(splitIntoChunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4, 5]]);
+});
+
+test('concurrent ddmin keeps the same first minimal subset as serial', async () => {
+  const items = [...Array(8).keys()];
+  let active = 0;
+  let peak = 0;
+  const passes = [];
+  const predicate = async (subset) => {
+    peak = Math.max(peak, ++active);
+    await delay(subset.includes(0) ? 15 : 2);
+    active--;
+    const reproduces = [0, 2].every((item) => subset.includes(item)) || [5, 7].every((item) => subset.includes(item));
+    if (reproduces) passes.push(subset);
+    return reproduces;
+  };
+  const serial = await ddmin(items, predicate, { concurrency: 1 });
+  passes.length = 0;
+  const concurrent = await ddmin(items, predicate, { concurrency: 2 });
+  assert.deepEqual(passes[0], [4, 5, 6, 7]); // The later candidate finishes first.
+  assert.equal(peak, 2);
+  assert.deepEqual(concurrent, serial);
+  assert.deepEqual(concurrent, [0, 2]);
 });
 
 test('a finding nested four levels deep reduces to its minimal ancestor chain', async () => {

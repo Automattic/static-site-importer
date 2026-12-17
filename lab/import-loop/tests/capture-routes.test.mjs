@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
 import { readCaptureHtml } from '../capture-includes.mjs';
@@ -40,7 +41,7 @@ test('routes come from the capture receipt for directory and file sites', (t) =>
   }
 });
 
-test('triage inlines a finding’s source route when WordPress changes the slug', (t) => {
+test('triage inlines a finding’s source route when WordPress changes the slug', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-triage-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const capture = path.join(root, 'capture');
@@ -61,12 +62,74 @@ test('triage inlines a finding’s source route when WordPress changes the slug'
   const route = permalink.pathname;
   assert.equal(routes.get(route), source_route);
   const finding = { signature: 'accented-route', check: 'non_core_block', owner_repo: 'blocks-engine', occurrences: [{ route, source_route: routes.get(route) }] };
-  assert.deepEqual(reduceAndFile(finding), { status: 'untracked', reason: 'predicate does not reproduce on the captured page' });
+  assert.deepEqual(await reduceAndFile([finding]), [{ status: 'untracked', reason: 'predicate does not reproduce on the captured page' }]);
   const pages = path.join(work, 'pages');
   assert.deepEqual(fs.readdirSync(pages).map((file) => fs.readFileSync(path.join(pages, file), 'utf8')), [html]);
-  const missing = reduceAndFile({ ...finding, occurrences: [{ route: '/missing/' }] });
+  const [missing] = await reduceAndFile([{ ...finding, occurrences: [{ route: '/missing/' }] }]);
   assert.equal(missing.status, 'untracked');
   assert.match(missing.reason, /no capture document.*\/missing\//);
+});
+
+test('reduceAndFile reduces findings concurrently and files the same results in input order', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-reduction-pool-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(capture, 'website'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'website', 'index.html'), '<p>Keep me</p>');
+  const here = path.join(root, 'loop');
+  fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
+  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  fs.writeFileSync(path.join(here, 'predicates', 'delayed.mjs'), `
+    import fs from 'node:fs';
+    import { setTimeout } from 'node:timers/promises';
+    await setTimeout(45);
+    process.exit(fs.readFileSync(process.argv[3], 'utf8').includes('<p>') ? 0 : 1);
+  `);
+  fs.writeFileSync(path.join(root, 'reduce-finding.mjs'), `
+    import { parseArgs, runCli } from ${JSON.stringify(new URL('../../reduce-finding.mjs', import.meta.url).href)};
+    await runCli(parseArgs(process.argv.slice(2)));
+  `);
+  // Issue bodies record the reducer checkout's commit.
+  execFileSync('git', ['init', '-q', root]);
+  execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'Fixture']);
+
+  const findings = Array.from({ length: 6 }, (_, index) => ({
+    signature: `finding-${index}`, subject: `subject-${index}`, check: 'delayed', stage: 'editability',
+    owner_repo: 'engine', occurrences: [{ route: '/', evidence: {} }],
+  }));
+  const measure = async (width) => {
+    process.env.IMPORT_LOOP_REDUCTION_CONCURRENCY = String(width);
+    const work = path.join(root, `work-${width}`);
+    const filed = [];
+    const { reduceAndFile } = issueEffects({ here, args: { work }, result: { site: root }, repos: { engine: { predicate_root: true, github: 'owner/engine' } }, transformer: root, reimport: { capture }, trunk: 'test-trunk', log() {},
+      run(_resource, _action, ...args) {
+        const file = args.at(-1);
+        filed.push({ signature: path.basename(path.dirname(file)), body: fs.readFileSync(file, 'utf8') });
+        return `issue/${filed.length}`;
+      },
+    });
+    const start = performance.now();
+    const entries = await reduceAndFile([...findings, findings[0]]);
+    const elapsed = performance.now() - start;
+    const results = entries.map(({ reduced, ...entry }) => ({ ...entry, html: fs.readFileSync(reduced, 'utf8'), reduction: JSON.parse(fs.readFileSync(path.join(path.dirname(reduced), 'reduction.json'), 'utf8')) }));
+    return { elapsed, filed, results };
+  };
+  const env = { ...process.env };
+  t.after(() => {
+    for (const name of ['IMPORT_LOOP_REDUCTION_CONCURRENCY', 'REDUCE_FINDING_CANDIDATE_CONCURRENCY']) {
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    }
+  });
+  process.env.REDUCE_FINDING_CANDIDATE_CONCURRENCY = '1';
+  const serial = await measure(1);
+  const pooled = await measure(3);
+  assert.ok(pooled.elapsed < serial.elapsed * 0.7, `pool: ${pooled.elapsed} ms; serial: ${serial.elapsed} ms`);
+  assert.deepEqual(pooled.results, serial.results);
+  assert.deepEqual(pooled.filed, serial.filed);
+  assert.deepEqual(pooled.filed.map(({ signature }) => signature), findings.map(({ signature }) => signature));
+  assert.equal(pooled.results.at(-1).filed, false);
+  assert.ok(pooled.results.every(({ reduction }) => reduction.signature.check === 'delayed'));
 });
 
 test('template sampling advises only for members with a captured representative', () => {
