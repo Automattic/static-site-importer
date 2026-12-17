@@ -360,6 +360,9 @@ if ( ! function_exists( 'get_page_uri' ) ) {
 	}
 }
 
+// Imports persist resumable runs under the run storage root. Keep them in this
+// process's scratch so a rerun starts fresh instead of resuming the last run.
+add_filter( 'static_site_importer_run_storage_root', static fn() => $GLOBALS['ssi_upload_dir'] . '/run-storage' );
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $figma_transformer_bootstrap = dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-figma-transformer/figma-transformer/figma-transformer.php';
