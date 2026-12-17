@@ -89,6 +89,12 @@ const withoutUpgrade = (changes) => changes.filter((change) => !change.startsWit
 
 const chainNumber = (slug) => Number(slug?.match(/-s(\d+)$/)?.[1] ?? -1);
 
+// A ledger launch reserves its slug even if it never scored or has no instance.
+function nextSlug(site, chain, launches, pending) {
+  const lastUsed = launches.reduce((n, entry) => Math.max(n, chainNumber(entry.slug)), Math.max(chain?.n ?? -1, chainNumber(pending?.slug)));
+  return `${site}-s${lastUsed + 1}`;
+}
+
 // Resolve the chain this supervisor launched that has not scored yet. A newer
 // chain for the site supersedes it: a scored chain with a higher slug number,
 // or a newer launch from the interventions ledger (`newer`: {slug, tail}, a
@@ -111,33 +117,34 @@ export function resolvePending({ chain, pending, newer, memory = {} }) {
 // (final scoreboard line), tail (its newest workflow instance)}. `pending` is a
 // chain this supervisor launched that has not scored yet: {slug, tail};
 // `newer` the site's newest ledger launch, which may supersede it
-// (resolvePending).
+// (resolvePending). `launches` is the site's full ledger launch history.
 // `changes` lists what changed since `last.at`; `guided` is whether any of that
 // is guidance and `tooled` whether the loop's tools changed. `fixes` lists the
 // confirmable open fix pull requests for the last pass's unmeasured findings:
 // [{pr, head}]. `crash` identifies a deterministic tools failure in the active
 // tail; for it, `tooled` compares against that pass's tools pin. `memory` is
 // this site's supervisor state. Pure, so the policy is testable.
-export function decide({ site, chain, pending: launchedChain, newer, changes: observed = [], guided = false, tooled = false, fixes = [], crash, memory: remembered = {} }) {
+export function decide({ site, chain, pending: launchedChain, newer, launches = [], changes: observed = [], guided = false, tooled = false, fixes = [], crash, memory: remembered = {} }) {
   const { pending, memory, wait } = resolvePending({ chain, pending: launchedChain, newer, memory: remembered });
   if (wait) return { action: 'none', state: memory };
+  const next = nextSlug(site, chain, launches, pending);
   if (crash) {
     const { slug, tail } = pending ?? chain;
     const what = `${slug} (${tail.instance}): deterministic tools crash in ${crash.step}: ${crash.error}`;
-    if (tooled) return relaunchAfterStop({ site, chain, slug, state: { ...memory, strikes: 0 }, what, changes: observed });
+    if (tooled) return relaunchAfterStop({ site, chain, next, state: { ...memory, strikes: 0 }, what, changes: observed });
     return { action: 'report', key: `${slug}:${tail.instance}:tools-crash`, message: `${site}: ${what}. Waiting for the loop tools to change.`, state: memory };
   }
   if (pending) {
     // Nothing runs, so the launched chain stopped before its first score.
     // Cancelled on purpose, it had no mechanics failure a Homeboy upgrade could fix.
-    if (stoppedOnPurpose(pending.tail)) return cancelledUnscored({ site, chain, pending, changes: withoutUpgrade(observed), guided, tooled, memory });
+    if (stoppedOnPurpose(pending.tail)) return cancelledUnscored({ site, chain, pending, next, changes: withoutUpgrade(observed), guided, tooled, memory });
     const failure = `${pending.slug} stopped before its first score (${pending.tail ? `${pending.tail.instance} ${pending.tail.status}` : 'no workflow instance'})`;
     // Keyed by slug: the retry launches a new instance of the same chain.
     if (memory.retried === pending.slug) return { action: 'report', key: `${pending.slug}:unscored`, message: `${site}: ${failure} again after a retry. Mechanics failure; not retrying.`, state: memory };
     return { action: 'launch', slug: pending.slug, message: `${site}: ${failure}. Mechanics failure; retrying once.`, state: { ...memory, retried: pending.slug } };
   }
   if (!chain) return { action: 'none' };
-  const { slug, n, last, tail } = chain;
+  const { slug, last, tail } = chain;
   const changes = homeboyFailed(last, tail) ? observed : withoutUpgrade(observed);
   const { launched, before, ...state } = memory;
   // Settle the previous relaunch once its chain has scored: did it reduce the
@@ -152,7 +159,6 @@ export function decide({ site, chain, pending: launchedChain, newer, changes: ob
     const relevant = changes.filter((change) => !IMPORT_UNRELATED.some((prefix) => change.startsWith(prefix)));
     const what = `${slug} pass ${last.iteration}: the import failed deterministically (${failure.subject}), tracked at ${failure.issue_url ?? 'no issue'}`;
     if (relevant.length) {
-      const next = `${site}-s${n + 1}`;
       return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${what}; since then: ${relevant.join('; ')}.`, state: { ...state, launched: next, before: pick(last) } };
     }
     return { action: 'report', key: `${slug}:${last.instance}:import_failed`, message: `${site}: ${what}. Waiting on that issue (a fix closing it, guidance, or a tools fix linking it) or a capture client or importer release.`, state };
@@ -160,14 +166,12 @@ export function decide({ site, chain, pending: launchedChain, newer, changes: ob
   // An unmeasured chain's own open fix: relaunch once per head so the next pass confirms and lands it.
   const landing = measured(last) ? [] : fixes.filter((fix) => !(state.landing ?? []).includes(`${fix.pr}@${fix.head}`));
   if (landing.length) {
-    const next = `${site}-s${n + 1}`;
     return { action: 'launch', slug: next, land: landing.map((fix) => fix.pr), message: `${site}: relaunching as ${next} to confirm and land its open fix ${landing.map((fix) => fix.pr).join(' ')}. ${slug} stopped at ${summary(last)}.`,
       state: { ...state, strikes: 0, landing: [...(state.landing ?? []), ...landing.map((fix) => `${fix.pr}@${fix.head}`)].slice(-50), launched: next, before: pick(last) } };
   }
   if (strikes >= STRIKES) return { action: 'report', key: `${slug}:halted`, message: `${site}: halted. The last ${strikes} relaunches did not reduce its blockers (${summary(last)}). Guidance on one of its issues (including a linked tools fix or an owning-repo fix for an excepted issue)${measured(last) ? '' : ' or any loop tools change'} lifts the halt.`, state };
   const failed = tail && !stoppedOnPurpose(tail) && FAILED.has(tail.status) && slug !== state.retried;
   if (changes.length || failed) {
-    const next = `${site}-s${n + 1}`;
     const why = [...changes, ...(failed ? [`pass ${tail.instance} ended ${tail.status} (mechanics failure)`] : [])];
     return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${slug} stopped at ${summary(last)}; since then: ${why.join('; ')}.`, state: { ...state, launched: next, before: pick(last), ...(failed ? { retried: slug } : {}) } };
   }
@@ -179,17 +183,16 @@ export function decide({ site, chain, pending: launchedChain, newer, changes: ob
 // `guided`, `tooled`, measured from then), the site relaunches with a new slug;
 // until then the cancellation is reported once. A halt still holds unless the
 // change is guidance or a tools change (the cancelled chain is unmeasured).
-function cancelledUnscored({ site, chain, pending, changes, guided, tooled, memory }) {
+function cancelledUnscored({ site, chain, pending, next, changes, guided, tooled, memory }) {
   const stopped = `${pending.slug} was cancelled before its first score (${pending.tail.instance})`;
   const state = guided || tooled ? { ...memory, strikes: 0 } : memory;
-  if (changes.length && (state.strikes ?? 0) < STRIKES) return relaunchAfterStop({ site, chain, slug: pending.slug, state, what: stopped, changes });
+  if (changes.length && (state.strikes ?? 0) < STRIKES) return relaunchAfterStop({ site, chain, next, state, what: stopped, changes });
   if (changes.length) return { action: 'report', key: `${pending.slug}:halted`, message: `${site}: halted. The last ${state.strikes} relaunches did not reduce its blockers; ${stopped}. Guidance on one of its issues or a loop tools change lifts the halt.`, state: memory };
   return { action: 'report', key: `${pending.slug}:${pending.tail.instance}:stopped`, message: `${site}: ${stopped}. Stopped on purpose; not retrying. A change to its inputs (a tracked issue, guidance, the loop's tools, a release) relaunches it.`, state: memory };
 }
 
 // Resume a stopped pass on changed inputs, not as a retry of the old slug.
-function relaunchAfterStop({ site, chain, slug, state, what, changes }) {
-  const next = `${site}-s${Math.max(chainNumber(slug), chain?.n ?? -1) + 1}`;
+function relaunchAfterStop({ site, chain, next, state, what, changes }) {
   const { instance: _i, before: _b, ...rest } = state;
   return { action: 'launch', slug: next, message: `${site}: relaunching as ${next}. ${what}; since then: ${changes.join('; ')}.`, state: { ...rest, launched: next, ...(chain ? { before: pick(chain.last) } : {}) } };
 }
@@ -313,23 +316,27 @@ function toolsSinceCrash(repo, crash) {
 // The site's latest chain: the highest <site>-s<N> with a scoreboard, and the
 // newest instance descended from its last scored pass.
 function latestChain(site, runs, instances) {
-  const n = Math.max(-1, ...fs.readdirSync(runs).map((name) => name.match(new RegExp(`^${site.replace(/[^\w-]/g, '')}-s(\\d+)-scoreboard\\.jsonl$`))?.[1]).filter(Boolean).map(Number));
-  if (n < 0) return null;
-  const slug = `${site}-s${n}`;
+  const own = new RegExp(`^(${site.replace(/[^\w-]/g, '')}-s\\d+)-scoreboard\\.jsonl$`);
+  const slug = fs.readdirSync(runs).reduce((best, name) => {
+    const candidate = name.match(own)?.[1];
+    return chainNumber(candidate) > chainNumber(best) ? candidate : best;
+  }, null);
+  if (!slug) return null;
   const last = readLines(path.join(runs, `${slug}-scoreboard.jsonl`)).at(-1);
-  return { slug, n, last, tail: tailOf(last.instance, instances) };
+  return { slug, n: chainNumber(slug), last, tail: tailOf(last.instance, instances) };
 }
 
-// The site's newest launch in the interventions ledger that started an
-// instance (ops/launch.sh: {action, slug, instance, by}), with that instance's
-// newest descendant.
-function newestLaunch(site, runs, instances) {
+function ledgerLaunches(runs) {
   const file = path.join(runs, 'interventions.jsonl');
-  if (!fs.existsSync(file)) return null;
-  const own = new RegExp(`^${site.replace(/[^\w-]/g, '')}-s\\d+$`);
-  const launches = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
-    .filter((entry) => entry.action === 'launch' && entry.instance && own.test(entry.slug ?? ''));
-  const latest = launches.reduce((best, entry) => (!best || chainNumber(entry.slug) >= chainNumber(best.slug) ? entry : best), null);
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
+    .filter((entry) => entry?.action === 'launch');
+}
+
+// For tracking pending chains, follow the newest launch that started an
+// instance (ops/launch.sh: {action, slug, instance, by}) and its descendants.
+function newestLaunch(launches, instances) {
+  const latest = launches.reduce((best, entry) => (entry.instance && chainNumber(entry.slug) >= chainNumber(best?.slug) ? entry : best), null);
   const tail = latest && tailOf(latest.instance, instances);
   return tail ? { slug: latest.slug, tail } : null;
 }
@@ -451,11 +458,14 @@ if (isEntry(import.meta.url)) {
     const namedSites = JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'));
     cost = costSummary(siteBoards(sites, runs));
     const report = (message, site) => send(`${message}\n${costNote(cost, site)}`);
+    const ledger = ledgerLaunches(runs);
     for (const site of sites) {
       const memory = state.sites[site] ?? {};
       const chain = latestChain(site, runs, instances);
+      const own = new RegExp(`^${site.replace(/[^\w-]/g, '')}-s\\d+$`);
+      const launches = ledger.filter((entry) => own.test(entry.slug ?? ''));
       const launched = memory.launched && memory.launched !== chain?.slug ? { slug: memory.launched, tail: tailOf(memory.instance, instances) } : null;
-      const newer = launched && newestLaunch(site, runs, instances);
+      const newer = launched && newestLaunch(launches, instances);
       const { pending, memory: resolved, wait } = resolvePending({ chain, pending: launched, newer, memory });
       // A chain cancelled before its first score: its inputs are measured since it finished.
       const cancelled = pending && stoppedOnPurpose(pending.tail) && !chain?.last.solved ? cancelledAt(pending.tail) : NaN;
@@ -465,7 +475,7 @@ if (isEntry(import.meta.url)) {
       const inputs = crash ? toolsSinceCrash(args.repo, crash)
         : !pending && !wait && chain && !chain.last.solved ? changesSince(chain, runs, args.repo)
         : Number.isFinite(cancelled) ? changesSince(chain, runs, args.repo, cancelled) : {};
-      const decision = decide({ site, chain, pending, ...inputs, memory: resolved, newer });
+      const decision = decide({ site, chain, pending, ...inputs, memory: resolved, newer, launches });
       if (decision.state) state.sites[site] = decision.state;
       if (decision.action === 'report' && !state.reported.includes(decision.key)) { report(decision.message, site); state.reported.push(decision.key); }
       if (decision.action === 'launch') {
