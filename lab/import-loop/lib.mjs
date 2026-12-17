@@ -678,11 +678,14 @@ const collaterals = new Map();
 // the head unconfirmed instead of refuting it and charging the issue a rework.
 const verdictLine = (stdout = '') => stdout.trim().split('\n').reverse().some((line) => { try { return JSON.parse(line)?.pass === false; } catch { return false; } });
 export const collateralResult = (run) => ({ exit: run.status === 1 && !verdictLine(run.stdout) ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
+// Acceptance matches only these fields; large evidence can exceed argv limits.
+export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
+
 // The candidate's whole import against the pass's evaluation (gates/accept.mjs).
 // A client candidate is compared on its own capture with its own package.
-function compareRun(item, head, { reimport, base_findings, candidate, url }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url }) {
   const client = candidate.slot === 'client';
-  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(item.cells), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
+  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
 }
 
