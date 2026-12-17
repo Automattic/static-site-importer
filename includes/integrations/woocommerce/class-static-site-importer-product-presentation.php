@@ -1076,9 +1076,16 @@ final class Static_Site_Importer_Product_Presentation {
 				'styles' => $styles,
 			);
 		}
-		$expected = self::capture( array( 'controls' => $controls ) );
-		$rules    = array_filter( $expected['rules'] ?? array(), static fn( $slot ) => ! str_starts_with( $slot, 'layout:' ), ARRAY_FILTER_USE_KEY );
-		$expected = self::artifact( array_merge( $rules, $layout, $frames, $gallery ) );
+		$expected  = self::capture( array( 'controls' => $controls ) );
+		$rules     = array_filter( $expected['rules'] ?? array(), static fn( $slot ) => ! str_starts_with( $slot, 'layout:' ), ARRAY_FILTER_USE_KEY );
+		$canonical = array_merge( $rules, $layout, $frames, $gallery );
+		// Slot order is part of the artifact hash: rebuild in the receipt's own
+		// order (capture() puts gallery wrapper layout after stepper frames).
+		$ordered = array_intersect_key( $overlay['rules'], $canonical );
+		if ( count( $ordered ) !== count( $canonical ) ) {
+			return null;
+		}
+		$expected = self::artifact( array_replace( $ordered, $canonical ) );
 		if ( array_key_exists( 'variation_wording', $overlay ) ) {
 			$wording = self::validate_wording( $overlay['variation_wording'] );
 			if ( ! $wording ) {
