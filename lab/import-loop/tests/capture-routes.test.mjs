@@ -232,7 +232,7 @@ test('a route the compare declares but the portable site lost is unexported', ()
   assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url, ['https://site.example/menu/']), []);
 });
 
-test('a reference whose form controls differ from the exported page is drift; renumbered ids and capture dialog and listbox panels are not', () => {
+test('a reference whose form controls differ from the exported page is drift; renumbered ids, capture dialog and listbox panels and closed dialogs are not', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-drift-'));
   const form = (...fields) => `<form>${fields.join('')}<input type="hidden" name="t"></form><script>"<select>"</script>`;
   const pages = {
@@ -240,6 +240,8 @@ test('a reference whose form controls differ from the exported page is drift; re
     contact: [form('<input id="email" type="email">'), form('<input id="n9" type="email">')],
     consent: [form('<input type="checkbox">'), form('<input type="checkbox">') + '<div hidden data-blocks-engine-capture-dialog-panel="x"><div><input type="checkbox"></div></div>'],
     phone: [form('<input type="text">'), form('<button type="button" aria-haspopup="listbox" data-blocks-engine-capture-listbox-trigger="0">+1</button><div hidden data-blocks-engine-capture-listbox-panel="0"><input type="text" role="combobox"><div role="option">+1</div></div>', '<input type="text">')],
+    search: [form('<input type="email">') + '<dialog><input type="search"></dialog>', form('<input type="email">') + '<button aria-haspopup="dialog">Search</button><div hidden data-blocks-engine-capture-dialog-panel="x"><dialog open><input type="search"></dialog></div><dialog><select></select></dialog>'],
+    newsletter: [form('<input type="email">') + '<dialog open><input type="checkbox"></dialog>', form('<input type="email">')],
   };
   fs.mkdirSync(path.join(root, 'reference'));
   const entries = [];
@@ -251,7 +253,10 @@ test('a reference whose form controls differ from the exported page is drift; re
   }
   fs.writeFileSync(path.join(root, 'fidelity-reference.json'), JSON.stringify({ entries }));
   fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify({ routes: Object.keys(pages).map((route) => ({ path: `website/${route}/index.html` })) }));
-  assert.deepEqual(referenceDrift(root, 'https://spa.example/'), [{ route: '/booking/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/booking.html', missing: { select: 1 }, extra: {} } }]);
+  assert.deepEqual(referenceDrift(root, 'https://spa.example/'), [
+    { route: '/booking/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/booking.html', missing: { select: 1 }, extra: {} } },
+    { route: '/newsletter/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/newsletter.html', missing: { 'input[type=checkbox]': 1 }, extra: {} } },
+  ]);
 });
 
 test('a reference image painted from a rendition the export does not reference is drift', () => {

@@ -294,7 +294,9 @@ export const unexportedRoutes = (held, parity, url, absent = []) => {
 // Dialog and listbox panels the capture injected (hidden, observed states such
 // as a cookie preference panel or a picker's popup with its search field, which
 // the source only renders once its trigger is clicked) are not part of the page
-// at rest the reference froze.
+// at rest the reference froze. Neither is a closed native <dialog> (no `open`
+// attribute) on either side: it doesn't render, and the capture moves its
+// resting tree into a capture dialog panel.
 // Script, style and noscript bodies parse as text and template contents sit
 // outside childNodes, so the walk never counts their markup.
 // An export that ships one document per device shows only one of them at
@@ -325,6 +327,7 @@ const formControls = (html, shown = null, entry = null) => {
   const visit = (node) => {
     const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
     if (INTERACTION_PANELS.some((name) => name in attrs)) return;
+    if (node.tagName === 'dialog' && !('open' in attrs)) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
     const assembly = shownAssembly && assemblyDocument(node);
     if (assembly && assembly !== shownAssembly) return;
