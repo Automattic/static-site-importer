@@ -27,8 +27,8 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 
 		/**
 		 * Serve an imported route's captured source `<title>` verbatim. A post
-		 * route reads its own provenance; a native archive route reads the title
-		 * persisted for its served path. Without one, core composes the title.
+		 * route reads its own provenance; archive and search views read the
+		 * title persisted for their request path. Without one, core composes it.
 		 *
 		 * @param mixed $title Title from earlier filters; '' lets core compose it.
 		 * @return mixed
@@ -43,7 +43,10 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 				$source     = is_array( $provenance ) && is_string( $provenance['document_title'] ?? null ) ? trim( $provenance['document_title'] ) : '';
 				return '' !== $source ? esc_html( $source ) : $title;
 			}
-			// Routes persist in source spelling; core parses the request decoded.
+			if ( ! is_archive() && ! is_search() ) {
+				return $title;
+			}
+			// Compare both spellings decoded, without the trailing slash.
 			$path = rawurldecode( '/' . trim( (string) ( $GLOBALS['wp']->request ?? '' ), '/' ) );
 			foreach ( (array) get_option( 'static_site_importer_route_document_titles', array() ) as $route => $source ) {
 				if ( rawurldecode( (string) $route ) === $path && is_string( $source ) && '' !== trim( $source ) ) {

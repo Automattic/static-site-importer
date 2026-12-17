@@ -60,7 +60,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		$runtime_payload = self::with_runtime_companion_configuration( $companion_payload, $lifecycle, $args );
 		// Routing, including each route's captured source document title, is a
 		// runtime dependency even when the import declares no blocks.
-		$serves_routes = ! empty( $prepared['plan']['date_archives'] );
+		$serves_routes = ! empty( $prepared['plan']['date_archives'] ) || ! empty( $args['native_site_identity_evidence']['route_titles'] );
 		foreach ( $prepared['plan']['taxonomy_entities'] ?? array() as $entity ) {
 			$serves_routes = $serves_routes || ! empty( $entity['archive']['source_route'] );
 		}
