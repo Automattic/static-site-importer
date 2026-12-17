@@ -583,7 +583,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		) ?? $html;
 	}
 
-	/** Apply field help, choice label, phone destination and textarea row hooks. */
+	/** Apply field help, choice label, phone destination and native sizing hooks. */
 	public static function project_wrapper_classes( string $html ): string {
 		// A telephone field without the country selector renders as a plain tel
 		// input ($is_plain_tel). It has no shell, carrier, or prefix box for those
@@ -593,11 +593,12 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		$choice_label              = array();
 		$phone_destination_classes = array();
 		$textarea_rows             = null;
+		$intrinsic_width           = null;
 		$is_phone                  = (bool) preg_match( '/\bclass=(["\'])[^"\']*\bgrunion-field-(?:phone|telephone)-wrap\b[^"\']*\1/i', $html );
 		$is_plain_tel              = $is_phone && ! str_contains( $html, 'jetpack-field__input-phone-wrapper' );
 		$projected                 = preg_replace_callback(
 			'/\bclass=(["\'])(.*?)\1/s',
-			static function ( array $matches ) use ( $is_plain_tel, &$choice_label, &$phone_destination_classes, &$textarea_rows ): string {
+			static function ( array $matches ) use ( $is_plain_tel, &$choice_label, &$phone_destination_classes, &$textarea_rows, &$intrinsic_width ): string {
 				$classes        = preg_split( '/\s+/', trim( $matches[2] ) );
 				$classes        = false === $classes ? array() : $classes;
 				$is_wrapper     = (bool) array_filter( $classes, static fn ( string $class_name ): bool => 1 === preg_match( '/^grunion-field-[A-Za-z0-9_-]+-wrap$/D', $class_name ) );
@@ -613,6 +614,10 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 					}
 					if ( preg_match( '/^ssi-textarea-rows-([1-9][0-9]{0,1})$/D', $class_name, $marker ) ) {
 						$textarea_rows = $marker[1];
+						continue;
+					}
+					if ( preg_match( '/^ssi-intrinsic-width-([1-9][0-9]{0,8})$/D', $class_name, $marker ) ) {
+						$intrinsic_width = $marker[1];
 						continue;
 					}
 					if ( $is_plain_tel && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
@@ -679,7 +684,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			);
 			$wrapped        = is_string( $prefixed ) ? $prefixed : $wrapped;
 		}
-		return self::with_textarea_rows( self::project_choice_label( $wrapped, $choice_label ), $textarea_rows );
+		return self::with_native_sizing( self::project_choice_label( $wrapped, $choice_label ), $textarea_rows, $intrinsic_width );
 	}
 
 	/**
@@ -899,14 +904,26 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	}
 
 
-	/** Apply a captured row count to the first textarea in a provider field. */
-	private static function with_textarea_rows( string $html, ?string $rows ): string {
-		if ( null === $rows || 1 !== preg_match( '/^[1-9][0-9]{0,1}$/D', $rows ) ) {
+	/** Restore source sizing attributes on the provider's native control. */
+	private static function with_native_sizing( string $html, ?string $rows, ?string $width ): string {
+		if ( null === $rows && null === $width ) {
 			return $html;
 		}
 		$tags = self::editable_tags( $html );
-		if ( $tags->next_tag( array( 'tag_name' => 'TEXTAREA' ) ) ) {
-			$tags->set_preserving_quote( 'rows', $rows );
+		while ( $tags->next_tag() ) {
+			if ( 'TEXTAREA' === $tags->get_tag() ) {
+				if ( null !== $rows ) {
+					$tags->set_preserving_quote( 'rows', $rows );
+				}
+				if ( null !== $width ) {
+					$tags->set_preserving_quote( 'cols', $width );
+				}
+				break;
+			}
+			if ( null !== $width && 'INPUT' === $tags->get_tag() && in_array( strtolower( (string) $tags->get_attribute( 'type' ) ), array( '', 'text', 'email', 'password', 'search', 'tel', 'url' ), true ) && ! $tags->has_class( 'jetpack-combobox-search' ) ) {
+				$tags->set_preserving_quote( 'size', $width );
+				break;
+			}
 		}
 		return $tags->get_updated_html();
 	}

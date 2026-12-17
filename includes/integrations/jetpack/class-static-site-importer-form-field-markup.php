@@ -635,7 +635,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 			// The provider owns the input's id, so source rules the compiler
 			// anchored to that id reach it through the id's editor-anchor class.
 			$source_id   = isset( $control['id'] ) && is_string( $control['id'] ) && 1 === preg_match( '/^[A-Za-z][A-Za-z0-9_-]*$/D', $control['id'] ) ? 'blocks-engine-editor-anchor-' . $control['id'] : '';
-			$input_class = trim( $source_class . ' ' . $source_id . ' ' . $control_class );
+			$width_count = $control['intrinsic_width_count'] ?? '';
+			$width_class = is_string( $width_count ) && preg_match( '/^[1-9][0-9]{0,8}$/D', $width_count ) ? 'ssi-intrinsic-width-' . $width_count : '';
+			$input_class = trim( $source_class . ' ' . $source_id . ' ' . $control_class . ( '' === $width_class ? '' : ' ' . $width_class ) );
 			if ( '' !== $input_class ) {
 				$input_attrs['className'] = $input_class;
 			}

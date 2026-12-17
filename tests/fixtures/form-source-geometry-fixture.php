@@ -166,6 +166,15 @@ namespace {
 			'',
 			false,
 		),
+		// Pin the font metrics, not the width, for Chromium across platforms.
+		'intrinsic_width'  => array(
+			'input[type=text],textarea{font-family:"Courier New",monospace;font-size:12.5px}',
+			'<form><input name="name" size="30" type="text"> <input name="email" size="30" type="text"> '
+				. '<textarea name="message" cols="25" rows="5"></textarea> <input name="subject" size="30" type="text" style="width:100%;box-sizing:border-box"> '
+				. '<input type="button" value="Send"></form>',
+			'<div style="width:284px;padding:0 16px">',
+			false,
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.
