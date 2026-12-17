@@ -612,23 +612,17 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * Recover native width attributes from the source fallback. The presentation
-	 * graph records CSS declarations, not the browser's used intrinsic widths.
-	 * Only pair the HTML and manifest when their control sequences agree.
+	 * Recover native width attributes from the form's replacement anchor. Unlike
+	 * the diagnostic fallback HTML, the binding contains the complete markup.
+	 * Manifests without a matching binding can still use their fallback HTML.
 	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
 	 * @return array<int,string> Attribute counts keyed by control index.
 	 */
 	private static function intrinsic_width_counts( array $form, array $controls ): array {
-		$html = $form['html'] ?? null;
-		if ( ! is_string( $html ) || ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) || ! class_exists( 'DOMDocument' ) ) {
-			return array();
-		}
-		$document = new DOMDocument();
-		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
-		$source = ( new DOMXPath( $document ) )->query( '//form//*[self::input or self::textarea or self::button or self::select]' );
-		if ( false === $source || count( $controls ) !== $source->length ) {
+		$source = self::intrinsic_width_source_controls( $form, $controls );
+		if ( null === $source ) {
 			return array();
 		}
 		$authored = array();
@@ -654,14 +648,11 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		$counts = array();
 		foreach ( $source as $index => $element ) {
-			$control = $controls[ $index ] ?? array();
-			$tag     = $control['tag'] ?? '';
-			if ( ! $element instanceof DOMElement || $tag !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
-				return array();
-			}
 			if ( isset( $authored[ $index ] ) ) {
 				continue;
 			}
+			$control   = $controls[ $index ];
+			$tag       = $element->tagName;
 			$attribute = match ( true ) {
 				'textarea' === $tag => 'cols',
 				'input' === $tag && in_array( $control['type'] ?? 'text', array( 'text', 'email', 'password', 'search', 'tel', 'url' ), true ) => 'size',
@@ -672,6 +663,49 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 		return $counts;
+	}
+
+	/**
+	 * Pair the manifest with a single source form, never with a fragment whose
+	 * parsed control count or identity differs from the manifest.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
+	 * @return list<DOMElement>|null
+	 */
+	private static function intrinsic_width_source_controls( array $form, array $controls ): ?array {
+		if ( ! class_exists( 'DOMDocument' ) || empty( $controls ) ) {
+			return null;
+		}
+		$candidates = array();
+		foreach ( $form['bindings'] ?? array() as $binding ) {
+			if ( 'form' === ( $binding['role'] ?? null ) ) {
+				$candidates[] = $binding['search_block_markup'] ?? null;
+			}
+		}
+		$candidates[] = $form['html'] ?? null;
+		foreach ( $candidates as $html ) {
+			if ( ! is_string( $html ) || ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
+				continue;
+			}
+			$document = new DOMDocument();
+			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath  = new DOMXPath( $document );
+			$source = $xpath->query( '//form[count(//form) = 1]//*[self::input or self::textarea or self::button or self::select]' );
+			if ( false === $source || count( $controls ) !== $source->length ) {
+				continue;
+			}
+			$matched = array();
+			foreach ( $source as $index => $element ) {
+				$control = $controls[ $index ] ?? array();
+				if ( ! $element instanceof DOMElement || ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
+					continue 2;
+				}
+				$matched[] = $element;
+			}
+			return $matched;
+		}
+		return null;
 	}
 
 	/** Resolve layout scope, presentation sources, radio groups, linked choices and submit defaults. */
