@@ -27,7 +27,7 @@ import { startSite, stopSite } from './studio.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -66,6 +66,35 @@ const scorecardMeasure = (measured, threshold) => {
   }
   return compared ? { value, limit: 0 } : null;
 };
+
+// Input types no core block holds faithfully: Blocks Engine keeps its generated
+// `<ns>/authored-input` for them by policy (blocks-engine#6168, #6354), so they
+// are reported as the advisory `non_core_block_no_core_equivalent`. A text-like
+// field (text, email, search, tel, url, number, password or no type) lowers to
+// core, so one left as authored-input is still a `non_core_block` blocker.
+const NO_CORE_INPUT_TYPES = new Set(['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range', 'file']);
+const keptInput = (b, slug) => slug === 'authored-input' && NO_CORE_INPUT_TYPES.has(String(b.inputType || '').toLowerCase());
+
+// A route's generated (non-core) block findings from the editor's block walk,
+// skipping slugs already reported as raw HTML companion blocks.
+export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
+  const findings = [];
+  const generated = blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name)).map((b) => ({ b, slug: slugStem(b.name.split('/').pop()) })).filter(({ slug }) => !rawSlugs.has(slug));
+  const blocking = new Map();
+  const kept = new Map();
+  for (const { b, slug } of generated) {
+    if (keptInput(b, slug)) {
+      const type = String(b.inputType).toLowerCase();
+      kept.set(type, (kept.get(type) || 0) + 1);
+      continue;
+    }
+    const subject = blockSubject(slug, blockShape(b));
+    blocking.set(subject, (blocking.get(subject) || 0) + 1);
+  }
+  for (const [subject, count] of blocking) findings.push({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length } });
+  if (kept.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'authored-input', evidence: { count: [...kept.values()].reduce((n, c) => n + c, 0), of: blocks.length, types: Object.fromEntries(kept) } });
+  return findings;
+}
 
 // A route's structural editability findings from the editor's block walk.
 // Each records `evidence.measure` ({ value, limit }) beside its counts, so a
@@ -656,7 +685,7 @@ async function measureImport(args) {
       const sourceRoute = sourceRoutes.get(route) ?? route;
       const cell = { route, source_route: sourceRoute, width: 1440 };
       for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
-      for (const [subject, count] of tally(blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name) && !rawSlugs.has(slugStem(b.name.split('/').pop()))), (b) => blockSubject(slugStem(b.name.split('/').pop()), blockShape(b)))) report({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length }, ...cell });
+      for (const finding of nonCoreBlockFindings(blocks, rawSlugs)) report({ ...finding, ...cell });
       for (const finding of blockStructureFindings(blocks)) report({ ...finding, ...cell });
       const repeated = repeatedStructures(blocks);
       if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
