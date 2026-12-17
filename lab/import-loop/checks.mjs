@@ -96,6 +96,30 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   return findings;
 }
 
+// Invalid blocks in the template and template parts around the measured
+// pages (editor.mjs's `templateBlocks`). The owner sees and edits them in
+// the page editor's template preview and the Site Editor, where an invalid
+// block shows "Attempt recovery" just as in post content. A part is one
+// document however many routes show it: each occurrence names it
+// (`parts/header.html`, `templates/front-page.html`) with no route, so the
+// signature and count stay stable as routes come and go.
+export function templateInvalidBlockFindings(pages) {
+  const documents = new Map();
+  for (const { route, templateBlocks = [] } of pages) {
+    for (const document of new Set(templateBlocks.map((b) => b.document))) {
+      if (!documents.has(document)) documents.set(document, { routes: [], blocks: templateBlocks.filter((b) => b.document === document) });
+      documents.get(document).routes.push(route);
+    }
+  }
+  const findings = [];
+  for (const [document, { routes, blocks }] of documents) {
+    const invalid = new Map();
+    for (const b of blocks) if (!b.valid) invalid.set(b.name, (invalid.get(b.name) || 0) + 1);
+    for (const [name, count] of invalid) findings.push({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count, document, routes } });
+  }
+  return findings;
+}
+
 // A route's structural editability findings from the editor's block walk.
 // Each records `evidence.measure` ({ value, limit }) beside its counts, so a
 // fix that only lowers the depth or the wrapper ratio, with the route still
@@ -691,6 +715,7 @@ async function measureImport(args) {
       if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
       for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
     }
+    for (const finding of templateInvalidBlockFindings(pages)) report(finding);
     if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) measuredCheck('block_duplicated_content');
   } catch (error) {
     rethrowMissingBrowser(error);

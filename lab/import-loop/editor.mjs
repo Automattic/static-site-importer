@@ -34,6 +34,38 @@ const SAVED_IMAGE_PROBES = 5;
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
+// Runs in the editor: the blocks of the page's template and of every template
+// part it includes (nested parts too), each with the theme document it comes
+// from and whether the editor validated it. wp.blocks.parse validates each
+// block against its registered save(), as the editor does when it shows the
+// template preview or opens the part in the Site Editor; the post's own
+// blocks (inside core/post-content) are walked from the post, not here.
+export async function templateDocumentBlocks() {
+  const { select, resolveSelect } = window.wp.data;
+  const id = select('core/editor').getCurrentTemplateId?.();
+  if (!id) return [];
+  const core = resolveSelect('core');
+  const theme = (await core.getCurrentTheme())?.stylesheet;
+  const all = [];
+  const seen = new Set();
+  const visit = async (kind, entityId, documentOf) => {
+    if (seen.has(entityId)) return;
+    seen.add(entityId);
+    const record = await core.getEntityRecord('postType', kind, entityId);
+    if (!record) return;
+    const parts = [];
+    const walk = (list) => list.forEach((b) => {
+      all.push({ document: documentOf(record), name: b.name, valid: b.isValid });
+      if (b.name === 'core/template-part' && b.attributes?.slug) parts.push(b.attributes);
+      walk(b.innerBlocks);
+    });
+    walk(window.wp.blocks.parse(typeof record.content === 'string' ? record.content : record.content?.raw ?? ''));
+    for (const part of parts) await visit('wp_template_part', `${part.theme || theme}//${part.slug}`, (r) => `parts/${r.slug}.html`);
+  };
+  await visit('wp_template', id, (r) => `templates/${r.slug}.html`);
+  return all;
+}
+
 export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
@@ -106,6 +138,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
         return all;
       });
+      // The template and template parts around the post, parsed as the editor
+      // parses them (templateDocumentBlocks). The template id is set once the
+      // editor resolves it; a classic theme has none.
+      await page.waitForFunction(() => window.wp.data.select('core/editor').getCurrentTemplateId?.(), null, { timeout: 30_000 }).catch(() => {});
+      const templateBlocks = await page.evaluate(templateDocumentBlocks);
       const route = new URL(url).pathname;
       // The saved content before any probe edits it, rendered at each width:
       // content saved twice and shown at disjoint widths (duplicated-content.mjs).
@@ -296,7 +333,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         writeFileSync(file, original);
         try { wp('post', 'update', String(ID), file); } finally { unlinkSync(file); }
       }
-      return { id: ID, route, blocks, duplicates };
+      return { id: ID, route, blocks, duplicates, templateBlocks };
     };
     let next = 0;
     const tab = async () => {

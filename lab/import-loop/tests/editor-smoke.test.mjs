@@ -19,6 +19,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium } from 'playwright';
 import { editorPages } from '../editor.mjs';
+import { templateInvalidBlockFindings } from '../checks.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 
 const studio = path.resolve(new URL('../studio.sh', import.meta.url).pathname);
@@ -202,14 +203,25 @@ wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( ar
     for (const name of ['core/heading', 'core/paragraph', 'core/button', 'core/group', 'core/image']) assert.ok(names.has(name), `the page has ${name}`);
     // checks.mjs reports each invalid block as editor_invalid_block.
     assert.deepEqual(pages[0].blocks.filter((b) => !b.valid), [], 'every block is valid');
+    // The template and its parts around the page are walked too, and valid.
+    assert.ok(pages[0].templateBlocks.some((b) => b.document === 'parts/header.html'), 'the header part is walked');
+    assert.deepEqual(templateInvalidBlockFindings(pages), [], 'every template and template part block is valid');
     assert.deepEqual(editor, [], 'no editor_* findings on a known-good page');
   });
 
   await t.test('a broken page reports the matching editor findings', async () => {
     const broken = create('editor-smoke-broken', brokenPage);
+    // The owner's header part, saved as an import saves one, with a level 3
+    // heading saved as an <h2>: the template preview shows it as
+    // invalid ("Attempt recovery"), though the page's own blocks are valid.
+    wp('eval', `$part = get_block_template( get_stylesheet() . '//header', 'wp_template_part' );
+$id = wp_insert_post( array( 'post_type' => 'wp_template_part', 'post_status' => 'publish', 'post_name' => 'header', 'post_title' => 'Header', 'post_content' => $part->content . '<!-- wp:heading {"level":3} --><h2 class="wp-block-heading">Header text</h2><!-- /wp:heading -->' ) );
+wp_set_object_terms( $id, get_stylesheet(), 'wp_theme' );
+wp_set_object_terms( $id, 'header', 'wp_template_part_area' );`, `--user=${admin}`);
     const { pages, editor } = await run([{ route: broken }]);
     assert.deepEqual(pages.map((p) => p.route), [broken]);
     const checks = new Set(editor.filter((f) => f.route === broken).map((f) => f.check));
     for (const check of ['editor_real_controls', 'editor_saved_text', 'editor_block_controls']) assert.ok(checks.has(check), `${check} catches the broken page (got ${[...checks].join(', ') || 'none'})`);
+    assert.deepEqual(templateInvalidBlockFindings(pages).map((f) => [f.check, f.subject, f.evidence]), [['editor_invalid_block', 'core/heading', { count: 1, document: 'parts/header.html', routes: [broken] }]]);
   });
 });
