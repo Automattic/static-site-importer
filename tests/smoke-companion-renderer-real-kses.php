@@ -53,6 +53,9 @@ $cases = array(
 	'json-data-attribute-survives'       => array( '<div data-state="{&quot;html&quot;:&quot;&lt;ul style=\\&quot;left: auto;\\&quot;&gt;&quot;}" style="color: rgb(255, 255, 255)">x</div>', 'data-state="{&quot;html&quot;:&quot;&lt;ul style=\\&quot;left: auto;\\&quot;&gt;&quot;}" style="color: #ffffff"', true ),
 	'underscore-svg-references-survive' => array( '<svg><defs><clipPath id="__c"><path d="M0,0"></path></clipPath><mask id="__m"><path d="M0,0"></path></mask></defs><path clip-path="url(#__c)" mask="url(#__m)"></path><path clip-path="var(--x, url(#__c))"></path></svg>', '<path clip-path="url(#__c)" mask="url(#__m)"></path><path clip-path="var(--x, url(#__c))"></path>', true ),
 	'non-scaling-svg-stroke-survives'    => array( '<svg viewBox="0 0 1 1" preserveAspectRatio="none"><path d="M0,1 L1,1" vector-effect="non-scaling-stroke" stroke-dasharray="576" stroke-dashoffset="1152"></path></svg>', 'vector-effect="non-scaling-stroke" stroke-dasharray="576" stroke-dashoffset="1152"', true ),
+	// Core KSES keeps a disallowed element's children: losing the closed <dialog>
+	// wrapper would paint its hidden, fixed-position contents over the page.
+	'closed-dialog-wrapper-survives'    => array( '<div><source-viewer><dialog class="viewer"><div class="rail" style="position: fixed; right: 0">t</div></dialog></source-viewer></div>', '<dialog class="viewer"><div class="rail" style="position: fixed;right: 0">t</div></dialog>', true ),
 );
 foreach ( $cases as $label => [ $markup, $expected, $present ] ) {
 	$output = $render( $markup );
