@@ -58,9 +58,11 @@ test('triage inlines a finding’s source route when WordPress changes the slug'
   const work = path.join(root, 'triage');
   const { reduceAndFile } = issueEffects({ here, args: { work }, result: { site: root }, repos: { 'blocks-engine': { predicate_root: true } }, transformer: root, reimport: { capture } });
   const permalink = new URL('/a-propos/', 'https://example.test');
-  const routes = importedSourceRoutes([{ source_path: path.relative(capture, document), materialized_post_id: 17 }], { posts: { 17: { permalink: permalink.href } } });
+  const receipt = { skipped_targets: [{ source_path: 'website/blog/tags/audit/index.html', route: '/blog/tags/audit', reason: 'native_taxonomy_archive', wordpress_route: '/tag/audit/' }] };
+  const routes = importedSourceRoutes([{ source_path: path.relative(capture, document), materialized_post_id: 17 }], { posts: { 17: { permalink: permalink.href } } }, receipt);
   const route = permalink.pathname;
   assert.equal(routes.get(route), source_route);
+  assert.equal(routes.get('/tag/audit/'), '/blog/tags/audit/');
   const finding = { signature: 'accented-route', check: 'non_core_block', owner_repo: 'blocks-engine', occurrences: [{ route, source_route: routes.get(route) }] };
   assert.deepEqual(await reduceAndFile([finding]), [{ status: 'untracked', reason: 'predicate does not reproduce on the captured page' }]);
   const pages = path.join(work, 'pages');

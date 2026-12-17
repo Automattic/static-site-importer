@@ -386,7 +386,9 @@ function wp_delete_term( int $id, string $taxonomy ) {
 	foreach ( $GLOBALS['ssi_plan_terms'] as $key => $term ) if ( $term['term_id'] === $id && $term['taxonomy'] === $taxonomy ) unset( $GLOBALS['ssi_plan_terms'][ $key ] );
 	return empty( $GLOBALS['ssi_plan_woo_cleanup_failures'] ); }
 function get_term_link( int $id, string $taxonomy ) {
-	foreach ( $GLOBALS['ssi_plan_terms'] as $term ) if ( $term['term_id'] === $id && $term['taxonomy'] === $taxonomy ) return home_url( '/' . trim( (string) get_option( 'category_base' ), '/' ) . '/' . $term['slug'] . '/' );
+	$base = 'post_tag' === $taxonomy ? 'tag' : 'category';
+	$base = trim( (string) get_option( $base . '_base' ), '/' ) ?: $base;
+	foreach ( $GLOBALS['ssi_plan_terms'] as $term ) if ( $term['term_id'] === $id && $term['taxonomy'] === $taxonomy ) return home_url( '/' . $base . '/' . $term['slug'] . '/' );
 	return new WP_Error( 'missing_term' ); }
 if ( ! class_exists( 'WP_Rewrite' ) ) {
 	class WP_Rewrite {}
