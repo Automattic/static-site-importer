@@ -598,6 +598,14 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					if ( is_wp_error( $write ) ) {
 						return self::fail( $workspace, $run, 'prepare_shared_checkpoint', $write );
 					}
+					// The shared checkpoint is durable and is what page preparation reads.
+					// A host that runs each step in a fresh runtime yields here, so the
+					// source artifact, the returned plan and the engine's preparation
+					// garbage unwind before page preparation reads the checkpoint back.
+					if ( $policy['yield_after_prepare_shared'] ) {
+						self::$checkpoint_read_cache = array();
+						return self::continuation( $run, 'shared_prepared' );
+					}
 				}
 
 				$shared_state = self::read_checkpoint( $workspace, $run, $run['refs']['shared'], 'shared' );
@@ -2277,6 +2285,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// Yield once composition is durable, before reading it back. Only a
 			// host whose next step is a fresh runtime gains a clean heap from it.
 			'yield_after_compose'            => false,
+			// Yield once the shared plan is durable, before preparing pages. Only a
+			// host whose next step is a fresh runtime gains a clean heap from it.
+			'yield_after_prepare_shared'     => false,
 			'clock'                          => static fn (): float => microtime( true ),
 		);
 		if ( function_exists( 'apply_filters' ) ) {
@@ -2297,6 +2308,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy['retain_replay']                  = ! empty( $policy['retain_replay'] );
 		$policy['freeze_continuation_bytes']      = max( 1, (int) $policy['freeze_continuation_bytes'] );
 		$policy['yield_after_compose']            = ! empty( $policy['yield_after_compose'] );
+		$policy['yield_after_prepare_shared']     = ! empty( $policy['yield_after_prepare_shared'] );
 		$policy['clock']                          = is_callable( $policy['clock'] ) ? $policy['clock'] : static fn (): float => microtime( true );
 		return $policy;
 	}
