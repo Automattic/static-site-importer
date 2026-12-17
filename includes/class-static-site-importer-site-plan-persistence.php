@@ -883,8 +883,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$excluded[] = $source_path;
 				continue;
 			}
-			$id       = (int) ( $written[ $source ] ?? 0 );
-			$route    = (string) ( $page['route']['path'] ?? '' );
+			$id    = (int) ( $written[ $source ] ?? 0 );
+			$route = (string) ( $page['route']['path'] ?? '' );
 			if ( ! isset( $state['args']['page_routes'][ $source ] ) &&
 				( 'post' === ( $page['post_type'] ?? 'page' ) || ! empty( $page['serve_source_route'] ) ) ) {
 				$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path(
@@ -894,7 +894,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			// A committed whole-page provider destination is admitted as published.
 			$expected  = (string) ( $state['args']['post_status'] ??
 				( ! empty( $page['provider_owned'] ) ? 'publish' : ( $page['materialized_post_status'] ?? 'publish' ) ) );
-			$target    = array( 'source_path' => $source_path, 'route' => $route, 'post_id' => $id );
+			$target    = array(
+				'source_path' => $source_path,
+				'route'       => $route,
+				'post_id'     => $id,
+			);
 			$targets[] = $target;
 			$saved     = $id > 0 ? get_post( $id ) : null;
 			$row       = $target + array(
@@ -911,7 +915,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$rows[] = $row;
 		}
-		return array( 'route_count' => count( $targets ), 'targets' => $targets, 'excluded_source_paths' => $excluded, 'routes' => $rows );
+		return array(
+			'route_count'           => count( $targets ),
+			'targets'               => $targets,
+			'excluded_source_paths' => $excluded,
+			'routes'                => $rows,
+		);
 	}
 
 	/** An intentional non-public record has stored route identity, not a public URL. */
@@ -947,13 +956,13 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		$row['expected_permalink_path'] = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( rawurldecode( $expected['path'] ?? '/' ) );
 		$row['permalink_path']          = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( rawurldecode( $permalink['path'] ?? '/' ) );
-		$same_url                      = $row['expected_permalink_path'] === $row['permalink_path'] &&
+		$same_url                       = $row['expected_permalink_path'] === $row['permalink_path'] &&
 			( $expected['host'] ?? '' ) === $permalink['host'] &&
 			( $expected['port'] ?? null ) === ( $permalink['port'] ?? null );
-		$row['resolved_post_id']       = $same_url ? (int) url_to_postid( $url ) : 0;
-		$resolves_to_post              = (int) $saved->ID === $row['resolved_post_id'];
-		$row['status']         = $resolves_to_post ? 'pass' : 'hard_failure';
-		$row['reason']         = $resolves_to_post ? '' : ( $same_url ? 'route_target_mismatch' : 'permalink_mismatch' );
+		$row['resolved_post_id']        = $same_url ? (int) url_to_postid( $url ) : 0;
+		$resolves_to_post               = (int) $saved->ID === $row['resolved_post_id'];
+		$row['status']                  = $resolves_to_post ? 'pass' : 'hard_failure';
+		$row['reason']                  = $resolves_to_post ? '' : ( $same_url ? 'route_target_mismatch' : 'permalink_mismatch' );
 		return $row;
 	}
 

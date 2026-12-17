@@ -253,7 +253,7 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 		$action    = self::ACTIONS[ $id ];
 		$reference = self::reference( $evidence );
 		if ( 'route_content_completeness' === $id ) {
-			$evidence  = array() !== $receipt ? $receipt : $evidence;
+			$evidence = array() !== $receipt ? $receipt : $evidence;
 			return self::route_dimension( self::object( $evidence ), $owner, $action );
 		}
 		if ( 'visual_acceptance' === $id ) {
@@ -323,16 +323,16 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 		$result = self::dimension( $id, 'pass', $owner, $action, $reference, '', 'route_content_evidence' );
 		$seen   = array();
 		foreach ( $routes as $observation ) {
-			$row     = self::object( $observation );
-			$source  = is_string( $row['source_path'] ?? null ) ? $row['source_path'] : '';
-			$route   = is_string( $row['route'] ?? null ) ? $row['route'] : '';
-			$status  = $row['status'] ?? null;
-			$reason  = $row['reason'] ?? null;
-			$saved   = is_string( $row['saved_status'] ?? null ) ? $row['saved_status'] : 'unknown';
-			$planned = is_string( $row['expected_status'] ?? null ) ? $row['expected_status'] : 'unknown';
-			$target = $targets[ $source ] ?? null;
+			$row             = self::object( $observation );
+			$source          = is_string( $row['source_path'] ?? null ) ? $row['source_path'] : '';
+			$route           = is_string( $row['route'] ?? null ) ? $row['route'] : '';
+			$status          = $row['status'] ?? null;
+			$reason          = $row['reason'] ?? null;
+			$saved           = is_string( $row['saved_status'] ?? null ) ? $row['saved_status'] : 'unknown';
+			$planned         = is_string( $row['expected_status'] ?? null ) ? $row['expected_status'] : 'unknown';
+			$target          = $targets[ $source ] ?? null;
 			$published_proof = is_string( $row['permalink_path'] ?? null ) && '' !== $row['permalink_path'] &&
-				$row['permalink_path'] === ( $row['expected_permalink_path'] ?? null ) &&
+				( $row['expected_permalink_path'] ?? null ) === $row['permalink_path'] &&
 				( $row['post_id'] ?? null ) === ( $row['resolved_post_id'] ?? null );
 			if ( null === $target || isset( $seen[ $source ] ) ||
 				$route !== $target['route'] || ( $row['post_id'] ?? null ) !== $target['post_id'] ||
@@ -347,7 +347,7 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 			$seen[ $source ]  = true;
 			$result['status'] = self::worse( $result['status'], $status );
 			if ( 'pass' !== $status ) {
-				$detail = sprintf(
+				$detail               = sprintf(
 					'Reason %s. Saved status %s, expected %s. Permalink path %s.',
 					$reason,
 					$saved,
