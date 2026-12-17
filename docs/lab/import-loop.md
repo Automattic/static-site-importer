@@ -841,9 +841,12 @@ its merge commit, so the next pass measures with the fix and can lift it.
 An unrelated loop tools change or an open fix as above lifts the halt only while its last pass is unmeasured. State lives
 in `<runs>/.supervisor.json`. Every report ends with the scoreboards' cost,
 for the site and for all listed sites: cumulative CPU and Cook hours, blockers
-removed, cost per removed blocker and Cook hours per merged fix. Reports go through `report.json`, whose step
-output carries a `notify` message that Homeboy delivers once to the given
-notification route, one message per decision:
+removed, cost per removed blocker and Cook hours per merged fix. Each ratio
+counts outcomes only in passes that report its cost. The note gives both the
+number of covered passes and the number of outcomes in those passes; a ratio
+with no covered outcomes is shown as `unknown`. Reports go through
+`report.json`, whose step output carries a `notify` message that Homeboy
+delivers once to the given notification route, one message per decision:
 
 ```sh
 homeboy workflow run lab/import-loop/supervise.json \
@@ -1324,7 +1327,12 @@ its merged fix (until then it is `awaiting_release`).
 reports what Cook effort turns into merged fixes, read from the scoreboards and
 confirm records the loop already writes:
 
-- `cook_hours_per_merged_fix` and `cooks_per_merged_fix`: the cost of a landed fix.
+- `cook_hours_per_merged_fix` and `cooks_per_merged_fix`: cost per unique merged
+  fix, counting only fixes in passes with known Cook hours or a recorded Cook
+  list, respectively. Older rows without a Cook-hours total can supply one
+  from complete Cook timings. `cost_coverage` reports the covered passes and
+  fixes for each ratio. With no covered fixes, the ratio is `null` in JSON and
+  `unknown` in text.
 - `cooks_without_pr_by_cause`: no-change, declined and infrastructure Cooks.
 - `repeated_no_change`: issues Cooked again after an attempt that changed nothing.
 - `reworked_prs` and `refuted_remeasures`: churn on pull requests that already exist.
