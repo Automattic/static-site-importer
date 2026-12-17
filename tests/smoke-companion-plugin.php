@@ -778,6 +778,19 @@ if ( is_array( $descriptor ) ) {
 	}
 	$assert( ! str_contains( $disclosure_output, 'open=' ), 'editable-render-leaves-closed-disclosure-closed', $disclosure_output );
 
+	// A closed native dialog must survive the boundary for the same reason:
+	// the browser hides it only while the <dialog> element is there. Without
+	// it, a closed media viewer's fixed-position thumbnail rail paints over
+	// the page beside the product information.
+	$dialog_markup = '<div class="source-gallery"><img src="https://example.test/a.jpg" width="200" height="200" alt=""><source-viewer class="source-viewer"><dialog class="source-viewer__dialog" aria-label="Media viewer"><div class="source-viewer__thumbs" style="position:fixed;right:0">thumbs</div></dialog></source-viewer></div>';
+	$dialog_output = $render_frontend( $render, array( 'content' => $dialog_markup ) );
+	foreach ( array( '<dialog class="source-viewer__dialog" aria-label="Media viewer">', '<div class="source-viewer__thumbs" style="position:fixed;right:0">thumbs</div>', '</dialog>', '<img src="https://example.test/a.jpg" width="200" height="200" alt="">' ) as $dialog_fragment ) {
+		$assert( str_contains( $dialog_output, $dialog_fragment ), 'editable-render-preserves-closed-dialog-wrapper', $dialog_output );
+	}
+	$assert( ! str_contains( $dialog_output, 'open' ), 'editable-render-leaves-closed-dialog-closed', $dialog_output );
+	$open_dialog_output = $render_frontend( $render, array( 'content' => '<dialog class="source-notice" open>Notice</dialog>' ) );
+	$assert( 1 === preg_match( '/<dialog class="source-notice" open(?:="open")?>Notice<\/dialog>/', $open_dialog_output ), 'editable-render-keeps-open-dialog-open', $open_dialog_output );
+
 	// A thematic break is flow content with its own box: its height and margins
 	// hold the content below it in place, so dropping it shifts the page up.
 	$rule_output = $render_frontend( $render, array( 'content' => '<div class="thread"><h2>Comments</h2><hr class="divider" data-hook="header-divider" onclick="x()"><div class="box">Write</div></div>' ) );
