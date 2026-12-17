@@ -401,7 +401,7 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
   const measurement = headPlan(finding, facts, prs, past, checkable);
   if (measurement.skipped.length) skippedHeads[item.signature] = measurement.skipped;
   if (item.status === 'tracked') item.open_pr = pr?.url || null;
-  evidence[item.signature] = { bases, measuredOwner, attribution };
+  evidence[item.signature] = { bases: facts.bases, measuredOwner: facts.measuredOwner, attribution: facts.bisect };
   return { ...context, finding, facts, item, pr, prs, checkable, measurement };
 }
 
