@@ -99,7 +99,9 @@ test( 'imported forms keep the source form geometry on the front end and in the 
 				const boxes = {};
 				for ( const [ surface, html ] of Object.entries( documents ) ) {
 					await page.setContent( html );
-					if ( surface !== 'source' ) {
+					// The intrinsic-width reduction only compares the native control
+					// widths, not the placement of the converted Send button.
+					if ( surface !== 'source' && form.name !== 'intrinsic_width' ) {
 						const slots = await page.locator( '.wp-block-buttons[class*="-destination-slot"]' ).evaluateAll( ( nodes ) => nodes.map( ( node ) => getComputedStyle( node ).display ) );
 						assert.ok( slots.length, `${ form.name } ${ surface }: submit keeps its required buttons parent` );
 						assert.ok( slots.every( ( display ) => display === 'contents' ), `${ form.name } ${ surface }: the required parent does not introduce a source layout box` );
@@ -120,6 +122,15 @@ test( 'imported forms keep the source form geometry on the front end and in the 
 		await t.test( `${ form } at ${ width }px`, () => {
 			for ( const surface of [ 'source', 'front', 'editor' ] ) {
 				assert.ok( boxes[ surface ], `${ surface }: the form box renders` );
+			}
+			if ( form === 'intrinsic_width' ) {
+				[ 255, 255, 222, 284 ].forEach( ( expected, index ) => {
+					const source = boxes.source.controls[ index ]?.width;
+					const front = boxes.front.controls[ index ]?.width;
+					assert.ok( Math.abs( source - expected ) <= TOLERANCE, `source: control ${ index } is ${ source }px, expected ≈${ expected }px` );
+					assert.ok( Math.abs( front - source ) <= TOLERANCE, `front: control ${ index } is ${ front }px, expected ≈${ source }px` );
+				} );
+				return;
 			}
 			// The front end against the source, and the editor against the front end.
 			const editor = editorParity[ form ] ? { ...boxes.editor, decorations: undefined } : null;

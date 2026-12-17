@@ -584,9 +584,22 @@ class Static_Site_Importer_Form_Seeder {
 
 	/** Normalize the producer form and release the controls the provider will map. */
 	private static function normalized_plan_state( array $form ): Static_Site_Importer_Form_Plan_State {
-		$state              = new Static_Site_Importer_Form_Plan_State();
-		$form               = Static_Site_Importer_Form_Presentation::normalize_unconditional_layout_variants( $form );
-		$controls           = isset( $form['controls'] ) && is_array( $form['controls'] ) ? $form['controls'] : array();
+		$state    = new Static_Site_Importer_Form_Plan_State();
+		$form     = Static_Site_Importer_Form_Presentation::normalize_unconditional_layout_variants( $form );
+		$controls = isset( $form['controls'] ) && is_array( $form['controls'] ) ? $form['controls'] : array();
+		foreach ( self::intrinsic_width_counts( $form, $controls ) as $index => $count ) {
+			$controls[ $index ]['intrinsic_width_count'] = $count;
+			$form                                        = self::with_control_styles(
+				$form,
+				$index,
+				// Native width depends on the control's font metrics. Release
+				// Jetpack's inherited size unless the source specified one.
+				static fn ( array $styles ): array => $styles + ( isset( $styles['font'] ) ? array( 'width' => 'auto' ) : array(
+					'width'     => 'auto',
+					'font_size' => 'revert',
+				) )
+			);
+		}
 		$form               = self::project_submit_style_into_presentation_graph( $form, $controls );
 		$state->textareas   = Static_Site_Importer_Form_Textarea_Rows::resolve_form( $form, $controls );
 		$form               = self::project_textarea_rows_into_presentation_graph( $form, $state->textareas );
@@ -596,6 +609,103 @@ class Static_Site_Importer_Form_Seeder {
 		$state->selector    = isset( $state->form['selector'] ) && is_scalar( $state->form['selector'] ) ? (string) $state->form['selector'] : '';
 		$state->source_path = isset( $state->form['source_path'] ) && is_scalar( $state->form['source_path'] ) ? (string) $state->form['source_path'] : '';
 		return $state;
+	}
+
+	/**
+	 * Recover native width attributes from the form's replacement anchor. Unlike
+	 * the diagnostic fallback HTML, the binding contains the complete markup.
+	 * Manifests without a matching binding can still use their fallback HTML.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
+	 * @return array<int,string> Attribute counts keyed by control index.
+	 */
+	private static function intrinsic_width_counts( array $form, array $controls ): array {
+		$source = self::intrinsic_width_source_controls( $form, $controls );
+		if ( null === $source ) {
+			return array();
+		}
+		$authored = array();
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
+			if ( isset( $row['control']['styles']['width'] ) ) {
+				$authored[ $row['index'] ] = true;
+			}
+		}
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( isset( $node['layout']['width'] ) && preg_match( '/^control-([0-9]+)$/D', $node['id'] ?? '', $match ) ) {
+				$authored[ (int) $match[1] ] = true;
+			}
+		}
+		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
+			if ( 'control' === ( $variant['role'] ?? null ) && isset( $variant['style_patch']['width'] ) ) {
+				$authored[ $variant['index'] ] = true;
+			}
+		}
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( isset( $variant['layout_patch']['width'] ) && preg_match( '/^control-([0-9]+)$/D', $variant['node'] ?? '', $match ) ) {
+				$authored[ (int) $match[1] ] = true;
+			}
+		}
+		$counts = array();
+		foreach ( $source as $index => $element ) {
+			if ( isset( $authored[ $index ] ) ) {
+				continue;
+			}
+			$control   = $controls[ $index ];
+			$tag       = $element->tagName;
+			$attribute = match ( true ) {
+				'textarea' === $tag => 'cols',
+				'input' === $tag && in_array( $control['type'] ?? 'text', array( 'text', 'email', 'password', 'search', 'tel', 'url' ), true ) => 'size',
+				default            => '',
+			};
+			if ( '' !== $attribute && preg_match( '/^0*([1-9][0-9]{0,8})$/D', trim( $element->getAttribute( $attribute ) ), $match ) ) {
+				$counts[ $index ] = $match[1];
+			}
+		}
+		return $counts;
+	}
+
+	/**
+	 * Pair the manifest with a single source form, never with a fragment whose
+	 * parsed control count or identity differs from the manifest.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
+	 * @return list<DOMElement>|null
+	 */
+	private static function intrinsic_width_source_controls( array $form, array $controls ): ?array {
+		if ( ! class_exists( 'DOMDocument' ) || empty( $controls ) ) {
+			return null;
+		}
+		$candidates = array();
+		foreach ( $form['bindings'] ?? array() as $binding ) {
+			if ( 'form' === ( $binding['role'] ?? null ) ) {
+				$candidates[] = $binding['search_block_markup'] ?? null;
+			}
+		}
+		$candidates[] = $form['html'] ?? null;
+		foreach ( $candidates as $html ) {
+			if ( ! is_string( $html ) || ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
+				continue;
+			}
+			$document = new DOMDocument();
+			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath  = new DOMXPath( $document );
+			$source = $xpath->query( '//form[count(//form) = 1]//*[self::input or self::textarea or self::button or self::select]' );
+			if ( false === $source || count( $controls ) !== $source->length ) {
+				continue;
+			}
+			$matched = array();
+			foreach ( $source as $index => $element ) {
+				$control = $controls[ $index ] ?? array();
+				if ( ! $element instanceof DOMElement || ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
+					continue 2;
+				}
+				$matched[] = $element;
+			}
+			return $matched;
+		}
+		return null;
 	}
 
 	/** Resolve layout scope, presentation sources, radio groups, linked choices and submit defaults. */

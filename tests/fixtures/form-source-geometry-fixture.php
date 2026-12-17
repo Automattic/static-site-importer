@@ -166,6 +166,19 @@ namespace {
 			'',
 			false,
 		),
+		// Pin the font metrics, not the width, for Chromium across platforms.
+		'intrinsic_width'  => array(
+			'input[type=text],textarea{font-family:"Courier New",monospace;font-size:12.5px}',
+			'<form name="contact-form"><p></p>Name<br><input class="contact-form-name" id="ContactForm1_contact-form-name" name="name" size="30" type="text">'
+				. '<p></p>Email <span style="font-weight:bolder">*</span><br><input class="contact-form-email" id="ContactForm1_contact-form-email" name="email" size="30" type="text">'
+				. '<p></p>Message <span style="font-weight:bolder">*</span><br><textarea class="contact-form-email-message" id="ContactForm1_contact-form-email-message" name="email-message" cols="25" rows="5"></textarea>'
+				. '<p></p>Subject<br><input name="subject" size="30" type="text" style="width:100%;box-sizing:border-box">'
+				// Reproduce the bounded fallback preview cutting through a control tag.
+				. '<p></p><input class="contact-form-button contact-form-button-submit" id="ContactForm1_contact-form-submit" type="button" value="Send" data-capture-detail="' . str_repeat( 'x', 2000 ) . '">'
+				. '<p></p><div style="text-align:center;max-width:222px;width:100%"><p class="contact-form-error-message"></p><p class="contact-form-success-message"></p></div></form>',
+			'<div style="width:284px;padding:0 16px">',
+			false,
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.
@@ -186,7 +199,15 @@ namespace {
 		$source   = '<style>' . $base . $css . '</style><main>' . $wrap . $form_html . $close . '</main>';
 		$compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'contact.html', 'files' => array( 'contact.html' => $source ) ) )->toArray();
 		$fallback = $compiled['fallbacks'][0] ?? array();
-		$valid    = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
+		if ( 'intrinsic_width' === $name ) {
+			// Use the provider manifest, including its canonical replacement anchor,
+			// rather than treating the diagnostic fallback as the manifest itself.
+			$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $compiled['source_reports']['wordpress_site_plan'], array() );
+			$provider  = current( $lifecycle['entities'] ?? array() );
+			$valid     = $provider['manifest'] ?? array();
+		} else {
+			$valid = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
+		}
 		$row      = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
 		if ( 'mapped' !== ( $row['status'] ?? null ) ) {
 			fwrite( STDERR, "source form {$name} did not map: " . wp_json_encode( array( 'status' => $row['status'] ?? null, 'reason' => $row['reason'] ?? null, 'losses' => $row['form_receipt_unaccepted_losses'] ?? null ) ) . "\n" );
