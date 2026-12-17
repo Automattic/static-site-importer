@@ -393,7 +393,7 @@ Product Cooks use acceptance as a `repro` gate: it fails on the Cook base and
 must pass on the candidate. This includes reworks, because Homeboy checks the
 PR's base, not its refuted head, before dispatch. Only a finding that did not
 reproduce on a fresh base capture and has no refuted head uses `verify` for
-acceptance. The tools lane keeps its separate gate.
+acceptance. The tools lane uses its own repro gate.
 
 A refutation carries forward to later passes (`previousRefutations` in
 `triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
@@ -1006,8 +1006,10 @@ page. A result whose rows are all WooCommerce-assigned pages (`status:
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
-Cook's verify gate and the confirm step run `gates/tools.mjs` on the pass's
-existing served import. Cook's gate first runs Static Site Importer's
+Cook's repro gate and the confirm step run `gates/tools.mjs` on the pass's
+existing served import. The repro gate must fail on the unchanged base, where
+the target is still unmeasured or its measurement is unchanged, and pass on
+the candidate. Cook's gate first runs Static Site Importer's
 `contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
 on the candidate. They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and

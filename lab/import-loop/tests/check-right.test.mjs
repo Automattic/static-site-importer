@@ -4,7 +4,7 @@
 // finding to its owner issue (or a named issue) for that site.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -115,6 +115,59 @@ esac
   assert.deepEqual(evidence[signature], {
     bases, measuredOwner, attribution: { repo, commit, note: `The import-loop bisect reproduced the regression at ${pr} (\`${commit}\`).` },
   });
+});
+
+test('triage queues the tools-lane Cook gate as repro, not verify', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-tools-cook-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const signature = '123456abcdef';
+  const commit = 'a'.repeat(40);
+  const issue = { ...toolsIssue(), body: `Loop signature: \`${signature}\``, author: { login: 'loop-bot' } };
+  fs.writeFileSync(path.join(root, 'gh'), `#!/bin/sh
+case "$1 $2" in
+  'api --hostname') echo loop-bot ;;
+  'api repos/'*) echo ${commit} ;;
+  'search issues') printf '%s\\n' '${JSON.stringify([issue])}' ;;
+  'issue view') echo '{"comments":[]}' ;;
+  'pr list') echo '[]' ;;
+  *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+
+  const capture = path.join(root, new URL(site).hostname);
+  const work = path.join(root, 'work');
+  const engine = path.join(root, 'clones', 'blocks-engine');
+  const client = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
+  for (const dir of [capture, path.join(work, `engine-${commit}`, 'php-transformer'), engine,
+    ...[TOOLS_LANE.repo, client.owner_repo].map((repo) => path.join(root, 'clones', repos[repo].github.split('/')[1], '.git')),
+    path.join(root, 'static-site-importer')]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation-agent', version: '0.49.4' } }));
+  const plugin = 'static-site-importer/static-site-importer.php';
+  fs.writeFileSync(path.join(root, plugin), '<?php\n/**\n * Version: 1.2.3\n */\n');
+  const zip = path.join(root, 'release.zip');
+  execFileSync('zip', ['-q', zip, plugin], { cwd: root });
+  const findings = path.join(root, 'findings.json');
+  fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
+    signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
+    owner_repo: TOOLS_LANE.repo, severity: 'blocker', measured: false, occurrences: [{ evidence: {} }],
+  }] }));
+  const corpus = path.join(root, 'corpus.json');
+  fs.writeFileSync(corpus, '[]');
+
+  // Replay omits gate commands; use the regular dry-run path to inspect dispatch.
+  const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+    '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+    '--corpus', corpus, '--iteration', '1', '--work', work], {
+    encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+  });
+  assert.equal(run.status, 0, run.stderr || run.error?.message);
+  const { cook_items: items } = JSON.parse(run.stdout);
+  assert.equal(items.length, 1);
+  const [item] = items;
+  assert.equal(item.lane, 'tools');
+  assert.equal(item.repro.length, 1);
+  assert.match(item.repro[0], /node "\$IMPORT_LOOP_TOOLS_GATE" --candidate \./);
+  assert.deepEqual(item.verify, []);
 });
 
 // The reroute effect against a fake gh.

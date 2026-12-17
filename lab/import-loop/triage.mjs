@@ -165,7 +165,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   if (action.intermittent) item.intermittent = true;
   const repo = repos[item.repo];
   const prompt = path.join(args.work, `${item.signature}.prompt.md`);
-  const verifyOnly = tools || action.gate === 'verify';
+  const verifyOnly = action.gate === 'verify';
   const request = { signature: item.signature, repo: item.repo, lane: item.lane || 'product', placement: tools ? 'local' : args['cook-placement'] || 'auto', issue_url: item.issue_url, task_url: action.task || item.issue_url, prompt: `@${prompt}` };
   if (replay) { cook_items.push(request); return; }
   // A structural editability Cook gets a target: the most repeated
@@ -240,12 +240,12 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
     '- The root cause is fixed in the owning code path, not special-cased for the reduced page.',
     ...(tools && measuredTarget(item) ? [
       `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. This finding is measured, and it was rerouted here because the check measures it wrongly: show that the check is wrong and fix the measurement, not the import.`,
-      '- The tools verify gate re-evaluates the existing served pass (no re-import) with your tools. It passes only when that re-evaluation changes or removes this finding (fewer occurrences, less excess, or gone) and leaves every other finding and coverage entry unchanged, and the frozen corpus imports compare the same under base and candidate checks. Say in your summary which evidence shows the old measurement was wrong and what the corrected check reports.',
+      '- The tools repro gate re-evaluates the existing served pass (no re-import) with your tools. It passes only when that re-evaluation changes or removes this finding (fewer occurrences, less excess, or gone) and leaves every other finding and coverage entry unchanged, and the frozen corpus imports compare the same under base and candidate checks. Say in your summary which evidence shows the old measurement was wrong and what the corrected check reports.',
       ...toolsChoices(repos),
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
     ] : tools ? [
       `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. Fix the check so it can measure; do not suppress the finding. A genuinely inapplicable check must record the structural reason in coverage.`,
-      '- The tools verify gate rechecks the existing served pass (no re-import) and compares base and candidate checks on each frozen corpus import.',
+      '- The tools repro gate rechecks the existing served pass (no re-import) and compares base and candidate checks on each frozen corpus import.',
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
     ] : checkable ? [
       '- The defect is gone from every cell below on a whole import of the captured site with your change. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
@@ -281,8 +281,8 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   if (item.intermittent && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${UNREPRODUCED_NOTE}\nPass ${args.iteration} on ${result.url} did not reproduce on a fresh base capture: the last Cook's acceptance gate passed on base. The finding is intermittent; a Cook fixes it with a deterministic regression test, with acceptance as its verify gate. This counts toward the issue's Cook cap.\n\n${disclosure}`);
   if (item.design && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${DESIGN_NOTICE}\n${designScope({ site: result.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} on ${result.url}: ${action.reason}. The next Cook decides this finding's scope on this site from their reports (narrow, change approach, accept it as correct output, or reroute it to the repository the defect originates in) and acts on it.\n\n${disclosure}`);
   // Homeboy checks gates on the Cook base, not on the refuted PR head.
-  // For a non-intermittent finding, acceptance must fail on base and pass
-  // on the candidate, even when reworking a PR. The tools gate is separate.
+  // Both the tools gate and non-intermittent acceptance must fail on base
+  // and pass on the candidate, even when reworking a PR.
   const { repro, pixel_evidence, ...cook } = gate;
   cook_items.push({ ...request, gate_env: [], ...cook, repro: verifyOnly ? [] : [repro], verify: verifyOnly ? [repro] : [] });
 }
