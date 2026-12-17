@@ -21,6 +21,7 @@ foreach ( array(
 	'Static_Site_Importer_Compiler_Diagnostic_Normalizer' => 'class-static-site-importer-compiler-diagnostic-normalizer.php',
 	'Static_Site_Importer_Report_Diagnostics'             => 'class-static-site-importer-report-diagnostics.php',
 	'Static_Site_Importer_Interaction_Inventory'          => 'class-static-site-importer-interaction-inventory.php',
+	'Static_Site_Importer_Unrendered_Landmarks'           => 'class-static-site-importer-unrendered-landmarks.php',
 	'Static_Site_Importer_Stylesheet_Diagnostics'         => 'class-static-site-importer-stylesheet-diagnostics.php',
 	'Static_Site_Importer_Companion_Plugin'               => 'class-static-site-importer-companion-plugin.php',
 	'Static_Site_Importer_Build_Provenance'               => 'class-static-site-importer-build-provenance.php',
@@ -247,6 +248,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan );
 		$args['captured_interaction_diagnostics']      = $interaction_inventory['diagnostics'];
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
+		$args['unrendered_landmarks']                  = Static_Site_Importer_Unrendered_Landmarks::from_artifact( $artifact, $payload_reader );
 		$args['runtime_features']                      = self::declared_runtime_features( $plan );
 		$companion_payload                             = null;
 		$gutenberg_gaps                                = is_array( $compiled['gutenberg_gaps'] ?? null ) ? $compiled['gutenberg_gaps'] : array();
