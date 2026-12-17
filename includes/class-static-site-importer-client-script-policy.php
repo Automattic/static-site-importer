@@ -383,9 +383,10 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	private static function filter_html( string $html, string $path, bool $preserve, Static_Site_Importer_Client_Script_Policy_Report $report ): string {
-		$html = self::replace_scripts(
+		$empty_ids = null;
+		$html      = self::replace_scripts(
 			$html,
-			static function ( array $matches ) use ( $path, $preserve, $report ): string {
+			static function ( array $matches ) use ( $html, &$empty_ids, $path, $preserve, $report ): string {
 				$attributes = $matches[1];
 				$source     = self::attribute( $attributes, 'src' );
 				$type       = strtolower( trim( (string) self::attribute( $attributes, 'type' ) ) );
@@ -406,6 +407,19 @@ class Static_Site_Importer_Client_Script_Policy {
 					$row['class'] = 'device_selection';
 					self::record( $report, 'preserved', $row );
 					return $matches[0];
+				}
+				// An element left empty in the source that a dropped inline script names imports empty.
+				if ( null === $source && 'data' !== $row['class'] ) {
+					$empty_ids ??= self::empty_element_ids( $html );
+					$targets     = array();
+					foreach ( $empty_ids as $id ) {
+						if ( 1 === preg_match( '/([\'"`])' . $id . '\1|#' . $id . '(?![\w-])/', $matches[2] ) ) {
+							$targets[] = '#' . $id;
+						}
+					}
+					if ( array() !== $targets ) {
+						$row['content_targets'] = $targets;
+					}
 				}
 				self::record( $report, 'data' === $row['class'] ? 'quarantined' : 'dropped', $row );
 				return '';
@@ -712,6 +726,29 @@ class Static_Site_Importer_Client_Script_Policy {
 			return $matches[2];
 		}
 		return isset( $matches[3] ) ? $matches[3] : '';
+	}
+
+	/**
+	 * Ids of body elements with no child element, no text and no `src`, other than form fields.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function empty_element_ids( string $html ): array {
+		$dom      = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$dom->loadHTML( $html, LIBXML_NONET );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$nodes = ( new DOMXPath( $dom ) )->query( '//body//*[@id][not(*)][not(@src)][not(self::input or self::textarea)][normalize-space() = ""]' );
+		$ids   = array();
+		foreach ( false === $nodes ? array() : $nodes as $node ) {
+			$id = $node instanceof DOMElement ? $node->getAttribute( 'id' ) : '';
+			// Only plain ids: they are safe in a regex and in the report message.
+			if ( 1 === preg_match( '/^[\w-]+$/', $id ) ) {
+				$ids[] = $id;
+			}
+		}
+		return $ids;
 	}
 
 	private static function script_class( ?string $source, string $type, string $content ): string {

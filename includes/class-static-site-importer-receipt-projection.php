@@ -18,6 +18,9 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Compiler_Diagnostic_Normalizer' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-compiler-diagnostic-normalizer.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy_Report' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-client-script-policy-report.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Route_Head_Metadata' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-route-head-metadata.php';
 }
@@ -103,6 +106,10 @@ class Static_Site_Importer_Receipt_Projection {
 				$diagnostics,
 				array_values( array_filter( $args['captured_interaction_diagnostics'], 'is_array' ) )
 			);
+		}
+		// Derived from the stored report, so precompiled and composed runs that reuse it report the same findings.
+		if ( is_array( $args['client_script_policy_report'] ?? null ) ) {
+			$diagnostics = array_merge( $diagnostics, Static_Site_Importer_Client_Script_Policy_Report::content_loss_findings( $args['client_script_policy_report'] ) );
 		}
 		if ( is_array( $args['source_metadata']['intake_findings'] ?? null ) ) {
 			$diagnostics = array_merge(
