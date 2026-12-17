@@ -270,8 +270,8 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					$destinations[] = array(
 						'part'       => 'field_wrapper_item',
 						'role'       => 'control',
-						// The provider renders the control's class on the wrapper with a `-wrap` suffix.
-						'selector'   => '.' . $scope . ' .' . $control_class . '-wrap',
+						// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
+						'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
 						'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
 						'resets'     => array( 'width' => 'auto' ),
 					);
@@ -564,12 +564,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			'checkbox_layout'           => array( 'retarget' => array( '-wrap .contact-form__checkbox-wrap', ' > .wp-block-jetpack-option' ) ),
 			'sibling_stacked'           => array( 'placeholder' => $placeholder ),
 			'control_container'         => array(),
-			// The editor field block is `display: contents`, so its control is
-			// the item of the source container there, and keeps its own width.
-			'field_wrapper_item'        => array(
-				'retarget'     => array( '-wrap', '' ),
-				'unset_resets' => array( 'width' ),
-			),
+			// The editor field block is the item of the source container there,
+			// as the front-end field wrapper is.
+			'field_wrapper_item'        => array( 'retarget' => array( '-wrap', '' ) ),
 			// The editor option block carries the control hook on its wrapper,
 			// around the native checkbox. Jetpack's editor nudges that checkbox
 			// down (`translateY(0.15em)`), which its front end does only for

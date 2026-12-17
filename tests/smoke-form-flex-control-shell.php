@@ -32,7 +32,7 @@ preg_match_all( '/(?:^|;)width:([^;]+)/', implode( ';', $hook_rules[1] ), $every
 $checks = array(
 	'form maps without losses' => 'mapped' === $row['status'] && empty( $row['mapping_decision']['losses'] ),
 	'provider shell wraps the control' => '' !== $hook && str_contains( $rendered, $hook . '-wrap' ),
-	'shell carries source field class for flex growth' => str_contains( $rendered, 'field-wrap' ) && str_contains( $rule( $hook . '-wrap' ), 'flex:1' ),
+	'shell carries source field class for flex growth' => str_contains( $rendered, 'field-wrap' ) && str_contains( $rule( str_replace( '__control-', '__field-', $hook ) . '-wrap' ), 'flex:1' ),
 	'control fills the shell instead of intrinsic width' => '100%' === end( $widths[1] ),
 	'responsive patch keeps the control filling the shell' => count( $every_width[1] ) > 1 && array( '100%' ) === array_values( array_unique( $every_width[1] ) ),
 	'overlay is admitted' => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $row['provider_layout_overlay_css'] ),
