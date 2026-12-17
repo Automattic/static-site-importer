@@ -1,7 +1,8 @@
 // What an editor gets: every imported page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
-// className and anchor, and whether the editor validated it, plus the wrapper
-// tags and attribute names a generated block keeps (see shape.mjs). An invalid
+// className and anchor (and an authored-input's control `inputType`), and
+// whether the editor validated it, plus the wrapper tags and attribute names a
+// generated block keeps (see shape.mjs). An invalid
 // block shows "This block contains unexpected or invalid content" and cannot
 // be edited until recovered.
 //
@@ -96,8 +97,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const blocks = await page.evaluate(() => {
         const all = [];
         const walk = (list, depth, parent) => list.forEach((b) => {
-          const { className, anchor } = b.attributes || {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          const { className, anchor, type } = b.attributes || {};
+          // An authored-input's control type decides whether core could hold it (checks.mjs).
+          const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
