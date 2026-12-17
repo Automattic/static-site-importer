@@ -4,6 +4,7 @@
 // finding to its owner issue (or a named issue) for that site.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,6 +76,45 @@ test('check-right is read only on a tools record, and a design round elsewhere d
   // A design round's Cook from another site does not count.
   const other = cookHistory([at('01', `${DESIGN_NOTICE}\n${designScope({ site: 'https://b.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`), toolsCook(checkRightNote, 'wf-a-cook-i1-n0-a1')], site);
   assert.equal(other.rerouted, undefined);
+});
+
+test('triage dry-run writes measured owner and bisect attribution for a blocker', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-evidence-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Replay a retained pass so the CLI can run without Studio or live GitHub.
+  fs.writeFileSync(path.join(root, 'gh'), `#!/bin/sh
+case "$1 $2" in
+  'api --hostname') echo loop-bot ;;
+  'issue view') echo '{"comments":[]}' ;;
+  'pr list') echo '[]' ;;
+  *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const fixture = (name, data) => {
+    const file = path.join(root, `${name}.json`);
+    fs.writeFileSync(file, JSON.stringify(data));
+    return file;
+  };
+  const repo = 'static-site-importer';
+  const commit = 'a'.repeat(40);
+  const pr = `https://github.com/Automattic/${repo}/pull/123`;
+  const bases = { 'blocks-engine': 'b'.repeat(40), [repo]: commit };
+  const { signature, owner_repo: measuredOwner } = finding;
+  const findings = fixture('findings', { url: site, findings: [{ ...finding, severity: 'blocker', evidence: { measured_owner: measuredOwner } }] });
+  const retained = fixture('retained', {
+    trunk: bases['blocks-engine'], bases, reimport: { capture: root, studio: null },
+    tracked: [{ signature, status: 'tracked', repo: measuredOwner, issue_url: ownerUrl, number: owner.number, cells: finding.occurrences }],
+  });
+  const bisect = fixture('bisect', { status: 'complete', repo, culprit: { commit, pr }, signatures: [{ signature, before: 0 }], after: { [signature]: 1 } });
+  const work = path.join(root, 'work');
+  const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--replay-triage', retained, '--findings', findings, '--bisect', bisect, '--iteration', '1', '--work', work], {
+    encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root },
+  });
+  assert.equal(run.status, 0, run.stderr || run.error?.message);
+  const evidence = JSON.parse(fs.readFileSync(path.join(work, 'decision-evidence.json'), 'utf8'));
+  assert.deepEqual(evidence[signature], {
+    bases, measuredOwner, attribution: { repo, commit, note: `The import-loop bisect reproduced the regression at ${pr} (\`${commit}\`).` },
+  });
 });
 
 // The reroute effect against a fake gh.
