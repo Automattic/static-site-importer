@@ -148,6 +148,15 @@ node lab/reduce-finding.mjs --input /tmp/loop/example-source/example.com/website
 
 The output directory holds `source.html` (the reduced page), `reduction.json` (counts, budget use and a failure signature) and `fixture.json`, a `blocks-engine/php-transformer/visual-parity-fixture/v1` fixture with 390 px and 1440 px viewports. Pass `--target-command '<cmd {source}>'` to write the transformer's WordPress render to `target.html`; without it the target is a placeholder (`metadata.target_status: "placeholder"`). The signature digests stage, check, blocks and structural features (tags, CSS property names, at-rules, selector features, value functions) and ignores names, text and literal values. Predicates can also be functions: `reportPredicate`, `editabilityPredicate` (Blocks Engine editability metrics such as `raw_html_block_count` or `max_nesting_depth`) and `visualParityPredicate` (visual parity report `reason_code`).
 
+Triage reduces new findings in a bounded pool and applies issue actions in finding order, regardless of which reduction finishes first. The default uses the smaller of the available CPU count (`os.availableParallelism()`) and one slot per 4 GiB of free memory (`os.freemem()`), with a minimum of one slot. By default triage reserves two candidate slots per reduction on hosts with at least four slots, otherwise one. If fewer findings are queued than there are reduction workers, triage can use the spare capacity for a second candidate. Standalone reducer runs use up to four slots.
+
+| Environment variable | Override |
+| --- | --- |
+| `IMPORT_LOOP_REDUCTION_CONCURRENCY` | Maximum findings reduced at a time. |
+| `REDUCE_FINDING_CANDIDATE_CONCURRENCY` | Maximum parallel ddmin candidates per reduction; also applies to standalone reducer runs. |
+
+Set either override to a positive integer (`1` makes that pool serial). When overriding pool sizes, keep their product within the host's capacity. Candidate results are considered in serial order, so with a repeatable predicate and enough budget to finish, concurrent ddmin keeps the same page as serial. Speculative tests count toward `--max-calls`, and `--timeout-ms` stops new calls from starting rather than interrupting in-flight calls, so budget- or deadline-limited runs may stop at different pages. Triage supplies the finding's check as `--finding-check`; this labels the fixture signature without changing the loop signature used for issue dedupe.
+
 A check with no predicate yet cannot be reduced automatically; write the predicate first.
 
 ## 6. File the issue

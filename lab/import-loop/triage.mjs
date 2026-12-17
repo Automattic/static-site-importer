@@ -302,7 +302,7 @@ function awaitingReleaseRecord(finding, issue, pending) {
   log(finding.signature, `awaiting release of ${pending.pr} (\`${pending.merge_commit.slice(0, 12)}\` not in ${pending.repo} base \`${pending.base.slice(0, 12)}\`)`);
   return { ...trackRecord(finding, issue), awaiting_release: pending };
 }
-const recordEffects = { track: trackRecord, reopen: reopenRecord, file: reduceAndFile, reroute, awaiting_release: awaitingReleaseRecord };
+const recordEffects = { track: trackRecord, reopen: reopenRecord, reroute, awaiting_release: awaitingReleaseRecord };
 const actionEffects = {
   cook: queueCook,
   tools_cook: queueCook,
@@ -370,8 +370,13 @@ function prepare(finding) {
   facts.history = initial.history;
   const route = destination(finding, facts);
   const owned = { ...finding, owner_repo: route.repo };
-  const entry = replay ? (saved || { status: 'untracked', reason: 'no retained measurement' })
-    : unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
+  const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
+    : route.record === 'file' ? owned
+      : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
+  return { finding, facts, owned, route, selected, initial, pullRequestsFor, record };
+}
+
+async function finish({ finding, facts, owned, route, selected, initial, pullRequestsFor }, entry) {
   // A reroute that tracks an existing issue (named by the decision, or filed
   // this pass for the same cause) reads that issue's pull requests and history.
   const recordIssue = !route.reroute ? route.issue
@@ -385,7 +390,7 @@ function prepare(finding) {
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
   if (!replay && item.status === 'tracked') {
     item.site = siteFinding(owned);
-    item.cells = acceptanceCells(owned);
+    item.cells = await acceptanceCells(owned);
     if (!item.cells.length && !item.site) Object.assign(item, { status: 'untracked', reason: `predicate gap: the import shows ${finding.check} but the predicate does not reproduce it at the measured engine SHA on any cell` });
   }
   facts.predicateGap = item.status !== 'tracked';
@@ -423,7 +428,10 @@ async function measureHead(context) {
   Object.assign(context, { health, refuted, collateral, trunkConflict, conflicting, corpusRegressed });
 }
 
-const contexts = blockers.map(prepare);
+const plans = blockers.map(prepare);
+const entries = await reduceAndFile(plans.map(({ record }) => record));
+const contexts = [];
+for (const [index, plan] of plans.entries()) contexts.push(await finish(plan, entries[index]));
 tracked.push(...contexts.filter(({ item }) => item.status === 'tracked').map(({ item }) => item));
 untracked.push(...contexts.filter(({ item }) => item.status !== 'tracked').map(({ item }) => item));
 if (!replay) {
