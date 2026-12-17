@@ -29,14 +29,16 @@ Every imported route serves its captured source `<title>` verbatim. The generate
 route runtime (`Static_Site_Importer_Post_Source_Route_Runtime`, shipped in the
 generated theme or companion plugin) filters `pre_get_document_title`: a route
 backed by an imported post reads `document_title` from that post's provenance,
-and a native archive route (term, author or date archive), which no post owns,
-reads the title persisted for its served path in the
-`static_site_importer_route_document_titles` option. A route without a captured
-title keeps core's composed title. The generated theme installs no source-head
-replay. SSI's fallback
-head projection reads current native post title, excerpt, permalink and thumbnail,
-never source provenance, and steps aside for existing SEO emitters. It is plugin
-code, not a second copy embedded in every theme. Deactivating SSI leaves all
+and archive and search views look up the home-relative request path (for
+example, `/2026/12`, with no trailing slash or query string) in the
+`static_site_importer_route_document_titles` option. Declared archive paths and
+term aliases take precedence over paths derived from captured documents, so a
+capture can supply a title even when core serves the route without an importer
+rewrite. A route without a captured title keeps core's composed title. The
+generated theme installs no source-head replay. SSI's fallback head projection
+reads current native post title, excerpt, permalink and thumbnail, never source
+provenance, and steps aside for existing SEO emitters. It is plugin code, not a
+second copy embedded in every theme. Deactivating SSI leaves all
 native fields intact; core alone does not emit social metadata.
 
 Site identity keeps its existing option owners (`blogname`, `blogdescription`,

@@ -2341,22 +2341,21 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	}
 
 	/**
-	 * Persist the captured source document title of each native archive route
-	 * (term, author and date archives), which no imported post owns, keyed by
-	 * the path WordPress serves it at. Imported posts keep theirs in provenance.
-	 * The plan's archives replace the importer-owned option on every import.
+	 * Persist captured titles by public path for archive and search requests.
+	 * Native archive declarations also map titles to the paths they serve.
+	 * Imported posts keep their own titles in provenance.
 	 */
 	public static function serve_route_document_titles( array &$state ): bool {
 		$evidence = is_array( $state['args']['native_site_identity_evidence']['route_titles'] ?? null ) ? $state['args']['native_site_identity_evidence']['route_titles'] : array();
 		$sources  = array();
-		$dates    = (array) get_option( 'static_site_importer_date_archive_routes', array() );
 		foreach ( array() !== $evidence ? array( 'taxonomy_entities', 'author_entities', 'date_archives' ) : array() as $kind ) {
 			foreach ( is_array( $state['plan'][ $kind ] ?? null ) ? $state['plan'][ $kind ] : array() as $entity ) {
 				$archive = is_array( $entity['archive'] ?? null ) ? $entity['archive'] : array();
 				$route   = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( (string) ( $archive['source_route'] ?? '' ) );
 				$title   = $evidence[ Static_Site_Importer_Site_Identity::normalize_route_path( (string) ( $archive['source_path'] ?? '' ) ) ] ?? '';
-				// Only date archive routes accepted at write time are served.
-				if ( '' !== $route && is_string( $title ) && '' !== $title && ( 'date_archives' !== $kind || isset( $dates[ $route ] ) ) ) {
+				// Title ownership does not require owning the rewrite: core can
+				// already serve the declared path as an archive.
+				if ( '' !== $route && is_string( $title ) && '' !== $title ) {
 					$sources[ $route ] = $title;
 				}
 			}
@@ -2386,6 +2385,18 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 		}
 		$titles = $served + $sources;
+		// WordPress can serve a captured path as a query without a plan-owned
+		// rewrite. Keep its title, but prefer explicit archive mappings above.
+		$mapped = array_fill_keys( array_map( 'rawurldecode', array_keys( $titles ) ), true );
+		foreach ( $evidence as $source_path => $title ) {
+			$path    = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . Static_Site_Importer_Source_Route::public_source_route( (string) $source_path ) );
+			$decoded = rawurldecode( $path );
+			// The entrypoint is not evidence for query-string searches at '/'.
+			if ( '/' !== $decoded && ! isset( $mapped[ $decoded ] ) && is_string( $title ) && '' !== $title ) {
+				$titles[ $path ]    = $title;
+				$mapped[ $decoded ] = true;
+			}
+		}
 		ksort( $titles );
 		$before = get_option( 'static_site_importer_route_document_titles', array() );
 		if ( $titles === $before ) {
