@@ -120,6 +120,17 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			),
 			array_intersect_key( $source, array_flip( array( 'aspectRatio', 'scale' ) ) )
 		);
+		// Woo's image takes the same native size the compiled image had; without
+		// it Woo's `height:auto` lets the image overflow a sized source frame.
+		foreach ( array( 'width', 'height' ) as $dimension ) {
+			$value = $source[ $dimension ] ?? null;
+			if ( is_int( $value ) || is_float( $value ) ) {
+				$value = $value . 'px';
+			}
+			if ( is_string( $value ) && '' !== $value ) {
+				$attrs[ $dimension ] = $value;
+			}
+		}
 		// Native image attributes normally carry the compiled crop. Also admit
 		// inline evidence from the image or linked wrapper before it is removed.
 		$tags = new WP_HTML_Tag_Processor( $node['innerHTML'] ?? '' );
