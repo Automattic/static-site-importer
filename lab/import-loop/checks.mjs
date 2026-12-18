@@ -24,6 +24,7 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, rethrowMissingBrowser } from './playwright.mjs';
 import { startSite, stopSite } from './studio.mjs';
+import { compareScope, inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
@@ -588,55 +589,6 @@ async function measureImport(args) {
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
-  // Compare writes artifacts into the capture: never mutate a gate input or
-  // reuse stale evidence from another run. The same pinned release checks both.
-  const capture = path.join(args.out, 'parity-capture');
-  fs.rmSync(capture, { recursive: true, force: true });
-  fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
-  // A client candidate (gates/client-candidate.sh) compares with its own package.
-  const clientPackage = process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith;
-  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
-  fs.rmSync(reportPath, { force: true });
-  let compareCommand = command;
-  if (scope) {
-    const scopeFile = path.resolve(args.out, 'check-scope.json');
-    fs.writeFileSync(scopeFile, JSON.stringify(scope));
-    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
-  }
-  timings.setup = Date.now() - mark; mark = Date.now();
-  const run = spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
-  const compareLog = path.join(args.out, 'compare.log');
-  fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
-  const compared = compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark });
-  const parity = compared.parity;
-  assertClientBrowser(run, parity, compareLog);
-  installChromium();
-  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
-  // The reference compare scored against is the copy's: a capture that
-  // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
-  // that, by compare's first run in the copy.
-  // A cell whose frozen reference drifted from the exported page compares the
-  // import with a page it was not given: its pixel scores measure the capture,
-  // which this drift finding owns, not the materializer.
-  const drift = referenceDrift(capture, args.url);
-  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
-  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
-  const unexported = unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(readReceipt(captureRoot)).map(({ url }) => url));
-  if (parity && !unexported.length) measuredCheck('capture_route_unexported');
-  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
-  // A capture freezes reference evidence for a sample of its routes (the
-  // capture's --reference-sample; default 1, the homepage, as Studio
-  // captures). An unsampled route has no reference, so its cells are never
-  // measured: each is a blocker, never inferred from the sampled ones. A
-  // sampled route without scores fails too.
-  const measured = visualCells(capture, routes, parity, args.url);
-  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
-  for (const { route, width } of measured.unsampled) {
-    if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
-  }
-
-  if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
-  timings.visual_parity = Date.now() - mark; mark = Date.now();
   let sourceRoutes = new Map();
   const reportImported = (finding) => report({ ...finding, source_route: sourceRoutes.get(finding.route) ?? finding.route });
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
@@ -670,6 +622,73 @@ async function measureImport(args) {
 
   timings.import_report = Date.now() - mark; mark = Date.now();
   const importedRoutes = new Map([...sourceRoutes].map(([route, sourceRoute]) => [sourceRoute, route]));
+  // What the site serves per route (changed-routes.mjs), recorded so a later
+  // acceptance against this evaluation compares only the routes that changed.
+  // Acceptance (`inherit`, the base evaluation) compares only those routes
+  // and inherits the others' compare cells from the base.
+  if (args.inherit && scope) throw new Error('evaluate_argument_conflict: inherit with check-scope');
+  const compareScoped = args.inherit ? await compareScope(args.inherit, args['wp-url'], routes, importedRoutes) : null;
+  const servedDigests = compareScoped ? compareScoped.digests : await routeDigests(args['wp-url'], routes, importedRoutes);
+  const inherited = new Set(compareScoped?.mode === 'changed' ? compareScoped.inherit : []);
+  const compareRoutes = routes.filter((route) => !inherited.has(route));
+  timings.served_digests = Date.now() - mark; mark = Date.now();
+
+  // Compare writes artifacts into the capture: never mutate a gate input or
+  // reuse stale evidence from another run. The same pinned release checks both.
+  const capture = path.join(args.out, 'parity-capture');
+  fs.rmSync(capture, { recursive: true, force: true });
+  fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
+  // A client candidate (gates/client-candidate.sh) compares with its own package.
+  const clientPackage = process.env.IMPORT_LOOP_CLIENT_PACKAGE || capturedWith;
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
+  fs.rmSync(reportPath, { force: true });
+  let compareCommand = command;
+  if (scope) {
+    const scopeFile = path.resolve(args.out, 'check-scope.json');
+    fs.writeFileSync(scopeFile, JSON.stringify(scope));
+    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
+  } else if (inherited.size) {
+    // DLA's frozen compare takes an explicit route list (bisect-compare.mjs).
+    const routesFile = path.resolve(args.out, 'compare-routes.json');
+    fs.writeFileSync(routesFile, JSON.stringify({ routes: compareRoutes }));
+    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], routesFile);
+  }
+  timings.setup = Date.now() - mark; mark = Date.now();
+  // Every route inherited: nothing to compare.
+  const run = compareRoutes.length ? spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
+  const compareLog = path.join(args.out, 'compare.log');
+  fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
+  const compared = compareRoutes.length ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
+  const parity = compared.parity;
+  assertClientBrowser(run, parity, compareLog);
+  installChromium();
+  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...command], ...compared.failure } });
+  // The reference compare scored against is the copy's: a capture that
+  // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
+  // that, by compare's first run in the copy.
+  // A cell whose frozen reference drifted from the exported page compares the
+  // import with a page it was not given: its pixel scores measure the capture,
+  // which this drift finding owns, not the materializer.
+  const drift = referenceDrift(capture, args.url);
+  const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
+  for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
+  // A partial compare declares only its routes: the base's route coverage is inherited.
+  const unexported = inherited.size ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(readReceipt(captureRoot)).map(({ url }) => url));
+  if (parity && !unexported.length && !inherited.size) measuredCheck('capture_route_unexported');
+  if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
+  // A capture freezes reference evidence for a sample of its routes (the
+  // capture's --reference-sample; default 1, the homepage, as Studio
+  // captures). An unsampled route has no reference, so its cells are never
+  // measured: each is a blocker, never inferred from the sampled ones. A
+  // sampled route without scores fails too.
+  const measured = visualCells(capture, routes, parity, args.url);
+  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width) && !inherited.has(c.route));
+  for (const { route, width } of measured.unsampled) {
+    if (scopedVisual(route, width) && !inherited.has(route)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
+  }
+
+  if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
+  timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
   for (const cell of visual) {
@@ -760,11 +779,17 @@ async function measureImport(args) {
   }
   timings.purchase_flow = Date.now() - mark; mark = Date.now();
 
-  const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
+  const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  const result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: list, coverage, visual, parity_command: ['npx', ...command] };
+  let result = { timings_ms: timings, authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: ['npx', ...command], served_digests: servedDigests };
+  if (compareScoped) {
+    const { digests, ...decision } = compareScoped;
+    result.compare_scope = decision;
+    if (inherited.size) result = inheritRoutes(args.inherit, result, [...inherited]);
+  }
+  const list = result.findings;
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));

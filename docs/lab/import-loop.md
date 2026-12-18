@@ -186,6 +186,10 @@ node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/
   --wp-cli 'studio wp' --out /tmp/accept
 ```
 
+Against the pass's own evaluation (`--base-findings` without `--base-site`), acceptance compares only the routes whose served output changed (`changed-routes.mjs`, [#3942](https://github.com/Automattic/static-site-importer/issues/3942)). Every evaluation records `served_digests`: per route, a digest of the served HTML with the site origin, nonces and cache-busting query values normalized, plus the bytes of each same-origin stylesheet and script it links, and a `site` digest of the global styles and the assets every route links. Acceptance digests the candidate the same way. A route whose digest matches inherits the base's compare cells and their visual-parity findings verbatim; only changed routes go through DLA's frozen compare (its explicit route list). Every route is compared when the base recorded no digests, the site digest changed, or an unchanged route does not reproduce its recorded digest when fetched again. The other checks (editor, page weight, owner metadata, authoring parity) still measure the whole candidate, and the verdict contract is that of a full compare. The candidate's findings record the decision as `compare_scope` (`mode`, `reason`, `compare`, `inherit`), and the gate prints it as an `import-loop-gate compare_scope=` line. A base measured on the gate's host (`--base-site`) is compared whole.
+
+The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
+
 ## 9. Open a pull request
 
 Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
