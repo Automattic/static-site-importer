@@ -58,6 +58,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'listing_fields',
 		'listing_overlay',
 		'listing_query',
+		'listing_read_more',
 		'native_emoji',
 		'native_input',
 		'native_select',
