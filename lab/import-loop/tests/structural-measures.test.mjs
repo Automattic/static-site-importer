@@ -152,7 +152,10 @@ test('authoring_parity measures archive cards and dates through display: content
         <body class="archive"><main><div class="wp-block-query">
           <article><h2>Card title</h2><div class="wp-block-post-date">
             <time datetime="2026-11-23">Nov 23</time>
-          </div></article>
+          </div><a href="#">Read more<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">: an article title long enough to run past the card</span></a>
+          <details><summary>Share</summary>
+            <ul style="position: absolute; left: 1300px; width: 300px"><li>Copy link</li></ul>
+          </details></article>
         </div></main></body>`);
       return page.evaluate(authoringLandmarks, 'Archive');
     };
