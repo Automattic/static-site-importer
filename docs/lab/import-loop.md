@@ -10,7 +10,7 @@ A source is accepted when the homepage and the captured routes that represent it
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
 - **visual parity** with the capture at each width;
-- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
+- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
 
 `evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
@@ -1185,7 +1185,14 @@ in place.
 
 Editor checks open imported pages, inspect parsed blocks, exercise selection,
 List View, saved text, and bounded Media Library replacement of every non-inert
-image, and restore post content. Each image probe reports its own finding,
+image, and restore post content. `editor_invalid_block` covers the page's
+blocks and, parsed in the same editor with `wp.blocks.parse`, the blocks of
+its template and every template part it includes (`templateDocumentBlocks`),
+which the owner sees in the template preview and edits in the Site Editor.
+A template or part is one document however many routes show it: its
+occurrence has no route and names it in `evidence.document`
+(`parts/header.html`, `templates/front-page.html`) with the `routes` that
+show it. Each image probe reports its own finding,
 named by the image's src path or anchor, so a Replace failure names its image.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
@@ -1210,7 +1217,9 @@ theme's shared header and footer template
 parts. A known-good page (heading, paragraph, button, styled group and a Media
 Library image) must produce zero `editor_*` findings. A broken page (raw HTML
 text and CSS that outranks a group's padding control) must produce
-`editor_real_controls`, `editor_saved_text` and `editor_block_controls`. When
+`editor_real_controls`, `editor_saved_text` and `editor_block_controls`, and an
+invalid heading saved into the header part must be an `editor_invalid_block`
+naming `parts/header.html`. When
 Gutenberg renames a control or changes a dialog, this test fails, instead of the
 loop filing a false blocker against every site. It skips with the reason when
 the loop's Studio CLI (`.studio-cli` or `IMPORT_LOOP_STUDIO`), its site or
