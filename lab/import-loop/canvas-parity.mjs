@@ -41,11 +41,19 @@ export function sampleCanvas(root) {
 const role = (tag) => (tag === 'LABEL' ? 'P' : tag);
 const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font;
 
+// A heading, paragraph or label with no text shows the visitor no text, so
+// it has nothing to compare. The editor renders such elements as editing
+// affordances: core/post-excerpt wraps its "read more" RichText in an empty
+// `<p class="wp-block-post-excerpt__more-text">` when the block has no
+// moreText, and the front end renders nothing (issue #3801). A figure image
+// is always textless and is still compared.
+const textless = (e) => e.tag !== 'IMG' && !String(e.text ?? '').trim();
+
 // Editor elements with no front-end element of the same tag (a paragraph and
 // a label count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
 export function canvasParityMismatches(editor, frontend) {
   if (!editor.length) return [{ reason: 'empty_editor_canvas' }];
-  return editor.filter((e) => !frontend.some((f) => same(e, f)));
+  return editor.filter((e) => !textless(e) && !frontend.some((f) => same(e, f)));
 }
 
 // Evidence leads with what is missing, so a truncated report still names it.
