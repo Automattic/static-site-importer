@@ -17,6 +17,10 @@ if ( ! class_exists( 'Static_Site_Importer_Theme_Screenshot' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Unrendered_Landmarks' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-unrendered-landmarks.php';
+}
+
 /** Read-only measurements of theme structure and content. */
 final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Diagnostic type of a failing scorecard check. */
@@ -40,13 +44,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				continue;
 			}
 			$routes[] = array(
-				'route'              => $row['source_path'] ?? (string) $id,
-				'page_type'          => 'post' === $post->post_type ? 'single' : 'page',
-				'post_type'          => (string) $post->post_type,
-				'slug'               => (string) $post->post_name,
-				'template'           => function_exists( 'get_page_template_slug' ) ? (string) get_page_template_slug( $id ) : '',
-				'post_content'       => (string) $post->post_content,
-				'editability_report' => $documents[ $row['source_path'] ?? '' ] ?? array(),
+				'route'                => $row['source_path'] ?? (string) $id,
+				'page_type'            => 'post' === $post->post_type ? 'single' : 'page',
+				'post_type'            => (string) $post->post_type,
+				'slug'                 => (string) $post->post_name,
+				'template'             => function_exists( 'get_page_template_slug' ) ? (string) get_page_template_slug( $id ) : '',
+				'post_content'         => (string) $post->post_content,
+				'editability_report'   => $documents[ $row['source_path'] ?? '' ] ?? array(),
+				'unrendered_landmarks' => $context['unrendered_landmarks'][ $row['source_path'] ?? '' ] ?? array(),
 			);
 		}
 		$context['diagnostics']          = $report['diagnostics'] ?? array();
@@ -479,12 +484,33 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		// A page that carries its own site header or footer: a header/footer
 		// landmark block outside sectioning content (an article's or section's
-		// own header is not the site shell).
-		$landmarks = array();
+		// own header is not the site shell). A landmark the capture saw
+		// unrendered at rest (an app view a script reveals) is page content,
+		// unless it repeats a shell part's text: a hidden copy of the site
+		// header still counts.
+		$shell_text = array();
+		foreach ( $parts as $slug => $markup ) {
+			$shell_text[ self::part_area( $slug, $json ) ][ self::block_fingerprint( parse_blocks( $markup ) ) ] = true;
+		}
+		$landmarks  = array();
+		$unrendered = array();
 		foreach ( $route_blocks as $key => $blocks ) {
-			$areas = self::shell_landmarks( $blocks );
+			$path  = (string) ( $routes[ $key ]['route'] ?? $key );
+			$known = array();
+			foreach ( $routes[ $key ]['unrendered_landmarks'] ?? array() as $landmark ) {
+				$area        = (string) ( $landmark['area'] ?? '' );
+				$fingerprint = (string) ( $landmark['text_fingerprint'] ?? '' );
+				if ( '' !== $fingerprint && ! isset( $shell_text[ $area ][ $fingerprint ] ) ) {
+					$known[ $area ][ $fingerprint ] = true;
+				}
+			}
+			$skipped = array();
+			$areas   = self::shell_landmarks( $blocks, $known, $skipped );
 			if ( $areas ) {
-				$landmarks[ (string) ( $routes[ $key ]['route'] ?? $key ) ] = $areas;
+				$landmarks[ $path ] = $areas;
+			}
+			if ( $skipped ) {
+				$unrendered[ $path ] = array_keys( $skipped );
 			}
 		}
 		$unreferenced = array_values( array_diff( array_keys( $parts ), array_keys( $references ) ) );
@@ -494,6 +520,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'unreferenced_parts'        => $unreferenced,
 				'duplicated_parts_by_route' => $duplicates,
 				'page_shell_landmarks'      => $landmarks,
+				'unrendered_page_landmarks' => $unrendered,
 				'retained_shell_areas'      => count( $retained ),
 				'header_variants'           => count( $variants['header'] ),
 				'footer_variants'           => count( $variants['footer'] ),
@@ -587,26 +614,53 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 
 	/**
 	 * Header and footer landmark blocks (`tagName` header/footer) a page
-	 * carries outside sectioning content and `main`.
+	 * carries outside sectioning content and `main`. A landmark whose text
+	 * matches one the capture saw unrendered at rest is skipped with its
+	 * subtree and recorded in `$skipped`.
 	 *
-	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @param array<int,array<string,mixed>>     $blocks     Parsed blocks.
+	 * @param array<string,array<string,true>>   $unrendered Unrendered landmark fingerprints by area.
+	 * @param array<string,true>                 $skipped    Areas of skipped landmarks.
 	 * @return list<string>
 	 */
-	private static function shell_landmarks( array $blocks ): array {
+	private static function shell_landmarks( array $blocks, array $unrendered = array(), array &$skipped = array() ): array {
 		$areas = array();
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
 				continue;
 			}
-			$tag = $block['attrs']['tagName'] ?? '';
+			$tag = (string) ( $block['attrs']['tagName'] ?? '' );
+			if ( isset( $unrendered[ $tag ] ) && isset( $unrendered[ $tag ][ self::block_fingerprint( array( $block ) ) ] ) ) {
+				$skipped[ $tag ] = true;
+				continue;
+			}
 			if ( in_array( $tag, array( 'header', 'footer' ), true ) ) {
 				$areas[ $tag ] = true;
 			}
 			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main', 'nav' ), true ) ) {
-				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array() ), true );
+				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array(), $unrendered, $skipped ), true );
 			}
 		}
 		return array_keys( $areas );
+	}
+
+	/** Text fingerprint of parsed blocks as they save, matching the capture's. */
+	private static function block_fingerprint( array $blocks ): string {
+		$html = self::block_html( $blocks );
+		$text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $html ) : strip_tags( $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only for runtime-free smoke tests.
+		return Static_Site_Importer_Unrendered_Landmarks::text_fingerprint( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+	/** Saved HTML of parsed blocks, inner blocks in place. */
+	private static function block_html( array $blocks ): string {
+		$html = '';
+		foreach ( $blocks as $block ) {
+			$inner = 0;
+			foreach ( $block['innerContent'] ?? array() as $chunk ) {
+				$html .= is_string( $chunk ) ? $chunk : self::block_html( array( $block['innerBlocks'][ $inner++ ] ?? array() ) );
+			}
+		}
+		return $html;
 	}
 
 	/** Resolve explicit, declared, then conventional part areas. */

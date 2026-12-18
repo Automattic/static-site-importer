@@ -234,11 +234,13 @@ class Static_Site_Importer_Receipt_Projection {
 			}
 			$shell_exclusions[ $area ] = array_values( array_unique( array_merge( $shell_exclusions[ $area ] ?? array(), $part['placement']['excluded_template_slugs'] ?? array() ) ) );
 		}
-		$receipt['scorecard_context']      = array(
-			'source_css_bytes'   => $receipt['design_system']['metrics']['unique_source_css_bytes'] ?? null,
-			'distinct_menus'     => count( $plan['menus'] ?? array() ),
-			'shell_exclusions'   => $shell_exclusions,
-			'editability_report' => $args['source_reports']['editability_report'] ?? array(),
+		$receipt['scorecard_context'] = array(
+			'source_css_bytes'     => $receipt['design_system']['metrics']['unique_source_css_bytes'] ?? null,
+			'distinct_menus'       => count( $plan['menus'] ?? array() ),
+			'shell_exclusions'     => $shell_exclusions,
+			'editability_report'   => $args['source_reports']['editability_report'] ?? array(),
+			// Capture evidence of landmarks unrendered at rest, by source path.
+			'unrendered_landmarks' => is_array( $args['unrendered_landmarks'] ?? null ) ? $args['unrendered_landmarks'] : array(),
 		);
 		$report['materialization_receipt'] = self::report_receipt( $receipt );
 		if ( is_array( $receipt['design_system'] ?? null ) && array() !== $receipt['design_system'] ) {
