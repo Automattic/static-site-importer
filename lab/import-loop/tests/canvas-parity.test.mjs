@@ -89,3 +89,32 @@ test('a label caption split across siblings in the editor matches the front-end 
     await browser.close();
   }
 });
+
+// Blocks Engine keeps a named SVG whose text needs a page web font as a
+// core/image carrying `metadata.blocksEngineInlineSvg` (blocks-engine#8649,
+// #8650). The editor shows the image file; on the front end the engine's
+// render filter prints the source `<svg role="img" aria-label>` in the page
+// document, where the font loads. A visitor sees the same image, so the
+// front-end SVG image matches the editor image; its `<text>` is artwork, not
+// a line of text. An image in another color context, or one the front end
+// lacks, is still reported.
+test('an image the front end renders as an inline SVG image matches the editor image', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main style="color: rgb(255, 255, 255)">${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const svg = (color = 'inherit') => `<div class="badge" style="color: ${color}"><svg role="img" aria-label="Brand logo" viewBox="0 0 120 40" width="120" height="40"><text x="0" y="30" font-family="Display, sans-serif">Brand</text></svg></div>`;
+    const editor = await sample('<div class="badge"><figure class="wp-block-image"><img alt="Brand logo" width="120" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></figure></div>');
+    const frontend = await sample(`${svg()}<svg aria-hidden="true" width="24" height="24"><path d="M0 0h24v24H0z"/></svg>`);
+    assert.deepEqual(frontend.map(({ tag, text }) => ({ tag, text })), [{ tag: 'SVG', text: '' }]);
+    assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+    assert.equal(canvasParityMismatches(editor, await sample(svg('rgb(0, 0, 0)'))).length, 1);
+    assert.equal(canvasParityMismatches(editor, await sample('<p></p><svg aria-hidden="true" width="24" height="24"></svg>')).length, 1);
+  } finally {
+    await browser.close();
+  }
+});

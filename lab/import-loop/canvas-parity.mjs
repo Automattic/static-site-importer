@@ -20,25 +20,34 @@
 // (no form control, no other label and no other sampled element), the label's
 // text is its parent's text. Otherwise it is the label's own text. The page
 // runs this function standalone, so the rule stays inline.
+//
+// An SVG image (`<svg role="img">`) is sampled with the figure images, and
+// like them it has no text: its `<text>` is artwork. Blocks Engine keeps a
+// named SVG whose text needs a page web font as a core/image: the editor
+// shows the image file and the front end prints the source SVG in the page
+// document, where the font loads (blocks-engine#8650). Alt text can't pair
+// them: the editor replaces an empty alt with a notice naming the file.
 export function sampleCanvas(root) {
   const text = (e) => {
+    if (e.tagName === 'svg') return '';
     const parent = e.tagName === 'LABEL' ? e.parentElement : null;
     const captionOnly = parent && parent !== root
       && !parent.querySelector('input,select,textarea,button,h1,h2,p,figure img')
       && parent.querySelectorAll('label').length === 1;
     return (captionOnly ? parent : e).textContent.trim();
   };
-  return [...root.querySelectorAll('h1,h2,p,label,figure img')]
+  return [...root.querySelectorAll('h1,h2,p,label,figure img,svg[role="img"]')]
     .filter((e) => e.getBoundingClientRect().width > 0)
-    .map((e) => ({ text: text(e), tag: e.tagName, color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
+    .map((e) => ({ text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
 }
 
 // A paragraph and a label are the same line of text to a visitor. Blocks
 // Engine imports a `<label for>` as a core paragraph, which the editor shows
 // as `<p>` and the theme publishes back as `<label for>` (blocks-engine#7976,
-// issue #3649): only the tag differs. Headings and images still need their
+// issue #3649): only the tag differs. Likewise a figure image and an SVG
+// image in the same color and font are one image. Headings still need their
 // own tag.
-const role = (tag) => (tag === 'LABEL' ? 'P' : tag);
+const role = (tag) => ({ LABEL: 'P', SVG: 'IMG' })[tag] ?? tag;
 const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font;
 
 // Editor elements with no front-end element of the same tag (a paragraph and
