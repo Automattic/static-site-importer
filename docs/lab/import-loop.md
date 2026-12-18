@@ -186,6 +186,12 @@ node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/
   --wp-cli 'studio wp' --out /tmp/accept
 ```
 
+Against the pass's own evaluation (`--base-findings` without `--base-site`), acceptance compares only the routes whose served output changed (`changed-routes.mjs`, [#3942](https://github.com/Automattic/static-site-importer/issues/3942)). Evaluation and acceptance fetch each route at its imported WordPress permalink, including native archives from the materialization receipt. `served_digests` records a per-route digest of the HTML with the site origin, nonces, cache-busting query values and hidden input values normalized. It includes same-origin scripts and stylesheets, image candidates and video posters referenced by the page, and `url(...)` assets referenced by its linked stylesheets. A separate `site` digest covers global styles and assets shared by all routes.
+
+Matching routes inherit the base's compare cells and their visual-parity findings verbatim; only changed routes go through DLA's frozen compare (its explicit route list). Every route is compared if any digest is missing, the site digest changed, or an unchanged route does not reproduce its recorded digest on re-fetch. The other checks (editor, page weight, owner metadata, authoring parity) still measure the whole candidate, and the verdict contract is that of a full compare. The candidate's findings record the decision as `compare_scope` (`mode`, `reason`, `compare`, `inherit`), and the gate prints it as an `import-loop-gate compare_scope=` line. The gate also compares every route when evaluating a capture-client candidate or a base re-imported on the gate's host (`--base-site`).
+
+The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
+
 ## 9. Open a pull request
 
 Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.

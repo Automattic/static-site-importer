@@ -8,8 +8,11 @@ import { pathToFileURL } from 'node:url';
 const [entry, capture, candidateUrl, scopeFile] = process.argv.slice(2);
 const { checkFidelity } = await import(pathToFileURL(path.join(path.dirname(entry), 'capture-engine.bundle.mjs')));
 const scope = JSON.parse(fs.readFileSync(scopeFile, 'utf8'));
-const cells = scope.flatMap((s) => s.cells).filter((c) => c.route != null && c.width != null).map((c) => ({ ...c, route: c.source_route ?? c.route }));
+// `{ routes }` (acceptance's changed routes, changed-routes.mjs): every
+// reference cell of those routes, as the full compare scores them.
+const cells = Array.isArray(scope.routes) ? [] : scope.flatMap((s) => s.cells).filter((c) => c.route != null && c.width != null).map((c) => ({ ...c, route: c.source_route ?? c.route }));
 const reports = [];
+if (Array.isArray(scope.routes) && scope.routes.length) reports.push(await checkFidelity({ directory: capture, candidateUrl, stage: 'materialization', routes: scope.routes, log: console.error }));
 // Group identical width scopes so a route/width not in the findings is never
 // scored just because another route requested it.
 const routes = [...new Set(cells.map((c) => c.route))];
