@@ -597,14 +597,18 @@ async function measureImport(args) {
     const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     measuredCheck('import_report');
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
-    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
+    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : imported.materialization_receipt;
+    // Native archive permalinks come from the receipt, even if WP-CLI cannot
+    // supply a snapshot of the materialized posts. Both evaluation and
+    // acceptance use this mapping to fetch the actual imported routes.
+    sourceRoutes = importedSourceRoutes([], {}, receipt);
     // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
     // captured route's page title and slug, and Media Library ownership of
     // page images, read from the WordPress the import wrote.
     try {
       const desired = imported.source_of_truth?.desired?.pages || [];
       const snapshot = wordpressSnapshot(wordpressRunner(args.site, args['wp-cli']), desired.map((p) => p.materialized_post_id).filter(Boolean));
-      sourceRoutes = importedSourceRoutes(desired, snapshot, receipt ?? imported.materialization_receipt);
+      sourceRoutes = importedSourceRoutes(desired, snapshot, receipt);
       const identity = receipt?.completed?.site_identity || imported.materialization_receipt?.completed?.site_identity;
       const planPages = sitePlanPages(args.site, imported.materialization_receipt?.plan_identity || receipt?.plan_identity);
       for (const { check, owner_repo, subject, evidence, route = null } of [...siteIdentityFindings(captureRoot, snapshot, identity), ...pageIdentityFindings(captureRoot, desired, planPages, snapshot), ...mediaLibraryFindings(desired, snapshot, args['wp-url'])]) report({ stage: 'owner_metadata', check, measurement: 'owner_metadata', owner_repo, subject, evidence, route });

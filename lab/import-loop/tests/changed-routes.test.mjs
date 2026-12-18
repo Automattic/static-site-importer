@@ -14,10 +14,14 @@ import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mj
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { findingSignature } from '../lib.mjs';
 import { compareImports } from '../progress.mjs';
+import { importedSourceRoutes } from '../site-metadata.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
 
 const fixtures = new URL('./fixtures/changed-routes/', import.meta.url).pathname;
-const routes = ['/', '/about/', '/contact/'];
+const tag = '/blog/tags/cam%C3%A9ra/';
+const routes = ['/', '/about/', tag, '/contact/'];
+const receipt = { skipped_targets: [{ wordpress_route: '/tag/camera/', source_path: 'website/blog/tags/cam%C3%A9ra/index.html' }] };
+const mapping = new Map([...importedSourceRoutes([], {}, receipt)].map(([permalink, route]) => [route, permalink]));
 
 // Serves `site` with `overlay` files on top. `flaky` renders every page
 // differently from its second request on (a volatile token the digest misses).
@@ -28,10 +32,11 @@ async function serve(t, { overlay = null, flaky = false } = {}) {
     const file = [overlay, 'site'].filter(Boolean).map((dir) => path.join(fixtures, dir, pathname.endsWith('/') ? `${pathname}index.html` : pathname)).find((f) => fs.existsSync(f));
     if (!file) { response.writeHead(404).end('not found'); return; }
     const origin = `http://${request.headers.host}`;
-    let body = fs.readFileSync(file, 'utf8');
+    let body = fs.readFileSync(file);
     if (file.endsWith('.html')) {
-      body = body.replaceAll('__ORIGIN_JSON__', origin.replace(/\//g, '\\/')).replaceAll('__ORIGIN__', origin)
-        .replaceAll('__NONCE__', randomBytes(5).toString('hex')).replaceAll('__TIME__', String(Date.now() + Math.random()).replace('.', ''));
+      body = body.toString('utf8').replaceAll('__ORIGIN_JSON__', origin.replace(/\//g, '\\/')).replaceAll('__ORIGIN__', origin)
+        .replaceAll('__NONCE__', randomBytes(5).toString('hex')).replaceAll('__TIME__', String(Date.now() + Math.random()).replace('.', ''))
+        .replaceAll('__JWT__', randomBytes(16).toString('base64url'));
       served.set(pathname, (served.get(pathname) || 0) + 1);
       if (flaky && served.get(pathname) > 1) body += `<!-- render ${served.get(pathname)} -->`;
     }
@@ -67,18 +72,25 @@ const fixedCells = cells({ '/contact/@390': [pixelFailure] });
 const evaluation = (visual, extra = {}) => ({ routes, visual, findings: measure(visual), coverage: [], ...extra });
 
 test('acceptance compares a changed route, inherits the rest, and reads the full-compare verdict', async (t) => {
-  const base = evaluation(baseCells, { served_digests: await servedDigests(await serve(t), routes) });
+  const base = evaluation(baseCells, { served_digests: await servedDigests(await serve(t), routes, mapping) });
   assert.ok(Object.values(base.served_digests.routes).every(Boolean));
 
-  const scope = await compareScope(base, await serve(t, { overlay: 'one-route' }), routes);
-  assert.equal(scope.mode, 'changed');
-  assert.deepEqual(scope.compare, ['/about/']);
-  assert.deepEqual(scope.inherit, ['/', '/contact/']);
+  const compare = async (overlay) => {
+    const scope = await compareScope(base, await serve(t, { overlay }), routes, mapping);
+    assert.equal(scope.mode, 'changed', overlay);
+    assert.deepEqual(scope.compare, ['/about/'], overlay);
+    assert.deepEqual(scope.inherit, ['/', tag, '/contact/'], overlay);
+    return scope;
+  };
+  for (const overlay of ['img-src', 'img-srcset', 'source-srcset', 'video-poster', 'css-url']) await compare(overlay);
+  const scope = await compare('one-route');
 
   // What measureImport measures with the changed routes alone compared.
   const compared = fixedCells.filter((c) => scope.compare.includes(c.route));
   const partial = inheritRoutes(base, evaluation(compared), scope.inherit);
-  assert.deepEqual(partial.visual.filter((c) => c.route === '/contact/'), baseCells.filter((c) => c.route === '/contact/'));
+  for (const c of baseCells.filter((c) => scope.inherit.includes(c.route))) {
+    assert.equal(partial.visual.find(({ route, width }) => route === c.route && width === c.width), c);
+  }
   const full = evaluation(fixedCells);
   assert.deepEqual(compareImports(base, partial, own), compareImports(base, full, own));
   assert.equal(compareImports(base, partial, own).pass, true);
@@ -90,11 +102,12 @@ test('acceptance compares a changed route, inherits the rest, and reads the full
 });
 
 test('a site-wide change, missing digests or an unstable re-fetch compare every route', async (t) => {
-  const base = evaluation(baseCells, { served_digests: await servedDigests(await serve(t), routes) });
+  const base = evaluation(baseCells, { served_digests: await servedDigests(await serve(t), routes, mapping) });
   for (const [label, scope, reason] of [
-    ['site-wide stylesheet', await compareScope(base, await serve(t, { overlay: 'site-wide' }), routes), 'site_inputs_changed'],
-    ['base without digests', await compareScope({ ...base, served_digests: undefined }, await serve(t), routes), 'base_digests_missing'],
-    ['re-fetch mismatch', await compareScope(base, await serve(t, { flaky: true }), routes), 'refetch_mismatch'],
+    ['site-wide stylesheet', await compareScope(base, await serve(t, { overlay: 'site-wide' }), routes, mapping), 'site_inputs_changed'],
+    ['base without digests', await compareScope({ ...base, served_digests: undefined }, await serve(t), routes, mapping), 'base_digests_missing'],
+    ['candidate without a route digest', await compareScope(base, await serve(t), routes), 'route_digest_missing'],
+    ['re-fetch mismatch', await compareScope(base, await serve(t, { flaky: true }), routes, mapping), 'refetch_mismatch'],
   ]) {
     assert.equal(scope.mode, 'full', label);
     assert.equal(scope.reason, reason, label);

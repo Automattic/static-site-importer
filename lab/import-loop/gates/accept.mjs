@@ -20,8 +20,11 @@ const before = args['base-site']
   : JSON.parse(fs.readFileSync(args['base-findings'], 'utf8'));
 // Against the pass's own evaluation, only routes whose served output changed
 // are compared; the others inherit the base's cells (changed-routes.mjs). A
-// base measured here is measured whole, so the candidate is too.
-const after = (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'after'), ...(args['base-site'] ? {} : { inherit: before }) })).result;
+// base measured here is measured whole, so the candidate is too. A candidate
+// capture client may change the comparison itself even if it serves the same
+// pages, so only the pinned compare can reuse the pass's measurements.
+const canInherit = !args['base-site'] && !process.env.IMPORT_LOOP_CLIENT_PACKAGE;
+const after = (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'after'), ...(canInherit ? { inherit: before } : {}) })).result;
 if (after.compare_scope) console.log(`import-loop-gate compare_scope=${after.compare_scope.mode} reason=${after.compare_scope.reason} compared=${after.compare_scope.compare.length} inherited=${after.compare_scope.inherit.length}`);
 const result = compareImports(before, after, args.signature, args.cells ? JSON.parse(args.cells) : undefined);
 // The candidate site is disposable; Studio's server log (its 5xx request lines

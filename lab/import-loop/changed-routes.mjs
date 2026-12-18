@@ -1,17 +1,18 @@
 // Acceptance recompares only the routes whose served output changed (#3942).
 // Every evaluation records, per route, a digest of what the imported site
 // serves: its HTML with volatile tokens normalized, plus the bytes of each
-// same-origin stylesheet and script it links. Acceptance computes the same
-// digest on the candidate: a route whose digest matches the base's inherits the
+// same-origin stylesheet, script, image and stylesheet asset it references.
+// Acceptance computes the same digest: a route that matches inherits the
 // base's compare cells and their findings verbatim; only changed routes go
-// through the frozen compare. Every route compares when the base recorded no
-// digests, the site-wide inputs (global styles, assets every route links)
+// through the frozen compare. Every route compares when a digest is missing,
+// the site-wide inputs (global styles, assets every route links)
 // changed, or an unchanged route does not reproduce its recorded digest when
 // fetched again.
 import { createHash } from 'node:crypto';
+import { parse } from 'parse5';
 import { measurementOf } from './progress.mjs';
 
-export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v1';
+export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v2';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 // Tokens that differ between two serves of the same page: the site's own
@@ -28,33 +29,82 @@ export function normalizeServed(text, origin) {
     .replace(/([?&](?:amp;|#038;)?(?:ver|v|t|ts|time|timestamp|cb)=)[^"'&\s<>\\]+/gi, '$1__VOLATILE__');
 }
 
-const attribute = (tag, name) => {
-  const match = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
-  return match ? (match[1] ?? match[2] ?? match[3]).replace(/&amp;|&#038;/g, '&') : null;
-};
-// Same-origin stylesheets and scripts a page links, by URL.
-export function linkedAssets(html, pageUrl) {
-  const found = new Set();
-  for (const [tag, name] of String(html).matchAll(/<(link|script)\b[^>]*>/gi)) {
-    const value = name.toLowerCase() === 'link'
-      ? (/\bstylesheet\b/i.test(attribute(tag, 'rel') || '') ? attribute(tag, 'href') : null)
-      : attribute(tag, 'src');
-    if (!value) continue;
-    try {
-      const url = new URL(value, pageUrl);
-      if (url.origin === new URL(pageUrl).origin) found.add(url.href);
-    } catch { /* not a URL */ }
-  }
-  return [...found];
+function resolveAsset(value, base, origin) {
+  if (!value || value.startsWith('#')) return null;
+  try {
+    const url = new URL(value, base);
+    if (url.origin !== origin || !/^https?:$/.test(url.protocol)) return null;
+    url.hash = '';
+    return url.href;
+  } catch { return null; }
 }
 
-async function fetchText(url) {
+// A srcset URL runs to the first whitespace, not the first comma (notably
+// for data URLs). Trailing commas or commas after descriptors end candidates.
+function* srcsetUrls(value = '') {
+  while ((value = value.replace(/^[\t\n\f\r ,]+/, ''))) {
+    const url = value.match(/^[^\t\n\f\r ]+/)[0];
+    yield url.replace(/,+$/, '');
+    value = value.slice(url.length);
+    if (!url.endsWith(',')) value = value.replace(/^(?:[^,(]|\([^)]*(?:\)|$))*(?:,|$)/, '');
+  }
+}
+
+function pageInputs(html, pageUrl, origin) {
+  const references = [];
+  const hidden = [];
+  let base;
+  const visit = (node) => {
+    const { tagName } = node;
+    const a = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
+    if (tagName === 'base' && a.href != null && base == null) base = a.href;
+    if (tagName === 'link' && a.rel?.toLowerCase().split(/\s+/).includes('stylesheet')) references.push([a.href, 'css']);
+    if (tagName === 'script') references.push([a.src, 'js']);
+    if (tagName === 'img') references.push([a.src, 'bytes']);
+    if (tagName === 'img' || tagName === 'source') for (const url of srcsetUrls(a.srcset)) references.push([url, 'bytes']);
+    if (tagName === 'video') references.push([a.poster, 'bytes']);
+    if (tagName === 'input' && a.type?.toLowerCase() === 'hidden') {
+      const value = node.sourceCodeLocation?.attrs?.value;
+      if (value) hidden.push(value);
+    }
+    for (const child of node.childNodes || []) visit(child);
+  };
+  visit(parse(html, { sourceCodeLocationInfo: true }));
+  let baseUrl = pageUrl;
+  try { if (base != null) baseUrl = new URL(base, pageUrl); } catch { /* invalid base */ }
+  // Replace the attribute at its source offset, retaining all other markup.
+  for (const { startOffset, endOffset } of hidden.sort((a, b) => b.startOffset - a.startOffset)) {
+    html = html.slice(0, startOffset) + 'value="__HIDDEN__"' + html.slice(endOffset);
+  }
+  const assets = references.map(([value, kind]) => [resolveAsset(value, baseUrl, origin), kind]).filter(([href]) => href);
+  return { html: normalizeServed(html, origin), assets };
+}
+
+function cssAssets(css, base, origin) {
+  const found = [];
+  // Skip comments and standalone strings; URL arguments may be quoted.
+  const tokens = /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\[\s\S]|[^)\\])*?))\s*\)/gi;
+  for (const [, double, single, bare] of css.matchAll(tokens)) {
+    const value = (double ?? single ?? bare)?.replace(/\\(?:([0-9a-f]{1,6})\s?|(\r\n|[\s\S]))/gi, (_, hex, escaped) => {
+      if (!hex) return /[\n\r\f]/.test(escaped) ? '' : escaped;
+      const code = parseInt(hex, 16);
+      return code && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
+    });
+    const href = resolveAsset(value, base, origin);
+    if (href) found.push(href);
+  }
+  return found;
+}
+
+async function fetchServed(url) {
   const response = await fetch(url, { redirect: 'follow', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return { url: response.url || String(url), text: await response.text() };
+  return response;
 }
 
-const assetKey = (href) => { const url = new URL(href); return url.pathname; };
+// Include significant queries (for example, two image sizes at one pathname).
+// Include the hash in the entry so normalized cache keys cannot overwrite it.
+const assetEntry = (href, origin, hash) => JSON.stringify([normalizeServed(href.slice(origin.length), origin), hash]);
 const GLOBAL_STYLES = /<style\b[^>]*\bid=["']global-styles-inline-css["'][^>]*>([\s\S]*?)<\/style>/i;
 
 // What `wpUrl` serves for each capture route (fetched at its WordPress
@@ -64,22 +114,32 @@ const GLOBAL_STYLES = /<style\b[^>]*\bid=["']global-styles-inline-css["'][^>]*>(
 export async function servedDigests(wpUrl, routes, importedRoutes = new Map(), { concurrency = 4 } = {}) {
   const origin = new URL(wpUrl).origin;
   const assets = new Map();
-  const asset = (href) => {
-    if (!assets.has(href)) assets.set(href, fetchText(href).then(({ text }) => sha(normalizeServed(text, origin))).catch(() => null));
-    return assets.get(href);
+  const asset = (href, kind) => {
+    const key = `${kind}:${href}`;
+    if (!assets.has(key)) assets.set(key, (async () => {
+      const response = await fetchServed(href);
+      if (kind === 'bytes') return { hash: sha(Buffer.from(await response.arrayBuffer())), dependencies: [] };
+      const text = await response.text();
+      const dependencies = kind === 'css' ? cssAssets(text, response.url || href, origin) : [];
+      return { hash: sha(normalizeServed(text, origin)), dependencies };
+    })());
+    return assets.get(key);
   };
   const details = new Map();
   const queue = [...routes];
   const worker = async () => {
     for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
       try {
-        const page = await fetchText(new URL(importedRoutes.get(route) ?? route, wpUrl));
-        const linked = linkedAssets(page.text, page.url);
-        const hashes = await Promise.all(linked.map(asset));
-        if (hashes.includes(null)) throw new Error('asset_unavailable');
-        const files = Object.fromEntries(linked.map((href, i) => [assetKey(href), hashes[i]]).sort(([a], [b]) => a.localeCompare(b)));
-        const html = normalizeServed(page.text, origin);
-        details.set(route, { digest: sha(JSON.stringify([html, files])), global: sha(html.match(GLOBAL_STYLES)?.[1] ?? ''), files });
+        const page = await fetchServed(new URL(importedRoutes.get(route) ?? route, wpUrl));
+        const { html, assets: linked } = pageInputs(await page.text(), page.url, origin);
+        // Keep reference order: two distinct responses to cache-busting URL
+        // variants must not hash the same when their places in the page swap.
+        const files = (await Promise.all(linked.map(async ([href, kind]) => {
+          const { hash, dependencies } = await asset(href, kind);
+          const nested = await Promise.all(dependencies.map(async (url) => assetEntry(url, origin, (await asset(url, 'bytes')).hash)));
+          return [assetEntry(href, origin, hash), ...nested];
+        }))).flat();
+        details.set(route, { digest: sha(JSON.stringify([html, files])), global: sha(html.match(GLOBAL_STYLES)?.[1] ?? ''), files: new Set(files) });
       } catch {
         details.set(route, null);
       }
@@ -89,7 +149,7 @@ export async function servedDigests(wpUrl, routes, importedRoutes = new Map(), {
   const served = [...details.values()].filter(Boolean);
   let site = null;
   if (served.length) {
-    const shared = Object.entries(served[0].files).filter(([file, hash]) => served.every((d) => d.files[file] === hash)).sort(([a], [b]) => a.localeCompare(b));
+    const shared = [...served[0].files].filter((file) => served.every((d) => d.files.has(file))).sort();
     site = sha(JSON.stringify([[...new Set(served.map((d) => d.global))].sort(), shared]));
   }
   return { schema: SERVED_DIGESTS_SCHEMA, site, routes: Object.fromEntries(routes.map((route) => [route, details.get(route)?.digest ?? null])) };
@@ -106,8 +166,10 @@ export async function compareScope(base, wpUrl, routes, importedRoutes = new Map
   const recorded = base?.served_digests;
   if (recorded?.schema !== SERVED_DIGESTS_SCHEMA || !recorded.routes) return full('base_digests_missing');
   if (!sameRoutes(base.routes, routes) || !Array.isArray(base.visual)) return full('base_routes_differ');
+  if (routes.some((route) => !recorded.routes[route] || !digests.routes[route])) return full('route_digest_missing');
   if (!recorded.site || recorded.site !== digests.site) return full('site_inputs_changed');
-  const unchanged = routes.filter((route) => recorded.routes[route] && recorded.routes[route] === digests.routes[route]);
+  if (base.findings?.some((f) => fromCompare(f) && f.measured === false && f.occurrences.some((o) => routeOf(o) == null))) return full('base_compare_unmeasured');
+  const unchanged = routes.filter((route) => recorded.routes[route] === digests.routes[route]);
   if (!unchanged.length) return full('every_route_changed');
   // A digest is trusted only if serving it again reproduces it: a volatile
   // token the normalization misses would otherwise decide what is compared.
