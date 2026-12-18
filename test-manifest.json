@@ -21,6 +21,7 @@
     { "path": "tests/smoke-media-rebind-error.php", "environment": "standalone-php" },
     { "path": "tests/smoke-product-grid-inline-svg-import.php", "environment": "standalone-php" },
     { "path": "tests/smoke-product-card-image-fill.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-product-card-image-no-sale-badge.php", "environment": "standalone-php" },
     { "path": "tests/smoke-listing-card-decline-import.php", "environment": "standalone-php" },
     { "path": "tests/smoke-woo-cart-links.php", "environment": "standalone-php" },
     { "path": "tests/smoke-raw-html-companion-quality.php", "environment": "standalone-php" },

@@ -113,8 +113,12 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	/** Keep the source card crop on WooCommerce's linked loop image. */
 	private static function loop_image_attrs( array $node ): array {
 		$source = $node['attrs'] ?? array();
-		$attrs  = array_merge(
+		// A source card draws its own labels; Woo's default sale badge is not
+		// in it, and the editor migrates an image without this opt-out into an
+		// image holding a nested sale-badge block, one level deeper.
+		$attrs = array_merge(
 			array(
+				'showSaleBadge'           => false,
 				'isDescendentOfQueryLoop' => true,
 				'isLink'                  => true,
 			),

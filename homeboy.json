@@ -204,6 +204,7 @@
           "tests/smoke-woo-cart-links.php",
           "tests/smoke-product-grid-inline-svg-import.php",
           "tests/smoke-product-card-image-fill.php",
+          "tests/smoke-product-card-image-no-sale-badge.php",
           "tests/smoke-listing-card-decline-import.php",
           "tests/smoke-media-rebind-error.php",
           "tests/smoke-raw-html-companion-quality.php",
