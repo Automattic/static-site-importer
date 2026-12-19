@@ -276,6 +276,23 @@ final class Static_Site_Importer_Form_Presentation {
 		return $graph;
 	}
 
+	/**
+	 * The slug of the first palette entry whose colour is the given colour,
+	 * compared as hex so `#ABC` and `#aabbcc` match.
+	 *
+	 * @param array<int,mixed> $palette Theme palette (`settings.color.palette`).
+	 * @internal
+	 */
+	public static function palette_slug( array $palette, string $color ): ?string {
+		$color = self::hex_color( $color );
+		foreach ( null === $color ? array() : $palette as $entry ) {
+			if ( is_array( $entry ) && is_string( $entry['slug'] ?? null ) && '' !== $entry['slug'] && self::hex_color( $entry['color'] ?? null ) === $color ) {
+				return $entry['slug'];
+			}
+		}
+		return null;
+	}
+
 	/** A plain opaque CSS colour as lowercase hex, or null. */
 	private static function hex_color( mixed $value ): ?string {
 		if ( ! is_string( $value ) ) {
