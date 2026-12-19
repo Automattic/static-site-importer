@@ -50,7 +50,53 @@ test('page_weight fires on a route heavier than its captured source page by more
   // A route the import does not serve is unmeasured, never passed.
   const gone = findings.find((f) => f.route === '/gone/');
   assert.equal(gone.measured, false);
-  assert.deepEqual(gone.evidence, { route: '/gone/', imported: 'not served', source: 'not captured' });
+  assert.deepEqual(gone.evidence, { route: '/gone/', imported: 'not served', imported_error: 'HTTP 404', source: 'not captured' });
+});
+
+test('page_weight counts a CSS background image the same as the <img> it becomes', async () => {
+  const png = Buffer.alloc(30000);
+  const page = (pathname, bodies) => measurePage(`https://site.invalid${pathname}`, async (url) => bodies.get(new URL(url).pathname) ?? null);
+  // The source paints its hero with a linked stylesheet's background; the
+  // font's fallback url() and an @import are not images.
+  const source = await page('/', new Map([
+    ['/', Buffer.from('<link rel="stylesheet" href="/hero.css"><section class="hero"><h1>Hello</h1></section><p style="background-image:url(&quot;/media/dot.png&quot;)">x</p>')],
+    ['/hero.css', Buffer.from("@import url('/base.css');/* url(/media/commented.png) */@font-face{font-family:B;src:url(/media/b.woff2) format('woff2'),url(/media/b.woff) format('woff')}.hero{background:#00f url('/media/hero.png') center/cover}")],
+    ['/base.css', Buffer.alloc(100)], ['/media/b.woff2', Buffer.alloc(500)], ['/media/hero.png', png], ['/media/dot.png', Buffer.alloc(10)],
+  ]));
+  assert.deepEqual(source.by_type.image, { bytes: 30010, requests: 2 });
+  assert.deepEqual(source.by_type.font, { bytes: 500, requests: 1 });
+  assert.deepEqual(source.missing, []);
+
+  // The import paints the same image as a cover block's <img>.
+  const imported = await page('/', new Map([
+    ['/', Buffer.from('<link rel="stylesheet" href="/hero.css"><div class="wp-block-cover"><img class="wp-block-cover__image-background" src="/uploads/hero.png"><h1>Hello</h1></div><p style="background-image:url(\'/uploads/dot.png\')">x</p>')],
+    ['/hero.css', Buffer.from("@import url('/base.css');@font-face{font-family:B;src:url(/media/b.woff2) format('woff2')}")],
+    ['/base.css', Buffer.alloc(100)], ['/media/b.woff2', Buffer.alloc(500)], ['/uploads/hero.png', png], ['/uploads/dot.png', Buffer.alloc(10)],
+  ]));
+  assert.deepEqual(imported.by_type.image, { bytes: 30010, requests: 2 });
+  assert.equal(pageWeight(imported, source).heavy, false);
+});
+
+test('page_weight retries a served page the server dropped once, and says why a page stayed unserved', async (t) => {
+  const hits = new Map();
+  const server = http.createServer((request, response) => {
+    const n = (hits.get(request.url) || 0) + 1;
+    hits.set(request.url, n);
+    if (request.url === '/' && n === 1) { response.writeHead(503).end(); return; }
+    if (request.url === '/broken/') { response.writeHead(500).end(); return; }
+    response.writeHead(200).end('<p>page</p>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const wpUrl = `http://127.0.0.1:${server.address().port}`;
+  const { findings, routes } = await pageWeightFindings({ wpUrl, captureRoot: path.join(fixture, 'capture'), site, routes: ['/', '/broken/'] });
+
+  assert.ok(routes['/'], 'the home page is measured after one retry');
+  assert.ok(!findings.some((f) => f.route === '/' && f.measured === false));
+  const broken = findings.find((f) => f.route === '/broken/');
+  assert.equal(broken.measured, false);
+  assert.equal(broken.evidence.imported_error, 'HTTP 500');
+  assert.equal(hits.get('/broken/'), 2);
 });
 
 test('page_weight reports plugin runtime bytes without charging them to the budget', async (t) => {
