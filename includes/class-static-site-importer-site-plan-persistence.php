@@ -5,6 +5,8 @@
  * @package StaticSiteImporter
  */
 
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -2310,7 +2312,16 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				'term_id'  => $term_id,
 				'slug'     => $entity['slug'],
 			);
-			foreach ( array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), $aliases[ $source ] ?? array() ) ) as $route ) {
+
+			$source_routes = array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), $aliases[ $source ] ?? array() ) );
+			// The plan's archive route can transliterate accents for WordPress.
+			// Keep the captured UTF-8 address as an exact route to the same term.
+			$captured = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . Static_Site_Importer_Source_Route::public_source_route( $source ) );
+			$encoded  = PageRoute::utf8LinkPath( $captured );
+			if ( str_contains( $encoded, '%' ) && PageRoute::isCanonical( $encoded ) ) {
+				$source_routes[] = $encoded;
+			}
+			foreach ( $source_routes as $route ) {
 				$path = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $route );
 				if ( '' === $path || '/' === $path || rtrim( rawurldecode( $link ), '/' ) === rtrim( rawurldecode( home_url( $path ) ), '/' ) ) {
 					continue;

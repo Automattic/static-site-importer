@@ -15,6 +15,7 @@ $ssi_posts = array(
 	array( '2025/02/post-1.html', 'post-1', 'Second trip', '2025-02-11T10:30:00Z', '2025-03-01T08:00:00Z', array( 'Travel' ) ),
 	array( '2025/03/post-2.html', 'post-2', 'A recipe', '2025-03-12', '2025-03-13T00:00:00Z', array( 'Food' ) ),
 );
+$travel_path ??= '/search/label/Travel.html';
 $food_path = 'terms/' . hash( 'sha256', 'Food' ) . '.html';
 $files     = array(
 	array(
@@ -30,7 +31,7 @@ $index     = array(
 			'name'      => 'Travel',
 			'kind'      => 'term-archive',
 			'sourceUrl' => $origin . '/search/label/Travel',
-			'path'      => '/search/label/Travel.html',
+			'path'      => $travel_path,
 		),
 		array(
 			'name'      => 'Food',
@@ -72,7 +73,7 @@ foreach ( $index['terms'] as $ssi_term ) {
 }
 // The one captured label listing, and the exporter's generated listing for the other label.
 $files[] = array(
-	'path'    => 'website/search/label/Travel.html',
+	'path'    => 'website' . $travel_path,
 	'content' => $document( 'Travel', '<article><h2><a href="/2025/01/post-0.html">First trip</a></h2></article><article><h2><a href="/2025/02/post-1.html">Second trip</a></h2></article>' ),
 );
 $files[] = array(
@@ -85,7 +86,7 @@ $files[] = array(
 );
 $files[] = array(
 	'path'    => 'website/_redirects',
-	'content' => "/search/label/Travel /search/label/Travel.html 301\n/search/label/Food /" . $food_path . " 301\n",
+	'content' => '/search/label/Travel ' . $travel_path . " 301\n/search/label/Food /" . $food_path . " 301\n",
 );
 
 

@@ -48,8 +48,9 @@ $ssi_assert( is_int( $occupied_page ) && $occupied_page > 0, 'The destination pa
 add_rewrite_rule( '^search/label/Food/?$', 'index.php?page_id=' . $occupied_page, 'top' );
 flush_rewrite_rules( false );
 
-$fixture  = require $ssi_plugin . '/tests/fixtures/content-index-artifact.php';
-$compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact(
+$travel_path = '/blog/tags/tr%C3%A1vel/index.html';
+$fixture     = require $ssi_plugin . '/tests/fixtures/content-index-artifact.php';
+$compiled    = Static_Site_Importer_Compilation_Preparation::compile_website_artifact(
 	array(
 		'entrypoint' => 'website/index.html',
 		'files'      => $fixture['files'],
@@ -93,7 +94,7 @@ foreach ( array(
 	$ssi_term = get_term_by( 'slug', $slug, 'post_tag' );
 	$ssi_assert( $ssi_term instanceof WP_Term && $name === $ssi_term->name, 'Label term exists with its source name: ' . $slug );
 }
-$listing_sources = array( 'website/search/label/Travel.html', 'website/' . $fixture['food_path'] );
+$listing_sources = array( 'website' . $travel_path, 'website/' . $fixture['food_path'] );
 foreach ( $listing_sources as $source ) {
 	$ssi_assert( ! isset( $ids[ $source ] ), 'A label listing is not a post or page: ' . $source );
 }
@@ -145,7 +146,19 @@ $ssi_request( '/search/label/Travel' );
 $ssi_assert( is_tag( 'travel' ) && 'travel' === get_queried_object()->slug, 'The declared source route must query the travel tag, not search.' );
 $ssi_assert( ! redirect_canonical( home_url( '/search/label/Travel' ), false ), 'The source route must not redirect to its native tag URL.' );
 
-update_option( 'posts_per_page', 1 );
+$ssi_request( '/blog/tags/tr%C3%A1vel/' );
+$ssi_assert( ! is_404() && is_tag( 'travel' ), 'The captured UTF-8 route must query the travel tag without a declared alias.' );
+$ssi_assert( ! redirect_canonical( home_url( '/blog/tags/tr%C3%A1vel/' ), false ), 'The captured UTF-8 route must not redirect to its native tag URL.' );
+
+add_action(
+	'pre_get_posts',
+	static function ( WP_Query $query ): void {
+		if ( $query->is_main_query() && $query->is_tag( 'travel' ) ) {
+			$query->set( 'posts_per_archive_page', 1 );
+		}
+	},
+	20
+);
 $ssi_request( '/search/label/Travel/page/2/' );
 $ssi_assert( is_tag( 'travel' ) && is_paged() && 2 === (int) get_query_var( 'paged' ) && ! is_404(), 'The paginated source route must query page two of the travel tag.' );
 $ssi_assert( ! redirect_canonical( home_url( '/search/label/Travel/page/2/' ), false ), 'Pagination must stay on the source archive.' );
