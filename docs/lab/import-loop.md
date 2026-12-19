@@ -18,7 +18,7 @@ A source is accepted when the homepage and the captured routes that represent it
 
 Once Node and npm are available (see [CONTRIBUTING.md](../../CONTRIBUTING.md#setup)), run `npm run loop:doctor` first from the repository root. Follow the printed fix commands and rerun it until the required checks pass. The command checks the tools, checkout dependencies and Chromium needed to measure the homepage and captured template routes and file findings. It uses Homebrew commands for some system tools; use your platform's package manager if you don't use Homebrew.
 
-Steps that use a released package need no Homeboy: capture, import, evaluate, and confirming a fix after it is released ([step 2](#2-re-import-a-candidate) and [step 8](#8-confirm-on-every-measured-route-and-width) with the released zip). Building a pre-release candidate package is optional: `npm run build:dev-package` runs `homeboy review --placement local build`, so it needs Homeboy, its WordPress extension, Composer and the `../blocks-engine` checkout. `npm run loop:doctor` reports Homeboy, its WordPress extension and the Blocks Engine checkout as optional tools; missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)). `npm run loop:doctor` checks the Studio CLI `lab/import-loop/studio.sh` runs (`IMPORT_LOOP_STUDIO`, else `.studio-cli`), not a global `studio`, and prints `studio.sh`'s remedy when it is absent.
+Steps that use a released package need no Homeboy: capture, import, evaluate, and confirming a fix after it is released ([step 2](#2-re-import-a-candidate) and [step 8](#8-confirm-the-fix-in-scope) with the released zip). Building a pre-release candidate package is optional: `npm run build:dev-package` runs `homeboy review --placement local build`, so it needs Homeboy, its WordPress extension, Composer and the `../blocks-engine` checkout. `npm run loop:doctor` reports Homeboy, its WordPress extension and the Blocks Engine checkout as optional tools; missing optional items don't affect the exit status. The automated loop never calls the global `studio` CLI: each pass installs the latest `wp-studio` release with its pinned tools (see [the `import` step](#the-import-step-import-stepsh)). `npm run loop:doctor` checks the Studio CLI `lab/import-loop/studio.sh` runs (`IMPORT_LOOP_STUDIO`, else `.studio-cli`), not a global `studio`, and prints `studio.sh`'s remedy when it is absent.
 
 Every capture records the Data Liberation Agent (DLA) release that made it, whoever ran it: DLA v0.42.0 and later write `producer` (`name`, `version`, and `package` when the caller passed `--producer-package`) and `captureOptions` (the resolved `acquisition`, `referenceSample`, `deferReference`, `routeLimit`, `routeSelection`, …) into `capture-receipt.json`. Evaluation, triage, the corpus and every gate compare with that release (`lab/import-loop/provenance.mjs`): `producer.package` when it is set, otherwise the release asset `v<version>/<name>-<version>.tgz` of the repository `compare-client.json` names (`repos.json`). A receipt without `producer`, from a capture made before DLA v0.42.0, stops evaluation with `capture_producer_missing`: capture the site again with a current release.
 
@@ -167,28 +167,23 @@ File one issue in the owning repository. Include the reduced page, the exact pre
 
 In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json` unless a pattern entry already covers its directory (as `lab/import-loop/tests/*.test.mjs` does). Then make the smallest fix that turns it green.
 
-## 8. Confirm on every measured route and width
+## 8. Confirm the fix in scope
 
-A fix is confirmed only on the whole site, not on the reduced page. Re-import the same frozen capture with the fix ([step 2](#2-re-import-a-candidate): a development package with the Blocks Engine or importer change), re-run `evaluate.mjs` with `--before` the previous findings, and check:
-
-- the finding's occurrence count drops in every route/width cell where it was seen;
-- no unrelated blocker appears or grows, and no parity failure or missing evidence is new;
-- no collateral restyling: elements outside the finding render as before;
-- the import still completes.
+Re-import the frozen capture with the fix ([step 2](#2-re-import-a-candidate)). Acceptance requires the reduced repro to go from red to green, or, without a reduced repro, the finding's own cells to clear. The changed routes, the template sample and the finding's cells must not regress, and unmeasured candidate cells do not count as a fix. The site-wide count is evidence, not a condition of acceptance.
 
 `progress.mjs` compares block instance counts (not boolean predicate results) and reports `blockers.removed`, `regressed` and `unchanged` with before/after counts. It compares only cells (route × width × check) both passes measured: an occurrence in a cell the previous pass never measured (a route outside its scope, a parity cell it skipped for capture reference drift or left unsampled or unscored, a cell one of its `measured: false` findings covers) is listed under `blockers.newly_measured` with its count. Newly measured blockers are not regressions: they do not fail acceptance, and a merged Cook whose blocker remains only there is not an unimproved merge. Evaluation's `progress_summary` reports them separately, for example `-11 removed, +0 regressed, +94 newly measured`. `gates/accept.mjs` runs the same checks for one signature on chosen cells:
 
 ```sh
 node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/loop/example-source/example.com \
-  --base-url <base wp url> --candidate-url <candidate wp url> \
-  --base-site <base wordpress> --candidate-site <candidate wordpress> \
+  --base-findings /tmp/loop/base/findings.json --candidate-url <candidate wp url> \
+  --candidate-site <candidate wordpress> \
   --signature <signature> --cells '<route/width cells JSON>' \
   --wp-cli 'studio wp' --out /tmp/accept
 ```
 
-Against the pass's own evaluation (`--base-findings` without `--base-site`), acceptance compares only the routes whose served output changed (`changed-routes.mjs`, [#3942](https://github.com/Automattic/static-site-importer/issues/3942)). Evaluation and acceptance fetch each route at its imported WordPress permalink, including native archives from the materialization receipt. `served_digests` records a per-route digest of the HTML with the site origin, nonces, cache-busting query values and hidden input values normalized. It includes same-origin scripts and stylesheets, image candidates and video posters referenced by the page, and `url(...)` assets referenced by its linked stylesheets. A separate `site` digest covers global styles and assets shared by all routes.
+Evaluation and acceptance fetch each route at its imported WordPress permalink, including native archives. Route digests cover normalized HTML and referenced same-origin assets. Shared asset bytes and inline global styles instead contribute to the site digest; a change there selects one captured route per template group at the evaluation widths, rather than marking every linking route changed. Missing legacy digests and capture-client changes also trigger template sampling.
 
-Matching routes inherit the base's compare cells and their visual-parity findings verbatim; only changed routes go through DLA's frozen compare (its explicit route list). Every route is compared if any digest is missing, the site digest changed, or an unchanged route does not reproduce its recorded digest on re-fetch. The other checks (editor, page weight, owner metadata, authoring parity) still measure the whole candidate, and the verdict contract is that of a full compare. The candidate's findings record the decision as `compare_scope` (`mode`, `reason`, `compare`, `inherit`), and the gate prints it as an `import-loop-gate compare_scope=` line. The gate also compares every route when evaluating a capture-client candidate or a base re-imported on the gate's host (`--base-site`).
+The gate uses the same `check-scope` path as the bisect probe. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence. The next pass still evaluates the entire site and attributes regressions to the merged fix.
 
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
@@ -246,8 +241,8 @@ Each pass:
    replacing the copy shipped in the release zip;
 2. **evaluates** the import (the checks below) into `findings.json`;
 3. **triages** each blocker into a GitHub issue on its owning repository;
-4. **cooks** a fix for each issue, accepted only if the whole-site gate measures
-   its finding reduced with nothing else regressed;
+4. **cooks** a fix for each issue, accepted only if the change proves itself without
+   regressions in the measured scope;
 5. **confirms** each fix PR by re-measuring its exact head merged onto what
    the pass measured: a Blocks Engine head as the transformer, a Static Site
    Importer head as the importer, and a Data Liberation Agent head as the
@@ -1286,11 +1281,10 @@ When the WordPress snapshot fails, the `owner_metadata` finding sets
 `measured: false` so unseen blockers cannot read as fixed.
 
 `progress.mjs` compares block instance counts (not boolean predicate results).
-Acceptance requires fewer own occurrences in the recorded cells, no growing or
-new unrelated blocker, and no new parity failure or missing evidence. Output
-contains `blockers.removed`, `regressed`, and `unchanged`, each with before/after
-counts, and `newly_measured` for cells the previous pass never measured. Reduction predicates are diagnostics, not acceptance gates. The old
-computed-style collateral and report-only editability gates were removed.
+Output contains `blockers.removed`, `regressed`, and `unchanged`, each with
+before/after counts, and `newly_measured` for cells the previous pass never
+measured. See [scoped acceptance](#8-confirm-the-fix-in-scope) for the per-Cook
+proof and regression rules.
 Parity findings are split by the scorer's failure class (title, link, motion,
 text content, image geometry, and any others it emits), each class its own
 finding, signature, and owner — title is the imported site's identity, so it is

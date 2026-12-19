@@ -110,7 +110,7 @@ const linkedOf = (url) => {
   return linked.get(url);
 };
 
-const { reroute, reduceAndFile, siteFinding, acceptanceCells, unresolvedRoute } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist });
+const { reroute, reduceAndFile, acceptanceRepro, unresolvedRoute } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist });
 
 // Triage does not wait for bisect: use a complete result from this pass or
 // the previous one, before choosing the issue and destination for each Cook.
@@ -124,7 +124,7 @@ const cook_items = [];
 // move toward its limit, counts as failed (unimprovedMerges).
 const COOK_CAP = Number(args['cook-cap'] || 2);
 const DESIGN_ROUNDS = Number(args['design-rounds'] || 2);
-// Cooks per pass. Every Cook runs a whole-site acceptance gate, and the next
+// Cooks per pass. Every Cook runs a scoped acceptance gate, and the next
 // pass waits for the slowest: base44 tracked 38 at once, which kept the Lab at
 // load 100+ and stretched one pass past five hours. The findings with the most
 // failing cells cook first; the rest wait for a pass that is minutes, not
@@ -196,7 +196,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
       'This finding is intermittent. This pass found it, but the last Cook\'s acceptance gate captured the site again on the unchanged base and did not, so a fresh capture is not a reliable reproduction. Find the condition that makes it appear (timing, throttling, ordering, an empty or late response) from the evidence and filtered comments below, and reproduce that condition deterministically in your regression test: it must fail on the base every time and pass with your fix. The acceptance gate still runs on your change as a verify gate, so nothing else may regress.',
       '',
     ] : []),
-    `Read the issue body (without comments). ${item.site ? 'It documents a whole-site check; there is no reduced page.' : 'It holds the reduced page and a predicate that exits 0 while the defect reproduces.'}`,
+    `Read the issue body (without comments). ${item.site ? 'It documents the recorded occurrences; there is no reduced page.' : 'It holds the reduced page and a predicate that exits 0 while the defect reproduces.'}`,
     untrustedData(`${item.check} on ${item.subject}`),
     '',
     ...(structural ? [
@@ -249,13 +249,13 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
       '- The tools repro gate rechecks the existing served pass (no re-import) and compares base and candidate checks on each frozen corpus import.',
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
     ] : checkable ? [
-      '- The defect is gone from every cell below on a whole import of the captured site with your change. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
+      '- Your change proves itself on the reduced page, or else clears every cell below, without regressing changed routes or the template sample. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
         ? 'It merges your worktree onto `' + bases[item.repo] + '`, the commit of the capture client release this pass captured and compares with (a conflict fails it), builds and packs that client, captures the source URL again with it, imports that capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`) and the Static Site Importer release, serves it, compares it with the same packed client,'
         : repo.candidate.slot === 'importer'
         ? 'It merges your worktree onto `' + bases[item.repo] + '`, the commit of the Static Site Importer release this pass imported through (a conflict fails it), lays its `' + repo.candidate.paths.join('`, `') + '` over that release, re-imports the capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`), serves it,'
         : 'It merges your worktree onto trunk `' + trunk + '` (a conflict fails it), re-imports the capture through the Static Site Importer release with that transformer, serves it,') + ' and compares it with this pass\'s evaluation of trunk. Cook runs it from your worktree root with the capture, the route pages, the importer zip, and the loop tools as gate inputs (`IMPORT_LOOP_*`), so it is the gate\'s verdict, not a local run, that decides.',
       '- Put every clone, re-import and scratch file under `$TMPDIR`, which is yours for this attempt and removed when it ends. `/tmp` is shared with every other Cook on the runner.',
-      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. Run the whole-site check yourself on your change before you finish: it takes a few minutes, and when Cook\'s run of it fails, the fix waits for a whole new attempt. Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_PAGES` (pages), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `npm install --prefix "$TMPDIR/studio-cli" wp-studio@' + studioVersion + '` and set the variable to `$TMPDIR/studio-cli`), set `IMPORT_LOOP_OUT` to a scratch directory to keep its findings, and run `bash "$IMPORT_LOOP_GATE"`. It prints `{"pass":…,"own":{"before":…,"after":…}}`. The base findings and `$IMPORT_LOOP_OUT/after` show each occurrence\'s evidence, which is the reproduction of a whole-site finding. Cook runs the same gate before publication, and its verdict decides.',
+      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. Run the scoped acceptance check yourself on your change before you finish: it takes a few minutes, and when Cook\'s run of it fails, the fix waits for a whole new attempt. Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `npm install --prefix "$TMPDIR/studio-cli" wp-studio@' + studioVersion + '` and set the variable to `$TMPDIR/studio-cli`), set `IMPORT_LOOP_OUT` to a scratch directory to keep its findings, and run `bash "$IMPORT_LOOP_GATE"`. It prints `{"pass":…,"own":{"before":…,"after":…}}`. The base findings and `$IMPORT_LOOP_OUT/after` show each occurrence\'s evidence, which reproduce a finding without a reduced page. Cook runs the same gate before publication, and its verdict decides.',
       ...(gate.pixel_evidence ? ['- Provider evidence `pixel-evidence` shows each cell of this finding as the pass measured it: one directory per `<route>@<width>`, with the route\'s exported `source.html` (the page the import was given) and, per profile and state, `source.png` (the frozen reference the import is compared against), `liberated.png` (the import) and `diff.png` (their difference). Extract it like any directory input and look at the regions the cells below name before deciding on a cause.'] : []),
       '- Declare the review form complete when your change fixes the root cause, your regression test and the tests nearest your change pass, and your own run of the gate prints `"pass":true`; when it does not, read `$IMPORT_LOOP_OUT/after`, fix, and run it again. Run those tests, not the whole repository suite: CI runs it on the pull request and the loop sends any failure back to the next Cook, and every Cook on the runner shares its CPU. Acceptance is the gate\'s verdict: Cook runs it with the pass\'s exact inputs, and confirm re-measures the head before anything merges. A local run creates its Studio site fresh and can differ from the pass, for example by serving a route the pass\'s import answers with 404, so a regression only your local run shows is evidence to report, not a reason to declare the task incomplete.',
       '- The finding must improve in its recorded cells on a whole candidate re-import: fewer occurrences, or as many with less excess past their limits. That is the gate\'s measure of progress, and a change that meets it is done even when occurrences remain. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.',
@@ -264,7 +264,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
       '',
       untrustedData(item.cells.map((cell) => `${cell.route || 'site-wide'}${cell.width ? ` at ${cell.width}px` : ''}: ${evidenceText(cell.evidence).slice(0, 600)}`).join('\n')),
     ] : repo?.predicate_root ? ['- The issue\'s predicate exits non-zero on the reduced page with your change.'] : [
-      `- The whole-site gate rebuilds only the materializer, so it cannot run this repository's code: the acceptance gate records that and exits zero. The next pass imports the site through the released importer and measures this fix there. Done is the focused regression test below and the tests nearest your change; declare the task complete when they pass. CI runs the repository's suite on the pull request.`,
+      `- The acceptance gate rebuilds only the materializer, so it cannot run this repository's code: the acceptance gate records that and exits zero. The next pass imports the site through the released importer and measures this fix there. Done is the focused regression test below and the tests nearest your change; declare the task complete when they pass. CI runs the repository's suite on the pull request.`,
     ]),
     '- One focused regression test that fails before the fix and passes after, through the public interface.',
   ].join('\n'));
@@ -390,9 +390,10 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
   // Archived output is evidence, not a decision; remove the old annotations.
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
   if (!replay && item.status === 'tracked') {
-    item.site = siteFinding(owned);
-    item.cells = await acceptanceCells(owned);
-    if (!item.cells.length && !item.site) Object.assign(item, { status: 'untracked', reason: `predicate gap: the import shows ${finding.check} but the predicate does not reproduce it at the measured engine SHA on any cell` });
+    const body = recordIssue?.body ?? (entry.tracks_existing && recordIssue ? gh('issue', 'view', recordIssue.url, '--json', 'body', '--jq', '.body') : undefined);
+    item.repro = acceptanceRepro(owned, body, entry.reduced);
+    item.site = !item.repro;
+    item.cells = owned.occurrences;
   }
   facts.predicateGap = item.status !== 'tracked';
   const past = previous.get(item.signature);
