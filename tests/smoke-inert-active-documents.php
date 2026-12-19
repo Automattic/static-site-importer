@@ -258,6 +258,23 @@ $assert( 'mapped' === $scripted['status'] && ! str_contains( $scripted_html, '<s
 $assert( 'inline_svg_icon_dropped' === ( $icon_losses( $scripted )[0]['reason_code'] ?? '' ), 'scripted-button-icon-is-reported' );
 $assert( array() === Static_Site_Importer_Provider_Form_Runtime_V1::valid_icon_parts( array( '<svg><script>window.ran=9</script></svg>' ) ), 'runtime-icon-parts-refuse-script' );
 
+// An icon-font glyph beside the submit caption (`<i class="fa-solid fa-paper-plane">`)
+// is kept on its side as an empty, class-only element; any other markup is refused.
+$seed_glyph = static function ( array $glyph ) use ( $validated ): array {
+	$forms = $validated['forms'];
+	foreach ( $forms[0]['controls'] as $index => $control ) {
+		if ( 'submit' === ( $control['type'] ?? '' ) ) {
+			$forms[0]['controls'][ $index ]['icon_glyphs'] = array( $glyph );
+		}
+	}
+	return Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $forms ) )['forms'][0];
+};
+$glyph = $seed_glyph( array( 'side' => 'after', 'tag' => 'i', 'classes' => 'icon icon-plane' ) );
+$assert( 'mapped' === $glyph['status'] && str_ends_with( $button( $glyph['block_markup'] ), 'Send<i class="icon icon-plane" aria-hidden="true"></i>' ), 'button-icon-glyph-kept-after-caption' );
+$hostile = $seed_glyph( array( 'side' => 'after', 'tag' => 'i', 'classes' => 'icon" onclick="window.ran=11' ) );
+$assert( 'mapped' === $hostile['status'] && ! str_contains( $button( $hostile['block_markup'] ), '<i' ) && ! $active( $hostile['block_markup'] ), 'button-icon-glyph-refuses-attribute-injection' );
+$assert( array() === Static_Site_Importer_Provider_Form_Runtime_V1::valid_icon_parts( array( '<i class="icon" aria-hidden="true">x</i>' ) ), 'runtime-icon-parts-refuse-glyph-with-content' );
+
 // 7. Reference-backed HTML goes through the inert client-script policy.
 $page      = '<main>Referenced page</main><script>window.ran=10</script><script src="https://cdn.example.test/app.js"></script>';
 $page_ref  = $reference( 'pages/index.html', $page );
