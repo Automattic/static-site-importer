@@ -205,8 +205,16 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
       try {
         await check('editor_saved_text', async () => {
-          const text = visible(frame.locator(EDITABLE_TEXT)).first();
-          await text.fill(marker);
+          // Edit as the owner does: click text, select it, type. fill()
+          // focuses the block from script, and the block editor (WordPress
+          // 7.2) moves that focus to the canvas body. After a paragraph that
+          // holds only an image, as an imported logo does, the typed text then
+          // never reaches the block, and the check reported a lost save. That
+          // paragraph has no text to replace, so it is not probed.
+          const text = visible(frame.locator(EDITABLE_TEXT)).filter({ hasText: /\S/ }).first();
+          await text.click();
+          await page.keyboard.press('ControlOrMeta+a');
+          await page.keyboard.insertText(marker);
           await page.evaluate(async () => { await window.wp.data.dispatch('core/editor').savePost(); });
           const front = await browser.newPage();
           try {
