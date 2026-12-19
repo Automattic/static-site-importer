@@ -14,6 +14,19 @@ import { gitNetwork } from './git-network.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
+// Source-site identity, not the WordPress path or a comparison route. Keep the
+// path and query; URL normalizes the scheme, host, port and empty HTTP path.
+export function canonicalSiteUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    url.hash = '';
+    return url.href;
+  } catch { return null; }
+}
+const sameSite = (recorded, site) => Boolean(site && canonicalSiteUrl(recorded) === site);
+const canonicalScope = (scope) => ({ ...scope, site: canonicalSiteUrl(scope.site) });
+
 // A check reads the capture as <source>/<captureName(url)> (capture-dir.mjs), as
 // import-step.sh lays it out:
 // link it rather than copy it (a capture is hundreds of MB, and every check of
@@ -198,7 +211,7 @@ export const cookKey = (body = '') => body.slice((body.startsWith(LOOP_COOK_NOTE
 export const cookNoteOf = (body, cook) => isCookNote(body) && cookKey(body) === cook;
 export const loopCookNote = (cook, summary) => `${LOOP_COOK_NOTE}${cook} -->\n${summary}`;
 export const REROUTE_NOTICE = '<!-- import-loop:rerouted -->';
-export const rerouteScope = (scope) => `<!-- import-loop:reroute-scope ${JSON.stringify(scope)} -->`;
+export const rerouteScope = (scope) => `<!-- import-loop:reroute-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const scopeOf = (body = '') => {
   const scope = body.match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1];
   return scope ? JSON.parse(scope) : null;
@@ -206,8 +219,9 @@ const scopeOf = (body = '') => {
 // The issue a site tracks a finding on: its own rerouted issue first, else the
 // shared one; open before closed, so a finding that returns reopens its record.
 export const ownIssue = (hits, signature, site, repoNames, allowlist) => {
+  const canonical = canonicalSiteUrl(site);
   const known = hits.filter((h) => trustedAuthor(h, allowlist) && repoNames.includes(h.repository.name) && (h.body || '').includes(`Loop signature: \`${signature}\``));
-  for (const set of [known.filter((h) => scopeOf(h.body)?.site === site), known.filter((h) => !scopeOf(h.body))]) {
+  for (const set of [known.filter((h) => sameSite(scopeOf(h.body)?.site, canonical)), known.filter((h) => !scopeOf(h.body))]) {
     const pick = set.find((h) => h.state === 'open') || set[0];
     if (pick) return pick;
   }
@@ -240,7 +254,7 @@ export const nearMiss = (refuted) => {
   }
   return null;
 };
-export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(scope)} -->`;
+export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-scope (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
 // A pass cancelled after triage posted its design notice never runs that
 // round's Cook: no Cook note carries its instance and no rework of a fix it
@@ -248,7 +262,7 @@ const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-s
 // resets nothing.
 const unrunDesign = (comments, index, site) => {
   const { instance } = designOf(comments[index].body);
-  return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (isCookNote(body) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && body.match(/ on (\S+) refuted /)?.[1] === site));
+  return Boolean(instance) && !comments.slice(index + 1).some(({ body = '' }) => (isCookNote(body) && cookKey(body).startsWith(`${instance}-`)) || (body.startsWith(REWORK_NOTE) && sameSite(body.match(/ on (\S+) refuted /)?.[1], site)));
 };
 // A Cook whose task is a pull request (a rework of a refuted fix, including a
 // design round's) posts its note there, not on the issue. Its decision still
@@ -441,6 +455,7 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // pass cannot be resolved, or with no `contains`, is ignored the same way. A fix
 // note without a merge commit is not pending.
 export const cookHistory = (comments, site, contains = null) => {
+  const canonical = canonicalSiteUrl(site);
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [];
   let pending = [];
@@ -451,9 +466,10 @@ export const cookHistory = (comments, site, contains = null) => {
     if (isCookNote(body)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
-      if (scope?.site === site && designs && !decides(scope.instance)) continue;
-      if (!via && (!designs || !scope || scope.site === site)) failed++;
-      if (designs && scope?.site === site) {
+      const ownScope = sameSite(scope?.site, canonical);
+      if (ownScope && designs && !decides(scope.instance)) continue;
+      if (!via && (!designs || !scope || ownScope)) failed++;
+      if (designs && ownScope) {
         reopened = false;
         if (/Decision:\W*accept/i.test(body)) accepted = true;
         const target = rerouteOf(body);
@@ -466,19 +482,21 @@ export const cookHistory = (comments, site, contains = null) => {
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
     else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; rerouted = null; reopened = designs > 0; if (commit) pending.push(commit); }
-    else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || from === site) failed++; }
+    else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || sameSite(from, canonical)) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
-      if (!scope || (scope.site === site && unrunDesign(comments, index, site))) continue;
+      const ownScope = sameSite(scope?.site, canonical);
+      if (!scope || (ownScope && unrunDesign(comments, index, canonical))) continue;
       scopes.push(scope);
-      if (scope.site === site && decides(scope.instance)) { failed = 0; designs++; reopened = false; }
+      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; }
     }
-    else if (body.startsWith(CAP_NOTICE)) { if (capSite(body) === site && decides(instanceOf(body))) { accepted = true; reopened = false; } }
+    else if (body.startsWith(CAP_NOTICE)) { if (sameSite(capSite(body), canonical) && decides(instanceOf(body))) { accepted = true; reopened = false; } }
     else if (!body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
-      const target = body.includes(site) && rerouteOf(body);
-      if (target) rerouted = { ...target, note: body };
+      const target = rerouteOf(body);
+      const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+/gi);
+      if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = { ...target, note: body };
     }
   }
   return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reopened ? { reopened } : {}) };
