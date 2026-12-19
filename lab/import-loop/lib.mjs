@@ -581,8 +581,7 @@ export function unreleasedFix(issue, bases, clones, { run = gh, contains = conta
 }
 
 // Materialize `capture` through the release importer with the transformer at
-// `transformer` as a Studio site (gates/reimport.sh); predicates given its URL
-// as PREDICATE_SITE_URL check the route the whole import produced. `importer`
+// `transformer` as a Studio site (gates/reimport.sh). `importer`
 // names a candidate importer's sources to lay over the release's; `studio` is
 // the Studio CLI the pass pinned. The site stops when this process exits.
 // `plugins`: the pass import's plugins.json, whose versions the re-import pins.
@@ -664,8 +663,7 @@ export function cellsAtHead(item, pr, at) {
   const dir = mergedHead(item, pr, at);
   const site = served(dir, at);
   if (site instanceof Error) return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'import_failed', reason: site.message }));
-  // Predicate reduction is diagnostic only. Acceptance is decided by the
-  // shared whole-site comparison below, including partial count reductions.
+  // The scoped gate below measures the fix and its collateral together.
   return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'imported' }));
 }
 
@@ -679,7 +677,7 @@ export function importAtHead(item, pr, at) {
 }
 
 // Restyles outside `item`'s scope on a pull request merged onto its base: its
-// whole import against the pass's evaluation at that trunk, on every route.
+// scoped checks against the pass's evaluation at that trunk.
 // Returns {exit, report}; exit 0 means none, 2 means it could not be compared.
 export function collateralAtHead(item, pr, at) {
   const head = mergedHead(item, pr, at);
@@ -699,11 +697,12 @@ export const collateralResult = (run) => ({ exit: run.status === 1 && !verdictLi
 // Acceptance matches only these fields; large evidence can exceed argv limits.
 export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
 
-// The candidate's whole import against the pass's evaluation (gates/accept.mjs).
+// The candidate's scoped acceptance against the pass's evaluation (gates/accept.mjs).
 // A client candidate is compared on its own capture with its own package.
-export function compareRun(item, head, { reimport, base_findings, candidate, url }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer }) {
   const client = candidate.slot === 'client';
   const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
+  if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
 }
 

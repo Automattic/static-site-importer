@@ -15,7 +15,7 @@ export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`;
 //   IMPORT_LOOP_GATE     this gate script
 //   IMPORT_LOOP_TOOLS    lab/, tools/ and lib/ plus the Playwright packages its scripts import
 //   IMPORT_LOOP_CAPTURE  the captured source site
-//   IMPORT_LOOP_PAGES    the inlined route pages acceptance cells check
+//   IMPORT_LOOP_REPRO    the reduced page and predicate target, when available
 //   IMPORT_LOOP_SSI_ZIP  the Static Site Importer release zip
 //   IMPORT_LOOP_STUDIO_CLI  the Studio CLI install the pass pinned (tools.sh); the
 //                        gate's sites are Studio sites (studio.sh)
@@ -68,6 +68,8 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     const checked = repo.candidate && item.cells.length;
     const importer = repo.candidate?.slot === 'importer';
     const client = repo.candidate?.slot === 'client';
+    const repro = checked && repo.candidate.slot === 'transformer' && item.repro;
+    const reproArgs = repro ? ` --repro "$IMPORT_LOOP_REPRO/repro.json" --ssi-zip "$IMPORT_LOOP_SSI_ZIP" --base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --candidate-transformer "$scratch/merged/${repo.candidate.paths[0]}"` : '';
     // Contracts CI runs that the repository's verify command does not.
     const contracts = repo.contracts ? `"$tools"/${quote(repo.contracts)}` : null;
     const reimportLine = (transformer, site) => `SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/reimport.sh" ${transformer} "$IMPORT_LOOP_CAPTURE" ${site}`;
@@ -96,7 +98,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       'phase() { local line="import-loop-gate phase=$1 seconds=$((SECONDS - mark))"; echo "$line"; { echo "$line" >&3; } 2>/dev/null; mark=$SECONDS; }; mark=$SECONDS',
       ...(contracts ? [`bash ${contracts} || exit 1; phase contracts`] : []),
       checked
-        ? `# Acceptance for ${item.issue_url}: the ${item.check} finding drops on the whole re-import, nothing else regresses.`
+        ? `# Acceptance for ${item.issue_url}: prove the ${item.check} fix with no regressions in scope.`
         : `# ${item.issue_url}: the predicates do not run ${item.repo} code; the next pass's import checks this fix.`,
       // The candidate as it would ship: Cook's worktree (committed or not, via a
       // private index) merged onto the pass's trunk, against that trunk's
@@ -120,19 +122,17 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // Pixel scores compare only on one host (#3788): on another host than
         // the pass's evaluation, trunk is re-imported and measured here too.
         `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase base_reimport; fi`,
-        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --base-capture "$IMPORT_LOOP_CAPTURE"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',
     ].join('\n') + '\n');
-    // Site findings render no route page: the input directory still exists.
-    fs.mkdirSync(path.join(args.work, 'pages'), { recursive: true });
     const inputs = [
       { id: 'acceptance-gate', source: gate, env: 'IMPORT_LOOP_GATE' },
       { id: 'import-loop-tools', source: gateTools, env: 'IMPORT_LOOP_TOOLS' },
       ...(checked || contracts ? [{ id: 'studio-cli', source: studioInstall, env: 'IMPORT_LOOP_STUDIO_CLI' }] : []),
       ...(checked ? [
         { id: 'capture', source: reimport.capture, env: 'IMPORT_LOOP_CAPTURE' },
-        { id: 'pages', source: path.join(args.work, 'pages'), env: 'IMPORT_LOOP_PAGES' },
+        ...(repro ? [{ id: 'reduced-repro', source: path.dirname(repro), env: 'IMPORT_LOOP_REPRO' }] : []),
         { id: 'ssi-zip', source: reimport.ssi_zip, env: 'IMPORT_LOOP_SSI_ZIP' },
         { id: 'base', source: path.resolve(args.findings), env: 'IMPORT_LOOP_BASE' },
         { id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' },
@@ -141,14 +141,14 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     ];
     // Prompts stay free of machine-local paths. Cook's gates receive the inputs
     // as gate inputs; the agent receives the same files as provider evidence
-    // under the same ids, so it can run the whole-site check itself. The Studio
+    // under the same ids, so it can run the scoped check itself. The Studio
     // CLI install is over the evidence limit: the agent installs the same
     // release (the prompt names it).
     const pixels = checked ? pixelEvidence(item) : null;
     const evidence = [...inputs.filter(({ id }) => id !== 'studio-cli'), ...(pixels ? [{ id: 'pixel-evidence', source: pixels }] : [])]
-      .map(({ id, source }) => ({ id, source: evidenceFile(source, id === 'pixel-evidence' ? `pixel-evidence-${item.signature}` : id) }));
+      .map(({ id, source }) => ({ id, source: evidenceFile(source, ['pixel-evidence', 'reduced-repro'].includes(id) ? `${id}-${item.signature}` : id) }));
     return {
-      // The gate is whole-site acceptance alone. The repository's own suite is
+      // The gate is scoped acceptance alone. The repository's own suite is
       // GitHub CI's job: it runs on every pull request, triage refutes a head
       // whose CI fails, and the next Cook receives those failures. On the Lab it
       // took about half the CPU and caught 20 of 244 candidates, each of which

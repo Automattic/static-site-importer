@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { checkRight, checkWrong, gh, predicateEnv, predicateExit, reimportSite, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { checkRight, checkWrong, gh, predicateEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
@@ -153,27 +153,23 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     }
     return findingPages.get(key);
   }
-  // The recorded route/width cells a fix must clear, on the full captured page.
-  // Where the predicate runs the owning repository's code, a cell counts only if
-  // it reproduces on the whole import at trunk: a cell trunk already clears
-  // cannot tell a fix apart.
-  let trunkSite = null;
-  // Use a page predicate only when it runs the owning repository's code.
-  // Otherwise the whole-site gate measures the recorded occurrences directly.
   const siteFinding = (finding) => !repos[finding.owner_repo]?.predicate_root || !fs.existsSync(predicatePath(finding.check));
-  async function acceptanceCells(finding) {
-    if (finding.measured === false) return finding.occurrences;
-    if (siteFinding(finding)) return finding.occurrences;
-    const cells = [];
-    for (const occurrence of finding.occurrences) {
-      const selected = occurrence.route && await findingPage(finding, occurrence);
-      if (selected) cells.push({ ...occurrence, page: selected.page });
-    }
-    if (!cells.length) return cells;
-    if (!trunkSite) {
-      trunkSite = reimportSite(transformer, reimport, path.join(args.work, 'trunk-site'));
-    }
-    return cells.filter((cell) => predicateExit(predicatePath(finding.check), transformer, cell.page, { ...predicateEnv(finding.subject, cell, result.site), PREDICATE_SITE_URL: trunkSite }) === 0);
+  function acceptanceRepro(finding, body, reduced) {
+    if (finding.measured === false || siteFinding(finding)) return null;
+    // Existing loop issues carry the reducer output in a literal Markdown fence.
+    const saved = body?.match(/^## Reduced page [^\n]*\n[\s\S]*?^(`{3,})\n([\s\S]*?)\n\1$/m);
+    if (!reduced && !saved) return null;
+    const current = finding.occurrences.find((o) => o.route) || finding.occurrences[0];
+    const recipe = saved ? body.slice(saved.index + saved[0].length).split('<details>')[0] : '';
+    const assignment = recipe.match(/^PREDICATE_TARGET='(.*)' \\/m)?.[1];
+    const target = assignment ? JSON.parse(assignment.replaceAll("'\\''", "'")) : undefined;
+    const captureContext = /^PREDICATE_CAPTURE=/m.test(recipe);
+    const dir = path.join(args.work, finding.signature, 'acceptance-repro');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'source.html'), reduced ? fs.readFileSync(reduced) : saved[2]);
+    const repro = path.join(dir, 'repro.json');
+    fs.writeFileSync(repro, JSON.stringify({ check: finding.check, subject: finding.subject, cell: current, target, captureContext }));
+    return repro;
   }
 
   const git = (dir, ...command) => execFileSync('git', ['-C', dir, ...command], { encoding: 'utf8' }).trim();
@@ -286,7 +282,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       '---',
       disclosure,
     ].join('\n');
-    return fileIssue(finding, repo, body, { reduced });
+    return fileIssue(finding, repo, body, { reduced, body });
   }
 
   // Evidence as a reader needs it: a scored check's failures, else its JSON.
@@ -297,8 +293,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     ...finding.occurrences.map((o) => `| \`${o.route ?? '-'}\` | ${o.width ?? '-'} | \`${evidenceText(o.evidence).replace(/\|/g, '\\|').slice(0, 600)}\` |`),
   ];
 
-  // A whole-site check has no page to reduce: the issue carries its occurrences,
-  // and the whole-site acceptance gate decides a fix.
+  // A finding without a reduced page carries its recorded occurrences.
   function siteFindingBody(finding) {
     return [
       '## Finding',
@@ -309,7 +304,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       '',
       '## Acceptance',
       '',
-      finding.measured === false ? 'Repair the measurement in `lab/import-loop/`. The tools gate checks the same served import and compares measurements on the frozen corpus.' : `This is a whole-site check: it measures the imported site, so there is no reduced page. A fix is accepted when a whole re-import of the capture with the change lowers this finding's occurrence count, with no other blocker appearing or growing and no visual parity regression on any route or width. The import loop's acceptance gate measures exactly that (\`static-site-importer\` \`lab/import-loop/gates/accept.mjs\`, at \`${git(here, 'rev-parse', '--short', 'HEAD')}\`).`,
+      finding.measured === false ? 'Repair the measurement in `lab/import-loop/`. The tools gate checks the same served import and compares measurements on the frozen corpus.' : `This finding has no reduced page. A fix must clear the finding on its recorded cells after re-importing the capture, with no regressions in the acceptance scope. The import loop's acceptance gate measures exactly that (\`static-site-importer\` \`lab/import-loop/gates/accept.mjs\`, at \`${git(here, 'rev-parse', '--short', 'HEAD')}\`).`,
       '',
       `Loop signature: \`${finding.signature}\``,
       '',
@@ -328,5 +323,5 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  return { reroute, reduceAndFile, siteFinding, acceptanceCells, fileIssue, unresolvedRoute };
+  return { reroute, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute };
 }

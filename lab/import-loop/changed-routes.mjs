@@ -1,18 +1,8 @@
-// Acceptance recompares only the routes whose served output changed (#3942).
-// Every evaluation records, per route, a digest of what the imported site
-// serves: its HTML with volatile tokens normalized, plus the bytes of each
-// same-origin stylesheet, script, image and stylesheet asset it references.
-// Acceptance computes the same digest: a route that matches inherits the
-// base's compare cells and their findings verbatim; only changed routes go
-// through the frozen compare. Every route compares when a digest is missing,
-// the site-wide inputs (global styles, assets every route links)
-// changed, or an unchanged route does not reproduce its recorded digest when
-// fetched again.
+// Separate route-local changes from shared inputs so global styles and shared
+// asset bytes trigger a template sample, not one comparison per linking route.
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
-import { measurementOf } from './progress.mjs';
-
-export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v2';
+export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v3';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 // Tokens that differ between two serves of the same page: the site's own
@@ -104,7 +94,7 @@ async function fetchServed(url) {
 
 // Include significant queries (for example, two image sizes at one pathname).
 // Include the hash in the entry so normalized cache keys cannot overwrite it.
-const assetEntry = (href, origin, hash) => JSON.stringify([normalizeServed(href.slice(origin.length), origin), hash]);
+const assetEntry = (href, origin, hash) => [normalizeServed(href.slice(origin.length), origin), hash];
 const GLOBAL_STYLES = /<style\b[^>]*\bid=["']global-styles-inline-css["'][^>]*>([\s\S]*?)<\/style>/i;
 
 // What `wpUrl` serves for each capture route (fetched at its WordPress
@@ -139,7 +129,7 @@ export async function servedDigests(wpUrl, routes, importedRoutes = new Map(), {
           const nested = await Promise.all(dependencies.map(async (url) => assetEntry(url, origin, (await asset(url, 'bytes')).hash)));
           return [assetEntry(href, origin, hash), ...nested];
         }))).flat();
-        details.set(route, { digest: sha(JSON.stringify([html, files])), global: sha(html.match(GLOBAL_STYLES)?.[1] ?? ''), files: new Set(files) });
+        details.set(route, { html, global: sha(html.match(GLOBAL_STYLES)?.[1] ?? ''), files });
       } catch {
         details.set(route, null);
       }
@@ -147,63 +137,57 @@ export async function servedDigests(wpUrl, routes, importedRoutes = new Map(), {
   };
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
   const served = [...details.values()].filter(Boolean);
-  let site = null;
-  if (served.length) {
-    const shared = [...served[0].files].filter((file) => served.every((d) => d.files.has(file))).sort();
-    site = sha(JSON.stringify([[...new Set(served.map((d) => d.global))].sort(), shared]));
-  }
-  return { schema: SERVED_DIGESTS_SCHEMA, site, routes: Object.fromEntries(routes.map((route) => [route, details.get(route)?.digest ?? null])) };
+  const fileSets = served.map(({ files }) => new Set(files.map((file) => JSON.stringify(file))));
+  // With a single serving route there is no evidence that its assets are shared.
+  const shared = new Set(fileSets.length > 1 ? [...fileSets[0]].filter((file) => fileSets.every((set) => set.has(file))).sort() : []);
+  const site = served.length ? sha(JSON.stringify([[...new Set(served.map((d) => d.global))].sort(), [...shared]])) : null;
+  const routeDigests = routes.map((route) => {
+    const detail = details.get(route);
+    if (!detail) return [route, null];
+    // Keep the reference keys and their order, even for shared assets. A page
+    // adding/removing/reordering a link is itself a route-local change.
+    const files = detail.files.map(([key, hash]) => shared.has(JSON.stringify([key, hash])) ? [key] : [key, hash]);
+    return [route, sha(JSON.stringify([detail.html.replace(GLOBAL_STYLES, ''), files]))];
+  });
+  return { schema: SERVED_DIGESTS_SCHEMA, site, routes: Object.fromEntries(routeDigests) };
 }
 
-const sameRoutes = (a, b) => Array.isArray(a) && a.length === b.length && a.every((route, i) => route === b[i]);
+export const routeOf = (cell) => cell.source_route ?? cell.route;
 
-// Which routes acceptance compares on the candidate served at `wpUrl`, given
-// the base evaluation. `mode: 'full'` compares every route (`reason` says
-// why); `mode: 'changed'` compares `compare` and inherits `inherit`.
-export async function compareScope(base, wpUrl, routes, importedRoutes = new Map()) {
-  const digests = await servedDigests(wpUrl, routes, importedRoutes);
-  const full = (reason, extra = {}) => ({ mode: 'full', reason, compare: [...routes], inherit: [], digests, ...extra });
-  const recorded = base?.served_digests;
-  if (recorded?.schema !== SERVED_DIGESTS_SCHEMA || !recorded.routes) return full('base_digests_missing');
-  if (!sameRoutes(base.routes, routes) || !Array.isArray(base.visual)) return full('base_routes_differ');
-  if (routes.some((route) => !recorded.routes[route] || !digests.routes[route])) return full('route_digest_missing');
-  if (!recorded.site || recorded.site !== digests.site) return full('site_inputs_changed');
-  if (base.findings?.some((f) => fromCompare(f) && f.measured === false && f.occurrences.some((o) => routeOf(o) == null))) return full('base_compare_unmeasured');
-  const unchanged = routes.filter((route) => recorded.routes[route] === digests.routes[route]);
-  if (!unchanged.length) return full('every_route_changed');
-  // A digest is trusted only if serving it again reproduces it: a volatile
-  // token the normalization misses would otherwise decide what is compared.
-  const again = await servedDigests(wpUrl, unchanged, importedRoutes);
-  const unstable = unchanged.filter((route) => again.routes[route] !== recorded.routes[route]);
-  if (unstable.length) return full('refetch_mismatch', { unstable });
-  return { mode: 'changed', reason: 'served_digests', compare: routes.filter((route) => !unchanged.includes(route)), inherit: unchanged, digests };
+export function compareScope(base, digests, routes, templateGroups, findingCells, widths, routeForUrl, clientChanged = false) {
+  const recorded = base.served_digests;
+  const comparable = recorded?.schema === SERVED_DIGESTS_SCHEMA && recorded.routes;
+  const reason = clientChanged ? 'capture_client_changed' : !comparable ? 'base_digests_missing'
+    : !recorded.site || recorded.site !== digests.site ? 'site_inputs_changed'
+      : !findingCells.some((cell) => routeOf(cell) != null) ? 'site_wide_finding' : 'served_digests';
+  const changedRoutes = routes.filter((route) => !base.routes?.includes(route) || !digests.routes[route]
+    || (comparable && recorded.routes[route] !== digests.routes[route]));
+  const sample = reason !== 'served_digests' ? (templateGroups?.groups || []).map(({ representative, members = [] }) =>
+    [representative, ...members].filter(Boolean).map(routeForUrl).find((route) => routes.includes(route))) : [];
+  // Older captures without a group report still get a bounded site sample.
+  const sampledRoutes = reason !== 'served_digests' && !sample.some(Boolean) ? routes.slice(0, 1) : [...new Set(sample.filter(Boolean))];
+  const cells = [...new Map([
+    ...findingCells,
+    ...[...new Set([...changedRoutes, ...sampledRoutes, ...findingCells.filter((cell) => cell.width == null && routeOf(cell) != null).map(routeOf)])].flatMap((route) => widths.map((width) => ({ route, width }))),
+  ].map((cell) => [`${routeOf(cell)}@${cell.width ?? '*'}`, cell])).values()];
+  const inheritedRoutes = routes.filter((route) => !cells.some((cell) => routeOf(cell) === route));
+  return { finding_cells: findingCells, changed_routes: changedRoutes, sampled_routes: sampledRoutes, inherited_routes: inheritedRoutes, reason, cells };
 }
 
-// Visual-parity findings come from compare cells; a capture reference drift is
-// computed from the capture itself and is re-measured on every evaluation.
-const fromCompare = (finding) => finding.check !== 'capture_reference_drift' && measurementOf(finding) === 'visual_parity';
-const routeOf = (o) => o.source_route ?? o.route;
-
-// Completes a candidate evaluation that compared only the changed routes: the
-// inherited routes' compare cells, their visual-parity occurrences and the
-// compare's route coverage (capture_route_unexported) come from the base
-// verbatim, so compareImports reads the same verdict as after a full compare.
-export function inheritRoutes(base, result, inherit) {
-  const held = new Set(inherit);
+// Restore base evidence outside the actual measurement, including unscored
+// widths of a partly measured route. Site-wide checks never inherit.
+export function inheritRoutes(base, result, routes, measuredCell, measuredVisual) {
   const findings = new Map(result.findings.map((f) => [f.signature, f]));
   for (const finding of base.findings || []) {
-    if (finding.check === 'capture_route_unexported') { findings.set(finding.signature, finding); continue; }
-    if (!fromCompare(finding)) continue;
-    const occurrences = finding.occurrences.filter((o) => routeOf(o) != null && held.has(routeOf(o)));
+    const occurrences = finding.occurrences.filter((o) => routes.includes(routeOf(o)) && !measuredCell(o.route, routeOf(o), o.width));
     if (!occurrences.length) continue;
     const mine = findings.get(finding.signature);
     findings.set(finding.signature, mine ? { ...mine, occurrences: [...mine.occurrences, ...occurrences] } : { ...finding, occurrences });
   }
   const list = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
-  const visual = result.routes.flatMap((route) => (held.has(route) ? base.visual : result.visual).filter((cell) => cell.route === route));
+  const visual = routes.flatMap((route) => [...result.visual.filter((cell) => cell.route === route), ...(base.visual || []).filter((cell) => cell.route === route && !measuredVisual(route, cell.width))]);
   const drifted = new Set(list.filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
-  const coverage = (result.coverage || []).filter(({ check }) => check !== 'visual_parity' && check !== 'capture_route_unexported');
-  coverage.push(...(base.coverage || []).filter(({ check }) => check === 'capture_route_unexported'));
+  const coverage = (result.coverage || []).filter(({ check }) => check !== 'visual_parity');
   if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) coverage.push({ check: 'visual_parity', status: 'measured' });
-  return { ...result, findings: list, visual, coverage, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted' };
+  return { ...result, routes, findings: list, visual, coverage, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted' };
 }

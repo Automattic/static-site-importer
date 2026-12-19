@@ -1,4 +1,4 @@
-// #3942: acceptance recompares only the routes whose served output changed.
+// Exercise acceptance scope with real HTTP responses and frozen compare cells.
 // A tiny fixture site (tests/fixtures/changed-routes) is served locally, once as
 // the base import and once as each candidate, on different ports with fresh
 // nonces and cache-busting tokens on every request.
@@ -13,7 +13,7 @@ import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { findingSignature } from '../lib.mjs';
-import { compareImports } from '../progress.mjs';
+import { acceptanceVerdict } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
 
@@ -23,10 +23,8 @@ const routes = ['/', '/about/', tag, '/contact/'];
 const receipt = { skipped_targets: [{ wordpress_route: '/tag/camera/', source_path: 'website/blog/tags/cam%C3%A9ra/index.html' }] };
 const mapping = new Map([...importedSourceRoutes([], {}, receipt)].map(([permalink, route]) => [route, permalink]));
 
-// Serves `site` with `overlay` files on top. `flaky` renders every page
-// differently from its second request on (a volatile token the digest misses).
-async function serve(t, { overlay = null, flaky = false } = {}) {
-  const served = new Map();
+// Serves `site` with `overlay` files on top.
+async function serve(t, { overlay = null } = {}) {
   const server = http.createServer((request, response) => {
     const pathname = new URL(request.url, 'http://x').pathname;
     const file = [overlay, 'site'].filter(Boolean).map((dir) => path.join(fixtures, dir, pathname.endsWith('/') ? `${pathname}index.html` : pathname)).find((f) => fs.existsSync(f));
@@ -37,8 +35,6 @@ async function serve(t, { overlay = null, flaky = false } = {}) {
       body = body.toString('utf8').replaceAll('__ORIGIN_JSON__', origin.replace(/\//g, '\\/')).replaceAll('__ORIGIN__', origin)
         .replaceAll('__NONCE__', randomBytes(5).toString('hex')).replaceAll('__TIME__', String(Date.now() + Math.random()).replace('.', ''))
         .replaceAll('__JWT__', randomBytes(16).toString('base64url'));
-      served.set(pathname, (served.get(pathname) || 0) + 1);
-      if (flaky && served.get(pathname) > 1) body += `<!-- render ${served.get(pathname)} -->`;
     }
     response.writeHead(200, { 'content-type': file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html' }).end(body);
   });
@@ -66,53 +62,57 @@ function measure(visual) {
 const textFailure = 'text 3173 chars !== source 3175';
 const pixelFailure = 'pixel region 0,100 1440x200 (4 tiles) in core/group';
 const own = findingSignature('materialization', 'visual_parity', 'blocks-engine', 'text_content');
-const baseCells = cells({ '/about/@1440': [textFailure], '/contact/@390': [pixelFailure] });
-// The candidate fixes /about/ and serves every other route as the base did.
-const fixedCells = cells({ '/contact/@390': [pixelFailure] });
 const evaluation = (visual, extra = {}) => ({ routes, visual, findings: measure(visual), coverage: [], ...extra });
 
-test('acceptance compares a changed route, inherits the rest, and reads the full-compare verdict', async (t) => {
-  const base = evaluation(baseCells, { served_digests: await servedDigests(await serve(t), routes, mapping) });
-  assert.ok(Object.values(base.served_digests.routes).every(Boolean));
-
-  const compare = async (overlay) => {
-    const scope = await compareScope(base, await serve(t, { overlay }), routes, mapping);
-    assert.equal(scope.mode, 'changed', overlay);
-    assert.deepEqual(scope.compare, ['/about/'], overlay);
-    assert.deepEqual(scope.inherit, ['/', tag, '/contact/'], overlay);
-    return scope;
-  };
-  for (const overlay of ['img-src', 'img-srcset', 'source-srcset', 'video-poster', 'css-url']) await compare(overlay);
-  const scope = await compare('one-route');
-
-  // What measureImport measures with the changed routes alone compared.
-  const compared = fixedCells.filter((c) => scope.compare.includes(c.route));
-  const partial = inheritRoutes(base, evaluation(compared), scope.inherit);
-  for (const c of baseCells.filter((c) => scope.inherit.includes(c.route))) {
-    assert.equal(partial.visual.find(({ route, width }) => route === c.route && width === c.width), c);
+test('Cook acceptance scopes shared changes and accepts local proof without a site-wide drop', async (t) => {
+  const served_digests = await servedDigests(await serve(t), routes, mapping);
+  assert.ok(Object.values(served_digests.routes).every(Boolean));
+  const groups = { groups: [{ representative: '/', members: ['/', '/contact/'] }, { representative: '/not-held/', members: ['/about/', tag] }] };
+  const findingCells = [{ route: '/contact/', width: 390 }];
+  const about = { '/about/@1440': [textFailure, textFailure] };
+  const base = evaluation(cells({ ...about, '/contact/@390': [textFailure], [`${tag}@768`]: [pixelFailure] }), { served_digests });
+  const local = await servedDigests(await serve(t, { overlay: 'one-route' }), routes, mapping);
+  const shared = await servedDigests(await serve(t, { overlay: 'site-wide' }), routes, mapping);
+  assert.notEqual(shared.site, served_digests.site);
+  assert.deepEqual(shared.routes, served_digests.routes, 'shared asset bytes must not change every local digest');
+  const digests = { ...shared, routes: local.routes };
+  const scope = compareScope(base, digests, routes, groups, findingCells, WIDTHS, (route) => route);
+  assert.deepEqual(scope.finding_cells, findingCells);
+  assert.deepEqual(scope.changed_routes, ['/about/']);
+  assert.deepEqual(scope.sampled_routes, ['/', '/about/']);
+  assert.deepEqual(scope.inherited_routes, [tag]);
+  assert.equal(scope.cells.length, 7);
+  assert.equal(scope.reason, 'site_inputs_changed');
+  const measuredCell = (route, source, width) => scope.cells.some((c) => c.route === source && (width == null || c.width === width));
+  for (const { label, defects, missing, repro, countUnchanged, pass } of [
+    { label: 'own cells pass while another route keeps the same finding and count', defects: {}, countUnchanged: true, pass: true },
+    { label: 'own cells still red', defects: { ...about, '/contact/@390': [textFailure] }, pass: false },
+    { label: 'reducer proves a fix masked on the import', defects: { ...about, '/contact/@390': [textFailure] }, repro: { before: 0, after: 1 }, pass: true },
+    { label: 'broken reducer is not green', defects: about, repro: { before: 0, after: 2 }, pass: false },
+    { label: 'own cell unmeasured despite green repro', defects: about, missing: '/contact/', repro: { before: 0, after: 1 }, pass: false },
+    { label: 'sample regresses', defects: { ...about, '/@768': [pixelFailure] }, pass: false },
+    { label: 'changed route regresses', defects: { ...about, '/about/@768': [pixelFailure] }, pass: false },
+  ]) {
+    const measured = evaluation(cells(defects).filter((c) => measuredCell(c.route, c.route, c.width) && c.route !== missing));
+    const weight = (occurrences) => ({ signature: 'weight', check: 'page_weight', severity: 'blocker', occurrences });
+    const was = countUnchanged ? { ...base, findings: [weight([{ route: '/contact/' }, { route: '/about/' }])] } : base;
+    if (countUnchanged) measured.findings = [weight([{ route: '/about/', evidence: { count: 2 } }])];
+    const selected = countUnchanged ? { ...scope, finding_cells: [{ route: '/contact/' }] } : scope;
+    const merged = inheritRoutes(was, measured, routes, measuredCell, (route, width) => measuredCell(route, route, width));
+    assert.equal(merged.visual.find((c) => c.route === tag && c.width === 768), was.visual.find((c) => c.route === tag && c.width === 768));
+    const verdict = acceptanceVerdict(was, measured, merged, countUnchanged ? 'weight' : own, selected, repro);
+    assert.equal(verdict.pass, pass, label);
+    if (countUnchanged) assert.deepEqual(verdict.own_site, { before: 2, after: 2, delta: 0 });
   }
-  const full = evaluation(fixedCells);
-  assert.deepEqual(compareImports(base, partial, own), compareImports(base, full, own));
-  assert.equal(compareImports(base, partial, own).pass, true);
-  // The same holds for a candidate that regresses its changed route.
-  const regressed = cells({ '/about/@1440': [textFailure], '/about/@390': [pixelFailure], '/contact/@390': [pixelFailure] });
-  const partialRegressed = inheritRoutes(base, evaluation(regressed.filter((c) => c.route === '/about/')), scope.inherit);
-  assert.deepEqual(compareImports(base, partialRegressed, own), compareImports(base, evaluation(regressed), own));
-  assert.equal(compareImports(base, partialRegressed, own).pass, false);
 });
 
-test('a site-wide change, missing digests or an unstable re-fetch compare every route', async (t) => {
-  const base = evaluation(baseCells, { served_digests: await servedDigests(await serve(t), routes, mapping) });
-  for (const [label, scope, reason] of [
-    ['site-wide stylesheet', await compareScope(base, await serve(t, { overlay: 'site-wide' }), routes, mapping), 'site_inputs_changed'],
-    ['base without digests', await compareScope({ ...base, served_digests: undefined }, await serve(t), routes, mapping), 'base_digests_missing'],
-    ['candidate without a route digest', await compareScope(base, await serve(t), routes), 'route_digest_missing'],
-    ['re-fetch mismatch', await compareScope(base, await serve(t, { flaky: true }), routes, mapping), 'refetch_mismatch'],
-  ]) {
-    assert.equal(scope.mode, 'full', label);
-    assert.equal(scope.reason, reason, label);
-    assert.deepEqual(scope.compare, routes, label);
-    assert.deepEqual(scope.inherit, [], label);
+test('route-local asset changes stay local', async (t) => {
+  const base = evaluation([], { served_digests: await servedDigests(await serve(t), routes, mapping) });
+  for (const overlay of ['one-route', 'img-src', 'img-srcset', 'source-srcset', 'video-poster', 'css-url']) {
+    const digests = await servedDigests(await serve(t, { overlay }), routes, mapping);
+    const scope = compareScope(base, digests, routes, null, [{ route: '/about/', width: 390 }], WIDTHS);
+    assert.deepEqual(scope.changed_routes, ['/about/'], overlay);
+    assert.deepEqual(scope.sampled_routes, [], overlay);
   }
 });
 
