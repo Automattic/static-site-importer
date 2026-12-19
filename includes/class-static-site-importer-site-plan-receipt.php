@@ -219,6 +219,9 @@ final class Static_Site_Importer_Site_Plan_Receipt {
 			'errors'                    => $errors,
 			'theme_materialization'     => $state['theme_materialization'] ?? self::strategy_evidence( $state['args'] ?? array() ),
 		);
+		if ( isset( $state['route_content_evidence'] ) ) {
+			$receipt['route_content_evidence'] = $state['route_content_evidence'];
+		}
 		$receipt['quality_budget_admission']['mechanical_status'] = 'completed' === $status ? 'completed' : $status;
 		// Reported next to the editability decision; absent when Blocks Engine derived none.
 		if ( is_array( $state['design_system'] ?? null ) && array() !== $state['design_system'] ) {

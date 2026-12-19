@@ -1,0 +1,10 @@
+{
+  "routes": {
+    "published": {"source_path":"shop/index.html","route":"/remapped","post_id":11,"expected_status":"publish","saved_status":"publish","permalink_path":"/remapped","expected_permalink_path":"/remapped","resolved_post_id":11,"status":"pass","reason":""},
+    "draft": {"source_path":"unreleased/index.html","route":"/unreleased","post_id":12,"expected_status":"draft","saved_status":"draft","permalink_path":null,"status":"pass","reason":""},
+    "wrong_status": {"source_path":"privacy-policy/index.html","route":"/privacy-policy","post_id":13,"expected_status":"publish","saved_status":"draft","permalink_path":null,"status":"hard_failure","reason":"status_mismatch"},
+    "wrong_route": {"source_path":"pickup/index.html","route":"/pickup","post_id":14,"expected_status":"publish","saved_status":"publish","permalink_path":"/pickup-drift/","status":"hard_failure","reason":"permalink_mismatch"},
+    "missing": {"source_path":"contact/index.html","route":"/contact","post_id":0,"expected_status":"publish","saved_status":null,"permalink_path":null,"status":"evidence_gap","reason":"missing_saved_post"},
+    "missing_status": {"source_path":"status/index.html","route":"/status","post_id":15,"expected_status":"publish","saved_status":null,"permalink_path":null,"status":"evidence_gap","reason":"missing_saved_status"}
+  }
+}
