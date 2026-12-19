@@ -286,7 +286,7 @@ class Static_Site_Importer_Site_Identity {
 	private static function majority_route_title( array $artifact, ?object $payload_reader, string $title ): string {
 		$counts  = array();
 		$routes  = 0;
-		$pattern = '/\s+(?:' . implode( '|', array_map( static fn( string $separator ): string => preg_quote( $separator, '/' ), self::TITLE_SEPARATORS ) ) . ')\s+/u';
+		$pattern = self::title_separator_pattern();
 		$parts   = preg_split( $pattern, $title );
 		$edges   = is_array( $parts ) && count( $parts ) >= 2 ? array( trim( $parts[0] ), trim( $parts[ count( $parts ) - 1 ] ) ) : array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
@@ -313,6 +313,31 @@ class Static_Site_Importer_Site_Identity {
 			return reset( $candidates );
 		}
 		return 1 === $routes && $edges ? $edges[0] : $title;
+	}
+
+	/**
+	 * Trim a capture's recorded site title to the one segment its entry title repeats.
+	 *
+	 * A capture can record a social title ("Brand · Place") as the site title
+	 * while the entry document title is "Brand · Tagline". The one segment both
+	 * titles share is the brand; without exactly one, the recorded title is kept.
+	 *
+	 * @param string $title      Site title the capture recorded.
+	 * @param string $entry_html Entry document HTML.
+	 * @return string
+	 */
+	public static function site_title_from_capture_title( string $title, string $entry_html ): string {
+		$segments = static function ( string $value ): array {
+			$parts = preg_split( self::title_separator_pattern(), trim( $value ) );
+			return is_array( $parts ) && count( $parts ) >= 2 ? array_filter( array_map( 'trim', $parts ), 'strlen' ) : array();
+		};
+		$shared   = array_values( array_unique( array_intersect( $segments( $title ), $segments( self::title_from_html( $entry_html, false ) ) ) ) );
+		return 1 === count( $shared ) ? $shared[0] : $title;
+	}
+
+	/** Whitespace-wrapped title separators, as one pattern. */
+	private static function title_separator_pattern(): string {
+		return '/\s+(?:' . implode( '|', array_map( static fn( string $separator ): string => preg_quote( $separator, '/' ), self::TITLE_SEPARATORS ) ) . ')\s+/u';
 	}
 
 	/** Match a complete brand at either title edge, including brands containing separators. */
