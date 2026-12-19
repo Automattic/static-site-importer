@@ -73,7 +73,7 @@ exit 1
     let attempt = 0;
     const run = () => {
       const capture = path.join(dir, `capture-${attempt++}`);
-      return spawnSync('/bin/bash', ['lab/import-loop/import-step.sh', 'https://example.org/', site, capture, engine], { cwd: root, env, encoding: 'utf8' });
+      return spawnSync('/bin/bash', ['lab/import-loop/import-step.sh', 'HTTPS://EXAMPLE.ORG:443#top', site, capture, engine], { cwd: root, env, encoding: 'utf8' });
     };
     const preserved = run();
     assert.equal(preserved.status, 0, preserved.stderr);

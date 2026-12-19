@@ -28,8 +28,15 @@
 # inputs, it prints {imported: false, failure, ...} and exits 0 instead
 # (import-failure.mjs), and the import_failed step routes it.
 set -euo pipefail
-url=$1; pass=$2; capture=$3; be=$4
+pass=$2; capture=$3; be=$4
 here=$(cd "$(dirname "$0")" && pwd)
+url=$(node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const { canonicalSiteUrl } = await import(pathToFileURL(process.argv[1]));
+  const url = canonicalSiteUrl(process.argv[2]);
+  if (!url) throw new Error("import: expected a source site URL");
+  console.log(url);
+' "$here/lib.mjs" "$1")
 # shellcheck source=lab/import-loop/git-network.sh
 . "$here/git-network.sh"
 [ -z "${6:-}" ] || export IMPORT_LOOP_WP_VERSION=$6

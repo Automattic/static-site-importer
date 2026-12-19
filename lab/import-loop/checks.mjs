@@ -12,7 +12,7 @@ import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, progressSummary, unmeasuredFindings } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
-import { findingSignature, routeDocument } from './lib.mjs';
+import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
 import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
@@ -540,8 +540,10 @@ async function serveSite(args) {
 
 export async function checkImport(args, { serve = true } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
+  const url = canonicalSiteUrl(args.url);
+  if (!url) throw new Error('evaluate_argument_invalid: --url');
   const started = serve && await serveSite(args);
-  try { return await measureImport(args); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+  try { return await measureImport({ ...args, url }); } finally { if (started) stopSite(args.site, args['wp-cli']); }
 }
 
 async function measureImport(args) {

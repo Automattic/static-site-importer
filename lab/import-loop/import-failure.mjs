@@ -45,6 +45,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
+import { canonicalSiteUrl } from './lib.mjs';
 
 export const AXES = ['capture', 'importer', 'transformer'];
 export const IMPORT_FAILED_NOTICE = '<!-- import-loop:import-failed -->';
@@ -118,7 +119,7 @@ export function recordAttempt(dir, { log, inputs, url = null, at = new Date().to
   fs.appendFileSync(file, `${JSON.stringify(attempt)}\n`);
   const repeat = earlier.some((a) => a.error_signature === attempt.error_signature && sameInputs(a.inputs, inputs));
   if (!repeat) return { attempt, attempts: earlier.length + 1, failure: null };
-  const failure = { at, url, error_signature: attempt.error_signature, subject: attempt.subject, error: log.slice(-4000), inputs, attempts: earlier.length + 1 };
+  const failure = { at, url: canonicalSiteUrl(url), error_signature: attempt.error_signature, subject: attempt.subject, error: log.slice(-4000), inputs, attempts: earlier.length + 1 };
   const failurePath = path.join(dir, 'failure.json');
   fs.writeFileSync(failurePath, `${JSON.stringify(failure, null, 2)}\n`);
   return { attempt, attempts: earlier.length + 1, failure, failure_path: failurePath };
@@ -251,6 +252,7 @@ async function route(args) {
   const dryRun = process.argv.includes('--dry-run');
   const log = (...parts) => console.error('[import_failed]', ...parts);
   const failure = JSON.parse(fs.readFileSync(args.failure, 'utf8'));
+  failure.url = canonicalSiteUrl(failure.url);
   const work = path.dirname(path.resolve(args.failure));
   const slug = path.basename(work).replace(/-p\d+-import-failure$/, '');
   const clone = path.resolve(args['blocks-engine']);

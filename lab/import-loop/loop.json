@@ -246,7 +246,7 @@
         "args": [
           "evaluate.mjs",
           "--url",
-          "{{inputs.url}}",
+          "{{steps.import.output/url}}",
           "--wp-url",
           "{{steps.import.output/site_url}}",
           "--site",
