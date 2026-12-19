@@ -244,6 +244,14 @@ export const parityCellReports = (cell) => {
   } : null;
   const source = [unobserved, unready].filter(Boolean);
   if (!classes.size && source.length) return source;
+  // A cell the frozen reference never froze (the capture held the route but
+  // its reference scope has no cell for it at this width) is a measurement:
+  // compare had no source observation to score the import against. That is
+  // the capture's finding, owned by the compare client and counted under
+  // visual_parity's measurement (alephexperts.com, #3536).
+  if (!classes.size && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
+    return [{ stage: 'capture', check: 'capture_reference_unscoped', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'reference_unscoped', evidence: { route: cell.route, width: cell.width } }];
+  }
   if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
   const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
   const reports = [...classes.values()].flatMap((c) => {
