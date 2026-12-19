@@ -63,4 +63,5 @@ test('acceptance gate re-measures trunk beside the candidate only on another hos
   const here = runGate(os.hostname());
   assert.equal(here.filter((call) => call.startsWith('reimport')).length, 1, here.join('\n'));
   assert.doesNotMatch(here.at(-1), /--base-site/);
+  assert.match(here.at(-1), /--prepare-base-transformer \S+\/engine\/php-transformer --prepare-base-site \S+\/base-site /, 'the same-host gate can prepare trunk lazily for confirmation');
 });
