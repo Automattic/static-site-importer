@@ -29,6 +29,15 @@ const evaluate = (change = () => {}) => {
 const ssi = 'static-site-importer';
 const post = (state, id) => state.wordpress.posts[id];
 const planSlug = (state, slug) => { state.import.desired_pages[2].slug = slug; state.import.plan_pages[2].slug = slug; };
+// A nested route whose intermediate segment has no source page: SSI serves it
+// top-level at its full source route (#3280), where another imported page may
+// already hold its slug.
+const nestedPage = (state, { slug = 'cart', postName = 'cart-2', permalink = 'http://127.0.0.1:42685/account/cart/' } = {}) => {
+  state.receipt.routes.push({ url: 'https://apex-auto-crafted.lovable.app/account/cart', path: 'website/account/cart/index.html' });
+  state.import.desired_pages.push({ source_path: 'website/account/cart/index.html', materialized_post_id: 70, route: `/account/${slug}`, permalink: `/account/${slug}`, slug, post_type: 'page' });
+  state.import.plan_pages.push({ ...state.import.plan_pages[2], source_path: 'website/account/cart/index.html', slug });
+  state.wordpress.posts[70] = { ...post(state, 31), post_name: postName, permalink };
+};
 const themeImage = 'http://127.0.0.1:42685/wp-content/themes/apex-atelier/assets/media/hero.jpg';
 
 for (const [name, change, expected] of [
@@ -48,6 +57,9 @@ for (const [name, change, expected] of [
   ['an emoji slug WordPress stored as the plan encodes it', (s) => { planSlug(s, '%f0%9f%8f%a1-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart'; }, []],
   ['an emoji slug the plan carries decoded', (s) => { planSlug(s, '🏡-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart'; }, []],
   ['an emoji slug WordPress made unique', (s) => { planSlug(s, '%f0%9f%8f%a1-cart'); post(s, 31).post_name = '%f0%9f%8f%a1-cart-2'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
+  ['a top-level nested page suffixed beside the imported page holding its slug', (s) => nestedPage(s), []],
+  ['a suffixed nested page not served at its source route', (s) => nestedPage(s, { permalink: 'http://127.0.0.1:42685/cart-2/' }), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/account/cart/' }]],
+  ['a suffixed nested page whose slug no imported page holds', (s) => nestedPage(s, { slug: 'checkout', postName: 'checkout-2', permalink: 'http://127.0.0.1:42685/account/checkout/' }), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/account/cart/' }]],
   ['a plan page without a slug', (s) => { s.import.desired_pages[2].slug = ''; s.import.plan_pages[2].slug = ''; }, [{ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route: '/cart/' }]],
   ['a plan page without a title', (s) => { s.import.plan_pages[1].title = ''; }, [{ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route: '/about/' }]],
   ['no kept plan and an untitled page', (s) => { s.import.plan_pages = null; post(s, 31).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/cart/' }]],

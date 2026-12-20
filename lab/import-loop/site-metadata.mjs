@@ -223,6 +223,20 @@ export function importedSourceRoutes(desired, snapshot, receipt) {
 // a plan slug may be encoded or decoded, so both sides compare decoded.
 const decodeSlug = (slug) => { try { return decodeURIComponent(slug); } catch { return slug; } };
 
+// A nested route whose intermediate segments have no source page is served
+// top-level at its full source route, with no placeholder parent (#3280).
+// When another imported page already holds its slug at the top level,
+// WordPress allows that slug only once, so core's numeric suffix is expected:
+// the route is still served, and no other parent exists to separate them.
+const siblingSuffixed = (page, post, slug, desired, snapshot, route) => {
+  const name = decodeSlug(post.post_name), base = `${decodeSlug(slug)}-`;
+  const suffixed = name.startsWith(base) && /^\d+$/.test(name.slice(base.length));
+  let served = false;
+  try { served = new URL(post.permalink).pathname === route; } catch { /* no permalink measured */ }
+  const holder = (desired || []).some((other) => other !== page && decodeSlug(snapshot.posts?.[other.materialized_post_id]?.post_name ?? '') === decodeSlug(slug));
+  return suffixed && served && route.split('/').filter(Boolean).length > 1 && holder;
+};
+
 // Each captured route's page against the plan's title and slug. `desired` is
 // the import report's `source_of_truth.desired.pages`; `planPages` the plan's
 // pages (null when the run kept no plan: then only an empty title is checked).
@@ -241,7 +255,7 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
     const front = plan ? plan.entrypoint === true : route === '/';
     const slug = String(page.slug || plan?.slug || '');
     if (!slug) found.push({ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route, evidence: { source_path: file, post_name: post.post_name } });
-    else if (decodeSlug(post.post_name) !== decodeSlug(slug)) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
+    else if (decodeSlug(post.post_name) !== decodeSlug(slug) && !siblingSuffixed(page, post, slug, desired, snapshot, route)) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
     const title = normalizeText(post.post_title);
     // A provider claimed the route when the post serving it is not the post
     // type the plan desired. Its post_title is the provider entity's name (a
