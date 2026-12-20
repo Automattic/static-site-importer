@@ -226,3 +226,34 @@ test('a boxless front-end paragraph around a link matches the boxed editor parag
     await browser.close();
   }
 });
+
+// Issue #3843, the front page of a fresh import: the first editor load creates
+// the user's global styles post, and saving a post flushes WordPress 7.2's
+// rewrite rules under the site locale. For the probe user, whose locale
+// differs, that switch re-registers the core post types and drops the
+// `default-mode: template-locked` a theme added on `init`, so the page whose
+// editor request created the post opened in `post-only` with its title field.
+// The editor checks create the post before any editor opens.
+test('the editor checks create the user global styles before any editor opens', async (t) => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { editorPages } = await import('../editor.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'editor-warm-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'wp.log');
+  const cli = join(root, 'wp.mjs');
+  // A WP-CLI that records each command and answers the ones editorPages parses.
+  writeFileSync(cli, `import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(3);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'user' && args[1] === 'list') process.stdout.write('admin');
+if (args[0] === 'post' && args[1] === 'list') process.stdout.write('[]');
+`);
+  // No site answers: the login fails once the browser opens.
+  await editorPages('http://127.0.0.1:9', '/srv/site', `node ${cli}`).catch(() => {});
+  const commands = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const warm = commands.findIndex(([command, code]) => command === 'eval' && /WP_Theme_JSON_Resolver::get_user_global_styles_post_id\(\)/.test(code));
+  assert.notEqual(warm, -1, `no global styles warm-up in ${JSON.stringify(commands)}`);
+  assert.ok(commands[warm].includes('--user=admin'), 'the post is created as the probe user, who may assign its theme term');
+});

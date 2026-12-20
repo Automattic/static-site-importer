@@ -97,6 +97,15 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
   wp('user', 'meta', 'update', user, 'locale', 'en_US');
+  // The first editor load on a fresh import creates the user's global styles
+  // post. Saving a post makes WordPress (7.2+) flush its rewrite rules under
+  // the site locale (WP_Rewrite::get_random_base); for this user, whose locale
+  // differs, the switch re-registers the core post types and drops editor
+  // support a theme added on `init`, such as `default-mode: template-locked`
+  // for pages. The page whose editor request created the post then opened in
+  // `post-only`, title field shown, and only on that one load (#3843). Create
+  // the post before any editor opens.
+  wp('eval', 'WP_Theme_JSON_Resolver::get_user_global_styles_post_id();', `--user=${user}`);
   const pages = JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json'));
 
   const browser = await chromium.launch();
