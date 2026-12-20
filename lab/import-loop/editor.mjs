@@ -14,6 +14,7 @@ import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
+import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
 import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from './canvas-parity.mjs';
 
@@ -274,7 +275,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const front = await browser.newPage();
               try {
                 await loadFront(front, url);
-                const paths = await front.locator('img').evaluateAll((list) => list.map((i) => new URL(i.src).pathname));
+                const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
                 if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
               } finally { await front.close(); }
             }, imageSubject(wpUrl, identity, index));
