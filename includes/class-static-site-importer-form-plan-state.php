@@ -56,6 +56,8 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $control_box_frames = array();
 	/** @var array<int,array<int,string>> Presentation roles per control index whose text colour the provider block saves natively, so the overlay no longer states it. */
 	public array $native_text_colors = array();
+	/** @var array<int,mixed> Planned theme palette entries a saved text colour may name by slug. */
+	public array $palette = array();
 
 	// Field-contract surfaces: every control decides, and nothing decides silently.
 	/**
