@@ -3,12 +3,53 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
 import { readCaptureHtml } from '../capture-includes.mjs';
 import { issueEffects } from '../triage-issues.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
+
+test('capture and import retry failures but stop the pass on a budget overrun', (t) => {
+  const loopDir = fileURLToPath(new URL('../', import.meta.url));
+  const { inputs, steps } = JSON.parse(fs.readFileSync(path.join(loopDir, 'loop.json')));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-budget-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pass = path.join(dir, 'site-p1');
+  const capture = path.join(dir, 'capture');
+  fs.mkdirSync(capture);
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ routes: [{}, {}, {}] }));
+  const output = path.join(dir, 'output.json');
+  const run = (phase, command, rate = '0') => spawnSync(process.execPath, [path.join(loopDir, 'step-budget.mjs'), phase, pass, capture, '100ms', rate, '0', 'bash', '-c', command], {
+    encoding: 'utf8', env: { ...process.env, HOMEBOY_WORKFLOW_INSTANCE: 'wf-test', HOMEBOY_STEP_OUTPUT: output }, timeout: 8000,
+  });
+  for (const phase of ['capture', 'import']) {
+    const step = steps.find(({ id }) => id === phase);
+    assert.equal(inputs[`${phase}_budget`].default, '60m');
+    assert.ok(step.exec.args.includes(`{{inputs.${phase}_budget}}`));
+    assert.deepEqual(step.retry.on, ['failed']);
+    const failed = run(phase, 'exit 1');
+    assert.equal(failed.status, 1, failed.stderr); // Homeboy retries this.
+    const timed = run(phase, 'sleep 10');
+    assert.equal(timed.status, 0, timed.stderr); // Settled outcome, not a retryable failure.
+    const record = JSON.parse(fs.readFileSync(output));
+    assert.equal(record.code, 'step_budget_exceeded');
+    assert.equal(record.phase, phase);
+    assert.ok(record.elapsed_seconds >= 0.09);
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${pass}-${phase}-budget.json`)), { ...record, instance: 'wf-test' });
+    const downstream = steps.filter(({ when }) => when?.step === phase);
+    assert.deepEqual(downstream.map(({ id }) => id), phase === 'capture' ? ['import'] : ['import_failed', 'evaluate']);
+    for (const { when } of downstream) assert.notEqual(record[when.output.slice(1)], when.equals);
+  }
+  const imported = run('import', 'echo \'{"imported":true}\' > "$HOMEBOY_STEP_OUTPUT"', '1');
+  assert.equal(imported.status, 0, imported.stderr);
+  const result = JSON.parse(fs.readFileSync(output));
+  assert.equal(result.imported, true);
+  assert.equal(result.timing.budget_seconds, 3);
+  assert.equal(result.timing.routes, 3);
+  assert.equal(result.timing.seconds_per_route, result.timing.elapsed_seconds / 3);
+});
 
 test('capture includes stop after eight levels and preserve unresolved markers', (t) => {
   const website = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-includes-'));

@@ -154,6 +154,10 @@ export function decide({ site, chain, pending: launchedChain, newer, launches = 
   if (guided || (tooled && !measured(last) && !last.import_failed)) state.strikes = 0;
   const strikes = state.strikes ?? 0;
   if (last.solved) return { action: 'report', key: `${slug}:solved`, message: `${site}: solved by ${slug} (pass ${last.iteration}).`, state };
+  if (last.step_budget_exceeded) {
+    const { phase, elapsed_seconds } = last.step_budget_exceeded;
+    return { action: 'report', key: `${slug}:${last.instance}:step_budget_exceeded`, message: `${site}: ${phase} exceeded its budget after ${elapsed_seconds.toFixed(1)}s. Adjust the workflow inputs before relaunching.`, state };
+  }
   if (last.import_failed) {
     const failure = last.import_failed;
     const relevant = changes.filter((change) => !IMPORT_UNRELATED.some((prefix) => change.startsWith(prefix)));

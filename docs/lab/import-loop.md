@@ -236,11 +236,11 @@ The resulting `url-loop-handoff.json` records derived SHA256 provenance for the 
 
 Each pass:
 
-1. **imports** the site: the first pass uses template-cluster capture with the latest released
-   capture client (`compare-client.json`), freezing reference evidence for every
-   browser-captured route. Every pass re-imports that frozen capture through the latest Static Site
-   Importer release with the Blocks Engine transformer at trunk (or a pinned SHA),
-   replacing the copy shipped in the release zip;
+1. **captures** the site with the latest released capture client (`compare-client.json`),
+   or reuses a matching frozen capture. Template-cluster capture freezes reference evidence
+   for every browser-captured route. The separate **import** step re-imports that capture
+   through the latest Static Site Importer release with the Blocks Engine transformer at
+   trunk (or a pinned SHA), replacing the copy shipped in the release zip;
 2. **evaluates** the import (the checks below) into `findings.json`;
 3. **triages** each blocker into a GitHub issue on its owning repository;
 4. **cooks** a fix for each issue, accepted only if the change proves itself without
@@ -515,13 +515,19 @@ supervisor's guidance check read. They take it exactly like the
 keyed by the same Cook id (`isCookNote` and `cookKey` in `lib.mjs`), and keep
 reading those older notes as history.
 
+### The `capture` step: `capture-step.sh`
+
+The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args`. It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
+
+A failed attempt can leave work in `<pass>-capture-source` without a receipt. The retry passes `--resume` with that same directory when its URL, package and arguments still match. Within an attempt, transient capture failures are resumed while the count of missing routes decreases, up to three times. Template-derived and source-absent routes do not trigger this loop. DLA may rediscover and report progress on all routes; with a complete stored artifact it reuses that route rather than taking another browser capture.
+
+The capture step canonicalizes the source URL before capture and passes that URL to import and evaluation. The loop uses it for per-site decisions: scheme and host are lowercase, default ports and fragments are removed, and an empty path becomes `/`. The path and query still distinguish sites. Existing design and reroute scopes and cap notices are matched using the same rules; they do not need to be rewritten.
+
 ### The `import` step: `import-step.sh`
 
-`lab/import-loop/import-step.sh` is the automated loop's `import` step (`loop.json`). It captures and re-imports in one command into a Studio site. It needs `curl`, `unzip`, `jq` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`).
+`lab/import-loop/import-step.sh` takes the frozen capture from the `capture` step and re-imports it into a Studio site. It never resolves or runs the capture client. It needs `curl`, `unzip`, `jq` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`).
 
 Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the `wp-studio` release `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, `studio-<version>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
-
-The import step canonicalizes the source URL before capture and passes that URL to evaluation. The loop uses it for per-site decisions: scheme and host are lowercase, default ports and fragments are removed, and an empty path becomes `/`. The path and query still distinguish sites. Existing design and reroute scopes and cap notices are matched using the same rules; they do not need to be rewritten.
 
 #### The pinned WordPress version
 
@@ -536,18 +542,14 @@ The resolved version is run evidence: the `import` step's output records it as `
 `gates/reimport.sh <php-transformer> <capture> <site>` makes each site. It builds a candidate Static Site Importer zip from the release (`SSI_ZIP`), lays a candidate importer's sources over it (`SSI_SOURCE`), swaps the chosen Blocks Engine transformer into its vendor slot and removes classmap entries for the bundled copy, then creates a blank Studio site, installs that zip, and imports the capture through WP-CLI with inert scripts. The site is created stopped (`--start=false`), and before it serves a request or runs the importer, `lab/import-loop/no-auto-updates.sh` writes the mu-plugin `wp-content/mu-plugins/import-loop-no-auto-updates.php`, which defines `AUTOMATIC_UPDATER_DISABLED`. WordPress background updates (core, plugins, themes and translations) stay off for the site's lifetime, so the site measured is the site created: a background core update would otherwise write `<site>/.maintenance` mid-import ([#3748](https://github.com/Automattic/static-site-importer/issues/3748)). `gates/blocks-engine-contracts.sh` sets the same switch on its disposable site. The setup and import log is kept as `<site>/.studio-import/receipt.log`. It refuses, on stderr, an import Studio failed (with the importer's reason codes), a site left in maintenance mode (`site_in_maintenance_mode`) and a site that does not answer (`site_not_serving`), and prints the site's URL on the last stdout line. To run the step by hand:
 
 ```sh
+bash lab/import-loop/capture-step.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture
 bash lab/import-loop/import-step.sh https://example.com/ /tmp/loop/example-p1 /tmp/loop/example-capture /tmp/loop/blocks-engine \
   > /tmp/loop/example-p1.json
 ```
 
 An acceptance re-import must differ from the pass's import only by the candidate ([#3788](https://github.com/Automattic/static-site-importer/issues/3788)). `gates/reimport.sh` records the plugins the import leaves on the site, with their versions, in `<site>/.studio-import/plugins.json`. Triage hands the pass site's record to every Cook gate and head check as `IMPORT_LOOP_BASE_PLUGINS`, and the re-import installs those exact versions before it imports, so the importer does not fetch a newer wordpress.org release (Jetpack 16.5 changed the served `<title>` relative to the pass's 16.4). Pixel scores from two hosts do not compare either: the findings record the evaluating `host`, and a Cook gate on another host re-imports trunk beside the candidate and passes it to `gates/accept.mjs` as `--base-site`/`--base-url`, so both sides are measured on the gate's host.
 
-Arguments: the URL, a pass directory (`<slug>-p<N>`; it is replaced each run), the capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`). It:
-
-1. resolves the latest DLA release, as `lab/import-loop/compare-client.json` names it;
-2. captures the source into the capture directory with that release, `--producer-package <release asset URL>` and `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit all --route-selection template-coverage --template-clusters`), so reference evidence is frozen for every browser-captured route, resuming routes that failed transiently. The receipt records the release (`producer.package`) and the options (`captureOptions`);
-3. downloads the newest Static Site Importer release zip and re-imports the capture into a Studio site (`<pass>/site`) with the transformer from the chosen Blocks Engine commit (`gates/reimport.sh`);
-4. prints the inputs `evaluate.mjs` takes as JSON on stdout (progress and the capture log go to stderr), or to the file `HOMEBOY_STEP_OUTPUT` names when that is set:
+Arguments: the URL, a pass directory (`<slug>-p<N>`; replaced on import), the existing capture directory and the Blocks Engine clone, then optionally a full Blocks Engine commit SHA (default: the tip of `origin/trunk`) and the WordPress version. The step downloads the newest Static Site Importer release zip and re-imports the capture into `<pass>/site`. It prints the JSON inputs for `evaluate.mjs` to stdout or to `HOMEBOY_STEP_OUTPUT` when set:
 
 ```json
 { "url": "https://example.com/", "site": "/tmp/loop/example-p1/site", "site_url": "http://localhost:<port>",
@@ -671,6 +673,9 @@ Inputs:
 | `tools_ref` | `origin/main` | Commit-ish the loop's scripts are pinned to each pass. |
 | `runs_dir` | required | Where passes, clones and scoreboards are kept. |
 | `runs_max_age_days` | `7` | Age after which an untouched run entry is removed at scoring. |
+| `capture_budget`, `import_budget` | `60m` each | Minimum time budget per attempt for each phase (duration with unit, e.g. `90m` or `7h`). |
+| `capture_seconds_per_route`, `import_seconds_per_route` | `0` each | Operator-selected sizing rates: each budget is the greater of its minimum and the route count times its rate. Zero uses the minimum. |
+| `capture_route_hint` | `0` | Estimated discovery count for a new or growing site; capture sizing uses the greater of this hint and the last frozen receipt's discovery count. Import sizing uses the new receipt's exported route count. |
 | `blocks_engine` | required | A Blocks Engine clone the loop owns; it is fetched and reset each pass. |
 | `blocks_engine_sha` | `""` (trunk) | Full commit SHA to pin the transformer. |
 | `cook_model` | required | Model route Cook uses (see `homeboy agent-task providers`). |
@@ -678,7 +683,9 @@ Inputs:
 | `cook_priority` | `high` | Cook priority. |
 | `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
 
-`run.sh` (below) fills every input except the model. To call Homeboy directly, from the repository root (the host needs an authenticated `gh`, `npm`, PHP, Node and this repository's `npm ci` with Playwright Chromium; `tools.sh` installs Studio):
+Capture and import retry failures, not budget overruns. On an overrun, the step ends its process group and writes `step_budget_exceeded` with the phase, elapsed time and budget. The pass skips downstream measurement and does not start another pass; the supervisor reports the stop instead of relaunching it. The scoreboard's `phase_timing` records the last completed attempt's elapsed seconds and exported route count for each phase, with `seconds_per_route` for a fresh capture or successful import. Reusing the frozen capture is not a capture speed sample. Use those observations to set the inputs for the site; the workflow does not change budgets automatically. The chain's overall deadline still applies.
+
+`run.sh` (below) fills required inputs except the model and forwards overrides such as `--input import_budget=7h`. To call Homeboy directly, from the repository root (the host needs an authenticated `gh`, `npm`, PHP, Node and this repository's `npm ci` with Playwright Chromium; `tools.sh` installs Studio):
 
 ```sh
 homeboy workflow run "$PWD/lab/import-loop/loop.json" \
