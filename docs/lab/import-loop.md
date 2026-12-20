@@ -681,6 +681,7 @@ Inputs:
 | `cook_model` | required | Model route Cook uses (see `homeboy agent-task providers`). |
 | `cook_placement` | `auto` | As `homeboy agent-task cook --placement`. |
 | `cook_priority` | `high` | Cook priority. |
+| `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and can re-import the base too, so it needs about twice the site's import time plus measurement. At 5400, alephexperts (57-minute re-import under Cook load) timed out as `gate_environment_unavailable`. |
 | `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
 
 Capture and import retry failures, not budget overruns. On an overrun, the step ends its process group and writes `step_budget_exceeded` with the phase, elapsed time and budget. The pass skips downstream measurement and does not start another pass; the supervisor reports the stop instead of relaunching it. The scoreboard's `phase_timing` records the last completed attempt's elapsed seconds and exported route count for each phase, with `seconds_per_route` for a fresh capture or successful import. Reusing the frozen capture is not a capture speed sample. Use those observations to set the inputs for the site; the workflow does not change budgets automatically. The chain's overall deadline still applies.
