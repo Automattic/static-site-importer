@@ -53,6 +53,18 @@ test('the policy link keeps its captured colour through block link support', () 
  assert.match(run('rgba(46, 67, 82, 0.5)'), /"text":"#2e435280"/);
  assert.doesNotMatch(run('red;background:url(x)'), /"elements"/);
 });
+test('panel, button and border colours survive the KSES render of cookie_consent_template', () => {
+ const [markup, rendered] = execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'kses'], { encoding: 'utf8' }).split('\n---\n');
+ const result = validateMarkup(markup);
+ assert.equal(result.ok, true, JSON.stringify(result.failures));
+ assert.doesNotMatch(markup, /rgba?\(/);
+ assert.match(markup, /"color":\{"text":"#fffcf8c7","background":"#1a1f24"\}/);
+ assert.match(markup, /"color":\{"text":"#1a1f24","background":"#c45c26"\}/);
+ assert.match(markup, /"border":\{[^}]*"color":"#c45c26"/);
+ assert.match(rendered, /style="padding:12px;color:#fffcf8c7;background-color:#1a1f24"/);
+ assert.match(rendered, /border-color:#c45c26;/);
+ assert.match(rendered, /color:#1a1f24;background-color:#c45c26"/);
+});
 test('an inset card keeps its title, edge, width and stretched control per breakpoint', () => {
  const [markup, css] = execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'card'], { encoding: 'utf8' }).split('\n---\n');
  const result = validateMarkup(markup);
