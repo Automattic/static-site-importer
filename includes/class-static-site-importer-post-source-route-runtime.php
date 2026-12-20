@@ -21,6 +21,7 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 			add_filter( 'rewrite_rules_array', array( self::class, 'post_source_rewrite_rules' ) );
 			add_filter( 'post_link', array( self::class, 'post_source_permalink' ), 10, 2 );
 			add_filter( 'page_link', array( self::class, 'page_source_permalink' ), 10, 2 );
+			add_filter( 'blocks_engine_served_route', array( self::class, 'page_served_route' ), 10, 2 );
 			add_filter( 'redirect_canonical', array( self::class, 'post_source_canonical' ), 10, 2 );
 			add_filter( 'pre_get_document_title', array( self::class, 'source_document_title' ) );
 		}
@@ -100,6 +101,20 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 		public static function page_source_permalink( string $url, int $post_id ): string {
 			$post = get_post( $post_id );
 			return $post instanceof WP_Post ? self::post_source_permalink( $url, $post ) : $url;
+		}
+
+		/** Report the compiled route only in place of Blocks Engine's default page URI. */
+		public static function page_served_route( mixed $route, mixed $document ): mixed {
+			if ( ! is_int( $document ) || $document <= 0 || 'page' !== get_post_type( $document ) || '/' === $route ) {
+				return $route;
+			}
+			$page_uri = '/' . trim( (string) get_page_uri( $document ), '/' );
+			if ( $page_uri !== $route ) {
+				return $route;
+			}
+			$provenance = json_decode( (string) get_post_meta( $document, '_static_site_importer_provenance', true ), true );
+			$compiled   = $provenance['compiled_route'] ?? null;
+			return is_string( $compiled ) ? '/' . trim( $compiled, '/' ) : $route;
 		}
 
 		/** Keep requests on the source route when it served the intended content. */

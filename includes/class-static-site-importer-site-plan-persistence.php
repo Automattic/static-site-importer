@@ -417,6 +417,8 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				'source_path'             => $page['source_path'],
 				'reconciliation_identity' => $page['reconciliation_identity'],
 				'content_hash'            => hash( 'sha256', $materialized_markup ),
+				// Blocks Engine matches navigation against the plan route, not the chosen WP URI.
+				'compiled_route'          => $page['original_route'] ?? $page['route']['path'],
 			);
 			if ( ! empty( $page['synthetic'] ) && isset( $page['materialized_post_status'] ) ) {
 				// Lets a reimport tell the importer's hierarchy status from the owner's.
