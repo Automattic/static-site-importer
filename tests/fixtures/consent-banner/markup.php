@@ -40,6 +40,13 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['colors']['link'] = $argv[2];
 	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact );
+} elseif ( 'kses' === ( $argv[1] ?? '' ) ) {
+	// Jetpack renders cookie_consent_template through KSES, which filters style attributes with safecss_filter_attr().
+	$fact = $args['consent_banner'];
+	$fact['colors'] = array( 'background' => 'rgb(26, 31, 36)', 'text' => 'rgba(255, 252, 248, 0.78)', 'button_background' => 'rgb(196, 92, 38)', 'button_text' => 'rgb(26, 31, 36)' );
+	$fact['presentation']['button']['border_color'] = 'rgb(196, 92, 38)';
+	$markup = Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact );
+	echo $markup . "\n---\n" . preg_replace_callback( '/ style="([^"]*)"/', static fn( $m ) => ' style="' . safecss_filter_attr( html_entity_decode( $m[1] ) ) . '"', $markup );
 } elseif ( 'legacy-markup' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	foreach ( array( 'border_width', 'border_style', 'border_color' ) as $key ) {

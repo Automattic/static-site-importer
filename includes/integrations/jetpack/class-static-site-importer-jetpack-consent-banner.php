@@ -159,12 +159,20 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 			'text'       => $text,
 			'background' => $background,
 		) as $key => $source ) {
-			$value = $colors[ $source ] ?? null;
-			if ( is_string( $value ) && preg_match( '/^(#[a-f0-9]{3,8}|rgba?\([0-9.,%\s]+\)|[a-z]+)$/i', $value ) ) {
+			$value = self::safe_color( $colors[ $source ] ?? null );
+			if ( null !== $value ) {
 				$result[ $key ] = $value;
 			}
 		}
 		return $result;
+	}
+
+	/** Hex and named colours as captured; rgb()/rgba() as hex, which safecss_filter_attr() keeps. */
+	private static function safe_color( $value ): ?string {
+		if ( is_string( $value ) && preg_match( '/^(#[a-f0-9]{3,8}|[a-z]+)$/i', $value ) ) {
+			return $value;
+		}
+		return self::hex_color( $value );
 	}
 
 	/**
@@ -212,7 +220,7 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 				$result['button'] = array();
 				foreach ( array( 'border_radius', 'border_width', 'border_style', 'border_color', 'padding', 'font_size', 'font_family', 'line_height', 'font_weight', 'letter_spacing', 'min_height', 'margin' ) as $property ) {
 					if ( self::presentation_value( $property, $value[ $property ] ?? null ) ) {
-						$result['button'][ $property ] = trim( $value[ $property ] );
+						$result['button'][ $property ] = 'border_color' === $property ? self::safe_color( trim( $value[ $property ] ) ) : trim( $value[ $property ] );
 					}
 				}
 			} elseif ( 'title' === $key && is_array( $value ) ) {
@@ -263,7 +271,7 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 			return 1 === preg_match( '/^-?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:px|em|rem)$/D', $value );
 		}
 		if ( 'border_color' === $key ) {
-			return array() !== self::color_style( array( 'border' => $value ), 'border', 'unused' );
+			return null !== self::safe_color( $value );
 		}
 		if ( 'font_family' === $key ) {
 			$family = '(?:[a-zA-Z][a-zA-Z0-9 -]*|"[a-zA-Z0-9 -]+"|\'[a-zA-Z0-9 -]+\')';
