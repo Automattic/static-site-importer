@@ -359,3 +359,37 @@ test('an export with one document per device counts only the document the refere
     assert.deepEqual(referenceDrift(root, 'https://spa.example/'), drift ? [{ route: '/contact/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/contact.html', ...drift } }] : [], name);
   }
 });
+
+test('a phase budget grows from the site\'s own recent timing, across chains', (t) => {
+  const loopDir = fileURLToPath(new URL('../', import.meta.url));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-history-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const capture = path.join(dir, 'capture');
+  fs.mkdirSync(capture);
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ routes: [{}, {}, {}, {}] }));
+  const output = path.join(dir, 'output.json');
+  const budget = (pass, phase = 'import') => {
+    const r = spawnSync(process.execPath, [path.join(loopDir, 'step-budget.mjs'), phase, path.join(dir, pass), capture, '1s', '0', '0', 'bash', '-c', 'echo \'{"imported":true}\' > "$HOMEBOY_STEP_OUTPUT"'], {
+      encoding: 'utf8', env: { ...process.env, HOMEBOY_STEP_OUTPUT: output }, timeout: 8000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(fs.readFileSync(output)).timing;
+  };
+  const write = (name, record) => fs.writeFileSync(path.join(dir, name), JSON.stringify(record));
+  // No history: the minimum.
+  fs.writeFileSync(path.join(dir, 'other-p1-import-timing.json'), JSON.stringify({ seconds_per_route: 100 }));
+  fs.writeFileSync(path.join(dir, 'site-extra-s1-p1-import-timing.json'), JSON.stringify({ seconds_per_route: 100 }));
+  assert.deepEqual([budget('site-s2-p1').budget_seconds, budget('site-s2-p1').budget_basis], [1, 'minimum']);
+  fs.rmSync(path.join(dir, 'site-s2-p1-import-timing.json'));
+  // An earlier chain's measured import: 1.5x its per-route time for this pass's routes.
+  write('site-s1-p3-import-timing.json', { seconds_per_route: 2 });
+  assert.deepEqual([budget('site-s2-p1').budget_seconds, budget('site-s2-p1').budget_basis], [12, 'history']);
+  fs.rmSync(path.join(dir, 'site-s2-p1-import-timing.json'));
+  // An overrun counts as at least its elapsed time.
+  write('site-s2-p1-import-budget.json', { code: 'step_budget_exceeded', elapsed_seconds: 20, routes: 4 });
+  assert.equal(budget('site-s2-p2').budget_seconds, 30);
+  // A reused (unmeasured) capture is no sample; another phase is not either.
+  write('site-s2-p2-capture-timing.json', { seconds_per_route: null });
+  write('site-s2-p3-capture-timing.json', { seconds_per_route: 50 });
+  assert.equal(budget('site-s2-p4').budget_seconds, 30);
+});

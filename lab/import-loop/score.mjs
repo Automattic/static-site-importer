@@ -103,6 +103,23 @@ const timing = (outer) => {
     phases,
   };
 };
+// A Cook the workflow finished can still read without a terminal outcome:
+// `agent-task status` timed out on a loaded runner, or Homeboy settled the
+// outcome a moment after the item. Read it again, then fall back to
+// diagnose's root cause, so a refused gate is scored gate_failed rather than
+// unknown (alephexperts-s9: a Cook whose re-verification on a moved main was
+// red read as unknown, and status later said gate_refused).
+const ROOT_CAUSE_OUTCOME = { 'agent_task.promotion_gate_failed': { kind: 'gate_refused' } };
+const STATUS_RETRY_SECONDS = process.env.IMPORT_LOOP_STATUS_RETRY_SECONDS ?? '15';
+const settledOutcome = (runId, wait = () => execFileSync('sleep', [STATUS_RETRY_SECONDS])) => {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const outcome = homeboy('agent-task', 'status', runId)?.terminal_outcome;
+    if (outcome?.kind) return outcome;
+    if (attempt === 0) wait();
+  }
+  const cause = homeboy('agent-task', 'diagnose', runId)?.root_cause?.class;
+  return ROOT_CAUSE_OUTCOME[cause] ? { ...ROOT_CAUSE_OUTCOME[cause], from_root_cause: cause } : null;
+};
 const cooks = (run?.steps?.cook?.items || []).map((item, n) => {
   // A structural Cook's target: the wrapper pair triage pointed it at
   // (wrapper-census.mjs), so hit rate per pair is measurable and a failed
@@ -110,7 +127,7 @@ const cooks = (run?.steps?.cook?.items || []).map((item, n) => {
   const queued = triage?.cook_items?.[n];
   const cook = { issue: queued?.issue_url ?? null, signature: queued?.signature ?? null, ...(queued?.target ? { target: queued.target, target_route: queued.target_route ?? null } : {}), outcome: item.outcome ?? item.phase };
   if (!item.run_id) return cook;
-  const terminal = homeboy('agent-task', 'status', item.run_id)?.terminal_outcome ?? null;
+  const terminal = settledOutcome(item.run_id);
   const outer = homeboy('runs', 'show', item.run_id, '--format', 'json')?.payload?.run ?? null;
   // Cook refuses before dispatch when the repro passes on base: the gate's
   // fresh capture did not show the finding, so it is intermittent, not a

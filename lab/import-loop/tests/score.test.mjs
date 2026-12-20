@@ -25,7 +25,7 @@ function runScore(t, triage, phaseRecords = {}, homeboy = '#!/usr/bin/env bash\n
   const result = spawnSync('node', [score, '--instance', 'wf-test', '--runs', runs, '--slug', 'site', '--iteration', '1'], {
     cwd: path.dirname(score),
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(runs, 'home'), HOMEBOY_STEP_OUTPUT: path.join(runs, 'step.json') },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(runs, 'home'), HOMEBOY_STEP_OUTPUT: path.join(runs, 'step.json'), IMPORT_LOOP_STATUS_RETRY_SECONDS: '0' },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stderr, /\[score\] skipped/);
@@ -82,4 +82,20 @@ esac
   const { line } = runScore(t, { cook_items: [{ issue_url: 'https://github.com/Automattic/blocks-engine/issues/1', signature: 'abc' }] }, {}, homeboy);
   assert.equal(line.cooks[0].failure, 'mechanics');
   assert.equal(line.cooks[0].cause, reason.slice(0, 240));
+});
+
+test('a Cook whose status has no terminal outcome is scored from diagnose\'s root cause', (t) => {
+  const run = { steps: { cook: { items: [{ run_id: 'wf-test-cook-i1-n0-a1', outcome: 'failed' }] } } };
+  const diagnose = { root_cause: { class: 'agent_task.promotion_gate_failed', message: 'deterministic gate `gate-3` failed' } };
+  const homeboy = `#!/usr/bin/env bash
+case "$*" in
+  'runs show wf-test --format json') echo '${JSON.stringify({ data: run })}' ;;
+  'agent-task status wf-test-cook-i1-n0-a1') echo '{"data":{"terminal_outcome":null}}' ;;
+  'agent-task diagnose wf-test-cook-i1-n0-a1') echo '${JSON.stringify({ data: diagnose })}' ;;
+  *) exit 1 ;;
+esac
+`;
+  const { line } = runScore(t, { cook_items: [{ issue_url: 'https://github.com/Automattic/static-site-importer/issues/1', signature: 'abc' }] }, {}, homeboy);
+  assert.equal(line.cooks[0].terminal, 'gate_refused');
+  assert.equal(line.cooks[0].failure, 'gate_failed');
 });
