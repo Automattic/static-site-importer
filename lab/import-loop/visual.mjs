@@ -45,9 +45,12 @@ export function visualCells(capture, routes, parity, url) {
   const frozen = frozenCells(reference, url);
   const cells = [], unsampled = [];
   for (const route of routes) for (const width of WIDTHS) {
-    const matches = s => new URL(s.route, url).pathname === route && s.viewport === width;
-    const scores = (parity?.scores || []).filter(matches);
-    const pending = (parity?.pending || []).filter(matches);
+    const sameRoute = item => new URL(item.route, url).pathname === route;
+    const scores = (parity?.scores || []).filter(s => s.viewport === width && sameRoute(s));
+    // Compare can group a pending diagnostic across widths for the same
+    // route, profile and state. Its viewport is only the first affected width.
+    const pending = (parity?.pending || []).filter(p =>
+      (Array.isArray(p.affectedViewports) ? p.affectedViewports.includes(width) : p.viewport === width) && sameRoute(p));
     const cell = { route, width, scores, pending, verified: scores.length > 0 && pending.length === 0, ...(reference ? {} : { reference_missing: true }) };
     // A route the frozen reference holds no cell for at this width (the
     // capture held the page but froze no observation of it) gives compare
