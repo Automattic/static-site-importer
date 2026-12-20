@@ -155,12 +155,12 @@ test('the Cook gate command streams phase lines while the gate still runs', asyn
   fs.mkdirSync(path.join(work, 'gate-tools'), { recursive: true });
   const item = { signature: 'a1b2c3d4e5f6', repo: 'static-site-importer', check: 'visual_parity', issue_url: 'https://github.com/Automattic/static-site-importer/issues/3942', cells: [] };
   const { acceptanceGate } = cookGateEffects({ here: path.dirname(new URL(import.meta.url).pathname), args: { work, findings: path.join(scratch, 'findings.json') }, bases: {}, reimport: { wordpress: '6.8' }, result: {}, studioInstall: scratch, trunkTransformer: null });
-  const { repro } = acceptanceGate(item, {});
+  const { acceptance } = acceptanceGate(item, {});
   // The gate's own phase(), then a phase that never ends (a gate at its budget).
   const phase = fs.readFileSync(path.join(work, `${item.signature}.accept.sh`), 'utf8').split('\n').find((line) => line.startsWith('phase() '));
   const gate = path.join(scratch, 'gate.sh');
   fs.writeFileSync(gate, `${phase}\nsleep 1; phase reimport\nsleep 60\n`);
-  const child = spawn('bash', ['-c', repro], { env: { ...process.env, IMPORT_LOOP_GATE: gate }, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const child = spawn('bash', ['-c', acceptance], { env: { ...process.env, IMPORT_LOOP_GATE: gate }, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
   t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* exited */ } });
   let output = '';
   const seen = await new Promise((resolve) => {

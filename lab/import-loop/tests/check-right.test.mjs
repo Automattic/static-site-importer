@@ -117,7 +117,7 @@ esac
   });
 });
 
-test('triage queues the tools-lane Cook gate as repro, not verify', (t) => {
+test('triage and the Cook workflow keep acceptance, repro and suite gates separate', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-tools-cook-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const signature = '123456abcdef';
@@ -147,27 +147,47 @@ esac
   const zip = path.join(root, 'release.zip');
   execFileSync('zip', ['-q', zip, plugin], { cwd: root });
   const findings = path.join(root, 'findings.json');
-  fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
-    signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
-    owner_repo: TOOLS_LANE.repo, severity: 'blocker', measured: false, occurrences: [{ evidence: {} }],
-  }] }));
   const corpus = path.join(root, 'corpus.json');
   fs.writeFileSync(corpus, '[]');
+  const scoreboard = path.join(root, 'scoreboard.jsonl');
+  const workflow = JSON.parse(fs.readFileSync(path.join(here, 'loop.json'), 'utf8'));
+  const cook = workflow.steps.find(({ id }) => id === 'cook').cook;
 
-  // Replay omits gate commands; use the regular dry-run path to inspect dispatch.
-  const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
-    '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
-    '--corpus', corpus, '--iteration', '1', '--work', work], {
-    encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+  for (const [name, measured, intermittent, flag, command] of [
+    ['tools check', false, false, 'repro', /node "\$IMPORT_LOOP_TOOLS_GATE" --candidate \./],
+    ['reproducible acceptance', true, false, 'repro', /bash "\$IMPORT_LOOP_GATE"/],
+    ['intermittent acceptance', true, true, 'verify-require-pass', /bash "\$IMPORT_LOOP_GATE"/],
+  ]) await t.test(name, () => {
+    fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
+      signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
+      owner_repo: TOOLS_LANE.repo, severity: 'blocker', measured, occurrences: [{ evidence: {} }],
+    }] }));
+    fs.writeFileSync(scoreboard, JSON.stringify({ iteration: 1, cooks: intermittent ? [{ signature, failure: 'unreproduced' }] : [] }) + '\n');
+    // Replay omits gate commands; use the regular dry-run path to inspect dispatch.
+    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+      '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+      '--corpus', corpus, '--scoreboard', scoreboard, '--iteration', '2', '--work', work], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+    });
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+    const { cook_items: items } = JSON.parse(run.stdout);
+    assert.equal(items.length, 1, run.stdout + run.stderr);
+    const [item] = items;
+    assert.equal(item.lane, measured ? 'product' : 'tools');
+    assert.deepEqual(item.verify, []);
+    const field = flag.replaceAll('-', '_');
+    assert.equal(cook[flag], `{{item.${field}}}`);
+    assert.equal(item[field].length, 1);
+    assert.match(item[field][0], command);
+    assert.deepEqual(item[flag === 'repro' ? 'verify_require_pass' : 'repro'], []);
   });
-  assert.equal(run.status, 0, run.stderr || run.error?.message);
-  const { cook_items: items } = JSON.parse(run.stdout);
-  assert.equal(items.length, 1);
-  const [item] = items;
-  assert.equal(item.lane, 'tools');
-  assert.equal(item.repro.length, 1);
-  assert.match(item.repro[0], /node "\$IMPORT_LOOP_TOOLS_GATE" --candidate \./);
-  assert.deepEqual(item.verify, []);
+  await t.test('repository suites use ordinary verify in both Cook steps', () => {
+    for (const id of ['cook', 'cook_import_failed']) {
+      const { cook: step } = workflow.steps.find((step) => step.id === id);
+      assert.equal(step.verify, '{{item.verify}}');
+      assert.equal(step['baseline-policy'], 'new-failures-only');
+    }
+  });
 });
 
 // The reroute effect against a fake gh.
