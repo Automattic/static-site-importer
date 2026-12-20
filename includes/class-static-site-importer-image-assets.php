@@ -294,7 +294,7 @@ final class Static_Site_Importer_Image_Assets {
 				// proves capture identity; Media Library eligibility is separate.
 				return 'supported' !== ( $svg['status'] ?? '' ) || ( ( $svg['width'] ?? null ) === $original['width'] && ( $svg['height'] ?? null ) === $original['height'] );
 			}
-			$size = @getimagesizefromstring( $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid captured image bytes fail verification.
+			$size = self::raster_image_size( $bytes );
 			return is_array( $size ) && $size[0] === $original['width'] && $size[1] === $original['height'] && $size['mime'] === $original['content_type'] && ( ! $original['alpha'] || 'image/jpeg' !== $original['content_type'] );
 		}
 		$sniffed = match ( self::kind( $record ) ) {
@@ -306,6 +306,15 @@ final class Static_Site_Importer_Image_Assets {
 		// Response headers and extensions are not evidence; the declared MIME must
 		// match what the bytes themselves announce.
 		return $sniffed === $original['content_type'];
+	}
+
+	/**
+	 * Inspect raster image headers without decoding pixel data.
+	 *
+	 * @return array{0:int,1:int,2:int,3:string,mime:string,bits?:int,channels?:int}|false
+	 */
+	public static function raster_image_size( string $bytes ): array|false {
+		return @getimagesizefromstring( $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid captured image bytes fail inspection.
 	}
 
 	/** Refusal reason for intact recorded artwork, or null when attachment-eligible. */
