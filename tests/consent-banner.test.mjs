@@ -90,6 +90,17 @@ test('a centered modal card rests mid-viewport at its content width, not as an e
  const card = execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'card'], { encoding: 'utf8' });
  assert.doesNotMatch(card, /translateY|fit-content/);
 });
+test('a centred inset panel without a recorded width keeps its side gaps per breakpoint', () => {
+ const css = execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'centered-inset'], { encoding: 'utf8' });
+ const selector = '.wp-block-jetpack-cookie-consent.ssi-consent-banner.ssi-consent-banner:not([role="document"])';
+ const rules = media => css.split('\n').find(line => line.startsWith(`@media ${media}{`)) ?? '';
+ const inset = offset => `${selector}{left:${offset}px!important;right:${offset}px!important;width:auto!important;max-width:none!important;margin:0!important;}`;
+ assert.ok(rules('(max-width:900px)').includes(inset(12)), css);
+ assert.ok(rules('(min-width:901px) and (max-width:1199px)').includes(inset(20)), css);
+ // A recorded width still centres the panel at that width.
+ assert.ok(rules('(min-width:1200px)').includes(`${selector}{left:0!important;right:0!important;margin:0 auto!important;width:1100px!important;max-width:none!important;}`), css);
+ assert.doesNotMatch(css, /fit-content/);
+});
 test('presentation gap accepts one or two typed lengths in row-column order', () => {
  const run = gap => execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'gap', JSON.stringify(gap)], { encoding: 'utf8' });
  const selector = '.wp-block-jetpack-cookie-consent.ssi-consent-banner.ssi-consent-banner:not([role="document"])';
