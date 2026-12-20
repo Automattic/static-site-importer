@@ -189,6 +189,12 @@ First-pass regressions and measurement gaps trigger one paired `check-scope` run
 
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
+### Bounded performance replays
+
+Triage gives performance Cooks a frozen target and a checkpoint bundle from the measured import (`retain_replay: true`). `page_compile` compiles only the heaviest page's prepared plan against retained shared state, using the measured Blocks Engine revision's `compile-page-steps.php` driver. `compose_step` runs `wp static-site-importer recompose` in two disposable Studio sites and compares the named step, not the whole command. Compose-dominant `import_wall` compares composition time with the rest of the recorded import time held fixed. Compose peak memory uses the same replay. Other phase peaks still use the existing acceptance path: a compile-worker or batch peak is not evidence of a single page's peak.
+
+The gate starts base and candidate together. It requires matching output hashes and a candidate that crosses the budget or meets the frozen relative target (candidate/base at most 0.80 by default). A finding may specify `replay_ratio` or an exact hash-pair exception in `replay_output_change` (`reason`, `base`, `candidate`). Missing retained inputs block dispatch for a replayable finding rather than starting a full-site re-import in Cook. Confirm still re-imports the whole capture to check the fix in context.
+
 ## 9. Open a pull request
 
 Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.

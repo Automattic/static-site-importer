@@ -249,7 +249,7 @@ export const importReceiptLog = (site) => path.join(site, '.studio-import', 'rec
 // and compile step timings. The newest completed run is the site's import.
 const artifactRoot = (site) => path.join(site, 'wp-content', 'static-site-importer', 'direct-artifact-imports');
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
-function completedRun(site) {
+export function completedRun(site) {
   const root = artifactRoot(site);
   const dirs = fs.existsSync(root) ? fs.readdirSync(root).filter((d) => d.startsWith('.ssi-artifact-run-direct-')).map((d) => path.join(root, d)).filter((d) => fs.existsSync(path.join(d, 'final-response.json'))) : [];
   const mtime = (dir) => fs.statSync(path.join(dir, 'final-response.json')).mtimeMs;
@@ -258,7 +258,7 @@ function completedRun(site) {
     const run = checkpoint?.kind === 'final' ? checkpoint.payload?.response?.artifact_run : null;
     if (run?.state !== 'completed') continue;
     const time = artifactRunTime(run);
-    if (time) return { time, run, payload: readJson(path.join(dir, 'run.json'))?.payload ?? {} };
+    if (time) return { dir, time, run, payload: readJson(path.join(dir, 'run.json'))?.payload ?? {} };
   }
   return null;
 }
