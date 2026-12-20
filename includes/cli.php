@@ -113,9 +113,10 @@ if ( ! function_exists( 'static_site_importer_cli_direct_artifact_run_policy' ) 
 	 * fresh runtime after every batch so no heap outlives it.
 	 */
 	function static_site_importer_cli_direct_artifact_run_policy( array $policy ): array {
-		// Each CLI host step is a fresh runtime, so yielding after composition
-		// reads the composed checkpoint into a clean heap.
-		$policy['yield_after_compose'] = true;
+		// Each CLI host step is a fresh runtime, so yielding after shared
+		// preparation and after composition reads each checkpoint into a clean heap.
+		$policy['yield_after_prepare_shared'] = true;
+		$policy['yield_after_compose']        = true;
 		if ( static_site_importer_cli_constrained_runtime() ) {
 			$policy['compile_fanout']                 = null;
 			$policy['compile_in_process_pages']       = 1;

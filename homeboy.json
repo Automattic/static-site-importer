@@ -336,6 +336,7 @@
           "tests/smoke-import-report-compact-json.php",
           "tests/smoke-import-report.php",
           "tests/smoke-import-runtime-memory.php",
+          "tests/smoke-direct-artifact-held-text.php",
           "tests/smoke-intake-admission.php",
           "tests/smoke-internal-link-runtime.php",
           "tests/smoke-materialized-entity-links.php",

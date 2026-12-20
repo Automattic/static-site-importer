@@ -598,6 +598,14 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					if ( is_wp_error( $write ) ) {
 						return self::fail( $workspace, $run, 'prepare_shared_checkpoint', $write );
 					}
+					// The shared checkpoint is durable and is what page preparation reads.
+					// A host that runs each step in a fresh runtime yields here, so the
+					// source artifact, the returned plan and the engine's preparation
+					// garbage unwind before page preparation reads the checkpoint back.
+					if ( $policy['yield_after_prepare_shared'] ) {
+						self::$checkpoint_read_cache = array();
+						return self::continuation( $run, 'shared_prepared' );
+					}
 				}
 
 				$shared_state = self::read_checkpoint( $workspace, $run, $run['refs']['shared'], 'shared' );
@@ -2015,6 +2023,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( ! is_array( $stored_files ) || ! empty( $stored_files ) || ! is_array( $record['shards'] ?? null ) ) {
 			return new WP_Error( 'static_site_importer_direct_artifact_shards_invalid', 'The retained direct artifact file shard manifest is invalid.' );
 		}
+		// Shared preparation carries capture reports such as box-tree sidecars over
+		// unchanged, so the artifact and shared plan checkpoints often hold the same
+		// text. Reuse the string a checkpoint this runtime already read holds
+		// instead of keeping a second copy of it.
+		$held  = self::held_file_text( $workspace );
 		$files = array();
 		foreach ( $record['shards'] as $shard ) {
 			$relative = is_array( $shard ) && is_string( $shard['file'] ?? null ) ? $shard['file'] : '';
@@ -2025,7 +2038,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			if ( ! is_array( $decoded ) || ! array_key_exists( 'file', $decoded ) || ! hash_equals( (string) ( $shard['sha256'] ?? '' ), $sha256 ) ) {
 				return new WP_Error( 'static_site_importer_direct_artifact_shard_invalid', 'A retained direct artifact file shard failed validation.' );
 			}
-			$files[] = $decoded['file'];
+			$file = $decoded['file'];
+			if ( is_array( $file ) && is_string( $file['path'] ?? null ) && is_string( $file['content'] ?? null ) && ( $held[ $file['path'] ] ?? null ) === $file['content'] ) {
+				$file['content'] = $held[ $file['path'] ];
+			}
+			$files[] = $file;
 		}
 		if ( 'artifact' === $kind ) {
 			$record['payload']['artifact']['files'] = $files;
@@ -2033,6 +2050,24 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$record['payload']['plan']['artifact']['files'] = $files;
 		}
 		return $record;
+	}
+
+	/** File text, by path, of the artifact and shared plan checkpoints this runtime holds. */
+	private static function held_file_text( Static_Site_Importer_Artifact_Run_Workspace $workspace ): array {
+		$held = array();
+		foreach ( self::$checkpoint_read_cache as $key => $payload ) {
+			$parts = explode( ':', (string) $key, 3 );
+			if ( (string) spl_object_id( $workspace ) !== $parts[0] || ! in_array( $parts[1] ?? '', array( 'artifact', 'shared' ), true ) ) {
+				continue;
+			}
+			$files = 'artifact' === $parts[1] ? ( $payload['artifact']['files'] ?? null ) : ( $payload['plan']['artifact']['files'] ?? null );
+			foreach ( is_array( $files ) ? $files : array() as $file ) {
+				if ( is_array( $file ) && is_string( $file['path'] ?? null ) && is_string( $file['content'] ?? null ) && '' !== $file['content'] ) {
+					$held[ $file['path'] ] = $file['content'];
+				}
+			}
+		}
+		return $held;
 	}
 
 	private static function write_run( Static_Site_Importer_Artifact_Run_Workspace $workspace, array &$run ) {
@@ -2277,6 +2312,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// Yield once composition is durable, before reading it back. Only a
 			// host whose next step is a fresh runtime gains a clean heap from it.
 			'yield_after_compose'            => false,
+			// Yield once the shared plan is durable, before preparing pages. Only a
+			// host whose next step is a fresh runtime gains a clean heap from it.
+			'yield_after_prepare_shared'     => false,
 			'clock'                          => static fn (): float => microtime( true ),
 		);
 		if ( function_exists( 'apply_filters' ) ) {
@@ -2297,6 +2335,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy['retain_replay']                  = ! empty( $policy['retain_replay'] );
 		$policy['freeze_continuation_bytes']      = max( 1, (int) $policy['freeze_continuation_bytes'] );
 		$policy['yield_after_compose']            = ! empty( $policy['yield_after_compose'] );
+		$policy['yield_after_prepare_shared']     = ! empty( $policy['yield_after_prepare_shared'] );
 		$policy['clock']                          = is_callable( $policy['clock'] ) ? $policy['clock'] : static fn (): float => microtime( true );
 		return $policy;
 	}
