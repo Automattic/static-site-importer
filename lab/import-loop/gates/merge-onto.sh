@@ -13,6 +13,7 @@ if ! merged=$(git -C "$repo" merge-tree --write-tree --name-only --no-messages "
   echo "import_failed: head conflicts with ${onto:0:8} in ${files}: merge ${onto} into the branch and resolve them" >&2; exit 3
 fi
 tree=${merged%%$'\n'*}
+if [ -n "${IMPORT_LOOP_MERGED_TREE_FILE:-}" ]; then printf '%s\n' "$tree" > "$IMPORT_LOOP_MERGED_TREE_FILE"; fi
 mkdir -p "$out"
 lab=0
 for p in "$@"; do [[ $p == lab || $p == lab/* ]] && lab=1; done
