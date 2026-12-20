@@ -236,7 +236,10 @@ class Static_Site_Importer_Receipt_Projection {
 		}
 		$receipt['scorecard_context'] = array(
 			'source_css_bytes'     => $receipt['design_system']['metrics']['unique_source_css_bytes'] ?? null,
-			'distinct_menus'       => count( $plan['menus'] ?? array() ),
+			// Menus the plan declares as navigation entities (a `token` the
+			// materializer saves as wp_navigation). A link inventory row
+			// without one is never saved, so no block can reference it.
+			'distinct_menus'       => count( array_filter( $plan['menus'] ?? array(), static fn( $menu ): bool => is_array( $menu ) && is_string( $menu['token'] ?? null ) ) ),
 			'shell_exclusions'     => $shell_exclusions,
 			'editability_report'   => $args['source_reports']['editability_report'] ?? array(),
 			// Capture evidence of landmarks unrendered at rest, by source path.

@@ -192,6 +192,16 @@ $assert(
 	array( 'header' => array( 'page-auth', 'page-standalone' ), 'footer' => array( 'page-auth' ) ) === $shell_projection['report']['materialization_receipt']['scorecard_context']['shell_exclusions'],
 	'receipt-merges-shared-shell-exclusions-by-explicit-or-conventional-area'
 );
+// A menu the scorecard expects a navigation reference for is one the plan
+// declares as a navigation entity; a link inventory row (no entity token) is
+// never saved as a wp_navigation menu, so no block can reference it.
+$menu_receipt                  = $receipt;
+$menu_receipt['plan']['menus'] = array(
+	array( 'kind' => 'menu', 'source_path' => 'index.html', 'target_slug' => 'navigation', 'source_relation' => 'navigation_entity', 'order' => 0, 'items' => 3, 'block_markup' => '<!-- wp:navigation-link {"label":"One","url":"/one/"} /-->', 'token' => 'navigation-0123456789abcdef', 'reconciliation_identity' => str_repeat( 'a', 64 ) ),
+	array( 'kind' => 'menu', 'source_path' => 'about.html', 'target_slug' => 'about', 'source_relation' => 'navigation_links', 'order' => 1, 'items' => 3 ),
+);
+$menu_projection = Static_Site_Importer_Receipt_Projection::compose( $menu_receipt, array(), array(), array(), array(), 'declared-menus-run', array(), array() );
+$assert( 1 === ( $menu_projection['report']['materialization_receipt']['scorecard_context']['distinct_menus'] ?? null ), 'scorecard-counts-only-declared-navigation-entity-menus' );
 $skipped_asset_finding = array(
 	'code'        => 'static_site_importer_non_static_file_skipped',
 	'type'        => 'static-site-importer',
