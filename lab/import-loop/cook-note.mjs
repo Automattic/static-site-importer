@@ -60,7 +60,7 @@ export const passCooks = (run, triage, step = 'cook') => (run?.steps?.[step]?.it
 if (isEntry(import.meta.url)) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
   const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
-  const run = defaultHomeboy('runs', 'show', args.instance);
+  const run = defaultHomeboy('runs', 'show', args.instance, '--format', 'json');
   if (!run) { console.error(`[cook-note] cannot read run ${args.instance}`); process.exit(1); }
   const results = postCookNotes(passCooks(run, triage, args.step || 'cook'));
   for (const r of results) console.error(`[cook-note] ${r.cook ?? '?'} on ${r.task_url ?? '?'}: ${r.result}${r.reason ? ` (${r.reason})` : ''}`);

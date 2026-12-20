@@ -169,3 +169,23 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     assert.equal(decision({ pr, previous }), 'wait');
   });
 });
+
+test('a capture-only finding cooks in its capture owner or the tools lane, never in a product repository', () => {
+  const capture = { stage: 'capture', check: 'source_device_documents', owner_repo: client };
+  const named = `https://github.com/Automattic/${client}/issues/1095`;
+  const clientIssue = { url: `https://github.com/Automattic/${client}/issues/7`, repository: { name: client }, state: 'open' };
+  for (const [name, patch, expected, finding = capture] of [
+    ['a product issue carrying its signature files an owner record', {}, { type: 'cook', repo: client, record: 'file', reroute: null, task: undefined }],
+    ['an owner record already tracked is used', { byRepo: { [client]: clientIssue } }, { type: 'cook', repo: client, record: 'track', task: clientIssue.url }],
+    ['a bisect naming a product repository does not move it', { bisect: { repo: engine, commit: 'a', note: 'culprit' } }, { type: 'cook', repo: client, record: 'file' }],
+    ['stylesheet provenance does not move it', { measuredOwner: importer }, { type: 'cook', repo: client }],
+    ['a design reroute to a product repository is ignored', { history: { rerouted: { repo: importer, note: 'Decision: reroute static-site-importer' } } }, { type: 'cook', repo: client, record: 'file' }],
+    ['a decision naming the owner issue moves the record there', { history: { rerouted: { repo: client, issue: named, note: `Decision: reroute Automattic/${client}#1095` } } }, { type: 'cook', repo: client, record: 'reroute', reroute: { repo: client, note: `Decision: reroute Automattic/${client}#1095`, measured: undefined, issue: named } }],
+    ['the check can still be rerouted to the tools lane', { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop' }],
+    ['an unmeasured capture check stays in the tools lane', { issue: null }, { type: 'tools_cook', repo: importer }, { ...capture, measured: false }],
+    ['a materialization finding still follows its product issue', {}, { type: 'cook', repo: engine, record: 'track' }, { stage: 'materialization', owner_repo: engine }],
+  ]) {
+    const action = decide(finding, { ...facts, ...patch });
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected, name);
+  }
+});

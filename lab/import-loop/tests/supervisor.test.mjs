@@ -167,7 +167,7 @@ test('the supervisor holds a repeated tools crash until the tools change and ret
   const executable = (name, script) => fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   executable('homeboy', `case "$*" in
   'runs list --kind workflow') echo '${JSON.stringify({ data: { entities: [tail] } })}' ;;
-  'runs show ${instance}') cat "$RUNS/record.json"; exit 1 ;;
+  'runs show ${instance} --format json') cat "$RUNS/record.json"; exit 1 ;;
   'runs artifact show ${instance} '*) cat "$RUNS/$5" ;;
   --version) echo 'homeboy v2' ;;
   *) exit 2 ;;
@@ -275,7 +275,7 @@ test('the supervisor relaunches an unlisted scored chain with its recorded URL',
   const executable = (name, script) => fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   executable('homeboy', `case "$*" in
   'runs list --kind workflow') echo '${JSON.stringify({ data: { entities: [scored, tail] } })}' ;;
-  'runs show ${tail.instance}') echo '${JSON.stringify({ success: false, data: { ...tail, inputs: { url, slug: `${site}-s1` } } })}'; exit 1 ;;
+  'runs show ${tail.instance} --format json') echo '${JSON.stringify({ success: false, data: { ...tail, inputs: { url, slug: `${site}-s1` } } })}'; exit 1 ;;
   *) exit 2 ;;
 esac`);
   fs.utimesSync(path.join(root, 'homeboy'), new Date(at), new Date(at));

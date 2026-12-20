@@ -53,7 +53,7 @@ const confirm = confirms.length ? { confirmed: confirms.flatMap((c) => c.confirm
 // field, never the step: a score that outlives its step timeout ends the chain.
 const HOMEBOY_READ_MS = 90_000;
 let run = null;
-try { run = JSON.parse(execFileSync('homeboy', ['runs', 'show', args.instance], { encoding: 'utf8', maxBuffer: 256 << 20, timeout: HOMEBOY_READ_MS })).data; } catch { /* recorded as null */ }
+try { run = JSON.parse(execFileSync('homeboy', ['runs', 'show', args.instance, '--format', 'json'], { encoding: 'utf8', maxBuffer: 256 << 20, timeout: HOMEBOY_READ_MS })).data; } catch { /* recorded as null */ }
 // How each Cook ended, from Homeboy's settled outcome (`agent-task status`
 // `terminal_outcome`): a published PR the gate did not refuse is the only
 // success; a refused gate (a draft PR included) is gate_failed; no change or a
@@ -94,7 +94,7 @@ const explain = (runId, outcome) => {
 const COOK_PHASES = ['schedule', 'stage.dependency_hydration', 'provider', 'gate', 'gate.replay', 'terminal.decision', 'promote', 'publish.aggregate'];
 const ms = (a, b) => (a && b ? Math.max(0, Date.parse(b) - Date.parse(a)) : null);
 const timing = (outer) => {
-  const final = outer?.cook?.run_id ? homeboy('runs', 'show', outer.cook.run_id)?.payload?.run : null;
+  const final = outer?.cook?.run_id ? homeboy('runs', 'show', outer.cook.run_id, '--format', 'json')?.payload?.run : null;
   const phases = Object.fromEntries((final?.resources?.phases || []).filter((p) => COOK_PHASES.includes(p.phase)).map((p) => [p.phase, Math.round(p.wall_ms / 6000) / 10]));
   return {
     minutes: Math.round((ms(outer?.started_at, outer?.finished_at) ?? 0) / 6000) / 10 || null,
@@ -111,7 +111,7 @@ const cooks = (run?.steps?.cook?.items || []).map((item, n) => {
   const cook = { issue: queued?.issue_url ?? null, signature: queued?.signature ?? null, ...(queued?.target ? { target: queued.target, target_route: queued.target_route ?? null } : {}), outcome: item.outcome ?? item.phase };
   if (!item.run_id) return cook;
   const terminal = homeboy('agent-task', 'status', item.run_id)?.terminal_outcome ?? null;
-  const outer = homeboy('runs', 'show', item.run_id)?.payload?.run ?? null;
+  const outer = homeboy('runs', 'show', item.run_id, '--format', 'json')?.payload?.run ?? null;
   // Cook refuses before dispatch when the repro passes on base: the gate's
   // fresh capture did not show the finding, so it is intermittent, not a
   // Homeboy mechanics failure.
