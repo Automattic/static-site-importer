@@ -1527,7 +1527,12 @@ $acknowledge = static function ( array $result ) use ( &$child_progress, $progre
 };
 add_action( 'static_site_importer_direct_artifact_progress', $acknowledge );
 try {
-	$child = static_site_importer_cli_run_import_process( array( 'command' => escapeshellarg( $progress_ack ) ) );
+	$child = static_site_importer_cli_run_import_process(
+		array(
+			'command' => escapeshellarg( $progress_ack ),
+			'args'    => array( $progress_ack ),
+		)
+	);
 } finally {
 	remove_action( 'static_site_importer_direct_artifact_progress', $acknowledge );
 	$_SERVER['argv'][0] = $original_argv_zero;
