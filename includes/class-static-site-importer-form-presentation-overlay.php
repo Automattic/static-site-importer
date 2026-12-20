@@ -314,12 +314,16 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * inside it fill it. The provider's own form css forces the source box
 	 * against the wrapper (`width:100%`), so the box no longer carries a
 	 * usable width of its own on these surfaces and the wrapper must take
-	 * even fixed lengths. The form's vertical margins stay on the box, which
-	 * still receives them from the source stylesheet; restating a length
-	 * margin here would double it. The horizontal margins follow only when
-	 * they are `auto`, which centers the wrapper exactly like the source box
-	 * while the box's own auto margins, inside a wrapper already sized to it,
-	 * have no free space left to consume.
+	 * even fixed lengths. The form's vertical length margins move to the
+	 * wrappers too: inside the provider's flex form body they cannot collapse
+	 * through the source parent, so a form pulled up by a negative top margin
+	 * no longer pulls its parent's background up with it. The box keeps none
+	 * of its own, or the margin would apply twice. The wrappers between the
+	 * source parent and the flex body are plain blocks, so their equal margins
+	 * collapse into one. The horizontal margins follow only when they are
+	 * `auto`, which centers the wrapper exactly like the source box while the
+	 * box's own auto margins, inside a wrapper already sized to it, have no
+	 * free space left to consume.
 	 *
 	 * @param array               $pass  Compile pass.
 	 * @param array<string,mixed> $graph Provider layout graph.
@@ -393,24 +397,36 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$declarations[] = 'display:block';
 			}
 		}
+		$box_resets = array();
 		foreach ( array_intersect_key( $layout, $map ) as $fact => $value ) {
-			// Length margins would arrive twice, once here and once through the
-			// box's own copy of the source stylesheet; only the free-space kind
-			// can be restated safely, and it only consumes free space once.
-			if ( str_starts_with( (string) $fact, 'margin_' ) && 'auto' !== $value ) {
+			$vertical = in_array( $fact, array( 'margin_top', 'margin_bottom' ), true );
+			// Horizontal length margins would arrive twice, once here and once
+			// through the box's own copy of the source stylesheet; only the
+			// free-space kind can be restated safely, and it only consumes free
+			// space once. Vertical length margins move off the box instead; a
+			// vertical `auto` is 0 in the source's block flow.
+			if ( str_starts_with( (string) $fact, 'margin_' ) && ( $vertical ? 'auto' === $value : 'auto' !== $value ) ) {
 				continue;
 			}
 			if ( ! self::safe_value( (string) $fact, $value ) ) {
 				continue;
 			}
 			$declarations[] = $map[ $fact ] . ':' . $value;
+			if ( $vertical ) {
+				$box_resets[] = $map[ $fact ] . ':0!important';
+			}
 		}
 		if ( array() === $declarations ) {
 			return;
 		}
-		$target               = $pass['scope'] . $declared['form_item']['suffix'];
-		$rule                 = self::surface_selector( $declared['prefix'], self::authoritative_presentation_selector( $target ) ) . '{' . implode( ';', $declarations ) . '}';
-		$pass['rules'][]      = null === $condition ? $rule : self::conditional_rule( $condition, $rule );
+		$target          = $pass['scope'] . $declared['form_item']['suffix'];
+		$rule            = self::surface_selector( $declared['prefix'], self::authoritative_presentation_selector( $target ) ) . '{' . implode( ';', $declarations ) . '}';
+		$pass['rules'][] = null === $condition ? $rule : self::conditional_rule( $condition, $rule );
+		if ( array() !== $box_resets ) {
+			// The source form's box, directly inside the provider's form body.
+			$rule            = self::surface_selector( $declared['prefix'], self::authoritative_presentation_selector( $pass['scope'] . ' > div.wp-block-group' ) ) . '{' . implode( ';', $box_resets ) . '}';
+			$pass['rules'][] = null === $condition ? $rule : self::conditional_rule( $condition, $rule );
+		}
 		$pass['operations'][] = array(
 			'dimension'   => 'layout',
 			'strategy'    => $declared['form_item']['strategy'],
@@ -427,21 +443,23 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 */
 	private static function form_item_fact_map(): array {
 		return array(
-			'width'        => 'width',
-			'max_width'    => 'max-width',
-			'min_width'    => 'min-width',
-			'margin_left'  => 'margin-left',
-			'margin_right' => 'margin-right',
-			'flex'         => 'flex',
-			'flex_grow'    => 'flex-grow',
-			'flex_shrink'  => 'flex-shrink',
-			'flex_basis'   => 'flex-basis',
-			'order'        => 'order',
-			'align_self'   => 'align-self',
-			'justify_self' => 'justify-self',
-			'column'       => 'grid-column',
-			'row'          => 'grid-row',
-			'area'         => 'grid-area',
+			'width'         => 'width',
+			'max_width'     => 'max-width',
+			'min_width'     => 'min-width',
+			'margin_top'    => 'margin-top',
+			'margin_right'  => 'margin-right',
+			'margin_bottom' => 'margin-bottom',
+			'margin_left'   => 'margin-left',
+			'flex'          => 'flex',
+			'flex_grow'     => 'flex-grow',
+			'flex_shrink'   => 'flex-shrink',
+			'flex_basis'    => 'flex-basis',
+			'order'         => 'order',
+			'align_self'    => 'align-self',
+			'justify_self'  => 'justify-self',
+			'column'        => 'grid-column',
+			'row'           => 'grid-row',
+			'area'          => 'grid-area',
 		);
 	}
 

@@ -24,20 +24,23 @@ const transformer = process.env.STATIC_SITE_IMPORTER_BLOCKS_ENGINE_PATH
 const SURFACES = {
 	source: {
 		form: 'main form',
+		parentBox: 'main > div',
 		controls: 'form :is(input:not([type="hidden"]), select, textarea, button[type="submit"])',
 	},
 	front: {
 		form: '.wp-block-jetpack-contact-form > .wp-block-group',
+		parentBox: '#ssi-role-root > div:not([class*="ssi-form-"])',
 		controls: '[data-jp-field-id] :is(input:not([type="hidden"]):not(.jetpack-combobox-search), select, textarea), .wp-block-button__link',
 	},
 	editor: {
 		form: '[data-type="jetpack/contact-form"] [data-type="core/group"]',
+		parentBox: '#ssi-role-root > div:not([data-type])',
 		controls: ':is([data-type="jetpack/input"], [data-type="jetpack/phone-input"], input.jetpack-field-option__checkbox, [data-type="core/button"] .wp-block-button__link)',
 	},
 };
 
 /** In-page: the form box and each control box, relative to the form's origin. */
-function measure( { form, controls } ) {
+function measure( { form, controls, parentBox } ) {
 	const root = document.querySelector( form );
 	if ( ! root ) {
 		return null;
@@ -54,7 +57,11 @@ function measure( { form, controls } ) {
 		const hit = document.elementFromPoint( rect.left + rect.width / 2, rect.top + rect.height / 2 );
 		return { ...box( node ), painted: hit === node ? 1 : 0 };
 	} );
-	return { form: { width: origin.width, height: origin.height }, controls: [ ...document.querySelectorAll( controls ) ].map( box ), decorations };
+	// The source parent the case wraps the form in: its box, relative to the
+	// form, shows whether the form's vertical margins still collapse through it.
+	const parent = document.querySelector( parentBox );
+	const placement = parent ? { parentTop: parent.getBoundingClientRect().top - origin.top, parentHeight: parent.getBoundingClientRect().height } : {};
+	return { form: { width: origin.width, height: origin.height, ...placement }, controls: [ ...document.querySelectorAll( controls ) ].map( box ), decorations };
 }
 
 /** Differences over the tolerance between two surfaces' boxes. */
