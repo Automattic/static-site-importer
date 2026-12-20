@@ -261,7 +261,7 @@ const tailOf = (instance, instances) => {
 // cancelled workflow. The listing has neither the tools pin nor step attempts.
 function workflowRecord(instance) {
   if (!instance) return null;
-  const { stdout } = spawnSync('homeboy', ['runs', 'show', instance], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const { stdout } = spawnSync('homeboy', ['runs', 'show', instance, '--format', 'json'], { encoding: 'utf8', maxBuffer: 64 << 20 });
   try { return JSON.parse(stdout)?.data ?? null; } catch { return null; }
 }
 

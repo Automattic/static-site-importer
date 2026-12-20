@@ -46,6 +46,7 @@
     },
     "capture_budget": { "default": "60m" },
     "import_budget": { "default": "60m" },
+    "gate_timeout_seconds": { "default": "10800" },
     "capture_seconds_per_route": { "default": "0" },
     "import_seconds_per_route": { "default": "0" },
     "capture_route_hint": { "default": "0" },
@@ -192,7 +193,7 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "5400"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
       }
     },
     {
@@ -397,7 +398,7 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "5400"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
       }
     },
     {
