@@ -69,6 +69,15 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	unset( $fact['presentation']['edge_offset'] );
 	$fact['presentation']['layout'] = array( array( 'direction' => 'column', 'align_items' => 'center', 'border_radius' => '40px', 'span' => 'inset', 'inline' => 'center' ) );
 	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
+} elseif ( 'centered-inset' === ( $argv[1] ?? '' ) ) {
+	// A centred panel inset by equal side gaps (`left:20px; right:20px`, 12px at or below 900px) whose width follows the viewport, then a fixed-width centred card.
+	$fact = $args['consent_banner'];
+	$fact['presentation']['layout'] = array(
+		array( 'max_width' => 900, 'direction' => 'column', 'span' => 'inset', 'inline' => 'center', 'inline_offset' => 12 ),
+		array( 'min_width' => 901, 'max_width' => 1199, 'direction' => 'row', 'span' => 'inset', 'inline' => 'center', 'inline_offset' => 20 ),
+		array( 'min_width' => 1200, 'direction' => 'row', 'span' => 'inset', 'inline' => 'center', 'width' => 1100, 'inline_offset' => 50 ),
+	);
+	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'css' === ( $argv[1] ?? '' ) ) {
 	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $args['consent_banner'] );
 } elseif ( 'top' === ( $argv[1] ?? '' ) ) {

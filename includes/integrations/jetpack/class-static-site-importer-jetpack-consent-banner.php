@@ -415,7 +415,11 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 			return '';
 		}
 		$offset = isset( $entry['inline_offset'] ) ? $entry['inline_offset'] . 'px' : null;
-		$css    = array(
+		if ( 'center' === $entry['inline'] && null !== $offset && ! isset( $entry['width'] ) ) {
+			// A centred panel with equal side gaps and no fixed width follows the viewport.
+			return $selector . '{left:' . $offset . '!important;right:' . $offset . '!important;width:auto!important;max-width:none!important;margin:0!important;}';
+		}
+		$css = array(
 			'start'  => null === $offset ? '' : 'left:' . $offset . '!important;right:auto!important;margin:0!important;',
 			'end'    => null === $offset ? '' : 'right:' . $offset . '!important;left:auto!important;margin:0!important;',
 			'center' => 'left:0!important;right:0!important;margin:0 auto!important;',
