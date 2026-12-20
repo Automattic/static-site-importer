@@ -29,10 +29,17 @@ const resolve = (href, base) => {
 };
 // The first url() of each @font-face src: the face a browser fetches.
 const cssFonts = (css, base) => [...css.matchAll(/@font-face\s*\{[^}]*?\bsrc\s*:[^;}]*?url\(\s*(['"]?)([^'")]+)\1\s*\)/gi)].map((m) => resolve(m[2], base)).filter(Boolean);
+// The images a stylesheet or style attribute names outside @font-face and
+// @import: backgrounds, masks, list markers. A CSS background on one side is
+// often an <img> on the other (a hero background becomes a cover block's
+// image), so both sides count it once, as an image, whichever way it loads.
+const URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+const cssImages = (css, base) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@font-face\s*\{[^}]*\}/gi, '').replace(/@import\b[^;]*;/gi, '').matchAll(URL_RE)].map((m) => resolve(m[2], base)).filter(Boolean);
 
 // The subresources a page loads at rest, as `{ type, url }`: linked
 // stylesheets, executable scripts (an inert script a browser never runs is not
-// a request), image sources, preloaded fonts and the fonts inline styles declare.
+// a request), image sources, preloaded fonts, the fonts inline styles declare
+// and the images inline styles and style attributes name.
 export function pageResources(html, base) {
   const found = [];
   const add = (type, url) => url && found.push({ type, url });
@@ -43,7 +50,11 @@ export function pageResources(html, base) {
   }
   for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) if (JS_TYPES.test((attr(tag, 'type') || '').trim())) add('js', resolve(attr(tag, 'src'), base));
   for (const [tag] of html.matchAll(/<img\b[^>]*>/gi)) add('image', resolve(attr(tag, 'src'), base));
-  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) for (const url of cssFonts(css, base)) add('font', url);
+  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+    for (const url of cssFonts(css, base)) add('font', url);
+    for (const url of cssImages(css, base)) add('image', url);
+  }
+  for (const [tag] of html.matchAll(/<[a-z][^>]*\sstyle\s*=[^>]*>/gi)) for (const url of cssImages((attr(tag, 'style') || '').replace(/&quot;|&#0?34;/g, '"').replace(/&#0?39;/g, "'"), base)) add('image', url);
   return found;
 }
 
@@ -70,18 +81,31 @@ export async function measurePage(url, get) {
     seen.add(at);
     const body = await get(at);
     count(type, at, body);
-    if (type === 'css' && body) queue.push(...cssFonts(body.toString('utf8'), at).map((font) => ({ type: 'font', url: font })));
+    if (type === 'css' && body) {
+      const css = body.toString('utf8');
+      queue.push(...cssFonts(css, at).map((font) => ({ type: 'font', url: font })), ...cssImages(css, at).map((image) => ({ type: 'image', url: image })));
+    }
   }
   const sum = (o) => Object.values(o).reduce((n, v) => n + v, 0);
   return { bytes: sum(bytes), requests: sum(requests), by_type: Object.fromEntries(TYPES.map((t) => [t, { bytes: bytes[t], requests: requests[t] }])), resources, missing };
 }
 
-// A served site's responses, as `get` above.
-export const fetchBody = async (url) => {
-  try {
-    const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
-    return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
-  } catch { return null; }
+// A served site's responses, as `get` above. A failed connection or a server
+// error is retried once, since a local server can drop a request while it is
+// busy; why a URL was not served is kept in `failures` when given.
+export const fetchBody = async (url, failures, { retryMs = 1000 } = {}) => {
+  let reason;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, retryMs));
+    try {
+      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      reason = `HTTP ${response.status}`;
+      if (response.status < 500) break;
+    } catch (error) { reason = error.cause?.code || error.cause?.message || error.message; }
+  }
+  failures?.set(url, reason);
+  return null;
 };
 
 // The frozen capture's files, as `get` above, at `https://capture.invalid`:
@@ -147,13 +171,16 @@ export function pageWeight(imported, source, producer = resourceProducer()) {
 // cannot serve is unmeasured, never passed.
 export async function pageWeightFindings({ wpUrl, captureRoot, site, routes, importedRoutes = new Map(), get = fetchBody }) {
   const findings = [], measured = {};
-  const source = captureBody(captureRoot), producer = resourceProducer(site);
+  const source = captureBody(captureRoot), producer = resourceProducer(site), failures = new Map();
+  const served = (url) => get(url, failures);
   for (const sourceRoute of routes) {
     const route = importedRoutes.get(sourceRoute) ?? sourceRoute;
     const cell = { route, ...(route === sourceRoute ? {} : { source_route: sourceRoute }) };
-    const [imported, captured] = [await measurePage(new URL(route, wpUrl).href, get), await measurePage(new URL(sourceRoute, CAPTURE).href, source)];
+    const page = new URL(route, wpUrl).href;
+    const [imported, captured] = [await measurePage(page, served), await measurePage(new URL(sourceRoute, CAPTURE).href, source)];
     if (!imported || !captured) {
-      findings.push({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', ...cell, evidence: { route, imported: imported ? 'measured' : 'not served', source: captured ? 'measured' : 'not captured' } });
+      const why = !imported && failures.get(page);
+      findings.push({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', ...cell, evidence: { route, imported: imported ? 'measured' : 'not served', ...(why ? { imported_error: why } : {}), source: captured ? 'measured' : 'not captured' } });
       continue;
     }
     measured[sourceRoute] = { bytes: imported.bytes, requests: imported.requests };
