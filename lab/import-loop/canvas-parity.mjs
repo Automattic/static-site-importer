@@ -27,7 +27,20 @@
 // shows the image file and the front end prints the source SVG in the page
 // document, where the font loads (blocks-engine#8650). Alt text can't pair
 // them: the editor replaces an empty alt with a notice naming the file.
+//
+// A boxless element (`display: contents`) has no rectangle of its own, yet a
+// visitor reads its content. The front end keeps a paragraph that only
+// carries a link boxless, and the editor gives that paragraph a block box so
+// it can take focus (blocks-engine#8185). So a boxless element is visible
+// when its content renders, measured with a range over that content.
 export function sampleCanvas(root) {
+  const visible = (e) => {
+    if (e.getBoundingClientRect().width > 0) return true;
+    if (getComputedStyle(e).display !== 'contents') return false;
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return range.getBoundingClientRect().width > 0;
+  };
   const text = (e) => {
     if (e.tagName === 'svg') return '';
     const parent = e.tagName === 'LABEL' ? e.parentElement : null;
@@ -37,7 +50,7 @@ export function sampleCanvas(root) {
     return (captionOnly ? parent : e).textContent.trim();
   };
   return [...root.querySelectorAll('h1,h2,p,label,figure img,svg[role="img"]')]
-    .filter((e) => e.getBoundingClientRect().width > 0)
+    .filter(visible)
     .map((e) => ({ text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
 }
 

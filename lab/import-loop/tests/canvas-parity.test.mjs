@@ -118,3 +118,29 @@ test('an image the front end renders as an inline SVG image matches the editor i
     await browser.close();
   }
 });
+
+// Issue #3958: the front end keeps a paragraph that only carries a link
+// boxless (`display: contents`) and the editor canvas gives the same paragraph
+// a block box so it can take focus (blocks-engine#8185). The visitor still
+// reads the link's text in the paragraph's color and font, so the boxless
+// front-end paragraph is sampled and matches the editor's. A boxless
+// paragraph whose content renders nothing, or a hidden one, is not sampled.
+test('a boxless front-end paragraph around a link matches the boxed editor paragraph', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main style="color: rgb(3, 11, 166)">${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const link = '<a href="/">Back to start <b>↗</b></a>';
+    const editor = await sample(`<header><p style="display: block">${link}</p></header>`);
+    const frontend = await sample(`<header style="display: flex"><p style="display: contents">${link}</p></header>`);
+    assert.deepEqual(frontend.map(({ tag, text }) => ({ tag, text })), [{ tag: 'P', text: 'Back to start ↗' }]);
+    assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+    assert.deepEqual(await sample('<p style="display: contents"><a href="/" style="display: none">Gone</a></p><p style="display: none">Hidden</p>'), []);
+  } finally {
+    await browser.close();
+  }
+});
