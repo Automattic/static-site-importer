@@ -87,6 +87,28 @@ try {
 		) )['checks']['shared_shell'];
 		scorecard_assert( $shell === $import_shell, $name . ': import forwards retention evidence' );
 	}
+	// Each page heads its own `main` with a header of its own design. One
+	// template carries the page's `main` and renders the content inside it;
+	// another page keeps its `main` in the content. Neither header is a site
+	// shell landmark, while a top-level header in a bare template still is.
+	$dir = $root . '/sectioned content slot'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
+	file_put_contents( $dir . '/parts/footer.html', $footer );
+	file_put_contents( $dir . '/templates/index.html', '<!-- wp:post-content /--><!-- wp:template-part {"slug":"footer","area":"footer"} /-->' );
+	file_put_contents( $dir . '/templates/page-one.html', '<!-- wp:group {"tagName":"main"} --><main class="wp-block-group"><!-- wp:post-content /--><!-- wp:template-part {"slug":"footer","area":"footer"} /--></main><!-- /wp:group -->' );
+	$own_header = static fn( string $text ): string => '<!-- wp:group {"tagName":"header"} --><header class="wp-block-group"><!-- wp:paragraph --><p>' . $text . '</p><!-- /wp:paragraph --></header><!-- /wp:group -->';
+	$sectioned_routes = array(
+		array( 'route' => 'one/index.html', 'post_type' => 'page', 'slug' => 'one', 'post_content' => $own_header( 'Back' ) . '<!-- wp:paragraph --><p>One</p><!-- /wp:paragraph -->' ),
+		array( 'route' => 'two/index.html', 'post_type' => 'page', 'slug' => 'two', 'post_content' => '<!-- wp:group {"tagName":"main"} --><main class="wp-block-group">' . $own_header( 'Brand' ) . '<!-- wp:paragraph --><p>Two</p><!-- /wp:paragraph --></main><!-- /wp:group -->' ),
+	);
+	$sectioned_context = $context + array( 'diagnostics' => array( array( 'code' => 'wordpress_site_plan_shell_retained_ambiguous', 'area' => 'header' ) ) );
+	$shell = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $sectioned_routes, $sectioned_context )['checks']['shared_shell'];
+	scorecard_assert( array() === $shell['measured']['page_shell_landmarks'] && 0 === $shell['measured']['retained_shell_areas'] && 'pass' === $shell['status'], 'Headers inside the rendered main are not site shell landmarks: ' . json_encode( $shell['measured'] ) );
+	$sectioned_routes[1]['post_content'] = $own_header( 'Brand' ) . '<!-- wp:paragraph --><p>Two</p><!-- /wp:paragraph -->';
+	$shell = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $sectioned_routes, $sectioned_context )['checks']['shared_shell'];
+	scorecard_assert( array( 'two/index.html' => array( 'header' ) ) === $shell['measured']['page_shell_landmarks'] && 'fail' === $shell['status'], 'A header the bare template renders at top level is a page shell landmark: ' . json_encode( $shell['measured'] ) );
+	$sectioned_routes[] = array( 'route' => 'three/index.html', 'post_type' => 'page', 'slug' => 'three', 'post_content' => $own_header( 'Brand' ) );
+	$shell = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $sectioned_routes, $sectioned_context )['checks']['shared_shell'];
+	scorecard_assert( 1 === $shell['measured']['retained_shell_areas'], 'Retained headers the bare template renders at top level still count: ' . json_encode( $shell['measured'] ) );
 	// Plan evidence exempts only the listed templates and shell areas.
 	$dir = $root . '/shell exclusions'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
 	file_put_contents( $dir . '/templates/index.html', $template );
