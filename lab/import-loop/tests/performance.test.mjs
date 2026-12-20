@@ -140,13 +140,15 @@ test('page_weight reports plugin runtime bytes without charging them to the budg
 // run.json (step timings live only there).
 const GiB = 1024 ** 3;
 const step = (name, seconds, calls = 1) => ({ step: name, ms: seconds * 1000, calls });
-function importedSite(t, { pages, phases, pageMs, peak, compose = [], compile = [], receipt = true }) {
+function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], receipt = true }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-budget-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ids = Array.from({ length: pages }, (_, i) => (i ? `website/p${i}/index.html` : 'website/index.html'));
   const artifact_run = { state: 'completed', progress: { phase: 'completed', page_count: pages }, phase_timings: Object.fromEntries(Object.entries(phases).map(([k, s]) => [`${k}_seconds`, s])) };
   const observations = {};
   if (pageMs) observations.page_compile_ms = Object.fromEntries(ids.map((id, i) => [id, pageMs(i)]));
+  if (pageCpu) observations.page_compile_cpu_ms = Object.fromEntries(ids.map((id, i) => [id, pageCpu(i)]));
+  if (composeCpu != null) observations.compose_cpu_ms = composeCpu;
   if (peak) observations.peak_memory_bytes = peak;
   const run = path.join(dir, 'wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-abc');
   fs.mkdirSync(run, { recursive: true });
@@ -170,6 +172,8 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         pages: 130,
         phases: { freeze: 7, prepare_shared: 63, prepare_pages: 21, compile_pages: 781, compose: 2600, materialize: 207 },
         pageMs: (i) => (i === 7 ? 95_000 : i === 9 ? 70_000 : 4_000),
+        pageCpu: () => 3000,
+        composeCpu: 130_000,
         peak: { freeze: 0.2 * GiB, compile_pages: 1.4 * GiB, compose: 6 * GiB, materialize: 2 * GiB, max: 6 * GiB },
         compose: [step('compose.receipt_validation', 3), step('compose.site_plan', 1700), step('compose.site_plan.pages', 1200), step('compose.site_plan.stylesheets', 420, 3), step('compose.artifact_assembly', 138, 2)],
         compile: [step('transform.source_preparation', 114, 260), step('transform.conversion', 500, 130)],
@@ -182,6 +186,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.pages', measure: { value: 1_200_000, limit: QUALITY.compose_step_ms } },
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.stylesheets', measure: { value: 420_000, limit: QUALITY.compose_step_ms } },
       ],
+      time: (time) => assert.equal(time.cpu_ms_per_page, 4000),
       evidence: (by) => {
         assert.deepEqual(by.import_wall.slowest_steps.compose.map((s) => s.step), ['compose.site_plan', 'compose.site_plan.pages', 'compose.site_plan.stylesheets', 'compose.artifact_assembly', 'compose.receipt_validation']);
         assert.deepEqual(by.import_wall.slowest_steps.compile[0], { step: 'transform.conversion', ms: 500_000, calls: 130 });
@@ -204,9 +209,12 @@ test('import budgets report what the hosted importer would fail on', async (t) =
     },
     {
       name: 'a fast import is clean, read from a by-hand import with no receipt',
-      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 9_000, peak: { compile_pages: 0.3 * GiB, compose: 0.5 * GiB, max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, receipt: false }),
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 9_000, pageCpu: () => 5000, composeCpu: 30_000, peak: { compile_pages: 0.3 * GiB, compose: 0.5 * GiB, max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, receipt: false }),
       findings: [],
-      time: (time) => assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, route: '/' }),
+      time: (time) => {
+        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, route: '/' });
+        assert.equal(time.cpu_ms_per_page, 8000);
+      },
     },
     {
       name: 'a run from an importer before #3824 skips the page and memory budgets',
@@ -223,6 +231,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         assert.deepEqual({ pages: time.pages, wall_ms: time.wall_ms, ms_per_page: time.ms_per_page }, { pages: 4, wall_ms: 1939, ms_per_page: 485 });
         assert.deepEqual(time.phase_ms, { freeze: 43, prepare_shared: 419, prepare_pages: 25, compile_pages: 616, compose: 539, materialize: 298 });
         assert.equal(time.skipped.length, 2);
+        assert.equal(time.cpu_ms_per_page, undefined);
       },
     },
     {

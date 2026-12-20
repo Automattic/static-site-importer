@@ -10,7 +10,7 @@ import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser } from './playwright.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
-import { mergeRuns, metricRegressions, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
@@ -226,6 +226,7 @@ export async function replayCorpus(mode, args, evaluate) {
         result.baseline_metrics = expected.metrics ?? null;
         // Page weight and import time worse than the baseline's beyond their noise floor.
         result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
+        result.unmeasured.push(...metricUnmeasured(result.baseline_metrics, result.metrics));
         result.frozen_unmeasured = result.frozen_unmeasured.filter(c => expected.frozen_unmeasured?.some(e => e.route === c.route && e.width === c.width));
       }
       result.unmeasured = result.unmeasured.filter(key => !result.frozen_unmeasured.some(c => key === `${c.route}@${c.width}`));
@@ -245,6 +246,9 @@ export async function replayCorpus(mode, args, evaluate) {
     for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
     if (evaluate) return runs[0];
     const { recordable, ...merged } = mergeRuns(runs);
+    if (mode === 'record' && !(merged.metrics?.import?.cpu_ms_per_page > 0)) {
+      merged.unmeasured.push('import_cpu_ms_per_page: missing baseline measurement');
+    }
     if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, wordpress, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
     return merged;
   }
