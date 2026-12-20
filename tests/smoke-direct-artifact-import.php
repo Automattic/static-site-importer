@@ -874,6 +874,9 @@ $fanout_succeeded = Static_Site_Importer_Canonical_Import_Service::import( $inpu
 $successful_fanout_work = $fanout_succeeded['artifact_run']['work'] ?? array();
 $assert( array( 'compile_workers' => 2, 'compile_memory' => array( 'available_bytes' => 2800000000, 'budget_bytes' => 1024000000, 'reserve_bytes' => 300000000 ) ) === ( $successful_fanout_work['compile_policy'] ?? null ), 'run evidence must retain the filtered worker count and memory sizing inputs' );
 $assert( ! empty( $fanout_succeeded['success'] ) && empty( $fanout_succeeded['continuation'] ) && array( 2, 1 ) === ( $successful_fanout_shards[0] ?? null ) && 2 === ( $successful_fanout_work['compile_batches'] ?? 0 ) && array( 1, 1, 1 ) === ( $successful_fanout_work['page_compile_counts'] ?? null ), 'successful bounded fan-out must adopt every immutable worker receipt before the coordinator composes the result' );
+if ( function_exists( 'getrusage' ) ) {
+	$assert( 3 === count( $fanout_succeeded['artifact_run']['page_compile_cpu_ms'] ?? array() ), 'fan-out must adopt a CPU sample for every page, including pages sharing a worker shard' );
+}
 
 $fanout_shards = array();
 $GLOBALS['ssi_direct_worker_compile_calls'] = 0;
@@ -1073,6 +1076,11 @@ $owned_report_destination = (string) ( $GLOBALS['ssi_direct_last_args']['failed_
 $assert( str_contains( $owned_report_destination, '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' ) && str_ends_with( $owned_report_destination, '/failed-plan/import-report.json' ) && is_dir( dirname( $owned_report_destination ) ), 'direct Ability runs reserve an importer-owned failed-plan report destination inside the retained workspace' );
 
 $fail_materialization = true;
+$multi_page_batch = $drive_apply( $input() );
+if ( function_exists( 'getrusage' ) ) {
+	$assert( 3 === count( $multi_page_batch['artifact_run']['page_compile_cpu_ms'] ?? array() ), 'every page in a multi-page in-process batch must have its own CPU sample' );
+}
+
 $mutations_before_interruption = $GLOBALS['ssi_direct_mutations'];
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_checkpoint_publish'][] = static function ( $allowed, string $kind ) use ( &$fail_materialization ) {
 	if ( $fail_materialization && 'materialization' === $kind ) {

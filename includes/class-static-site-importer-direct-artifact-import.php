@@ -853,8 +853,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
 						}
-						$batch  = null;
-						$cpu_ms = null;
+						$batch = null;
 					} else {
 						if ( ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock ) ) {
 							$compile_budget_exhausted = true;
@@ -867,14 +866,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							}
 							$plans[ $page_id ] = $page_state['plan'];
 						}
-						// The normal in-process path compiles one page at a time. Do not
-						// attribute a shared multi-page batch's CPU to individual pages.
-						$cpu_start = 1 === count( $plans ) ? self::cpu_clock_us() : null;
-						$batch     = call_user_func( $compile_pages, $shared, array_values( $plans ), $payload_reader, $chrome_journals );
-						$cpu_ms    = self::cpu_elapsed_ms( $cpu_start, self::cpu_clock_us() );
-					}
-					if ( null !== $batch && ( ! is_array( $batch ) || array_keys( $batch ) !== $batch_ids ) ) {
-						return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled receipt batch.' ), $batch_ids );
+						// Like a worker shard, an in-process batch is scheduled together
+						// but compiles one page per call so each receipt has its own CPU time.
+						$batch    = array();
+						$page_cpu = array();
+						foreach ( $plans as $page_id => $plan ) {
+							$cpu_start            = self::cpu_clock_us();
+							$compiled_page        = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
+							$page_cpu[ $page_id ] = self::cpu_elapsed_ms( $cpu_start, self::cpu_clock_us() );
+							if ( ! is_array( $compiled_page ) || array( $page_id ) !== array_keys( $compiled_page ) ) {
+								return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled page receipt.' ), $batch_ids );
+							}
+							$batch[ $page_id ] = $compiled_page[ $page_id ];
+						}
 					}
 					if ( null !== $batch ) {
 						foreach ( $batch_ids as $page_id ) {
@@ -895,7 +899,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 									'page_id' => $page_id,
 									'receipt' => $receipt,
 								),
-								$cpu_ms
+								$page_cpu[ $page_id ]
 							);
 							if ( is_wp_error( $ref ) ) {
 								return self::fail( $workspace, $run, 'compile_pages', $ref, $batch_ids );
