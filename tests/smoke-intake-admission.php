@@ -185,6 +185,45 @@ $assert(
 	'admit_artifact: a provided artifact gets the decision every transport gets'
 );
 
+// A capture record with a missing original should explain the failure in the receipt.
+$missing_record = array(
+	'path'        => 'website/assets/missing.png',
+	'source_urls' => array( 'https://example.org/missing.png?token=private' ),
+	'original'    => array(
+		'source_url'   => 'https://example.org/missing.png?token=private',
+		'sha256'       => str_repeat( 'a', 64 ),
+		'content_type' => 'image/png',
+		'width'        => 1,
+		'height'       => 1,
+		'alpha'        => false,
+	),
+	'references'  => array(),
+);
+$missing_image = ssi_harness_drive(
+	$transports['rest-files'](
+		$tree() + array(
+			'image-assets.json' => wp_json_encode(
+				array(
+					'version' => 1,
+					'images'  => array( $missing_record ),
+				)
+			),
+		),
+		'intake-missing-image'
+	)
+);
+$assert( empty( $missing_image['success'] ) && 'image_resource_unresolved' === ( $missing_image['error']['code'] ?? '' ), 'a missing recorded image still fails the import' );
+$assert(
+	array(
+		'reason' => 'original_not_in_artifact',
+		'record' => array(
+			'path'   => $missing_record['path'],
+			'sha256' => $missing_record['original']['sha256'],
+		),
+	) === ( $missing_image['error']['data'] ?? null ),
+	'the failure receipt retains the image reason and safe record identifiers, not the source URL'
+);
+
 ssi_harness_cleanup();
 
 if ( array() !== $failures ) {

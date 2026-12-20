@@ -609,14 +609,17 @@ final class Static_Site_Importer_Content_Policy {
 		return preg_match( '/<\?(?:php|=|[[:space:]])/i', $content ) === 1;
 	}
 
-	/** Only HTML honors inert markup; other sources are checked as raw bytes. */
+	/** Only HTML honors inert markup; opaque bytes are screened according to format. */
 	public static function path_contains_server_code( string $path, string $content ): bool {
 		if ( ! self::is_textual_path( $path ) ) {
-			// Short openers are common in opaque bytes. Require a source prefix
-			// or a bounded, printable instruction ending in a closing tag.
-			return 1 === preg_match( '/<\?php(?:[ \t\r\n]|\z)/i', $content )
-				|| 1 === preg_match( '/\A[ \t\r\n]*+<\?(?:=|[ \t\r\n])/', $content )
-				|| 1 === preg_match( '/<\?(?:=|[ \t\r\n])[\t\r\n\x20-\x7e]{0,255}\?>/', $content );
+			if ( 1 === preg_match( '/<\?php(?:[ \t\r\n]|\z)/i', $content ) || 1 === preg_match( '/\A[ \t\r\n]*+<\?(?:=|[ \t\r\n])/', $content ) ) {
+				return true;
+			}
+
+			// Even a bounded, printable short tag can occur in compressed pixels.
+			// Ignore that heuristic only when the image header agrees with the path.
+			return 1 === preg_match( '/<\?(?:=|[ \t\r\n])[\t\r\n\x20-\x7e]{0,255}\?>/', $content )
+				&& ! self::matches_raster_image_extension( $path, $content );
 		}
 		if ( ! self::contains_server_code( $content ) ) {
 			return false;
@@ -657,6 +660,24 @@ final class Static_Site_Importer_Content_Policy {
 		}
 		// A marker in incomplete markup cannot establish an inert context.
 		return $tokens->paused_at_incomplete_token();
+	}
+
+	/** Whether the raster header matches a supported non-server asset filename. */
+	private static function matches_raster_image_extension( string $path, string $content ): bool {
+		$expected = match ( strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ) ) {
+			'jpg', 'jpeg' => 'image/jpeg',
+			'png'         => 'image/png',
+			'gif'         => 'image/gif',
+			'webp'        => 'image/webp',
+			'avif'        => 'image/avif',
+			default       => null,
+		};
+		if ( null === $expected || self::has_server_page_extension( $path ) ) {
+			return false;
+		}
+		require_once __DIR__ . '/class-static-site-importer-image-assets.php';
+		$size = Static_Site_Importer_Image_Assets::raster_image_size( $content );
+		return is_array( $size ) && $expected === $size['mime'] && $size[0] > 0 && $size[1] > 0;
 	}
 
 	/**

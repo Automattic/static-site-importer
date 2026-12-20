@@ -19,7 +19,7 @@ When a generated artifact contains full-document HTML, Static Site Importer rout
 `Static_Site_Importer_Content_Policy::path_contains_server_code()` decides whether a file carries server-side source markers. The rules are deliberately narrow so documentation and tutorials that *show* code still import, while anything that could run is caught:
 
 - Only HTML (`.html`, `.htm`) honours inert markup. SVG, JS, CSS and other textual formats are scanned raw: any marker counts.
-- Binary assets use a more specific byte check: a long PHP opening tag needs a delimiter, and short openers need plausible source context rather than an isolated byte sequence.
+- Binary assets reject a delimited `<?php` opener anywhere and a short opener at the start (after optional whitespace). A bounded, printable short tag elsewhere is also rejected unless the image header matches its PNG, JPEG, GIF, WebP or AVIF extension, since those bytes can occur in compressed image data. The server-page extension check still applies.
 - HTML is tokenized with the WordPress core HTML API (`WP_HTML_Tag_Processor`), never with regular expressions. Completed tag syntax, including quoted and unquoted attribute values, is inert, so a `data-code="<?php …"` example is accepted.
 - Actual HTML comments (including abruptly closed ones) are inert. Bogus comments, processing instructions (core 7.1 exposes `<?php` as `#processing-instruction`; its target is scanned as part of the original opener), document text and raw-text bodies such as `SCRIPT` and `STYLE` are scanned.
 - Encoded examples are never promoted to raw markers by decoding: `&lt;?php` stays text.
