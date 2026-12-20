@@ -1,0 +1,29 @@
+// The editor's saved-image probe clicks a part of the image block that the
+// block itself receives. A badge laid over the middle of a picture (as the
+// source draws it) must not make the probe click the badge.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { uncoveredPoint } from '../editor.mjs';
+
+const page = (overlay) => `<style>body{margin:0}.card{position:relative;width:400px;height:160px;display:flex;align-items:center;justify-content:center}
+figure{margin:0;width:100%;height:100%}img{display:block;width:100%;height:100%}.badge{position:absolute;background:#222;color:#fff;padding:8px 16px}
+.cover{position:absolute;inset:0;background:#fff}</style>
+<div class="card"><figure><img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 2'/%3E"></figure>${overlay}</div>`;
+
+test('the probe point avoids a badge over the image centre', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const tab = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const hits = async (overlay) => {
+      await tab.setContent(page(overlay));
+      return tab.locator('figure').evaluate(uncoveredPoint);
+    };
+    assert.deepEqual(await hits(''), { x: 200, y: 80 }, 'an uncovered image is clicked at its centre');
+    const point = await hits('<span class="badge">Label over the picture</span>');
+    assert.ok(point && (point.x !== 200 || point.y !== 80), 'a covered centre moves the click');
+    const target = await tab.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point);
+    assert.equal(target, 'IMG', 'the chosen point reaches the image');
+    assert.equal(await hits('<div class="cover"></div>'), null, 'a fully covered image has no point');
+  } finally { await browser.close(); }
+});
