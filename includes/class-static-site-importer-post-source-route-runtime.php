@@ -6,14 +6,9 @@
  * @package StaticSiteImporter
  */
 
-use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
-
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-
-require_once __DIR__ . '/class-static-site-importer-source-route.php';
 
 if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) ) {
 	final class Static_Site_Importer_Post_Source_Route_Runtime {
@@ -117,31 +112,9 @@ if ( ! class_exists( 'Static_Site_Importer_Post_Source_Route_Runtime', false ) )
 			if ( $page_uri !== $route ) {
 				return $route;
 			}
-			$source = Static_Site_Importer_Source_Route::served_path( $document );
-			if ( null === $source ) {
-				return $route;
-			}
-
-			if ( ! class_exists( RouteSlug::class ) ) {
-				require_once dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/Path/RouteSlug.php';
-			}
-			if ( ! class_exists( PageRoute::class ) ) {
-				require_once dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/WordPressSitePlan/PageRoute.php';
-			}
-
 			$provenance = json_decode( (string) get_post_meta( $document, '_static_site_importer_provenance', true ), true );
 			$compiled   = $provenance['compiled_route'] ?? null;
-			if ( is_string( $compiled ) ) {
-				$compiled = '/' . trim( $compiled, '/' );
-			} else {
-				// Older imports only stored the source filename. Use the compiler's derivation.
-				try {
-					$compiled = PageRoute::fromSource( trim( $source, '/' ) );
-				} catch ( InvalidArgumentException ) {
-					return $route;
-				}
-			}
-			return PageRoute::isCanonical( $compiled ) ? $compiled : $route;
+			return is_string( $compiled ) ? '/' . trim( $compiled, '/' ) : $route;
 		}
 
 		/** Keep requests on the source route when it served the intended content. */

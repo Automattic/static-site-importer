@@ -9,8 +9,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-source-route.php';
-
 /**
  * Renders the imported card of a WooCommerce product loop for each product,
  * and lays those cards out with the source grid CSS.
@@ -20,7 +18,7 @@ require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-source-route.p
  * the product being rendered. The plan owns collection layout.
  *
  * The saved pages depend on it, so it travels with the imported site: this
- * runtime and its source-route helper ship in generated companions.
+ * file is self-contained and generated companions ship a renamed copy.
  */
 final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Block metadata key that marks a template slot the render filter fills. */
@@ -190,7 +188,16 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( null !== $route || ! is_int( $document ) || $document <= 0 || 'product' !== get_post_type( $document ) ) {
 			return $route;
 		}
-		return Static_Site_Importer_Source_Route::served_path( $document ) ?? $route;
+		$source = get_post_meta( $document, '_static_site_importer_source_route', true );
+		if ( ! is_string( $source ) || '' === trim( $source, '/' ) || preg_match( '/%(?![a-f0-9]{2})/i', $source ) ) {
+			return $route;
+		}
+		// Check decoded syntax too: escaped separators or traversal must not bypass validation.
+		$path = rawurldecode( $source );
+		if ( preg_match( '/[\x00-\x20\x7f\\\\:?#%]|\/\/|\.\./', $path ) ) {
+			return $route;
+		}
+		return '/' . trim( $source, '/' );
 	}
 
 	/** Read only validated plain text, including in generated companion runtimes. */

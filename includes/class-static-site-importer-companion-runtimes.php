@@ -40,22 +40,11 @@ final class Static_Site_Importer_Companion_Runtimes {
 				'order'       => 50,
 				'files'       => array(
 					'includes/post-source-route-runtime.php' => array(
-						'source'        => __DIR__ . '/class-static-site-importer-post-source-route-runtime.php',
-						'classes'       => array(
-							Static_Site_Importer_Post_Source_Route_Runtime::class => '_Post_Source_Route_Runtime',
-							Static_Site_Importer_Source_Route::class => '_Source_Route',
-							'Automattic\\BlocksEngine\\PhpTransformer' => '_Blocks_Engine',
-						),
-						'include_paths' => array(
-							"dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/Path/RouteSlug.php'" => "__DIR__ . '/RouteSlug.php'",
-							"dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/WordPressSitePlan/PageRoute.php'" => "__DIR__ . '/PageRoute.php'",
-						),
-						'register'      => '_Post_Source_Route_Runtime',
-						'late'          => 10,
+						'source'   => __DIR__ . '/class-static-site-importer-post-source-route-runtime.php',
+						'classes'  => array( Static_Site_Importer_Post_Source_Route_Runtime::class => '_Post_Source_Route_Runtime' ),
+						'register' => '_Post_Source_Route_Runtime',
+						'late'     => 10,
 					),
-					'includes/class-static-site-importer-source-route.php' => self::source_route_helper(),
-					'includes/PageRoute.php' => self::page_route_dependency( 'WordPressSitePlan/PageRoute.php' ),
-					'includes/RouteSlug.php' => self::page_route_dependency( 'Path/RouteSlug.php' ),
 				),
 			),
 		);
@@ -66,30 +55,6 @@ final class Static_Site_Importer_Companion_Runtimes {
 		}
 		usort( $runtimes, static fn ( array $a, array $b ): int => ( $a['order'] ?? 100 ) <=> ( $b['order'] ?? 100 ) );
 		return $runtimes;
-	}
-
-	/**
-	 * File shared by page routing and commerce, each of which can ship alone.
-	 *
-	 * @phpstan-return RuntimeFile
-	 */
-	public static function source_route_helper(): array {
-		return array(
-			'source'  => __DIR__ . '/class-static-site-importer-source-route.php',
-			'classes' => array( Static_Site_Importer_Source_Route::class => '_Source_Route' ),
-		);
-	}
-
-	/**
-	 * Project the compiler's route derivation without depending on its autoloader.
-	 *
-	 * @phpstan-return RuntimeFile
-	 */
-	private static function page_route_dependency( string $file ): array {
-		return array(
-			'source'  => dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transformer/src/' . $file,
-			'classes' => array( 'Automattic\\BlocksEngine\\PhpTransformer' => '_Blocks_Engine' ),
-		);
 	}
 
 	/**
