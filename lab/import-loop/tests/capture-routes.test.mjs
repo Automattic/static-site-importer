@@ -202,6 +202,19 @@ test('template sampling advises only for members with a captured representative'
   const aliased = { ...receipt, routes: receipt.routes.map((row) => (row.url === home ? { ...row, url: alias } : row)), duplicateRoutes: [{ url: home, canonicalUrl: alias, path: 'website/index.html' }] };
   assert.deepEqual(captureCoverageFindings(aliased, groups).map(({ check }) => check), ['capture_routes_uncompared']);
   const dangling = { ...aliased, routes: aliased.routes.filter(({ url }) => url !== alias) };
+
+  // A derived member the capture holds as a redirect alias of its representative
+  // is held, not omitted (olhonaescolha.blogspot.com, #3979).
+  const derivedAlias = { ...receipt,
+    routes: receipt.routes.filter(({ url }) => url !== second),
+    duplicateRoutes: [{ url: second, canonicalUrl: first, path: 'website/post/first/index.html' }] };
+  const derivedAliasFindings = captureCoverageFindings(derivedAlias, groups);
+  assert.deepEqual(derivedAliasFindings.map(({ check }) => check), ['capture_routes_uncompared']);
+  assert.deepEqual(derivedAliasFindings[0].evidence.routes.map(({ url, status }) => [url, status]), [[second, 'derived'], [third, 'omitted']]);
+  // The alias counts only while its canonical route was captured.
+  const failedCanonical = { ...derivedAlias, discoveryDiagnostics: [...derivedAlias.discoveryDiagnostics, { code: 'route_capture_failed', url: first, reason: 'Navigation timed out' }] };
+  const failedCanonicalOmitted = captureCoverageFindings(failedCanonical, groups).find(({ check }) => check === 'capture_routes_omitted');
+  assert.ok(failedCanonicalOmitted.evidence.routes.some(({ url }) => url === second));
   assert.deepEqual(captureCoverageFindings(dangling, groups).find(({ check }) => check === 'capture_routes_omitted').evidence.template_groups, ['template-1']);
 
   const failed = { ...receipt, discoveryDiagnostics: [...receipt.discoveryDiagnostics,

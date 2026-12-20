@@ -14,8 +14,9 @@ import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
+import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from './canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -97,6 +98,15 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
   wp('user', 'meta', 'update', user, 'locale', 'en_US');
+  // The first editor load on a fresh import creates the user's global styles
+  // post. Saving a post makes WordPress (7.2+) flush its rewrite rules under
+  // the site locale (WP_Rewrite::get_random_base); for this user, whose locale
+  // differs, the switch re-registers the core post types and drops editor
+  // support a theme added on `init`, such as `default-mode: template-locked`
+  // for pages. The page whose editor request created the post then opened in
+  // `post-only`, title field shown, and only on that one load (#3843). Create
+  // the post before any editor opens.
+  wp('eval', 'WP_Theme_JSON_Resolver::get_user_global_styles_post_id();', `--user=${user}`);
   const pages = JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json'));
 
   const browser = await chromium.launch();
@@ -187,10 +197,13 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
       await check('editor_canvas_parity', async () => {
-        // Editor-ready precedes the template parts around the post: wait for
-        // each to have its blocks and drop its loading spinner, so the canvas
-        // is sampled as an editor sees it. A part that never loads is sampled
-        // as it stands and reports its own mismatch.
+        // Editor-ready precedes the rendering mode the editor opens in and
+        // the template parts around the post: wait for the mode (the post
+        // title field shows only in `post-only` mode, #3843), then for each
+        // part to have its blocks and drop its loading spinner, so the canvas
+        // is sampled as an editor sees it. A mode or part that never settles
+        // is sampled as it stands and reports its own mismatch.
+        await page.waitForFunction(renderingModeSettled, null, { timeout: 30_000 }).catch(() => {});
         await page.waitForFunction(templatePartsRendered, null, { timeout: 30_000 }).catch(() => {});
         await frame.locator('[data-type="core/template-part"] .components-spinner').first().waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
         const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -274,7 +287,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const front = await browser.newPage();
               try {
                 await loadFront(front, url);
-                const paths = await front.locator('img').evaluateAll((list) => list.map((i) => new URL(i.src).pathname));
+                const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
                 if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
               } finally { await front.close(); }
             }, imageSubject(wpUrl, identity, index));
