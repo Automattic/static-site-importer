@@ -55,8 +55,11 @@
       "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher.php",
       "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher-native-handle.php",
       "ssi-runtime-smoke/includes/product-grid-runtime.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-source-route.php",
       "ssi-runtime-smoke/includes/product-listing-runtime.php",
-      "ssi-runtime-smoke/includes/post-source-route-runtime.php"
+      "ssi-runtime-smoke/includes/post-source-route-runtime.php",
+      "ssi-runtime-smoke/includes/PageRoute.php",
+      "ssi-runtime-smoke/includes/RouteSlug.php"
     ],
     "bootstrap": [
       "require_once __DIR__ . '/includes/provider-form-runtime-v1.php';",
@@ -88,8 +91,11 @@
       "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher.php",
       "ssi-runtime-smoke/includes/class-static-site-importer-url-fetcher-native-handle.php",
       "ssi-runtime-smoke/includes/product-grid-runtime.php",
+      "ssi-runtime-smoke/includes/class-static-site-importer-source-route.php",
       "ssi-runtime-smoke/includes/product-listing-runtime.php",
-      "ssi-runtime-smoke/includes/post-source-route-runtime.php"
+      "ssi-runtime-smoke/includes/post-source-route-runtime.php",
+      "ssi-runtime-smoke/includes/PageRoute.php",
+      "ssi-runtime-smoke/includes/RouteSlug.php"
     ],
     "bootstrap": [
       "require_once __DIR__ . '/includes/provider-form-runtime-v1.php';",

@@ -27,6 +27,9 @@ function get_post( int $id ): ?WP_Post {
 function get_post_type( int $id ): string|false {
 	return get_post( $id )?->post_type ?? false;
 }
+function get_page_uri( int $id ): string {
+	return 106 === $id ? 'contact' : 'about';
+}
 function is_singular( string|array $type ): bool {
 	return ! empty( $GLOBALS['route_queried_id'] ) && in_array( get_post_type( $GLOBALS['route_queried_id'] ), (array) $type, true );
 }
@@ -80,6 +83,9 @@ try {
 		$callbacks = $GLOBALS['ssi_companion_registered_filters'][ $hook ] ?? array();
 		$check( 1 === count( $callbacks ) && SSI_POST_ROUTES_Post_Source_Route_Runtime::class === $callbacks[0][0][0], 'Generated companion must own ' . $hook );
 	}
+	$GLOBALS['ssi_companion_image_meta'][106]['_static_site_importer_source_route'] = 'p/contact.html';
+	$check( '/p/contact' === apply_filters( 'blocks_engine_served_route', '/contact', 106 ), 'Imported page should report its compiled source route' );
+	$check( '/about' === apply_filters( 'blocks_engine_served_route', '/about', 105 ), 'A page without source route metadata should be unchanged' );
 	$routes = array( 101 => '/communities/a', 102 => '/communities/a-duplicate', 103 => '/news/c.html', 104 => '/post/caf%C3%A9-notes', 105 => '/111/about', 106 => '/pages/contact.html' );
 	$GLOBALS['ssi_companion_options']['static_site_importer_post_routes'] = $routes;
 	$rules = route_filter( 'rewrite_rules_array', array( '^unrelated/?$' => 'index.php?p=999' ) );

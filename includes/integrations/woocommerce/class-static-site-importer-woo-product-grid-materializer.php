@@ -8,6 +8,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-static-site-importer-product-grid-runtime.php';
+require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-companion-runtimes.php';
 require_once __DIR__ . '/class-static-site-importer-product-field-blocks.php';
 require_once __DIR__ . '/class-static-site-importer-woo-product-seeder.php';
 
@@ -55,10 +56,15 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 					'order'   => 30,
 					'files'   => array(
 						'includes/product-grid-runtime.php' => array(
-							'source'   => __DIR__ . '/class-static-site-importer-product-grid-runtime.php',
-							'classes'  => array( Static_Site_Importer_Product_Grid_Runtime::class => '_Product_Grid_Runtime' ),
-							'register' => '_Product_Grid_Runtime',
+							'source'        => __DIR__ . '/class-static-site-importer-product-grid-runtime.php',
+							'classes'       => array(
+								Static_Site_Importer_Product_Grid_Runtime::class => '_Product_Grid_Runtime',
+								Static_Site_Importer_Source_Route::class        => '_Source_Route',
+							),
+							'include_paths' => array( "dirname( __DIR__, 2 ) . '/class-static-site-importer-source-route.php'" => "__DIR__ . '/class-static-site-importer-source-route.php'" ),
+							'register'      => '_Product_Grid_Runtime',
 						),
+						'includes/class-static-site-importer-source-route.php' => Static_Site_Importer_Companion_Runtimes::source_route_helper(),
 					),
 				),
 			),
