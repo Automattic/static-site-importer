@@ -7,21 +7,21 @@
 
 require_once dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-plugin-materializer.php';
 
-$plugins = array( 'woocommerce/woocommerce.php', 'jetpack/jetpack.php' );
-foreach ( $plugins as $plugin ) {
-	if ( file_exists( WP_PLUGIN_DIR . '/' . $plugin ) ) {
+$required_plugins = array( 'woocommerce/woocommerce.php', 'jetpack/jetpack.php' );
+foreach ( $required_plugins as $plugin_file ) {
+	if ( file_exists( WP_PLUGIN_DIR . '/' . $plugin_file ) ) {
 		WP_CLI::error( 'Use a fresh site without WooCommerce or Jetpack.' );
 	}
 }
 
-foreach ( $plugins as $plugin ) {
+foreach ( $required_plugins as $plugin_file ) {
 	$report = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plugin(
-		dirname( $plugin ),
-		$plugin,
-		static fn(): bool => is_plugin_active( $plugin )
+		dirname( $plugin_file ),
+		$plugin_file,
+		static fn(): bool => is_plugin_active( $plugin_file )
 	);
-	if ( ! is_plugin_active( $plugin ) || ! is_file( WP_PLUGIN_DIR . '/' . $plugin ) ) {
-		WP_CLI::error( $plugin . ' did not install and activate: ' . wp_json_encode( $report['error'] ) );
+	if ( ! is_plugin_active( $plugin_file ) || ! is_file( WP_PLUGIN_DIR . '/' . $plugin_file ) ) {
+		WP_CLI::error( $plugin_file . ' did not install and activate: ' . wp_json_encode( $report['error'] ) );
 	}
 }
 
