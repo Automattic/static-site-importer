@@ -13,7 +13,7 @@ import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { findingSignature } from '../lib.mjs';
-import { acceptanceVerdict } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
 
@@ -103,6 +103,38 @@ test('Cook acceptance scopes shared changes and accepts local proof without a si
     const verdict = acceptanceVerdict(was, measured, merged, countUnchanged ? 'weight' : own, selected, repro);
     assert.equal(verdict.pass, pass, label);
     if (countUnchanged) assert.deepEqual(verdict.own_site, { before: 2, after: 2, delta: 0 });
+  }
+});
+
+test('acceptance confirms only first-pass flags with a paired scoped measurement', () => {
+  const selected = [{ route: '/about/', width: 1440 }, { route: '/contact/', width: 390 }, { route: '/', width: 768 }];
+  const scope = { cells: selected, finding_cells: [selected[1]] };
+  const editor = { signature: 'controls', check: 'editor_block_controls', measurement: 'editor', severity: 'blocker' };
+  const state = ({ ownFails = false, visualFails = false, gap = false } = {}) => evaluation([
+    cell('/about/', 1440), cell('/contact/', 390, ownFails ? [textFailure] : []),
+    ...(gap ? [] : [cell('/', 768, visualFails ? [pixelFailure] : [])]),
+  ], { coverage: [{ check: 'editor', status: 'measured' }] });
+  const controls = (evaluation, count) => {
+    if (count) evaluation.findings.push({ ...editor, occurrences: [{ route: '/wp-about/', source_route: '/about/', width: 1440, evidence: { count } }] });
+    return evaluation;
+  };
+  const before = controls(state({ ownFails: true }), 2);
+  const after = controls(state({ gap: true }), 4);
+  const confirmation = acceptanceConfirmation(before, after, own, scope);
+  assert.deepEqual(confirmation.cells, [selected[0], selected[2]]);
+  for (const { label, count, visualFails, gap, regressions, noise, unmeasured, pass } of [
+    { label: 'flags reproduce', count: 5, visualFails: true, regressions: ['controls'], noise: 0, unmeasured: [], pass: false },
+    { label: 'flags do not reproduce', count: 3, regressions: [], noise: 2, unmeasured: [], pass: true },
+    { label: 'paired visual gap is not a regression or noise', count: 3, gap: true, regressions: [], noise: 1, unmeasured: ['/@768'], pass: false },
+  ]) {
+    const pair = { ...confirmation, before: controls(state(), 3), after: controls(state({ visualFails, gap }), count) };
+    const verdict = acceptanceVerdict(before, after, after, own, scope, null, before, pair);
+    assert.deepEqual(verdict.blockers.regressed.map((f) => f.signature), regressions, label);
+    assert.deepEqual(verdict.visual_regressions, visualFails ? ['/@768'] : [], label);
+    assert.deepEqual(verdict.visual_unmeasured, unmeasured, label);
+    assert.equal(verdict.noise.length, noise, label);
+    assert.ok(verdict.noise.every((flag) => flag.first && flag.paired), label);
+    assert.equal(verdict.pass, pass, label);
   }
 });
 

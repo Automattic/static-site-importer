@@ -703,7 +703,8 @@ export function compareRun(item, head, { reimport, base_findings, candidate, url
   const client = candidate.slot === 'client';
   const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
   if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
-  return [argv, privateGateEnv(path.dirname(head), { ...process.env, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
+  if (transformer && reimport.ssi_zip) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${head}-checks-${item.signature}-base-site`, '--base-capture', reimport.capture);
+  return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
 }
 
 // Each head check is its own merge, re-import, and server, so independent

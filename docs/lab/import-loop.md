@@ -175,15 +175,17 @@ Re-import the frozen capture with the fix ([step 2](#2-re-import-a-candidate)). 
 
 ```sh
 node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/loop/example-source/example.com \
-  --base-findings /tmp/loop/base/findings.json --candidate-url <candidate wp url> \
-  --candidate-site <candidate wordpress> \
+  --base-findings /tmp/loop/base/findings.json --base-site <disposable base wordpress> \
+  --base-url <base wp url> --candidate-url <candidate wp url> --candidate-site <candidate wordpress> \
   --signature <signature> --cells '<route/width cells JSON>' \
   --wp-cli 'studio wp' --out /tmp/accept
 ```
 
 Evaluation and acceptance fetch each route at its imported WordPress permalink, including native archives. Route digests cover normalized HTML and referenced same-origin assets. Shared asset bytes and inline global styles instead contribute to the site digest; a change there selects one captured route per template group at the evaluation widths, rather than marking every linking route changed. Missing legacy digests and capture-client changes also trigger template sampling.
 
-The gate uses the same `check-scope` path as the bisect probe. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence. The next pass still evaluates the entire site and attributes regressions to the merged fix.
+The gate uses the same `check-scope` path as the bisect probe. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
+
+First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. On the same host, Cook materializes a fresh base only when that confirmation is needed. A regression has to reproduce in the pair to count. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
 
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
@@ -1306,7 +1308,7 @@ node lab/import-loop/evaluate.mjs --url <source> --wp-url <import> \
   --site <wordpress> --source <kept-source-parent> --out <pass-p1-eval> \
   --wp-cli 'lab/import-loop/studio.sh wp'
 node lab/import-loop/gates/accept.mjs --url <source> --capture <capture> \
-  --base-url <base> --candidate-url <candidate> \
+  --base-findings <base-findings.json> --base-url <base> --candidate-url <candidate> \
   --base-site <wordpress> --candidate-site <wordpress> \
   --signature <finding-signature> --cells '<route/width cells JSON>' \
   --wp-cli 'lab/import-loop/studio.sh wp' --out <artifacts>

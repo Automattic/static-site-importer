@@ -222,11 +222,11 @@ export const parityCellReports = (cell) => {
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
   if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
-  // A route the imported site answers with 404 was never published: which
-  // pages exist is the importer's plan, so it is SSI's finding, not an
-  // unmeasured parity cell for the materializer.
-  const missing = (cell.pending || []).filter((p) => /\bHTTP 404\b/.test(String(p.reason || '')));
-  if (!classes.size && missing.length) return [{ owner_repo: 'static-site-importer', subject: 'route_missing', evidence: { route: cell.route, reasons: [...new Set(missing.map((p) => p.reason))] } }];
+  // A compare navigation probes the capture path, not necessarily the
+  // WordPress permalink. A 404 (including an intermittent response on a
+  // loaded server) proves no parity and does not prove a page was omitted.
+  const missing = pendingReasons(cell, /\bHTTP 404\b/);
+  if (missing.length) return [{ measured: false, subject: 'observation_404', evidence: { route: cell.route, reasons: missing } }];
   // A cell whose source side was never frozen (the capture's reference holds
   // no single observation for it) is unmeasured on the source; the
   // materializer cannot prove a cell against nothing.
