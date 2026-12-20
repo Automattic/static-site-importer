@@ -62,7 +62,8 @@ function measuredTargetOutcome(base, candidate, target) {
   const { signature, check } = target;
   const { changed, differences: collateral } = measuredTargetDifferences(base, candidate, signature);
   const reason = !changed ? 'measured target is unchanged' : collateral.length ? `measured target changed with other differences: ${collateral.join('; ')}` : null;
-  return { pass: !reason, check, measured: true, ...(reason ? { reason } : {}), ...(changed && collateral.length ? { differences: collateral } : {}) };
+  const attempts = candidate.check_attempts?.[measurement(target)];
+  return { pass: !reason, check, measured: true, ...(attempts ? { attempts } : {}), ...(reason ? { reason } : {}), ...(changed && collateral.length ? { differences: collateral } : {}) };
 }
 
 export function toolsSiteOutcome(base, candidate, signature) {
@@ -76,13 +77,14 @@ export function toolsSiteOutcome(base, candidate, signature) {
   const measured = !unmeasuredFindings(candidate.findings).some(matches);
   const outcome = coverage?.status === 'not_applicable' ? structural(coverage)
     : coverage?.status === 'measured' || target.occurrences.every((t) => candidate.findings.some((f) => measurement(f) === check && f.measured !== false && f.occurrences.some((o) => covers(t, o))));
-  return { pass: Boolean(measured && outcome), check, coverage, ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
+  const attempts = candidate.check_attempts?.[check];
+  return { pass: Boolean(measured && outcome), check, coverage, ...(attempts ? { attempts } : {}), ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
 }
 
-// A finding's identity: what it measured and where, without its evidence.
+// A finding's identity: what it measured and where, without its evidence or retry history.
 // Evidence carries the measurement's raw output (pixel regions, tile counts),
 // which differs between two evaluations of one materialization.
-const identity = ({ evidence, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, source_route, ...cell }) => ({ ...cell, route: source_route ?? cell.route })) });
+const identity = ({ evidence, attempts, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, source_route, ...cell }) => ({ ...cell, route: source_route ?? cell.route })) });
 
 // The finding a difference names; reasons without one name their check.
 const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
@@ -195,6 +197,8 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       const pass = json(findings);
       const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
       const env = privateGateEnv(scratch), lock = path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock');
+      // checkImport retries a thrown target probe under the same lock before
+      // reporting its final measurement. Do not rerun the whole evaluation.
       const after = evaluate(tree, args, env, lock);
       site = toolsSiteOutcome(pass, after, signature);
       // A finding near its threshold appears in some evaluations of one import

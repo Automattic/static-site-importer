@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { toolsSiteOutcome } from '../gates/tools.mjs';
 
 const evaluate = new URL('../evaluate.mjs', import.meta.url).pathname;
 
@@ -64,6 +65,76 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     assert.match(result.stderr, /studio_start_failed: /);
     assert.ok(result.stderr.includes(site), result.stderr);
     assert.match(result.stderr, /site start refused/);
+  });
+});
+
+test('evaluate retries a throwing browser check after the other checks finish', async (t) => {
+  for (const [failures, attempts] of [
+    [1, [{ error: 'editor error 1' }, { measured: true }]],
+    [2, [{ error: 'editor error 1' }, { error: 'editor error 2' }]],
+  ]) await t.test(`editor throws ${failures} time(s)`, (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaluate-retry-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const source = path.join(dir, 'source'), capture = path.join(source, 'example.test');
+    const out = path.join(dir, 'site-p1-eval'), calls = path.join(dir, 'calls');
+    fs.mkdirSync(capture, { recursive: true });
+    fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({
+      producer: { name: 'data-liberation', version: '1.0.0' },
+      routes: [{ path: 'website/index.html' }],
+    }));
+    const stub = path.join(dir, 'checks-fixture.mjs');
+    // Stub the external probes, not the evaluator, finding writer or coverage.
+    const probes = {
+      'editor.mjs': `let count = 0;
+export async function editorPages(url, site, cli, report) {
+  log('editor');
+  if (++count <= ${failures}) {
+    report({ stage: 'editability', check: 'partial', owner_repo: 'blocks-engine', subject: 'partial' });
+    throw new Error('editor error ' + count);
+  }
+  return [{ route: '/', blocks: [{ name: 'core/paragraph', valid: false }] }];
+}`,
+      'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {}',
+      'commerce.mjs': 'export async function purchaseFlow() { log("purchase"); return { status: "pass" }; } export function purchaseFlowFinding() {}',
+      'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function clientCommand() { return []; } export function rethrowMissingBrowser() {}',
+    };
+    const log = `import { appendFileSync } from 'node:fs'; const log = (name) => appendFileSync(${JSON.stringify(calls)}, name + '\\n');`;
+    const modules = Object.fromEntries(Object.entries(probes).map(([name, body]) => [`./${name}`, `data:text/javascript,${encodeURIComponent(`${log}\n${body}`)}`]));
+    fs.writeFileSync(stub, `
+import { registerHooks } from 'node:module';
+const modules = ${JSON.stringify(modules)};
+registerHooks({ resolve(specifier, context, next) {
+  if (context.parentURL?.endsWith('/lab/import-loop/checks.mjs') && Object.hasOwn(modules, specifier)) {
+    return { url: modules[specifier], shortCircuit: true };
+  }
+  return next(specifier, context);
+} });
+`);
+    const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(dir, 'step.json') };
+    for (const bin of ['npx', 'homeboy', 'studio']) fs.writeFileSync(path.join(dir, bin), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const run = spawnSync(process.execPath, ['--import', stub, evaluate,
+      '--url', 'https://example.test/', '--wp-url', 'http://127.0.0.1:1', '--site', dir, '--source', source, '--out', out, '--wp-cli', 'false',
+    ], { encoding: 'utf8', env });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), ['editor', 'authoring', 'purchase', 'editor']);
+    const result = JSON.parse(fs.readFileSync(path.join(out, 'findings.json'), 'utf8'));
+    assert.equal(result.coverage.some(({ check, status }) => check === 'editor' && status === 'measured'), failures === 1);
+    assert.equal(result.findings.some(({ check }) => check === 'partial'), false);
+    const finding = result.findings.find(({ check }) => check === (failures === 1 ? 'editor_invalid_block' : 'editor'));
+    assert.equal(finding.measured !== false, failures === 1);
+    assert.deepEqual(finding.attempts, attempts);
+    assert.deepEqual(result.check_attempts.editor, attempts);
+    const target = { check: 'editor', measured: false, signature: 'editor-gap', occurrences: [{ route: null }] };
+    const gate = toolsSiteOutcome({ findings: [target] }, result, target.signature);
+    assert.equal(gate.pass, failures === 1);
+    assert.deepEqual(gate.attempts, attempts);
+    const score = new URL('../score.mjs', import.meta.url).pathname;
+    const scored = spawnSync(process.execPath, [score, '--runs', dir, '--slug', 'site', '--iteration', '1', '--instance', 'retry-test'], {
+      encoding: 'utf8', env: { ...env, IMPORT_LOOP_STUDIO: path.join(dir, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home') },
+    });
+    assert.equal(scored.status, 0, scored.stderr);
+    const board = JSON.parse(fs.readFileSync(path.join(dir, 'site-scoreboard.jsonl'), 'utf8'));
+    assert.deepEqual(board.check_attempts.editor, attempts);
   });
 });
 

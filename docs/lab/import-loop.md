@@ -1032,12 +1032,20 @@ page. A result whose rows are all WooCommerce-assigned pages (`status:
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
+A check that throws while measuring gets one isolated retry after the other checks finish.
+Only the final attempt determines the findings and coverage. Retried findings carry both
+`attempts`, and `check_attempts` in `findings.json` and the scoreboard keeps the history
+by check even when the retry leaves no finding. Browser installation failures still stop
+measurement. The authoring probe buffers PHP output so a warning can be reported as
+JSON evidence without invalidating the response.
+
 Cook's repro gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. The repro gate must fail on the unchanged base, where
 the target is still unmeasured or its measurement is unchanged, and pass on
 the candidate. Cook's gate first runs Static Site Importer's
 `contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
-on the candidate. They do not re-import the site under repair. They also
+on the candidate. Target measurement uses the same isolated retry as evaluation.
+They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
 tools. An unmeasured target must become measured or structurally inapplicable.
