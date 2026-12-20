@@ -44,10 +44,10 @@ test('template parts count as rendered only once each has blocks', () => {
 // Issue #3843: at editor-ready the editor is still in `post-only` mode and
 // shows the post title field; a theme that declares `default-mode:
 // template-locked` for pages switches it to the template a moment later.
-const editorState = ({ mode, editor, preference, settings }) => {
+const editorState = ({ mode, editor, preference, settings, forced }) => {
   const state = { mode, postType: { supports: { editor } }, resolved: true, template: 'theme//page' };
   globalThis.window = { wp: { data: { select: (store) => ({
-    'core/editor': { getRenderingMode: () => state.mode, getCurrentPostType: () => 'page', getEditorSettings: () => ({ defaultRenderingMode: settings }), getCurrentTemplateId: () => (state.mode === 'template-locked' ? state.template : null) },
+    'core/editor': { getRenderingMode: () => state.mode, getCurrentPostType: () => 'page', getEditorSettings: () => ({ defaultRenderingMode: settings, renderingMode: forced }), getCurrentTemplateId: () => (state.mode === 'template-locked' ? state.template : null) },
     core: { getPostType: () => state.postType, getCurrentTheme: () => ({ stylesheet: 'theme' }), hasFinishedResolution: () => state.resolved },
     'core/preferences': { get: () => (preference ? { theme: { page: preference } } : undefined) },
   })[store] } } };
@@ -70,6 +70,15 @@ test('a post type with no declared mode settles in post-only mode', () => {
     editorState({ mode: 'post-only', editor: true, settings: 'template-locked' });
     assert.equal(renderingModeSettled(0), false);
     editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }], preference: 'post-only' });
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+// The editor opens in `settings.renderingMode` when set, ahead of every
+// default; expecting the default instead stalls the wait until its timeout.
+test('a rendering mode the editor settings force is the expected mode', () => {
+  try {
+    editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }], preference: 'template-locked', forced: 'post-only' });
     assert.equal(renderingModeSettled(0), true);
   } finally { delete globalThis.window; }
 });
