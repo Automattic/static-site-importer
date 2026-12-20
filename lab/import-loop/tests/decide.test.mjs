@@ -61,7 +61,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['changed base re-arms', { stopped: { ...stopped, bases: { ...bases, [engine]: 'old' } } }, { type: 'cook' }],
     ['changed provenance re-arms even with same issue', { stopped, measuredOwner: engine }, { type: 'cook' }],
     ['cap still opens design for other failures', { history: { failed: 2, designs: 1 } }, { type: 'design', round: 2 }],
-    ['intermittent finding verifies instead of reproducing', { unreproduced: true }, { type: 'cook', gate: 'verify', intermittent: true }],
+    ['intermittent finding requires acceptance to pass without requiring a reproduction', { unreproduced: true }, { type: 'cook', gate: 'verify-require-pass', intermittent: true }],
     ...Object.entries({
       'remaining occurrences': { collateral: ['comparison output\n{"pass":false,"own":{"before":3,"after":3}}\n', ''] },
       'no remaining occurrences': { collateral: ['{"pass":false,"own":{"before":3,"after":0}}\n', ''] },

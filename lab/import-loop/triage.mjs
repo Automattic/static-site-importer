@@ -166,7 +166,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   if (action.intermittent) item.intermittent = true;
   const repo = repos[item.repo];
   const prompt = path.join(args.work, `${item.signature}.prompt.md`);
-  const verifyOnly = action.gate === 'verify';
+  const requirePass = action.gate === 'verify-require-pass';
   const request = { signature: item.signature, repo: item.repo, lane: item.lane || 'product', placement: tools ? 'local' : args['cook-placement'] || 'auto', issue_url: item.issue_url, task_url: action.task || item.issue_url, prompt: `@${prompt}` };
   if (replay) { cook_items.push(request); return; }
   // A structural editability Cook gets a target: the most repeated
@@ -193,7 +193,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
       '',
     ] : []),
     ...(item.intermittent ? [
-      'This finding is intermittent. This pass found it, but the last Cook\'s acceptance gate captured the site again on the unchanged base and did not, so a fresh capture is not a reliable reproduction. Find the condition that makes it appear (timing, throttling, ordering, an empty or late response) from the evidence and filtered comments below, and reproduce that condition deterministically in your regression test: it must fail on the base every time and pass with your fix. The acceptance gate still runs on your change as a verify gate, so nothing else may regress.',
+      'This finding is intermittent. This pass found it, but the last Cook\'s acceptance gate captured the site again on the unchanged base and did not, so a fresh capture is not a reliable reproduction. Find the condition that makes it appear (timing, throttling, ordering, an empty or late response) from the evidence and filtered comments below, and reproduce that condition deterministically in your regression test: it must fail on the base every time and pass with your fix. The acceptance gate still runs on your change as a must-pass gate, so nothing else may regress.',
       '',
     ] : []),
     `Read the issue body (without comments). ${item.site ? 'It documents the recorded occurrences; there is no reduced page.' : 'It holds the reduced page and a predicate that exits 0 while the defect reproduces.'}`,
@@ -279,13 +279,16 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   // A rework's Cook reports on the pull request: record the rework on the
   // issue, where the cap counts it (cookHistory).
   if (item.refuted && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${REWORK_NOTE}\nPass ${args.iteration} on ${result.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.\n\n${disclosure}`);
-  if (item.intermittent && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${UNREPRODUCED_NOTE}\nPass ${args.iteration} on ${result.url} did not reproduce on a fresh base capture: the last Cook's acceptance gate passed on base. The finding is intermittent; a Cook fixes it with a deterministic regression test, with acceptance as its verify gate. This counts toward the issue's Cook cap.\n\n${disclosure}`);
+  if (item.intermittent && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${UNREPRODUCED_NOTE}\nPass ${args.iteration} on ${result.url} did not reproduce on a fresh base capture: the last Cook's acceptance gate passed on base. The finding is intermittent; a Cook fixes it with a deterministic regression test, with acceptance as a must-pass gate. This counts toward the issue's Cook cap.\n\n${disclosure}`);
   if (item.design && !dryRun) gh('issue', 'comment', item.issue_url, '--body', `${DESIGN_NOTICE}\n${designScope({ site: result.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} on ${result.url}: ${action.reason}. The next Cook decides this finding's scope on this site from their reports (narrow, change approach, accept it as correct output, or reroute it to the repository the defect originates in) and acts on it.\n\n${disclosure}`);
   // Homeboy checks gates on the Cook base, not on the refuted PR head.
   // Both the tools gate and non-intermittent acceptance must fail on base
   // and pass on the candidate, even when reworking a PR.
-  const { repro, pixel_evidence, ...cook } = gate;
-  cook_items.push({ ...request, gate_env: [], ...cook, repro: verifyOnly ? [] : [repro], verify: verifyOnly ? [repro] : [] });
+  const { acceptance, repro, pixel_evidence, ...cook } = gate;
+  cook_items.push({ ...request, gate_env: [], ...cook,
+    repro: requirePass ? [] : [repro ?? acceptance], verify: [],
+    verify_require_pass: requirePass ? [acceptance] : [],
+  });
 }
 
 function reopenRecord(finding, issue) {

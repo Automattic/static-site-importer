@@ -128,7 +128,7 @@ export function decide(finding, facts) {
   const action = select(table.action, finding, { ...facts, ...route, history: facts.recordHistory ?? facts.history ?? {}, needsInformation: needsInformation(facts) });
   if (!['cook', 'design', 'tools_cook'].includes(action.type)) return { ...record, ...action };
   const intermittent = !toolsLane(finding, route) && !facts.refuted && Boolean(facts.unreproduced);
-  return { ...record, gate: intermittent ? 'verify' : 'repro', intermittent,
+  return { ...record, gate: intermittent ? 'verify-require-pass' : 'repro', intermittent,
     task: facts.refuted ? facts.pr.url : route.reroute ? undefined : issue?.url, ...action };
 }
 

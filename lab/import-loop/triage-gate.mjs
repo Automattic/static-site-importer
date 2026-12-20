@@ -92,7 +92,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       // acceptance verdict at the end of the gate output (or leak the scratch).
       `trap 'for s in "$site" "$base_site"; do [ -d "$s" ] && bash "$tools/studio.sh" site delete --path "$s" --no-files >/dev/null 2>&1; done; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT`,
       // One line per phase, so a gate report shows where its time went. The
-      // Cook gate command (repro) buffers the gate's output, so each line also
+      // Cook's acceptance command buffers the gate's output, so each line also
       // goes, as it happens, to fd 3 when the command opened it: a gate killed
       // at its budget still shows its completed phases.
       'phase() { local line="import-loop-gate phase=$1 seconds=$((SECONDS - mark))"; echo "$line"; { echo "$line" >&3; } 2>/dev/null; mark=$SECONDS; }; mark=$SECONDS',
@@ -155,12 +155,10 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       // whose CI fails, and the next Cook receives those failures. On the Lab it
       // took about half the CPU and caught 20 of 244 candidates, each of which
       // CI catches one pass later. A heartbeat runs for as long as acceptance
-      // does, so a long acceptance never meets Cook's no-output limit. It is a
-      // repro gate: it fails on the Cook's base (the site has the defect) and
-      // passes on a fix, so a candidate that is still red retries with that
-      // failure instead of being excused as inherited from the base. Phase
-      // lines stream live on fd 3 (see phase() above).
-      repro: `acceptance=$(mktemp); bash "$IMPORT_LOOP_GATE" 3>&1 >"$acceptance" 2>&1 & gate=$!; (while kill -0 $gate 2>/dev/null; do sleep 60; echo "import-loop-gate acceptance running"; done) & wait $gate; accept=$?; cat "$acceptance"; grep "^import-loop-gate phase=" "$acceptance"; rm -f "$acceptance"; echo "import-loop-gate acceptance_exit=$accept"; [ $accept -eq 0 ]`,
+      // does, so a long acceptance never meets Cook's no-output limit. Triage
+      // routes the command as repro or must-pass; neither excuses a red
+      // candidate. Phase lines stream live on fd 3 (see phase() above).
+      acceptance: `acceptance=$(mktemp); bash "$IMPORT_LOOP_GATE" 3>&1 >"$acceptance" 2>&1 & gate=$!; (while kill -0 $gate 2>/dev/null; do sleep 60; echo "import-loop-gate acceptance running"; done) & wait $gate; accept=$?; cat "$acceptance"; grep "^import-loop-gate phase=" "$acceptance"; rm -f "$acceptance"; echo "import-loop-gate acceptance_exit=$accept"; [ $accept -eq 0 ]`,
       gate_inputs: inputs.map((input) => JSON.stringify(input)),
       provider_evidence: evidence.map((input) => JSON.stringify(input)),
       pixel_evidence: evidence.some((e) => e.id === 'pixel-evidence'),
