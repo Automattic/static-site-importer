@@ -314,8 +314,9 @@ export function captureCoverageFindings(receipt, templateReport) {
     for (const { url, code, reason } of rows) {
       const key = sourceKey(url);
       const group = groupByMember.get(key);
+      const heldKey = canonicalOf.get(key) ?? key;
       const detail = { url, template_group: group?.id ?? null, status };
-      if (group && represented.has(group.id) && !missingKeys.has(key) && (status === 'derived' ? held.has(key) : captureOptions?.templateClusters === true)) uncompared.push(detail);
+      if (group && represented.has(group.id) && !missingKeys.has(key) && !missingKeys.has(heldKey) && (status === 'derived' ? held.has(heldKey) : captureOptions?.templateClusters === true)) uncompared.push(detail);
       else unmatched.push({ ...detail, code, reason });
     }
   }
