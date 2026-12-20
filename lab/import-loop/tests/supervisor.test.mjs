@@ -19,6 +19,7 @@ test('the supervisor relaunches a stopped chain only on change, and stops after 
     ['a retry of an earlier chain does not use up this chain\'s retry', { chain: chain({}, { instance: 'wf-b', status: 'failed' }), memory: { retried: 's-s17' } }, 'launch', 's-s19'],
     ['cancelled on purpose', { chain: chain({}, { instance: 'wf-b', status: 'cancelled' }) }, 'report'],
     ['solved', { chain: chain({ solved: true, blocker_count: 0 }), changes: ['x closed'] }, 'report'],
+    ['a phase budget overrun needs operator intervention, even after a release', { chain: chain({ step_budget_exceeded: { phase: 'import', elapsed_seconds: 3600.2 } }), changes: ['importer v2 released'] }, 'report'],
     ['a relaunch that reduced blockers', { chain: chain({ occurrences: 12 }), changes: ['x closed'], memory: { ...relaunched, strikes: 1 } }, 'launch', 's-s19', 0],
     ['a first relaunch without progress', { chain: chain(), changes: ['x closed'], memory: relaunched }, 'launch', 's-s19', 1],
     ['a second relaunch without progress halts', { chain: chain(), changes: ['x closed'], memory: { ...relaunched, strikes: 1 } }, 'report', undefined, 2],
