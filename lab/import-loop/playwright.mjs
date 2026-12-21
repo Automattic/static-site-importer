@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.mjs';
+import { privateGateEnv } from './gate-env.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const INSTALL_FAILED = 78;
@@ -21,8 +22,27 @@ export function installChromium(from = import.meta.url, browser = 'chromium-head
   if (run.status !== 0) throw new Error(`playwright_browser_unavailable: ${cli} install ${browser}: ${run.error?.message ?? (run.signal || `exit ${run.status}`)}`);
 }
 
-export function clientCommand(pkg, executable, ...args) {
-  return ['--yes', `--package=${pkg}`, '--', 'node', script, executable, ...args];
+const { executable } = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
+
+export function installClient(pkg, prefix, env = process.env) {
+  fs.mkdirSync(prefix, { recursive: true });
+  const log = path.join(prefix, 'install.log');
+  const installEnv = privateGateEnv(prefix, env);
+  // Use npm's normal package resolution and integrity verification for the
+  // exact receipt spec, and keep debug logs outside the disposable HOME.
+  const run = spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', pkg], {
+    env: installEnv, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 16 << 20,
+  });
+  fs.rmSync(installEnv.HOME, { recursive: true, force: true });
+  fs.writeFileSync(log, `${run.stdout || ''}\n${run.stderr || ''}`);
+  if (run.status !== 0) throw new Error(`capture_client_install_failed: ${pkg} (${log}): ${run.error?.message || (run.stderr || run.stdout || `exit ${run.status}`).trim().slice(-500)}`);
+  const entry = path.join(prefix, 'node_modules', '.bin', executable);
+  if (!fs.existsSync(entry)) throw new Error(`capture_client_missing_entry: ${entry} (${log})`);
+  return entry;
+}
+
+export function clientCommand(entry, ...args) {
+  return [process.execPath, script, entry, ...args];
 }
 
 const missingBrowser = (text) => String(text || '').split('\n').find((line) => /browserType\.launch: Executable doesn't exist|browser-unavailable:|playwright_browser_unavailable:/.test(line))?.trim();
@@ -38,13 +58,13 @@ export function assertClientBrowser(run, parity, log) {
   if (run.status === INSTALL_FAILED || missing) throw new Error(`playwright_browser_unavailable: ${missing || 'capture client browser setup failed'} (${log})`);
 }
 
-// Run inside npx's package environment. Resolve from the actual client, not
-// this checkout or another Playwright CLI on PATH.
+// Resolve Playwright from the installed client, not from this checkout.
+// The standalone capture steps still supply a binary name via npx's PATH.
 if (isEntry(import.meta.url)) {
   const [executable, ...args] = process.argv.slice(2);
   let entry;
   try {
-    const binary = process.env.PATH.split(path.delimiter).map((dir) => path.join(dir, executable)).find((file) => fs.existsSync(file));
+    const binary = path.isAbsolute(executable) ? executable : process.env.PATH.split(path.delimiter).map((dir) => path.join(dir, executable)).find((file) => fs.existsSync(file));
     if (!binary) throw new Error(`${executable} not on PATH`);
     entry = fs.realpathSync(binary);
     installChromium(entry, 'chromium');

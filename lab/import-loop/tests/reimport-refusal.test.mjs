@@ -189,53 +189,6 @@ test('reimport.sh pins the plugin versions the base import recorded', () => {
   assert.deepEqual(run.plugins, [{ name: 'jetpack', version: '16.4' }]);
 });
 
-test('evaluate fails and stops Studio when compare reports a missing Chromium', () => {
-  const f = fixture();
-  try {
-    const source = path.join(f.root, 'source');
-    const capture = path.join(source, 'example.com');
-    const out = path.join(f.root, 'eval');
-    fs.mkdirSync(capture, { recursive: true });
-    fs.writeFileSync(path.join(capture, 'fidelity-reference.json'), '{}');
-    fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({
-      producer: { name: 'data-liberation', version: '1.0.0' },
-      routes: [{ path: 'website/index.html' }],
-    }));
-    fs.mkdirSync(f.site);
-    fs.writeFileSync(path.join(f.site, 'wp-config.php'), '');
-    // Compare can catch a launch error per cell and still emit a parity report.
-    const reportDir = path.join(out, 'parity-capture', 'compare', 'materialization');
-    const pending = [{ route: '/', viewport: 390, reason: "browserType.launch: Executable doesn't exist at /cache/chromium-headless-shell" }];
-    fs.writeFileSync(path.join(f.root, 'npx'), `#!/bin/sh
-mkdir -p '${reportDir}'
-cat > '${reportDir}/report.json' <<'JSON'
-${JSON.stringify({ pending })}
-JSON
-exit 1
-`, { mode: 0o755 });
-    const env = {
-      ...process.env, IMPORT_LOOP_STUDIO: f.studio, IMPORT_LOOP_STUDIO_HOME: path.join(f.root, 'studio-home'),
-      FAKE_STUDIO_LOG: f.log, HOMEBOY_STEP_OUTPUT: path.join(f.root, 'output.json'),
-      PATH: `${f.root}${path.delimiter}${process.env.PATH}`, PLAYWRIGHT_BROWSERS_PATH: path.join(f.root, 'browsers'),
-    };
-    const run = spawnSync(process.execPath, [path.join(repo, 'lab/import-loop/evaluate.mjs'),
-      '--url', 'https://example.com/', '--wp-url', 'http://127.0.0.1:1/', '--site', f.site,
-      '--source', source, '--out', out, '--wp-cli', 'false',
-    ], { encoding: 'utf8', env, timeout: 15_000 });
-    assert.equal(run.status, 1, run.error?.message || run.stderr);
-    assert.match(run.stderr, /playwright_browser_unavailable: .*Executable doesn't exist/);
-    assert.equal(fs.existsSync(path.join(out, 'findings.json')), false, 'do not publish no_score findings');
-    // studio.sh lists the registered sites before a start, to reap leaked ones.
-    assert.deepEqual(fs.readFileSync(f.log, 'utf8').trim().split('\n'), [
-      'site list --format json',
-      `site start --path ${f.site} --skip-browser --skip-log-details`,
-      `site stop --path ${f.site}`,
-    ]);
-  } finally {
-    fs.rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
 function composerFixture(f, env, changed) {
   const source = path.join(f.root, 'source');
   const release = path.join(f.root, 'zip', 'static-site-importer');

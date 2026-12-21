@@ -87,7 +87,7 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
 jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-studio-eval/findings.json
 ```
 
-`--source` is the directory holding the capture under the name DLA gives it for `--url` (the capture's `--output`; see [step 1](#capture)). A source an earlier pass laid out as `<hostname>/` is still read. `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation starts the site before measuring it and stops it when it exits through the Studio `--wp-cli` names (`studio wp` starts it with `studio site start`, keeping any prefix); without `--wp-cli`, through the loop's `lab/import-loop/studio.sh`. A start that fails is reported on stderr as `studio_start_failed`. Evaluation reads the capture's client from `<source>/<capture name>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
+`--source` is the directory holding the capture under the name DLA gives it for `--url` (the capture's `--output`; see [step 1](#capture)). A source an earlier pass laid out as `<hostname>/` is still read. `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation starts the site before measuring it and stops it when it exits through the Studio `--wp-cli` names (`studio wp` starts it with `studio site start`, keeping any prefix); without `--wp-cli`, through the loop's `lab/import-loop/studio.sh`. A start that fails is reported on stderr as `studio_start_failed`. Evaluation reads the capture's client from `<source>/<capture name>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity uses the capture's pinned DLA release and its Chromium; the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`. `theme_live_restyle` changes Global Styles' root colours and font and its heading, link and button elements, then requires each route's body to show the restyled root values and the route to change. A route whose body painted differently before the restyle from the body more than half the routes share is a page with its own design: the engine keeps a standalone page's own body rule above Global Styles (blocks-engine#7961). That route only has to change, and visual parity measures whether its design is faithful.
 
@@ -928,9 +928,13 @@ limit, a connection reset, a TLS handshake timeout or an `i/o timeout` retries
 up to five attempts with exponential backoff and then fails with the last error;
 any other error (a 404, an authentication failure) fails at once. The recorded release tag is read from the zip's
 plugin header. Each site is a Studio site (`gates/reimport.sh`, through
-`studio.sh`), dropped after it is measured unless `--out` keeps it. Replay may
-fetch the capture's client package via `npx`, WordPress on Studio's first site,
-and locked Composer packages when rebuilding `vendor/`.
+`studio.sh`), dropped after it is measured unless `--out` keeps it. Before
+starting workers, replay installs the exact package spec from the capture
+receipt into a run-local prefix. Sites and repeats share that install; a
+mixed-version corpus gets one prefix per distinct spec. Replay may also fetch
+WordPress on Studio's first site and locked Composer packages when rebuilding
+`vendor/`. A standalone evaluate run similarly shares one client install
+between deferred reference freezing and compare.
 Record writes each site's `expected.json` (or `<site>.json` under `--baseline`),
 including the transformer SHA, SSI release, the WordPress version it was
 measured on (`wordpress`), client package, the capture's identity (`capture`:
@@ -949,7 +953,9 @@ available CPUs). Each worker stops its own server in `finally`. Original capture
 are never modified; `no-box-tree` imports a working copy with every directory
 named `box-tree` removed, and compares against the full capture, so the frozen
 reference is still proven. Logs and artifacts remain under `--out`; without
-it, each site's scratch import is removed once measured.
+it, each site's scratch import is removed once measured. Add `--keep-failures`
+to keep only unmeasured or regressed site directories, along with the run's
+client install logs. The result reports the retained directory as `kept_path`.
 
 Stdout is one JSON document with `sites` and `regressed`. A class appearing or
 growing within a state/profile, or a passing cell failing, is a regression;
@@ -1174,8 +1180,12 @@ is admitted; empty selects the default Studio CLI and home (`studio.sh`).
 Each head is measured once, up to `max` per run: heads a confirm is shipping
 first (`<runs>/landings/`), then the rest most recently updated first.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
-replays its own merged tree in its own scratch directory, and the verdicts are
-the same as replaying them one by one. Tools heads still run one at a time.
+replays its own merged tree in a separate run directory under
+`<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
+`kept_paths` in the replay step output for retained run directories containing
+failed sites' `reimport.log`, `compare.log` and any npm debug logs. The shared
+install's `install.log` and `npm-logs/` are under its `capture-client-*` prefix.
+Tools heads still run one at a time.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow
@@ -1221,13 +1231,12 @@ the preceding artifact paths from `--slug` and `--iteration`.
 
 ### Shared import checks
 
-`evaluate.mjs` and `gates/accept.mjs` call `checks.mjs`. Parity runs the pinned
-Data Liberation release through `npx --yes --package=<release tgz>` (as Studio
-does), records the exact command and log, and requires evidence for every
-captured route at 390/768/1440. Missing cells remain blockers; they are never
-inferred from a sampled pass. Install that release's Playwright Chromium before
-running. Capture evidence is copied into the output directory and never edited
-in place.
+`evaluate.mjs` and `gates/accept.mjs` call `checks.mjs`. Parity invokes the
+installed entry point of the pinned Data Liberation release, records the
+command and log, and requires evidence for every captured route at 390/768/1440.
+Missing cells remain blockers; they are never inferred from a sampled pass.
+The launcher prepares that release's own Playwright Chromium. Compare writes
+to a working copy, not to the kept capture.
 
 Editor checks open imported pages, inspect parsed blocks, exercise selection,
 List View, saved text, and bounded Media Library replacement of every non-inert

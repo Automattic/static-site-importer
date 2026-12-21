@@ -94,6 +94,10 @@ async function main() {
   const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;
   if (Number.isNaN(deadline)) throw new Error('--budget-minutes must be a number');
   const { repos, work, clone, tip, trunk, release, triage } = trunkSetup(args.runs);
+  const replayOut = fs.mkdtempSync(path.join(work, 'replay-'));
+  log(`replay work directory: ${replayOut}`);
+  const keptPaths = [];
+  const onKept = (dir) => { keptPaths.push(dir); log(`kept replay evidence: ${dir}`); };
 
   // Heads not yet measured, those a confirm is shipping first, at most --max per run.
   const pending = [];
@@ -151,7 +155,7 @@ async function main() {
   const shared = heads.filter((h) => !h.tools);
   shared.forEach(replaying);
   const sharedStart = Date.now();
-  const { summary } = await corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: shared, concurrency });
+  const { summary } = await corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: shared, concurrency, replayOut, onKept });
   for (const head of shared) { head.seconds = summary.heads?.find((h) => h.pr === head.key)?.seconds ?? (Date.now() - sharedStart) / 1000; finish(head, summary.sites || []); }
   // Tools heads run one by one against the base tools tree this script runs from.
   const toolsBase = path.resolve(here, '../..');
@@ -166,7 +170,8 @@ async function main() {
         // closed issue: its allowed change is not a corpus difference.
         const signature = toolsTargetSignature(head.pr, head.repo.github, allowlist);
         if (signature) log(head.key, `tools target ${signature}`);
-        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, baseCache, ...(signature ? { signature } : {}) });
+        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, baseCache, replayOut, ...(signature ? { signature } : {}) });
+        if (result.kept_path) onKept(result.kept_path);
         const failing = result.corpus.filter((r) => r.differences.length).map((r) => ({ site: r.site, cells: r.differences }));
         if (failing.length) head.verdict.failing.push({ corpus: failing });
         for (const { site, cells } of failing) log(head.key, `tools ${site}:`, cells.join('; '));
@@ -193,7 +198,10 @@ async function main() {
     measured: heads.filter((h) => h.status).map((h) => ({ pr: h.key, ...h.status, seconds: h.seconds, structure: h.verdict.structure || [] })),
     deferred: deferred.map((h) => h.key),
     corpus: summary,
+    kept_paths: keptPaths,
   };
+  if (!fs.readdirSync(replayOut).length) fs.rmdirSync(replayOut);
+  else output.replay_dir = replayOut;
   const notify = !args['dry-run'] && baselineDownNotice(summary);
   fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', `${JSON.stringify(notify ? { ...output, notify } : output)}\n`);
 }
