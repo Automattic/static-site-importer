@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
-import { assertClientBrowser } from './playwright.mjs';
+import { assertClientBrowser, installClient } from './playwright.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
@@ -51,12 +51,12 @@ export function compareCells(before, after) {
   for (const cell of after) if (!cell.verified && !unmeasured.includes(key(cell))) unmeasured.push(key(cell));
   return { regressions, improvements, unmeasured };
 }
-function run(command, args, env = process.env, timeout = 30 * 60_000) {
+function run(command, args, env = process.env, timeout = 30 * 60_000, log) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout });
     let stdout = '', stderr = '';
-    child.stdout.on('data', b => { stdout += b; });
-    child.stderr.on('data', b => { stderr += b; });
+    child.stdout.on('data', b => { stdout += b; if (log) fs.appendFileSync(log, b); });
+    child.stderr.on('data', b => { stderr += b; if (log) fs.appendFileSync(log, b); });
     child.on('error', reject);
     // A child that exits on its own SIGTERM handler (compare exits 1) still
     // timed out: `killed` records that the timeout sent the signal.
@@ -123,7 +123,7 @@ function removeTrees(dir) {
 }
 export async function replayCorpus(mode, args, evaluate) {
   // measure: cells and structure only, with no expected result to record or compare.
-  if (!['record', 'replay', 'measure', 'tools'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree] [--wp-version <version>]');
+  if (!['record', 'replay', 'measure', 'tools'].includes(mode) || !args.corpus || !args['blocks-engine']) throw new Error('usage: corpus.mjs record|replay|measure --corpus <dir> --blocks-engine <dir> [--importer-source <dir>] [--sites a,b] [--jobs N] [--out <dir> [--keep-failures]] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--variant no-box-tree] [--wp-version <version>]');
   // --repeat N replays each site N times; a cell passes only when every replay passes it (mergeRuns).
   const repeat = Number(args.repeat || 1);
   if (!Number.isInteger(repeat) || repeat < 1) throw new Error('repeat must be a positive integer');
@@ -141,6 +141,8 @@ export async function replayCorpus(mode, args, evaluate) {
   if (!sites.length || sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown or empty site selection');
   const jobs = Number(args.jobs || Math.max(1, Math.floor(os.availableParallelism() / 2)));
   if (!Number.isInteger(jobs) || jobs < 1) throw new Error('jobs must be a positive integer');
+  const keepFailures = args['keep-failures'];
+  if (keepFailures && !args.out) throw new Error('--keep-failures requires --out');
   const out = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-'));
   fs.mkdirSync(out, { recursive: true });
   const work = fs.mkdtempSync(path.join(out, 'run-'));
@@ -155,13 +157,29 @@ export async function replayCorpus(mode, args, evaluate) {
   const wordpress = useWordPress(args['wp-version']);
   // A baseline directory records the version its sites were measured on.
   if (args.baseline && mode === 'record') fs.writeFileSync(path.join(path.resolve(args.baseline), 'VERSION'), `wordpress=${wordpress}\n`);
-  let index = 0;
+  // Captures may have different producers. Keep their original specs, with
+  // one isolated install for each distinct spec before any workers start.
+  const clients = new Map();
+  const siteClients = new Map(sites.map(site => {
+    try {
+      const pkg = captureProvenance(path.join(corpus, site, 'capture')).package;
+      if (!clients.has(pkg)) {
+        const prefix = path.join(work, `capture-client-${clients.size + 1}`);
+        try { clients.set(pkg, { entry: installClient(pkg, prefix) }); }
+        catch (error) { clients.set(pkg, { error }); }
+      }
+      return [site, { pkg, ...clients.get(pkg) }];
+    } catch (error) { return [site, { error }]; }
+  }));
+  let index = 0, kept = false;
   const results = new Array(sites.length);
   async function replaySite(site, replay) {
     const start = Date.now(), dir = path.join(work, replay ? `${site}.${replay}` : site), wp = path.join(dir, 'site');
     const result = { site, cells: [], regressions: [], improvements: [], unmeasured: [], metrics: null };
     fs.mkdirSync(dir);
     try {
+      const { pkg: client, entry: clientEntry, error } = siteClients.get(site);
+      if (error) throw error;
       // A baseline recorded from another capture (the site was recaptured since) measures nothing about this one.
       const expected = mode === 'replay' ? json(expectedPath(site)) : null;
       if (expected && !baselineMatches(expected, path.join(corpus, site, 'capture'))) throw new Error(`stale_baseline: ${expectedPath(site)} was recorded from another capture of ${site} (${expected.capture || expected.client_package}); record it again`);
@@ -181,14 +199,14 @@ export async function replayCorpus(mode, args, evaluate) {
         fs.cpSync(capture, input, { recursive: true });
         removeTrees(input);
       }
-      const client = captureProvenance(capture).package;
-      const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '' });
-      const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env);
-      fs.writeFileSync(path.join(dir, 'reimport.log'), imported.stdout + imported.stderr);
-      if (imported.status !== 0) throw new Error(importFailure(imported.stderr, path.join(dir, 'reimport.log')));
+      const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: args['importer-source'] ? path.resolve(args['importer-source']) : '', npm_config_logs_dir: path.join(dir, 'npm-logs') });
+      const importLog = path.join(dir, 'reimport.log');
+      fs.writeFileSync(importLog, '');
+      const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env, undefined, importLog);
+      if (imported.status !== 0) throw new Error(importFailure(imported.stderr, importLog));
       const url = imported.stdout.trim().split('\n').at(-1);
       if (evaluate) {
-        result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, dir, env });
+        result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, dir, env, clientEntry });
         return result;
       }
       // Structure and weight of the import; a failure to measure them never hides the cells.
@@ -199,11 +217,11 @@ export async function replayCorpus(mode, args, evaluate) {
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
-      const { command, reportPath, timeoutMs } = compareInvocation(capture, url, client);
+      const { command: [program, ...argv], reportPath, timeoutMs } = compareInvocation(capture, url, clientEntry);
       fs.rmSync(reportPath, { force: true });
-      const compared = await run('npx', command, env, timeoutMs);
       const log = path.join(dir, 'compare.log');
-      fs.writeFileSync(log, compared.stdout + compared.stderr);
+      fs.writeFileSync(log, '');
+      const compared = await run(program, argv, env, timeoutMs, log);
       if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${log})`);
       assertClientBrowser(compared, null, log);
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
@@ -233,11 +251,12 @@ export async function replayCorpus(mode, args, evaluate) {
     } catch (error) {
       result.unmeasured.push(error.message);
     } finally {
-      // Stop the site's server, and drop the site from Studio unless --out keeps it.
-      if (fs.existsSync(wp)) args.out ? stopSite(wp) : deleteSite(wp);
+      const failed = result.unmeasured.length || result.regressions.length || result.evaluation?.differences?.length;
+      const keep = args.out && (!keepFailures || failed);
+      if (fs.existsSync(wp)) keep ? stopSite(wp) : deleteSite(wp);
       result.seconds = (Date.now() - start) / 1000;
-      // A site's import and screenshots are gigabytes; only --out keeps them.
-      if (!args.out) fs.rmSync(dir, { recursive: true, force: true });
+      if (!keep) fs.rmSync(dir, { recursive: true, force: true });
+      else if (keepFailures) { kept = true; result.kept_path = dir; }
     }
     return result;
   }
@@ -256,9 +275,11 @@ export async function replayCorpus(mode, args, evaluate) {
     while (index < sites.length) { const i = index++; results[i] = await measure(sites[i]); }
   }));
   if (!args.out) fs.rmSync(out, { recursive: true, force: true });
+  else if (keepFailures && !kept) fs.rmSync(work, { recursive: true, force: true });
+  else for (let i = 1; i <= clients.size; i++) fs.rmSync(path.join(work, `capture-client-${i}`, 'node_modules'), { recursive: true, force: true });
   const regressed = results.some(s => s.regressions.length > 0);
   const rebaseline = results.filter(s => s.rebaseline).map(s => s.site);
-  return { blocks_engine_sha: sha, ssi_release: release, wordpress, sites: results, regressed, ...(rebaseline.length ? { rebaseline } : {}) };
+  return { blocks_engine_sha: sha, ssi_release: release, wordpress, sites: results, regressed, ...(kept ? { kept_path: work } : {}), ...(rebaseline.length ? { rebaseline } : {}) };
 }
 
 // A baseline's score: its measured and passing cells.
@@ -368,7 +389,7 @@ async function recaptureSites(args, { corpus, known, sites, client, pkg, capture
 }
 
 async function main() {
-  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat', 'wp-version'].map(k => [k, { type: 'string' }])) });
+  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: { ...Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat', 'wp-version'].map(k => [k, { type: 'string' }])), 'keep-failures': { type: 'boolean' } } });
   if (positionals[0] === 'tools') throw new Error('Use gates/tools.mjs for tools replay');
   if (positionals[0] === 'recapture') {
     const result = await recaptureCorpus(args);
