@@ -307,8 +307,10 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   // and pass on the candidate, even when reworking a PR.
   const { acceptance, repro, pixel_evidence, ...cook } = gate;
   cook_items.push({ ...request, gate_env: [], ...cook,
-    repro: requirePass ? [] : [repro ?? acceptance], verify: [],
-    verify_require_pass: requirePass ? [acceptance] : [],
+    // An intermittent finding's acceptance is an ordinary gate: since Homeboy
+    // 0.561 (#20917) every ordinary gate must pass on the candidate and is not
+    // run on the base, which is what `verify-require-pass` used to ask for.
+    repro: requirePass ? [] : [repro ?? acceptance], verify: requirePass ? [acceptance] : [],
   });
 }
 
