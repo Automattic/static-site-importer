@@ -394,24 +394,31 @@ export function owningPulls(github, branch, run = gh) {
 // The measured target a tools pull request on `github` repairs: the `Loop
 // signature` of the issues it closes (closingIssuesReferences) or links in its
 // body (an issue URL on `github`, or `#N`), read only from an issue a trusted
-// account wrote, as toolsPulls reads closed issues. Returns the signature when
-// those issues name exactly one, else null (the corpus compares as without a
-// target). corpus-pr.mjs passes it to toolsGate as a corpus target.
-export function toolsTargetSignature(pr, github, allowlist, run = gh) {
+// account wrote, as toolsPulls reads closed issues. One issue can report a root
+// cause that several findings show, so every signature it names is a target.
+// The issues it closes decide; a link counts only when those name none, since a
+// link can be background. Issues that name different signatures leave the target
+// ambiguous: none (the corpus compares as without a target). corpus-pr.mjs
+// passes them to toolsGate as corpus targets.
+export function toolsTargetSignatures(pr, github, allowlist, run = gh) {
   const escaped = github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const body = String(pr.body || '');
   const linked = [
     ...[...body.matchAll(new RegExp(`github\\.com/${escaped}/issues/(\\d+)(?!\\d)`, 'gi'))].map((m) => m[1]),
     ...[...body.matchAll(/(?<![\w/#-])#(\d+)(?!\d)/g)].map((m) => m[1]),
   ].map((number) => `https://github.com/${github}/issues/${number}`);
-  const signatures = new Set();
-  for (const url of new Set([...closingUrls(pr), ...linked])) {
-    let text;
-    // A `#N` can name a pull request or a missing issue: it links no target.
-    try { text = trustedIssueBody(url, allowlist, run); } catch { continue; }
-    for (const [, signature] of text.matchAll(/Loop signature: `([0-9a-f]{12})`/g)) signatures.add(signature);
+  for (const urls of [closingUrls(pr), linked]) {
+    const named = new Set();
+    for (const url of new Set(urls)) {
+      let text;
+      // A `#N` can name a pull request or a missing issue: it links no target.
+      try { text = trustedIssueBody(url, allowlist, run); } catch { continue; }
+      const signatures = [...new Set([...text.matchAll(/Loop signature: `([0-9a-f]{12})`/g)].map((m) => m[1]))].sort();
+      if (signatures.length) named.add(signatures.join(' '));
+    }
+    if (named.size) return named.size === 1 ? [...named][0].split(' ') : [];
   }
-  return signatures.size === 1 ? [...signatures][0] : null;
+  return [];
 }
 // Tools PRs link by closure or reroute scope; owning-branch PRs can also link by Refs.
 const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
