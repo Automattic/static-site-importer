@@ -79,6 +79,9 @@ function png(file, [r, g, b], size = 64) {
 // keeps an inline SVG logo: the site's CSS makes the paragraph inline and the
 // image a block. The block editor (WordPress 7.2) then loses text typed by
 // script into the heading after it; the saved-text probe edits as a person does.
+// It ends with a template part placed in its content, as an import places a
+// shared header or footer: the part's heading and button belong to the part,
+// which saving the page does not save, so the style probe must not pick them.
 const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","layout":{"type":"constrained"}} -->
 <div class="wp-block-group smoke-hidden"><!-- wp:paragraph -->
 <p>Hidden top of page anchor text.</p>
@@ -154,6 +157,8 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- /wp:image --></div>
 <!-- /wp:group --></div>
 <!-- /wp:group -->
+
+<!-- wp:template-part {"slug":"smoke-panel","tagName":"div"} /-->
 `;
 
 // Two defects an import can carry: the page's only text is raw HTML (a
@@ -225,6 +230,10 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
 wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-offscreen{position:absolute;top:0;left:-9999px}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-twin{position:relative;height:120px}.smoke-twin>.wp-block-group{position:absolute;inset:0;margin:0}.smoke-twin-under p{-webkit-text-fill-color:rgba(0,0,0,0);user-select:none}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
+  // The template part the good page places in its content (wp_template_part, as an import saves one).
+  wp('eval', `$id = wp_insert_post( array( 'post_type' => 'wp_template_part', 'post_status' => 'publish', 'post_name' => 'smoke-panel', 'post_title' => 'Smoke panel', 'post_content' => '<!-- wp:group {"layout":{"type":"constrained"}} --><div class="wp-block-group"><!-- wp:heading --><h2 class="wp-block-heading">Part heading</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Part paragraph.</p><!-- /wp:paragraph --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="#part">Part button</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->' ) );
+wp_set_object_terms( $id, get_stylesheet(), 'wp_theme' );
+wp_set_object_terms( $id, 'uncategorized', 'wp_template_part_area' );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
