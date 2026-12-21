@@ -139,28 +139,35 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   for (const passed of ['agency', 'bolt-lumen']) assert.equal(fs.existsSync(path.join(kept, passed)), false, result.stderr);
 });
 
-test('evaluate freezes the deferred reference and compares using the same installed client', t => {
-  const { root, env, write, capture, run, calls } = fixture(t);
-  const source = path.join(root, 'source'), kept = path.join(source, 'example.test'), out = path.join(root, 'eval');
-  capture(kept);
-  write(path.join(kept, 'reference-stage.json'), { status: 'pending' });
-  // Compare can report a browser-launch error in its report rather than stderr.
-  env.FAIL_BROWSER = '1';
-  const site = path.join(root, 'site');
-  fs.mkdirSync(site);
-  fs.writeFileSync(path.join(site, 'wp-config.php'), '');
-  const result = run('evaluate.mjs', ['--url', 'https://example.test/', '--source', source, '--site', site, '--wp-url', 'http://127.0.0.1:1', '--out', out, '--wp-cli', 'false']);
-  assert.equal(result.status, 1, result.error?.message || result.stderr);
-  assert.match(result.stderr, /playwright_browser_unavailable: .*Executable doesn't exist/);
-  assert.equal(fs.existsSync(path.join(out, 'findings.json')), false, 'do not publish no_score findings');
-  const [install, ...actions] = calls();
-  assert.match(install, /^install /);
-  const entry = `${install.slice('install '.length)}/node_modules/.bin/data-liberation`;
-  assert.deepEqual(actions, [`reference ${entry}`, `compare ${entry}`]);
-  assert.deepEqual(fs.readFileSync(env.STUDIO_CALLS, 'utf8').trim().split('\n'), [
-    'site list --format json',
-    `site start --path ${site} --skip-browser --skip-log-details`,
-    `site stop --path ${site}`,
-  ]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(kept, 'reference-stage.json'))), { status: 'complete' });
-});
+for (const { name, deferred } of [
+  { name: 'evaluate freezes the deferred reference and compares using the same installed client', deferred: true },
+  { name: 'evaluate fails and stops Studio when compare reports a missing Chromium', deferred: false },
+]) {
+  test(name, t => {
+    const { root, env, write, capture, run, calls } = fixture(t);
+    const source = path.join(root, 'source'), kept = path.join(source, 'example.test'), out = path.join(root, 'eval');
+    capture(kept);
+    const stage = path.join(kept, 'reference-stage.json');
+    if (deferred) write(stage, { status: 'pending' });
+    // Browser setup succeeds; compare reports the launch error only in its parity report.
+    env.FAIL_BROWSER = '1';
+    const site = path.join(root, 'site');
+    fs.mkdirSync(site);
+    fs.writeFileSync(path.join(site, 'wp-config.php'), '');
+    const result = run('evaluate.mjs', ['--url', 'https://example.test/', '--source', source, '--site', site, '--wp-url', 'http://127.0.0.1:1', '--out', out, '--wp-cli', 'false']);
+    assert.equal(result.status, 1, result.error?.message || result.stderr);
+    assert.match(result.stderr, /playwright_browser_unavailable: .*Executable doesn't exist/);
+    assert.equal(fs.existsSync(path.join(out, 'findings.json')), false, 'do not publish no_score findings');
+    assert.equal(fs.existsSync(env.HOMEBOY_STEP_OUTPUT), false, 'do not publish a successful step');
+    const [install, ...actions] = calls();
+    assert.match(install, /^install /);
+    const entry = `${install.slice('install '.length)}/node_modules/.bin/data-liberation`;
+    assert.deepEqual(actions, deferred ? [`reference ${entry}`, `compare ${entry}`] : [`compare ${entry}`]);
+    assert.deepEqual(fs.readFileSync(env.STUDIO_CALLS, 'utf8').trim().split('\n'), [
+      'site list --format json',
+      `site start --path ${site} --skip-browser --skip-log-details`,
+      `site stop --path ${site}`,
+    ]);
+    if (deferred) assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), { status: 'complete' });
+  });
+}
