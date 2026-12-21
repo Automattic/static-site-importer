@@ -282,7 +282,7 @@ const sourceKey = (url) => {
   parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
   return parsed.href;
 };
-const diagnosticRoutes = (receipt, code) => (receipt.discoveryDiagnostics || []).filter((row) => row.code === code);
+const diagnosticRoutes = (receipt, ...codes) => (receipt.discoveryDiagnostics || []).filter(({ code }) => codes.includes(code));
 const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
 const missingRouteCodes = new Set([
   'route_capture_failed', 'route_capture_pending', 'route_capture_skipped_budget', 'route_capture_timeout',
@@ -309,7 +309,7 @@ export function captureCoverageFindings(receipt, templateReport) {
     return held.has(key) && !derived.has(key) && !missingKeys.has(key);
   })).map(({ id }) => id));
   const unmatched = [], uncompared = [];
-  const omissions = diagnosticRoutes(receipt, 'route_omitted_by_budget');
+  const omissions = diagnosticRoutes(receipt, 'route_omitted_by_budget', 'route_omitted_by_template_sampling');
   for (const [status, rows] of [['derived', diagnosticRoutes(receipt, 'route_template_derived')], ['omitted', omissions]]) {
     for (const { url, code, reason } of rows) {
       const key = sourceKey(url);
