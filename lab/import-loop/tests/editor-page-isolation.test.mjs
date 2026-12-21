@@ -1,0 +1,102 @@
+// The editor stage measures each page on its own (editor.mjs): a page whose
+// checks throw is one unmeasured page, not a crash that closes the browser
+// under the other tabs; a template part the theme does not ship is not a
+// crash; and on a WooCommerce page the probes act only on the page's own
+// blocks.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkPagesInTabs, notApplicableProbes, templateDocumentBlocks, TEXT_PROBES } from '../editor.mjs';
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test('a page that throws is reported and the other pages are still measured, in order', async () => {
+  const opened = [];
+  const open = async () => {
+    const tab = { closed: false, close: async () => { tab.closed = true; } };
+    opened.push(tab);
+    return tab;
+  };
+  const todo = ['/a/', '/cart/', '/b/', '/c/'].map((route) => ({ route }));
+  const failed = [];
+  const result = await checkPagesInTabs(todo, 2, open, async (tab, { route }) => {
+    await tick();
+    // Before the fix, the rejection closed the browser while the other
+    // tabs were still in their checks.
+    assert.equal(tab.closed, false, `${route} ran in a closed tab`);
+    if (route === '/cart/') throw new Error('page.evaluate: Response');
+    return { route };
+  }, (item, error) => failed.push({ route: item.route, error: error.message }));
+  assert.deepEqual(result.map((page) => page.route), ['/a/', '/b/', '/c/']);
+  assert.deepEqual(failed, [{ route: '/cart/', error: 'page.evaluate: Response' }]);
+  assert.equal(opened.length, 3, 'the failing tab continues in a fresh page');
+  assert.ok(opened.every((tab) => tab.closed), 'every tab is closed');
+});
+
+// Blocks as editor.mjs lists them: `parent` is the index of the parent block.
+const blocks = (...list) => list.map(([name, parent = -1]) => ({ name, valid: true, parent }));
+
+test('WooCommerce pages with only WooCommerce content skip the text probes, with their role', () => {
+  const checkout = blocks(['woocommerce/checkout'], ['woocommerce/checkout-fields-block', 0], ['woocommerce/checkout-totals-block', 0]);
+  assert.deepEqual(notApplicableProbes('checkout', checkout), { checks: TEXT_PROBES, reason: { woocommerce_page: 'checkout' } });
+  assert.deepEqual(notApplicableProbes('myaccount', blocks(['core/shortcode'])), { checks: TEXT_PROBES, reason: { woocommerce_page: 'myaccount' } });
+  assert.deepEqual(notApplicableProbes('shop', []), { checks: TEXT_PROBES, reason: { woocommerce_page: 'shop' } });
+  // The empty-cart heading belongs to WooCommerce's cart block, which renders it only for an empty cart.
+  const cart = blocks(['woocommerce/cart'], ['woocommerce/empty-cart-block', 0], ['core/heading', 1]);
+  assert.deepEqual(notApplicableProbes('cart', cart), { checks: TEXT_PROBES, reason: { woocommerce_page: 'cart' } });
+});
+
+test('a WooCommerce page with its own text, and every other page, keep the text probes', () => {
+  assert.equal(notApplicableProbes('cart', blocks(['core/paragraph'], ['woocommerce/cart'])), null);
+  assert.equal(notApplicableProbes('shop', blocks(['core/group'], ['core/heading', 0])), null);
+  // A page with no editable text that WooCommerce does not serve still fails the probes.
+  assert.equal(notApplicableProbes(undefined, []), null);
+  assert.equal(notApplicableProbes(undefined, blocks(['core/shortcode'])), null);
+});
+
+// templateDocumentBlocks runs in the editor; stub the parts of wp.data it reads.
+async function withEditor(records, run) {
+  const parse = (content) => JSON.parse(content || '[]');
+  globalThis.window = {
+    wp: {
+      blocks: { parse },
+      data: {
+        select: () => ({ getCurrentTemplateId: () => 'theme//page-cart' }),
+        resolveSelect: () => ({
+          getCurrentTheme: async () => ({ stylesheet: 'theme' }),
+          getEntityRecord: async (kind, type, id) => {
+            const record = records[id];
+            if (record instanceof Error || (record && 'status' in record && !('content' in record))) throw record;
+            return record ?? null;
+          },
+        }),
+      },
+    },
+  };
+  try { return await run(); } finally { delete globalThis.window; }
+}
+const part = (slug) => ({ name: 'core/template-part', isValid: true, attributes: { slug }, innerBlocks: [] });
+
+test('a template part the theme does not ship (404) is skipped; the template is still walked', async () => {
+  // WooCommerce's page-cart.html names the theme's header and footer.
+  const template = { slug: 'page-cart', content: { raw: JSON.stringify([part('header'), { name: 'core/post-content', isValid: true, innerBlocks: [] }, part('footer')]) } };
+  const found = await withEditor({
+    'theme//page-cart': template,
+    // core-data rejects with the fetch Response.
+    'theme//header': { status: 404, url: '/wp-json/wp/v2/template-parts/theme//header' },
+    'theme//footer': { slug: 'footer', content: { raw: JSON.stringify([{ name: 'core/paragraph', isValid: false, innerBlocks: [] }]) } },
+  }, templateDocumentBlocks);
+  assert.deepEqual(found, [
+    { document: 'templates/page-cart.html', name: 'core/template-part', valid: true },
+    { document: 'templates/page-cart.html', name: 'core/post-content', valid: true },
+    { document: 'templates/page-cart.html', name: 'core/template-part', valid: true },
+    { document: 'parts/footer.html', name: 'core/paragraph', valid: false },
+  ]);
+});
+
+test('any other failure to load a template document names the document and status', async () => {
+  const template = { slug: 'page', content: { raw: JSON.stringify([part('header')]) } };
+  await assert.rejects(
+    withEditor({ 'theme//page-cart': template, 'theme//header': { status: 500 } }, templateDocumentBlocks),
+    { message: 'wp_template_part theme//header: HTTP 500' },
+  );
+});
