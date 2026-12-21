@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
 import { blockerMeasures, excess, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
-import { passCost } from './cost.mjs';
+import { passCost, passTiming } from './cost.mjs';
 import { maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
@@ -169,6 +169,8 @@ const line = {
   cook_failures: cooks.filter((c) => c.failure).reduce((m, c) => ({ ...m, [c.failure]: (m[c.failure] || 0) + 1 }), {}),
   // What this pass cost, as Homeboy reports it (cost.mjs).
   cost: passCost(run, cooks),
+  // What its wall time waited on: pass_wall_ms, step_times, critical_path.
+  ...passTiming(run),
   phase_timing: phaseTiming,
   ...(budgetExceeded ? { step_budget_exceeded: budgetExceeded } : {}),
   tools: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
