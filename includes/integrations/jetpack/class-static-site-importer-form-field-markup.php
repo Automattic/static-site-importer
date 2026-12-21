@@ -69,6 +69,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 	/** The country Jetpack's phone field editor selects when none is set. */
 	private const PROVIDER_DEFAULT_COUNTRY = 'US';
 
+	/** Inline declarations that keep a label readable but unpainted and out of flow. */
+	private const VISUALLY_HIDDEN_STYLE = 'position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0';
+
 	/** Identify a provider-owned field companion without consuming ordinary buttons. */
 	public static function is_provider_auxiliary_button( array $controls, int $control_index ): bool {
 		$button = $controls[ $control_index ] ?? array();
@@ -1000,8 +1003,26 @@ final class Static_Site_Importer_Form_Field_Markup {
 	private static function with_accessible_name( array $block, string $accessible_name ): array {
 		if ( '' !== trim( $accessible_name ) ) {
 			$block['attrs']['metadata'][ Static_Site_Importer_Provider_Form_Runtime_V1::ACCESSIBLE_NAME_METADATA ] = trim( $accessible_name );
+			// Core's button saves an empty element for rich text with no
+			// characters (RichText.Content treats a zero-length value as empty),
+			// so an icon-only caption would save `<button></button>` in the
+			// editor and fail validation against the stored icon. The name is
+			// carried as read-but-unpainted text, which keeps the rich text
+			// non-empty and still names the control without CSS.
+			if ( '' === trim( (string) ( $block['content'] ?? '' ) ) ) {
+				$block['hidden_label'] = trim( $accessible_name );
+			}
 		}
 		return $block;
+	}
+
+	/**
+	 * A read-but-unpainted label. The clip is inline so it holds without theme
+	 * CSS, and the label is pinned to its containing block's origin so it
+	 * cannot widen a scroller it would otherwise escape.
+	 */
+	private static function visually_hidden_label_markup( string $label ): string {
+		return '<span class="screen-reader-text" style="' . self::VISUALLY_HIDDEN_STYLE . '">' . self::rich_text_markup( $label ) . '</span>';
 	}
 
 	/**
@@ -1220,7 +1241,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			// Core's button save() puts its colour support on the link.
 			$text_color = isset( $attrs['style']['color']['text'] ) && is_string( $attrs['style']['color']['text'] ) ? $attrs['style']['color']['text'] : '';
 			$link_paint = '' !== $text_color ? ' has-text-color wp-element-button" style="color:' . self::escape_attribute( $text_color ) : ' wp-element-button';
-			$prefix     = "\n<div class=\"" . self::escape_attribute( $classes ) . '"><button type="' . $type . '" class="wp-block-button__link' . $link_paint . '">' . $icon . self::rich_text_markup( $content, $label ) . $icon_after . "</button></div>\n";
+			$prefix     = "\n<div class=\"" . self::escape_attribute( $classes ) . '"><button type="' . $type . '" class="wp-block-button__link' . $link_paint . '">' . $icon . ( '' === $content && is_string( $block['hidden_label'] ?? null ) && '' !== $block['hidden_label'] ? self::visually_hidden_label_markup( $block['hidden_label'] ) : self::rich_text_markup( $content, $label ) ) . $icon_after . "</button></div>\n";
 		} elseif ( 'heading' === $wrapper ) {
 			$level   = min( 6, max( 1, (int) ( $attrs['level'] ?? 2 ) ) );
 			$classes = self::saved_element_classes( $attrs, array( 'wp-block-heading', is_scalar( $attrs['className'] ?? null ) ? trim( (string) $attrs['className'] ) : '' ) );
