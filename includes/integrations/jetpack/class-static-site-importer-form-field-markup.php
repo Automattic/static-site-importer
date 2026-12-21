@@ -866,7 +866,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$block = array(
 			'name'                    => 'core/button',
 			'attrs'                   => $attrs,
-			'content'                 => '' !== trim( $text ) ? trim( $text ) : 'Submit',
+			// An icon-only source button paints no caption; its accessible name
+			// (applied at render time) names it instead of a default caption.
+			'content'                 => '' !== trim( $text ) || self::has_accessible_name( $presentation['accessible_name'] ?? null ) ? trim( $text ) : 'Submit',
 			'wrapper'                 => 'submit',
 			'control_carrier_classes' => $carriers,
 		);
@@ -912,7 +914,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 				'className' => $class_name,
 				'metadata'  => array( 'name' => 'Button' ),
 			),
-			'content' => '' !== trim( $text ) ? trim( $text ) : 'Button',
+			'content' => '' !== trim( $text ) || self::has_accessible_name( $accessible_name ) ? trim( $text ) : 'Button',
 			'wrapper' => 'button',
 		);
 		if ( null !== $label ) {
@@ -956,14 +958,18 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * The caption a source button paints. Blocks Engine reports `visible_text`
 	 * when an author names the button apart from its content (an `aria-label`
 	 * on an arrow glyph); `text` is then the accessible name, not the caption.
-	 * Metadata without the field falls back to the control text.
+	 * A present but empty `visible_text` is an icon-only button that paints no
+	 * text: its caption is empty, not its name. Metadata without the field
+	 * falls back to the control text.
 	 *
 	 * @param array<string, mixed> $control Source control metadata.
 	 * @return string
 	 */
 	public static function control_caption( array $control ): string {
-		$caption = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['visible_text'] ?? null ) );
-		return '' !== $caption ? $caption : Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
+		if ( array_key_exists( 'visible_text', $control ) && is_string( $control['visible_text'] ) ) {
+			return Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['visible_text'] ) );
+		}
+		return Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
 	}
 
 	/**
@@ -976,6 +982,11 @@ final class Static_Site_Importer_Form_Field_Markup {
 	public static function control_accessible_name( array $control ): string {
 		$name = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['accessible_name'] ?? null ) );
 		return '' !== $name && self::control_caption( $control ) !== $name ? $name : '';
+	}
+
+	/** Whether a button declares an accessible name that can stand in for an empty caption. */
+	private static function has_accessible_name( mixed $accessible_name ): bool {
+		return is_string( $accessible_name ) && '' !== trim( $accessible_name );
 	}
 
 	/**
