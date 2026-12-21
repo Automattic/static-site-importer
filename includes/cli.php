@@ -353,7 +353,7 @@ function static_site_importer_cli_run_import_process( array $spec ) {
 		1 => array( 'pipe', 'w' ),
 		2 => array( 'pipe', 'w' ),
 	);
-	$process     = proc_open( $command, $descriptors, $pipes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated CLI step with live progress.
+	$process     = proc_open( array_values( $command ), $descriptors, $pipes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated CLI step with live progress.
 	if ( ! is_resource( $process ) ) {
 		return (object) array(
 			'stdout'      => '',
