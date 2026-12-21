@@ -12,7 +12,7 @@ A source is accepted when the homepage and the captured routes that represent it
 - **visual parity** with the capture at each width;
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
 
-`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
+`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
 ## Prerequisites
 
@@ -28,12 +28,12 @@ To measure a pass by hand, capture the source with the Data Liberation Agent (DL
 
 ### Capture
 
-Capture the homepage and prioritize one representative per discovered template group with the newest DLA release. DLA verifies clusters before deriving their other members and still captures verification routes and routes it cannot safely derive. `--route-limit all` disables the default browser time window; `--reference-sample all` freezes evidence for every browser-captured route. DLA cannot yet enforce exactly one capture per group without a time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). `--producer-package` records the release in the receipt (`producer.package`):
+Capture with the newest DLA release (v0.47.0 or later). `--route-limit templates` renders the homepage, entry navigation targets, and each discovered template group's representative and verification member in the browser without a global time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). DLA can derive the other group members or record them as `route_omitted_by_template_sampling`. `--reference-sample all` freezes evidence for every browser-captured route. `--producer-package` records the release in the receipt (`producer.package`):
 
 ```sh
 dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
 npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
-  --producer-package "$dla" --reference-sample all --route-limit all \
+  --producer-package "$dla" --reference-sample all --route-limit templates \
   --route-selection template-coverage --template-clusters
 ```
 
@@ -523,7 +523,7 @@ reading those older notes as history.
 
 ### The `capture` step: `capture-step.sh`
 
-The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args`. It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
+The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit templates --route-selection template-coverage --template-clusters`). It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
 
 A failed attempt can leave work in `<pass>-capture-source` without a receipt. The retry passes `--resume` with that same directory when its URL, package and arguments still match. Within an attempt, transient capture failures are resumed while the count of missing routes decreases, up to three times. Template-derived and source-absent routes do not trigger this loop. DLA may rediscover and report progress on all routes; with a complete stored artifact it reuses that route rather than taking another browser capture.
 

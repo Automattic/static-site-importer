@@ -204,6 +204,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 		// Plan paths are home-relative; Redirection matches the full request path.
 		$home_path = rtrim( self::canonical_source_route( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ), '/' );
 		$routes    = array();
+		$documents = array();
 		foreach ( $pages as $page ) {
 			$source = (string) ( $page['source_path'] ?? '' );
 			$id     = (int) ( $ids[ $source ] ?? 0 );
@@ -221,7 +222,12 @@ final class Static_Site_Importer_Redirection_Materializer {
 			if ( ! is_string( $target ) || '' === $target ) {
 				return new WP_Error( 'static_site_importer_redirect_destination_missing', 'A committed source document has no native destination URL.' );
 			}
-			$public  = self::served_source_path( $source );
+			$public = self::served_source_path( $source );
+			foreach ( array( $route_path, $public ) as $served ) {
+				if ( '' !== trim( (string) $served, '/' ) ) {
+					$documents[ trim( self::canonical_source_route( (string) $served ), '/' ) ] = $id;
+				}
+			}
 			$sources = array_merge(
 				array( $route_path, $public ),
 				$aliases[ $source ] ?? array()
@@ -308,9 +314,15 @@ final class Static_Site_Importer_Redirection_Materializer {
 		}
 		// A seeded product's source route reaches its native permalink, so the
 		// old product URL keeps working (`/products/<handle>` to
-		// `/product/<slug>/`). The product owns its canonical identity even
-		// when a captured page document claimed the same route.
+		// `/product/<slug>/`). The product owns its canonical identity when a
+		// whole-page handoff moved the captured page document onto it. A
+		// captured page committed as its own post keeps its route: the product
+		// view does not carry that document, so a redirect would hide it.
 		foreach ( self::seeded_entity_routes( $receipt ) as $from => $id ) {
+			$document = $documents[ trim( self::canonical_source_route( $from ), '/' ) ] ?? $id;
+			if ( $document !== $id ) {
+				continue;
+			}
 			$target = get_permalink( $id );
 			if ( ! is_string( $target ) || '' === $target ) {
 				continue;
