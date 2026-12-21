@@ -53,6 +53,24 @@ test( 'generated form button parents match core save with their destination slot
 	assert.equal( validateBlock( missingSavedClass )[ 0 ], false, 'Dropping the saved slot class must invalidate core/buttons' );
 } );
 
+test( 'icon-only form buttons save markup core/button validates in the editor', () => {
+	const markup = execFileSync( 'php', [ 'tests/smoke-form-button-visible-caption.php', '--emit-icon-only-markup' ], { encoding: 'utf8' } );
+	const buttons = markup.match( /<!-- wp:(?:core\/)?buttons\b[\s\S]*?<!-- \/wp:(?:core\/)?buttons -->/g ) || [];
+	assert.equal( buttons.length, 3, markup );
+	const iconOnly = buttons.filter( ( block ) => /<svg\b[\s\S]*?<\/svg>/.test( block ) );
+	assert.equal( iconOnly.length, 2, 'both icon-only buttons are emitted' );
+	const result = validateMarkup( iconOnly.join( '\n' ) );
+	assert.equal( result.ok, true, JSON.stringify( result.failures ) );
+	const { parse } = ensureRuntime();
+	for ( const block of iconOnly ) {
+		const [ { innerBlocks: [ button ] } ] = parse( block );
+		assert.equal( button.name, 'core/button' );
+		assert.equal( button.isValid, true, button.originalContent );
+		// The icon is kept and no caption is painted; the name is read only.
+		assert.match( String( button.attributes.text ), /^<svg\b[\s\S]*<\/svg><span class="screen-reader-text" style="[^"]*clip:rect\(0,0,0,0\)[^"]*">(?:Join newsletter|Next slide)<\/span>$/ );
+	}
+} );
+
 test( 'validateBlock flags stored markup that registered save() would not reproduce', () => {
 	const result = validateMarkup( SAVE_MISMATCH_MARKUP, { file: 'posts/page-welfare.post_content' } );
 
