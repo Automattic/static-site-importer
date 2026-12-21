@@ -99,3 +99,15 @@ esac
   assert.equal(line.cooks[0].terminal, 'gate_refused');
   assert.equal(line.cooks[0].failure, 'gate_failed');
 });
+
+test('the scoreboard line records the pass\'s step times and critical path from its run record', (t) => {
+  const step = (start) => ({ started_at_ms: 1000 + start, attempt: 1, items: [] });
+  const run = { job: { created_at_ms: 1000, finished_at_ms: 11_000 }, steps: { tools: { ...step(0), finished_at: new Date(3000).toISOString() }, capture: step(2000), score: step(9000) } };
+  const { line } = runScore(t, {}, {}, `#!/usr/bin/env bash
+[ "$*" = 'runs show wf-test --format json' ] || exit 1
+echo '${JSON.stringify({ data: run })}'
+`);
+  assert.equal(line.pass_wall_ms, 10_000);
+  assert.deepEqual(line.step_times, { tools: { start_ms: 0, end_ms: 2000 }, capture: { start_ms: 2000, end_ms: null }, score: { start_ms: 9000, end_ms: null } });
+  assert.deepEqual(line.critical_path, [{ step: 'tools', ms: 2000, share: 0.2 }, { step: 'capture', ms: 7000, share: 0.7 }, { step: 'score', ms: 1000, share: 0.1 }]);
+});

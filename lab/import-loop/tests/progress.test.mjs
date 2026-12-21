@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { compareImports, occurrences, progressSummary } from '../progress.mjs';
 const finding = (signature, count, route = '/') => ({ signature, severity: 'blocker', occurrences: [{ route, width: 1440, evidence: { count } }] });
 const visual = [{ route: '/', width: 1440, verified: true, scores: [{ state: 'baseline', failures: [] }] }];
@@ -90,4 +94,35 @@ test('blockers in cells the base never measured are newly measured, not regressi
   // More failures in a cell the base measured still regress.
   assert.deepEqual(compareImports(was, now(4), 'a').blockers.regressed.map((f) => [f.signature, f.delta]), [['p', 1]]);
   assert.equal(compareImports(was, now(4), 'a').pass, false);
+});
+
+test('the progress report shows each site\'s last passes and reads older ones from Homeboy', (t) => {
+  const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-'));
+  t.after(() => fs.rmSync(runs, { recursive: true, force: true }));
+  const board = (chain, ...lines) => fs.writeFileSync(path.join(runs, `${chain}-scoreboard.jsonl`), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  const critical_path = [['import', 60, 0.1], ['triage', 180, 0.3], ['cook', 300, 0.5], ['confirm', 60.5, 0.1]].map(([step, min, share]) => ({ step, ms: min * 60_000, share }));
+  board('acme-s1', { at: '2026-01-01', instance: 'wf-dropped', iteration: 1 }, { at: '2026-01-02', instance: 'wf-old', iteration: 2 });
+  board('acme-s2', { at: '2026-01-03', instance: 'wf-new', iteration: 1, pass_wall_ms: 36_000_000, critical_path, phase_timing: { capture: { seconds_per_route: 65.25 }, import: null } });
+  board('other-s1', { at: '2026-01-03', instance: 'wf-expired', iteration: 1 });
+  const run = { job: { created_at_ms: 1000, finished_at_ms: 601_000 }, steps: { tools: { started_at_ms: 1000, attempt: 1, items: [] }, score: { started_at_ms: 541_000, attempt: 1, items: [] } } };
+  fs.mkdirSync(path.join(runs, 'bin'));
+  // Homeboy exits nonzero for a failed pass, record printed.
+  fs.writeFileSync(path.join(runs, 'bin', 'homeboy'), `#!/usr/bin/env bash
+echo "$3" >> '${runs}/reads'
+[ "$3" = wf-old ] && echo '${JSON.stringify({ data: run })}'
+exit 1
+`, { mode: 0o755 });
+  const report = (...argv) => {
+    const result = spawnSync('node', [new URL('../progress.mjs', import.meta.url).pathname, '--runs', runs, '--passes', '2', ...argv], { encoding: 'utf8', env: { ...process.env, PATH: `${runs}/bin:${process.env.PATH}` } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const text = report();
+  assert.ok(text.includes('| acme-s1 p2 | 10 min | ? | ? | tools 9 min (90%), score 1 min (10%) |'), text);
+  assert.ok(text.includes('| acme-s2 p1 | 600 min | 65.3 | ? | cook 300 min (50%), triage 180 min (30%), confirm 61 min (10%) |'), text);
+  assert.ok(text.includes('| other-s1 p1 | ? | ? | ? | ? |'), text);
+  assert.deepEqual(fs.readFileSync(path.join(runs, 'reads'), 'utf8').trim().split('\n').sort(), ['wf-expired', 'wf-old']);
+  const trend = JSON.parse(report('--sites', 'acme', '--json'));
+  assert.deepEqual(Object.keys(trend), ['acme']);
+  assert.deepEqual(trend.acme.map((p) => p.pass_wall_ms), [600_000, 36_000_000]);
 });

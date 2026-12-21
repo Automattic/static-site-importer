@@ -181,7 +181,7 @@ function evaluate(repo, inputs, env, lock, clientEntry) {
 // (corpus-pr.mjs). The base tree's evaluations of a site are saved there and
 // shared by every tools head, as each head imports the same frozen capture
 // with the same transformer and release.
-export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out, baseCache, replayOut, replay = replayCorpus }) {
+export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, targets = [], capture, wpCli = STUDIO_WP, wpUrl, out, baseCache, replayOut, replay = replayCorpus }) {
   if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
   try {
@@ -213,10 +213,10 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     }
     // A measured target's allowed change holds on every corpus site, as on the
     // pass; any other difference, or the target growing, still counts. Without
-    // `findings` (corpus-pr.mjs), `signature` is a corpus target: the tools pull
-    // request's linked issue's (toolsTargetSignature), applied wherever the
+    // `findings` (corpus-pr.mjs), `targets` are the corpus targets: the tools pull
+    // request's linked issue's (toolsTargetSignatures), each applied wherever the
     // base measures it. Without either, the corpus compares as is.
-    const target = findings ? (site.measured ? signature : null) : signature || null;
+    const allowed = findings ? (site.measured ? [signature] : []) : targets;
     const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1', ...(replayOut ? { out: replayOut, 'keep-failures': true } : {}) }, ({ site: name, capture, wp, url, sourceUrl, dir, env, clientEntry }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
       // The base tree's nth evaluation of this site, from baseCache when saved.
@@ -229,7 +229,10 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       };
       const before = baseRun(1);
       const after = evaluate(tree, args, env, null, clientEntry);
-      const differences = target ? measuredTargetDifferences(before, after, target).differences : compareToolsCorpus(before, after);
+      const differences = allowed.reduce((left, target) => {
+        const kept = measuredTargetDifferences(before, after, target).differences;
+        return left.filter((reason) => kept.includes(reason));
+      }, compareToolsCorpus(before, after));
       if (!differences.length) return { differences, flaky: [], preexisting: [] };
       // A finding near its threshold appears in one evaluation and not the next
       // (on the Lab, agency's visual-parity region did, with no check code
