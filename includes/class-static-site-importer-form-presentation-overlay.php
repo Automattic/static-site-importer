@@ -1754,6 +1754,26 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					}
 				}
 			}
+			// A `revert` fact asks for the browser default (Blocks Engine states a
+			// native button's unstated border this way). When this rule's own
+			// reset already covers that property, the reset is the surface's
+			// realisation of that default: `border:revert` on the front end's
+			// native button, the explicit button border on the editor's RichText
+			// stand-in, where `revert` would reach no button default at all.
+			if ( null === $condition && $emit_resets && ! empty( $destination['resets'] ) ) {
+				foreach ( $emit_styles as $fact => $value ) {
+					if ( 'revert' !== $value ) {
+						continue;
+					}
+					$property = str_replace( '_', '-', (string) $fact );
+					foreach ( array_keys( $destination['resets'] ) as $reset ) {
+						if ( $reset === $property || str_starts_with( $property, $reset . '-' ) ) {
+							unset( $emit_styles[ $fact ] );
+							break;
+						}
+					}
+				}
+			}
 			$source_declarations = self::presentation_declarations( $emit_styles, $index, $role, $losses, $destination['properties'], $destination['aliases'] ?? array() );
 			$reset_declarations  = array();
 			// Provider defaults need one base reset. A responsive patch must carry
