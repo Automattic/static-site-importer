@@ -836,9 +836,11 @@ class Static_Site_Importer_Form_Seeder {
 		$state->submit_presentation['control_carrier_classes'] = $control['control_carrier_classes'] ?? array();
 		// The caption is what the source button paints; a separately declared
 		// accessible name stays the button's name, not its visible text.
+		// An icon-only button paints no caption and is named apart from it, so
+		// its empty caption replaces the default rather than falling back to it.
 		$text               = Static_Site_Importer_Form_Field_Markup::control_caption( $control );
-		$state->submit_text = '' !== $text ? $text : $state->submit_text;
 		$accessible_name    = Static_Site_Importer_Form_Field_Markup::control_accessible_name( $control );
+		$state->submit_text = '' !== $text || '' !== $accessible_name ? $text : $state->submit_text;
 		if ( '' !== $accessible_name ) {
 			$state->submit_presentation['accessible_name'] = $accessible_name;
 		}
