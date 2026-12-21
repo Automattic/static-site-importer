@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { clientCommand } from './playwright.mjs';
 export const WIDTHS = [390, 768, 1440];
-const client = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 // Compare renders every frozen reference cell (route × device document ×
 // width) twice, frozen source and candidate, in a browser: its wall time grows
 // with the cells, so its budget does too. COMPARE_MS_PER_CELL is twice the
@@ -18,9 +17,9 @@ export function compareCells(capture) {
   const reference = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
   return reference?.scope?.cells?.length || reference?.entries?.length || 0;
 }
-export function compareInvocation(capture, candidate, packageName) {
+export function compareInvocation(capture, candidate, entry) {
   return {
-    command: clientCommand(packageName, client.executable, 'compare', capture, '--candidate', candidate),
+    command: clientCommand(entry, 'compare', capture, '--candidate', candidate),
     reportPath: path.join(capture, 'compare', 'materialization', 'report.json'),
     timeoutMs: Math.min(COMPARE_MAX_MS, Math.max(COMPARE_MIN_MS, compareCells(capture) * COMPARE_MS_PER_CELL)),
   };

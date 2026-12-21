@@ -22,7 +22,7 @@ import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
-import { assertClientBrowser, clientCommand, installChromium, rethrowMissingBrowser } from './playwright.mjs';
+import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
@@ -282,7 +282,7 @@ const sourceKey = (url) => {
   parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
   return parsed.href;
 };
-const diagnosticRoutes = (receipt, code) => (receipt.discoveryDiagnostics || []).filter((row) => row.code === code);
+const diagnosticRoutes = (receipt, ...codes) => (receipt.discoveryDiagnostics || []).filter(({ code }) => codes.includes(code));
 const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
 const missingRouteCodes = new Set([
   'route_capture_failed', 'route_capture_pending', 'route_capture_skipped_budget', 'route_capture_timeout',
@@ -309,7 +309,7 @@ export function captureCoverageFindings(receipt, templateReport) {
     return held.has(key) && !derived.has(key) && !missingKeys.has(key);
   })).map(({ id }) => id));
   const unmatched = [], uncompared = [];
-  const omissions = diagnosticRoutes(receipt, 'route_omitted_by_budget');
+  const omissions = diagnosticRoutes(receipt, 'route_omitted_by_budget', 'route_omitted_by_template_sampling');
   for (const [status, rows] of [['derived', diagnosticRoutes(receipt, 'route_template_derived')], ['omitted', omissions]]) {
     for (const { url, code, reason } of rows) {
       const key = sourceKey(url);
@@ -547,15 +547,22 @@ async function serveSite(args) {
   return true;
 }
 
-export async function checkImport(args, { serve = true } = {}) {
+export async function checkImport(args, { serve = true, clientEntry, freezeReference = false } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   const url = canonicalSiteUrl(args.url);
   if (!url) throw new Error('evaluate_argument_invalid: --url');
   const started = serve && await serveSite(args);
-  try { return await measureImport({ ...args, url }); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+  const getClient = (pkg) => {
+    if (!clientEntry) {
+      const prefix = fs.mkdtempSync(path.join(path.resolve(args.out), 'capture-client-'));
+      clientEntry = installClient(pkg, prefix);
+    }
+    return clientEntry;
+  };
+  try { return await measureImport({ ...args, url }, getClient, freezeReference); } finally { if (started) stopSite(args.site, args['wp-cli']); }
 }
 
-async function measureImport(args) {
+async function measureImport(args, getClient, freezeReference) {
   // Read the previous pass before measuring: a missing or unreadable --before
   // must stop evaluation now, not discard hours of measurement at the end.
   const previous = args.before ? readPrevious(args.before) : { findings: [], visual: [] };
@@ -563,7 +570,17 @@ async function measureImport(args) {
   const captureRoot = captureDir(args.source, args.url);
   // The release the capture was taken with, from its receipt: compare with the same one.
   const provenance = captureProvenance(captureRoot);
-  const capturedWith = provenance.package;
+  // A client candidate (gates/client-candidate.sh) compares with its own package.
+  const clientPackage = (args['client-package'] === null ? null : process.env.IMPORT_LOOP_CLIENT_PACKAGE) || provenance.package;
+  // Freeze Studio's deferred reference in the kept capture. If freezing fails,
+  // compare retries on its working copy using the same installed client.
+  const stage = path.join(captureRoot, 'reference-stage.json');
+  if (freezeReference && fs.existsSync(stage) && JSON.parse(fs.readFileSync(stage, 'utf8')).status === 'pending') {
+    const [program, ...argv] = clientCommand(getClient(clientPackage), 'reference', captureRoot);
+    const frozen = spawnSync(program, argv, { stdio: ['ignore', 2, 2], timeout: 60 * 60_000 });
+    assertClientBrowser(frozen, null, captureRoot);
+    if (frozen.status !== 0) console.error(`evaluate: freezing the deferred reference of ${captureRoot} failed (${frozen.error?.message || `exit ${frozen.status}`}); compare retries it`);
+  }
   const resolveScope = typeof args['check-scope'] === 'function' ? args['check-scope'] : null;
   let scope = resolveScope ? null : args['check-scope'];
   const matchesCell = (c, route, sourceRoute, width) => (c.source_route != null ? c.source_route === sourceRoute : (c.route === route || c.route === sourceRoute)) && (c.width == null || width == null || c.width === width);
@@ -696,26 +713,25 @@ async function measureImport(args) {
   const capture = path.join(args.out, 'parity-capture');
   fs.rmSync(capture, { recursive: true, force: true });
   fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
-  // A client candidate (gates/client-candidate.sh) compares with its own package.
-  const clientPackage = (args['client-package'] === null ? null : process.env.IMPORT_LOOP_CLIENT_PACKAGE) || capturedWith;
-  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientPackage);
+  const hasVisualScope = !scope || scope.some((s) => s.cells.some((c) => (c.source_route ?? c.route) != null && c.width != null));
+  const clientEntry = hasVisualScope ? getClient(clientPackage) : null;
+  const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientEntry);
   fs.rmSync(reportPath, { force: true });
-  let compareCommand = command;
+  let compareCommand = hasVisualScope ? command : [];
   if (scope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(scope));
-    compareCommand = clientCommand(clientPackage, compareClient.executable, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
+    if (hasVisualScope) compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
   }
   timings.setup = Date.now() - mark; mark = Date.now();
-  const hasVisualScope = !scope || scope.some((s) => s.cells.some((c) => (c.source_route ?? c.route) != null && c.width != null));
-  const run = hasVisualScope ? spawnSync('npx', compareCommand, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
+  const run = hasVisualScope ? spawnSync(compareCommand[0], compareCommand.slice(1), { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
   const compareLog = path.join(args.out, 'compare.log');
   fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
   installChromium();
-  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: ['npx', ...compareCommand], ...compared.failure } });
+  if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
   // that, by compare's first run in the copy.
@@ -788,8 +804,9 @@ async function measureImport(args) {
     for (const { route, blocks, duplicates, not_applicable: skipped } of pages) {
       const sourceRoute = sourceRoutes.get(route) ?? route;
       const cell = { route, source_route: sourceRoute, width: 1440 };
-      // A WooCommerce page with only WooCommerce's content has no text of its
-      // own to probe (editor.mjs notApplicableProbes): listed with its reason,
+      // A WooCommerce page with only WooCommerce's content, or a page whose
+      // saved content holds no text, has no text of its own to probe
+      // (editor.mjs notApplicableProbes): listed with its reason,
       // as authoring parity lists WooCommerce rows in its evidence. Not a
       // coverage entry: coverage is per check, and the checks are measured
       // on the other pages.
@@ -848,7 +865,7 @@ async function measureImport(args) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: ['npx', ...compareCommand], served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, served_digests: servedDigests };
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
   const list = result.findings;

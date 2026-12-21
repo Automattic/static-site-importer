@@ -161,11 +161,11 @@ export function overlay(base, candidate, out, toolsPaths = TOOLS_PATHS) {
   return out;
 }
 
-function evaluate(repo, inputs, env, lock) {
+function evaluate(repo, inputs, env, lock, clientEntry) {
   fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
   const module = pathToFileURL(path.join(repo, TOOLS_LANE.path, 'checks.mjs')).href;
   // A separate process also keeps WordPress/Studio environment private per replay.
-  const argv = ['--input-type=module', '-e', `const { checkImport } = await import(process.argv[1]); await checkImport(JSON.parse(process.argv[2]));`, module, JSON.stringify(inputs)];
+  const argv = ['--input-type=module', '-e', `const { checkImport } = await import(process.argv[1]); await checkImport(JSON.parse(process.argv[2]), { clientEntry: process.argv[3] });`, module, JSON.stringify(inputs), ...(clientEntry ? [clientEntry] : [])];
   // Editor and authoring checks temporarily write to WordPress. Parallel Cooks
   // and confirms on one pass must not run those probes at the same time.
   const run = spawnSync(lock ? 'flock' : process.execPath, lock ? ['--no-fork', lock, process.execPath, ...argv] : argv, { env, encoding: 'utf8', timeout: 60 * 60_000, maxBuffer: 64 << 20 });
@@ -181,7 +181,7 @@ function evaluate(repo, inputs, env, lock) {
 // (corpus-pr.mjs). The base tree's evaluations of a site are saved there and
 // shared by every tools head, as each head imports the same frozen capture
 // with the same transformer and release.
-export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out, baseCache, replay = replayCorpus }) {
+export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, capture, wpCli = STUDIO_WP, wpUrl, out, baseCache, replayOut, replay = replayCorpus }) {
   if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
   try {
@@ -217,18 +217,18 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     // request's linked issue's (toolsTargetSignature), applied wherever the
     // base measures it. Without either, the corpus compares as is.
     const target = findings ? (site.measured ? signature : null) : signature || null;
-    const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1' }, ({ site: name, capture, wp, url, sourceUrl, dir, env }) => {
+    const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1', ...(replayOut ? { out: replayOut, 'keep-failures': true } : {}) }, ({ site: name, capture, wp, url, sourceUrl, dir, env, clientEntry }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
       // The base tree's nth evaluation of this site, from baseCache when saved.
       const baseRun = (n) => {
         const file = baseCache && path.join(baseCache, `${name}.${n}.json`);
         if (file && fs.existsSync(file)) return json(file);
-        const result = evaluate(path.resolve(base), args, env);
+        const result = evaluate(path.resolve(base), args, env, null, clientEntry);
         if (file) { fs.mkdirSync(baseCache, { recursive: true }); fs.writeFileSync(file, JSON.stringify(result)); }
         return result;
       };
       const before = baseRun(1);
-      const after = evaluate(tree, args, env);
+      const after = evaluate(tree, args, env, null, clientEntry);
       const differences = target ? measuredTargetDifferences(before, after, target).differences : compareToolsCorpus(before, after);
       if (!differences.length) return { differences, flaky: [], preexisting: [] };
       // A finding near its threshold appears in one evaluation and not the next
@@ -237,11 +237,11 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       // Evaluate each side again: a difference counts only when it holds for
       // both candidate runs against both base runs (classifyToolsDifferences).
       const again = baseRun(2);
-      const afterAgain = evaluate(tree, args, env);
+      const afterAgain = evaluate(tree, args, env, null, clientEntry);
       return classifyToolsDifferences(differences, { before, again, after, afterAgain });
     });
     const results = replayed.sites.map(({ site, unmeasured, evaluation }) => ({ site, errors: unmeasured, differences: evaluation?.differences || [], flaky: evaluation?.flaky || [], preexisting: evaluation?.preexisting || [] }));
-    return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results };
+    return { pass: results.length > 0 && results.every((r) => !r.errors.length && !r.differences.length), site, corpus: results, kept_path: replayed.kept_path };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 

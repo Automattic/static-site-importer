@@ -60,6 +60,11 @@ for (const [name, change, expected] of [
   ['a top-level nested page suffixed beside the imported page holding its slug', (s) => nestedPage(s), []],
   ['a suffixed nested page not served at its source route', (s) => nestedPage(s, { permalink: 'http://127.0.0.1:42685/cart-2/' }), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/account/cart/' }]],
   ['a suffixed nested page whose slug no imported page holds', (s) => nestedPage(s, { slug: 'checkout', postName: 'checkout-2', permalink: 'http://127.0.0.1:42685/account/checkout/' }), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/account/cart/' }]],
+  // Core suffixes a page slug its pagination rewrites would capture; SSI serves the source route (#3990).
+  ['a pagination-base page slug suffixed by core and served at its source route', (s) => { planSlug(s, 'page480698109'); post(s, 31).post_name = 'page480698109-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/cart/'; }, []],
+  ['a numeric page slug suffixed by core and served at its source route', (s) => { planSlug(s, '1031'); post(s, 31).post_name = '1031-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/cart/'; }, []],
+  ['a numeric page slug suffixed by core and redirected', (s) => { planSlug(s, '1031'); post(s, 31).post_name = '1031-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/1031-2/'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
+  ['a page slug core keeps, suffixed and served at its source route', (s) => { post(s, 31).post_name = 'cart-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/cart/'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
   ['a plan page without a slug', (s) => { s.import.desired_pages[2].slug = ''; s.import.plan_pages[2].slug = ''; }, [{ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route: '/cart/' }]],
   ['a plan page without a title', (s) => { s.import.plan_pages[1].title = ''; }, [{ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route: '/about/' }]],
   ['no kept plan and an untitled page', (s) => { s.import.plan_pages = null; post(s, 31).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/cart/' }]],

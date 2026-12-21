@@ -59,6 +59,8 @@ The command resolves the requested ref once, archives `php-transformer/` and `fi
 
 Focused scripts in `package.json` cover subsystems, for example `test:runtime-package`, `test:companion-plugin`, `test:fixture-matrix`, `test:editor-presentation-browser`, `test:playground-launch` and `test:validation`. Run a focused site-plan materializer smoke directly with `php tests/smoke-site-plan-materializer-<area>.php`. Disposable-runtime acceptance runners are listed in [Runtime acceptance](docs/lab/runtime-acceptance.md).
 
+Disposable WordPress runtimes share SHA-256-verified downloads across test processes. Set `SSI_DOWNLOAD_CACHE_DIR` to override the cache location; otherwise it is `$XDG_CACHE_HOME/static-site-importer/downloads`, or `~/.cache/static-site-importer/downloads` when `XDG_CACHE_HOME` is unset. Closing a runtime leaves those downloads in place.
+
 ### Adding a test
 
 1. Put it under `tests/` (or `tools/<name>.test.mjs` for tool tests, or beside the lab code under `lab/` for lab tests).

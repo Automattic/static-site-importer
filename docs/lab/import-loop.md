@@ -12,7 +12,7 @@ A source is accepted when the homepage and the captured routes that represent it
 - **visual parity** with the capture at each width;
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
 
-`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
+`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
 ## Prerequisites
 
@@ -28,12 +28,12 @@ To measure a pass by hand, capture the source with the Data Liberation Agent (DL
 
 ### Capture
 
-Capture the homepage and prioritize one representative per discovered template group with the newest DLA release. DLA verifies clusters before deriving their other members and still captures verification routes and routes it cannot safely derive. `--route-limit all` disables the default browser time window; `--reference-sample all` freezes evidence for every browser-captured route. DLA cannot yet enforce exactly one capture per group without a time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). `--producer-package` records the release in the receipt (`producer.package`):
+Capture with the newest DLA release (v0.47.0 or later). `--route-limit templates` renders the homepage, entry navigation targets, and each discovered template group's representative and verification member in the browser without a global time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). DLA can derive the other group members or record them as `route_omitted_by_template_sampling`. `--reference-sample all` freezes evidence for every browser-captured route. `--producer-package` records the release in the receipt (`producer.package`):
 
 ```sh
 dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
 npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
-  --producer-package "$dla" --reference-sample all --route-limit all \
+  --producer-package "$dla" --reference-sample all --route-limit templates \
   --route-selection template-coverage --template-clusters
 ```
 
@@ -87,7 +87,7 @@ node lab/import-loop/evaluate.mjs --url https://example.com/ \
 jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}' /tmp/loop/example-studio-eval/findings.json
 ```
 
-`--source` is the directory holding the capture under the name DLA gives it for `--url` (the capture's `--output`; see [step 1](#capture)). A source an earlier pass laid out as `<hostname>/` is still read. `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation starts the site before measuring it and stops it when it exits through the Studio `--wp-cli` names (`studio wp` starts it with `studio site start`, keeping any prefix); without `--wp-cli`, through the loop's `lab/import-loop/studio.sh`. A start that fails is reported on stderr as `studio_start_failed`. Evaluation reads the capture's client from `<source>/<capture name>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity runs the capture's DLA release through `npx` (its Chromium: install it as in [step 1](#capture) with the package `lab/import-loop/provenance.mjs` resolves) and the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
+`--source` is the directory holding the capture under the name DLA gives it for `--url` (the capture's `--output`; see [step 1](#capture)). A source an earlier pass laid out as `<hostname>/` is still read. `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation starts the site before measuring it and stops it when it exits through the Studio `--wp-cli` names (`studio wp` starts it with `studio site start`, keeping any prefix); without `--wp-cli`, through the loop's `lab/import-loop/studio.sh`. A start that fails is reported on stderr as `studio_start_failed`. Evaluation reads the capture's client from `<source>/<capture name>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity uses the capture's pinned DLA release and its Chromium; the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
 
 Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`. `theme_live_restyle` changes Global Styles' root colours and font and its heading, link and button elements, then requires each route's body to show the restyled root values and the route to change. A route whose body painted differently before the restyle from the body more than half the routes share is a page with its own design: the engine keeps a standalone page's own body rule above Global Styles (blocks-engine#7961). That route only has to change, and visual parity measures whether its design is faithful.
 
@@ -402,14 +402,14 @@ Product Cooks use acceptance as a `repro` gate: it fails on the Cook base and
 must pass on the candidate. This includes reworks, because Homeboy checks the
 PR's base, not its refuted head, before dispatch. A finding that did not
 reproduce on a fresh base capture and has no refuted head instead uses
-`verify-require-pass` (Homeboy v0.558.0 or later). A red base is evidence, not a
-reason to block dispatch or excuse a red candidate. The tools lane and the
+acceptance as an ordinary `verify` gate. Since Homeboy 0.561 (#20917), every
+ordinary gate must pass on the candidate and does not run on the base. The tools lane and the
 import-failure lane keep their own repro gates.
 
-Both Cook steps use `baseline-policy: new-failures-only` for ordinary suite
-checks (`verify`). When Homeboy can identify the failing base tests, it compares
-them with the candidate instead of stopping before dispatch, and does not excuse
-new failures. GitHub CI still decides whether a PR can merge.
+Ordinary suite checks (`verify`) run only on the candidate. Homeboy 0.561
+(#20917) removed base gates, together with `baseline-policy`. A failing
+candidate gate fails the Cook, and trunk CI is what says whether the base is
+green. GitHub CI still decides whether a PR can merge.
 
 A refutation carries forward to later passes (`previousRefutations` in
 `triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
@@ -523,7 +523,7 @@ reading those older notes as history.
 
 ### The `capture` step: `capture-step.sh`
 
-The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args`. It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
+The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit templates --route-selection template-coverage --template-clusters`). It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
 
 A failed attempt can leave work in `<pass>-capture-source` without a receipt. The retry passes `--resume` with that same directory when its URL, package and arguments still match. Within an attempt, transient capture failures are resumed while the count of missing routes decreases, up to three times. Template-derived and source-absent routes do not trigger this loop. DLA may rediscover and report progress on all routes; with a complete stored artifact it reuses that route rather than taking another browser capture.
 
@@ -928,9 +928,13 @@ limit, a connection reset, a TLS handshake timeout or an `i/o timeout` retries
 up to five attempts with exponential backoff and then fails with the last error;
 any other error (a 404, an authentication failure) fails at once. The recorded release tag is read from the zip's
 plugin header. Each site is a Studio site (`gates/reimport.sh`, through
-`studio.sh`), dropped after it is measured unless `--out` keeps it. Replay may
-fetch the capture's client package via `npx`, WordPress on Studio's first site,
-and locked Composer packages when rebuilding `vendor/`.
+`studio.sh`), dropped after it is measured unless `--out` keeps it. Before
+starting workers, replay installs the exact package spec from the capture
+receipt into a run-local prefix. Sites and repeats share that install; a
+mixed-version corpus gets one prefix per distinct spec. Replay may also fetch
+WordPress on Studio's first site and locked Composer packages when rebuilding
+`vendor/`. A standalone evaluate run similarly shares one client install
+between deferred reference freezing and compare.
 Record writes each site's `expected.json` (or `<site>.json` under `--baseline`),
 including the transformer SHA, SSI release, the WordPress version it was
 measured on (`wordpress`), client package, the capture's identity (`capture`:
@@ -949,7 +953,9 @@ available CPUs). Each worker stops its own server in `finally`. Original capture
 are never modified; `no-box-tree` imports a working copy with every directory
 named `box-tree` removed, and compares against the full capture, so the frozen
 reference is still proven. Logs and artifacts remain under `--out`; without
-it, each site's scratch import is removed once measured.
+it, each site's scratch import is removed once measured. Add `--keep-failures`
+to keep only unmeasured or regressed site directories, along with the run's
+client install logs. The result reports the retained directory as `kept_path`.
 
 Stdout is one JSON document with `sites` and `regressed`. A class appearing or
 growing within a state/profile, or a passing cell failing, is a regression;
@@ -1036,9 +1042,13 @@ page. A result whose rows are all WooCommerce-assigned pages (`status:
 "not_applicable"`) records `{ woocommerce_pages: <count> }`. The editor's text
 probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
 do not apply to a WooCommerce-assigned page with no paragraph or heading of its
-own outside `woocommerce/*` blocks. `findings.json` lists such pages in
-`editor_not_applicable` (`route`, `checks`, `reason: { woocommerce_page: <role> }`),
-not in `coverage`, because the checks are still measured on the other pages. A
+own outside `woocommerce/*` blocks. The probes that edit text
+(`editor_real_controls`, `editor_saved_text`) also do not apply to a page whose
+saved content holds no text at all once block comments and tags are removed,
+such as an image gallery under a header template part; text kept in any block
+keeps them measuring. `findings.json` lists such pages in
+`editor_not_applicable` (`route`, `checks`, and `reason: { woocommerce_page: <role> }`
+or `reason: { content_text_characters: 0 }`), not in `coverage`, because the checks are still measured on the other pages. A
 page whose editor checks throw is one `measured: false` `editor` finding on its
 route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
@@ -1174,8 +1184,12 @@ is admitted; empty selects the default Studio CLI and home (`studio.sh`).
 Each head is measured once, up to `max` per run: heads a confirm is shipping
 first (`<runs>/landings/`), then the rest most recently updated first.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
-replays its own merged tree in its own scratch directory, and the verdicts are
-the same as replaying them one by one. Tools heads still run one at a time.
+replays its own merged tree in a separate run directory under
+`<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
+`kept_paths` in the replay step output for retained run directories containing
+failed sites' `reimport.log`, `compare.log` and any npm debug logs. The shared
+install's `install.log` and `npm-logs/` are under its `capture-client-*` prefix.
+Tools heads still run one at a time.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow
@@ -1221,13 +1235,12 @@ the preceding artifact paths from `--slug` and `--iteration`.
 
 ### Shared import checks
 
-`evaluate.mjs` and `gates/accept.mjs` call `checks.mjs`. Parity runs the pinned
-Data Liberation release through `npx --yes --package=<release tgz>` (as Studio
-does), records the exact command and log, and requires evidence for every
-captured route at 390/768/1440. Missing cells remain blockers; they are never
-inferred from a sampled pass. Install that release's Playwright Chromium before
-running. Capture evidence is copied into the output directory and never edited
-in place.
+`evaluate.mjs` and `gates/accept.mjs` call `checks.mjs`. Parity invokes the
+installed entry point of the pinned Data Liberation release, records the
+command and log, and requires evidence for every captured route at 390/768/1440.
+Missing cells remain blockers; they are never inferred from a sampled pass.
+The launcher prepares that release's own Playwright Chromium. Compare writes
+to a working copy, not to the kept capture.
 
 Editor checks open imported pages, inspect parsed blocks, exercise selection,
 List View, saved text, and bounded Media Library replacement of every non-inert

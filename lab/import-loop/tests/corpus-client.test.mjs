@@ -1,0 +1,173 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+
+const loop = path.resolve(import.meta.dirname, '..');
+const pkg = 'https://github.com/Automattic/data-liberation-agent/releases/download/v1.0.0/data-liberation-1.0.0.tgz';
+const receipt = { producer: { name: 'data-liberation', version: '1.0.0', package: pkg }, routes: [{ path: 'website/index.html' }] };
+const parity = { scores: [390, 768, 1440].map(viewport => ({ route: '/', viewport, profile: 'desktop', state: 'baseline', pass: true })), pending: [] };
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'corpus-client-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  const write = (file, value) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+  };
+  const script = (name, text) => fs.writeFileSync(path.join(bin, name), `#!/bin/bash\nset -eu\n${text}\n`, { mode: 0o755 });
+  const capture = dir => {
+    write(path.join(dir, 'capture-receipt.json'), receipt);
+    write(path.join(dir, 'fidelity-reference.json'), {});
+  };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json'), CALLS: path.join(root, 'calls'), IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(root, 'studio-home') };
+  delete env.IMPORT_LOOP_CLIENT_PACKAGE;
+  delete env.FAIL_BROWSER;
+  script('npx', 'echo unexpected-npx >> "$CALLS"; exit 99');
+  // Exercise the real launcher and its package-local Playwright resolution;
+  // stand in for the network install and browser/download with a tiny client.
+  const cli = path.join(root, 'client.cjs');
+  fs.writeFileSync(cli, `
+const fs = require('node:fs'), path = require('node:path');
+const [mode, capture] = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, mode + ' ' + __filename + '\\n');
+if (mode === 'reference') {
+  fs.writeFileSync(path.join(capture, 'reference-stage.json'), '{"status":"complete"}');
+  process.exit(0);
+}
+if (capture.split(path.sep).includes('bizcasual')) {
+  fs.mkdirSync(process.env.npm_config_logs_dir, { recursive: true });
+  fs.writeFileSync(path.join(process.env.npm_config_logs_dir, 'debug.log'), 'site npm diagnostic');
+  console.error('full compare diagnostic');
+  process.exit(2);
+}
+const report = path.join(capture, 'compare', 'materialization', 'report.json');
+fs.mkdirSync(path.dirname(report), { recursive: true });
+const parity = ${JSON.stringify(parity)};
+if (process.env.FAIL_BROWSER) {
+  parity.pending = [{ route: '/', viewport: 390, reason: "browserType.launch: Executable doesn't exist at /cache/chromium-headless-shell" }];
+}
+fs.writeFileSync(report, JSON.stringify(parity));
+if (process.env.FAIL_BROWSER) process.exit(1);
+`);
+  env.CLIENT_FIXTURE = cli;
+  script('npm', `
+[[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${pkg}' ]]
+printf 'install %s\\n' "$3" >> "$CALLS"
+modules="$3/node_modules"
+mkdir -p "$modules/.bin" "$modules/playwright" "$modules/playwright-core" "$3/npm-logs"
+cp "$CLIENT_FIXTURE" "$modules/.bin/data-liberation"
+echo '{}' > "$modules/playwright/package.json"
+echo 'exports.chromium = { launch: async () => ({ close() {} }) };' > "$modules/playwright/index.js"
+echo '{}' > "$modules/playwright-core/package.json"
+touch "$modules/playwright-core/cli.js"
+echo 'install npm diagnostic' > "$3/npm-logs/debug.log"`);
+  env.STUDIO_CALLS = path.join(root, 'studio-calls');
+  script('studio', `echo "$*" >> "$STUDIO_CALLS"
+case "$*" in
+  'site list --format json') echo '[]' ;;
+  'wp '*eval-file*) echo '{}' ;;
+esac`);
+  const run = (entry, args) => spawnSync(process.execPath, [path.join(loop, entry), ...args], { env, encoding: 'utf8', timeout: 25_000 });
+  return { root, env, write, capture, script, run, calls: () => fs.readFileSync(env.CALLS, 'utf8').trim().split('\n') };
+}
+
+test('corpus-pr shares one pinned install and reports retained diagnostics only for the failed replay', async t => {
+  const { root, env, write, capture, script, calls } = fixture(t);
+  const server = createServer((_req, res) => res.end('<html></html>'));
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
+  const trunk = 'a'.repeat(40), head = 'b'.repeat(40), release = 'v1.0.0';
+  const baseline = path.join(corpus, '.baselines', `${trunk.slice(0, 12)}-${release}`);
+  const pr = { number: 1, headRefOid: head, url: 'https://github.com/Automattic/blocks-engine/pull/1', updatedAt: '2026-01-01', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: 'php-transformer/example.php' }] };
+  for (const name of ['agency', 'bizcasual', 'bolt-lumen']) {
+    capture(path.join(corpus, name, 'capture'));
+    write(path.join(baseline, `${name}.json`), { client_package: pkg, metrics: { import: { cpu_ms_per_page: 30 } }, cells: parity.scores.map(score => ({ route: '/', width: score.viewport, verified: true, pass: true, scores: [score] })) });
+  }
+  write(path.join(baseline, '.recorded.json'), { unmeasured: [] });
+  script('gh', `case "$*" in
+    'api --hostname github.com user --jq .login') echo fixture ;;
+    'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify([pr])}' ;;
+    'pr list '*) echo '[]' ;;
+    'api '*'/statuses?per_page=100') echo '[]' ;;
+    *) exit 1 ;;
+  esac`);
+  script('git', `case "$*" in
+    *'rev-parse --show-prefix HEAD') printf 'php-transformer/\\n${head}\\n' ;;
+    *'rev-parse FETCH_HEAD'|*'rev-parse HEAD') echo '${trunk}' ;;
+    *' fetch '*|'clone '*) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
+  script('bash', `case "$1" in
+    */merge-onto.sh) mkdir -p "$5/php-transformer" ;;
+    */ssi-release.sh) touch "$2"; echo '${release}' ;;
+    */reimport.sh)
+      # The run must finish the install before any site starts importing.
+      prefix=$(head -n 1 "$CALLS")
+      [[ -f "\${prefix#install }/npm-logs/debug.log" ]]
+      mkdir -p "$4/.studio-import"
+      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":1},"phase_timings":{"compile_pages_seconds":0.1},"page_compile_cpu_ms":{"home":20},"compose_cpu_ms":10}}}' > "$4/.studio-import/receipt.log"
+      echo 'full import diagnostic' >&2; echo http://127.0.0.1:${server.address().port} ;;
+    *) exec /bin/bash "$@" ;;
+  esac`);
+  const result = await promisify(execFile)(process.execPath, [path.join(loop, 'corpus-pr.mjs'), '--corpus', corpus, '--runs', runs, '--dry-run'], { env, timeout: 25_000 });
+  const { kept_paths: keptPaths, replay_dir: replayDir, measured } = JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8'));
+  assert.equal(keptPaths.length, 1);
+  const [kept] = keptPaths;
+  assert.equal(measured[0].state, 'error');
+  assert.ok(replayDir.startsWith(`${runs}${path.sep}`));
+  assert.equal(path.dirname(kept), replayDir);
+  const [install, ...compares] = calls();
+  assert.match(install, /^install /);
+  const prefix = install.slice('install '.length);
+  assert.equal(path.dirname(prefix), kept);
+  assert.deepEqual(compares, Array(3).fill(`compare ${prefix}/node_modules/.bin/data-liberation`));
+  const failed = path.join(kept, 'bizcasual');
+  assert.match(fs.readFileSync(path.join(failed, 'compare.log'), 'utf8'), /full compare diagnostic/);
+  assert.match(fs.readFileSync(path.join(failed, 'reimport.log'), 'utf8'), /full import diagnostic/);
+  assert.match(fs.readFileSync(path.join(failed, 'npm-logs', 'debug.log'), 'utf8'), /site npm diagnostic/);
+  assert.match(fs.readFileSync(path.join(prefix, 'npm-logs', 'debug.log'), 'utf8'), /install npm diagnostic/);
+  for (const passed of ['agency', 'bolt-lumen']) assert.equal(fs.existsSync(path.join(kept, passed)), false, result.stderr);
+});
+
+for (const { name, deferred } of [
+  { name: 'evaluate freezes the deferred reference and compares using the same installed client', deferred: true },
+  { name: 'evaluate fails and stops Studio when compare reports a missing Chromium', deferred: false },
+]) {
+  test(name, t => {
+    const { root, env, write, capture, run, calls } = fixture(t);
+    const source = path.join(root, 'source'), kept = path.join(source, 'example.test'), out = path.join(root, 'eval');
+    capture(kept);
+    const stage = path.join(kept, 'reference-stage.json');
+    if (deferred) write(stage, { status: 'pending' });
+    // Browser setup succeeds; compare reports the launch error only in its parity report.
+    env.FAIL_BROWSER = '1';
+    const site = path.join(root, 'site');
+    fs.mkdirSync(site);
+    fs.writeFileSync(path.join(site, 'wp-config.php'), '');
+    const result = run('evaluate.mjs', ['--url', 'https://example.test/', '--source', source, '--site', site, '--wp-url', 'http://127.0.0.1:1', '--out', out, '--wp-cli', 'false']);
+    assert.equal(result.status, 1, result.error?.message || result.stderr);
+    assert.match(result.stderr, /playwright_browser_unavailable: .*Executable doesn't exist/);
+    assert.equal(fs.existsSync(path.join(out, 'findings.json')), false, 'do not publish no_score findings');
+    assert.equal(fs.existsSync(env.HOMEBOY_STEP_OUTPUT), false, 'do not publish a successful step');
+    const [install, ...actions] = calls();
+    assert.match(install, /^install /);
+    const entry = `${install.slice('install '.length)}/node_modules/.bin/data-liberation`;
+    assert.deepEqual(actions, deferred ? [`reference ${entry}`, `compare ${entry}`] : [`compare ${entry}`]);
+    assert.deepEqual(fs.readFileSync(env.STUDIO_CALLS, 'utf8').trim().split('\n'), [
+      'site list --format json',
+      `site start --path ${site} --skip-browser --skip-log-details`,
+      `site stop --path ${site}`,
+    ]);
+    if (deferred) assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), { status: 'complete' });
+  });
+}

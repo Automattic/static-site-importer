@@ -717,7 +717,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 
 	/**
 	 * Header and footer landmark blocks (`tagName` header/footer) a page
-	 * carries outside sectioning content and `main`. A landmark whose text
+	 * carries outside sectioning content and `main`. A header that holds the
+	 * page title and no site navigation or identity introduces the page (a
+	 * hero), so it is content, not the site shell. A landmark whose text
 	 * matches one the capture saw unrendered at rest is skipped with its
 	 * subtree and recorded in `$skipped`.
 	 *
@@ -737,7 +739,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				$skipped[ $tag ] = true;
 				continue;
 			}
-			if ( in_array( $tag, array( 'header', 'footer' ), true ) ) {
+			if ( 'footer' === $tag || ( 'header' === $tag && ! self::introduces_page( $block['innerBlocks'] ?? array() ) ) ) {
 				$areas[ $tag ] = true;
 			}
 			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main', 'nav' ), true ) ) {
@@ -745,6 +747,23 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		return array_keys( $areas );
+	}
+
+	/**
+	 * Whether a header's blocks hold the page title (a level-1 heading) and
+	 * no site navigation or identity block.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed header inner blocks.
+	 */
+	private static function introduces_page( array $blocks ): bool {
+		$title = false;
+		foreach ( self::flatten( $blocks ) as $block ) {
+			if ( in_array( $block['blockName'], array( 'core/navigation', 'core/page-list', 'core/home-link', 'core/site-logo', 'core/site-title' ), true ) || 'nav' === ( $block['attrs']['tagName'] ?? '' ) ) {
+				return false;
+			}
+			$title = $title || ( 'core/heading' === $block['blockName'] && 1 === ( $block['attrs']['level'] ?? 2 ) );
+		}
+		return $title;
 	}
 
 	/** Text fingerprint of parsed blocks as they save, matching the capture's. */

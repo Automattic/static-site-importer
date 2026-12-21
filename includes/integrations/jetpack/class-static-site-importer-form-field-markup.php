@@ -473,6 +473,19 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$attrs['defaultValue'] = $default;
 			}
 		}
+		// A typed input's authored value is its default the same way: the source
+		// shows it filled in, so an imported field must not render empty.
+		$value = self::input_default_value( $lookup, $control );
+		if ( '' !== $value ) {
+			$attrs['defaultValue'] = $value;
+		}
+		// Jetpack's date field is a text input with its own picker, not a native
+		// date control, so an empty one shows nothing where the source shows the
+		// browser's date mask. Its format hint is hidden in imports; name the
+		// format Jetpack's picker writes (its default `yy-mm-dd`) as the placeholder.
+		if ( 'date' === $lookup && '' === $placeholder ) {
+			$placeholder = __( 'YYYY-MM-DD', 'static-site-importer' );
+		}
 		if ( 'radio' === $lookup ) {
 			// An option-less Jetpack radio field renders nothing. Callers must
 			// report the declined control rather than serialize an invisible field.
@@ -692,6 +705,31 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
+	 * Read a typed input's authored value as a Jetpack field default.
+	 *
+	 * Telephone fields are left out (their `default` names the country
+	 * selector's country) and so are passwords. A date default must use the
+	 * ISO form a native date input holds, which is also Jetpack's default
+	 * `yy-mm-dd` date format.
+	 *
+	 * @param string               $lookup  Field-map key.
+	 * @param array<string, mixed> $control Source control metadata.
+	 */
+	private static function input_default_value( string $lookup, array $control ): string {
+		if ( ! in_array( $lookup, array( 'text', 'search', 'email', 'url', 'number', 'date' ), true ) ) {
+			return '';
+		}
+		$value = isset( $control['value'] ) && is_scalar( $control['value'] ) ? trim( (string) $control['value'] ) : '';
+		if ( 'number' === $lookup && ! is_numeric( $value ) ) {
+			return '';
+		}
+		if ( 'date' === $lookup && 1 !== preg_match( '/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $value ) ) {
+			return '';
+		}
+		return $value;
+	}
+
+	/**
 	 * Carry the classes of an unambiguous source description to provider help.
 	 *
 	 * Older producers expose description text but not its element's classes.
@@ -828,7 +866,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$block = array(
 			'name'                    => 'core/button',
 			'attrs'                   => $attrs,
-			'content'                 => '' !== trim( $text ) ? trim( $text ) : 'Submit',
+			// An icon-only source button paints no caption; its accessible name
+			// (applied at render time) names it instead of a default caption.
+			'content'                 => '' !== trim( $text ) || self::has_accessible_name( $presentation['accessible_name'] ?? null ) ? trim( $text ) : 'Submit',
 			'wrapper'                 => 'submit',
 			'control_carrier_classes' => $carriers,
 		);
@@ -874,7 +914,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 				'className' => $class_name,
 				'metadata'  => array( 'name' => 'Button' ),
 			),
-			'content' => '' !== trim( $text ) ? trim( $text ) : 'Button',
+			'content' => '' !== trim( $text ) || self::has_accessible_name( $accessible_name ) ? trim( $text ) : 'Button',
 			'wrapper' => 'button',
 		);
 		if ( null !== $label ) {
@@ -918,14 +958,18 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * The caption a source button paints. Blocks Engine reports `visible_text`
 	 * when an author names the button apart from its content (an `aria-label`
 	 * on an arrow glyph); `text` is then the accessible name, not the caption.
-	 * Metadata without the field falls back to the control text.
+	 * A present but empty `visible_text` is an icon-only button that paints no
+	 * text: its caption is empty, not its name. Metadata without the field
+	 * falls back to the control text.
 	 *
 	 * @param array<string, mixed> $control Source control metadata.
 	 * @return string
 	 */
 	public static function control_caption( array $control ): string {
-		$caption = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['visible_text'] ?? null ) );
-		return '' !== $caption ? $caption : Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
+		if ( array_key_exists( 'visible_text', $control ) && is_string( $control['visible_text'] ) ) {
+			return Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['visible_text'] ) );
+		}
+		return Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
 	}
 
 	/**
@@ -938,6 +982,11 @@ final class Static_Site_Importer_Form_Field_Markup {
 	public static function control_accessible_name( array $control ): string {
 		$name = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'text' => $control['accessible_name'] ?? null ) );
 		return '' !== $name && self::control_caption( $control ) !== $name ? $name : '';
+	}
+
+	/** Whether a button declares an accessible name that can stand in for an empty caption. */
+	private static function has_accessible_name( mixed $accessible_name ): bool {
+		return is_string( $accessible_name ) && '' !== trim( $accessible_name );
 	}
 
 	/**

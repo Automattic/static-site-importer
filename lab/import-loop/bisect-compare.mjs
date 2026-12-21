@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run inside npx's pinned client environment. The CLI exposes profiles only;
+// Run from the pinned client's installed entry point. The CLI exposes profiles only;
 // its public checkFidelity API also bounds routes and widths without rewriting
 // (and invalidating) the capture's hash-pinned reference evidence.
 import fs from 'node:fs';

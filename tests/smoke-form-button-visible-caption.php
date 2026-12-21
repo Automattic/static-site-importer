@@ -85,6 +85,20 @@ $plain  = $seed( '<form><label for="n">Name</label><input id="n" name="name" typ
 $check( (bool) preg_match( '#<button type="button" class="wp-block-button__link wp-element-button">→</button>#u', $plain['block_markup'] ), 'plain button renders its visible caption', $plain['block_markup'] );
 $check( str_contains( $plain['block_markup'], '"staticSiteImporterAccessibleName":"Next slide"' ), 'plain button records its accessible name' );
 
+// An icon-only submit paints no text (#8817 in Blocks Engine): an empty
+// `visible_text` is its caption, so the button renders its icon alone and
+// keeps its name for assistive technology instead of painting it.
+$icon_only = static fn( array $control ): array => array_merge( $control, array( 'text' => 'Join newsletter', 'visible_text' => '', 'accessible_name' => 'Join newsletter' ) );
+$icon      = $seed( '<form><label for="ne">Email address</label><input id="ne" name="email" type="email" required><button type="submit" aria-label="Join newsletter"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path></svg></button></form>', $icon_only );
+$check( 'mapped' === $icon['status'], 'icon-only submit maps' );
+$check( ! str_contains( $icon['block_markup'], 'Join newsletter</button>' ) && ! str_contains( $icon['block_markup'], '>Submit</button>' ), 'icon-only submit paints neither its name nor a default caption', $icon['block_markup'] );
+$check( (bool) preg_match( '#<button type="submit" class="wp-block-button__link wp-element-button"><svg\b[^>]*>.*?</svg></button>#su', $icon['block_markup'] ), 'icon-only submit renders its icon alone', $icon['block_markup'] );
+$check( str_contains( $icon['block_markup'], '"staticSiteImporterAccessibleName":"Join newsletter"' ), 'icon-only submit records its accessible name', $icon['block_markup'] );
+
+$icon_plain = $seed( '<form><label for="n2">Name</label><input id="n2" name="name" type="text"><label for="m2">Email</label><input id="m2" name="email" type="email"><button type="button" class="next" aria-label="Next slide"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button><button type="submit">Go</button></form>', static fn( array $control ): array => 'button' === ( $control['type'] ?? '' ) ? array_merge( $control, array( 'text' => 'Next slide', 'visible_text' => '', 'accessible_name' => 'Next slide' ) ) : $control );
+$check( ! str_contains( $icon_plain['block_markup'], 'Next slide</button>' ) && ! str_contains( $icon_plain['block_markup'], '>Button</button>' ), 'icon-only plain button paints neither its name nor a default caption', $icon_plain['block_markup'] );
+$check( str_contains( $icon_plain['block_markup'], '"staticSiteImporterAccessibleName":"Next slide"' ), 'icon-only plain button records its accessible name', $icon_plain['block_markup'] );
+
 // Metadata without the new fields falls back to the control text.
 $fallback = $seed( '<form><label for="m">Email</label><input id="m" name="email" type="email"><button type="submit">Send</button></form>', $caption_is_name );
 $check( (bool) preg_match( '#<button type="submit" class="wp-block-button__link wp-element-button">Send</button>#', $fallback['block_markup'] ), 'caption falls back to the control text', $fallback['block_markup'] );

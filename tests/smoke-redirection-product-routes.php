@@ -237,4 +237,25 @@ $receipt['completed']['pages']                = array( 'website/products/' . $sl
 $routes                                       = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
 $assert( is_array( $routes ) && 'http://shop.test/product/' . $slug . '/' === ( $routes[ '/products/' . $slug ] ?? null ), 'a claimed product page and its product agree on one rule: ' . json_encode( $routes ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Diagnostic output.
 
+// A captured product detail page that stayed a page (no whole-page handoff
+// carried its document onto the product) keeps its route: redirecting it to
+// the bare product would make the captured design unreachable.
+$GLOBALS['permalinks'][44] = 'http://shop.test/shop/bass/';
+$GLOBALS['permalinks'][45] = 'http://shop.test/product/bass/';
+$receipt['plan']['pages'][]                          = array(
+	'source_path' => 'website/shop/bass/index.html',
+	'route'       => array( 'path' => '/shop/bass/' ),
+);
+$receipt['completed']['pages']['website/shop/bass/index.html'] = 44;
+$receipt['completed']['runtime_declarations']['entities']['shop']['products'][] = array(
+	'id'           => 45,
+	'slug'         => 'bass',
+	'status'       => 'created',
+	'source_route' => '/shop/bass',
+);
+$diagnostics = array();
+$routes      = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array(), $diagnostics );
+$assert( is_array( $routes ) && ! isset( $routes['/shop/bass'] ) && ! isset( $routes['/shop/bass/'] ), 'a captured page that kept its own document keeps its route; its seeded product does not take it over: ' . json_encode( $routes ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Diagnostic output.
+$assert( 'http://shop.test/product/' . $slug . '/' === ( $routes[ '/products/' . $slug ] ?? null ), 'a product whose page document was handed off still owns that route: ' . json_encode( $routes ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Diagnostic output.
+
 echo "PASS: seeded product source routes redirect to their permalinks\n";

@@ -156,7 +156,7 @@ esac
   for (const [name, measured, intermittent, flag, command] of [
     ['tools check', false, false, 'repro', /node "\$IMPORT_LOOP_TOOLS_GATE" --candidate \./],
     ['reproducible acceptance', true, false, 'repro', /bash "\$IMPORT_LOOP_GATE"/],
-    ['intermittent acceptance', true, true, 'verify-require-pass', /bash "\$IMPORT_LOOP_GATE"/],
+    ['intermittent acceptance', true, true, 'verify', /bash "\$IMPORT_LOOP_GATE"/],
   ]) await t.test(name, () => {
     fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
       signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
@@ -174,18 +174,21 @@ esac
     assert.equal(items.length, 1, run.stdout + run.stderr);
     const [item] = items;
     assert.equal(item.lane, measured ? 'product' : 'tools');
-    assert.deepEqual(item.verify, []);
+    if (flag !== 'verify') assert.deepEqual(item.verify, []);
     const field = flag.replaceAll('-', '_');
     assert.equal(cook[flag], `{{item.${field}}}`);
     assert.equal(item[field].length, 1);
     assert.match(item[field][0], command);
-    assert.deepEqual(item[flag === 'repro' ? 'verify_require_pass' : 'repro'], []);
+    if (flag !== 'repro') assert.deepEqual(item.repro, []);
+    assert.equal(item.verify_require_pass, undefined);
+    assert.equal(cook['verify-require-pass'], undefined);
   });
   await t.test('repository suites use ordinary verify in both Cook steps', () => {
     for (const id of ['cook', 'cook_import_failed']) {
       const { cook: step } = workflow.steps.find((step) => step.id === id);
       assert.equal(step.verify, '{{item.verify}}');
-      assert.equal(step['baseline-policy'], 'new-failures-only');
+      // Homeboy 0.561 removed base gates (#20917): ordinary gates run only on the candidate.
+      assert.equal(step['baseline-policy'], undefined);
     }
   });
 });

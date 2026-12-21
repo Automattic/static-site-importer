@@ -402,7 +402,7 @@ final class Static_Site_Importer_Import_Command {
 			if ( null === $artifact ) {
 				$receipt = static_site_importer_cli_capture_receipt( $real );
 				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
-					$title = trim( $receipt['title'] );
+					$title = Static_Site_Importer_Site_Identity::site_title_from_capture_title( trim( $receipt['title'] ), Static_Site_Importer_Request_Bundle::capture_entry_html( $real, $receipt ) );
 				}
 				if ( null === $receipt && array() === array_diff( (array) scandir( $real ), array( '.', '..' ) ) ) {
 					return new WP_Error( 'static_site_importer_cli_source_empty', sprintf( 'Import source directory is empty: %s', $path ) );
@@ -428,7 +428,7 @@ final class Static_Site_Importer_Import_Command {
 				$bundle  = 'zip';
 				$receipt = Static_Site_Importer_Request_Bundle::capture_archive_receipt( $real );
 				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
-					$title = trim( $receipt['title'] );
+					$title = Static_Site_Importer_Site_Identity::site_title_from_capture_title( trim( $receipt['title'] ), Static_Site_Importer_Request_Bundle::capture_entry_html( $real, $receipt ) );
 				}
 			} elseif ( 'fig' === $extension ) {
 				return new WP_Error( 'static_site_importer_cli_source_unsupported', 'Figma files are imported with --request; see the Figma guide.' );
