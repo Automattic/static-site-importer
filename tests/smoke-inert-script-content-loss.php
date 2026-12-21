@@ -85,8 +85,8 @@ $assert( 'telemetry' === ( $apply( $telemetry_html )['report']['dropped'][0]['cl
 $two_pages = Static_Site_Importer_Client_Script_Policy_Report::content_loss_findings( $apply( '<div id="grid"></div><script>document.getElementById("grid").innerHTML="x";</script>', array(), array( 'website/index.html', 'website/work.html' ) )['report'] );
 $assert( array( 'website/index.html', 'website/work.html' ) === array_column( $two_pages, 'source_path' ), 'same-script-on-two-pages-is-one-finding-per-page', (string) json_encode( $two_pages ) );
 
-// Catches: duplicate ids repeat in the persisted dropped row.
-$duplicate = $apply( '<div id="grid"></div><div id="grid"></div><script>document.getElementById("grid").innerHTML="x";</script>' );
+// Catches: duplicate ids, or one script selecting an element two ways, repeat in the persisted dropped row.
+$duplicate = $apply( '<div id="grid"></div><div id="grid"></div><script>var g=document.getElementById("grid");document.querySelector("#grid").innerHTML="x";</script>' );
 $assert( array( '#grid' ) === ( $duplicate['report']['dropped'][0]['content_targets'] ?? null ), 'duplicate-ids-are-one-content-target', (string) json_encode( $duplicate['report']['dropped'] ?? null ) );
 
 // Catches: a preserved script (isolated preview) reported as dropped content.

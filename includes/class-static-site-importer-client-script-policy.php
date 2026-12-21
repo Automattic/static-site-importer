@@ -724,7 +724,7 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	/**
-	 * Ids of body elements with no child element, no text and no media source, other than form fields, links and breaks.
+	 * Ids of body elements with no child element, no text and no media source, other than inputs, text areas, links and breaks.
 	 *
 	 * @return array<int,string>
 	 */
