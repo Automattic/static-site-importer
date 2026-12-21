@@ -264,7 +264,8 @@ Each pass:
    `cost` (`cost.mjs`): per-step `wall_ms` and `cpu_seconds` and the pass's
    `cpu_seconds` from `homeboy runs show <instance>`, and `cook_hours` and
    `cook_count` from its Cook runs. A value Homeboy does not report is null,
-   never estimated. Scoring then applies
+   never estimated. The line also says [what the pass waited
+   on](#where-a-pass-spends-its-time). Scoring then applies
    retention (`retain.mjs`): it stops the slug's Studio sites, drops every
    one except the scored pass's own from Studio and the disk, and prunes each
    check's `source` and every `parity-capture` (keeping
@@ -1389,6 +1390,31 @@ its merged fix (until then it is `awaiting_release`).
   `<label>`, with the same text the visitor reads.
 - The editor smoke test covers each check once, on one known-good and one
   broken page, not every block control.
+
+## Where a pass spends its time
+
+Steps overlap, so the `cost.steps` sums do not show what a pass waited on. Each
+scoreboard line records it from `homeboy runs show <instance>`:
+
+- `pass_wall_ms`: from the pass start until it finished, or until it was scored.
+- `step_times`: each step's `start_ms` and `end_ms` from the pass start. A
+  fan-out step spans its items. A step that did not run has nulls.
+- `critical_path`: the steps from the pass start to `score`, each launched when
+  the one before it settled. `ms` runs until the next step launched, so it
+  includes queueing and retries, and `share` is its part of `pass_wall_ms`. A
+  fan-out step names the `item` the pass waited for.
+
+Homeboy reports a step's finish, and a retried step's first launch, only while it
+keeps the step's job
+([homeboy#20970](https://github.com/Extra-Chill/homeboy/issues/20970)). Without
+them `end_ms` or `start_ms` is null. The path uses the reported launches; to pick
+which of several needs settled last it compares finishes, or launch plus reported
+run time where a finish is missing. If that cannot decide, `critical_path` is null.
+
+`lab/import-loop/progress.mjs --runs <runs dir> [--sites a,b] [--passes <n>] [--json]`
+reports the trend per site over its last passes (default 5): wall time, capture
+and import seconds per route, and the three longest critical-path steps. For a
+pass scored before these fields existed, it reads Homeboy's run record.
 
 ## Loop health
 
