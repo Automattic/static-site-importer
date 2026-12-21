@@ -710,6 +710,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$state['source_ids'] = array();
 		self::mark_native_archive_routes( $state );
 		self::plan_synthetic_hierarchy_parents( $state );
+		self::serve_core_suffixed_page_slugs( $state['resolved']['pages'] );
 		foreach ( $state['resolved']['pages'] as &$page ) {
 			// Blocks Engine proves a source body that renders nothing with
 			// empty_source_body; that page keeps its empty content.
@@ -1221,6 +1222,24 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		}
 		unset( $page );
 		self::flatten_skipped_synthetic_descendants( $state['resolved']['pages'] );
+	}
+
+	/**
+	 * Core's wp_unique_post_slug() suffixes a page slug that pagination rewrites
+	 * would capture (`1031`, `page2`), so `/1031/` would persist as `/1031-2/`.
+	 * Keep core's slug and serve the page at its exact source route instead.
+	 *
+	 * @param array<int,array<string,mixed>> $pages Resolved plan pages.
+	 */
+	private static function serve_core_suffixed_page_slugs( array &$pages ): void {
+		global $wp_rewrite;
+		$pagination_base = (string) ( $wp_rewrite->pagination_base ?? 'page' );
+		foreach ( $pages as &$page ) {
+			if ( 'page' === ( $page['post_type'] ?? 'page' ) && empty( $page['synthetic'] ) && empty( $page['entrypoint'] ) && 1 === preg_match( '@^(' . preg_quote( $pagination_base, '@' ) . ')?\d+$@', (string) ( $page['slug'] ?? '' ) ) ) {
+				$page['serve_source_route'] = true;
+			}
+		}
+		unset( $page );
 	}
 
 	/** Detach captured descendants from skipped parents; their exact source routes serve them. */

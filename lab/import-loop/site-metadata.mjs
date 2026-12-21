@@ -228,13 +228,18 @@ const decodeSlug = (slug) => { try { return decodeURIComponent(slug); } catch { 
 // When another imported page already holds its slug at the top level,
 // WordPress allows that slug only once, so core's numeric suffix is expected:
 // the route is still served, and no other parent exists to separate them.
+// WordPress also suffixes every page slug its pagination rewrites would
+// capture (`1031`, `page2`: wp_unique_post_slug()); SSI serves such a page at
+// its exact source route instead (#3990).
 const siblingSuffixed = (page, post, slug, desired, snapshot, route) => {
   const name = decodeSlug(post.post_name), base = `${decodeSlug(slug)}-`;
   const suffixed = name.startsWith(base) && /^\d+$/.test(name.slice(base.length));
   let served = false;
   try { served = new URL(post.permalink).pathname === route; } catch { /* no permalink measured */ }
+  if (!suffixed || !served) return false;
+  if ((page.post_type || 'page') === 'page' && /^(page)?\d+$/.test(decodeSlug(slug))) return true;
   const holder = (desired || []).some((other) => other !== page && decodeSlug(snapshot.posts?.[other.materialized_post_id]?.post_name ?? '') === decodeSlug(slug));
-  return suffixed && served && route.split('/').filter(Boolean).length > 1 && holder;
+  return route.split('/').filter(Boolean).length > 1 && holder;
 };
 
 // Each captured route's page against the plan's title and slug. `desired` is
