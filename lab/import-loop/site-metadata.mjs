@@ -147,8 +147,10 @@ export const expectedSiteTitle = (captureRoot, receipt) => {
   if (!title) return { title: '', source: null };
   const counts = new Map();
   let routes = 0;
-  for (const file of htmlFiles(path.join(captureRoot, receipt.websiteRoot || 'website'))) {
-    const edges = titleEdges(documentTitle(fs.readFileSync(file, 'utf8')));
+  // A route repeating a title already counted adds no evidence (SSI #3579).
+  const titles = new Set(htmlFiles(path.join(captureRoot, receipt.websiteRoot || 'website')).map((file) => documentTitle(fs.readFileSync(file, 'utf8'))));
+  for (const routeTitle of titles) {
+    const edges = titleEdges(routeTitle);
     if (!edges.length) continue;
     routes++;
     for (const segment of new Set(edges)) counts.set(segment, (counts.get(segment) || 0) + 1);

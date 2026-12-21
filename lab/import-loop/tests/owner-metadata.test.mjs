@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expectedSiteTitle, mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
+import { expectedSiteTitle, expectedTagline, mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
 
 // A real import, reduced: the lovable-apex capture's entrypoint and four of its
 // routes, the import report's desired pages and the site plan's pages for
@@ -92,4 +92,18 @@ test('owner metadata: a nested JSON-LD publisher does not name the site', () => 
   assert.deepEqual(expectedSiteTitle(capture, { entrypoint: 'index.html' }), { title: 'TrendKatha', source: 'front_page_title' });
   fs.writeFileSync(path.join(capture, 'index.html'), `<title>Post</title>${ld({ '@graph': [{ '@type': 'WebSite', name: 'TrendKatha' }] })}`);
   assert.equal(expectedSiteTitle(capture, { entrypoint: 'index.html' }).title, 'TrendKatha');
+});
+
+// Two routes repeating one title are one piece of evidence, as SSI counts
+// them (#3579): the brand edge stays the only majority segment.
+test('owner metadata: routes repeating one title add no title evidence', () => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
+  fs.mkdirSync(path.join(capture, 'website/login'), { recursive: true });
+  fs.mkdirSync(path.join(capture, 'website/admin/login'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'website/index.html'), '<title>Acme — Read. Write. Share. | Example Co</title>');
+  fs.writeFileSync(path.join(capture, 'website/login/index.html'), '<title>Acme — Sign In</title>');
+  fs.writeFileSync(path.join(capture, 'website/admin/login/index.html'), '<title>Acme — Sign In</title>');
+  const receipt = { entrypoint: 'website/index.html', websiteRoot: 'website' };
+  assert.deepEqual(expectedSiteTitle(capture, receipt), { title: 'Acme', source: 'majority_title_segment' });
+  assert.deepEqual(expectedTagline(fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8'), 'Acme'), { tagline: 'Read. Write. Share. | Example Co', source: 'front_page_title' });
 });
