@@ -217,6 +217,7 @@
           "tests/smoke-form-submit-box.php",
           "tests/smoke-form-submit-font-line-height.php",
           "tests/smoke-form-hidden-controls.php",
+          "tests/smoke-form-input-default-values.php",
           "tests/smoke-form-accepted-provider-loss.php",
           "tests/smoke-form-submit-icon-sides.php",
           "tests/smoke-form-submit-colors.php",

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<style>
+.booking{display:flex;gap:12px}
+.booking label{display:block;font-size:12px}
+</style>
+</head>
+<body>
+<main>
+<form class="booking" aria-label="Book a stay">
+<div><label for="arrive">Arrive</label><input type="date" id="arrive" required></div>
+<div><label for="leave">Leave</label><input type="date" id="leave" value="2030-01-15"></div>
+<div><label for="guests">Guests</label><input type="number" id="guests" min="1" max="30" value="2" required></div>
+<div><label for="name">Name</label><input id="name" value="Guest name"></div>
+<div><label for="mail">Email</label><input type="email" id="mail" value="guest@example.com"></div>
+<div><label for="site">Website</label><input type="url" id="site" value="https://example.com/"></div>
+<div><label for="note">Message</label><textarea id="note"></textarea></div>
+<button type="submit">Check dates</button>
+</form>
+</main>
+</body>
+</html>
