@@ -67,6 +67,7 @@ for ( $p = 0; $p < $page_count; ++$p ) {
 $source_bytes = array_sum( array_map( static fn ( array $file ): int => strlen( (string) ( $file['content'] ?? '' ) ), $files ) );
 
 $GLOBALS['ssi_harness_filters']['static_site_importer_direct_artifact_run_policy'][] = static function ( array $policy ): array {
+	$policy['yield_after_prepare_shared']     = true;
 	$policy['yield_after_compose']            = true;
 	$policy['compile_in_process_pages']       = 4;
 	$policy['compile_batches_per_invocation'] = 1000;

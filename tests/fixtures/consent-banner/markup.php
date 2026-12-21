@@ -40,6 +40,13 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['colors']['link'] = $argv[2];
 	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact );
+} elseif ( 'kses' === ( $argv[1] ?? '' ) ) {
+	// Jetpack renders cookie_consent_template through KSES, which filters style attributes with safecss_filter_attr().
+	$fact = $args['consent_banner'];
+	$fact['colors'] = array( 'background' => 'rgb(26, 31, 36)', 'text' => 'rgba(255, 252, 248, 0.78)', 'button_background' => 'rgb(196, 92, 38)', 'button_text' => 'rgb(26, 31, 36)' );
+	$fact['presentation']['button']['border_color'] = 'rgb(196, 92, 38)';
+	$markup = Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact );
+	echo $markup . "\n---\n" . preg_replace_callback( '/ style="([^"]*)"/', static fn( $m ) => ' style="' . safecss_filter_attr( html_entity_decode( $m[1] ) ) . '"', $markup );
 } elseif ( 'legacy-markup' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	foreach ( array( 'border_width', 'border_style', 'border_color' ) as $key ) {
@@ -61,6 +68,15 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	$fact['position'] = 'center';
 	unset( $fact['presentation']['edge_offset'] );
 	$fact['presentation']['layout'] = array( array( 'direction' => 'column', 'align_items' => 'center', 'border_radius' => '40px', 'span' => 'inset', 'inline' => 'center' ) );
+	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
+} elseif ( 'centered-inset' === ( $argv[1] ?? '' ) ) {
+	// A centred panel inset by equal side gaps (`left:20px; right:20px`, 12px at or below 900px) whose width follows the viewport, then a fixed-width centred card.
+	$fact = $args['consent_banner'];
+	$fact['presentation']['layout'] = array(
+		array( 'max_width' => 900, 'direction' => 'column', 'span' => 'inset', 'inline' => 'center', 'inline_offset' => 12 ),
+		array( 'min_width' => 901, 'max_width' => 1199, 'direction' => 'row', 'span' => 'inset', 'inline' => 'center', 'inline_offset' => 20 ),
+		array( 'min_width' => 1200, 'direction' => 'row', 'span' => 'inset', 'inline' => 'center', 'width' => 1100, 'inline_offset' => 50 ),
+	);
 	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'css' === ( $argv[1] ?? '' ) ) {
 	echo Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $args['consent_banner'] );

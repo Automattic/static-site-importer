@@ -14,8 +14,9 @@ import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
+import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from './canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -31,6 +32,21 @@ const visible = (locator) => locator.filter({ visible: true });
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
 const SAVED_IMAGE_PROBES = 5;
+
+// A point of an image block that the block itself receives, relative to its
+// box, or null when other blocks cover all of it. A source can lay a badge or
+// caption over the middle of a picture; an owner clicks the uncovered part,
+// so the probe does too instead of always clicking the centre. Runs in the
+// editor canvas; the block must be scrolled into view.
+export function uncoveredPoint(figure) {
+  const box = figure.getBoundingClientRect();
+  const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
+  for (const [fx, fy] of spots) {
+    const hit = figure.ownerDocument.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
+    if (hit && figure.contains(hit)) return { x: box.width * fx, y: box.height * fy };
+  }
+  return null;
+}
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 
@@ -83,7 +99,7 @@ export async function templateDocumentBlocks() {
   return all;
 }
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError } = {}) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -97,6 +113,15 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
   wp('user', 'meta', 'update', user, 'locale', 'en_US');
+  // The first editor load on a fresh import creates the user's global styles
+  // post. Saving a post makes WordPress (7.2+) flush its rewrite rules under
+  // the site locale (WP_Rewrite::get_random_base); for this user, whose locale
+  // differs, the switch re-registers the core post types and drops editor
+  // support a theme added on `init`, such as `default-mode: template-locked`
+  // for pages. The page whose editor request created the post then opened in
+  // `post-only`, title field shown, and only on that one load (#3843). Create
+  // the post before any editor opens.
+  wp('eval', 'WP_Theme_JSON_Resolver::get_user_global_styles_post_id();', `--user=${user}`);
   const pages = JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json'));
 
   const browser = await chromium.launch();
@@ -124,6 +149,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       }
       throw error;
     }
+    if (themeOnlyRoutes) return await themeChecks(page, wpUrl, themeOnlyRoutes, report, captureRoot, site, sourceRoutes);
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
@@ -187,10 +213,13 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
       await check('editor_canvas_parity', async () => {
-        // Editor-ready precedes the template parts around the post: wait for
-        // each to have its blocks and drop its loading spinner, so the canvas
-        // is sampled as an editor sees it. A part that never loads is sampled
-        // as it stands and reports its own mismatch.
+        // Editor-ready precedes the rendering mode the editor opens in and
+        // the template parts around the post: wait for the mode (the post
+        // title field shows only in `post-only` mode, #3843), then for each
+        // part to have its blocks and drop its loading spinner, so the canvas
+        // is sampled as an editor sees it. A mode or part that never settles
+        // is sampled as it stands and reports its own mismatch.
+        await page.waitForFunction(renderingModeSettled, null, { timeout: 30_000 }).catch(() => {});
         await page.waitForFunction(templatePartsRendered, null, { timeout: 30_000 }).catch(() => {});
         await frame.locator('[data-type="core/template-part"] .components-spinner').first().waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
         const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -253,7 +282,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const image = images.nth(index);
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
-              await image.click();
+              await image.scrollIntoViewIfNeeded();
+              const point = await image.evaluate(uncoveredPoint);
+              await image.click(point ? { position: point } : {});
               await page.getByRole('button', { name: /replace/i }).first().click();
               await page.getByRole('menuitem', { name: /media library/i }).click();
               const dialog = page.getByRole('dialog');
@@ -274,7 +305,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const front = await browser.newPage();
               try {
                 await loadFront(front, url);
-                const paths = await front.locator('img').evaluateAll((list) => list.map((i) => new URL(i.src).pathname));
+                const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
                 if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
               } finally { await front.close(); }
             }, imageSubject(wpUrl, identity, index));
@@ -369,15 +400,30 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       }
       return { id: ID, route, blocks, duplicates, templateBlocks };
     };
-    let next = 0;
+    let next = 0, stop = false;
     const tab = async () => {
       const own = await context.newPage();
-      own.setDefaultTimeout(10_000);
-      try { while (next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); } } finally { await own.close(); }
+      try {
+        own.setDefaultTimeout(10_000);
+        while (!stop && next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); }
+      } finally { await own.close(); }
     };
-    await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
-    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site, sourceRoutes); }
-    catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
+    // Let every tab finish restoring its edits before another check uses the site.
+    const tabs = await Promise.allSettled(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, () => tab().catch((error) => {
+      stop = true;
+      throw error;
+    })));
+    const failed = tabs.find((tab) => tab.status === 'rejected');
+    if (failed) throw failed.reason;
+    const themeRoutes = result.map((p) => p.route);
+    const themeFindings = [];
+    try {
+      await themeChecks(page, wpUrl, themeRoutes, (finding) => themeFindings.push(finding), captureRoot, site, sourceRoutes);
+      for (const finding of themeFindings) report(finding);
+    } catch (error) {
+      if (onThemeError) onThemeError(error, themeRoutes);
+      else report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) });
+    }
     return result;
   } finally {
     await browser.close();

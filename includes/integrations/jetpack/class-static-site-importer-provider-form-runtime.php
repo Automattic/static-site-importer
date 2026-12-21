@@ -101,6 +101,9 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * list is capped so one captured control cannot grow the saved markup
 	 * without bound.
 	 *
+	 * An empty icon-font element (see icon_glyph_markup()) is admitted as is:
+	 * it carries only class tokens, and its class rules paint the glyph.
+	 *
 	 * @param mixed $parts Candidate list of SVG markup strings.
 	 * @return array<int,string>
 	 */
@@ -110,7 +113,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		}
 		$valid = array();
 		foreach ( $parts as $part ) {
-			$clean = is_string( $part ) && '' !== trim( $part ) && strlen( $part ) <= 12288 ? self::sanitized_inline_svg( $part ) : null;
+			$clean = is_string( $part ) && '' !== trim( $part ) && strlen( $part ) <= 12288 ? ( self::is_icon_glyph_markup( $part ) ? $part : self::sanitized_inline_svg( $part ) ) : null;
 			if ( null === $clean ) {
 				continue;
 			}
@@ -123,6 +126,33 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	}
 
 
+
+	/**
+	 * Saved markup for an empty icon-font element (`<i class="fa-solid
+	 * fa-paper-plane">`) the source places beside a button caption. Only the
+	 * tag (`i` or `span`) and plain class tokens survive; anything else is
+	 * refused.
+	 *
+	 * @param mixed $tag     Source tag name.
+	 * @param mixed $classes Source class list.
+	 * @return string|null
+	 */
+	public static function icon_glyph_markup( mixed $tag, mixed $classes ): ?string {
+		if ( ! in_array( $tag, array( 'i', 'span' ), true ) || ! is_string( $classes ) ) {
+			return null;
+		}
+		$tokens = preg_split( '/\s+/', trim( $classes ), -1, PREG_SPLIT_NO_EMPTY );
+		if ( empty( $tokens ) || count( $tokens ) > 16 ) {
+			return null;
+		}
+		$markup = '<' . $tag . ' class="' . implode( ' ', $tokens ) . '" aria-hidden="true"></' . $tag . '>';
+		return self::is_icon_glyph_markup( $markup ) ? $markup : null;
+	}
+
+	/** Whether markup is exactly one empty, class-only icon-font element. */
+	private static function is_icon_glyph_markup( string $markup ): bool {
+		return 1 === preg_match( '#^<(i|span) class="[A-Za-z0-9_:./-]{1,64}(?: [A-Za-z0-9_:./-]{1,64}){0,15}" aria-hidden="true"></\1>$#D', $markup );
+	}
 
 	/** Register inert-unless-marked provider projection hooks. */
 	public static function register(): void {

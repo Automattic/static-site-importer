@@ -2,8 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { acceptanceCells, evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
 import { wordpressVersion } from './studio.mjs';
+import { completedRun } from './performance.mjs';
+import { stageReplayRun } from './performance-replay.mjs';
 
 export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`; }
+
+const candidateTree = [
+  'index="$scratch/index"; cp "$(git rev-parse --git-path index)" "$index"; GIT_INDEX_FILE="$index" git add -A || exit 1',
+  // A staged merge (MERGE_HEAD, e.g. trunk merged to resolve a conflict) ships as a merge.
+  'parents=(-p HEAD); merge_head=$(git rev-parse --git-path MERGE_HEAD); if [ -f "$merge_head" ]; then while read -r merged; do parents+=(-p "$merged"); done < "$merge_head"; fi',
+  'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
+];
 
 // Cook promotes only when, where the predicates run this repository's code,
 // the defect is gone from every acceptance cell; CI runs the repository's own
@@ -63,6 +72,50 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     return fs.existsSync(dir) ? dir : null;
   }
 
+  function performanceGate(item, repo, target) {
+    const checkpoint = result.site && completedRun(result.site);
+    if (!checkpoint) throw new Error('No completed import to replay');
+    const dir = path.resolve(args.work, `${item.signature}.replay`);
+    const run = path.join(dir, 'run');
+    fs.rmSync(dir, { recursive: true, force: true });
+    stageReplayRun(checkpoint.dir, run, target);
+    fs.writeFileSync(path.join(dir, 'target.json'), JSON.stringify(target));
+    const gate = path.join(args.work, `${item.signature}.performance.sh`);
+    const importer = repo.candidate.slot === 'importer';
+    if (target.mode === 'page' && !fs.existsSync(path.join(trunkTransformer, 'php-transformer/tools/benchmarks/compile-page-steps.php'))) {
+      throw new Error('Measured engine does not include the page benchmark');
+    }
+    fs.writeFileSync(gate, [
+      '#!/usr/bin/env bash',
+      'set -eo pipefail',
+      'tools="${IMPORT_LOOP_TOOLS:?}/lab/import-loop"; scratch=$(mktemp -d)',
+      `trap 'chmod -R u+w "$scratch"; rm -rf "$scratch"' EXIT`,
+      ...(target.mode === 'compose' ? [
+        `export IMPORT_LOOP_WP_VERSION=${quote(reimport.wordpress || wordpressVersion())}`,
+        'if [ -z "${IMPORT_LOOP_STUDIO:-}" ]; then cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli"; chmod -R u+w "$scratch/studio-cli"; export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"; fi',
+      ] : []),
+      ...candidateTree,
+      `IMPORT_LOOP_MERGED_TREE_FILE="$scratch/merged-tree" bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')}`,
+      `if git diff --quiet ${quote(bases[item.repo])} "$(<"$scratch/merged-tree")" -- ${repo.candidate.paths.map(quote).join(' ')}; then export IMPORT_LOOP_UNCHANGED=1; else export IMPORT_LOOP_UNCHANGED=0; fi`,
+      'base="$IMPORT_LOOP_TRANSFORMER/php-transformer"',
+      `${importer ? 'SSI_CANDIDATE="$scratch/merged" ' : ''}SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/performance-replay.sh" "$IMPORT_LOOP_REPLAY/target.json" "$IMPORT_LOOP_REPLAY/run" "$base" ${importer ? '"$base"' : `"$scratch/merged/${repo.candidate.paths[0]}"`}`,
+    ].join('\n') + '\n');
+    const inputs = [
+      { id: 'performance-gate', source: gate, env: 'IMPORT_LOOP_GATE' },
+      { id: 'import-loop-tools', source: gateTools, env: 'IMPORT_LOOP_TOOLS' },
+      { id: 'retained-replay', source: dir, env: 'IMPORT_LOOP_REPLAY' },
+      { id: 'ssi-zip', source: reimport.ssi_zip, env: 'IMPORT_LOOP_SSI_ZIP' },
+      { id: 'transformer', source: trunkTransformer, env: 'IMPORT_LOOP_TRANSFORMER' },
+      ...(target.mode === 'compose' ? [{ id: 'studio-cli', source: studioInstall, env: 'IMPORT_LOOP_STUDIO_CLI' }] : []),
+    ];
+    return {
+      // Recompose can be quiet for minutes. Keep Cook's no-output watchdog alive.
+      acceptance: 'bash "$IMPORT_LOOP_GATE" & gate=$!; (while kill -0 "$gate" 2>/dev/null; do sleep 60 >/dev/null 2>&1; kill -0 "$gate" 2>/dev/null && echo "import-loop-performance: replay running"; done) & heartbeat=$!; status=0; wait "$gate" || status=$?; kill "$heartbeat" 2>/dev/null || true; exit "$status"',
+      gate_inputs: inputs.map(JSON.stringify),
+      provider_evidence: inputs.filter(({ id }) => id !== 'studio-cli').map(({ id, source }) => JSON.stringify({ id, source: evidenceFile(source, id === 'retained-replay' ? `${id}-${item.signature}` : id) })),
+    };
+  }
+
   function acceptanceGate(item, repo) {
     const gate = path.join(args.work, `${item.signature}.accept.sh`);
     const checked = repo.candidate && item.cells.length;
@@ -104,10 +157,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       // private index) merged onto the pass's trunk, against that trunk's
       // evaluation (IMPORT_LOOP_BASE), measured once by the pass.
       ...(checked ? [
-        'index="$scratch/index"; cp "$(git rev-parse --git-path index)" "$index"; GIT_INDEX_FILE="$index" git add -A || exit 1',
-        // A staged merge (MERGE_HEAD, e.g. trunk merged to resolve a conflict) ships as a merge.
-        'parents=(-p HEAD); while read -r merged; do parents+=(-p "$merged"); done < <(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null)',
-        'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
+        ...candidateTree,
         // A candidate that ships the pass's trunk unchanged (Cook's repro check of
         // its base) is the import the pass already evaluated (IMPORT_LOOP_BASE):
         // acceptance compares it with itself and cannot pass. That verdict needs
@@ -164,5 +214,5 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       pixel_evidence: evidence.some((e) => e.id === 'pixel-evidence'),
     };
   }
-  return { stageTools, acceptanceGate };
+  return { stageTools, acceptanceGate, performanceGate };
 }

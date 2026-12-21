@@ -189,6 +189,12 @@ First-pass regressions and measurement gaps trigger one paired `check-scope` run
 
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
+### Bounded performance replays
+
+Triage gives performance Cooks a frozen target and a checkpoint bundle from the measured import (`retain_replay: true`). `page_compile` compiles only the heaviest page's prepared plan against retained shared state, using the measured Blocks Engine revision's `compile-page-steps.php` driver. `compose_step` runs `wp static-site-importer recompose` in two disposable Studio sites and compares the named step, not the whole command. Compose-dominant `import_wall` compares composition time with the rest of the recorded import time held fixed. Compose peak memory uses the same replay. Other phase peaks still use the existing acceptance path: a compile-worker or batch peak is not evidence of a single page's peak.
+
+The gate starts base and candidate together. It requires matching output hashes and a candidate that crosses the budget or meets the frozen relative target (candidate/base at most 0.80 by default). A finding may specify `replay_ratio` or an exact hash-pair exception in `replay_output_change` (`reason`, `base`, `candidate`). Missing retained inputs block dispatch for a replayable finding rather than starting a full-site re-import in Cook. Confirm still re-imports the whole capture to check the fix in context.
+
 ## 9. Open a pull request
 
 Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
@@ -684,7 +690,7 @@ Inputs:
 | `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and can re-import the base too, so it needs about twice the site's import time plus measurement. At 5400, alephexperts (57-minute re-import under Cook load) timed out as `gate_environment_unavailable`. |
 | `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
 
-Capture and import retry failures, not budget overruns. On an overrun, the step ends its process group and writes `step_budget_exceeded` with the phase, elapsed time and budget. The pass skips downstream measurement and does not start another pass; the supervisor reports the stop instead of relaunching it. The scoreboard's `phase_timing` records the last completed attempt's elapsed seconds and exported route count for each phase, with `seconds_per_route` for a fresh capture or successful import. Reusing the frozen capture is not a capture speed sample. Use those observations to set the inputs for the site; the workflow does not change budgets automatically. The chain's overall deadline still applies.
+Capture and import retry failures, not budget overruns. On an overrun, the step ends its process group and writes `step_budget_exceeded` with the phase, elapsed time and budget. The pass skips downstream measurement and does not start another pass; the supervisor reports the stop instead of relaunching it. The scoreboard's `phase_timing` records the last completed attempt's elapsed seconds and exported route count for each phase, with `seconds_per_route` for a fresh capture or successful import. Reusing the frozen capture is not a capture speed sample. Those observations also size the next pass. Each phase's budget is the greatest of three values: its minimum, the route count times its rate, and 1.5 times the slowest of the site's last three observations per route, multiplied by this pass's route count. The site's earlier chains (`<site>-s<N>`) count as history, and an overrun counts as at least its elapsed time. So a site that grows or slows down raises its own budget on the next pass instead of waiting for an operator. The step log and the timing or overrun record name the basis (`minimum`, `rate` or `history`). The chain's overall deadline still applies.
 
 `run.sh` (below) fills required inputs except the model and forwards overrides such as `--input import_budget=7h`. To call Homeboy directly, from the repository root (the host needs an authenticated `gh`, `npm`, PHP, Node and this repository's `npm ci` with Playwright Chromium; `tools.sh` installs Studio):
 
@@ -1031,12 +1037,20 @@ page. A result whose rows are all WooCommerce-assigned pages (`status:
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
+A check that throws while measuring gets one isolated retry after the other checks finish.
+Only the final attempt determines the findings and coverage. Retried findings carry both
+`attempts`, and `check_attempts` in `findings.json` and the scoreboard keeps the history
+by check even when the retry leaves no finding. Browser installation failures still stop
+measurement. The authoring probe buffers PHP output so a warning can be reported as
+JSON evidence without invalidating the response.
+
 Cook's repro gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. The repro gate must fail on the unchanged base, where
 the target is still unmeasured or its measurement is unchanged, and pass on
 the candidate. Cook's gate first runs Static Site Importer's
 `contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
-on the candidate. They do not re-import the site under repair. They also
+on the candidate. Target measurement uses the same isolated retry as evaluation.
+They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
 tools. An unmeasured target must become measured or structurally inapplicable.

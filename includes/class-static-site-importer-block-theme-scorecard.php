@@ -459,6 +459,16 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				}
 			}
 		}
+		// A route's content renders where its template places post-content.
+		// Inside the template's `main` or sectioning content, a header or
+		// footer the content carries is that section's, not the site shell.
+		$sectioned = array();
+		foreach ( $routes as $key => $route ) {
+			$served = self::served_template( $route, $template_blocks, $context );
+			if ( null !== $served && self::sectioned_content_slot( $template_blocks[ $served ] ) ) {
+				$sectioned[ $key ] = true;
+			}
+		}
 		// Retention diagnostics can have empty provenance sources (incomplete
 		// clusters), so confirm repeated page-owned landmarks in the route blocks.
 		$retained = array();
@@ -468,10 +478,11 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 			$carriers = array();
 			foreach ( $route_blocks as $key => $blocks ) {
-				foreach ( self::flatten( $blocks ) as $block ) {
-					$tag  = $block['attrs']['tagName'] ?? '';
-					$area = 'nav' === $tag ? 'header' : $tag;
-					if ( in_array( $area, array( 'header', 'footer' ), true ) && ( ! isset( $diagnostic['area'] ) || $area === $diagnostic['area'] ) ) {
+				if ( isset( $sectioned[ $key ] ) ) {
+					continue;
+				}
+				foreach ( self::shell_carriers( $blocks ) as $area ) {
+					if ( ! isset( $diagnostic['area'] ) || $area === $diagnostic['area'] ) {
 						$carriers[ $area ][ (string) ( $routes[ $key ]['route'] ?? $key ) ] = true;
 					}
 				}
@@ -495,6 +506,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$landmarks  = array();
 		$unrendered = array();
 		foreach ( $route_blocks as $key => $blocks ) {
+			if ( isset( $sectioned[ $key ] ) ) {
+				continue;
+			}
 			$path  = (string) ( $routes[ $key ]['route'] ?? $key );
 			$known = array();
 			foreach ( $routes[ $key ]['unrendered_landmarks'] ?? array() as $landmark ) {
@@ -610,6 +624,95 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		return $exempt;
+	}
+
+	/** Tags whose header or footer belongs to that section, not the site. */
+	private const SECTIONING_TAGS = array( 'article', 'section', 'aside', 'main', 'nav' );
+
+	/**
+	 * The theme template WordPress renders a route with: the static front
+	 * page's `front-page`, then the route's assigned template, its
+	 * `page-{slug}` / `single-{type}-{slug}` template, and the generic
+	 * fallbacks. Null when the theme has none of them.
+	 *
+	 * @param array<string,mixed>                    $route           Imported route.
+	 * @param array<string,array<int,array<mixed>>>  $template_blocks Parsed templates by slug.
+	 * @param array<string,mixed>                    $context         Scorecard context.
+	 */
+	private static function served_template( array $route, array $template_blocks, array $context ): ?string {
+		$type  = (string) ( $route['post_type'] ?? 'page' );
+		$slug  = (string) ( $route['slug'] ?? '' );
+		$page  = 'page' === $type;
+		$front = false;
+		foreach ( $context['site_plan']['pages'] ?? array() as $planned ) {
+			if ( $page && '' !== $slug && '/' === self::route_key( (string) ( $planned['route'] ?? '' ) ) && (string) ( $planned['slug'] ?? '' ) === $slug ) {
+				$front = true;
+			}
+		}
+		$candidates = array_merge(
+			$front ? array( 'front-page' ) : array(),
+			array( (string) ( $route['template'] ?? '' ) ),
+			'' !== $slug ? array( $page ? 'page-' . $slug : 'single-' . $type . '-' . $slug ) : array(),
+			$page ? array( 'page' ) : array( 'single-' . $type, 'single' ),
+			array( 'singular', 'index' )
+		);
+		foreach ( $candidates as $candidate ) {
+			if ( '' !== $candidate && isset( $template_blocks[ $candidate ] ) ) {
+				return $candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether a template renders post-content inside `main` or sectioning
+	 * content.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks  Parsed blocks.
+	 * @param bool                           $inside  Whether an ancestor is sectioning.
+	 */
+	private static function sectioned_content_slot( array $blocks, bool $inside = false ): bool {
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				continue;
+			}
+			if ( 'core/post-content' === $block['blockName'] ) {
+				if ( $inside ) {
+					return true;
+				}
+				continue;
+			}
+			$sectioning = in_array( (string) ( $block['attrs']['tagName'] ?? '' ), self::SECTIONING_TAGS, true );
+			if ( self::sectioned_content_slot( $block['innerBlocks'] ?? array(), $inside || $sectioning ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Shell areas a route's content carries as page-owned landmarks: header,
+	 * footer and navigation blocks outside `article`, `section`, `aside` and
+	 * `main`. Navigation counts toward the header area.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @return list<string>
+	 */
+	private static function shell_carriers( array $blocks ): array {
+		$areas = array();
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				continue;
+			}
+			$tag = (string) ( $block['attrs']['tagName'] ?? '' );
+			if ( in_array( $tag, array( 'header', 'footer', 'nav' ), true ) ) {
+				$areas[ 'nav' === $tag ? 'header' : $tag ] = true;
+			}
+			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main' ), true ) ) {
+				$areas += array_fill_keys( self::shell_carriers( $block['innerBlocks'] ?? array() ), true );
+			}
+		}
+		return array_keys( $areas );
 	}
 
 	/**

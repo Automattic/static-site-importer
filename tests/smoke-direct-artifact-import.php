@@ -446,6 +446,19 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 $frozen = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
 $assert( ! empty( $frozen['success'] ) && ! empty( $frozen['continuation'] ) && 'artifact_frozen' === ( $frozen['continuation_reason'] ?? '' ) && 0 === ( $frozen['artifact_run']['progress']['prepared_count'] ?? -1 ), 'large direct artifacts must yield after durable freezing so source request memory can unwind before compilation' );
 array_pop( $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] );
+// A fresh-runtime host (the CLI policy) yields once the shared plan is durable: page
+// preparation starts in a new runtime instead of on top of the source artifact and
+// the plan shared preparation returned.
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'][] = 'static_site_importer_cli_direct_artifact_run_policy';
+$original_argv_zero = $_SERVER['argv'][0] ?? null;
+unset( $_SERVER['argv'][0] );
+$shared_prepared = Static_Site_Importer_Canonical_Import_Service::import( $resume( (string) $frozen['import_id'], 'plan' ) );
+if ( null !== $original_argv_zero ) {
+	$_SERVER['argv'][0] = $original_argv_zero;
+}
+array_pop( $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] );
+$shared_prepared_cache = ( new ReflectionProperty( Static_Site_Importer_Direct_Artifact_Import::class, 'checkpoint_read_cache' ) )->getValue();
+$assert( ! empty( $shared_prepared['success'] ) && 'shared_prepared' === ( $shared_prepared['continuation_reason'] ?? '' ) && 'preparing_pages' === ( $shared_prepared['artifact_run']['phase'] ?? '' ) && 0 === ( $shared_prepared['artifact_run']['progress']['prepared_count'] ?? -1 ) && array() === $shared_prepared_cache && 0 === $GLOBALS['ssi_direct_mutations'], 'a fresh-runtime host must yield once the shared plan is durable, before preparing pages and without retaining the artifact or shared plan' );
 $frozen_resumed = Static_Site_Importer_Canonical_Import_Service::import( $resume( (string) $frozen['import_id'], 'plan' ) );
 $assert( ! empty( $frozen_resumed['success'] ) && ! empty( $frozen_resumed['continuation'] ) && 3 === ( $frozen_resumed['artifact_run']['progress']['prepared_count'] ?? 0 ) && 1 === ( $frozen_resumed['artifact_run']['progress']['receipt_count'] ?? 0 ), 'source-free resume must hydrate the immutable artifact once, prepare every page in one pass, and compile only its bounded receipt batch' );
 $frozen_terminal = $frozen_resumed;

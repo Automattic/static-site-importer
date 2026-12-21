@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered } from '../canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from '../canvas-parity.mjs';
 
 const el = (text, tag = 'P', color = 'rgb(0, 0, 0)') => ({ text, tag, color, font: 'Inter' });
 
@@ -39,6 +39,88 @@ test('template parts count as rendered only once each has blocks', () => {
     blocks.b.innerBlocks.push({});
     assert.equal(templatePartsRendered(), true);
   } finally { delete globalThis.window; }
+});
+
+// Issue #3843: at editor-ready the editor is still in `post-only` mode and
+// shows the post title field; a theme that declares `default-mode:
+// template-locked` for pages switches it to the template a moment later.
+const editorState = ({ mode, editor, preference, settings, forced }) => {
+  const state = { mode, postType: { supports: { editor } }, resolved: true, template: 'theme//page' };
+  globalThis.window = { wp: { data: { select: (store) => ({
+    'core/editor': { getRenderingMode: () => state.mode, getCurrentPostType: () => 'page', getEditorSettings: () => ({ defaultRenderingMode: settings, renderingMode: forced }), getCurrentTemplateId: () => (state.mode === 'template-locked' ? state.template : null) },
+    core: { getPostType: () => state.postType, getCurrentTheme: () => ({ stylesheet: 'theme' }), hasFinishedResolution: () => state.resolved },
+    'core/preferences': { get: () => (preference ? { theme: { page: preference } } : undefined) },
+  })[store] } } };
+  return state;
+};
+
+test('the canvas waits for the rendering mode the post type declares', () => {
+  try {
+    const state = editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }] });
+    assert.equal(renderingModeSettled(0), false);
+    state.mode = 'template-locked';
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+test('a post type with no declared mode settles in post-only mode', () => {
+  try {
+    editorState({ mode: 'post-only', editor: true });
+    assert.equal(renderingModeSettled(0), true);
+    editorState({ mode: 'post-only', editor: true, settings: 'template-locked' });
+    assert.equal(renderingModeSettled(0), false);
+    editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }], preference: 'post-only' });
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+// The editor opens in `settings.renderingMode` when set, ahead of every
+// default; expecting the default instead stalls the wait until its timeout.
+test('a rendering mode the editor settings force is the expected mode', () => {
+  try {
+    editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }], preference: 'template-locked', forced: 'post-only' });
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+// At editor-ready the post type can still be loading: with no entity, or one
+// without its `supports`, the expected mode falls back to `post-only`, the
+// mode the editor shows at that moment, and the title field was sampled.
+test('the mode is not decided until the post type and theme resolve', () => {
+  try {
+    const state = editorState({ mode: 'post-only', editor: [{ 'default-mode': 'template-locked' }] });
+    state.resolved = false;
+    state.postType = undefined;
+    assert.equal(renderingModeSettled(0), false);
+    state.postType = { supports: {} };
+    assert.equal(renderingModeSettled(0), false);
+    state.resolved = true;
+    state.postType = { supports: { editor: [{ 'default-mode': 'template-locked' }] } };
+    assert.equal(renderingModeSettled(0), false);
+    state.mode = 'template-locked';
+    state.template = null;
+    assert.equal(renderingModeSettled(0), false);
+    state.template = 'theme//page';
+    assert.equal(renderingModeSettled(0), true);
+  } finally { delete globalThis.window; }
+});
+
+test('the mode must hold for a quiet period', () => {
+  const now = Date.now;
+  try {
+    let t = 1000;
+    Date.now = () => t;
+    const state = editorState({ mode: 'template-locked', editor: [{ 'default-mode': 'template-locked' }] });
+    assert.equal(renderingModeSettled(), false);
+    t += 499;
+    assert.equal(renderingModeSettled(), false);
+    t += 1;
+    assert.equal(renderingModeSettled(), true);
+    state.mode = 'post-only';
+    assert.equal(renderingModeSettled(), false);
+    state.mode = 'template-locked';
+    assert.equal(renderingModeSettled(), false);
+  } finally { Date.now = now; delete globalThis.window; }
 });
 
 // Issue #3649: a `<label for>` the engine lowers to a core paragraph shows as
@@ -143,4 +225,35 @@ test('a boxless front-end paragraph around a link matches the boxed editor parag
   } finally {
     await browser.close();
   }
+});
+
+// Issue #3843, the front page of a fresh import: the first editor load creates
+// the user's global styles post, and saving a post flushes WordPress 7.2's
+// rewrite rules under the site locale. For the probe user, whose locale
+// differs, that switch re-registers the core post types and drops the
+// `default-mode: template-locked` a theme added on `init`, so the page whose
+// editor request created the post opened in `post-only` with its title field.
+// The editor checks create the post before any editor opens.
+test('the editor checks create the user global styles before any editor opens', async (t) => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { editorPages } = await import('../editor.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'editor-warm-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'wp.log');
+  const cli = join(root, 'wp.mjs');
+  // A WP-CLI that records each command and answers the ones editorPages parses.
+  writeFileSync(cli, `import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(3);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'user' && args[1] === 'list') process.stdout.write('admin');
+if (args[0] === 'post' && args[1] === 'list') process.stdout.write('[]');
+`);
+  // No site answers: the login fails once the browser opens.
+  await editorPages('http://127.0.0.1:9', '/srv/site', `node ${cli}`).catch(() => {});
+  const commands = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const warm = commands.findIndex(([command, code]) => command === 'eval' && /WP_Theme_JSON_Resolver::get_user_global_styles_post_id\(\)/.test(code));
+  assert.notEqual(warm, -1, `no global styles warm-up in ${JSON.stringify(commands)}`);
+  assert.ok(commands[warm].includes('--user=admin'), 'the post is created as the probe user, who may assign its theme term');
 });

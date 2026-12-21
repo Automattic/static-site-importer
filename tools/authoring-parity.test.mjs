@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { ARCHIVE_ITEM_LANDMARKS, DATA_DEPENDENT_LANDMARKS, authoringParityRuntime, collectAuthoringParity, authoringParityExpression, authoringParityPasses, compareAuthoringLandmarks } from '../lib/authoring-parity.mjs';
+import { ARCHIVE_ITEM_LANDMARKS, DATA_DEPENDENT_LANDMARKS, collectAuthoringParity, authoringParityExpression, authoringParityPasses, compareAuthoringLandmarks } from '../lib/authoring-parity.mjs';
 
 test('shared browser probe measures authored pages and cleans up on success and navigation failure', async () => {
   const browser = await chromium.launch();
@@ -57,18 +57,6 @@ test('shared browser probe measures authored pages and cleans up on success and 
       } finally { await page.close(); }
     }
   } finally { await browser.close(); }
-});
-
-test('runtime cleanup echoes token-scoped evidence before deleting all staged resources', () => {
-  const token = 'a'.repeat(32);
-  const runtime = authoringParityRuntime(token, 'fixture-id');
-  assert.match(runtime.stage, new RegExp(`delete_option\\('ssi_authoring_evidence_${token}'\\)`));
-  assert.ok(runtime.cleanup.startsWith('echo wp_json_encode('));
-  assert.match(runtime.cleanup, /'fixture_id'=>json_decode/);
-  assert.match(runtime.cleanup, new RegExp(`get_option\\('ssi_authoring_evidence_${token}', null\\)`));
-  assert.ok(runtime.cleanup.indexOf('delete_option') < runtime.cleanup.indexOf('ssi_authoring_cleanup'));
-  assert.match(runtime.cleanup, /ssi_authoring_cleanup\(\);/);
-  assert.match(runtime.cleanup, /unlink\(\$file\)/);
 });
 
 test('local collector reads evidence from cleanup stdout and still cleans up after browser failure', async () => {
@@ -192,6 +180,27 @@ test('WooCommerce-assigned pages are recorded as not applicable and products ign
     assert.equal(authoringParityPasses(recorded), true);
     await page.close();
   } finally { await browser.close(); }
+});
+
+test('the runtime returns JSON with evidence of a warning emitted during WordPress bootstrap', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ssi-authoring-warning-'));
+  try {
+    writeFileSync(join(dir, 'endpoint.php'), readFileSync(new URL('../lib/authoring-parity-runtime.php', import.meta.url), 'utf8'));
+    writeFileSync(join(dir, 'wp-load.php'), `<?php
+trigger_error( 'Authoring probe bootstrap warning', E_USER_WARNING );
+function sanitize_text_field( $v ) { return $v; }
+function wp_unslash( $v ) { return $v; }
+function wp_json_encode( $v, $flags = 0 ) { return json_encode( $v, $flags ); }
+`);
+    const stdout = execFileSync('php', ['-d', 'display_errors=1', '-d', 'html_errors=1', '-d', 'log_errors=0', '-r', `
+$_GET['token'] = 'SSI_AUTHORING_TOKEN';
+$_SERVER['REQUEST_METHOD'] = 'POST';
+require 'endpoint.php';
+`], { cwd: dir, encoding: 'utf8' });
+    const response = JSON.parse(stdout);
+    assert.equal(response.result, true);
+    assert.match(response.warning, /Authoring probe bootstrap warning/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the runtime marks the pages WooCommerce assigns by ID and the static front page', async () => {

@@ -28,7 +28,9 @@ if ( ! function_exists( 'sanitize_title' ) ) {
 	function sanitize_title( string $title ): string {
 		// Match WordPress's underscore preservation, dash collapsing and trimming.
 		$title = strtolower( strtr( $title, array( 'é' => 'e' ) ) );
-		$title = (string) preg_replace( '/[^a-z0-9_\-]+/', '-', $title );
+		// Like WordPress, keep characters it does not transliterate as percent-encoded octets.
+		$title = (string) preg_replace_callback( '/[\x80-\xff]+/', static fn( array $octets ): string => strtolower( rawurlencode( $octets[0] ) ), $title );
+		$title = (string) preg_replace( '/[^%a-z0-9_\-]+/', '-', $title );
 		return trim( (string) preg_replace( '/-+/', '-', $title ), '-' );
 	}
 }
@@ -232,6 +234,17 @@ foreach ( array(
 	$assert( $expected === $identity['block_namespace'], 'block-namespace-fallback-' . md5( $filtered ), (string) $identity['block_namespace'] );
 }
 unset( $GLOBALS['ssi_identity_filters'] );
+
+// Non-ASCII punctuation separates words like ASCII punctuation; other
+// characters WordPress leaves encoded keep their octets.
+foreach ( array(
+	'Café Lumen · Lakeside rooms' => 'cafe-lumen-lakeside-rooms',
+	'Café Lumen ｜ Lakeside rooms' => 'cafe-lumen-lakeside-rooms',
+	'Café 日本'                   => 'cafe-e6-97-a5-e6-9c-ac',
+) as $name => $expected ) {
+	$identity = Static_Site_Importer_Site_Identity::resolve( array( 'site_title' => $name ) );
+	$assert( $expected === $identity['slug'], 'unicode-punctuation-slug: ' . $name, $identity['slug'] );
+}
 
 if ( empty( $failures ) ) {
 	echo 'OK: site identity smoke passed (' . (int) $assertions . " assertions)\n";
