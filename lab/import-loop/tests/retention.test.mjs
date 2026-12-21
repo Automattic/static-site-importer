@@ -136,6 +136,18 @@ test('without Studio\'s site list the age backstop keeps every entry holding a s
   assert.equal(studio.calls().filter((call) => call.startsWith('site delete')).length, 0);
 });
 
+test('a site\'s shared captures expire by their last use, one site at a time', (t) => {
+  const runs = tempRuns(t, 'captures-');
+  stubStudio(t, runs).register([]);
+  const used = path.join(runs, 'captures', 'used.example');
+  const unused = path.join(runs, 'captures', 'unused.example');
+  for (const home of [used, unused]) { write(path.join(home, 'capture', 'capture-receipt.json')); age(home, 30); }
+  // A pass that reuses a capture touches its site directory (site-capture.mjs).
+  fs.utimesSync(used, new Date(), new Date());
+  assert.deepEqual(sweep(runs).expired, [path.join('captures', 'unused.example')]);
+  assert.ok(fs.existsSync(path.join(used, 'capture', 'capture-receipt.json')));
+});
+
 test('the age backstop defaults to 7 days and reads its override', () => {
   assert.equal(maxAgeDays(undefined), 7);
   assert.equal(maxAgeDays(''), 7);

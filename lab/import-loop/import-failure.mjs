@@ -228,7 +228,7 @@ function reimportProbe({ dir, clone, gateEnv }) {
 
 // The last import's inputs, resolved to what is still on disk: a capture
 // replaced in place by a newer client is kept beside it as <capture>-previous
-// (import-step.sh), and a release zip that is gone is downloaded again.
+// (capture-step.sh), and a release zip that is gone is downloaded again.
 function resolveGood(entry, work, gh) {
   if (!entry) return null;
   const inputs = structuredClone(entry.inputs);

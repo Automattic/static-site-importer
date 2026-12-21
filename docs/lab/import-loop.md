@@ -242,8 +242,9 @@ The resulting `url-loop-handoff.json` records derived SHA256 provenance for the 
 
 Each pass:
 
-1. **captures** the site with the latest released capture client (`compare-client.json`),
-   or reuses a matching frozen capture. Template-cluster capture freezes reference evidence
+1. **captures**: reuses the site's kept capture, or captures the site again with the
+   latest released capture client (`compare-client.json`) for a
+   [recorded reason](#the-capture-step-capture-stepsh). Template-cluster capture freezes reference evidence
    for every browser-captured route. The separate **import** step re-imports that capture
    through the latest Static Site Importer release with the Blocks Engine transformer at
    trunk (or a pinned SHA), replacing the copy shipped in the release zip;
@@ -273,7 +274,7 @@ Each pass:
    findings, compare logs, prompts and logs stay. Any top-level entry of
    `<runs>` untouched for `runs_max_age_days` (default 7, or
    `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
-   `clones/`, scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
+   `clones/`, `captures/` (each site's captures expire by their last use), scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
    reports running (`studio site list`); every Studio site registered under a
    removed entry is deleted from Studio first. When Studio cannot be listed,
    entries holding a site are kept.
@@ -524,7 +525,20 @@ reading those older notes as history.
 
 ### The `capture` step: `capture-step.sh`
 
-The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit templates --route-selection template-coverage --template-clusters`). It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
+The source rarely changes between passes, so every chain of a site shares one kept capture, `<runs>/captures/<site key>/capture`, keyed by the canonical source URL (below). `site-capture.mjs` decides whether the pass reuses it. The step captures again only for one of these reasons, reported as `reused: false` with `recapture_reason` and `recapture_detail` in its output, in `<pass>-capture.json` and in the scoreboard line's `capture`:
+
+| `recapture_reason` | When |
+| --- | --- |
+| `no_kept_capture` | The site has no kept capture, or its receipt names no usable client. |
+| `capture_options_changed` | The receipt's options differ from `compare-client.json`'s `capture_options`. |
+| `capture_routes_missing` | The receipt records routes whose browser capture failed. |
+| `capture_findings_recorded` | The last evaluate of this capture, in any chain of the site, recorded blockers the capture client owns. |
+| `capture_too_old` | The capture is older than `capture_max_age_days`. |
+| `client_fix_released` | A merged change in the client's repository links an issue tracked for this site, and the newest release has it while the client that made the capture does not. |
+
+A missing route or finding that a recapture did not clear is not a reason to capture again (`<capture>-record.json` holds what the capture was taken to fill); a client fix or age still is. A client release alone is no reason either: evaluate and the gates compare with the client named in `capture-receipt.json`. When a site has no shared capture yet, the newest one an earlier chain kept as `<runs>/<slug>-capture` is taken over. Run one chain per site at a time: a recapture replaces the capture its other chains read.
+
+To capture, the step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit templates --route-selection template-coverage --template-clusters`). It captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the kept capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
 
 A failed attempt can leave work in `<pass>-capture-source` without a receipt. The retry passes `--resume` with that same directory when its URL, package and arguments still match. Within an attempt, transient capture failures are resumed while the count of missing routes decreases, up to three times. Template-derived and source-absent routes do not trigger this loop. DLA may rediscover and report progress on all routes; with a complete stored artifact it reuses that route rather than taking another browser capture.
 
@@ -584,7 +598,7 @@ and exits 0, so Homeboy stops retrying. `evaluate` runs only on
 `import_failed` step routes and Cooks the failure, and `score` records it.
 
 Every import that succeeds appends its inputs to `<runs>/<site>-imports.jsonl`
-(`<site>` is the slug without its `-s<N>` chain suffix). When a newer client
+(`<site>` is the slug without its `-s<N>` chain suffix). When a pass
 captures the site again, the capture it replaces is kept as
 `<capture>-previous`. The `import_failed` step (`import-failure.mjs route`)
 then:
@@ -674,12 +688,13 @@ Inputs:
 | Input | Default | Meaning |
 |---|---|---|
 | `url` | required | Source URL. |
-| `slug` | required | Run name; reusing a slug continues that site's captures and issues. |
+| `slug` | required | Run name; reusing a slug continues that run's passes. Captures are kept per site, not per slug. |
 | `loop_dir` | required | `lab/import-loop` directory of the checkout. |
 | `tools_repo` | required | Checkout whose `tools_ref` each pass pins (`tools.sh`). |
 | `tools_ref` | `origin/main` | Commit-ish the loop's scripts are pinned to each pass. |
 | `runs_dir` | required | Where passes, clones and scoreboards are kept. |
 | `runs_max_age_days` | `7` | Age after which an untouched run entry is removed at scoring. |
+| `capture_max_age_days` | `7` | Age after which a pass captures the site again instead of reusing its kept capture. |
 | `capture_budget`, `import_budget` | `60m` each | Minimum time budget per attempt for each phase (duration with unit, e.g. `90m` or `7h`). |
 | `capture_seconds_per_route`, `import_seconds_per_route` | `0` each | Operator-selected sizing rates: each budget is the greater of its minimum and the route count times its rate. Zero uses the minimum. |
 | `capture_route_hint` | `0` | Estimated discovery count for a new or growing site; capture sizing uses the greater of this hint and the last frozen receipt's discovery count. Import sizing uses the new receipt's exported route count. |

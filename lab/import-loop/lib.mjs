@@ -356,9 +356,9 @@ const trustedIssueBody = (url, allowlist, run) => {
   const issue = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
   return trustedAuthor(issue, allowlist) ? issue.body || '' : '';
 };
-function mergedPulls(github, { key, fields, branch, run, eligible = () => true, issueBody, refs }) {
+function mergedPulls(github, { key, fields, branch, run, eligible = () => true, issueBody, refs, limit = 50 }) {
   if (mergedPullsCache.has(key)) return mergedPullsCache.get(key);
-  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', ...(branch ? ['--base', branch] : []), '--json', `url,mergedAt,closingIssuesReferences,${fields}`, '-L', '50'));
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', ...(branch ? ['--base', branch] : []), '--json', `url,mergedAt,closingIssuesReferences,${fields}`, '-L', String(limit)));
   const pulls = prs.filter(eligible).map((pr) => ({
     url: pr.url,
     mergedAt: pr.mergedAt,
@@ -388,8 +388,8 @@ const REF_TOKEN = '`?' + ISSUE_REF.source + '`?';
 const REFS_CLAUSE = new RegExp(`\\brefs:?[ \\t]+(${REF_TOKEN}(?:[ \\t]*(?:,|\\band\\b)[ \\t]*${REF_TOKEN})*)`, 'gi');
 const refsUrls = (github, body) => [...String(body || '').matchAll(REFS_CLAUSE)].flatMap(([, clause]) =>
   [...clause.matchAll(new RegExp(ISSUE_REF, 'gi'))].map(([, full, qualified, number]) => `https://github.com/${full || qualified || github}/issues/${number}`));
-export function owningPulls(github, branch, run = gh) {
-  return mergedPulls(github, { key: `owner\0${github}\0${branch}`, fields: 'body', branch, run, refs: (body) => refsUrls(github, body) });
+export function owningPulls(github, branch, run = gh, limit = 50) {
+  return mergedPulls(github, { key: `owner\0${github}\0${branch}\0${limit}`, fields: 'body,mergeCommit', branch, run, limit, refs: (body) => refsUrls(github, body) });
 }
 // The measured target a tools pull request on `github` repairs: the `Loop
 // signature` of the issues it closes (closingIssuesReferences) or links in its
@@ -421,7 +421,7 @@ export function toolsTargetSignatures(pr, github, allowlist, run = gh) {
   return [];
 }
 // Tools PRs link by closure or reroute scope; owning-branch PRs can also link by Refs.
-const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
+export const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
   || (pr.refs || []).some((url) => url.toLowerCase() === issueUrl.toLowerCase());
 // `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
 // A note carries the merge commit, which cookHistory checks a later decision's

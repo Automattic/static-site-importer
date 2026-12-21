@@ -93,7 +93,8 @@ export function retain(runs, slug, keep) {
 
 // Roots the loop keeps across passes: the loop checkouts, the corpus and the
 // repository clones. The age backstop never removes them.
-export const PROTECTED = new Set(['loops', 'corpus', 'clones']);
+// `captures` expires per site instead: by its kept capture's last use.
+export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures']);
 const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 
@@ -136,7 +137,8 @@ export function expire(runs, days = maxAgeDays()) {
   const cutoff = Date.now() - days * 86400e3;
   const known = listSites();
   const at = (name) => [path.resolve(runs, name), path.join(real(runs), name)];
-  return fs.readdirSync(runs).filter((name) => !PROTECTED.has(name) && !RECORD.test(name)).filter((name) => {
+  const captures = dirs(path.join(runs, 'captures')).map((dir) => path.join('captures', path.basename(dir)));
+  return [...fs.readdirSync(runs).filter((name) => !PROTECTED.has(name) && !RECORD.test(name)), ...captures].filter((name) => {
     const entry = path.join(runs, name);
     if (touched(entry, cutoff)) return false;
     if (!known) return !holdsSite(entry);
