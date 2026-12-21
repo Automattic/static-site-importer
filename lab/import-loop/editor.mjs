@@ -46,17 +46,66 @@ export function reachable(element) {
   return box.right > origin.left && box.bottom > origin.top;
 }
 
-// The first editable text the owner can reach; a page with visible editable
-// text and none reachable fails with that count.
-async function reachableText(frame, { withText = false } = {}) {
-  const editable = visible(frame.locator(EDITABLE_TEXT));
-  const candidates = withText ? editable.filter({ hasText: /\S/ }) : editable;
+// Whether a text block paints text the owner can see: it holds non-blank text,
+// no ancestor is fully transparent, and at least one of its text runs paints
+// with a colour and text fill that are not fully transparent. A source can
+// draw each text box twice, a transparent unselectable copy under the visible
+// one at the same box (Canva); Playwright calls both visible, and a click on
+// the transparent copy times out as the visible copy intercepts it. A blank
+// block (only `&nbsp;`) paints nothing to click on. Runs in the editor canvas.
+export function seenText(element) {
+  const view = element.ownerDocument.defaultView;
+  for (let node = element; node; node = node.parentElement) if (view.getComputedStyle(node).opacity === '0') return false;
+  // Computed colours serialize as rgb(r, g, b), rgba(r, g, b, a) or color(space r g b / a).
+  const clear = (color) => {
+    if (color === 'transparent') return true;
+    const parts = (color.match(/\(([^)]*)\)/)?.[1] ?? '').split(/[\s,/]+/).filter(Boolean);
+    const alpha = parts[color.startsWith('color(') ? 4 : 3];
+    return alpha !== undefined && parseFloat(alpha) === 0;
+  };
+  const walker = element.ownerDocument.createTreeWalker(element, view.NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (!/\S/.test(text.data.replace(/\u00a0/g, ' ')) || !text.parentElement) continue;
+    const style = view.getComputedStyle(text.parentElement);
+    if (!clear(style.color) && !clear(style.webkitTextFillColor || style.color)) return true;
+  }
+  return false;
+}
+
+// Whether a block receives a click at the centre of its box, where Playwright
+// clicks: no other content lies over it there. Runs in the editor canvas; the
+// block must be scrolled into view.
+export function centreHit(element) {
+  const box = element.getBoundingClientRect();
+  const hit = element.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return Boolean(hit && element.contains(hit));
+}
+
+// The first editable text the owner can see and click: reachable, painted
+// (seenText), and receiving a click at its centre (centreHit). Text that other
+// content covers is skipped for the next candidate; a page where every
+// candidate is covered fails, so an overlap defect stays reported, with a
+// count of why each visible candidate was skipped.
+async function reachableText(frame) {
+  const candidates = visible(frame.locator(EDITABLE_TEXT));
   await candidates.first().waitFor();
   const count = await candidates.count();
+  let unreachable = 0, unseen = 0, covered = 0, cover = null;
   for (let index = 0; index < count; index++) {
-    if (await candidates.nth(index).evaluate(reachable)) return candidates.nth(index);
+    const text = candidates.nth(index);
+    if (!await text.evaluate(reachable)) { unreachable++; continue; }
+    if (!await text.evaluate(seenText)) { unseen++; continue; }
+    await text.scrollIntoViewIfNeeded();
+    if (await text.evaluate(centreHit)) return text;
+    covered++;
+    cover ??= await text.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = element.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const name = hit ? `<${hit.tagName.toLowerCase()}${typeof hit.className === 'string' && hit.className.trim() ? ` class="${hit.className.trim().slice(0, 120)}"` : ''}>` : 'nothing';
+      return `"${element.textContent.trim().slice(0, 60)}" is covered by ${name}`;
+    });
   }
-  throw new Error(`No editable text the owner can reach: ${count} visible paragraph or heading block(s), all inert or laid out before the start of the canvas`);
+  throw new Error(`No editable text the owner can see and click: ${count} visible paragraph or heading block(s); ${unreachable} inert or laid out before the start of the canvas, ${unseen} blank or transparent, ${covered} covered at their centre by other content${cover ? ` (first: ${cover})` : ''}`);
 }
 
 // Each Replace probe saves the post and loads the frontend, so the probes are
@@ -344,7 +393,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // WordPress 7.2 can move script-driven focus to the canvas body
           // on pages that start with an image-only paragraph. Skip blocks
           // with no text to replace and edit through the focused canvas.
-          const text = await reachableText(frame, { withText: true });
+          const text = await reachableText(frame);
           await text.click();
           await page.keyboard.press('ControlOrMeta+a');
           await page.keyboard.insertText(marker);
