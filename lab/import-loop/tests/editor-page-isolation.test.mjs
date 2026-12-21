@@ -5,7 +5,7 @@
 // blocks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPagesInTabs, notApplicableProbes, templateDocumentBlocks, TEXT_PROBES } from '../editor.mjs';
+import { checkPagesInTabs, EDIT_TEXT_PROBES, notApplicableProbes, templateDocumentBlocks, TEXT_PROBES } from '../editor.mjs';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -51,6 +51,24 @@ test('a WooCommerce page with its own text, and every other page, keep the text 
   // A page with no editable text that WooCommerce does not serve still fails the probes.
   assert.equal(notApplicableProbes(undefined, []), null);
   assert.equal(notApplicableProbes(undefined, blocks(['core/shortcode'])), null);
+});
+
+// An image gallery under a header template part: the saved content holds
+// three images and no text, so there is nothing to select or save.
+const gallery = '<!-- wp:template-part {"slug":"header","area":"header"} /--><!-- wp:group --><div class="wp-block-group"><!-- wp:image {"id":4} --><figure class="wp-block-image"><img src="/a.webp" alt=""/></figure><!-- /wp:image --><!-- wp:image {"id":5} --><figure class="wp-block-image"><img src="/b.webp" alt=""/></figure><!-- /wp:image --></div><!-- /wp:group -->';
+const galleryBlocks = blocks(['core/template-part'], ['core/group'], ['core/image', 1], ['core/image', 1]);
+
+test('a page whose saved content holds no text skips only the probes that edit text', () => {
+  assert.deepEqual(notApplicableProbes(undefined, galleryBlocks, gallery), { checks: EDIT_TEXT_PROBES, reason: { content_text_characters: 0 } });
+  assert.deepEqual(notApplicableProbes(undefined, [], '<!-- wp:spacer --><div style="height:40px" aria-hidden="true" class="wp-block-spacer">&nbsp;</div><!-- /wp:spacer -->').checks, EDIT_TEXT_PROBES);
+  assert.ok(!EDIT_TEXT_PROBES.includes('editor_canvas_parity'), 'the canvas still has blocks to compare');
+});
+
+test('text anywhere in the saved content keeps the text probes, even outside a paragraph or heading', () => {
+  // Text the engine left in a non-text block is a defect the probes must report.
+  assert.equal(notApplicableProbes(undefined, blocks(['core/html']), '<!-- wp:html --><div class="caption">Our work</div><!-- /wp:html -->'), null);
+  assert.equal(notApplicableProbes(undefined, blocks(['core/shortcode']), '<!-- wp:shortcode -->[gallery]<!-- /wp:shortcode -->'), null);
+  assert.equal(notApplicableProbes(undefined, blocks(['core/paragraph']), '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->'), null);
 });
 
 // templateDocumentBlocks runs in the editor; stub the parts of wp.data it reads.

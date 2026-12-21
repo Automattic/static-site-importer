@@ -154,9 +154,23 @@ const insideProvider = (blocks, at) => {
   for (let p = blocks[at].parent; p >= 0; p = blocks[p].parent) if (PROVIDER_BLOCK.test(blocks[p].name)) return true;
   return false;
 };
-export function notApplicableProbes(role, blocks) {
-  if (!role || blocks.some((b, at) => (b.name === 'core/paragraph' || b.name === 'core/heading') && !insideProvider(blocks, at))) return null;
-  return { checks: TEXT_PROBES, reason: { woocommerce_page: role } };
+// A page whose saved content holds no text at all (a gallery of images, say,
+// under a header that is a template part) has no paragraph or heading to
+// select or save either. Its canvas still has blocks to compare, so only the
+// probes that edit text skip it. Text kept anywhere in the content, even in a
+// block that is not a paragraph or heading, keeps the probes measuring it.
+export const EDIT_TEXT_PROBES = ['editor_real_controls', 'editor_saved_text'];
+export const contentText = (content) => String(content ?? '')
+  .replace(/<!--[\s\S]*?-->/g, ' ')
+  .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+  .replace(/<[^>]*>/g, ' ')
+  .replace(/&(?:nbsp|#160|#x0*a0);/gi, ' ')
+  .trim();
+export function notApplicableProbes(role, blocks, content) {
+  const ownText = blocks.some((b, at) => (b.name === 'core/paragraph' || b.name === 'core/heading') && !insideProvider(blocks, at));
+  if (role) return ownText ? null : { checks: TEXT_PROBES, reason: { woocommerce_page: role } };
+  if (ownText || content === undefined || contentText(content)) return null;
+  return { checks: EDIT_TEXT_PROBES, reason: { content_text_characters: 0 } };
 }
 
 // Runs `checkPage` over `todo` in `tabs` parallel tabs, keeping `todo`'s
@@ -295,7 +309,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         }
       };
 
-      const skipped = notApplicableProbes(wooRoles.get(Number(ID)), blocks);
+      const skipped = notApplicableProbes(wooRoles.get(Number(ID)), blocks, original);
       const applicable = (name) => !skipped?.checks.includes(name);
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;

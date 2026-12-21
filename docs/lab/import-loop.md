@@ -1042,9 +1042,13 @@ page. A result whose rows are all WooCommerce-assigned pages (`status:
 "not_applicable"`) records `{ woocommerce_pages: <count> }`. The editor's text
 probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
 do not apply to a WooCommerce-assigned page with no paragraph or heading of its
-own outside `woocommerce/*` blocks. `findings.json` lists such pages in
-`editor_not_applicable` (`route`, `checks`, `reason: { woocommerce_page: <role> }`),
-not in `coverage`, because the checks are still measured on the other pages. A
+own outside `woocommerce/*` blocks. The probes that edit text
+(`editor_real_controls`, `editor_saved_text`) also do not apply to a page whose
+saved content holds no text at all once block comments and tags are removed,
+such as an image gallery under a header template part; text kept in any block
+keeps them measuring. `findings.json` lists such pages in
+`editor_not_applicable` (`route`, `checks`, and `reason: { woocommerce_page: <role> }`
+or `reason: { content_text_characters: 0 }`), not in `coverage`, because the checks are still measured on the other pages. A
 page whose editor checks throw is one `measured: false` `editor` finding on its
 route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
