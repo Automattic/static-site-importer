@@ -29,6 +29,36 @@ import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePar
 const EDITABLE_TEXT = ':is([data-type="core/paragraph"], [data-type="core/heading"])[contenteditable="true"]:not([inert])';
 const visible = (locator) => locator.filter({ visible: true });
 
+// Whether the owner can reach a block in the canvas: not inside an inert
+// subtree, and not laid out wholly before the start of the canvas content.
+// Scrolling never goes left of or above that origin, so a box there cannot be
+// shown or clicked: a source's off-screen measuring copy of its navigation
+// (`left:-9999px`, aria-hidden and inert, as the import keeps it) holds
+// paragraphs Playwright calls visible, and a click on them times out with
+// "element is outside of the viewport" while the page's real text is
+// editable. Runs in the editor canvas.
+export function reachable(element) {
+  if (element.closest('[inert]')) return false;
+  const box = element.getBoundingClientRect();
+  if (!box.width || !box.height) return false;
+  const document = element.ownerDocument;
+  const origin = (document.querySelector('.is-root-container') ?? document.body).getBoundingClientRect();
+  return box.right > origin.left && box.bottom > origin.top;
+}
+
+// The first editable text the owner can reach; a page with visible editable
+// text and none reachable fails with that count.
+async function reachableText(frame, { withText = false } = {}) {
+  const editable = visible(frame.locator(EDITABLE_TEXT));
+  const candidates = withText ? editable.filter({ hasText: /\S/ }) : editable;
+  await candidates.first().waitFor();
+  const count = await candidates.count();
+  for (let index = 0; index < count; index++) {
+    if (await candidates.nth(index).evaluate(reachable)) return candidates.nth(index);
+  }
+  throw new Error(`No editable text the owner can reach: ${count} visible paragraph or heading block(s), all inert or laid out before the start of the canvas`);
+}
+
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
 const SAVED_IMAGE_PROBES = 5;
@@ -292,7 +322,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         } finally { await front.close(); }
       });
       if (applicable('editor_real_controls')) await check('editor_real_controls', async () => {
-        await visible(frame.locator(EDITABLE_TEXT)).first().click();
+        await (await reachableText(frame)).click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');
       });
       await check('editor_list_view', async () => {
@@ -314,7 +344,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // WordPress 7.2 can move script-driven focus to the canvas body
           // on pages that start with an image-only paragraph. Skip blocks
           // with no text to replace and edit through the focused canvas.
-          const text = visible(frame.locator(EDITABLE_TEXT)).filter({ hasText: /\S/ }).first();
+          const text = await reachableText(frame, { withText: true });
           await text.click();
           await page.keyboard.press('ControlOrMeta+a');
           await page.keyboard.insertText(marker);

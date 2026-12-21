@@ -67,7 +67,9 @@ function png(file, [r, g, b], size = 64) {
 // "top of page" anchor paragraph and a mobile-only image inside a group the
 // site's CSS hides (display:none, as an import reproduces the source), and a
 // stacked slideshow whose inactive slide is transparent (opacity:0) under the
-// active one. The checks probe what the owner sees, so these must not fail them.
+// active one, and an off-screen measuring copy of the navigation
+// (left:-9999px; the editor drops a source's inert) whose text Playwright
+// calls visible. The checks probe what the owner sees, so these must not fail them.
 // Its first visible paragraph holds only an inline logo image, as an import
 // keeps an inline SVG logo: the site's CSS makes the paragraph inline and the
 // image a block. The block editor (WordPress 7.2) then loses text typed by
@@ -85,6 +87,12 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- wp:paragraph {"className":"smoke-logo"} -->
 <p class="smoke-logo"><img src="${image.url}" alt="" class="smoke-logo-image"/></p>
 <!-- /wp:paragraph -->
+
+<!-- wp:group {"className":"smoke-offscreen","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-offscreen"><!-- wp:paragraph -->
+<p>Off-screen measuring copy of a navigation item.</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
 
 <!-- wp:heading -->
 <h2 class="wp-block-heading">Editor smoke heading</h2>
@@ -193,7 +201,7 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
   // as the administrator: global styles keep custom CSS only for a user who can edit CSS.
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
-wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-offscreen{position:absolute;top:0;left:-9999px}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
