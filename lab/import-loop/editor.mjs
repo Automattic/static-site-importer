@@ -99,7 +99,7 @@ export async function templateDocumentBlocks() {
   return all;
 }
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError } = {}) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -149,6 +149,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       }
       throw error;
     }
+    if (themeOnlyRoutes) return await themeChecks(page, wpUrl, themeOnlyRoutes, report, captureRoot, site, sourceRoutes);
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
@@ -399,15 +400,30 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       }
       return { id: ID, route, blocks, duplicates, templateBlocks };
     };
-    let next = 0;
+    let next = 0, stop = false;
     const tab = async () => {
       const own = await context.newPage();
-      own.setDefaultTimeout(10_000);
-      try { while (next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); } } finally { await own.close(); }
+      try {
+        own.setDefaultTimeout(10_000);
+        while (!stop && next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); }
+      } finally { await own.close(); }
     };
-    await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
-    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site, sourceRoutes); }
-    catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
+    // Let every tab finish restoring its edits before another check uses the site.
+    const tabs = await Promise.allSettled(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, () => tab().catch((error) => {
+      stop = true;
+      throw error;
+    })));
+    const failed = tabs.find((tab) => tab.status === 'rejected');
+    if (failed) throw failed.reason;
+    const themeRoutes = result.map((p) => p.route);
+    const themeFindings = [];
+    try {
+      await themeChecks(page, wpUrl, themeRoutes, (finding) => themeFindings.push(finding), captureRoot, site, sourceRoutes);
+      for (const finding of themeFindings) report(finding);
+    } catch (error) {
+      if (onThemeError) onThemeError(error, themeRoutes);
+      else report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) });
+    }
     return result;
   } finally {
     await browser.close();
