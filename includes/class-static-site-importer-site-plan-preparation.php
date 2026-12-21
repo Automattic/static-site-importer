@@ -1228,9 +1228,12 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	 * Core's wp_unique_post_slug() suffixes a page slug that pagination rewrites
 	 * would capture (`1031`, `page2`), so `/1031/` would persist as `/1031-2/`.
 	 * Keep core's slug and serve the page at its exact source route instead.
+	 *
+	 * @param array<int,array<string,mixed>> $pages Resolved plan pages.
 	 */
 	private static function serve_core_suffixed_page_slugs( array &$pages ): void {
-		$pagination_base = (string) ( ( $GLOBALS['wp_rewrite'] ?? null )?->pagination_base ?? 'page' );
+		global $wp_rewrite;
+		$pagination_base = (string) ( $wp_rewrite->pagination_base ?? 'page' );
 		foreach ( $pages as &$page ) {
 			if ( 'page' === ( $page['post_type'] ?? 'page' ) && empty( $page['synthetic'] ) && empty( $page['entrypoint'] ) && 1 === preg_match( '@^(' . preg_quote( $pagination_base, '@' ) . ')?\d+$@', (string) ( $page['slug'] ?? '' ) ) ) {
 				$page['serve_source_route'] = true;
