@@ -1,26 +1,19 @@
 {
   "status": "ready_for_review",
   "review_form": {
-    "title": "Bind import apply to a site-approved plan",
-    "description": "Public import apply now requires the complete plan response issued by the same WordPress site. The importer checks the signature before handing the plan to materialization.",
+    "title": "feat(import-loop): gate import speed on CPU time",
+    "description": "Fixes https://github.com/Automattic/static-site-importer/issues/3969. The corpus speed ratchet now checks PHP CPU milliseconds per page at a 10% noise floor. Wall time remains visible but does not gate; a missing CPU measurement is reported as unmeasured.",
     "changes": [
-      "Sign block and classic plan responses and remove the unkeyed classic argument check. Accept only the emitted page-choice keys and supported apply options.",
-      "Constrain plan writes to safe theme-relative targets and require CSS targets for font stylesheets. Keep the existing generated-scaffold and symlink checks.",
-      "Require install_themes for public apply, standalone materialization, and validation. Keep public validation artifacts in importer-owned run storage.",
-      "Keep explicit CLI plan-file and validation output options, and register a table-driven public-interface regression smoke."
+      "Record per-page compile CPU and compose CPU beside the wall timings, outside checkpoint identities.",
+      "Measure each page in a separate compiler call, even when multiple pages are scheduled in one in-process batch. Worker shards already compile each page separately.",
+      "Keep the table-driven test for +15% CPU, +5% CPU, and wall-only changes. Extend the import smoke to check CPU coverage in multi-page batches and worker shards."
     ],
-    "compatibility": "Apply clients must send the full, unchanged plan response as the plan input and regenerate older unsigned responses for public use. Operators can still pass an unsigned plan envelope through WP-CLI --plan=<file>; write restrictions still apply. Public validation no longer honors caller-chosen output directories, which were not advertised in the schema. WP-CLI retains --artifact-dir. Public callers that apply or validate an import now need install_themes."
-  },
-  "evidence": {
-    "baseline": "The new regression smoke fails against the pre-change checkout on the modified-envelope case and passes with the changes.",
-    "passed": [
-      "Plan envelope binding and canonical import ability smokes",
-      "Validation runtime diagnostics, site plan materializer admission, and plan-owned font materialization smokes",
-      "Ability registration idempotency, URL intake, URL batch, and error-classification smokes",
-      "Test inventory, PHP syntax checks on changed PHP files, and git diff --check"
-    ],
-    "limits": "The new smoke invokes registered ability callbacks with WordPress and persistence stubs; it is not a booted REST test. The local npm test attempt timed out. A local Homeboy lint attempt stopped during setup because the WordPress extension was unavailable. Final gates remain with Homeboy."
-  },
-  "ai_disclosure": "AI-assisted implementation, test authoring, and documentation used the cook-heavy model in the pi coding agent. Human review is requested; no human approval is claimed.",
-  "delivery": "Changes are uncommitted. No PR was opened."
+    "evidence": {
+      "lab": "Ran corpus.mjs record on the Lab against the same frozen bizcasual capture, WordPress 7.1.5, Studio 2.7.1, and the bundled Blocks Engine 0.60.73. With normal fanout on the same two CPUs, the run without added load recorded 2,143.06 CPU ms/page and 2,828 wall ms/page; with one contention job on each CPU it recorded 2,172.76 CPU ms/page and 6,162 wall ms/page (+1.39% CPU, +117.89% wall). Both wrote fresh baselines and reported no unmeasured results.",
+      "coverage": "Both fanout receipts carried 4 of 4 page CPU samples. A separate recorder run with a test-only policy override forcing two in-process pages per batch also recorded 4 of 4 samples across two batches and wrote a baseline with no unmeasured results.",
+      "local_checks": "19 targeted Node tests passed. The direct-artifact PHP smoke passed with the cached WordPress Core fixture. PHP syntax, test inventory, and git diff --check passed.",
+      "limits": "The load pair held CPU affinity fixed; it is not evidence that timings are comparable across runner configurations. An extra unpinned fanout recording measured 1,749.42 CPU ms/page and 2,155 wall ms/page. Refresh shared corpus baselines using the CPU-capable release and the same runner settings as replay. Homeboy runs the declared gates separately."
+    },
+    "ai_disclosure": "AI-assisted importer changes, smoke coverage, and Lab evidence collection using the Pi coding agent."
+  }
 }

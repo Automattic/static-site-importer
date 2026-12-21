@@ -147,6 +147,8 @@ A host that wants to replay composition later can set `retain_replay: true` in i
 Direct artifact run telemetry is retained in `run.json` under `payload` and exposed in the CLI receipt under `response.artifact_run`:
 
 - `page_compile_ms` maps each compiled page ID to its wall-clock compile time in milliseconds. A retry records the latest compile that produced a receipt; pages omitted without a compile have no entry.
+- `page_compile_cpu_ms` maps page IDs to PHP user plus system CPU milliseconds when the runtime provides them. Both in-process batches and worker shards measure each page separately.
+- `compose_cpu_ms` is PHP CPU time for the compiler's compose call. `step_timings.compose_progress` gives wall and CPU milliseconds for each observed compose progress stage; these are separate from the compiler's internal wall-only `step_timings.compose` in `run.json`. CPU observations are optional when the runtime cannot measure them.
 - `peak_memory_bytes` maps observed phases (`freeze`, `prepare_shared`, `prepare_pages`, `compile_pages`, `compose`, `materialize`) to the largest PHP process high-water mark sampled in that phase, including samples returned with compile worker receipts. `max` is the largest value across phases. These are PHP allocator peaks (`memory_get_peak_usage( true )`), not RSS or a sum across workers; a process that runs multiple phases can carry its earlier peak forward.
 
 The observations survive resuming and terminal checkpoint pruning. They are not part of checkpoint payloads or digests, or the `run.json` payload checksum.
