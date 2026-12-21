@@ -402,14 +402,14 @@ Product Cooks use acceptance as a `repro` gate: it fails on the Cook base and
 must pass on the candidate. This includes reworks, because Homeboy checks the
 PR's base, not its refuted head, before dispatch. A finding that did not
 reproduce on a fresh base capture and has no refuted head instead uses
-`verify-require-pass` (Homeboy v0.558.0 or later). A red base is evidence, not a
-reason to block dispatch or excuse a red candidate. The tools lane and the
+acceptance as an ordinary `verify` gate. Since Homeboy 0.561 (#20917), every
+ordinary gate must pass on the candidate and does not run on the base. The tools lane and the
 import-failure lane keep their own repro gates.
 
-Both Cook steps use `baseline-policy: new-failures-only` for ordinary suite
-checks (`verify`). When Homeboy can identify the failing base tests, it compares
-them with the candidate instead of stopping before dispatch, and does not excuse
-new failures. GitHub CI still decides whether a PR can merge.
+Ordinary suite checks (`verify`) run only on the candidate. Homeboy 0.561
+(#20917) removed base gates, together with `baseline-policy`. A failing
+candidate gate fails the Cook, and trunk CI is what says whether the base is
+green. GitHub CI still decides whether a PR can merge.
 
 A refutation carries forward to later passes (`previousRefutations` in
 `triage-history.mjs`, and the heads triage skipped in `skipped-heads.json`,
