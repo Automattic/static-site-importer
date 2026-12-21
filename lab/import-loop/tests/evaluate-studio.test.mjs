@@ -96,7 +96,7 @@ export async function editorPages(url, site, cli, report) {
 }`,
       'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {}',
       'commerce.mjs': 'export async function purchaseFlow() { log("purchase"); return { status: "pass" }; } export function purchaseFlowFinding() {}',
-      'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function clientCommand() { return []; } export function rethrowMissingBrowser() {}',
+      'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function installClient() { return null; } export function clientCommand() { return ["false"]; } export function rethrowMissingBrowser() {}',
     };
     const log = `import { appendFileSync } from 'node:fs'; const log = (name) => appendFileSync(${JSON.stringify(calls)}, name + '\\n');`;
     const modules = Object.fromEntries(Object.entries(probes).map(([name, body]) => [`./${name}`, `data:text/javascript,${encodeURIComponent(`${log}\n${body}`)}`]));
@@ -111,7 +111,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 `);
     const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(dir, 'step.json') };
-    for (const bin of ['npx', 'homeboy', 'studio']) fs.writeFileSync(path.join(dir, bin), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    for (const bin of ['homeboy', 'studio']) fs.writeFileSync(path.join(dir, bin), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const run = spawnSync(process.execPath, ['--import', stub, evaluate,
       '--url', 'https://example.test/', '--wp-url', 'http://127.0.0.1:1', '--site', dir, '--source', source, '--out', out, '--wp-cli', 'false',
     ], { encoding: 'utf8', env });

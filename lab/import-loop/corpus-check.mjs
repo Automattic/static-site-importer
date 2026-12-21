@@ -150,15 +150,19 @@ function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log
 // report; tests replay fixtures through it. Recording the baseline runs alone;
 // head replays then run `concurrency` at a time, each corpus.mjs run in its own
 // scratch directory, and summary.heads keeps the order heads were given in.
-export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1 }) {
+export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1, replayOut, onKept = () => {} }) {
   if (!corpus) return { summary: { status: 'not_configured' } };
   const root = path.resolve(corpus);
   // Every replay and recording runs one WordPress version: the pass's, else the loop's pin.
   const wordpress = triage.reimport.wordpress || wordpressVersion();
   const env = { ...process.env, SSI_ZIP: triage.reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(triage.reimport.studio), IMPORT_LOOP_WP_VERSION: wordpress };
-  const argv = (mode, extra) => [path.join(here, 'corpus.mjs'), mode, '--corpus', root, ...extra];
-  const recordRun = (mode, extra) => (runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 })));
-  const corpusRun = async (mode, extra) => (runCorpus ? runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env })));
+  const argv = (mode, extra) => [path.join(here, 'corpus.mjs'), mode, '--corpus', root, ...extra, ...(replayOut ? ['--out', replayOut, '--keep-failures'] : [])];
+  const kept = (result) => {
+    if (result.kept_path) onKept(result.kept_path);
+    return result;
+  };
+  const recordRun = (mode, extra) => kept(runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 })));
+  const corpusRun = async (mode, extra) => kept(runCorpus ? await runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env })));
   const measured = heads.filter((h) => !h.skip);
   const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
   if (!measured.length) return { summary };
