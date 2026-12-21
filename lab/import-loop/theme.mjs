@@ -11,7 +11,9 @@ import { themeCss, QUALITY } from './quality.mjs';
 import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
 export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map()) {
-  await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load' });
+  // The Site Editor boots in the editor pages' budget, not the tab's 10 s
+  // default: it timed out on a loaded host whose editor pages all loaded.
+  await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load', timeout: 120_000 });
   await page.waitForFunction(() => window.wp?.apiFetch, null, { timeout: 120_000 });
   // apiFetch rejects with a plain REST error object, which Playwright reduces
   // to "Object": surface its path, code and message instead.

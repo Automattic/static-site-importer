@@ -29,6 +29,36 @@ import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePar
 const EDITABLE_TEXT = ':is([data-type="core/paragraph"], [data-type="core/heading"])[contenteditable="true"]:not([inert])';
 const visible = (locator) => locator.filter({ visible: true });
 
+// Whether the owner can reach a block in the canvas: not inside an inert
+// subtree, and not laid out wholly before the start of the canvas content.
+// Scrolling never goes left of or above that origin, so a box there cannot be
+// shown or clicked: a source's off-screen measuring copy of its navigation
+// (`left:-9999px`, aria-hidden and inert, as the import keeps it) holds
+// paragraphs Playwright calls visible, and a click on them times out with
+// "element is outside of the viewport" while the page's real text is
+// editable. Runs in the editor canvas.
+export function reachable(element) {
+  if (element.closest('[inert]')) return false;
+  const box = element.getBoundingClientRect();
+  if (!box.width || !box.height) return false;
+  const document = element.ownerDocument;
+  const origin = (document.querySelector('.is-root-container') ?? document.body).getBoundingClientRect();
+  return box.right > origin.left && box.bottom > origin.top;
+}
+
+// The first editable text the owner can reach; a page with visible editable
+// text and none reachable fails with that count.
+async function reachableText(frame, { withText = false } = {}) {
+  const editable = visible(frame.locator(EDITABLE_TEXT));
+  const candidates = withText ? editable.filter({ hasText: /\S/ }) : editable;
+  await candidates.first().waitFor();
+  const count = await candidates.count();
+  for (let index = 0; index < count; index++) {
+    if (await candidates.nth(index).evaluate(reachable)) return candidates.nth(index);
+  }
+  throw new Error(`No editable text the owner can reach: ${count} visible paragraph or heading block(s), all inert or laid out before the start of the canvas`);
+}
+
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
 const SAVED_IMAGE_PROBES = 5;
@@ -84,7 +114,16 @@ export async function templateDocumentBlocks() {
   const visit = async (kind, entityId, documentOf) => {
     if (seen.has(entityId)) return;
     seen.add(entityId);
-    const record = await core.getEntityRecord('postType', kind, entityId);
+    let record;
+    try { record = await core.getEntityRecord('postType', kind, entityId); } catch (error) {
+      // A template can name a part the theme does not ship: WooCommerce's
+      // page-cart.html names the theme's `header` and `footer`, and a theme
+      // without them answers 404. The editor shows that part as unavailable;
+      // it has no blocks to validate. core-data rejects with the fetch
+      // Response, which Playwright reports only as "Response".
+      if (error?.status === 404) return;
+      throw new Error(`${kind} ${entityId}: ${error?.status ? `HTTP ${error.status}` : String(error?.message || error)}`);
+    }
     if (!record) return;
     const parts = [];
     const walk = (list) => list.forEach((b) => {
@@ -99,7 +138,53 @@ export async function templateDocumentBlocks() {
   return all;
 }
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map()) {
+// WooCommerce serves its shop, cart, checkout and account pages by page ID
+// and renders their WooCommerce blocks and shortcodes itself, per store
+// state: an empty cart renders the empty-cart blocks and not the filled-cart
+// ones, the account shortcode renders a login form. On such a page the
+// probes act on the page's own blocks, not on blocks inside a
+// `woocommerce/*` block. With no paragraph or heading of its own there is no
+// text to select or save, and the frontend shows text the editor never
+// holds, so the text probes are not applicable there, as authoring parity
+// is not (lib/authoring-parity.mjs). A WooCommerce page that holds its own
+// text is probed like any page.
+export const TEXT_PROBES = ['editor_canvas_parity', 'editor_real_controls', 'editor_saved_text'];
+export const PROVIDER_BLOCK = /^woocommerce\//;
+const insideProvider = (blocks, at) => {
+  for (let p = blocks[at].parent; p >= 0; p = blocks[p].parent) if (PROVIDER_BLOCK.test(blocks[p].name)) return true;
+  return false;
+};
+export function notApplicableProbes(role, blocks) {
+  if (!role || blocks.some((b, at) => (b.name === 'core/paragraph' || b.name === 'core/heading') && !insideProvider(blocks, at))) return null;
+  return { checks: TEXT_PROBES, reason: { woocommerce_page: role } };
+}
+
+// Runs `checkPage` over `todo` in `tabs` parallel tabs, keeping `todo`'s
+// order. A page whose checks throw is reported through `failed(item, error)`
+// and its tab moves on in a fresh page: one page must not reject the whole
+// run, which closed the browser under the other tabs and reported their
+// in-flight checks as "Target page, context or browser has been closed".
+export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
+  const result = new Array(todo.length);
+  let next = 0;
+  const tab = async () => {
+    let own = await open();
+    try {
+      while (next < todo.length) {
+        const at = next++;
+        try { result[at] = await checkPage(own, todo[at]); } catch (error) {
+          failed(todo[at], error);
+          await own.close().catch(() => {});
+          own = await open();
+        }
+      }
+    } finally { await own.close().catch(() => {}); }
+  };
+  await Promise.all(Array.from({ length: Math.min(todo.length, tabs) }, tab));
+  return result.filter(Boolean);
+}
+
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError } = {}) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -123,6 +208,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // the post before any editor opens.
   wp('eval', 'WP_Theme_JSON_Resolver::get_user_global_styles_post_id();', `--user=${user}`);
   const pages = JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json'));
+  const wooRoles = new Map(Object.entries(JSON.parse(wp('eval', `echo wp_json_encode( function_exists( 'wc_get_page_id' ) ? (object) array_filter( array_map( 'wc_get_page_id', array( 'shop' => 'shop', 'cart' => 'cart', 'checkout' => 'checkout', 'myaccount' => 'myaccount' ) ), fn( $id ) => $id > 0 ) : new stdClass() );`) || '{}')).map(([role, id]) => [Number(id), role]));
 
   const browser = await chromium.launch();
   try {
@@ -149,6 +235,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       }
       throw error;
     }
+    if (themeOnlyRoutes) return await themeChecks(page, wpUrl, themeOnlyRoutes, report, captureRoot, site, sourceRoutes);
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
@@ -159,7 +246,6 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const sourceRoute = sourceRoutes.get(route) ?? route;
       return !derived.has(routeKey(sourceRoute)) && (!cells || cells.some((c) => c.route == null || ((c.source_route ?? c.route) === sourceRoute && (c.width == null || c.width === 1440))));
     });
-    const result = new Array(todo.length);
     const checkPage = async (page, { ID, url }) => {
       await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
       // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
@@ -209,9 +295,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         }
       };
 
+      const skipped = notApplicableProbes(wooRoles.get(Number(ID)), blocks);
+      const applicable = (name) => !skipped?.checks.includes(name);
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
-      await check('editor_canvas_parity', async () => {
+      if (applicable('editor_canvas_parity')) await check('editor_canvas_parity', async () => {
         // Editor-ready precedes the rendering mode the editor opens in and
         // the template parts around the post: wait for the mode (the post
         // title field shows only in `post-only` mode, #3843), then for each
@@ -233,8 +321,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           if (missing.length) throw new Error(canvasParityEvidence(a, b, missing));
         } finally { await front.close(); }
       });
-      await check('editor_real_controls', async () => {
-        await visible(frame.locator(EDITABLE_TEXT)).first().click();
+      if (applicable('editor_real_controls')) await check('editor_real_controls', async () => {
+        await (await reachableText(frame)).click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');
       });
       await check('editor_list_view', async () => {
@@ -252,9 +340,14 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       // Save real edits, then restore the exact original post even on failure.
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
       try {
-        await check('editor_saved_text', async () => {
-          const text = visible(frame.locator(EDITABLE_TEXT)).first();
-          await text.fill(marker);
+        if (applicable('editor_saved_text')) await check('editor_saved_text', async () => {
+          // WordPress 7.2 can move script-driven focus to the canvas body
+          // on pages that start with an image-only paragraph. Skip blocks
+          // with no text to replace and edit through the focused canvas.
+          const text = await reachableText(frame, { withText: true });
+          await text.click();
+          await page.keyboard.press('ControlOrMeta+a');
+          await page.keyboard.insertText(marker);
           await saveEdit(page);
           const front = await browser.newPage();
           try {
@@ -341,7 +434,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               return content && be.getBlockOrder(content).length > 0;
             }, null, { timeout: 120_000 });
           } catch (error) { throw unobserved(error.message); }
-          const picked = await page.evaluate(({ per }) => {
+          const picked = await page.evaluate(({ per, provider, providerBlock }) => {
             const { select, dispatch } = window.wp.data;
             const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
             const editor = select('core/editor');
@@ -351,7 +444,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const all = [];
             const walk = (root) => be.getBlockOrder(root).forEach((id) => { all.push(be.getBlock(id)); walk(id); });
             walk(editor.getRenderingMode() === 'post-only' ? undefined : content);
-            const chosen = ['core/heading', 'core/paragraph', 'core/button', 'core/group'].flatMap((name) => all.filter((b) => b.name === name).slice(0, per));
+            // On a WooCommerce page, only the page's own blocks (notApplicableProbes).
+            const own = (b) => !provider || !be.getBlockParents(b.clientId).some((id) => new RegExp(providerBlock).test(be.getBlockName(id)));
+            const chosen = ['core/heading', 'core/paragraph', 'core/button', 'core/group'].flatMap((name) => all.filter((b) => b.name === name && own(b)).slice(0, per));
             return chosen.map((b, i) => {
               const color = `#0b1c${(16 + i).toString(16)}`;
               const style = b.attributes.style || {};
@@ -360,7 +455,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
-          }, { per: BLOCK_CONTROL_PROBES });
+          }, { per: BLOCK_CONTROL_PROBES, provider: wooRoles.has(Number(ID)), providerBlock: PROVIDER_BLOCK.source });
           if (!picked.length) return;
           await saveEdit(page);
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -395,19 +490,27 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         const file = `${site}/.import-loop-restore-${ID}.html`;
         const { writeFileSync, unlinkSync } = await import('node:fs');
         writeFileSync(file, original);
-        try { wp('post', 'update', String(ID), file); } finally { unlinkSync(file); }
+        // An empty page_template keeps the page's template as it is.
+        // WooCommerce reports its Shop page's template as `archive-product`,
+        // which is no page template, and wp_update_post refuses to save a
+        // post given one ("Invalid page template").
+        try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
       }
-      return { id: ID, route, blocks, duplicates, templateBlocks };
+      return { id: ID, route, blocks, duplicates, templateBlocks, ...(skipped ? { not_applicable: skipped } : {}) };
     };
-    let next = 0;
-    const tab = async () => {
-      const own = await context.newPage();
-      own.setDefaultTimeout(10_000);
-      try { while (next < todo.length) { const at = next++; result[at] = await checkPage(own, todo[at]); } } finally { await own.close(); }
-    };
-    await Promise.all(Array.from({ length: Math.min(todo.length, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) }, tab));
-    try { await themeChecks(page, wpUrl, result.map((p) => p.route), report, captureRoot, site, sourceRoutes); }
-    catch (error) { report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) }); }
+    const open = async () => { const own = await context.newPage(); own.setDefaultTimeout(10_000); return own; };
+    const result = await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error) => {
+      report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: String(error.message || error) });
+    });
+    const themeRoutes = result.map((p) => p.route);
+    const themeFindings = [];
+    try {
+      await themeChecks(page, wpUrl, themeRoutes, (finding) => themeFindings.push(finding), captureRoot, site, sourceRoutes);
+      for (const finding of themeFindings) report(finding);
+    } catch (error) {
+      if (onThemeError) onThemeError(error, themeRoutes);
+      else report({ stage: 'theme', check: 'theme_checks', measured: false, subject: 'site_editor', evidence: String(error.message || error) });
+    }
     return result;
   } finally {
     await browser.close();

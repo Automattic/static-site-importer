@@ -160,6 +160,8 @@ const line = {
   // Blockers this pass found only in cells the previous pass never measured.
   newly_measured: now ? newlyMeasuredOnly(evaluated.progress) : null,
   ...(incomplete.length ? { incomplete } : {}),
+  // Also retain retries that recovered without producing a finding.
+  ...(evaluated?.check_attempts ? { check_attempts: evaluated.check_attempts } : {}),
   // Against the previous pass on this board: what this pass's import fixed.
   removed: now && previous?.blockers ? Object.keys(previous.blockers).filter((s) => !(s in now)) : null,
   cooks,

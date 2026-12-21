@@ -12,7 +12,7 @@ A source is accepted when the homepage and the captured routes that represent it
 - **visual parity** with the capture at each width;
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
 
-`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived or budget-omitted members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
+`evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
 ## Prerequisites
 
@@ -28,12 +28,12 @@ To measure a pass by hand, capture the source with the Data Liberation Agent (DL
 
 ### Capture
 
-Capture the homepage and prioritize one representative per discovered template group with the newest DLA release. DLA verifies clusters before deriving their other members and still captures verification routes and routes it cannot safely derive. `--route-limit all` disables the default browser time window; `--reference-sample all` freezes evidence for every browser-captured route. DLA cannot yet enforce exactly one capture per group without a time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). `--producer-package` records the release in the receipt (`producer.package`):
+Capture with the newest DLA release (v0.47.0 or later). `--route-limit templates` renders the homepage, entry navigation targets, and each discovered template group's representative and verification member in the browser without a global time window ([DLA #2419](https://github.com/Automattic/data-liberation-agent/issues/2419)). DLA can derive the other group members or record them as `route_omitted_by_template_sampling`. `--reference-sample all` freezes evidence for every browser-captured route. `--producer-package` records the release in the receipt (`producer.package`):
 
 ```sh
 dla=$(gh release view -R Automattic/data-liberation-agent --json assets --jq '[.assets[] | select(.name | endswith(".tgz"))][0].url')
 npx --yes --package="$dla" data-liberation https://example.com/ --output /tmp/loop/example-source \
-  --producer-package "$dla" --reference-sample all --route-limit all \
+  --producer-package "$dla" --reference-sample all --route-limit templates \
   --route-selection template-coverage --template-clusters
 ```
 
@@ -93,7 +93,7 @@ Theme quality has one measurement per property. The plugin's block theme scoreca
 
 Store quality follows the same pattern. On a commerce import, the commerce scorecard ([commerce-scorecard.md](commerce-scorecard.md)) measures catalog parity against the source's `commerce-catalog.json` and store template coverage, and the import report carries one finding packet per failing check (type `commerce_scorecard_check`). `checks.mjs` (`commerceScorecardFindings`) reports each as stage `commerce`, check `commerce_scorecard_<check>`, owner `static-site-importer`. `lab/import-loop/commerce.mjs` measures `purchase_flow` in the browser (product page, variant, add to cart, cart line and total, checkout) and reports a failure as `commerce_scorecard_purchase_flow`; a site without WooCommerce, products or a purchasable priced product records it as `not_applicable` in `coverage`, with a structural reason (`{ woocommerce_active: false }`, `{ woocommerce_active: true, published_products: 0 }`, or the published and skipped product counts). Every commerce scorecard finding is a blocker except `commerce_scorecard_operator_readiness`, which is advisory.
 
-Performance is measured the same way, by `lab/import-loop/performance.mjs`, with stage `performance`. `page_weight` (per route) reads each served imported page and the captured source page with one static reader: the document, linked stylesheets, executable scripts, image sources, fonts (preloaded or declared by `@font-face`) and the images stylesheets and `style` attributes name outside `@font-face` and `@import` (a source's CSS background often becomes an imported `<img>`, such as a cover block's, so each side counts it once as an image), in bytes and requests by type. A served page the server drops (a failed connection or a 5xx) is fetched once more before it counts as not served. It fires when the imported page, excluding resources under `/wp-content/plugins/<slug>/`, weighs more than `QUALITY.page_weight_ratio` times the full source page. Plugin resources are attributed to `plugin:<slug>` in `by_producer` and summed in `plugin_runtime_bytes`; the reported totals and largest resources still include them. Core and theme bytes still count toward the budget. Evidence is `{ imported, source, largest, by_producer, plugin_runtime_bytes, measured_owner, measure: { value, limit } }`, and the owner is measured as `theme_css_weight`'s is (theme files by the theme manifest's producer, Media Library uploads by the importer). A route either side cannot serve is `measured: false`, with the imported page's HTTP status or connection error as `imported_error`. The import itself is budgeted the way the hosted importer limits it, per site, from the import's receipt (`<site>/.studio-import/receipt.log`, the `import-cli-receipt/v1` line) or, for an import that wrote none such as a by-hand `studio site create --from`, the final response the import keeps in the site (`<site>/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-*/final-response.json`, the newest completed run). The sibling `run.json` of that run holds the [run telemetry](../guides/cli.md#continuation-and-receipts) the receipt does not: `step_timings` (and `page_compile_ms` and `peak_memory_bytes` when the receipt lacks them). Each budget is its own finding with its own subject: `import_wall` fires when the phase wall times sum past `QUALITY.import_wall_ms` (50 minutes; the hosted deadline is one hour), with the phase ms and the five slowest compose and compile steps as evidence, owned by the layer whose phases took most of the time (Blocks Engine for `compile_pages` and `compose`, the importer for the rest). `page_compile` fires when the heaviest page in `page_compile_ms` compiles past `QUALITY.page_compile_ms` (60 s), with that page's route as the occurrence and its ms as the measure, owned by Blocks Engine. `peak_memory` fires when `peak_memory_bytes.max` passes `QUALITY.peak_memory_bytes` (1 GiB), with the phase that peaked in the evidence and owned by that phase's layer. `compose_step` fires once per step in `step_timings.compose` past `QUALITY.compose_step_ms` (300 s), subject `compose_step:<step>`, owned by Blocks Engine, with the step's ms and calls; steps nest by name (`compose.site_plan` holds `compose.site_plan.pages`), so a step whose time is mostly in over-budget nested steps is reported through them. A run from an importer before #3824 records no `page_compile_ms` or `peak_memory_bytes`: those two budgets are skipped and listed in `performance.import.skipped`, never reported as `measured: false`. A site with no import record at all is an unmeasured `import_wall`. `page_weight_ratio` is calibrated on the corpus with `node lab/import-loop/calibrate.mjs --corpus <capture> <imported site> <served URL>`, never per site, which also prints the corpus's import wall times, heaviest page compiles and peaks. `findings.json` carries the measures in `performance` (`routes`, `import`).
+Performance is measured the same way, by `lab/import-loop/performance.mjs`, with stage `performance`. `page_weight` (per route) reads each served imported page and the captured source page with one static reader: the document, linked stylesheets, executable scripts, image sources, fonts (preloaded or declared by `@font-face`) and the images stylesheets and `style` attributes name outside `@font-face` and `@import` (a source's CSS background often becomes an imported `<img>`, such as a cover block's, so each side counts it once as an image), in bytes and requests by type. A served page the server drops (a failed connection or a 5xx) is fetched once more before it counts as not served. It fires when the imported page, excluding resources under `/wp-content/plugins/<slug>/`, weighs more than `QUALITY.page_weight_ratio` times the full source page. Plugin resources are attributed to `plugin:<slug>` in `by_producer` and summed in `plugin_runtime_bytes`; the reported totals and largest resources still include them. Core and theme bytes still count toward the budget. Evidence is `{ imported, source, largest, by_producer, plugin_runtime_bytes, measured_owner, measure: { value, limit } }`, and the owner is measured as `theme_css_weight`'s is (theme files by the theme manifest's producer, Media Library uploads by the importer). A route either side cannot serve is `measured: false`, with the imported page's HTTP status or connection error as `imported_error`. The import itself is budgeted the way the hosted importer limits it, per site, from the import's receipt (`<site>/.studio-import/receipt.log`, the `import-cli-receipt/v1` line) or, for an import that wrote none such as a by-hand `studio site create --from`, the final response the import keeps in the site (`<site>/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-*/final-response.json`, the newest completed run). The sibling `run.json` of that run holds the [run telemetry](../guides/cli.md#continuation-and-receipts) the receipt does not: the compiler's wall-only `step_timings.compose` and `step_timings.compile` (and per-page timings and peak memory when the receipt lacks them). CPU and wall timings for compose progress stages are reported separately under `step_timings.compose_progress`. Each budget is its own finding with its own subject: `import_wall` fires when the phase wall times sum past `QUALITY.import_wall_ms` (50 minutes; the hosted deadline is one hour), with the phase ms and the five slowest compose and compile steps as evidence, owned by the layer whose phases took most of the time (Blocks Engine for `compile_pages` and `compose`, the importer for the rest). `page_compile` fires when the heaviest page in `page_compile_ms` compiles past `QUALITY.page_compile_ms` (60 s), with that page's route as the occurrence and its ms as the measure, owned by Blocks Engine. `peak_memory` fires when `peak_memory_bytes.max` passes `QUALITY.peak_memory_bytes` (1 GiB), with the phase that peaked in the evidence and owned by that phase's layer. `compose_step` fires once per step in `step_timings.compose` past `QUALITY.compose_step_ms` (300 s), subject `compose_step:<step>`, owned by Blocks Engine, with the step's ms and calls; steps nest by name (`compose.site_plan` holds `compose.site_plan.pages`), so a step whose time is mostly in over-budget nested steps is reported through them. A run from an importer before #3824 records no `page_compile_ms` or `peak_memory_bytes`: those two budgets are skipped and listed in `performance.import.skipped`, never reported as `measured: false`. A site with no import record at all is an unmeasured `import_wall`. `page_weight_ratio` is calibrated on the corpus with `node lab/import-loop/calibrate.mjs --corpus <capture> <imported site> <served URL>`, never per site, which also prints the corpus's import wall times, heaviest page compiles and peaks. `findings.json` carries the measures in `performance` (`routes`, `import`).
 
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
@@ -523,7 +523,7 @@ reading those older notes as history.
 
 ### The `capture` step: `capture-step.sh`
 
-The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args`. It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
+The capture step resolves the newest uploaded DLA package and runs the same `capture.sh` as corpus recapture, using `compare-client.json`'s `capture_args` (`--reference-sample all --route-limit templates --route-selection template-coverage --template-clusters`). It reuses the kept capture when its receipt matches the release and options. Otherwise it captures into `<pass>-capture-source`, logs to `<pass>-capture.log`, and replaces the frozen capture only after DLA exports a usable receipt. It keeps the replaced capture as `<capture>-previous` for import-failure bisection.
 
 A failed attempt can leave work in `<pass>-capture-source` without a receipt. The retry passes `--resume` with that same directory when its URL, package and arguments still match. Within an attempt, transient capture failures are resumed while the count of missing routes decreases, up to three times. Template-derived and source-absent routes do not trigger this loop. DLA may rediscover and report progress on all routes; with a complete stored artifact it reuses that route rather than taking another browser capture.
 
@@ -973,11 +973,16 @@ as `theme_css_weight` counts them). Record stores them in each baseline beside
 measure them is `metrics_error`, never a lost cell verdict. Performance
 metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`
 (the heaviest route, as `page_weight` measures it) and `import.ms_per_page`
-(the import's phase wall time over its pages, read as the import budgets read it; with `--repeat N`, the median of the replays).
-Replay lists `page_bytes_max_route`, `page_requests_max_route` and
-`import_ms_per_page` among a site's `regressions` when the head worsens them
-past their noise floor (`METRIC_NOISE` in `corpus-metrics.mjs`), and the
-corpus gate rechecks them as it rechecks cells. The `measure` mode
+(the import's phase wall time over its pages, reported but not gated).
+`import.cpu_ms_per_page` sums the PHP CPU time of all page compiles and
+composition and divides it by the page count. `--repeat N` takes separate
+medians for CPU and wall time. Replay lists `page_bytes_max_route`,
+`page_requests_max_route` and `import_cpu_ms_per_page` among a site's
+`regressions` when the head worsens them past their noise floor
+(`METRIC_NOISE` in `corpus-metrics.mjs`; 10% for CPU). The corpus gate
+rechecks them as it rechecks cells. If either side lacks CPU telemetry, the
+speed comparison is unmeasured. Refresh older baselines through `record`
+using a CPU-capable importer and PHP runtime. The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
@@ -1028,16 +1033,31 @@ measured findings count as progress. A check that does not apply emits no findin
 structural fact with its value). An empty authoring-parity result earns that
 record only when WordPress confirms the sole published page is its static front
 page. A result whose rows are all WooCommerce-assigned pages (`status:
-"not_applicable"`) records `{ woocommerce_pages: <count> }`. A reason must be
+"not_applicable"`) records `{ woocommerce_pages: <count> }`. The editor's text
+probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
+do not apply to a WooCommerce-assigned page with no paragraph or heading of its
+own outside `woocommerce/*` blocks. `findings.json` lists such pages in
+`editor_not_applicable` (`route`, `checks`, `reason: { woocommerce_page: <role> }`),
+not in `coverage`, because the checks are still measured on the other pages. A
+page whose editor checks throw is one `measured: false` `editor` finding on its
+route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
+
+A check that throws while measuring gets one isolated retry after the other checks finish.
+Only the final attempt determines the findings and coverage. Retried findings carry both
+`attempts`, and `check_attempts` in `findings.json` and the scoreboard keeps the history
+by check even when the retry leaves no finding. Browser installation failures still stop
+measurement. The authoring probe buffers PHP output so a warning can be reported as
+JSON evidence without invalidating the response.
 
 Cook's repro gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. The repro gate must fail on the unchanged base, where
 the target is still unmeasured or its measurement is unchanged, and pass on
 the candidate. Cook's gate first runs Static Site Importer's
 `contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
-on the candidate. They do not re-import the site under repair. They also
+on the candidate. Target measurement uses the same isolated retry as evaluation.
+They do not re-import the site under repair. They also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
 tools. An unmeasured target must become measured or structurally inapplicable.

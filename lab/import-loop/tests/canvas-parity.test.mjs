@@ -172,6 +172,26 @@ test('a label caption split across siblings in the editor matches the front-end 
   }
 });
 
+// Issue #3801: core/post-excerpt's editor renders an empty
+// `<p class="wp-block-post-excerpt__more-text">` for its "read more" RichText
+// when the block has no moreText, and the front end renders nothing. The
+// paragraph has no text, so a visitor cannot see it differently: it is not
+// missing. Text-bearing elements and figure images are still compared.
+test('a textless editor paragraph, such as the post-excerpt read-more slot, is not missing', () => {
+  const excerpt = el('Spring has arrived in Fitzroy.', 'P', 'rgb(92, 103, 89)');
+  const moreText = el('', 'P', 'rgb(92, 103, 89)');
+  const frontend = [el('News', 'H1'), excerpt];
+  assert.deepEqual(canvasParityMismatches([el('News', 'H1'), excerpt, moreText, moreText], frontend), []);
+  assert.deepEqual(canvasParityMismatches([el('', 'H2')], frontend), []);
+  assert.deepEqual(canvasParityMismatches([el('  ', 'LABEL')], frontend), []);
+  const image = el('', 'IMG');
+  assert.deepEqual(canvasParityMismatches([excerpt, image], frontend), [image]);
+  const svg = el('', 'SVG');
+  assert.deepEqual(canvasParityMismatches([excerpt, svg], frontend), [svg]);
+  assert.deepEqual(canvasParityMismatches([moreText, el('Only in the editor')], frontend), [el('Only in the editor')]);
+  assert.equal(canvasParityMismatches([], frontend).length, 1);
+});
+
 // Blocks Engine keeps a named SVG whose text needs a page web font as a
 // core/image carrying `metadata.blocksEngineInlineSvg` (blocks-engine#8649,
 // #8650). The editor shows the image file; on the front end the engine's

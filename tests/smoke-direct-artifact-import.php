@@ -532,7 +532,7 @@ $expected_compile_timings = array();
 foreach ( $timed_run['payload']['page_ids'] as $page_id ) {
 	$receipt_file = $timed_run['payload']['refs']['receipts'][ $page_id ]['file'];
 	$receipt_raw = (string) $frozen_workspace->read_raw( $receipt_file );
-	$assert( ! preg_match( '/"(step_timings|compile_duration_ms|page_compile_ms|peak_memory_bytes)"/', $receipt_raw ), 'receipt checkpoints and identities must exclude compile observations' );
+	$assert( ! preg_match( '/"(step_timings|compile_duration_ms|page_compile_ms|page_compile_cpu_ms|peak_memory_bytes)"/', $receipt_raw ), 'receipt checkpoints and identities must exclude compile observations' );
 	$observations = json_decode( (string) $frozen_workspace->read_raw( $receipt_file . '.timings' ), true );
 	foreach ( $observations['step_timings'] ?? $observations as $timing ) {
 		$name = $timing['step'];
@@ -546,7 +546,7 @@ $timed_checkpoint = json_decode( (string) $frozen_workspace->read_raw( 'composed
 $assert( ! str_contains( (string) wp_json_encode( $timed_checkpoint ), 'step_timings' ), 'compose step timings must never enter the published checkpoint or its digest' );
 $run_hash = new ReflectionMethod( Static_Site_Importer_Direct_Artifact_Import::class, 'hash' );
 $untimed_run = $timed_run['payload'];
-unset( $untimed_run['step_timings'], $untimed_run['page_compile_ms'], $untimed_run['peak_memory_bytes'] );
+unset( $untimed_run['step_timings'], $untimed_run['page_compile_ms'], $untimed_run['page_compile_cpu_ms'], $untimed_run['compose_cpu_ms'], $untimed_run['peak_memory_bytes'] );
 $assert( $timed_run['payload_sha256'] === $run_hash->invoke( null, $untimed_run ), 'run checksum must exclude observational step timings' );
 if ( null !== $original_argv_zero ) {
 	$_SERVER['argv'][0] = $original_argv_zero;
@@ -592,7 +592,7 @@ $assert( 1 === ( $work['page_prepare_passes'] ?? 0 ) && 3 === ( $work['page_plan
 $assert( 1 === ( $work['content_policy_applications'] ?? 0 ) && 1 === ( $work['client_script_policy_applications'] ?? 0 ), 'content and client script policy must each run once before the artifact is frozen' );
 $assert( 1 === ( $work['materialization_claims'] ?? 0 ) && 1 === ( $work['materializations'] ?? 0 ) && true === ( $GLOBALS['ssi_direct_last_args']['_static_site_importer_precompiled_source'] ?? false ), 'apply must claim once and use the precompiled source handoff' );
 $assert( 0 === ( $terminal_work['html_document_transform_count'] ?? -1 ) && 0 === ( $terminal_work['normalization_count'] ?? -1 ), 'terminal composition must perform zero HTML transforms and normalization' );
-$assert( ! str_contains( (string) json_encode( $terminal['artifact_run'] ), $test_root ) && ! str_contains( (string) json_encode( array_diff_key( $terminal['artifact_run'], array( 'page_compile_ms' => true ) ) ), 'website/index.html' ), 'public run evidence must remain bounded and path-free' );
+$assert( ! str_contains( (string) json_encode( $terminal['artifact_run'] ), $test_root ) && ! str_contains( (string) json_encode( array_diff_key( $terminal['artifact_run'], array( 'page_compile_ms' => true, 'page_compile_cpu_ms' => true ) ) ), 'website/index.html' ), 'public run evidence must remain bounded and path-free' );
 $assert( null === $frozen_workspace->read_raw( 'composed-result.json' ) && is_string( $frozen_workspace->read_raw( 'artifact.json' ) ) && is_string( $frozen_workspace->read_raw( 'shared-plan.json' ) ) && is_string( $frozen_workspace->read_raw( 'final-response.json' ) ), 'a quality-failed completed run retains composition inputs and its terminal response' );
 $completed_run = json_decode( (string) $frozen_workspace->read_raw( 'run.json' ), true );
 $assert( $timed_run['payload']['step_timings'] === ( $completed_run['payload']['step_timings'] ?? null ), 'compile and compose step timings must survive resume and terminal checkpoint pruning' );
@@ -601,8 +601,16 @@ $peaks = $completed_run['payload']['peak_memory_bytes'] ?? array();
 $assert( 3 === count( $page_ms ) && ! array_diff( $timed_run['payload']['page_ids'], array_keys( $page_ms ) ) && min( $page_ms ) > 0 && max( $page_ms ) < 60000 && $page_ms === $timed_run['payload']['page_compile_ms'], 'run must retain plausible wall times for every compiled page across resume and pruning' );
 $assert( 7 === count( $peaks ) && ! array_diff( array( 'freeze', 'prepare_shared', 'prepare_pages', 'compile_pages', 'compose', 'materialize', 'max' ), array_keys( $peaks ) ) && min( $peaks ) >= 1048576 && $peaks['max'] === max( array_diff_key( $peaks, array( 'max' => true ) ) ), 'run must record plausible per-phase and overall memory peaks' );
 $assert( $page_ms === (array) ( $terminal['artifact_run']['page_compile_ms'] ?? array() ) && $peaks === (array) ( $terminal['artifact_run']['peak_memory_bytes'] ?? array() ), 'terminal receipt must expose run observations' );
+if ( function_exists( 'getrusage' ) ) {
+	$page_cpu = $completed_run['payload']['page_compile_cpu_ms'] ?? array();
+	$compose_cpu = $completed_run['payload']['compose_cpu_ms'] ?? null;
+	$compose_steps = $completed_run['payload']['step_timings']['compose_progress'] ?? array();
+	$assert( count( $page_ms ) === count( $page_cpu ) && ! array_diff_key( $page_ms, $page_cpu ) && array_sum( $page_cpu ) > 0 && $compose_cpu > 0, 'run must retain CPU time for page compiles and composition' );
+	$assert( $page_cpu === ( $terminal['artifact_run']['page_compile_cpu_ms'] ?? null ) && $compose_cpu === ( $terminal['artifact_run']['compose_cpu_ms'] ?? null ) && $compose_steps === ( $terminal['artifact_run']['step_timings']['compose_progress'] ?? null ), 'terminal receipt must expose CPU observations' );
+	$assert( abs( $compose_cpu - array_sum( array_column( $compose_steps, 'cpu_ms' ) ) ) < 0.001, 'compose progress stages must account for compose CPU without double-counting' );
+}
 $replayed = Static_Site_Importer_Canonical_Import_Service::import( $resume( $import_id ) );
-$assert( $terminal['artifact_run'] === $replayed['artifact_run'] && ! preg_match( '/"(page_compile_ms|peak_memory_bytes)"/', (string) $frozen_workspace->read_raw( 'final-response.json' ) ), 'terminal replay must restore observations without storing them in the checkpoint' );
+$assert( $terminal['artifact_run'] === $replayed['artifact_run'] && ! preg_match( '/"(step_timings|page_compile_ms|page_compile_cpu_ms|compose_cpu_ms|peak_memory_bytes)"/', (string) $frozen_workspace->read_raw( 'final-response.json' ) ), 'terminal replay must restore observations without storing them in the checkpoint' );
 $assert( ( $replayed['artifact_run']['receipt_identities'] ?? null ) === ( $terminal['artifact_run']['receipt_identities'] ?? array() ) && 1 === $GLOBALS['ssi_direct_mutations'], 'a pruned completed run still replays its terminal response without mutation' );
 $composed_plan = $GLOBALS['ssi_direct_compiled_results'][0]['wordpress_site_plan'] ?? array();
 $form_declarations = array_values( array_filter( $composed_plan['runtime_declarations'] ?? array(), static fn( $declaration ): bool => is_array( $declaration ) && 'entity_collection' === ( $declaration['kind'] ?? '' ) && 'forms' === ( $declaration['type'] ?? '' ) ) );
@@ -879,6 +887,9 @@ $fanout_succeeded = Static_Site_Importer_Canonical_Import_Service::import( $inpu
 $successful_fanout_work = $fanout_succeeded['artifact_run']['work'] ?? array();
 $assert( array( 'compile_workers' => 2, 'compile_memory' => array( 'available_bytes' => 2800000000, 'budget_bytes' => 1024000000, 'reserve_bytes' => 300000000 ) ) === ( $successful_fanout_work['compile_policy'] ?? null ), 'run evidence must retain the filtered worker count and memory sizing inputs' );
 $assert( ! empty( $fanout_succeeded['success'] ) && empty( $fanout_succeeded['continuation'] ) && array( 2, 1 ) === ( $successful_fanout_shards[0] ?? null ) && 2 === ( $successful_fanout_work['compile_batches'] ?? 0 ) && array( 1, 1, 1 ) === ( $successful_fanout_work['page_compile_counts'] ?? null ), 'successful bounded fan-out must adopt every immutable worker receipt before the coordinator composes the result' );
+if ( function_exists( 'getrusage' ) ) {
+	$assert( 3 === count( $fanout_succeeded['artifact_run']['page_compile_cpu_ms'] ?? array() ), 'fan-out must adopt a CPU sample for every page, including pages sharing a worker shard' );
+}
 
 $fanout_shards = array();
 $GLOBALS['ssi_direct_worker_compile_calls'] = 0;
@@ -1078,6 +1089,11 @@ $owned_report_destination = (string) ( $GLOBALS['ssi_direct_last_args']['failed_
 $assert( str_contains( $owned_report_destination, '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' ) && str_ends_with( $owned_report_destination, '/failed-plan/import-report.json' ) && is_dir( dirname( $owned_report_destination ) ), 'direct Ability runs reserve an importer-owned failed-plan report destination inside the retained workspace' );
 
 $fail_materialization = true;
+$multi_page_batch = $drive_apply( $input() );
+if ( function_exists( 'getrusage' ) ) {
+	$assert( 3 === count( $multi_page_batch['artifact_run']['page_compile_cpu_ms'] ?? array() ), 'every page in a multi-page in-process batch must have its own CPU sample' );
+}
+
 $mutations_before_interruption = $GLOBALS['ssi_direct_mutations'];
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_checkpoint_publish'][] = static function ( $allowed, string $kind ) use ( &$fail_materialization ) {
 	if ( $fail_materialization && 'materialization' === $kind ) {

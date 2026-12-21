@@ -37,8 +37,10 @@ if ( ! class_exists( 'Static_Site_Importer_Site_Identity' ) ) {
 final class Static_Site_Importer_Direct_Artifact_Import {
 	private const RUN_SCHEMA                    = 'static-site-importer/direct-artifact-run/v1';
 	private const RECEIPT_OBSERVATIONS          = array(
-		'page_compile_ms'   => true,
-		'peak_memory_bytes' => true,
+		'page_compile_ms'     => true,
+		'page_compile_cpu_ms' => true,
+		'compose_cpu_ms'      => true,
+		'peak_memory_bytes'   => true,
 	);
 	private const RUN_OBSERVATIONS              = self::RECEIPT_OBSERVATIONS + array( 'step_timings' => true );
 	private const PEAK_MEMORY_PHASES            = array( 'freeze', 'prepare_shared', 'prepare_pages', 'compile_pages', 'compose', 'materialize' );
@@ -437,8 +439,12 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					continue;
 				}
-				$plan    = $page_state['plan'];
-				$receipt = call_user_func( $compile_page, $shared, array( $plan ), self::payload_reader( $workspace ), self::chrome_journals( $workspace ) );
+				$plan          = $page_state['plan'];
+				$worker_reader = self::payload_reader( $workspace );
+				$journals      = self::chrome_journals( $workspace );
+				$cpu_start     = self::cpu_clock_us();
+				$receipt       = call_user_func( $compile_page, $shared, array( $plan ), $worker_reader, $journals );
+				$cpu_ms        = self::cpu_elapsed_ms( $cpu_start, self::cpu_clock_us() );
 				if ( ! is_array( $receipt ) || array( $page_id ) !== array_keys( $receipt ) ) {
 					return new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled page receipt.' );
 				}
@@ -454,7 +460,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					array(
 						'page_id' => $page_id,
 						'receipt' => $receipt[ $page_id ],
-					)
+					),
+					$cpu_ms
 				);
 				if ( is_wp_error( $checkpoint ) ) {
 					return $checkpoint;
@@ -867,10 +874,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							}
 							$plans[ $page_id ] = $page_state['plan'];
 						}
-						$batch = call_user_func( $compile_pages, $shared, array_values( $plans ), $payload_reader, $chrome_journals );
-					}
-					if ( null !== $batch && ( ! is_array( $batch ) || array_keys( $batch ) !== $batch_ids ) ) {
-						return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled receipt batch.' ), $batch_ids );
+						// Like a worker shard, an in-process batch is scheduled together
+						// but compiles one page per call so each receipt has its own CPU time.
+						$batch    = array();
+						$page_cpu = array();
+						foreach ( $plans as $page_id => $plan ) {
+							$cpu_start            = self::cpu_clock_us();
+							$compiled_page        = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
+							$page_cpu[ $page_id ] = self::cpu_elapsed_ms( $cpu_start, self::cpu_clock_us() );
+							if ( ! is_array( $compiled_page ) || array( $page_id ) !== array_keys( $compiled_page ) ) {
+								return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled page receipt.' ), $batch_ids );
+							}
+							$batch[ $page_id ] = $compiled_page[ $page_id ];
+						}
 					}
 					if ( null !== $batch ) {
 						foreach ( $batch_ids as $page_id ) {
@@ -890,7 +906,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 								array(
 									'page_id' => $page_id,
 									'receipt' => $receipt,
-								)
+								),
+								$page_cpu[ $page_id ]
 							);
 							if ( is_wp_error( $ref ) ) {
 								return self::fail( $workspace, $run, 'compile_pages', $ref, $batch_ids );
@@ -975,9 +992,52 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						}
 					}
 				};
+				// Time the compiler's progress stages independently of its internal
+				// wall-clock timers. Counted progress can subdivide an engine step.
+				$cpu_steps  = array();
+				$stage      = 'compose';
+				$step_start = null;
+				$step_wall  = 0.0;
+				$mark_step  = static function ( ?int $now ) use ( &$stage, &$cpu_steps, &$step_start, &$step_wall ): void {
+					$cpu_ms = self::cpu_elapsed_ms( $step_start, $now );
+					if ( null !== $cpu_ms ) {
+						$cpu_steps[ $stage ] ??= array(
+							'step'   => $stage,
+							'ms'     => 0.0,
+							'cpu_ms' => 0.0,
+							'calls'  => 0,
+						);
+
+						$cpu_steps[ $stage ]['cpu_ms'] += $cpu_ms;
+						$cpu_steps[ $stage ]['ms']     += ( microtime( true ) - $step_wall ) * 1000;
+						++$cpu_steps[ $stage ]['calls'];
+					}
+				};
+				$observe    = static function ( string $next, int $done, int $total ) use ( $on_progress, $mark_step, &$stage, &$step_start, &$step_wall ): void {
+					if ( $stage !== $next ) {
+						$now = self::cpu_clock_us();
+						$mark_step( $now );
+						$stage      = $next;
+						$step_start = $now;
+						$step_wall  = microtime( true );
+					}
+					$on_progress( $next, $done, $total );
+				};
 				try {
 					$on_progress( 'compose', 0, 1 );
-					$result = call_user_func( $compose, $shared, array_values( $receipts ), $payload_reader, $on_progress );
+					$cpu_start  = self::cpu_clock_us();
+					$step_start = $cpu_start;
+					$step_wall  = microtime( true );
+					$result     = call_user_func( $compose, $shared, array_values( $receipts ), $payload_reader, $observe );
+					$cpu_end    = self::cpu_clock_us();
+					$mark_step( $cpu_end );
+					$cpu_ms = self::cpu_elapsed_ms( $cpu_start, $cpu_end );
+					if ( null !== $cpu_ms ) {
+						$run['compose_cpu_ms'] = $cpu_ms;
+					}
+					if ( ! empty( $cpu_steps ) ) {
+						$run['step_timings']['compose_progress'] = array_values( $cpu_steps );
+					}
 				} finally {
 					unset( $run['progress']['stage'], $run['progress']['completed_units'], $run['progress']['total_units'] );
 				}
@@ -1625,6 +1685,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	/** Attach observations to the outward response, not the retained response checkpoint. */
 	private static function with_run_observations( array $response, array $run ): array {
 		$response['artifact_run'] += array_intersect_key( $run, self::RECEIPT_OBSERVATIONS );
+		if ( isset( $run['step_timings']['compose_progress'] ) ) {
+			$response['artifact_run']['step_timings']['compose_progress'] = $run['step_timings']['compose_progress'];
+		}
 		return $response;
 	}
 
@@ -1880,7 +1943,19 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return new WP_Error( $code, $message, $error_data );
 	}
 
-	private static function publish_checkpoint( Static_Site_Importer_Artifact_Run_Workspace $workspace, array $run, string $kind, string $relative, array $payload ) {
+	private static function cpu_clock_us(): ?int {
+		$usage = function_exists( 'getrusage' ) ? getrusage() : false;
+		if ( ! isset( $usage['ru_utime.tv_sec'], $usage['ru_utime.tv_usec'], $usage['ru_stime.tv_sec'], $usage['ru_stime.tv_usec'] ) ) {
+			return null;
+		}
+		return ( $usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec'] ) * 1000000 + $usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec'];
+	}
+
+	private static function cpu_elapsed_ms( ?int $start, ?int $end ): ?float {
+		return null !== $start && null !== $end && $end >= $start ? ( $end - $start ) / 1000 : null;
+	}
+
+	private static function publish_checkpoint( Static_Site_Importer_Artifact_Run_Workspace $workspace, array $run, string $kind, string $relative, array $payload, ?float $page_cpu_ms = null ) {
 		$allowed = function_exists( 'apply_filters' ) ? apply_filters( 'static_site_importer_direct_artifact_checkpoint_publish', true, $kind, $relative, self::evidence( $run ) ) : true;
 		if ( is_wp_error( $allowed ) ) {
 			return $allowed;
@@ -1892,8 +1967,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( 'receipt' === $kind ) {
 			// The engine already measures each page, even when a compiler call batches pages.
 			$observations = array(
-				'step_timings'    => $payload['receipt']['work']['step_timings'] ?? array(),
-				'page_compile_ms' => $payload['receipt']['work']['compile_duration_ms'] ?? null,
+				'step_timings'        => $payload['receipt']['work']['step_timings'] ?? array(),
+				'page_compile_ms'     => $payload['receipt']['work']['compile_duration_ms'] ?? null,
+				'page_compile_cpu_ms' => $page_cpu_ms,
 			);
 			unset( $payload['receipt']['work']['step_timings'], $payload['receipt']['work']['compile_duration_ms'] );
 		}
@@ -2074,6 +2150,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		if ( empty( $run['refs']['composed'] ) && ! empty( $run['refs']['receipts'] ) ) {
 			// Rebuild from adopted pages, never from the previous invocation's totals.
 			$steps = array();
+			unset( $run['page_compile_cpu_ms'] );
 			foreach ( $run['page_ids'] as $page_id ) {
 				if ( ! isset( $run['refs']['receipts'][ $page_id ] ) ) {
 					continue;
@@ -2082,6 +2159,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				$observations = ( is_string( $raw ) ? json_decode( $raw, true ) : null ) ?? array();
 				if ( isset( $observations['page_compile_ms'] ) ) {
 					$run['page_compile_ms'][ $page_id ] = $observations['page_compile_ms'];
+				}
+				if ( isset( $observations['page_compile_cpu_ms'] ) ) {
+					$run['page_compile_cpu_ms'][ $page_id ] = $observations['page_compile_cpu_ms'];
 				}
 				if ( isset( $observations['peak_memory_bytes'] ) ) {
 					self::record_peak_memory( $run, 'compile_pages', (int) $observations['peak_memory_bytes'] );

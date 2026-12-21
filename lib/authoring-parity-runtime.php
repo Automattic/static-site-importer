@@ -5,17 +5,40 @@
  * @package Static_Site_Importer
  */
 
+/**
+ * Collect the probe's output, including buffers opened by WordPress or plugins.
+ *
+ * @param int $level Buffer depth before the probe started.
+ * @return string Captured output.
+ */
+function ssi_authoring_buffered_output( $level ) {
+	$output = '';
+	while ( ob_get_level() > $level ) {
+		$captured = ob_get_clean();
+		if ( false === $captured ) {
+			break;
+		}
+		$output = $captured . $output;
+	}
+	return $output;
+}
+
 // This script owns its request scope; it is not loaded into the theme scope.
 // phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited
+// Start before WordPress loads: a bootstrap warning can precede the probe.
+$buffer_level = ob_get_level();
+ob_start();
 require_once __DIR__ . '/wp-load.php';
 header( 'Cache-Control: no-store' );
 // The unguessable per-run token authorizes this disposable endpoint.
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 if ( ! hash_equals( 'SSI_AUTHORING_TOKEN', sanitize_text_field( wp_unslash( $_GET['token'] ?? '' ) ) ) ) {
+	ssi_authoring_buffered_output( $buffer_level );
 	http_response_code( 403 );
 	exit;
 }
 if ( 'POST' !== sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) {
+	ssi_authoring_buffered_output( $buffer_level );
 	header( 'Content-Type: text/html; charset=utf-8' );
 	echo '<!doctype html><html><body></body></html>';
 	exit;
@@ -186,8 +209,13 @@ try {
 		default:
 			$result = true;
 	}
-	echo wp_json_encode( $result );
 } catch ( Throwable $error ) {
 	http_response_code( 500 );
-	echo wp_json_encode( array( 'error' => $error->getMessage() ) );
+	$result = array( 'error' => $error->getMessage() );
 }
+$output  = ssi_authoring_buffered_output( $buffer_level );
+$warning = trim( html_entity_decode( strip_tags( $output ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Preserve the PHP diagnostic text without the display_errors markup.
+if ( '' !== $warning ) {
+	$result = ( is_array( $result ) ? $result : array( 'result' => $result ) ) + array( 'warning' => $warning );
+}
+echo wp_json_encode( $result, JSON_INVALID_UTF8_SUBSTITUTE );

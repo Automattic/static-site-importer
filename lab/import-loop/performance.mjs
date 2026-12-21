@@ -221,7 +221,15 @@ const peakMemory = (peak) => {
   return { max, phase, by_phase };
 };
 const pageCompileMs = (map) => (map && typeof map === 'object' && Object.keys(map).length ? map : null);
-const steps = (list) => (Array.isArray(list) ? list.filter((s) => s && typeof s.step === 'string' && Number.isFinite(Number(s.ms))).map((s) => ({ step: s.step, ms: Math.round(Number(s.ms)), calls: Number(s.calls) || 0 })) : []);
+const isCpuMs = (ms) => Number.isFinite(ms) && ms >= 0;
+const cpuPerPage = (pageCpu, composeCpu, pages) => {
+  const samples = Object.values(pageCpu ?? {});
+  if (samples.length !== pages || !samples.every(isCpuMs) || !isCpuMs(composeCpu)) return {};
+  const cpu_ms = samples.reduce((n, ms) => n + ms, composeCpu);
+  // A runtime with an always-zero CPU clock has not measured the import.
+  return cpu_ms > 0 ? { cpu_ms, cpu_ms_per_page: cpu_ms / pages } : {};
+};
+const steps = (list) => (Array.isArray(list) ? list.filter((s) => s && typeof s.step === 'string' && Number.isFinite(Number(s.ms))).map((s) => ({ step: s.step, ms: Math.round(Number(s.ms)), calls: Number(s.calls) || 0, ...(isCpuMs(s.cpu_ms) ? { cpu_ms: s.cpu_ms } : {}) })) : []);
 const slowest = (list, n = 5) => [...list].sort((a, b) => b.ms - a.ms).slice(0, n);
 
 const receiptRun = (log) => String(log).split('\n').reverse().map((line) => { try { return JSON.parse(line); } catch { return null; } })
@@ -237,7 +245,8 @@ export function importTime(log) {
   const time = artifactRunTime(run);
   if (!time) return null;
   const peak = peakMemory(run.peak_memory_bytes ?? receipt.peak_memory_bytes);
-  return { ...time, ...(peak ? { peak_memory_bytes: peak.max } : {}), observations: { peak, page_compile_ms: pageCompileMs(run.page_compile_ms) } };
+  const pageCpu = pageCompileMs(run.page_compile_cpu_ms);
+  return { ...time, ...cpuPerPage(pageCpu, run.compose_cpu_ms, time.pages), ...(peak ? { peak_memory_bytes: peak.max } : {}), observations: { peak, page_compile_ms: pageCompileMs(run.page_compile_ms), page_compile_cpu_ms: pageCpu, compose_progress: run.step_timings?.compose_progress } };
 }
 
 export const importReceiptLog = (site) => path.join(site, '.studio-import', 'receipt.log');
@@ -245,8 +254,8 @@ export const importReceiptLog = (site) => path.join(site, '.studio-import', 'rec
 // Every import, by reimport.sh or a by-hand `studio site create --from`, keeps
 // its artifact run's final response (direct-artifact-checkpoint/v1, kind final)
 // in the site. The sibling run.json holds observations excluded from the
-// checkpoint and the receipt: page compile times, peak memory and the compose
-// and compile step timings. The newest completed run is the site's import.
+// checkpoint: per-page timings, peak memory and compiler step timings. The
+// newest completed run is the site's import when no CLI receipt is available.
 const artifactRoot = (site) => path.join(site, 'wp-content', 'static-site-importer', 'direct-artifact-imports');
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 export function completedRun(site) {
@@ -277,6 +286,8 @@ export function siteImportTime(site) {
   const payload = latest?.payload ?? {};
   const peak = observations.peak ?? peakMemory(latest?.run?.peak_memory_bytes ?? payload.peak_memory_bytes);
   const pageMs = observations.page_compile_ms ?? pageCompileMs(latest?.run?.page_compile_ms ?? payload.page_compile_ms);
+  const pageCpu = fromReceipt ? observations.page_compile_cpu_ms : pageCompileMs(payload.page_compile_cpu_ms);
+  const cpu = fromReceipt ? {} : cpuPerPage(pageCpu, payload.compose_cpu_ms, time.pages);
   const heaviest = pageMs && Object.entries(pageMs).map(([page, ms]) => ({ page, ms: Math.round(Number(ms)) })).filter((p) => Number.isFinite(p.ms)).sort((a, b) => b.ms - a.ms)[0];
   const skipped = [
     ...(pageMs ? [] : ['page_compile: the run records no page_compile_ms (an importer before #3824)']),
@@ -284,10 +295,11 @@ export function siteImportTime(site) {
   ];
   return Object.defineProperty({
     ...time,
+    ...cpu,
     ...(peak ? { peak_memory_bytes: peak.max, peak_memory_phase: peak.phase } : {}),
     ...(heaviest ? { page_compile: { pages: Object.keys(pageMs).length, heaviest: { ...heaviest, route: receiptRoute(heaviest.page) } } } : {}),
     ...(skipped.length ? { skipped } : {}),
-  }, 'run', { value: { peak, page_compile_ms: pageMs, step_timings: { compose: steps(payload.step_timings?.compose), compile: steps(payload.step_timings?.compile) } }, enumerable: false });
+  }, 'run', { value: { peak, page_compile_ms: pageMs, page_compile_cpu_ms: pageCpu, step_timings: { compose: steps(payload.step_timings?.compose), compile: steps(payload.step_timings?.compile), compose_progress: steps(observations.compose_progress ?? payload.step_timings?.compose_progress) } }, enumerable: false });
 }
 
 // Blocks Engine compiles pages and composes the site plan; the importer
@@ -325,7 +337,7 @@ export function importTimeFindings(site) {
   const findings = [];
   const finding = (check, owner_repo, subject, evidence, route) => findings.push({ stage: 'performance', check, owner_repo, subject, evidence, ...(route ? { route } : {}) });
   if (time.wall_ms > QUALITY.import_wall_ms) {
-    finding('import_wall', importTimeOwner(time.phase_ms), 'import_wall', { wall_ms: time.wall_ms, pages: time.pages, phase_ms: time.phase_ms, slowest_steps: { compose: slowest(step_timings.compose), compile: slowest(step_timings.compile) }, measure: { value: time.wall_ms, limit: QUALITY.import_wall_ms } });
+    finding('import_wall', importTimeOwner(time.phase_ms), 'import_wall', { wall_ms: time.wall_ms, pages: time.pages, phase_ms: time.phase_ms, slowest_steps: { compose: slowest(step_timings.compose), compile: slowest(step_timings.compile), ...(step_timings.compose_progress.length ? { compose_progress: slowest(step_timings.compose_progress) } : {}) }, measure: { value: time.wall_ms, limit: QUALITY.import_wall_ms } });
   }
   const heaviest = time.page_compile?.heaviest;
   if (heaviest && heaviest.ms > QUALITY.page_compile_ms) {
