@@ -804,8 +804,9 @@ async function measureImport(args, getClient, freezeReference) {
     for (const { route, blocks, duplicates, not_applicable: skipped } of pages) {
       const sourceRoute = sourceRoutes.get(route) ?? route;
       const cell = { route, source_route: sourceRoute, width: 1440 };
-      // A WooCommerce page with only WooCommerce's content has no text of its
-      // own to probe (editor.mjs notApplicableProbes): listed with its reason,
+      // A WooCommerce page with only WooCommerce's content, or a page whose
+      // saved content holds no text, has no text of its own to probe
+      // (editor.mjs notApplicableProbes): listed with its reason,
       // as authoring parity lists WooCommerce rows in its evidence. Not a
       // coverage entry: coverage is per check, and the checks are measured
       // on the other pages.
