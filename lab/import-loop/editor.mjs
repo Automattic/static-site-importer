@@ -311,8 +311,13 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
       try {
         if (applicable('editor_saved_text')) await check('editor_saved_text', async () => {
-          const text = visible(frame.locator(EDITABLE_TEXT)).first();
-          await text.fill(marker);
+          // WordPress 7.2 can move script-driven focus to the canvas body
+          // on pages that start with an image-only paragraph. Skip blocks
+          // with no text to replace and edit through the focused canvas.
+          const text = visible(frame.locator(EDITABLE_TEXT)).filter({ hasText: /\S/ }).first();
+          await text.click();
+          await page.keyboard.press('ControlOrMeta+a');
+          await page.keyboard.insertText(marker);
           await saveEdit(page);
           const front = await browser.newPage();
           try {
