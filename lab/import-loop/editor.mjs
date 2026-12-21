@@ -155,6 +155,11 @@ export function uncoveredPoint(figure) {
 }
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
+// Blocks whose inner blocks are another entity's (a template part, a synced
+// pattern, a navigation menu): placed in a post, the editor shows them, but
+// savePost saves only the post, so a style probe edit on them never reaches
+// the front end and reads as a block that does not render.
+const ENTITY_BLOCK = /^core\/(template-part|block|navigation)$/;
 
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
 async function loadFront(page, url) {
@@ -528,7 +533,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               return content && be.getBlockOrder(content).length > 0;
             }, null, { timeout: 120_000 });
           } catch (error) { throw unobserved(error.message); }
-          const picked = await page.evaluate(({ per, provider, providerBlock }) => {
+          const picked = await page.evaluate(({ per, provider, providerBlock, entityBlock }) => {
             const { select, dispatch } = window.wp.data;
             const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
             const editor = select('core/editor');
@@ -538,8 +543,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const all = [];
             const walk = (root) => be.getBlockOrder(root).forEach((id) => { all.push(be.getBlock(id)); walk(id); });
             walk(editor.getRenderingMode() === 'post-only' ? undefined : content);
-            // On a WooCommerce page, only the page's own blocks (notApplicableProbes).
-            const own = (b) => !provider || !be.getBlockParents(b.clientId).some((id) => new RegExp(providerBlock).test(be.getBlockName(id)));
+            // Only blocks the post saves: not a template part's, synced
+            // pattern's or navigation menu's blocks placed in the content,
+            // which savePost leaves unsaved (their own entities), and on a
+            // WooCommerce page, only the page's own blocks (notApplicableProbes).
+            const own = (b) => !be.getBlockParents(b.clientId).some((id) => new RegExp(entityBlock).test(be.getBlockName(id)) || (provider && new RegExp(providerBlock).test(be.getBlockName(id))));
             const chosen = ['core/heading', 'core/paragraph', 'core/button', 'core/group'].flatMap((name) => all.filter((b) => b.name === name && own(b)).slice(0, per));
             return chosen.map((b, i) => {
               const color = `#0b1c${(16 + i).toString(16)}`;
@@ -549,7 +557,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
-          }, { per: BLOCK_CONTROL_PROBES, provider: wooRoles.has(Number(ID)), providerBlock: PROVIDER_BLOCK.source });
+          }, { per: BLOCK_CONTROL_PROBES, provider: wooRoles.has(Number(ID)), providerBlock: PROVIDER_BLOCK.source, entityBlock: ENTITY_BLOCK.source });
           if (!picked.length) return;
           await saveEdit(page);
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
