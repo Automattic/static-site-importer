@@ -1130,15 +1130,17 @@ tools.
 Tools-only importer PRs use the corpus half of this gate for
 `import-loop/corpus`, even though they change no importer paths. A tools head
 that repairs a measured target passes that target to the corpus half:
-`corpus-pr.mjs` reads the `Loop signature` line of the issues the pull request
-closes or links in its body (an issue URL on its repository, or `#N`), only
-from issues a trusted account wrote (`toolsTargetSignature` in `lib.mjs`, the
-same trust rule as `toolsPulls`). When those issues name exactly one signature,
-`toolsGate` gets it as a corpus target without `findings`, and the replay
-applies `measuredTargetDifferences` for it on every corpus site: the target
+`corpus-pr.mjs` reads the `Loop signature` lines of the issues the pull request
+closes or, when those name none, links in its body (an issue URL on its
+repository, or `#N`), only from issues a trusted account wrote
+(`toolsTargetSignatures` in `lib.mjs`, the same trust rule as `toolsPulls`).
+`toolsGate` gets every signature the issue names as a corpus target without
+`findings`, and the replay applies `measuredTargetDifferences` for each on
+every corpus site: the target
 removed, or with fewer occurrences or less excess, is not a difference; the
 target growing or turning unmeasured, and any other difference, still are. A
-tools head with no linked target, or several, compares the corpus as below.
+tools head with no target, or whose issues name different ones, compares the
+corpus as below.
 
 #### Corpus no-regression checks
 

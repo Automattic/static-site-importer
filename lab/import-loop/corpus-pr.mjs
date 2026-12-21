@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
-import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignature, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { useWordPress } from './studio.mjs';
@@ -166,11 +166,11 @@ async function main() {
     measure: async (head) => {
       replaying(head);
       try {
-        // The measured target the head repairs, from its trusted linked or
-        // closed issue: its allowed change is not a corpus difference.
-        const signature = toolsTargetSignature(head.pr, head.repo.github, allowlist);
-        if (signature) log(head.key, `tools target ${signature}`);
-        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, baseCache, replayOut, ...(signature ? { signature } : {}) });
+        // The measured targets the head repairs, from its trusted linked or
+        // closed issue: their allowed change is not a corpus difference.
+        const targets = toolsTargetSignatures(head.pr, head.repo.github, allowlist);
+        if (targets.length) log(head.key, `tools target ${targets.join(', ')}`);
+        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, baseCache, replayOut, targets });
         if (result.kept_path) onKept(result.kept_path);
         const failing = result.corpus.filter((r) => r.differences.length).map((r) => ({ site: r.site, cells: r.differences }));
         if (failing.length) head.verdict.failing.push({ corpus: failing });
