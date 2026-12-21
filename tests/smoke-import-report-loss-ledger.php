@@ -48,6 +48,7 @@ if ( is_readable( $static_site_importer_autoload ) ) {
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-handoff-contract.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-import-report.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-client-script-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-loss-classes.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-source-findings.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-contract.php';
@@ -503,17 +504,19 @@ $receipt = array(
 );
 $args    = array(
 	'source_metadata'             => array( 'intake_findings' => array_merge( array( $intake_row ), $more_intake_rows, $source_rows ) ),
-	// The inert policy dropped an inline script that filled the work grid.
-	'client_script_policy_report' => array(
-		'dropped' => array(
-			array(
-				'path'            => 'website/work.html',
-				'class'           => 'inline',
-				'type'            => 'classic',
-				'content_targets' => array( '#gallery-grid' ),
+	// The inert policy drops the inline script that fills the work grid.
+	'client_script_policy_report' => Static_Site_Importer_Client_Script_Policy::apply(
+		array(
+			'files' => array(
+				array(
+					'path'      => 'website/work.html',
+					'mime_type' => 'text/html',
+					'content'   => (string) file_get_contents( __DIR__ . '/fixtures/inert-script-content/gallery-from-script.html' ),
+				),
 			),
 		),
-	),
+		array()
+	)['report'],
 );
 
 $projection = Static_Site_Importer_Receipt_Projection::compose( $receipt, $args, array(), array(), array(), 'loss-ledger-run', array(), array() );

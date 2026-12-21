@@ -25,17 +25,18 @@ $assert     = static function ( bool $condition, string $label, string $detail =
 	}
 };
 
-$apply        = static fn( string $html ): array => Static_Site_Importer_Client_Script_Policy::apply(
+$apply        = static fn( string $html, array $args = array(), array $paths = array( 'website/index.html' ) ): array => Static_Site_Importer_Client_Script_Policy::apply(
 	array(
-		'files' => array(
-			array(
-				'path'      => 'website/index.html',
+		'files' => array_map(
+			static fn( string $path ): array => array(
+				'path'      => $path,
 				'mime_type' => 'text/html',
 				'content'   => $html,
 			),
+			$paths
 		),
 	),
-	array()
+	$args
 );
 $findings_for = static fn( string $html ): array => Static_Site_Importer_Client_Script_Policy_Report::content_loss_findings( $apply( $html )['report'] );
 $selectors    = static fn( array $findings ): array => array_column( $findings, 'selector' );
@@ -61,9 +62,43 @@ $assert( array() === $analytics, 'analytics-script-is-silent', (string) json_enc
 $variable = $findings_for( '<span id="count"></span><script>var count=0;count++;</script>' );
 $assert( array() === $variable, 'bare-variable-name-is-not-a-reference', (string) json_encode( $variable ) );
 
-// Catches: an image with a src, a form field, or an element with content counts as empty.
-$filled = $findings_for( '<img id="lb" src="a.jpg" alt=""><input id="email"><div id="full"><p>Hi</p></div><script>document.getElementById("lb").alt="";document.getElementById("email").value="";document.getElementById("full").innerHTML="x";</script>' );
-$assert( array() === $filled, 'elements-with-content-or-src-are-silent', (string) json_encode( $filled ) );
+// Catches: an element that shows media, a form field, a link target, a break or an element with content counts as empty.
+$filled = $findings_for( '<img id="lb" src="a.jpg" alt=""><img id="set" srcset="a.jpg 1x" alt=""><video id="clip" poster="p.jpg"></video><iframe id="frame" srcdoc="<p>Hi</p>"></iframe><input id="email"><a id="top"></a><hr id="rule"><div id="full"><p>Hi</p></div><script>document.getElementById("lb");document.getElementById("set");document.getElementById("clip");document.getElementById("frame");document.getElementById("email");document.getElementById("top");document.getElementById("rule");document.getElementById("full").innerHTML="x";</script>' );
+$assert( array() === $filled, 'elements-with-content-or-media-are-silent', (string) json_encode( $filled ) );
+
+// Catches: an id in a plain string, a link hash, an event name or a comment counts as a selection.
+$loose = $findings_for( '<div id="search"></div><div id="back"></div><div id="old-grid"></div><div id="legacy"></div><script>gtag("event","search");location.hash="#back";/* document.getElementById("old-grid").innerHTML = "x"; */
+// document.querySelector("#legacy").innerHTML = "x";
+</script>' );
+$assert( array() === $loose, 'strings-hashes-and-comments-are-not-selections', (string) json_encode( $loose ) );
+
+// Catches: an id matched by prefix, or single-quoted, backtick, jQuery or querySelectorAll selections missed.
+$quoting = $findings_for( '<nav id="nav"></nav><div id="nav-toggle"></div><ul id="list"></ul><p id="note"></p><span id="badge"></span><script>document.getElementById(`nav-toggle`).hidden=false;document.querySelector(\'main #list > li\');$("#note").text("x");document.querySelectorAll("#badge, .other");</script>' );
+$assert( array( '#nav-toggle', '#list', '#note', '#badge' ) === $selectors( $quoting ), 'each-selection-form-names-exactly-its-id', (string) json_encode( $selectors( $quoting ) ) );
+
+// Catches: an app script that also loads analytics is skipped. script_class() calls it telemetry.
+$telemetry_html = '<div id="grid"></div><script>gtag("config","G-TEST");document.getElementById("grid").innerHTML="<img src=a.jpg>";</script>';
+$telemetry      = $findings_for( $telemetry_html );
+$assert( 'telemetry' === ( $apply( $telemetry_html )['report']['dropped'][0]['class'] ?? '' ) && array( '#grid' ) === $selectors( $telemetry ), 'telemetry-class-script-that-selects-an-empty-element-is-reported', (string) json_encode( $telemetry ) );
+
+// Catches: the same script on two pages reported once, or under the wrong page.
+$two_pages = Static_Site_Importer_Client_Script_Policy_Report::content_loss_findings( $apply( '<div id="grid"></div><script>document.getElementById("grid").innerHTML="x";</script>', array(), array( 'website/index.html', 'website/work.html' ) )['report'] );
+$assert( array( 'website/index.html', 'website/work.html' ) === array_column( $two_pages, 'source_path' ), 'same-script-on-two-pages-is-one-finding-per-page', (string) json_encode( $two_pages ) );
+
+// Catches: duplicate ids repeat in the persisted dropped row.
+$duplicate = $apply( '<div id="grid"></div><div id="grid"></div><script>document.getElementById("grid").innerHTML="x";</script>' );
+$assert( array( '#grid' ) === ( $duplicate['report']['dropped'][0]['content_targets'] ?? null ), 'duplicate-ids-are-one-content-target', (string) json_encode( $duplicate['report']['dropped'] ?? null ) );
+
+// Catches: a preserved script (isolated preview) reported as dropped content.
+$preview = $apply(
+	'<div id="grid"></div><script>document.getElementById("grid").innerHTML="x";</script>',
+	array(
+		'client_script_policy'     => 'isolated_preview',
+		'client_script_isolated'   => true,
+		'client_script_provenance' => array( 'ref' => 'upload:sha256:abc123' ),
+	)
+);
+$assert( 'isolated_preview' === ( $preview['report']['policy'] ?? '' ) && array() === Static_Site_Importer_Client_Script_Policy_Report::content_loss_findings( $preview['report'] ), 'isolated-preview-has-no-findings', (string) json_encode( $preview['report'] ?? null ) );
 
 // Catches: a module script or a #id selector is missed, or two scripts on one element give two findings.
 $twice = $findings_for( '<section id="feed"></section><script type="module">document.querySelector("#feed").innerHTML="<article>Post</article>";</script><script>document.getElementById("feed").hidden=false;</script>' );

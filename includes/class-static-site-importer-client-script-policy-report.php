@@ -53,7 +53,7 @@ final class Static_Site_Importer_Client_Script_Policy_Report {
 	}
 
 	/**
-	 * One warning per page element left empty in the source that a dropped inline script names.
+	 * One warning per page element left empty in the source that a dropped inline script selects.
 	 *
 	 * @param array<string,mixed> $report Report array, as to_array() returns it.
 	 * @return array<int,array<string,mixed>>
@@ -72,7 +72,7 @@ final class Static_Site_Importer_Client_Script_Policy_Report {
 					'path'        => $path,
 					'reason_code' => 'client_script_content_dropped',
 					'selector'    => (string) $selector,
-					'message'     => sprintf( 'Removed an inline script on %1$s that names %2$s, which the source HTML leaves empty; it imports without anything the script would have added.', $path, (string) $selector ),
+					'message'     => sprintf( 'Removed an inline script on %1$s that selects %2$s, which the source HTML leaves empty; it imports without anything the script would have added.', $path, (string) $selector ),
 				);
 			}
 		}
