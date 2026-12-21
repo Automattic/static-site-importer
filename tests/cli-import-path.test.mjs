@@ -13,6 +13,10 @@ const cases = [
   // A Data Liberation capture root: only the receipt, its websiteRoot and its
   // declared reports are read; the receipt's title names the site.
   { label: 'capture root', source: 'capture', slug: 'harbor-lantern', title: 'Harbor Lantern Co.', pages: ['About', 'Lanterns for every harbor'] },
+  // A capture whose receipt title is a social title ("Brand · Place"): the
+  // segment the entry document title repeats is the brand, and the rest of the
+  // document title is the tagline.
+  { label: 'capture social title', source: 'social-title-capture', slug: 'cafe-lumen', title: 'Café Lumen', tagline: 'Rooms by the lake', pages: ['Home'] },
   // A site-artifact directory: the artifact's site_title names the site and its
   // own theme_materialization (classic) is not honored.
   { label: 'artifact.json', source: 'artifact', slug: 'copperleaf', title: 'Copperleaf Bakery', pages: ['Fresh bread daily'] },
@@ -39,6 +43,7 @@ test('import <path> classifies each source and imports it with SSI defaults', as
         $pages = get_posts( array( 'post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1, 'orderby' => 'title', 'order' => 'ASC' ) );
         echo wp_json_encode( array(
           'title'       => html_entity_decode( get_option( 'blogname' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+          'tagline'     => html_entity_decode( get_option( 'blogdescription' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
           'stylesheet'  => get_stylesheet(),
           'block_theme' => wp_is_block_theme(),
           'hello_world' => null !== get_page_by_path( 'hello-world', OBJECT, 'post' ),
@@ -47,6 +52,7 @@ test('import <path> classifies each source and imports it with SSI defaults', as
         ) );
       `]).stdout.trim());
       assert.equal(site.title, row.title, `${row.label}: derived site title`);
+      if (row.tagline) assert.equal(site.tagline, row.tagline, `${row.label}: derived tagline`);
       assert.equal(site.stylesheet, row.slug, `${row.label}: generated theme is activated by default`);
       assert.equal(site.block_theme, true, `${row.label}: block theme`);
       assert.equal(site.hello_world, false, `${row.label}: default post removed`);

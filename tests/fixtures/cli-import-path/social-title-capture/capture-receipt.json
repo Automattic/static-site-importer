@@ -1,0 +1,20 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "title": "Café Lumen · Lakeside rooms",
+  "websiteRoot": "website",
+  "entrypoint": "website/index.html",
+  "source": {
+    "url": "https://cafe-lumen.example/"
+  },
+  "routes": [
+    {
+      "url": "https://cafe-lumen.example/",
+      "path": "website/index.html"
+    }
+  ],
+  "reports": [
+    "capture-receipt.json",
+    "interaction-states.json"
+  ],
+  "assets": []
+}
