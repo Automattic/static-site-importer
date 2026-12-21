@@ -1033,7 +1033,14 @@ measured findings count as progress. A check that does not apply emits no findin
 structural fact with its value). An empty authoring-parity result earns that
 record only when WordPress confirms the sole published page is its static front
 page. A result whose rows are all WooCommerce-assigned pages (`status:
-"not_applicable"`) records `{ woocommerce_pages: <count> }`. A reason must be
+"not_applicable"`) records `{ woocommerce_pages: <count> }`. The editor's text
+probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
+do not apply to a WooCommerce-assigned page with no paragraph or heading of its
+own outside `woocommerce/*` blocks. `findings.json` lists such pages in
+`editor_not_applicable` (`route`, `checks`, `reason: { woocommerce_page: <role> }`),
+not in `coverage`, because the checks are still measured on the other pages. A
+page whose editor checks throw is one `measured: false` `editor` finding on its
+route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 

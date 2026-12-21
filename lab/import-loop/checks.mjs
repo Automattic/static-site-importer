@@ -769,6 +769,7 @@ async function measureImport(args) {
     if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
   }
   timings.performance = Date.now() - mark; mark = Date.now();
+  const editorNotApplicable = [];
   const rawSlugs = new Set([...findings.values()].filter((f) => f.check === 'raw_html_companion_block_count').map((f) => f.subject));
   const editorInputs = [args['wp-url'], args.site, args['wp-cli']];
   const editorScope = [scope?.flatMap((s) => args.inherit ? s.cells.filter((cell) => (cell.source_route ?? cell.route) != null) : s.cells), WIDTHS, captureRoot, derivedRoutes, sourceRoutes];
@@ -784,9 +785,15 @@ async function measureImport(args) {
     else if (!scope) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
     if (!themeFailure) cover({ check: 'theme_checks', status: 'measured' });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
-    for (const { route, blocks, duplicates } of pages) {
+    for (const { route, blocks, duplicates, not_applicable: skipped } of pages) {
       const sourceRoute = sourceRoutes.get(route) ?? route;
       const cell = { route, source_route: sourceRoute, width: 1440 };
+      // A WooCommerce page with only WooCommerce's content has no text of its
+      // own to probe (editor.mjs notApplicableProbes): listed with its reason,
+      // as authoring parity lists WooCommerce rows in its evidence. Not a
+      // coverage entry: coverage is per check, and the checks are measured
+      // on the other pages.
+      if (skipped) editorNotApplicable.push({ route, source_route: sourceRoute, ...skipped });
       for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
       for (const finding of nonCoreBlockFindings(blocks, rawSlugs)) report({ ...finding, ...cell });
       for (const finding of blockStructureFindings(blocks)) report({ ...finding, ...cell });
@@ -841,7 +848,7 @@ async function measureImport(args) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: ['npx', ...compareCommand], served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: ['npx', ...compareCommand], served_digests: servedDigests };
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
   const list = result.findings;
