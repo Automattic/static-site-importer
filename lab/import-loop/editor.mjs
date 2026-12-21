@@ -59,6 +59,33 @@ async function reachableText(frame, { withText = false } = {}) {
   throw new Error(`No editable text the owner can reach: ${count} visible paragraph or heading block(s), all inert or laid out before the start of the canvas`);
 }
 
+// Opens List View (the Document Overview), runs `action`, and closes it again,
+// even when `action` throws. Left open, the panel narrows the canvas from
+// 1440 to about 810px, and every later probe edited and measured the page at
+// that width: on a site with per-device documents or breakpoints, a
+// different device copy than the 1440 the findings report (blocks-engine
+// #8828). Closing waits for the tree to leave the page so the canvas is back
+// at full width. A panel that will not close fails the check, unless the
+// check already failed on its own.
+export async function inListView(page, action) {
+  const toggle = page.getByRole('button', { name: /document overview|list view/i }).first();
+  const tree = page.locator('.block-editor-list-view-tree');
+  await toggle.click();
+  let failed = true;
+  try {
+    await tree.waitFor();
+    const result = await action();
+    failed = false;
+    return result;
+  } finally {
+    await (async () => {
+      if (!await tree.count()) return;
+      await toggle.click();
+      await tree.waitFor({ state: 'detached' });
+    })().catch((error) => { if (!failed) throw error; });
+  }
+}
+
 // Each Replace probe saves the post and loads the frontend, so the probes are
 // bounded: a page with dozens of images must not dominate the whole run.
 const SAVED_IMAGE_PROBES = 5;
@@ -193,7 +220,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // toolbar button is reachable and no canvas block is clickable. Closing it
   // after load raced its render, and a guide that opened late failed every
   // editor check on every page as a site defect. Store it dismissed instead.
-  wp('user', 'meta', 'update', user, 'wp_persisted_preferences', JSON.stringify({ 'core/edit-post': { welcomeGuide: false } }), '--format=json');
+  // The settings sidebar is stored closed too: the editor opens it by default
+  // and it narrows the canvas from 1440 to 1160px, so every probe edited and
+  // measured the page below the 1440 its findings report (blocks-engine
+  // #8828). editor_real_controls accepts the block toolbar.
+  wp('user', 'meta', 'update', user, 'wp_persisted_preferences', JSON.stringify({ 'core/edit-post': { welcomeGuide: false }, core: { isComplementaryAreaVisible: false } }), '--format=json');
   // The editor checks use English accessible names: a translated admin UI
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
@@ -325,10 +356,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         await (await reachableText(frame)).click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');
       });
-      await check('editor_list_view', async () => {
-        await page.getByRole('button', { name: /document overview|list view/i }).first().click();
-        const tree = page.locator('.block-editor-list-view-tree');
-        await tree.waitFor();
+      await check('editor_list_view', () => inListView(page, async () => {
         // The fixed evidence string gave an agent no path, counts, or target,
         // so its attempts were blind (issue #2956): report the counts and the
         // deepest chain, whose classNames and anchors map to the capture's DOM.
@@ -336,7 +364,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // progress before the route stops failing (#3689).
         const failure = listViewFailure(blocks);
         if (failure) throw Object.assign(new Error(failure.message), { evidence: failure.evidence });
-      });
+      }));
+      // The canvas width the editing probes below act at: 1440, the width
+      // their findings report, unless a panel was left open.
+      const canvasWidth = await canvas.count() ? await canvas.evaluate((f) => Math.round(f.getBoundingClientRect().width)).catch(() => null) : null;
       // Save real edits, then restore the exact original post even on failure.
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
       try {
@@ -496,7 +527,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // post given one ("Invalid page template").
         try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
       }
-      return { id: ID, route, blocks, duplicates, templateBlocks, ...(skipped ? { not_applicable: skipped } : {}) };
+      return { id: ID, route, blocks, duplicates, templateBlocks, canvas_width: canvasWidth, ...(skipped ? { not_applicable: skipped } : {}) };
     };
     const open = async () => { const own = await context.newPage(); own.setDefaultTimeout(10_000); return own; };
     const result = await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error) => {

@@ -224,6 +224,9 @@ wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( ar
     assert.ok(pages[0].templateBlocks.some((b) => b.document === 'parts/header.html'), 'the header part is walked');
     assert.deepEqual(templateInvalidBlockFindings(pages), [], 'every template and template part block is valid');
     assert.deepEqual(editor, [], 'no editor_* findings on a known-good page');
+    // No settings sidebar or List View left open narrows the canvas the
+    // editing probes act on below the 1440 their findings report (blocks-engine #8828).
+    assert.equal(pages[0].canvas_width, 1440, 'the editing probes act on the full 1440px canvas');
   });
 
   await t.test('a broken page reports the matching editor findings', async () => {
