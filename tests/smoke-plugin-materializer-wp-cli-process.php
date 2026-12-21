@@ -78,6 +78,10 @@ foreach ( $arguments as $offset => $argument ) {
 	if ( 'plugin' === $argument && 'install' === ( $arguments[ $offset + 1 ] ?? '' ) ) {
 		WP_CLI::line( 'controlled child output' );
 		file_put_contents( %MARKER%, (string) getenv( 'SSI_WP_CLI_PROCESS_OUTCOME' ) . "\n", FILE_APPEND | LOCK_EX );
+		if ( 'success' === getenv( 'SSI_WP_CLI_PROCESS_OUTCOME' ) ) {
+			mkdir( %PLUGIN_DIR% . '/controlled-plugin', 0700, true );
+			file_put_contents( %PLUGIN_DIR% . '/controlled-plugin/controlled-plugin.php', '<?php /* Plugin Name: Controlled */' );
+		}
 		WP_CLI::halt( 'failure' === getenv( 'SSI_WP_CLI_PROCESS_OUTCOME' ) ? 23 : 0 );
 	}
 }
@@ -147,9 +151,15 @@ PHP;
 		throw new RuntimeException( 'A nonzero WP-CLI child must return to the materializer and produce structured install diagnostics.' );
 	}
 
+	$empty = $run( 'ssi-process materialize', 'empty' );
+	$empty_report = json_decode( trim( $empty['stdout'] ), true );
+	if ( 0 !== $empty['status'] || 'static_site_importer_plugin_install_failed' !== ( $empty_report['error']['code'] ?? '' ) || array( 'install' ) !== $empty_report['attempted_actions'] ) {
+		throw new RuntimeException( 'A zero exit without a plugin file must fail installation before activation.' );
+	}
+
 	$success = $run( 'ssi-process materialize', 'success' );
 	$success_report = json_decode( trim( $success['stdout'] ), true );
-	if ( 0 !== $success['status'] || 'installed_activated' !== ( $success_report['status'] ?? '' ) || "failure\nsuccess\n" !== file_get_contents( $marker ) ) {
+	if ( 0 !== $success['status'] || 'installed_activated' !== ( $success_report['status'] ?? '' ) || "failure\nempty\nsuccess\n" !== file_get_contents( $marker ) ) {
 		throw new RuntimeException( 'A successful WP-CLI child with output must preserve plugin installation success.' );
 	}
 

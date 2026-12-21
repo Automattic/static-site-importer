@@ -70,6 +70,12 @@ class Static_Site_Importer_Plugin_Materializer {
 				$report['maintenance_cleared'] = true;
 				return self::failed_report( $report, $install );
 			}
+			if ( ! is_wp_error( $install ) && ! self::plugin_entrypoint_exists( $plugin_path ) ) {
+				return self::failed_report(
+					$report,
+					new WP_Error( 'static_site_importer_plugin_install_failed', sprintf( 'Installing %s did not create %s.', $slug, $plugin_file ) )
+				);
+			}
 			if ( is_wp_error( $install ) ) {
 				// Upgraders can persist the entrypoint before reporting a terminal
 				// failure. The filesystem is the install oracle for a safe retry.
@@ -940,8 +946,9 @@ class Static_Site_Importer_Plugin_Materializer {
 	private static function install_wp_org_plugin( string $slug ) {
 		if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 			try {
+				// Admin bootstrap can redirect into onboarding and exit zero before the install runs.
 				$result = WP_CLI::runcommand(
-					'plugin install ' . escapeshellarg( $slug ),
+					'plugin install ' . escapeshellarg( $slug ) . ' --context=cli',
 					array(
 						'return'     => 'return_code',
 						'exit_error' => false,
