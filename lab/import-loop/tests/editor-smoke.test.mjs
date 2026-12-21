@@ -69,8 +69,13 @@ function png(file, [r, g, b], size = 64) {
 // stacked slideshow whose inactive slide is transparent (opacity:0) under the
 // active one, and an off-screen measuring copy of the navigation
 // (left:-9999px; the editor drops a source's inert) whose text Playwright
-// calls visible. The checks probe what the owner sees, so these must not fail them.
-// Its first visible paragraph holds only an inline logo image, as an import
+// calls visible, and a text box drawn twice as a source can draw it (Canva):
+// a transparent, unselectable layer holding a blank spacer and a copy of the
+// text, under the visible copy, which takes the click. Its text fill is
+// transparent (its colour stays the group's, so the group's own text colour
+// control still reaches every run).
+// The checks probe what the owner sees, so these must not fail them.
+// After the twin, its first paragraph holds only an inline logo image, as an import
 // keeps an inline SVG logo: the site's CSS makes the paragraph inline and the
 // image a block. The block editor (WordPress 7.2) then loses text typed by
 // script into the heading after it; the saved-text probe edits as a person does.
@@ -82,6 +87,24 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- wp:image {"id":${hidden.id},"sizeSlug":"full","linkDestination":"none"} -->
 <figure class="wp-block-image size-full"><img src="${hidden.url}" alt="Hidden image" class="wp-image-${hidden.id}"/></figure>
 <!-- /wp:image --></div>
+<!-- /wp:group -->
+
+<!-- wp:group {"className":"smoke-twin","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-twin"><!-- wp:group {"className":"smoke-twin-under","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-twin-under"><!-- wp:paragraph -->
+<p>&nbsp;</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>Experience drawn twice by the source</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+
+<!-- wp:group {"className":"smoke-twin-over","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-twin-over"><!-- wp:paragraph -->
+<p>Experience drawn twice by the source</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group --></div>
 <!-- /wp:group -->
 
 <!-- wp:paragraph {"className":"smoke-logo"} -->
@@ -196,12 +219,12 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
     return `/${slug}/`;
   };
   // Site CSS that hides the good page's leading group, stacks its slides and
-  // lays out its logo paragraph, in the editor canvas and on the front end,
+  // its text twins, and lays out its logo paragraph, in the editor canvas and on the front end,
   // and a global link colour. Saved
   // as the administrator: global styles keep custom CSS only for a user who can edit CSS.
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
-wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-offscreen{position:absolute;top:0;left:-9999px}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-offscreen{position:absolute;top:0;left:-9999px}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-twin{position:relative;height:120px}.smoke-twin>.wp-block-group{position:absolute;inset:0;margin:0}.smoke-twin-under p{-webkit-text-fill-color:rgba(0,0,0,0);user-select:none}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
