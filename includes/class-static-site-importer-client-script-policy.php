@@ -756,8 +756,8 @@ class Static_Site_Importer_Client_Script_Policy {
 		$script = (string) preg_replace( array( '#/\*.*?\*/#s', '#^\s*//.*$#m' ), '', $script );
 		preg_match_all( '/getElementById\(\s*([\'"`])([\w-]+)\1/', $script, $by_id );
 		preg_match_all( '/(?:querySelector(?:All)?|(?<![\w$])\$|jQuery)\(\s*([\'"`])((?:(?!\1).)*)\1/', $script, $selectors );
-		preg_match_all( '/#([\w-]+)/', implode( ' ', $selectors[2] ?? array() ), $in_selectors );
-		return array_merge( $by_id[2] ?? array(), $in_selectors[1] ?? array() );
+		preg_match_all( '/#([\w-]+)/', implode( ' ', $selectors[2] ), $in_selectors );
+		return array_merge( $by_id[2], $in_selectors[1] );
 	}
 
 	private static function script_class( ?string $source, string $type, string $content ): string {
