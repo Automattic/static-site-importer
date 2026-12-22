@@ -214,11 +214,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			return self::failed_receipt_from_error( $state, $capabilities );
 		}
 		// Preparation remains read-only. Only after admission may media uploads
-		// bind a fresh projection; all new attachments join the rollback journal.
+		// bind to it; all new attachments join the rollback journal.
 		Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_staging' );
-		$resolutions = Static_Site_Importer_Media_Library_Materializer::resolve_plan_assets( $state );
+		$media_state = $state;
+		$resolutions = Static_Site_Importer_Media_Library_Materializer::resolve_plan_assets( $media_state );
 		if ( is_wp_error( $resolutions ) ) {
-			return self::failed_receipt_from_error( $state, $resolutions );
+			return self::failed_receipt_from_error( $media_state, $resolutions );
 		}
 		Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_rebind' );
 		$fileless_resolutions = array();
@@ -227,36 +228,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$media_tokens         = array_column( array_filter( $state['plan']['assets'], static fn( array $asset ): bool => 'media_library' === ( $asset['destination'] ?? '' ) ), 'token' );
 			$resolutions          = array_intersect_key( $resolutions, array_flip( $media_tokens ) );
 		}
-		if ( ! empty( $resolutions ) ) {
-			$media_state  = $state;
-			$resolve_args = $state['args'];
-			$resolve_args['_static_site_importer_payload_reader'] = $state['payload_reader'];
-			// Provider anchors were prepared against theme URLs. Rebind those
-			// fragments through the same producer resolver as their documents.
-			$canonical_urls = array();
-			foreach ( $state['plan']['assets'] as $asset ) {
-				if ( isset( $resolutions[ $asset['token'] ] ) ) {
-					$canonical_urls[ $state['theme']['uri'] . '/' . $asset['target_path'] ] = '{{wordpress-site-plan:asset:' . $asset['token'] . '}}';
-				}
-			}
-			$references = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::references( $state['plan']['reference_tokens'], $state['theme']['uri'], $resolutions );
-			foreach ( $resolve_args['runtime_entity_bindings'] ?? array() as $index => $binding ) {
-				foreach ( array( 'search_block_markup', 'replacement_block_markup', 'archive_replacement_block_markup' ) as $key ) {
-					if ( is_string( $binding[ $key ] ?? null ) ) {
-						$resolve_args['runtime_entity_bindings'][ $index ][ $key ] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::resolveMarkup( strtr( $binding[ $key ], $canonical_urls ), $references, $resolutions );
-					}
-				}
-				// The resolved fragment is the materialized block; its proof hash follows it.
-				if ( '' !== (string) ( $binding['materialized_block_hash'] ?? '' ) ) {
-					$resolve_args['runtime_entity_bindings'][ $index ]['materialized_block_hash'] = hash( 'sha256', (string) $resolve_args['runtime_entity_bindings'][ $index ]['replacement_block_markup'] );
-				}
-			}
-			$bound = Static_Site_Importer_Site_Plan_Preparation::prepare( $state['plan'], $resolve_args, $resolutions );
-			if ( 'prepared' !== ( $bound['status'] ?? '' ) ) {
-				return self::rebind_failure( $state, $bound['receipt'] );
-			}
-			$bound['receipt_instance_id'] = $state['receipt_instance_id'];
-			$state                        = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $bound );
+		if ( empty( $resolutions ) ) {
+			$state = $media_state;
+		} else {
+			// The admitted state precedes staging, so staging evidence for bytes
+			// that are now attachments never reaches the theme asset sweep.
+			$state = Static_Site_Importer_Site_Plan_Preparation::bind_attachments( $state, $resolutions );
 			if ( 'prepared' !== ( $state['status'] ?? '' ) ) {
 				return self::rebind_failure( $media_state, $state['receipt'] );
 			}

@@ -51,6 +51,7 @@ require_once __DIR__ . '/class-static-site-importer-content-policy.php';
 require_once __DIR__ . '/class-static-site-importer-theme-screenshot.php';
 require_once __DIR__ . '/class-static-site-importer-footer-overlay-order.php';
 require_once __DIR__ . '/class-static-site-importer-route-occupant.php';
+require_once __DIR__ . '/class-static-site-importer-attachment-binding.php';
 if ( ! class_exists( 'Static_Site_Importer_Site_Identity' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 }
@@ -166,12 +167,11 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	 * The resulting state may be passed to materialize_prepared(). That method prepares
 	 * again before writing so changes after this check cannot bypass conflict protection.
 	 *
-	 * @param array<string,mixed>                    $plan Canonical v2 or v3 plan.
-	 * @param array<string,mixed>                    $args Materialization options.
-	 * @param array<string,array{id:int,url:string}> $attachment_resolutions Existing attachments supplied by persistence after admission.
+	 * @param array<string,mixed> $plan Canonical v2 or v3 plan.
+	 * @param array<string,mixed> $args Materialization options.
 	 * @return array<string,mixed> Prepared state or a rejected receipt.
 	 */
-	public static function prepare( array $plan, array $args = array(), array $attachment_resolutions = array() ): array {
+	public static function prepare( array $plan, array $args = array() ): array {
 		// Payload readers hold transient workspace access and must never enter a
 		// canonical plan hash, prepared-plan persistence, or receipt projection.
 		$payload_reader = $args['_static_site_importer_payload_reader'] ?? null;
@@ -263,7 +263,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				$plan,
 				array(
 					'theme_uri'                            => $theme_uri,
-					'attachment_resolutions'               => $attachment_resolutions,
 					'require_proven_dynamic_client_assets' => $args['require_proven_dynamic_client_assets'] ?? true,
 					'runtime_capabilities'                 => array( 'asset_materialization' ),
 				)
@@ -281,14 +280,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					$page['resolved_block_markup'] = '';
 				}
 				unset( $page );
-			}
-			if ( ! empty( $attachment_resolutions ) && is_array( $args['theme_runtime_payload'] ?? null ) ) {
-				$package = Static_Site_Importer_Generated_Runtime_Package::theme( $args['theme_runtime_payload'], $slug );
-				if ( is_wp_error( $package ) ) {
-					// ssi-error-class: propagated
-					throw new InvalidArgumentException( (string) $package->get_error_code() );
-				}
-				$resolved = Static_Site_Importer_Generated_Runtime_Package::with_writes( $resolved, $package );
 			}
 			$resolved = Static_Site_Importer_Theme_Screenshot::with_write( $resolved, $args );
 			$resolved = self::with_consumer_theme_scaffold( $resolved, $identity, $args );
@@ -339,18 +330,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			$state['quality_budget_admission'] = Static_Site_Importer_Quality_Budget_Admission::evaluate( $plan, $resolved, $args );
 			self::preflight_state( $state, ! empty( $args['overwrite'] ), (string) ( $args['import_run_id'] ?? '' ) );
 		} catch ( InvalidArgumentException $error ) {
-			if ( isset( $state['preflight_error'] ) && is_wp_error( $state['preflight_error'] ) ) {
-				return array(
-					'status'  => 'rejected',
-					'receipt' => Static_Site_Importer_Site_Plan_Receipt::rejected_receipt_from_error( $state, $state['preflight_error'] ),
-				);
-			}
-			$state['diagnostics'][]  = array( 'reason_code' => $error->getMessage() );
-			$state['failure_reason'] = $error->getMessage();
-			return array(
-				'status'  => 'rejected',
-				'receipt' => Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state ),
-			);
+			return self::rejected_preparation( $state, $error );
 		}
 		$state['status']      = 'prepared';
 		$state['args']        = $args;
@@ -645,51 +625,175 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				throw new InvalidArgumentException( 'prepared_destination_changed' );
 			}
 			self::apply_runtime_entity_bindings( $state['resolved'], isset( $args['runtime_entity_bindings'] ) && is_array( $args['runtime_entity_bindings'] ) ? $args['runtime_entity_bindings'] : array(), $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'] );
-			$state['quality_budget_admission'] = Static_Site_Importer_Quality_Budget_Admission::evaluate( $plan, $state['resolved'], $args, array(), Static_Site_Importer_Quality_Budget_Admission::applied_entity_bindings( $state ) );
-			if ( Static_Site_Importer_Quality_Budget_Admission::rejects_materialization( $state['quality_budget_admission'] ) ) {
-				$state['diagnostics'][]  = array(
-					'reason_code'    => 'quality_budget_failed',
-					'quality_budget' => $state['quality_budget_admission'],
-				);
-				$state['failure_reason'] = 'quality_budget_failed';
-				return array(
-					'status'  => 'rejected',
-					'receipt' => Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state ),
-				);
-			}
+			self::admit_quality_budget( $state );
 			self::mark_native_archive_routes( $state );
-			$pending_blocks = array();
-			if ( is_array( $args['theme_runtime_payload'] ?? null ) ) {
-				require_once __DIR__ . '/class-static-site-importer-generated-runtime-package.php';
-				$package = Static_Site_Importer_Generated_Runtime_Package::theme( $args['theme_runtime_payload'], (string) $state['theme']['slug'] );
-				if ( is_wp_error( $package ) ) {
-					$state['preflight_error'] = $package;
-					// ssi-error-class: propagated
-					throw new InvalidArgumentException( (string) $package->get_error_code() );
-				}
-				$pending_blocks = $package['block_names'];
-			}
 			// Only validated destination declarations may await installation. Persistence
 			// repeats admission against the real registry before writing any documents.
-			self::validate_materialized_block_documents( $state['resolved'], $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'], $pending_blocks );
+			self::validate_materialized_block_documents( $state['resolved'], $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'], self::pending_block_names( $state ) );
 			self::preflight_state( $state, ! empty( $args['overwrite'] ), (string) ( $args['import_run_id'] ?? '' ) );
 		} catch ( InvalidArgumentException $error ) {
-			if ( isset( $state['preflight_error'] ) && is_wp_error( $state['preflight_error'] ) ) {
-				return array(
-					'status'  => 'rejected',
-					'receipt' => Static_Site_Importer_Site_Plan_Receipt::rejected_receipt_from_error( $state, $state['preflight_error'] ),
-				);
-			}
-			$state['diagnostics'][]  = array( 'reason_code' => $error->getMessage() );
-			$state['failure_reason'] = $error->getMessage();
-			return array(
-				'status'  => 'rejected',
-				'receipt' => Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state ),
-			);
+			return self::rejected_preparation( $state, $error );
 		}
 
 		$state['status'] = 'prepared';
 		return $state;
+	}
+
+	/**
+	 * Report a rejected preparation with its public reason.
+	 *
+	 * @param array<string,mixed>      $state Preparation state.
+	 * @param InvalidArgumentException $error Rejection.
+	 * @return array{status:string,receipt:array<string,mixed>}
+	 */
+	private static function rejected_preparation( array $state, InvalidArgumentException $error ): array {
+		if ( isset( $state['preflight_error'] ) && is_wp_error( $state['preflight_error'] ) ) {
+			return array(
+				'status'  => 'rejected',
+				'receipt' => Static_Site_Importer_Site_Plan_Receipt::rejected_receipt_from_error( $state, $state['preflight_error'] ),
+			);
+		}
+		$diagnostic = array( 'reason_code' => $error->getMessage() );
+		if ( 'quality_budget_failed' === $error->getMessage() ) {
+			$diagnostic['quality_budget'] = $state['quality_budget_admission'];
+		}
+		$state['diagnostics'][]  = $diagnostic;
+		$state['failure_reason'] = $error->getMessage();
+		return array(
+			'status'  => 'rejected',
+			'receipt' => Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state ),
+		);
+	}
+
+	/**
+	 * Bind uploaded attachments to an admitted preparation.
+	 *
+	 * The plan is not prepared again: only values that reference an uploaded
+	 * asset change. Pages keep their planned destinations, which media cannot
+	 * alter. Provider fragments and the composed theme writes derive from bound
+	 * values, so those are reapplied.
+	 *
+	 * @param array<string,mixed>                    $prepared    Admitted preparation.
+	 * @param array<string,array{id:int,url:string}> $resolutions Uploaded attachments by asset token.
+	 * @return array<string,mixed> Prepared state or a rejected receipt.
+	 */
+	public static function bind_attachments( array $prepared, array $resolutions ): array {
+		$state                = $prepared;
+		$args                 = $state['args'];
+		$known                = $state['diagnostics'];
+		$state['diagnostics'] = array();
+		try {
+			$binding                                  = new Static_Site_Importer_Attachment_Binding( $state['plan'], (string) $state['theme']['uri'], $resolutions );
+			$bindings                                 = $binding->entity_bindings( is_array( $args['runtime_entity_bindings'] ?? null ) ? $args['runtime_entity_bindings'] : array() );
+			$state['args']['runtime_entity_bindings'] = $bindings;
+
+			$resolved = $binding->resolved( $state['base_resolved'] );
+			if ( is_array( $args['theme_runtime_payload'] ?? null ) ) {
+				// The theme preview is listed after the runtime package files.
+				$preview            = static fn( array $write ): bool => 'static-site-importer' === ( $write['producer'] ?? '' ) && 'screenshot.png' === $write['target_path'];
+				$resolved['writes'] = array_merge( array_filter( $resolved['writes'], static fn( array $write ): bool => ! $preview( $write ) ), array_filter( $resolved['writes'], $preview ) );
+			}
+			if ( Static_Site_Importer_Theme_Materialization_Strategy::CLASSIC === $args['theme_materialization'] ) {
+				$resolved = Static_Site_Importer_Classic_Theme_Projection::with_attachment_writes( $resolved, $state['base_resolved'], $args['classic_theme_projection'], (string) $state['theme']['uri'], (string) $state['theme']['name'], is_array( $args['artifact_provenance'] ?? null ) ? $args['artifact_provenance'] : array() );
+			}
+			$state['base_resolved']                     = $resolved;
+			$state['prepared_resolved_projection_hash'] = self::prepared_resolved_projection_hash( $resolved );
+
+			$state['applied']['runtime_declarations']['entity_bindings'] = array();
+			self::apply_runtime_entity_bindings( $resolved, $bindings, $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'] );
+			// Page planning describes the destination; media changes only page content.
+			foreach ( $resolved['pages'] as $index => $page ) {
+				$planned = $state['resolved']['pages'][ $index ];
+				foreach ( array( 'resolved_block_markup', 'materialized_block_markup', 'document_metadata' ) as $field ) {
+					if ( array_key_exists( $field, $page ) ) {
+						$planned[ $field ] = $page[ $field ];
+					}
+				}
+				if ( isset( $page['metadata']['post_meta'] ) ) {
+					$planned['metadata']['post_meta'] = $page['metadata']['post_meta'];
+				}
+				$resolved['pages'][ $index ] = $planned;
+			}
+			$resolved['operations'] = $state['resolved']['operations'];
+			$pages                  = array_column( $resolved['pages'], null, 'source_path' );
+			$state['ordered_pages'] = array_map( static fn( array $page ): array => $pages[ $page['source_path'] ], $state['ordered_pages'] );
+
+			// Documents that media left alone were admitted before it was uploaded.
+			$changed = $resolved;
+			foreach ( array( 'pages', 'templates', 'template_parts', 'synced_patterns' ) as $group ) {
+				$admitted          = $state['resolved'][ $group ] ?? array();
+				$changed[ $group ] = array_filter( $resolved[ $group ] ?? array(), static fn( array $document, int|string $index ): bool => self::document_markup( $document ) !== self::document_markup( $admitted[ $index ] ?? array() ), ARRAY_FILTER_USE_BOTH );
+			}
+			$state['resolved'] = $resolved;
+			self::admit_quality_budget( $state );
+			self::validate_materialized_block_documents( $changed, $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'], self::pending_block_names( $state ) );
+			// Overlays composed from the unbound writes are stale. Provider layout
+			// reads only stylesheets and the bootstrap, which media often leaves alone.
+			unset( $state['font_overlay'], $state['internal_link_overlay'] );
+			if ( self::stylesheet_and_bootstrap_hashes( $prepared['base_resolved']['writes'] ) !== self::stylesheet_and_bootstrap_hashes( $state['base_resolved']['writes'] ) ) {
+				unset( $state['provider_layout_overlay_writes'] );
+			}
+			self::preflight_writes( $state, ! empty( $args['overwrite'] ), (string) ( $args['import_run_id'] ?? '' ) );
+		} catch ( InvalidArgumentException $error ) {
+			return self::rejected_preparation( $state, $error );
+		}
+		foreach ( $state['diagnostics'] as $diagnostic ) {
+			if ( ! in_array( $diagnostic, $known, true ) ) {
+				$known[] = $diagnostic;
+			}
+		}
+		$state['diagnostics'] = $known;
+		return $state;
+	}
+
+	/**
+	 * Payload hashes of the writes provider layout overlays compose from.
+	 *
+	 * @param array<int,array<string,mixed>> $writes Resolved writes.
+	 * @return array<string,string>
+	 */
+	private static function stylesheet_and_bootstrap_hashes( array $writes ): array {
+		return array_filter( array_column( $writes, 'payload_hash', 'target_path' ), static fn( string $target ): bool => 'functions.php' === $target || str_ends_with( $target, '.css' ), ARRAY_FILTER_USE_KEY );
+	}
+
+	/** Final block markup of a resolved document. */
+	private static function document_markup( array $document ): ?string {
+		return $document['materialized_block_markup'] ?? $document['resolved_block_markup'] ?? null;
+	}
+
+	/**
+	 * Evaluate the quality budget against the bound projection.
+	 *
+	 * @param array<string,mixed> $state Preparation state with entity bindings applied.
+	 * @throws InvalidArgumentException When a production budget rejects the import.
+	 */
+	private static function admit_quality_budget( array &$state ): void {
+		$state['quality_budget_admission'] = Static_Site_Importer_Quality_Budget_Admission::evaluate( $state['plan'], $state['resolved'], $state['args'], array(), Static_Site_Importer_Quality_Budget_Admission::applied_entity_bindings( $state ) );
+		if ( Static_Site_Importer_Quality_Budget_Admission::rejects_materialization( $state['quality_budget_admission'] ) ) {
+			// ssi-error-class: propagated
+			throw new InvalidArgumentException( 'quality_budget_failed' );
+		}
+	}
+
+	/**
+	 * Blocks the generated theme runtime will register once installed.
+	 *
+	 * @param array<string,mixed> $state Preparation state.
+	 * @return array<int,string>
+	 * @throws InvalidArgumentException When the runtime package is rejected.
+	 */
+	private static function pending_block_names( array &$state ): array {
+		if ( ! is_array( $state['args']['theme_runtime_payload'] ?? null ) ) {
+			return array();
+		}
+		require_once __DIR__ . '/class-static-site-importer-generated-runtime-package.php';
+		$package = Static_Site_Importer_Generated_Runtime_Package::theme( $state['args']['theme_runtime_payload'], (string) $state['theme']['slug'] );
+		if ( is_wp_error( $package ) ) {
+			$state['preflight_error'] = $package;
+			// ssi-error-class: propagated
+			throw new InvalidArgumentException( (string) $package->get_error_code() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal reason code, never rendered here.
+		}
+		return $package['block_names'];
 	}
 
 	/** @param array $state */
@@ -813,13 +917,29 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				throw new InvalidArgumentException( 'unsupported_operation' );
 			}
 		}
+		self::preflight_writes( $state, $overwrite, $import_run_id );
+	}
+
+	/**
+	 * Compose the theme writes and their overlays, then check every destination.
+	 *
+	 * @param array<string,mixed> $state         Preparation state with planned pages.
+	 * @param bool                $overwrite     Whether existing files may be replaced.
+	 * @param string              $import_run_id Import run that may own existing files.
+	 * @throws InvalidArgumentException When composition or a destination is rejected.
+	 */
+	private static function preflight_writes( array &$state, bool $overwrite, string $import_run_id ): void {
 		// Capture before native gallery replacement, while stylesheet composition is
 		// still pending. Keep the same validated artifacts as product binding receipts.
 		$capture = Static_Site_Importer_Entity_Materializer_Registry::operation( 'capture_page_presentations' );
 		if ( null !== $capture ) {
+			$composed_overlays = $state['args']['provider_layout_overlays'] ?? array();
 			$capture( $state );
+			if ( ( $state['args']['provider_layout_overlays'] ?? array() ) !== $composed_overlays ) {
+				unset( $state['provider_layout_overlay_writes'] );
+			}
 		}
-		$overlay_writes = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, $state['args']['provider_layout_overlays'] ?? array() );
+		$overlay_writes = $state['provider_layout_overlay_writes'] ?? Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet_writes( $state, $state['args']['provider_layout_overlays'] ?? array() );
 		if ( is_wp_error( $overlay_writes ) ) {
 			// ssi-error-class: integrity
 			throw new InvalidArgumentException( 'provider_layout_overlay_rejected' );
