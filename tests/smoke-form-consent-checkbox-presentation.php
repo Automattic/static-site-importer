@@ -2,7 +2,7 @@
 /**
  * A consent checkbox drawn by its label keeps one source box on the editable provider field.
  *
- * Source shape (asicontaexpert.ro review form): a padded, filled `<label>`
+ * Source shape (a review form): a padded, filled `<label>`
  * wraps a hidden native checkbox, a sibling `<span>` that draws the 17px box
  * (filled when the input is checked), and the consent text. The producer's
  * field-box shell carries the label classes around the provider field, so

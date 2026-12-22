@@ -81,7 +81,7 @@ test('a threshold blocker passes on less excess at the same count, and fails on 
   assert.deepEqual([grown.pass, grown.warnings.map((w) => w.signature)], [true, ['css']]);
   assert.equal(compareImports(result(finding('a', 7)), result(finding('a', 5), measured('css', 110)), 'a').pass, false);
 });
-test('blockers in cells the base never measured are newly measured, not regressions (asicontaexpert pass 1 -> 2)', () => {
+test('blockers in cells the base never measured are newly measured, not regressions (a route skipped for drift, then measured)', () => {
   const parity = (count, route = '/') => ({ ...finding('p', count, route), check: 'visual_parity' });
   const drift = { signature: 'd', severity: 'blocker', check: 'capture_reference_drift', occurrences: [{ route: '/', width: 1440 }] };
   // The base skipped `/` for drift and never captured `/about/`; the

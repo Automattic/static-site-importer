@@ -63,7 +63,7 @@ evidence; promotion consumes the passed handoff before moving files.
 
 ### Design evidence
 
-The issue's lloydlofthouse.com r20 probe (SSI 1.35.10) found three distinct
+The issue's r20 probe of a long-running blog (SSI 1.35.10) found three distinct
 single-post article templates (`52a1b08b7d4b`, `338c5defc41a`, `6672aaaac095`)
 whose newly authored posts fell back to the default template and failed title,
 date, comments and content-column checks. This is historical design evidence,

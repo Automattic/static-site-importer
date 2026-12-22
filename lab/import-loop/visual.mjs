@@ -7,7 +7,7 @@ export const WIDTHS = [390, 768, 1440];
 // width) twice, frozen source and candidate, in a browser: its wall time grows
 // with the cells, so its budget does too. COMPARE_MS_PER_CELL is twice the
 // measured rate (12.1 s per cell: 504 cells in 101.6 min, data-liberation
-// 0.42.4 on www.eddlaplace.com); a small capture keeps the 30-minute floor,
+// 0.42.4 on one many-route site); a small capture keeps the 30-minute floor,
 // and the cap keeps compare inside loop.json's evaluate step timeout.
 export const COMPARE_MIN_MS = 30 * 60_000;
 export const COMPARE_MAX_MS = 3 * 3600_000;

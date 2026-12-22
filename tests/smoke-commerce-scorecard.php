@@ -301,6 +301,10 @@ $assert( 'source_catalog_absent_and_no_routes' === Static_Site_Importer_Commerce
 $listing                              = $catalog;
 $listing['products'][0]['source_url'] = 'https://shop.example/products';
 $assert( 'no_source_commerce_urls' === Static_Site_Importer_Commerce_Scorecard::url_continuity( $listing, $woo, array(), array() )['reason'], 'a catalog URL naming the listing a product was read from is not a product URL' );
+$split                                = $catalog;
+$split['products']                    = array( array_merge( $catalog['products'][0], array( 'name' => 'Ribbon 5000/Roll', 'slug' => 'ribbon-5000-roll', 'source_url' => 'https://shop.example/ribbons/ribbon-5000/roll' ) ) );
+$split_urls                           = Static_Site_Importer_Commerce_Scorecard::url_continuity( $split, $woo, array(), array() );
+$assert( '/ribbons/ribbon-5000/roll' === ( $split_urls['measured']['unresolved'][0]['source'] ?? '' ) && 0 === $split_urls['measured']['skipped_catalog_listing_urls'], 'a product URL split by a slash in the name is measured, not skipped as a listing: ' . json_encode( $split_urls ) );
 
 $assert( 'pass' === Static_Site_Importer_Commerce_Scorecard::structured_data( $catalog, $woo )['status'], 'JSON-LD matching the catalog passes' );
 $off                                       = $woo;
