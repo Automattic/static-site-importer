@@ -1764,11 +1764,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$is_submit   = (bool) array_filter( $destinations, static fn( array $destination ): bool => str_contains( $destination['selector'], 'wp-block-button__link' ) || str_ends_with( $destination['selector'], ' .rich-text' ) );
 		// The provider adds a flex item around the source button. Its percentage
 		// width must resolve against a full row, not a shrink-to-fit label box.
-		// Any other width, or none, restates the initial basis: the provider may
-		// give its buttons a full-row basis on phones. An authored flex fact
-		// follows on the same wrapper and wins.
-		if ( ! $state && ( null === $condition || isset( $styles['width'] ) ) ) {
-			$basis = '100%' === ( $styles['width'] ?? null ) ? '100%' : 'auto';
+		if ( ! $state && isset( $styles['width'] ) && ( '100%' === $styles['width'] || null !== $condition ) ) {
+			$basis = '100%' === $styles['width'] ? '100%' : 'auto';
 			foreach ( $destinations as $destination ) {
 				$suffix = ' > .wp-block-button__link';
 				if ( str_ends_with( $destination['selector'], $suffix ) ) {
@@ -1919,6 +1916,19 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			if ( '' !== $dropdown_reset && str_ends_with( $destination['selector'], ' select' ) && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) {
 				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( substr( $destination['selector'], 0, -strlen( ' select' ) ) ) ) . $dropdown_reset;
 				$rules[] = null === $condition || $state ? $icon : self::conditional_rule( $condition, $icon );
+			}
+		}
+		// The provider may give its buttons a full-row basis on phones. A source
+		// button with neither a full width nor a flex basis of its own has the
+		// initial basis, so its wrapper restates it.
+		if ( null === $condition && '100%' !== ( $styles['width'] ?? null ) && ! isset( $styles['flex'] ) && ! isset( $styles['flex_basis'] ) ) {
+			$suffix = ' > .wp-block-button__link';
+			foreach ( $destinations as $destination ) {
+				if ( str_ends_with( $destination['selector'], $suffix ) ) {
+					$wrapper = substr( $destination['selector'], 0, -strlen( $suffix ) );
+					$rules[] = self::surface_selector( $prefix, self::authoritative_presentation_selector( $wrapper ) ) . '{flex-basis:auto}';
+					break;
+				}
 			}
 		}
 		// A captured property outside every ordinary destination's own vocabulary
