@@ -59,6 +59,15 @@ while IFS= read -r key; do
   case "$key" in GH_* | GITHUB_TOKEN | GITHUB_ENTERPRISE_TOKEN | XDG_CONFIG_HOME) unset "$key" ;; esac
 done < <(compgen -e)
 export HOME=$home
+# Studio's PHP server keeps files it reads on every request (its
+# auto_prepend_file) under the TMPDIR of the `site` command that started it,
+# and outlives that command. A Homeboy step's TMPDIR is removed when the step
+# ends, after which every page is a PHP fatal error, so servers get a directory
+# that stays. `wp` ends with its command and keeps the caller's.
+if [ "${1:-}" = site ]; then
+  mkdir -p "$home/tmp"
+  export TMPDIR=$home/tmp TMP=$home/tmp TEMP=$home/tmp
+fi
 studio() {
   case $bin in
     *.mjs | *.js) node "$bin" "$@" ;;
