@@ -88,7 +88,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
   const trunk = 'a'.repeat(40), head = 'b'.repeat(40), release = 'v1.0.0';
   const baseline = path.join(corpus, '.baselines', `${trunk.slice(0, 12)}-${release}`);
-  const pr = { number: 1, headRefOid: head, url: 'https://github.com/Automattic/blocks-engine/pull/1', updatedAt: '2026-01-01', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: 'php-transformer/example.php' }] };
+  const pr = { number: 1, headRefOid: head, url: 'https://github.com/Automattic/blocks-engine/pull/1', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: 'php-transformer/example.php' }] };
   for (const name of ['agency', 'bizcasual', 'bolt-lumen']) {
     capture(path.join(corpus, name, 'capture'));
     write(path.join(baseline, `${name}.json`), { client_package: pkg, metrics: { import: { cpu_ms_per_page: 30 } }, cells: parity.scores.map(score => ({ route: '/', width: score.viewport, verified: true, pass: true, scores: [score] })) });
@@ -99,6 +99,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
     'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify([pr])}' ;;
     'pr list '*) echo '[]' ;;
     'api '*'/statuses?per_page=100') echo '[]' ;;
+    'api repos/Automattic/blocks-engine/commits/${head}') echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}' ;;
     *) exit 1 ;;
   esac`);
   script('git', `case "$*" in

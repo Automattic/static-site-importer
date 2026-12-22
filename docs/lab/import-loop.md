@@ -201,7 +201,22 @@ Open the PR in the owning repository, linking the issue. Include the failing-the
 
 ## 10. Clean up Studio sites
 
-`evaluate.mjs` stops the measured site when it exits, even if a check fails. Delete superseded pass sites and scratch sites with `studio site delete --path <site>`. Keep only the baseline and latest pass sites until you are done with the source, then delete those too.
+`evaluate.mjs` stops the measured site when it exits, even if a check fails. After each evaluated pass, clean the directory that holds your by-hand sites, captures and evaluations:
+
+```sh
+node lab/import-loop/ops/clean.mjs /tmp/loop --keep example --keep example-p2          # dry run: list what would go, and what stays and why
+node lab/import-loop/ops/clean.mjs /tmp/loop --keep example --keep example-p2 --apply  # delete it
+```
+
+The command treats a site as superseded when it is stopped, has not changed for `--age-days` (default 2; `0` for no minimum) and is not named by `--keep`. It can't tell which site is your baseline or latest pass, so name both with `--keep` until you are done with the source, and read the dry run before you add `--apply`. `--keep` takes a path relative to the root and can be repeated.
+
+- **Superseded sites** are unregistered from your own Studio with `studio site delete --no-files`, then their directories are removed. If Studio can't unregister a site, its directory stays. `--studio <executable>` names a Studio CLI other than the `studio` on your `PATH`.
+- **Evaluations** of the same age lose their `parity-capture` and check `source` copies. Findings, reports and logs stay.
+- **Always kept**, with the reason listed: running or recently changed sites, sites your Studio does not list (all of them when Studio can't be listed), anything holding a Git checkout or worktree, frozen captures (`*-source`), symlinks and anything the command does not recognize.
+
+It refuses a root that is a symlink, `/` or another top-level directory, your home directory, `~/Studio`, a temporary directory such as `/tmp` itself, or a path inside a site, capture or Git checkout. It exits 1 if a removal failed and 2 if it refused to run.
+
+Do not use plain `studio site delete --path <site>` for this: by default it moves the site's files to the OS Trash, which frees no disk space until you empty it. The automated loop has its own [retention](#automating-the-loop-with-homeboy) and does not use this command.
 
 ## URL loop intake
 
@@ -1210,7 +1225,9 @@ registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
 Each head is measured once, up to `max` per run: heads a confirm is shipping
-first (`<runs>/landings/`), then the rest most recently updated first.
+first (`<runs>/landings/`), then the rest longest waiting first. A head waits from its
+commit date, or from its last unfinished attempt when that is later, so a head
+that cannot be measured goes behind the others.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
