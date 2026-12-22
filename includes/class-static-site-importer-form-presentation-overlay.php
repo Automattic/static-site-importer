@@ -1667,6 +1667,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * serialized. Keep a stronger longhand after its shorthand: dropping the
 	 * shorthand would also discard its non-conflicting components.
 	 *
+	 * The producer has already dropped every longhand its shorthand resets, and
+	 * it groups provenance by property name, not by source order. Two rules of
+	 * equal specificity therefore leave the captured longhand standing.
+	 *
 	 * @param array<string,string>              $styles Captured values.
 	 * @param array<int,array<string,mixed>>    $provenance Source selector ownership.
 	 * @param array<string,array<string,mixed>> $precedence Responsive cascade ranks.
@@ -1674,7 +1678,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 */
 	private static function resolve_presentation_cascade( array $styles, array $provenance, array $precedence = array() ): array {
 		$ranks = array();
-		foreach ( $provenance as $order => $fact ) {
+		foreach ( $provenance as $fact ) {
 			$selector = $fact['selector'] ?? '';
 			$weight   = '[style]' === $selector ? 10000 : 0;
 			if ( class_exists( '\\Automattic\\BlocksEngine\\PhpTransformer\\Css\\CssSelectorMatcher' ) && '[style]' !== $selector ) {
@@ -1682,7 +1686,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$weight = \Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::specificity( $parsed );
 			}
 			foreach ( $fact['properties'] ?? array() as $property ) {
-				$ranks[ str_replace( '-', '_', $property ) ] = array( false, $weight, $order );
+				$ranks[ str_replace( '-', '_', $property ) ] = array( false, $weight, 0 );
 			}
 		}
 		foreach ( $precedence as $property => $rank ) {

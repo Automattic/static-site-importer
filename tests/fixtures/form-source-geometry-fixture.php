@@ -203,6 +203,14 @@ namespace {
 				. '<input id="signup-email" type="email" required placeholder="you@example.com" class="flex-1 px-5 py-4">'
 				. '<button type="submit" class="cta">Join the list</button></form>',
 		),
+		// A framework's generic control rule sets a padding shorthand, and the
+		// page's own later rule of the same specificity widens single sides. That
+		// rule also wins the reset's colour, so the producer lists it first.
+		'later_padding_longhands' => array(
+			'*,::before,::after{box-sizing:border-box}input,textarea{color:inherit}.input{display:block;width:100%;margin:0 0 10px;padding:8px 12px;border:1px solid #777;vertical-align:middle}.button{display:inline-block;padding:9px 15px;border:0;background:#222;color:#fff}'
+				. '.field{background-color:#fff;color:#111;border-radius:8px;padding-top:14px;padding-bottom:14px}.send{background-color:#0152db;border-radius:8px;width:100%;padding-top:15px;padding-bottom:15px}',
+			'<form><input class="input field" name="name" placeholder="Name"><textarea class="input field" name="message" placeholder="Message" rows="3"></textarea><input class="button send" type="submit" value="Send"></form>',
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.
