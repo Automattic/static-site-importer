@@ -202,6 +202,10 @@ $menu_receipt['plan']['menus'] = array(
 );
 $menu_projection = Static_Site_Importer_Receipt_Projection::compose( $menu_receipt, array(), array(), array(), array(), 'declared-menus-run', array(), array() );
 $assert( 1 === ( $menu_projection['report']['materialization_receipt']['scorecard_context']['distinct_menus'] ?? null ), 'scorecard-counts-only-declared-navigation-entity-menus' );
+$naming_receipt                                  = $receipt;
+$naming_receipt['plan']['published_class_names'] = array( 'be-m-1' => 'acme-hero', 'be-m-2' => 'acme-hero', 'be-m-3' => 'acme-card' );
+$naming_projection                               = Static_Site_Importer_Receipt_Projection::compose( $naming_receipt, array(), array(), array(), array(), 'published-engine-classes-run', array(), array() );
+$assert( array( 'acme-hero', 'acme-card' ) === ( $naming_projection['report']['materialization_receipt']['scorecard_context']['published_engine_classes'] ?? null ), 'scorecard-receives-published-engine-classes' );
 $skipped_asset_finding = array(
 	'code'        => 'static_site_importer_non_static_file_skipped',
 	'type'        => 'static-site-importer',
