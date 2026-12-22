@@ -42,14 +42,10 @@ final class Static_Site_Importer_Product_Presentation {
 	);
 
 	/** A CSS-sized photo needs only the gallery cap reset, not carousel layout. */
-	public static function capture_gallery( array $node, array $gallery ): array {
-		$gallery += self::gallery_attrs( $node );
-		if ( ! $gallery && ! empty( $node['attrs']['className'] ) && empty( $node['attrs']['style']['dimensions']['maxWidth'] ) ) {
-			return self::artifact( array(
-				'layout:gallery-block' => self::layout_declarations( array( 'max-width' => 'none' ) ),
-			) );
-		}
-		return self::capture( array( 'gallery' => $gallery ) );
+	public static function gallery_width_reset(): array {
+		return self::artifact( array(
+			'layout:gallery-block' => self::layout_declarations( array( 'max-width' => 'none' ) ),
+		) );
 	}
 
 	/** Project only presentation, never source selectors or purchase behavior. */

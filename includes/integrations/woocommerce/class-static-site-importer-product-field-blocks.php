@@ -94,9 +94,25 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * them without a render-time rewrite.
 	 */
 	private static function gallery_block( array $node, array $gallery, ?array &$presentations ): array {
-		$capture = Static_Site_Importer_Product_Presentation::capture_gallery( $node, $gallery );
-		$block   = self::field( $node, 'image' );
-		$attrs   = $block['attrs'];
+		$gallery += Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
+		$block    = self::field( $node, 'image' );
+		$attrs    = $block['attrs'];
+		$frame    = trim( (string) ( $attrs['className'] ?? '' ) );
+		if ( ! $gallery && '' !== $frame ) {
+			// Keep authored max-width rules on the frame, outside the Woo reset.
+			$reset                       = Static_Site_Importer_Product_Presentation::gallery_width_reset();
+			$presentations[]             = $reset;
+			$block['attrs']['className'] = $reset['className'];
+			$open                        = '<div class="wp-block-group ' . htmlspecialchars( $frame, ENT_QUOTES, 'UTF-8' ) . '">';
+			return array(
+				'blockName'    => 'core/group',
+				'attrs'        => array( 'className' => $frame ),
+				'innerBlocks'  => array( $block ),
+				'innerHTML'    => $open . '</div>',
+				'innerContent' => array( $open, null, '</div>' ),
+			);
+		}
+		$capture = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery ) );
 		if ( $capture ) {
 			$presentations[] = $capture;
 		}

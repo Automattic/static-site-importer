@@ -12,11 +12,14 @@ require dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-si
 $source = '<!-- wp:image {"className":"frame"} --><figure class="frame"><img src="photo.jpg"></figure><!-- /wp:image -->';
 $overlays = array();
 $bound = Static_Site_Importer_Product_Field_Blocks::bind_document( $source, array( 'image' => 'photo.jpg' ), $overlays );
-$gallery = parse_blocks( $bound )[0];
+$frame = parse_blocks( $bound )[0];
+$gallery = $frame['innerBlocks'][0] ?? array();
 $overlay = $overlays[0] ?? array();
 $scope = $overlay['className'] ?? '';
-if ( ! $scope || 'frame ' . $scope !== $gallery['attrs']['className'] ||
+if ( 'core/group' !== $frame['blockName'] || 'frame' !== $frame['attrs']['className'] ||
+	'woocommerce/product-image-gallery' !== ( $gallery['blockName'] ?? null ) ||
+	! $scope || $scope !== $gallery['attrs']['className'] ||
 	'.' . $scope . '.' . $scope . '{max-width:none !important;}' !== $overlay['css'] ||
 	$overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) ) {
-	throw new RuntimeException( 'The CSS-sized image needs only a scoped reset of the WooCommerce gallery width limit.' );
+	throw new RuntimeException( 'Keep source width constraints on the outer frame and reset only the inner WooCommerce gallery cap.' );
 }
