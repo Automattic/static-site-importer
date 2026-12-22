@@ -428,6 +428,32 @@ test('an export with one document per device counts only the document the refere
   }
 });
 
+test('reference drift counts active controls and skips closed dialogs and hidden tab panels', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-panel-drift-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'website'));
+  fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify({ routes: [{ path: 'website/index.html' }] }));
+  fs.writeFileSync(path.join(root, 'fidelity-reference.json'), JSON.stringify({
+    entries: [{ route: '/', viewport: 390, document: { path: 'reference.html' } }],
+  }));
+
+  const dialog = '<section role="dialog" aria-hidden="true"><div><input type="search"></div></section>';
+  const hiddenTab = '<section role="tabpanel" hidden><input type="text"><textarea></textarea></section>';
+  const active = '<section role="dialog" aria-hidden="false"><input type="email"></section><section role="tabpanel"><select></select></section><div aria-hidden="true"><input type="tel"></div>';
+  const missing = { 'input[type=email]': 1, select: 1, 'input[type=tel]': 1 };
+  for (const [reference, exported, expectedMissing] of [
+    [dialog + active, hiddenTab + active, {}],
+    [hiddenTab + active, dialog, missing],
+  ]) {
+    fs.writeFileSync(path.join(root, 'reference.html'), reference);
+    fs.writeFileSync(path.join(root, 'website/index.html'), exported);
+    assert.deepEqual(referenceDrift(root, 'https://spa.example/'), Object.keys(expectedMissing).length ? [{
+      route: '/', width: 390, subject: 'form_controls',
+      evidence: { reference: 'reference.html', missing: expectedMissing, extra: {} },
+    }] : []);
+  }
+});
+
 test('a phase budget grows from the site\'s own recent timing, across chains', (t) => {
   const loopDir = fileURLToPath(new URL('../', import.meta.url));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-history-'));
