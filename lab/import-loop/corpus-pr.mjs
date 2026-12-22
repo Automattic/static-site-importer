@@ -38,12 +38,12 @@ export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) =>
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // The order heads are measured in: heads a loop confirm is waiting to ship
-// (landings: [{repo, head}]) first, then the rest; each group most recently
-// updated first. pending: [{repo: {github}, pr: {headRefOid, updatedAt}}].
+// (landings: [{repo, head}]) first, then the rest; each group longest waiting
+// first. pending: [{repo: {github}, pr: {headRefOid}, waitingSince}].
 export function orderPending(pending, landings = []) {
   const waiting = new Set(landings.map((l) => `${l.repo}@${l.head}`));
   const rank = (h) => (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`) ? 0 : 1);
-  return [...pending].sort((a, b) => rank(a) - rank(b) || b.pr.updatedAt.localeCompare(a.pr.updatedAt));
+  return [...pending].sort((a, b) => rank(a) - rank(b) || Date.parse(a.waitingSince) - Date.parse(b.waitingSince));
 }
 
 // A tools head's wall time before one is measured in the run: on the Lab one
@@ -104,7 +104,7 @@ async function main() {
   const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
-    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,updatedAt,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
+    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
     for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
       // A verdict stands; a replay that could not measure (`error`) runs again.
@@ -121,7 +121,10 @@ async function main() {
         if (!args['dry-run']) gh('api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=changes no ${repo.candidate.slot} path; nothing to replay`);
         continue;
       }
-      pending.push({ name, repo, pr, tools });
+      // A head waits from its commit, or from its last unfinished attempt, so
+      // one that keeps failing to measure does not hold the front of the queue.
+      const committed = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}`)).commit.committer.date;
+      pending.push({ name, repo, pr, tools, waitingSince: prior && Date.parse(prior.created_at) > Date.parse(committed) ? prior.created_at : committed });
     }
   }
   const landings = waitingLandings(args.runs);
