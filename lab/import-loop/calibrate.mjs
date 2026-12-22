@@ -12,7 +12,10 @@
 //
 // Each theme's templates and patterns of 25 or more blocks count as pages.
 // Prints, per source, each measure's 50th and 90th percentile and maximum, and
-// the site-wide share of literal style values.
+// the site-wide share of literal style values. A theme also prints the counts
+// behind the plugin scorecard's design_scale and proportionate_assets limits:
+// its palette colors, font sizes and functions.php bytes. A theme argument is
+// a WordPress.org slug or a local theme directory.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,14 +36,23 @@ const flat = (markup) => {
   return all;
 };
 
-function themeMarkup(slug) {
+function themeDir(slug) {
+  if (fs.existsSync(path.join(slug, 'style.css'))) return slug;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'calibrate-'));
   execFileSync('curl', ['-fsSL', '-o', `${dir}/theme.zip`, `https://downloads.wordpress.org/theme/${slug}.zip`]);
   execFileSync('unzip', ['-q', `${dir}/theme.zip`, '-d', dir]);
-  return ['templates', 'patterns'].flatMap((sub) => {
-    const at = path.join(dir, slug, sub);
-    return fs.existsSync(at) ? fs.readdirSync(at).filter((f) => /\.(html|php)$/.test(f)).map((f) => fs.readFileSync(path.join(at, f), 'utf8').replace(/<\?php[^]*?\?>/g, 'x')) : [];
-  });
+  return path.join(dir, slug);
+}
+
+const themeMarkup = (dir) => ['templates', 'patterns'].flatMap((sub) => {
+  const at = path.join(dir, sub);
+  return fs.existsSync(at) ? fs.readdirSync(at).filter((f) => /\.(html|php)$/.test(f)).map((f) => fs.readFileSync(path.join(at, f), 'utf8').replace(/<\?php[^]*?\?>/g, 'x')) : [];
+});
+
+function themeScale(dir) {
+  const { color, typography } = JSON.parse(fs.readFileSync(path.join(dir, 'theme.json'), 'utf8')).settings || {};
+  const functions = path.join(dir, 'functions.php');
+  return { palette_count: color?.palette?.length || 0, font_size_count: typography?.fontSizes?.length || 0, functions_php_bytes: fs.existsSync(functions) ? fs.statSync(functions).size : 0 };
 }
 
 let wpCli = ['wp'];
@@ -80,7 +92,11 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--wp-cli') wpCli = argv[++i].split(' ');
   else if (argv[i] === '--corpus') { await corpusSite(argv[i + 1], argv[i + 2], argv[i + 3]); i += 3; }
   else if (argv[i] === '--site') summarize(argv[i + 1], siteMarkup(argv[++i]));
-  else summarize(argv[i], themeMarkup(argv[i]));
+  else {
+    const dir = themeDir(argv[i]);
+    summarize(argv[i], themeMarkup(dir));
+    console.log(`  scale: ${JSON.stringify(themeScale(dir))}`);
+  }
 }
 for (const [key, values] of Object.entries(performance)) if (values.length) console.log(`${key}: p50 ${percentile(values, 0.5)}, p90 ${percentile(values, 0.9)}, max ${percentile(values, 1)} over ${values.length}`);
 console.log(`thresholds: ${JSON.stringify(QUALITY)}`);

@@ -42,6 +42,9 @@ export const SCORECARD_ADVISORY = {
   // A provisional 3x ratio of shipped theme CSS to source CSS; the loop's
   // calibrated per-route theme_css_weight measures the CSS a route loads.
   proportionate_assets: 'provisional shipped-CSS ratio; theme_css_weight measures loaded CSS',
+  // Limits from developer-built themes that most imports are far past: the
+  // engine keeps one preset per source color and size. Reported on every pass.
+  design_scale: 'one preset per source color and size is an engine-wide design choice, not a per-site defect',
   // Every engine marker, role and layout class in block content counts against
   // a limit of 0, and the engine's class vocabulary is one architectural change
   // (blocks-engine#7613), not a per-site fix: every corpus site but bizcasual
