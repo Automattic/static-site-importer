@@ -30,6 +30,7 @@ function fixture(t) {
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json'), CALLS: path.join(root, 'calls'), IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(root, 'studio-home') };
   delete env.IMPORT_LOOP_CLIENT_PACKAGE;
   delete env.FAIL_BROWSER;
+  delete env.npm_config_cache;
   script('npx', 'echo unexpected-npx >> "$CALLS"; exit 99');
   // Exercise the real launcher and its package-local Playwright resolution;
   // stand in for the network install and browser/download with a tiny client.
@@ -61,6 +62,7 @@ if (process.env.FAIL_BROWSER) process.exit(1);
   script('npm', `
 [[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${pkg}' ]]
 printf 'install %s\\n' "$3" >> "$CALLS"
+echo "$npm_config_cache" >> "$CALLS.cache"
 modules="$3/node_modules"
 mkdir -p "$modules/.bin" "$modules/playwright" "$modules/playwright-core" "$3/npm-logs"
 cp "$CLIENT_FIXTURE" "$modules/.bin/data-liberation"
@@ -137,6 +139,8 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.match(install, /^install /);
   const prefix = install.slice('install '.length);
   assert.equal(path.dirname(prefix), kept);
+  // The install's HOME is disposable, but its downloads are reused between runs.
+  assert.equal(fs.readFileSync(`${env.CALLS}.cache`, 'utf8').trim(), path.join(root, '.npm'));
   assert.deepEqual(compares, Array(3).fill(`compare ${prefix}/node_modules/.bin/data-liberation`));
   const failed = path.join(kept, 'bizcasual');
   assert.match(fs.readFileSync(path.join(failed, 'compare.log'), 'utf8'), /full compare diagnostic/);
