@@ -11,6 +11,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-static-site-importer-commerce-catalog.php';
+
 /** Read-only measurements of the materialized store. */
 final class Static_Site_Importer_Commerce_Scorecard {
 	public const SCHEMA       = 'static-site-importer/commerce-scorecard/v1';
