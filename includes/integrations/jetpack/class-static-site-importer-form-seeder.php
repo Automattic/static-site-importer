@@ -422,7 +422,7 @@ class Static_Site_Importer_Form_Seeder {
 		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_control_item_placement( $state->form, $state->presentation_descriptors );
 		$state->presentation_descriptors         = array_intersect_key( $state->presentation_descriptors, $state->field_blocks );
 		$field_box_labels                        = array();
-		$checkbox_layouts                        = Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form );
+		$checkbox_layouts                        = array_diff_key( Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form ), $state->radio_groups['groups'] );
 		$choice_proxies                          = array();
 		foreach ( $state->field_blocks as $control_index => $field_block ) {
 			if ( isset( $checkbox_layouts[ $control_index ], $state->presentation_descriptors[ $control_index ] ) ) {
@@ -1066,9 +1066,9 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * The source fieldset the provider radio field stands for: the labelled
-	 * fieldset (its legend names the field) whose only controls are the
-	 * group's radios. The provider renders that fieldset itself, so its box
+	 * The source fieldset the provider choice field stands for: the named
+	 * fieldset (its legend or accessible name is the field's label) whose only
+	 * controls are the group's choices. The provider renders that fieldset itself, so its box
 	 * belongs on the provider fieldset (radio_fieldset_box()).
 	 *
 	 * @param array<string,mixed> $form    Producer form.
@@ -1089,7 +1089,7 @@ class Static_Site_Importer_Form_Seeder {
 		$expected = $members;
 		sort( $expected );
 		foreach ( $nodes as $node ) {
-			if ( ! is_array( $node ) || 'wrapper' !== ( $node['kind'] ?? null ) || 'fieldset' !== ( $node['tag'] ?? null ) || 'labelled_group' !== ( $node['fieldset_semantics'] ?? null ) || ! is_string( $node['id'] ?? null ) ) {
+			if ( ! is_array( $node ) || 'wrapper' !== ( $node['kind'] ?? null ) || 'fieldset' !== ( $node['tag'] ?? null ) || ( 'labelled_group' !== ( $node['fieldset_semantics'] ?? null ) && ! Static_Site_Importer_Form_Field_Markup::is_named_group( $node ) ) || ! is_string( $node['id'] ?? null ) ) {
 				continue;
 			}
 			$held = array();
