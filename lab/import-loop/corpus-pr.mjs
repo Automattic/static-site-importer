@@ -140,7 +140,7 @@ async function main() {
     // A head that conflicts with its base cannot ship as is; GitHub reports that conflict itself.
     if (!fs.existsSync(dir)) { log(pr.url, 'conflicts with its base; skipped'); continue; }
     const verdict = { failing: [], reasons: [] };
-    // The importer sources the head was merged onto: its CPU is judged against them (recheckCpu).
+    // The importer sources the head was merged onto: its recheck compares it with them (baseRecheck).
     const importerBase = tools || repo.candidate.slot !== 'importer' ? {} : { importerBase: treeAt(base, path.join(work, `importer-${base.slice(0, 12)}`), { clone: clone(name), paths: repo.candidate.paths }) };
     heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir, ...importerBase }) });
   }

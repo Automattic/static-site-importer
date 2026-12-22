@@ -4,23 +4,19 @@
 // corpus site no worse than the pass's trunk transformer and importer release.
 // The baseline for that trunk and release is recorded once, under a lock, since
 // per-Cook confirms run at once; each head then replays against it. Page
-// weight and import time worse than the baseline's beyond their noise floor
-// (corpus-metrics.mjs METRIC_NOISE) are listed with the regressed cells. A regressed
-// cell is rechecked on the head and on trunk (recheckRegressions): one the
-// head's recheck drops is flaky, and one trunk's own replay also reports is
-// pre-existing on trunk; neither is a regression. An import CPU regression that
-// repeats is settled by measuring the head and its base in alternating pairs
-// (recheckCpu). Regressions
+// weight and import instructions worse than the baseline's beyond their noise
+// floor (corpus-metrics.mjs METRIC_NOISE) are listed with the regressed cells.
+// A regressed cell is rechecked on the head and on the head's own base
+// (recheckRegressions): one the head's recheck drops is flaky, and one the base
+// shows too is pre-existing on trunk; neither is a regression. Regressions
 // refute the head, and confirm records them on its pull request (CORPUS_NOTE),
 // where the next triage reads them to rework it. A head the corpus could not
 // measure stays unconfirmed.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { artifactRun, IMPORT_PAIRS, importMs, pairedCpu } from './compile-cpu.mjs';
-import { METRIC_NOISE, metricChanges, metricSummary } from './corpus-metrics.mjs';
-import { baselineDir, staleBaselines, wordpressMatches } from './corpus.mjs';
+import { INSTRUCTIONS_CELL, metricChanges, metricRegressions, metricSummary, metricUnmeasured } from './corpus-metrics.mjs';
+import { baselineDir, phpMatches, staleBaselines, wordpressMatches } from './corpus.mjs';
 import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
@@ -37,8 +33,8 @@ export function corpusOutcome(replay) {
     regressed: per('regressions'),
     improved: per('improvements'),
     unmeasured: [...(replay.unmeasured || []), ...sites.filter((s) => s.unmeasured?.length).map((s) => `${s.site}: ${s.unmeasured.join('; ')}`)],
-    // Sites whose baseline was measured on another WordPress version: neither
-    // regressed nor improved, they need a rebaseline (corpus.mjs).
+    // Sites whose baseline was measured on another WordPress version or PHP
+    // build: neither regressed nor improved, they need a rebaseline (corpus.mjs).
     rebaseline: sites.filter((s) => s.rebaseline).map((s) => ({ site: s.site, ...s.rebaseline })),
     metrics: sites.map((s) => ({ site: s.site, before: s.baseline_metrics ?? null, after: s.metrics ?? null })),
     structure: metricChanges(sites.map((s) => ({ site: s.site, before: s.baseline_metrics, after: s.metrics }))),
@@ -83,15 +79,14 @@ export const corpusNote = (head, regressed, baseline) => [
 const cellsOf = (list, site) => list.find((r) => r.site === site)?.cells || [];
 
 // Separates a regression from flicker and from trunk's own state. A regressed
-// cell stands only when the head's recheck repeats it and the trunk baseline,
-// replayed again against its own recording, stays put on it. One the head
-// repeats and trunk's replay reports too is the same on both sides:
-// pre-existing on trunk. One the head's recheck drops flipped between runs and
-// is flaky. Neither fails a head (splitFlaky, flake.mjs).
-export function recheckRegressions(first, headAgain, trunkAgain) {
+// cell stands only when the head's recheck repeats it and its base, replayed
+// against the same baseline, stays put on it. One the head repeats and the base
+// reports too is pre-existing on trunk. One the head's recheck drops flipped
+// between runs and is flaky. Neither fails a head (splitFlaky, flake.mjs).
+export function recheckRegressions(first, headAgain, baseAgain) {
   const regressed = [], flaky = [], preexisting = [];
   for (const { site, cells } of first) {
-    const split = splitFlaky(cells, { repeated: cellsOf(headAgain, site), onBase: cellsOf(trunkAgain, site) });
+    const split = splitFlaky(cells, { repeated: cellsOf(headAgain, site), onBase: cellsOf(baseAgain, site) });
     if (split.regressed.length) regressed.push({ site, cells: split.regressed });
     if (split.preexisting.length) preexisting.push({ site, cells: split.preexisting });
     if (split.flaky.length) flaky.push({ site, cells: split.flaky });
@@ -99,28 +94,21 @@ export function recheckRegressions(first, headAgain, trunkAgain) {
   return { regressed, flaky, preexisting };
 }
 
-// Import CPU depends on the machine's load, and the baseline was recorded under
-// another one (SSI#4041). A regressed CPU cell stands only when the head is also
-// slower than its base, past the noise floor, in alternating pairs; otherwise it
-// is flaky. `input(site)` names what a pair measures: the site's kept artifact,
-// compiled with trunk's and the head's transformer, or its frozen capture,
-// imported with the base and the head importer (SSI#4063). A site without an
-// input, or that cannot be measured, keeps its regression.
-export const CPU_CELL = 'import_cpu_ms_per_page';
-export async function recheckCpu(outcome, { base, head, input, pair, log, measure = pairedCpu }) {
-  for (const entry of outcome.regressed.filter((r) => r.cells.includes(CPU_CELL))) {
-    const measured = input(entry.site);
-    if (!measured) { log(`${entry.site} CPU: the replay kept no import artifact to compile`); continue; }
-    let paired;
-    try { paired = await measure({ base, head, input: measured }); } catch (error) { log(`${entry.site} CPU: ${error.message}`); continue; }
-    const held = paired.ratio > 1 + METRIC_NOISE[CPU_CELL];
-    log(`${entry.site} CPU: ${((paired.ratio - 1) * 100).toFixed(1)}% against ${pair}, fastest of ${paired.pairs} pairs: ${held ? 'regressed' : 'flaky'}`);
-    if (held) continue;
-    entry.cells = entry.cells.filter((c) => c !== CPU_CELL);
-    const flaky = outcome.flaky.find((f) => f.site === entry.site);
-    if (flaky) flaky.cells.push(CPU_CELL); else outcome.flaky.push({ site: entry.site, cells: [CPU_CELL] });
-  }
-  outcome.regressed = outcome.regressed.filter((r) => r.cells.length);
+// Both rechecks' regressed cells, with the instruction cell decided by
+// comparing the two counts, not each with the baseline: the head repeats it when
+// its count is worse than its base's, or when either went unmeasured.
+export function recheckedCells(headAgain, baseAgain) {
+  const after = (outcome, site) => outcome.metrics.find((m) => m.site === site)?.after;
+  const others = (outcome, site) => cellsOf(outcome.regressed, site).filter((c) => c !== INSTRUCTIONS_CELL);
+  const sites = headAgain.metrics.map((m) => m.site);
+  const worse = (site) => {
+    const base = after(baseAgain, site), head = after(headAgain, site);
+    return metricUnmeasured({ base, head }).length > 0 || metricRegressions(base, head).includes(INSTRUCTIONS_CELL);
+  };
+  return [
+    sites.map((site) => ({ site, cells: [...others(headAgain, site), ...(worse(site) ? [INSTRUCTIONS_CELL] : [])] })),
+    sites.map((site) => ({ site, cells: others(baseAgain, site) })),
+  ];
 }
 
 const parsed = (run) => {
@@ -149,19 +137,22 @@ function withLock(lock, fn) {
 
 // A site recaptured since this baseline was recorded (corpus.mjs recapture)
 // has a baseline from its previous capture, and one measured on another
-// WordPress version than the loop's (studio.mjs wordpressVersion) needs a
-// rebaseline. Each is recorded again; one that cannot be is dropped from the
-// baseline and listed with the reason among its unmeasured sites, never
+// WordPress version than the loop's (studio.mjs wordpressVersion), or with
+// another PHP build than `php` or no instruction count, needs a rebaseline. Each
+// is recorded again; one that cannot be is dropped from the baseline and listed with the reason among its unmeasured sites, never
 // replayed against the old cells nor left out silently.
-function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress }) {
+function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php }) {
   const listed = fs.readdirSync(baseline).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -5)).filter((s) => !sites || sites.split(',').includes(s));
-  const stale = staleBaselines(root, baseline, listed, wordpress);
+  const stale = staleBaselines(root, baseline, listed, wordpress, php);
   if (!stale.length) return;
-  const rebaselined = stale.filter((site) => { try { return !wordpressMatches(JSON.parse(fs.readFileSync(path.join(baseline, `${site}.json`), 'utf8')), wordpress); } catch { return false; } });
-  const why = (site) => (rebaselined.includes(site) ? `measured on another WordPress version than ${wordpress} (rebaseline)` : 'recaptured');
+  const reasons = new Map(stale.map((site) => {
+    const expected = JSON.parse(fs.readFileSync(path.join(baseline, `${site}.json`), 'utf8'));
+    return [site, !wordpressMatches(expected, wordpress) ? `measured on another WordPress version than ${wordpress} (rebaseline)` : !phpMatches(expected, php) ? `not counted with PHP ${php} (rebaseline)` : 'recaptured'];
+  }));
+  const why = (site) => reasons.get(site), rebaselined = stale.filter((site) => why(site) !== 'recaptured');
   log(`corpus baseline ${path.basename(baseline)}: ${stale.map((site) => `${site} ${why(site)}`).join(', ')}; recording again`);
   const unmeasured = corpusOutcome(recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', stale.join(',')])).unmeasured;
-  const lost = staleBaselines(root, baseline, stale, wordpress);
+  const lost = staleBaselines(root, baseline, stale, wordpress, php);
   for (const site of lost) fs.rmSync(path.join(baseline, `${site}.json`), { force: true });
   const reason = (site) => unmeasured.filter((u) => u.startsWith(`${site}: `)).map((u) => u.slice(site.length + 2)).join('; ') || 'no baseline written';
   const prior = JSON.parse(fs.readFileSync(recorded, 'utf8'));
@@ -178,7 +169,7 @@ function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log
 // report; tests replay fixtures through it. Recording the baseline runs alone;
 // head replays then run `concurrency` at a time, each corpus.mjs run in its own
 // scratch directory, and summary.heads keeps the order heads were given in.
-export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1, replayOut, onKept = () => {}, measureCpu = pairedCpu }) {
+export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1, replayOut, onKept = () => {} }) {
   if (!corpus) return { summary: { status: 'not_configured' } };
   const root = path.resolve(corpus);
   // Every replay and recording runs one WordPress version: the pass's, else the loop's pin.
@@ -210,50 +201,44 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
   // Sites trunk itself cannot measure have no baseline: reported, never dropped silently.
   const baselined = !fs.existsSync(recorded) ? [] : fs.readdirSync(baseline).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -5)).filter((s) => !sites || sites.split(',').includes(s));
   Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : ['no site measured at trunk'] });
-  // The trunk baseline's own recheck, once per site across every head, even
-  // when heads replaying at once ask for the same site.
-  const trunkRechecked = new Map();
-  const trunkRecheck = async (on) => {
-    const missing = on.filter((s) => !trunkRechecked.has(s));
+  const replay = (at, on) => corpusRun('replay', ['--blocks-engine', at.transformer, '--baseline', baseline, '--sites', on.join(','), ...(at.importer ? ['--importer-source', at.importer] : [])]);
+  // A base's own recheck, once per site across every head on that base, even
+  // when heads replaying at once ask for the same site: trunk's transformer, with
+  // the importer sources an importer head was merged onto (importerBase).
+  const baseRechecked = new Map();
+  const baseRecheck = async (importer, on) => {
+    const key = (site) => `${importer || ''}\n${site}`;
+    const missing = on.filter((s) => !baseRechecked.has(key(s)));
     if (missing.length) {
-      const again = Promise.resolve(corpusRun('replay', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', missing.join(',')])).then(corpusOutcome);
-      for (const s of missing) trunkRechecked.set(s, again.then((o) => cellsOf(o.regressed, s)));
+      const again = replay({ transformer: triage.transformer, importer }, missing);
+      for (const s of missing) baseRechecked.set(key(s), again);
     }
-    return (await Promise.all(on.map(async (site) => ({ site, cells: await trunkRechecked.get(site) })))).filter((r) => r.cells.length);
+    const results = await Promise.all(on.map((site) => baseRechecked.get(key(site))));
+    return corpusOutcome({ sites: on.flatMap((site, i) => (results[i].sites || []).filter((s) => s.site === site)) });
   };
   const replayed = new Map();
   await pooled(measured.map((head) => async () => {
     if (!baselined.length) { head.verdict.reasons.push(`the corpus has no measured baseline at ${path.basename(baseline)}`); return; }
     const start = Date.now();
-    const keptSites = new Map();
-    const replay = async (on) => {
-      const result = await corpusRun('replay', ['--blocks-engine', head.transformer, '--baseline', baseline, '--sites', on.join(','), ...(head.importer ? ['--importer-source', head.importer] : [])]);
-      for (const s of result.sites || []) if (s.kept_path) keptSites.set(s.site, s.kept_path);
-      return corpusOutcome(result);
-    };
-    const outcome = await replay(baselined);
+    let result = await replay(head, baselined);
+    // The PHP build is known once an import ran on it: baselines counted with
+    // another are recorded again, and only their sites replayed again.
+    const recount = (result.sites || []).filter((s) => s.rebaseline?.php);
+    if (recount.length) {
+      withLock(`${baseline}.lock`, () => rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php: recount[0].rebaseline.php }));
+      const on = recount.map((s) => s.site).filter((site) => fs.existsSync(path.join(baseline, `${site}.json`)));
+      const again = on.length ? (await replay(head, on)).sites || [] : [];
+      result = { ...result, sites: result.sites.map((s) => again.find((a) => a.site === s.site) || s) };
+    }
+    const outcome = corpusOutcome(result);
     // A cell can fail one replay on a loaded machine; a regression stands only
-    // when a second replay of its sites repeats it and trunk stays put there.
+    // when a second replay of its sites repeats it and the head's base stays put there.
     outcome.flaky = [];
     outcome.preexisting = [];
     if (outcome.regressed.length) {
       const sites = outcome.regressed.map((r) => r.site);
-      const again = await replay(sites);
-      Object.assign(outcome, recheckRegressions(outcome.regressed, again.regressed, await trunkRecheck(sites)));
-      // An importer head compiles with trunk's own transformer: its pairs import
-      // with the sources it was merged onto (importerBase) and with its own.
-      await recheckCpu(outcome, {
-        log: (line) => log(head.key, line),
-        ...(head.importer ? {
-          base: head.importerBase, head: head.importer, pair: 'the base importer (whole imports)',
-          input: (site) => path.join(root, site, 'capture'),
-          measure: (pair) => measureCpu({ ...pair, pairs: IMPORT_PAIRS, compile: importMs({ transformer: triage.transformer, reimport: triage.reimport, wordpress, work: replayOut || os.tmpdir() }) }),
-        } : {
-          base: triage.transformer, head: head.transformer, pair: 'the trunk transformer (artifact compiles)',
-          input: (site) => keptSites.has(site) ? artifactRun(path.join(keptSites.get(site), 'site')) : null,
-          measure: measureCpu,
-        }),
-      });
+      const again = corpusOutcome(await replay(head, sites));
+      Object.assign(outcome, recheckRegressions(outcome.regressed, ...recheckedCells(again, await baseRecheck(head.importerBase, sites))));
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
     const seconds = (Date.now() - start) / 1000;
@@ -263,7 +248,7 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
     head.verdict.flaky = outcome.flaky;
     head.verdict.preexisting = outcome.preexisting;
     if (outcome.regressed.length) head.verdict.failing.push({ corpus: outcome.regressed, baseline });
-    else if (outcome.rebaseline.length) head.verdict.reasons.push(`corpus baseline needs a rebaseline on WordPress ${wordpress}: ${outcome.rebaseline.map((r) => `${r.site} (measured on ${r.baseline})`).join(', ')}`.slice(0, 500));
+    else if (outcome.rebaseline.length) head.verdict.reasons.push(`corpus baseline needs a rebaseline: ${outcome.rebaseline.map((r) => `${r.site} (measured on ${r.baseline}, now ${r.measured})`).join(', ')}`.slice(0, 500));
     else if (outcome.unmeasured.length) head.verdict.reasons.push(`corpus replay could not measure: ${outcome.unmeasured.join('; ').slice(0, 500)}`);
   }), Math.max(1, Number(concurrency) || 1));
   for (const head of measured) if (replayed.has(head)) summary.heads.push(replayed.get(head));

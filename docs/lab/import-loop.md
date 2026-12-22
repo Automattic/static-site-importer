@@ -1015,26 +1015,26 @@ metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`
 (the heaviest route, as `page_weight` measures it) and `import.ms_per_page`
 (the import's phase wall time over its pages, reported but not gated).
 `import.cpu_ms_per_page` sums the PHP CPU time of all page compiles and
-composition and divides it by the page count. `--repeat N` takes separate
-medians for CPU and wall time. Replay lists `page_bytes_max_route`,
-`page_requests_max_route` and `import_cpu_ms_per_page` among a site's
-`regressions` when the head worsens them past their noise floor
-(`METRIC_NOISE` in `corpus-metrics.mjs`; 10% for CPU). The corpus gate
-rechecks them as it rechecks cells. CPU time for one input still varies with
-the machine's load, so a CPU regression that repeats is settled by `recheckCpu`:
-it measures the head and its base in alternating pairs (`compile-cpu.mjs`) and
-fails the head only when its fastest run exceeds the base's by more than the
-limit. A transformer head's pairs compile the replay's kept import artifact with
-trunk and with the head; replays that keep no artifact (the loop's own confirm)
-use the plain recheck. An importer head's pairs import the site's frozen capture
-with the importer sources the head was merged onto (not the released zip) and
-with the head's, reading only the import's `cpu_ms_per_page`. Pairs run only for
-sites whose CPU cell regressed, 7 to 15 of them: compiles stop after 7 once five
-minutes have passed; whole imports vary more, so they stop after 7 only when the
-head is within the limit, or once thirty minutes have passed. The log line names
-which pairs decided; a site whose pairs cannot be measured keeps its regression.
-If either side lacks CPU telemetry, the speed comparison is unmeasured. Refresh
-older baselines through `record` using a CPU-capable importer and PHP runtime.
+composition and divides it by the page count; it is reported but not gated
+either, since both times depend on the machine's load.
+`import.instructions_per_page` is the speed the corpus gates: the user-space
+instructions of the import command's PHP and every PHP process it starts, over
+its pages. `reimport.sh` runs the import through `studio.sh count`, which starts
+PHP as Studio does under `perf stat -e instructions:u` and writes the count and
+the PHP build to `<site>/.studio-import/instructions.json`; site creation, Node
+and serving are not counted. `--repeat N` takes separate medians for each.
+Replay lists `page_bytes_max_route`, `page_requests_max_route` and
+`import_instructions_per_page` among a site's `regressions` when the head
+worsens them past their noise floor (`METRIC_NOISE` in `corpus-metrics.mjs`; 2%
+for instructions). A regressed instruction count is rechecked once per side, the
+head against its own base, as described under Corpus no-regression checks.
+
+Counting needs Linux `perf` and `kernel.perf_event_paranoid` at 2 or lower
+(`sysctl kernel.perf_event_paranoid=2`). Where it is unavailable (macOS, or a
+kernel that refuses) the import still runs, and the speed comparison is
+unmeasured with that reason, never passed and never judged on CPU time. A
+baseline counted with another PHP build, or without a count, is a rebaseline as
+one from another WordPress version is.
 The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
@@ -1202,10 +1202,14 @@ be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
 A head replay that still meets a baseline on another version gets an `error`
-status naming the rebaseline, never a regression. A regressed
-site is replayed a second time, and trunk is replayed against its own
-recording (`recheckRegressions`). A cell counts only when both head replays
-fail it and trunk's replay does not. A cell both head replays and trunk's
+status naming the rebaseline, never a regression. A head
+replay that finds baselines counted with another PHP build, or with no
+instruction count, has them recorded again the same way and replays those sites
+once more. A regressed site is replayed a second time, and so is the head's own
+base (`recheckRegressions`): trunk's transformer, with the importer sources an
+importer head was merged onto. A cell counts only when both head replays
+fail it and the base's replay does not; a regressed instruction count only when
+the head's second count is worse than the base's by more than the noise floor. A cell both head replays and the base's
 replay report is pre-existing on trunk; one the head's second replay drops is
 flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the status counts them, for example
 `no regression on 4 corpus sites (1 flaky: agency; 2 pre-existing on trunk: sdnunca)`.

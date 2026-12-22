@@ -593,7 +593,7 @@ export function unreleasedFix(issue, bases, clones, { run = gh, contains = conta
 // the Studio CLI the pass pinned. The site stops when this process exits.
 // `plugins`: the pass import's plugins.json, whose versions the re-import pins.
 const pinned = (plugins) => (plugins ? { IMPORT_LOOP_BASE_PLUGINS: plugins } : {});
-export const reimportRun = (transformer, { capture, ssi_zip, studio, plugins }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: ssi_zip, SSI_SOURCE: importer, IMPORT_LOOP_STUDIO: useStudio(studio), ...pinned(plugins) }) }];
+const reimportRun = (transformer, { capture, ssi_zip, studio, plugins }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: ssi_zip, SSI_SOURCE: importer, IMPORT_LOOP_STUDIO: useStudio(studio), ...pinned(plugins) }) }];
 const serving = new Set();
 function reimportUrl({ status, stdout, stderr }, dir) {
   if (status !== 0) {
