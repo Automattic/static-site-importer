@@ -222,3 +222,48 @@ test('a concurrent corpus replay posts the same statuses as a serial one', async
   assert.deepEqual(serial.statuses.map((s) => s.state), ['failure', 'success', 'success', 'success']);
   assert.match(serial.statuses[3].description, /pre-existing on trunk: sdnunca/);
 });
+
+// SSI#4041: a CPU regression against a baseline recorded under another load
+// stands only when the head also compiles slower than trunk in pairs.
+test('corpus CPU: a repeated regression is settled by alternating pairs', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { corpusCheck, corpusStatus } = await import('../corpus-check.mjs');
+  const { pairedCpu } = await import('../compile-cpu.mjs');
+  const cpu = 'import_cpu_ms_per_page';
+  // Uneven machine load over a head's own cost.
+  const loaded = (cost) => {
+    let n = 0;
+    return ({ trunk, head, run }) => pairedCpu({ trunk, head, run, compile: async (side) => 1000 * [1.4, 1, 1.1, 1.3, 1][n++ % 5] * (side === head ? cost : 1) });
+  };
+  const broken = async () => { throw new Error('no kept payload'); };
+  for (const [name, { cells = [cpu], keep = true, importer, measure }, state] of [
+    ['same speed as trunk', { measure: loaded(1) }, 'success'],
+    ['5% slower', { measure: loaded(1.05) }, 'success'],
+    ['25% slower', { measure: loaded(1.25) }, 'failure'],
+    ['same speed with a regressed page', { cells: ['/@390', cpu], measure: loaded(1) }, 'failure'],
+    ['no kept artifact', { keep: false, measure: loaded(1) }, 'failure'],
+    ['compile fails', { measure: broken }, 'failure'],
+    ['importer head', { importer: '/importer', measure: loaded(1) }, 'failure'],
+  ]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-cpu-'));
+    try {
+      const baseline = path.join(root, '.baselines', `${'t'.repeat(12)}-v1.0.0`), kept = path.join(root, 'kept');
+      const run = path.join(kept, 'site/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-1');
+      fs.mkdirSync(baseline, { recursive: true });
+      fs.mkdirSync(run, { recursive: true });
+      fs.writeFileSync(path.join(run, 'artifact.json'), '{}');
+      fs.writeFileSync(path.join(baseline, 'agency.json'), '{}');
+      fs.writeFileSync(path.join(baseline, '.recorded.json'), JSON.stringify({ unmeasured: [] }));
+      const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk', reimport: { ssi_zip: '' } };
+      const runCorpus = (mode, args) => ({ sites: [{ site: 'agency', regressions: args.includes('/trunk') && !importer ? [] : args.includes('--importer-source') || args.includes('/head') ? cells : [], ...(keep ? { kept_path: kept } : {}) }] });
+      const verdict = { failing: [], reasons: [] };
+      const { summary } = await corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus, measureCpu: measure, heads: [{ verdict, key: 'pr', transformer: importer ? '/trunk' : '/head', ...(importer ? { importer } : {}) }] });
+      const status = corpusStatus(verdict, summary.sites);
+      assert.equal(status.state, state, `${name}: ${status.description}`);
+      if (state === 'success') assert.match(status.description, /1 flaky: agency/, name);
+      if (cells.length > 1) assert.match(status.description, /worse on agency \(1\)/, name);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
