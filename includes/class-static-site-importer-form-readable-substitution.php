@@ -580,7 +580,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	public static function field_box_presentation( array $graph, array $indices ): array {
-		$text = array_flip( array_merge( self::LABEL_TEXT_FACTS, self::FIELD_BOX_ARRANGEMENT_FACTS ) );
+		// The producer reports a wrapping label's opacity only from its text element.
+		$text = array_flip( array( ...self::LABEL_TEXT_FACTS, 'opacity', ...self::FIELD_BOX_ARRANGEMENT_FACTS ) );
 		foreach ( $graph['controls'] ?? array() as $key => $control ) {
 			if ( isset( $indices[ $control['index'] ?? -1 ] ) ) {
 				unset( $graph['controls'][ $key ]['control_container'] );
