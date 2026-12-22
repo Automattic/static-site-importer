@@ -66,6 +66,22 @@ test('an inline paragraph is not measured as the content column', async () => {
   } finally { await browser.close(); }
 });
 
+test('a paragraph is measured where its text sits, inside its own padding', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const measure = async style => {
+      await page.setContent(`<body style="margin:0"><main><p style="margin:0 auto;box-sizing:border-box;${style}">Body copy.</p></main></body>`);
+      const { contentLeft, contentWidth, contentColumns } = await page.evaluate(authoringLandmarks, 'Page');
+      return [contentLeft, contentWidth, contentColumns];
+    };
+    const inMargins = await measure('max-width:1160px');
+    assert.deepEqual(inMargins, [140, 1160, [[140, 1160]]]);
+    assert.deepEqual(await measure('max-width:1200px;padding:0 20px'), inMargins, 'gutters as padding place the text alike');
+    assert.deepEqual(await measure('max-width:1200px'), [120, 1200, [[120, 1200]]], 'a wider text column still differs');
+  } finally { await browser.close(); }
+});
+
 test('the probe compares with every sibling of the cluster, not the first listed', async () => {
   const browser = await chromium.launch();
   try {
