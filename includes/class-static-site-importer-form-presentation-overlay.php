@@ -1918,6 +1918,19 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$rules[] = null === $condition || $state ? $icon : self::conditional_rule( $condition, $icon );
 			}
 		}
+		// The provider may give its buttons a full-row basis on phones. A source
+		// button with neither a full width nor a flex basis of its own has the
+		// initial basis, so its wrapper restates it.
+		if ( null === $condition && '100%' !== ( $styles['width'] ?? null ) && ! isset( $styles['flex'] ) && ! isset( $styles['flex_basis'] ) ) {
+			$suffix = ' > .wp-block-button__link';
+			foreach ( $destinations as $destination ) {
+				if ( str_ends_with( $destination['selector'], $suffix ) ) {
+					$wrapper = substr( $destination['selector'], 0, -strlen( $suffix ) );
+					$rules[] = self::surface_selector( $prefix, self::authoritative_presentation_selector( $wrapper ) ) . '{flex-basis:auto}';
+					break;
+				}
+			}
+		}
 		// A captured property outside every ordinary destination's own vocabulary
 		// (see `positioned_control_only_presentation_property_keys()`) is not a
 		// coverage gap: no non-positioned control, label, or required-marker
