@@ -42,7 +42,13 @@ for old in "${pass%-p*}"-p[0-9]*/site; do [ -f "$old/wp-config.php" ] && { bash 
 
 # Resolve the measurement commit independently of the SSI zip. Do not read
 # FETCH_HEAD: other loops share this clone and may be fetching other refs.
-engine=${5:-}
+# A retry imports what the failed attempt did (import-failure.mjs retryInputs);
+# an engine the loop's input pins stays pinned.
+engine=${5:-}; release=
+if retry=$(node "$here/import-failure.mjs" retry-inputs --dir "$pass-import-failure" --capture "$capture") && [ -n "$retry" ]; then
+  release=${retry%% *}; engine=${engine:-${retry##* }}
+  echo "import: retrying on the failed attempt's importer $release and transformer $engine" >&2
+fi
 if [ -z "$engine" ]; then
   git_network -C "$be" fetch -q --no-write-fetch-head origin '+refs/heads/trunk:refs/remotes/origin/trunk'
   engine=$(git -C "$be" rev-parse 'refs/remotes/origin/trunk^{commit}')
@@ -59,7 +65,7 @@ rm -rf "$pass"; mkdir -p "$pass/source"
 git -C "$be" archive "$engine" php-transformer | tar -x -C "$pass"
 # The newest release whose zip is uploaded: auto-release publishes the tag a
 # few minutes before its asset.
-tag=$(bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
+tag=$(SSI_RELEASE_TAG=$release bash "$here/ssi-release.sh" "$pass/static-site-importer.zip")
 ln -s "$capture" "$pass/source/$name"
 
 # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
