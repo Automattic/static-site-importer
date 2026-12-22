@@ -163,8 +163,6 @@ async function main() {
   for (const head of shared) { head.seconds = summary.heads?.find((h) => h.pr === head.key)?.seconds ?? (Date.now() - sharedStart) / 1000; finish(head, summary.sites || []); }
   // Tools heads run one by one against the base tools tree this script runs from.
   const toolsBase = path.resolve(here, '../..');
-  const toolsSha = execFileSync('git', ['-C', toolsBase, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const baseCache = path.join(work, 'tools-base', `${toolsSha.slice(0, 12)}-${trunk.slice(0, 12)}-${release}`);
   const { measured, deferred } = await admitHeads(heads.filter((h) => h.tools), {
     deadline,
     measure: async (head) => {
@@ -174,7 +172,7 @@ async function main() {
         // closed issue: their allowed change is not a corpus difference.
         const targets = toolsTargetSignatures(head.pr, head.repo.github, allowlist);
         if (targets.length) log(head.key, `tools target ${targets.join(', ')}`);
-        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, baseCache, replayOut, targets });
+        const result = await toolsGate({ base: toolsBase, candidate: head.dir, corpus: args.corpus, sites: args.sites, transformer: triage.transformer, zip: triage.reimport.ssi_zip, replayOut, targets });
         if (result.kept_path) onKept(result.kept_path);
         const failing = result.corpus.filter((r) => r.differences.length).map((r) => ({ site: r.site, cells: r.differences }));
         if (failing.length) head.verdict.failing.push({ corpus: failing });

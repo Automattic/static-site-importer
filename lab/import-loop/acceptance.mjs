@@ -1,8 +1,16 @@
 import { routeOf } from './changed-routes.mjs';
-import { compareImports, excess, measurementOf, occurrences, unmeasuredFindings } from './progress.mjs';
+import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
+
+// Whether a cell this finding fails in is one its own check could not measure
+// (`gaps`: the pass's unmeasured findings). Its acceptance cannot prove a fix
+// there until the tools can measure it. A gap in another check, or on another
+// route, does not hold it: acceptance compares what both imports measured
+// (baseGaps).
+export const measurementPending = (finding, gaps) => finding.measured !== false && gaps.some((gap) => measurementOf(gap) === measurementOf(finding)
+  && gap.occurrences.some((missing) => finding.occurrences.some((o) => overlaps(missing, o))));
 
 function scopedEvaluation(evaluation, cells) {
   const findings = evaluation.findings.map((finding) => ({ ...finding, occurrences: finding.occurrences.filter((o) => inScope(cells, o)) }));
@@ -20,6 +28,20 @@ const missingRoutes = (state, cells) => cells.some((cell) => routeOf(cell) != nu
 const visualFor = (state, cell) => state.visual.find((v) => keyOf(v) === keyOf(cell)) ?? null;
 const visualPair = (before, after, cell) => ({ before: visualFor(before, cell), after: visualFor(after, cell) });
 const visualGap = (pair) => !pair.before?.verified || !pair.after?.verified;
+// Cells the base could not measure either, outside the finding's own check and
+// cells. They are the tools' to repair, not this candidate's doing: they do not
+// fail it, and a paired retry would only re-import the base to miss them again.
+// The verdict lists them (`unmeasured_on_base`), and the corpus check still
+// replays the head on other sites. A gap only the candidate has still counts.
+function baseGaps(before, signature, scope) {
+  const own = findingFor(before, signature);
+  const mine = (measurement, cell) => own && measurementOf(own) === measurement && (routeOf(cell) == null || inScope(scope.finding_cells, cell));
+  const drifted = (cell) => before.findings.some((f) => f.check === 'capture_reference_drift' && f.occurrences.some((o) => keyOf(asCell(o)) === keyOf(cell)));
+  return {
+    visual: (cell) => !mine('visual_parity', cell) && before.routes.includes(routeOf(cell)) && (!visualFor(before, cell)?.verified || drifted(cell)),
+    measurement: (measurement, cell) => !mine(measurement, cell) && gapsIn(before, [cell], measurement).length > 0,
+  };
+}
 function findingDelta(before, after, signature, cells) {
   const restrict = (state) => scopedEvaluation({ ...state, findings: state.findings.filter((f) => f.signature === signature || f.measured === false || f.check === 'capture_reference_drift') }, cells);
   return compareImports(restrict(before), restrict(after)).blockers.regressed.find((f) => f.signature === signature);
@@ -28,6 +50,7 @@ function findingDelta(before, after, signature, cells) {
 export function acceptanceConfirmation(before, after, signature, scope) {
   const base = scopedEvaluation(before, scope.cells);
   const result = compareImports(base, after, signature, scope.finding_cells);
+  const shared = baseGaps(before, signature, scope);
   const blockers = result.blockers.regressed.flatMap((flag) => {
     const finding = findingFor(after, flag.signature);
     if (finding.measured === false) return [];
@@ -40,13 +63,15 @@ export function acceptanceConfirmation(before, after, signature, scope) {
     const cell = asCell(selected);
     const first = visualPair(base, after, cell);
     const key = keyOf(cell);
+    if (shared.visual(cell)) return [];
     if ((!first.before?.verified && before.routes.includes(cell.route)) || !first.after?.verified || result.visual_unmeasured.includes(key)) return [{ cell, first, kind: 'visual_unmeasured' }];
     if (result.visual_regressions.includes(key)) return [{ cell, first, kind: 'visual_regression' }];
     return [];
   });
   const gaps = unmeasuredFindings([...base.findings, ...after.findings]).reduce((byMeasurement, f) => {
     const measurement = measurementOf(f);
-    const cells = f.occurrences.map(asCell);
+    const cells = f.occurrences.map(asCell).filter((cell) => !shared.measurement(measurement, cell));
+    if (!cells.length) return byMeasurement;
     byMeasurement.set(measurement, [...(byMeasurement.get(measurement) || []), ...cells]);
     return byMeasurement;
   }, new Map());
@@ -116,8 +141,12 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const confirmation = pair && confirm(first, base, measured, pair);
   const ownBefore = before.findings.find((finding) => finding.signature === signature);
   const ownAfter = measured.findings.find((finding) => finding.signature === signature);
-  const gaps = unmeasuredFindings(measured.findings);
-  const unmeasured = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified);
+  const shared = baseGaps(before, signature, scope);
+  const onBase = (gap, o) => shared.measurement(measurementOf(gap), asCell(o));
+  const allGaps = unmeasuredFindings(measured.findings);
+  const sharedGaps = allGaps.flatMap((gap) => gap.occurrences.filter((o) => onBase(gap, o)).map((o) => `${measurementOf(gap)}:${keyOf(asCell(o))}`));
+  const gaps = allGaps.map((gap) => ({ ...gap, occurrences: gap.occurrences.filter((o) => !onBase(gap, o)) })).filter((gap) => gap.occurrences.length);
+  const unmeasured = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified && !shared.visual(asCell(cell)));
   const ownMeasurement = ownBefore && measurementOf(ownBefore);
   // Only replace proof evidence where a first-pass gap was actually recovered.
   // In particular, never use the absence of a finding in an incomplete retry.
@@ -139,11 +168,12 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
   const siteOwn = { before: occurrences(siteBase.findings.find((finding) => finding.signature === signature)), after: occurrences(inherited.findings.find((finding) => finding.signature === signature)) };
-  const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured, ...unmeasured.map(keyOf)])];
+  const sharedVisual = new Set(scope.cells.map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
+  const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured.filter((key) => !sharedVisual.has(key)), ...unmeasured.map(keyOf)])];
   const confirmationUnmeasured = confirmation?.confirmation_unmeasured ?? [];
   return { ...result, own_proved: proof, pass: proof && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
       && !result.visual_regressions.length && !visualUnmeasured.length,
     own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
-    own_unmeasured: ownUnmeasured, visual_unmeasured: visualUnmeasured, noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
+    own_unmeasured: ownUnmeasured, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }

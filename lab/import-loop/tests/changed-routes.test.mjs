@@ -138,6 +138,33 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
   }
 });
 
+test('a gap the base has too does not fail a fix to another check or cell', () => {
+  const gapAt = (check, measurement, occurrences) => ({ signature: `${check}-gap`, check, measurement, measured: false, severity: 'blocker', occurrences });
+  const cellGap = gapAt('editor_saved_image', 'editor', [{ route: '/wp-contact/', source_route: '/contact/', width: 1440 }]);
+  const fixed = { signature: 'weight', check: 'page_weight', severity: 'blocker', occurrences: [{ route: '/about/' }] };
+  const scope = { cells: [{ route: '/about/', width: 1440 }, { route: '/contact/', width: 1440 }], finding_cells: [{ route: '/about/' }] };
+  const state = ({ findings = [], blind = false } = {}) => {
+    const visual = [cell('/about/', 1440), { ...cell('/contact/', 1440), verified: !blind, scores: [] }];
+    return { ...evaluation(visual, { coverage: [{ check: 'editor', status: 'measured' }] }), findings };
+  };
+  const editorOwn = { ...fixed, check: 'non_core_block', measurement: 'editor' };
+  for (const { label, before, after, pass, signature = 'weight', cells = scope.finding_cells } of [
+    { label: 'the same editor and visual gaps on both', before: state({ findings: [fixed, cellGap], blind: true }), after: state({ findings: [cellGap], blind: true }), pass: true },
+    { label: 'the fix in the same check, another route', before: state({ findings: [editorOwn, cellGap] }), after: state({ findings: [cellGap] }), pass: true },
+    { label: 'a new editor gap', before: state({ findings: [fixed] }), after: state({ findings: [cellGap] }), pass: false },
+    { label: 'a new visual gap', before: state({ findings: [fixed] }), after: state({ blind: true }), pass: false },
+    { label: 'the gap grows to another route', before: state({ findings: [fixed, cellGap] }), after: state({ findings: [{ ...cellGap, occurrences: [...cellGap.occurrences, { route: '/about/', width: 1440 }] }] }), pass: false },
+    { label: 'a gap in the finding\'s own check and cell', before: state({ findings: [{ ...editorOwn, occurrences: [{ route: '/contact/' }] }, cellGap] }), after: state({ findings: [cellGap] }), pass: false, cells: [{ route: '/contact/' }] },
+  ]) {
+    const at = { ...scope, finding_cells: cells };
+    assert.equal(acceptanceConfirmation(before, after, signature, at).cells.length === 0, pass, `${label}: needs a retry`);
+    const verdict = acceptanceVerdict(before, after, after, signature, at);
+    assert.equal(verdict.pass, pass, label);
+  }
+  const both = state({ findings: [cellGap], blind: true });
+  assert.deepEqual(acceptanceVerdict(state({ findings: [fixed, cellGap], blind: true }), both, both, 'weight', scope).unmeasured_on_base, ['visual_parity:/contact/@1440', 'editor:/contact/@1440']);
+});
+
 test('route-local asset changes stay local', async (t) => {
   const base = evaluation([], { served_digests: await servedDigests(await serve(t), routes, mapping) });
   for (const overlay of ['one-route', 'img-src', 'img-srcset', 'source-srcset', 'video-poster', 'css-url']) {

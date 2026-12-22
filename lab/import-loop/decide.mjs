@@ -66,7 +66,7 @@ const except = (reason, { history }) => ({ type: 'except', reason, failed_cooks:
 
 // Ordered decision table. The destination rows choose the repository and
 // record; the action rows choose the first applicable disposition there.
-const productBlocked = (finding, facts) => !toolsLane(finding, facts) && facts.repairTools;
+const productBlocked = (finding, facts) => !toolsLane(finding, facts) && facts.measurementPending;
 const predicateGap = (_, facts) => facts.predicateGap;
 const table = {
   destination: [

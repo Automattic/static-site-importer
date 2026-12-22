@@ -406,7 +406,7 @@ finding takes the `reopen` path.
 | --- | --- |
 | No configured owner or no faithful acceptance cells | `wait` |
 | Record is `awaiting_release` | `wait` (`awaiting release`) |
-| Product measurement blocked by a tools finding | `wait` |
+| The finding's own check could not measure one of its cells | `wait` |
 | Linked PR already refuted at the same head and measured bases (and, in the tools lane, the same tools commit) | `wait`; neither triage nor confirm remeasures it |
 | Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
 | Linked PR not refuted | `confirm_existing` |
@@ -414,6 +414,14 @@ finding takes the `reopen` path.
 | Unmeasured blocker | `tools_cook` with the same-import tools gate |
 | A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
+
+Tools repairs and product Cooks run in the same pass; tools repairs take the
+pass's Cooks first. A product finding waits (`measurement_pending`) only when
+its own check could not measure one of the cells it fails in
+(`measurementPending` in `acceptance.mjs`), because no gate could prove its fix.
+Acceptance does not fail a candidate for a cell the base could not measure
+either, unless it is the finding's own. It lists those cells as
+`unmeasured_on_base`; a gap only the candidate has still fails it.
 
 Product Cooks use acceptance as a `repro` gate: it fails on the Cook base and
 must pass on the candidate. This includes reworks, because Homeboy checks the
@@ -1078,8 +1086,8 @@ reports its `baseline` directory per site.
 A check that cannot measure records its reason as a finding with `measured: false`,
 `owner_repo: static-site-importer` and `owner_path: lab/import-loop`. Triage
 routes these findings to local tools Cooks scoped to `lab/import-loop/`, with
-no product design rounds or accepted exceptions. Product Cooks wait because
-their gate cannot prove a fix against incomplete measurements. The loop still
+no product design rounds or accepted exceptions. Product Cooks run beside them,
+except for a finding whose own check could not measure its cells. The loop still
 stops after unchanged passes, but confirmed tools heads, merges and newly
 measured findings count as progress. A check that does not apply emits no finding; it records
 `{ check, status: "not_applicable", reason: { pages: 1 } }` (or another
@@ -1116,7 +1124,27 @@ the target is still unmeasured or its measurement is unchanged, and pass on
 the candidate. Cook's gate first runs Static Site Importer's
 `contracts` (Test Inventory; see [Find the owning repository](#4-find-the-owning-repository))
 on the candidate. Target measurement uses the same isolated retry as evaluation.
-They do not re-import the site under repair. They also
+They do not re-import the site under repair.
+
+No gate measures again what another gate already measured
+(`lab/import-loop/evaluation-cache.mjs`). Everything is keyed by content (tools
+files, transformer, importer release, captures, WordPress version), so a Cook's
+candidate and its published head match although their commits differ:
+
+- The unchanged Cook base is evaluated once per pass. The repro runs Homeboy
+  makes before dispatch share that evaluation, and skip the corpus: a base has
+  no change for it to check.
+- A passing verdict is kept in the pass's evaluation directory (`tools-gate/`).
+  Confirm returns it for a head with the same tools files and inputs, and
+  measures any other head.
+- The base tools' evaluations of a corpus site are kept in
+  `<corpus>/.tools-base/`, shared by Cook gates, confirm and `corpus-pr.mjs`,
+  and removed after a week.
+
+Evaluations of one pass take turns on its lock. Their one-hour limit starts when
+an evaluation gets the lock, not while it waits.
+
+The gates also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
 tools. An unmeasured target must become measured or structurally inapplicable.
