@@ -115,6 +115,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
       # The run must finish the install before any site starts importing.
       prefix=$(head -n 1 "$CALLS")
       [[ -f "\${prefix#install }/npm-logs/debug.log" ]]
+      cat '${runs}/corpus-pr/.claims/'held-*.json > '${root}/claims.json'
       mkdir -p "$4/.studio-import"
       echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":1},"phase_timings":{"compile_pages_seconds":0.1},"page_compile_cpu_ms":{"home":20},"compose_cpu_ms":10}}}' > "$4/.studio-import/receipt.log"
       echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"
@@ -128,6 +129,10 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.equal(measured[0].state, 'error');
   assert.ok(replayDir.startsWith(`${runs}${path.sep}`));
   assert.equal(path.dirname(kept), replayDir);
+  // While it replayed, the run claimed every tree it used, so a pass scored
+  // meanwhile could not expire one (retain.mjs); its claims end with it.
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-on-${trunk.slice(0, 8)}`]);
+  assert.deepEqual(fs.readdirSync(path.join(runs, 'corpus-pr', '.claims')), []);
   const [install, ...compares] = calls();
   assert.match(install, /^install /);
   const prefix = install.slice('install '.length);

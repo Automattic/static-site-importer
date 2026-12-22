@@ -22,9 +22,10 @@ import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
-import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, headDir, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
+import { claimWork, CORPUS_WORK } from './retain.mjs';
 import { useWordPress } from './studio.mjs';
 
 export const CONTEXT = CORPUS_CONTEXT;
@@ -66,20 +67,23 @@ export async function admitHeads(heads, { deadline, defaultMs = TOOLS_HEAD_DEFAU
 }
 
 // Blocks Engine trunk tip, the latest importer release and a bare WordPress,
-// as the corpus measures every head against them.
-export function trunkSetup(runsDir, workName = 'corpus-pr') {
+// as the corpus measures every head against them. `claims` holds each tree of the
+// work directory this run uses, before it looks for one an earlier run left, so
+// a pass scored meanwhile does not remove it (retain.mjs).
+export function trunkSetup(runsDir, workName = CORPUS_WORK) {
   const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
   const runs = path.resolve(runsDir), work = path.join(runs, workName);
   fs.mkdirSync(work, { recursive: true });
+  const claims = claimWork(work);
   // Clones are fetched once per run; trunk is the transformer every importer head runs on.
   const clone = (name) => repoClone(repos[name].github, runs);
   const tip = (name) => { gitNetwork(['-C', clone(name), 'fetch', '-q', 'origin', repos[name].branch]); return execFileSync('git', ['-C', clone(name), 'rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(); };
   const be = repos['blocks-engine'], trunk = tip('blocks-engine');
-  const trunkDir = treeAt(trunk, path.join(work, `trunk-${trunk.slice(0, 12)}`), { clone: clone('blocks-engine'), paths: be.candidate.paths });
+  const trunkDir = treeAt(trunk, claims.hold(path.join(work, `trunk-${trunk.slice(0, 12)}`)), { clone: clone('blocks-engine'), paths: be.candidate.paths });
   const zip = path.join(work, 'static-site-importer.zip');
   const release = execFileSync('bash', [path.join(here, 'ssi-release.sh'), zip], { encoding: 'utf8', env: { ...process.env, SSI_ZIP: '' } }).trim().split('\n').pop();
   const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip } };
-  return { repos, work, clone, tip, trunk, release, triage };
+  return { repos, work, claims, clone, tip, trunk, release, triage };
 }
 
 async function main() {
@@ -92,8 +96,8 @@ async function main() {
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer');
   const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;
   if (Number.isNaN(deadline)) throw new Error('--budget-minutes must be a number');
-  const { repos, work, clone, tip, trunk, release, triage } = trunkSetup(args.runs);
-  const replayOut = fs.mkdtempSync(path.join(work, 'replay-'));
+  const { repos, work, claims, clone, tip, trunk, release, triage } = trunkSetup(args.runs);
+  const replayOut = claims.hold(fs.mkdtempSync(path.join(work, 'replay-')));
   log(`replay work directory: ${replayOut}`);
   const keptPaths = [];
   const onKept = (dir) => { keptPaths.push(dir); log(`kept replay evidence: ${dir}`); };
@@ -136,12 +140,13 @@ async function main() {
   for (const { name, repo, pr, tools } of ordered) {
     if (heads.length >= max) break;
     const base = name === 'blocks-engine' ? trunk : bases[name];
+    claims.hold(headDir({ repo: name }, pr, { base, work }));
     const dir = mergedHead({ repo: name }, pr, { clone: clone(name), candidate: tools ? { paths: TOOLS_PATHS } : repo.candidate, base, work });
     // A head that conflicts with its base cannot ship as is; GitHub reports that conflict itself.
     if (!fs.existsSync(dir)) { log(pr.url, 'conflicts with its base; skipped'); continue; }
     const verdict = { failing: [], reasons: [] };
     // The importer sources the head was merged onto: its recheck compares it with them (baseRecheck).
-    const importerBase = tools || repo.candidate.slot !== 'importer' ? {} : { importerBase: treeAt(base, path.join(work, `importer-${base.slice(0, 12)}`), { clone: clone(name), paths: repo.candidate.paths }) };
+    const importerBase = tools || repo.candidate.slot !== 'importer' ? {} : { importerBase: treeAt(base, claims.hold(path.join(work, `importer-${base.slice(0, 12)}`)), { clone: clone(name), paths: repo.candidate.paths }) };
     heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir, ...importerBase }) });
   }
   // A head gets `pending` when its measurement starts, so an unstarted head keeps no stale status.
