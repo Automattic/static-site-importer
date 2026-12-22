@@ -17,9 +17,10 @@ $gallery = $frame['innerBlocks'][0] ?? array();
 $overlay = $overlays[0] ?? array();
 $scope = $overlay['className'] ?? '';
 if ( 'core/group' !== $frame['blockName'] || 'frame' !== $frame['attrs']['className'] ||
+	'<div class="wp-block-group frame">' !== $frame['innerContent'][0] ||
 	'woocommerce/product-image-gallery' !== ( $gallery['blockName'] ?? null ) ||
 	! $scope || $scope !== $gallery['attrs']['className'] ||
-	'.' . $scope . '.' . $scope . '{max-width:none !important;}' !== $overlay['css'] ||
+	'.' . $scope . '.' . $scope . '{width:100% !important;max-width:none !important;}' !== $overlay['css'] ||
 	$overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) ) {
-	throw new RuntimeException( 'Keep source width constraints on the outer frame and reset only the inner WooCommerce gallery cap.' );
+	throw new RuntimeException( 'Keep the source classes on the saved frame and fill it with the inner WooCommerce gallery.' );
 }

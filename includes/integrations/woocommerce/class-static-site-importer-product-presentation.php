@@ -41,10 +41,13 @@ final class Static_Site_Importer_Product_Presentation {
 		'purchase-button'  => 'form.cart .single_add_to_cart_button',
 	);
 
-	/** A CSS-sized photo needs only the gallery cap reset, not carousel layout. */
+	/** Fill the source frame even when flex or grid alignment disables stretching. */
 	public static function gallery_width_reset(): array {
 		return self::artifact( array(
-			'layout:gallery-block' => self::layout_declarations( array( 'max-width' => 'none' ) ),
+			'layout:gallery-block' => self::layout_declarations( array(
+				'width'     => '100%',
+				'max-width' => 'none',
+			) ),
 		) );
 	}
 
