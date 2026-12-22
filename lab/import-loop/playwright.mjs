@@ -28,6 +28,9 @@ export function installClient(pkg, prefix, env = process.env) {
   fs.mkdirSync(prefix, { recursive: true });
   const log = path.join(prefix, 'install.log');
   const installEnv = privateGateEnv(prefix, env);
+  // The private HOME would start npm with an empty cache and download the
+  // whole client for every replay. Entries are checked by integrity hash.
+  if (env.HOME) installEnv.npm_config_cache ??= path.join(env.HOME, '.npm');
   // Use npm's normal package resolution and integrity verification for the
   // exact receipt spec, and keep debug logs outside the disposable HOME.
   const run = spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', pkg], {

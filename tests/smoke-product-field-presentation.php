@@ -99,6 +99,25 @@ $cart = parse_blocks( Static_Site_Importer_Woo_Product_Seeder::binding_block_mar
 $html = '<div><form class="variations_form cart" style="margin-bottom:2em"><table class="variations" style="margin-bottom:1em"></table></form></div>';
 $hook = 'render_block_woocommerce/add-to-cart-form';
 $assert( 2 === substr_count( apply_filters( $hook, $html, $cart ), ';margin:0' ), 'Bound cart form and variation table still reset margins' );
+
+// A source form without a quantity control adds one item: its box is hidden and its input still submits.
+$form   = '<form class="cart"><div class="quantity"><label for="q">Hat quantity</label><input type="number" id="q" class="qty" name="quantity" value="1"></div><button type="submit" name="add-to-cart" value="7">Add</button></form>';
+$action = array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart', 'purchase_action' => true );
+foreach ( array(
+	'button only'              => array( array( $action ), true ),
+	'options and button'       => array( array( array( 'tag' => 'select', 'name' => 'size' ), array( 'tag' => 'input', 'type' => 'radio', 'name' => 'color' ), $action ), true ),
+	'number field'             => array( array( array( 'tag' => 'input', 'type' => 'number', 'name' => 'count' ), $action ), false ),
+	'quantity select'          => array( array( array( 'tag' => 'select', 'name' => 'quantity' ), $action ), false ),
+	'button-only stepper'      => array( array( array( 'tag' => 'button', 'type' => 'button', 'text' => '-' ), array( 'tag' => 'button', 'type' => 'button', 'text' => '+' ), $action ), false ),
+	'no marked cart action'    => array( array( array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart' ) ), false ),
+	'no captured controls'     => array( array(), false ),
+) as $case => list( $controls, $hidden ) ) {
+	$bound = parse_blocks( Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( array( 'entity_kind' => 'add_to_cart_form', 'controls' => $controls ), array( 'id' => 7 ) ) )[0]['innerBlocks'][0];
+	$out   = apply_filters( $hook, $form, $bound );
+	$assert( $hidden === str_contains( $out, 'type="hidden"' ) && $hidden === str_contains( $out, 'display:none' ), $case . ': the quantity box follows the source' );
+	$assert( $hidden === str_contains( $out, 'display:block' ), $case . ': the button takes the row only without a quantity box' );
+	$assert( str_contains( $out, 'name="quantity" value="1"' ) && str_contains( $out, 'name="add-to-cart"' ), $case . ': the form still submits a quantity' );
+}
 unset( $cart['attrs']['metadata'] );
 $assert( $html === apply_filters( $hook, $html, $cart ), 'Unbound cart remains untouched' );
 

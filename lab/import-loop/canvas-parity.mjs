@@ -124,10 +124,12 @@ export function canvasParityEvidence(editor, frontend, missing) {
 // blocks. The post editor shows the page's template around the post, and the
 // template's own blocks render at editor-ready while each template part loads
 // its entity afterwards; sampling before then misses the header or footer.
+// A part's blocks are controlled inner blocks, which `getBlock(id).innerBlocks`
+// always reports as empty: only the block order lists them.
 export function templatePartsRendered() {
   const select = window.wp?.data?.select?.('core/block-editor');
   if (!select?.getBlocksByName) return true;
-  return select.getBlocksByName('core/template-part').every((id) => (select.getBlock(id)?.innerBlocks?.length ?? 0) > 0);
+  return select.getBlocksByName('core/template-part').every((id) => select.getBlockOrder(id).length > 0);
 }
 
 // Runs in the page: true once the editor shows the post in the rendering mode
