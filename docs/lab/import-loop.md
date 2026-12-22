@@ -289,10 +289,25 @@ Each pass:
    findings, compare logs, prompts and logs stay. Any top-level entry of
    `<runs>` untouched for `runs_max_age_days` (default 7, or
    `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
-   `clones/`, `captures/` (each site's captures expire by their last use), scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
+   `clones/`, `captures/` (each site's captures expire by their last use), `corpus-pr/` (below), scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
    reports running (`studio site list`); every Studio site registered under a
    removed entry is deleted from Studio first. When Studio cannot be listed,
-   entries holding a site are kept.
+   entries holding a site are kept. Pruning does not count as use: it leaves
+   modification times as they were, and writes nothing where it already ran.
+
+   `<runs>/corpus-pr/` changes on every [corpus check](#corpus-no-regression-checks), so its
+   children expire one at a time:
+
+   | Child | Removed when unused for |
+   |---|---|
+   | `replay-*` (kept failure evidence; one run can keep 18 GB) | 2 days, or `runs_max_age_days` if shorter |
+   | `trunk-*`, `importer-*`, each of `heads/*` | `runs_max_age_days`; the newest trunk and importer trees stay |
+   | anything else | never |
+
+   A running `corpus-pr.mjs` records what it uses in `corpus-pr/.claims/`
+   before using it, and scoring never removes a claimed child, one holding a
+   site Studio reports running, or, when Studio cannot be listed, one holding
+   any site. Copy replay evidence elsewhere to keep it longer.
 
 ### The `triage` step: `triage.mjs`
 
@@ -1274,6 +1289,7 @@ replays its own merged tree in a separate run directory under
 `kept_paths` in the replay step output for retained run directories containing
 failed sites' `reimport.log`, `compare.log` and any npm debug logs. The shared
 install's `install.log` and `npm-logs/` are under its `capture-client-*` prefix.
+Replay directories are removed 2 days after their last change (see `score` above).
 Tools heads still run one at a time.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.

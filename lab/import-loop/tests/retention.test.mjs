@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { maxAgeDays, retain, sweep } from '../retain.mjs';
+import { claimWork, maxAgeDays, retain, sweep } from '../retain.mjs';
 
 // A stand-in Studio CLI (IMPORT_LOOP_STUDIO, the seam studio.sh runs) that logs
 // each call and answers `site list --format json` with <runs>/studio-sites.json.
@@ -146,6 +147,138 @@ test('a site\'s shared captures expire by their last use, one site at a time', (
   fs.utimesSync(used, new Date(), new Date());
   assert.deepEqual(sweep(runs).expired, [path.join('captures', 'unused.example')]);
   assert.ok(fs.existsSync(path.join(used, 'capture', 'capture-receipt.json')));
+});
+
+// Every path under `dir` with its inode and change time, which any write moves.
+const written = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((rel) => { const { ino, ctimeMs } = fs.lstatSync(path.join(dir, rel)); return [rel, ino, ctimeMs]; });
+
+test('pruning a pass does not make it look recently used, so a later sweep still expires it', (t) => {
+  const runs = tempRuns(t, 'sweep-');
+  stubStudio(t, runs).register([]);
+  write(path.join(runs, 'wix-scoreboard.jsonl'), '{"iteration":2}\n');
+  const capture = path.join(runs, 'wix-p1-eval', 'parity-capture');
+  const report = write(path.join(capture, 'compare', 'materialization', 'report.json'), '{"ok":true}');
+  const bulk = [write(path.join(capture, 'website', 'index.html')), write(path.join(capture, 'compare', 'materialization', 'a.png')), write(path.join(capture, 'compare', 'other', 'b.png'))];
+  // No report to keep, a check's source, and an old site: each goes whole.
+  const whole = [path.join(runs, 'wix-p1-triage', 'heads', 'h-checks-x', 'after', 'parity-capture'), path.join(runs, 'wix-p1-triage', 'heads', 'h-checks-x', 'source')];
+  for (const dir of whole) write(path.join(dir, 'index.html'));
+  site(path.join(runs, 'wix-p1', 'site'));
+  write(path.join(runs, 'wix-p1', 'import.log'));
+  const passes = ['wix-p1', 'wix-p1-eval', 'wix-p1-triage'];
+  for (const name of [...passes, 'wix-scoreboard.jsonl']) age(path.join(runs, name), 5);
+
+  assert.deepEqual(sweep(runs, 2, 7), { stale: [{ slug: 'wix', removed: 1 }], expired: [] });
+  assert.deepEqual([...bulk, ...whole].filter((p) => fs.existsSync(p)), []);
+  assert.equal(fs.readFileSync(report, 'utf8'), '{"ok":true}');
+  const pruned = passes.map((name) => written(path.join(runs, name)));
+
+  assert.deepEqual(sweep(runs, 2, 7).expired, []);
+  assert.deepEqual(passes.map((name) => written(path.join(runs, name))), pruned);
+
+  assert.deepEqual(sweep(runs, 2, 4).expired.sort(), passes);
+});
+
+test('corpus-pr children expire one at a time, never a live, recent or unknown one', (t) => {
+  const runs = tempRuns(t, 'corpus-work-');
+  const studio = stubStudio(t, runs);
+  const work = path.join(runs, 'corpus-pr');
+  const replay = (name) => site(path.join(work, name, 'run-a', 'agency', 'site'));
+  const old = replay('replay-old'), served = replay('replay-served'), held = replay('replay-held');
+  const orphan = path.join(work, 'replay-orphan', 'run-a', 'agency', 'site');
+  write(path.join(work, 'replay-orphan', 'run-a', 'reimport.log'));
+  replay('replay-recent');
+  for (const tree of ['trunk-old', 'trunk-held', 'trunk-week', 'trunk-tip', 'importer-old', 'importer-tip', 'heads/be-1-old', 'heads/be-2-held', 'heads/be-3-week', 'bare-wp', 'other']) write(path.join(work, tree, 'php-transformer', 'a.php'));
+  write(path.join(work, 'static-site-importer.zip'));
+  studio.register([{ path: old, running: false }, { path: orphan, running: false }, { path: served, running: true }, { path: held, running: false }]);
+  age(work, 30);
+  for (const [name, days] of [['replay-recent', 1], ['trunk-week', 5], ['heads/be-3-week', 5], ['trunk-tip', 20], ['importer-tip', 20]]) age(path.join(work, name), days);
+  const claims = claimWork(work);
+  t.after(claims.release);
+  for (const name of ['replay-held', 'trunk-held', 'heads/be-2-held']) { claims.hold(path.join(work, name)); age(path.join(work, name), 30); }
+
+  // The newest trunk is trunk-week here, so trunk-tip is an old one like any other.
+  assert.deepEqual(sweep(runs, 2, 7).expired.sort(), ['heads/be-1-old', 'importer-old', 'replay-old', 'replay-orphan', 'trunk-old', 'trunk-tip'].map((name) => path.join('corpus-pr', name)));
+  assert.deepEqual(fs.readdirSync(work).sort(), ['.claims', 'bare-wp', 'heads', 'importer-tip', 'other', 'replay-held', 'replay-recent', 'replay-served', 'static-site-importer.zip', 'trunk-held', 'trunk-week']);
+  assert.deepEqual(fs.readdirSync(path.join(work, 'heads')).sort(), ['be-2-held', 'be-3-week']);
+  assert.deepEqual(studio.calls().filter((call) => call.startsWith('site delete')).sort(), [old, orphan].map((dir) => `site delete --path ${dir} --no-files`).sort());
+
+  // Its claims end with the run; the site Studio serves still stays.
+  claims.release();
+  assert.deepEqual(sweep(runs, 2, 7).expired.sort(), ['heads/be-2-held', 'replay-held', 'trunk-held'].map((name) => path.join('corpus-pr', name)));
+  assert.ok(fs.existsSync(served));
+});
+
+test('a tree a corpus-pr run reuses expires by its last use', (t) => {
+  const runs = tempRuns(t, 'corpus-work-');
+  stubStudio(t, runs).register([]);
+  const work = path.join(runs, 'corpus-pr');
+  for (const name of ['trunk-reused', 'trunk-idle', 'trunk-tip']) { write(path.join(work, name, 'a.php')); age(path.join(work, name), 30); }
+  const claims = claimWork(work);
+  claims.hold(path.join(work, 'trunk-reused'));
+  claims.release();
+  age(path.join(work, 'trunk-tip'), 0);
+  assert.deepEqual(sweep(runs).expired, [path.join('corpus-pr', 'trunk-idle')]);
+});
+
+test('without Studio\'s site list a replay holding a site stays', (t) => {
+  const runs = tempRuns(t, 'corpus-work-');
+  const studio = stubStudio(t, runs);
+  const work = path.join(runs, 'corpus-pr');
+  const held = site(path.join(work, 'replay-site', 'run-a', 'agency', 'site'));
+  write(path.join(work, 'replay-logs', 'run-a', 'reimport.log'));
+  age(work, 10);
+  assert.deepEqual(sweep(runs).expired, [path.join('corpus-pr', 'replay-logs')]);
+  assert.ok(fs.existsSync(held));
+  assert.equal(studio.calls().filter((call) => call.startsWith('site delete')).length, 0);
+});
+
+test('a claim whose run has exited expires, and one that cannot be read keeps everything', (t) => {
+  const runs = tempRuns(t, 'corpus-work-');
+  stubStudio(t, runs).register([]);
+  const work = path.join(runs, 'corpus-pr');
+  write(path.join(work, 'replay-old', 'reimport.log'));
+  age(work, 10);
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  const dead = write(path.join(work, '.claims', 'held-dead.json'), JSON.stringify({ pid: gone, paths: ['replay-old'] }));
+  const torn = write(path.join(work, '.claims', 'held-torn.json'), '{"pid":');
+  assert.deepEqual(sweep(runs).expired, []);
+  fs.rmSync(torn);
+  assert.deepEqual(sweep(runs).expired, [path.join('corpus-pr', 'replay-old')]);
+  assert.equal(fs.existsSync(dead), false);
+});
+
+test('a run that wants a tree a sweep in another process is removing waits until it is gone', async (t) => {
+  const runs = tempRuns(t, 'corpus-work-');
+  const studio = stubStudio(t, runs);
+  const work = path.join(runs, 'corpus-pr');
+  const tree = path.join(work, 'heads', 'be-1');
+  studio.register([{ path: site(path.join(tree, 'site')), running: false }]);
+  age(work, 10);
+  // Hold the sweep inside its removal: its second question to Studio waits for <runs>/go.
+  const cli = process.env.IMPORT_LOOP_STUDIO, asked = path.join(runs, 'asked'), go = path.join(runs, 'go');
+  fs.writeFileSync(path.join(runs, 'slow-studio'), `#!/usr/bin/env bash
+if [ "$1 $2" = "site list" ] && ls ${JSON.stringify(path.join(work, '.claims'))}/condemned-* >/dev/null 2>&1; then touch ${JSON.stringify(asked)}; until [ -f ${JSON.stringify(go)} ] || [ ! -d ${JSON.stringify(runs)} ]; do sleep 0.05; done; fi
+exec ${JSON.stringify(cli)} "$@"
+`, { mode: 0o755 });
+  const module = JSON.stringify(new URL('../retain.mjs', import.meta.url).href);
+  const start = (code, env = {}) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `import fs from 'node:fs'; import { claimWork, expireCorpusWork } from ${module}; ${code}`], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const result = { child, out: '', closed: once(child, 'close') };
+    child.stdout.on('data', (chunk) => { result.out += chunk; });
+    return result;
+  };
+  const until = async (ready) => { for (const from = Date.now(); !ready();) { assert.ok(Date.now() - from < 20_000, 'timed out'); await new Promise((resolve) => setTimeout(resolve, 20)); } };
+  const sweeping = start(`console.log(JSON.stringify(expireCorpusWork(${JSON.stringify(runs)}, 7)));`, { IMPORT_LOOP_STUDIO: path.join(runs, 'slow-studio') });
+  await until(() => fs.existsSync(asked));
+  const running = start(`claimWork(${JSON.stringify(work)}).hold(${JSON.stringify(tree)}); console.log(fs.existsSync(${JSON.stringify(tree)}));`);
+  await until(() => fs.readdirSync(path.join(work, '.claims')).some((name) => name.startsWith('held-')));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(running.out, '');
+  fs.writeFileSync(go, '');
+  await Promise.all([sweeping.closed, running.closed]);
+  assert.deepEqual(JSON.parse(sweeping.out), [path.join('corpus-pr', 'heads', 'be-1')]);
+  assert.equal(running.out.trim(), 'false');
+  assert.deepEqual(fs.readdirSync(path.join(work, '.claims')), []);
 });
 
 test('the age backstop defaults to 7 days and reads its override', () => {
