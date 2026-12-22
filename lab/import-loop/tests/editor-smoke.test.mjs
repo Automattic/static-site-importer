@@ -261,6 +261,26 @@ wp_set_object_terms( $id, 'uncategorized', 'wp_template_part_area' );`, `--user=
     assert.equal(pages[0].canvas_width, 1440, 'the editing probes act on the full 1440px canvas');
   });
 
+  // The editor autosaves a post left dirty for `autosaveInterval` seconds, and
+  // savePost does nothing while a save is in flight. Start the editor's own
+  // autosave at each first unsaved edit, so every probe's save meets one.
+  await t.test('a probe edit is saved when the editor is autosaving it', async () => {
+    const plugin = path.join(site, 'wp-content/mu-plugins/smoke-autosave.php');
+    fs.mkdirSync(path.dirname(plugin), { recursive: true });
+    fs.writeFileSync(plugin, `<?php
+add_action( 'enqueue_block_editor_assets', function () {
+	wp_add_inline_script( 'wp-editor', "( () => { let was = false; wp.data.subscribe( () => { const editor = wp.data.select( 'core/editor' ); const dirty = Boolean( editor.getCurrentPostId() ) && editor.isEditedPostDirty(); const start = dirty && ! was && ! editor.isSavingPost(); was = dirty; if ( start ) wp.data.dispatch( 'core/editor' ).autosave(); } ); } )();" );
+} );
+`);
+    try {
+      const { pages, editor } = await run([{ route: good }]);
+      assert.deepEqual(pages.map((p) => p.route), [good]);
+      const autosaves = wp('eval', `global $wpdb; echo (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->posts WHERE post_type = 'revision' AND post_name LIKE '%-autosave-v1'" );`);
+      assert.ok(Number(autosaves) > 0, 'the editor autosaved a probe edit');
+      assert.deepEqual(editor, [], 'every probe edit is saved');
+    } finally { fs.rmSync(plugin); }
+  });
+
   await t.test('a broken page reports the matching editor findings', async () => {
     const broken = create('editor-smoke-broken', brokenPage);
     // The owner's header part, saved as an import saves one, with a level 3

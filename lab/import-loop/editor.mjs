@@ -185,13 +185,23 @@ async function loadFront(page, url) {
 
 // Gutenberg's savePost resolves even when the REST write fails. Never score
 // the old frontend as ignoring the controls after an unsuccessful save.
+// savePost also returns at once, saving nothing, while another save is in
+// flight, and the editor autosaves a post left dirty for `autosaveInterval`
+// seconds; an autosave of a published post does not publish the edit. Wait
+// for the save in flight, then save in the same task, so none starts between.
 async function saveEdit(page) {
-  const saved = await page.evaluate(async () => {
+  const unsaved = await page.evaluate(async (timeout) => {
     const editor = window.wp.data.select('core/editor');
+    const deadline = Date.now() + timeout;
+    while (editor.isSavingPost()) {
+      if (Date.now() > deadline) return `another save was still running after ${timeout / 1000}s`;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     await window.wp.data.dispatch('core/editor').savePost();
-    return !editor.didPostSaveRequestFail() && !editor.isEditedPostDirty();
-  });
-  if (!saved) throw unobserved('Editor did not save the probe edit');
+    if (editor.didPostSaveRequestFail()) return 'the save request failed';
+    return editor.isEditedPostDirty() ? 'the post still has unsaved changes' : null;
+  }, 120_000);
+  if (unsaved) throw unobserved(`Editor did not save the probe edit: ${unsaved}`);
 }
 
 // Runs in the editor: the blocks of the page's template and of every template
