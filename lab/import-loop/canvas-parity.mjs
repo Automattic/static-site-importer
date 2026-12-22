@@ -28,6 +28,12 @@
 // document, where the font loads (blocks-engine#8650). Alt text can't pair
 // them: the editor replaces an empty alt with a notice naming the file.
 //
+// A decorative SVG (an icon without `role="img"`) is also a core/image in the
+// editor and inline `<svg>` on the front end. Pages carry many icons that are
+// not images in the editor, so one is sampled as `decorative`: it can account
+// for an editor image that draws the same shapes, and is never itself required.
+// `artwork` is a hash of those shapes, read from the image's SVG data URL.
+//
 // A boxless element (`display: contents`) has no rectangle of its own, yet a
 // visitor reads its content. The front end keeps a paragraph that only
 // carries a link boxless, and the editor gives that paragraph a block box so
@@ -49,9 +55,38 @@ export function sampleCanvas(root) {
       && parent.querySelectorAll('label').length === 1;
     return (captionOnly ? parent : e).textContent.trim();
   };
-  return [...root.querySelectorAll('h1,h2,p,label,figure img,svg[role="img"]')]
+  const geometry = ['d', 'points', 'transform', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height'];
+  const shapesHash = (svg) => {
+    const shapes = [...svg.querySelectorAll('path,circle,ellipse,rect,line,polyline,polygon,text')]
+      .map((s) => [s.tagName.toLowerCase(), ...geometry.map((a) => s.getAttribute(a) ?? ''), s.textContent.trim()].join(','));
+    if (!shapes.length) return null;
+    let hash = 5381;
+    for (const c of shapes.join(';')) hash = ((hash * 33) ^ c.codePointAt(0)) >>> 0;
+    return hash.toString(36);
+  };
+  const artwork = (e) => {
+    if (e.tagName === 'svg') return shapesHash(e);
+    const [, base64, data] = /^data:image\/svg\+xml[^,]*?(;base64)?,(.*)$/s.exec(e.getAttribute('src') ?? '') ?? [];
+    if (data === undefined) return null;
+    try {
+      const source = base64
+        ? new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))
+        : decodeURIComponent(data);
+      return shapesHash(new DOMParser().parseFromString(source, 'text/html'));
+    } catch {
+      return null;
+    }
+  };
+  return [...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
     .filter(visible)
-    .map((e) => ({ text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily }));
+    .map((e) => {
+      const sample = { text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily };
+      const drawn = ['IMG', 'SVG'].includes(sample.tag) ? artwork(e) : null;
+      if (drawn) sample.artwork = drawn;
+      if (sample.tag === 'SVG' && e.getAttribute('role') !== 'img') sample.decorative = true;
+      return sample;
+    })
+    .filter((sample) => !sample.decorative || sample.artwork);
 }
 
 // A paragraph and a label are the same line of text to a visitor. Blocks
@@ -61,7 +96,8 @@ export function sampleCanvas(root) {
 // image in the same color and font are one image. Headings still need their
 // own tag.
 const role = (tag) => ({ LABEL: 'P', SVG: 'IMG' })[tag] ?? tag;
-const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font;
+const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font
+  && (!b.decorative || a.artwork === b.artwork);
 
 // A heading, paragraph or label with no text shows the visitor no text, so
 // it has nothing to compare. The editor renders such elements as editing
@@ -74,13 +110,14 @@ const textless = (e) => role(e.tag) !== 'IMG' && !String(e.text ?? '').trim();
 // Editor elements with no front-end element of the same tag (a paragraph and
 // a label count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
 export function canvasParityMismatches(editor, frontend) {
-  if (!editor.length) return [{ reason: 'empty_editor_canvas' }];
-  return editor.filter((e) => !textless(e) && !frontend.some((f) => same(e, f)));
+  if (!editor.some((e) => !e.decorative)) return [{ reason: 'empty_editor_canvas' }];
+  return editor.filter((e) => !e.decorative && !textless(e) && !frontend.some((f) => same(e, f)));
 }
 
 // Evidence leads with what is missing, so a truncated report still names it.
 export function canvasParityEvidence(editor, frontend, missing) {
-  return JSON.stringify({ missing, editor_count: editor.length, frontend_count: frontend.length, editor, frontend });
+  const content = (samples) => samples.filter((e) => !e.decorative);
+  return JSON.stringify({ missing, editor_count: content(editor).length, frontend_count: content(frontend).length, editor: content(editor), frontend: content(frontend) });
 }
 
 // Runs in the page: true once every template part in the editor has its
