@@ -11,6 +11,7 @@
 # Env: SSI_ZIP (Static Site Importer release zip),
 #      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
 #      IMPORT_LOOP_BASE_PLUGINS (optional: a base import's plugins.json, below),
+#      IMPORT_LOOP_IMPORT_ONLY (optional: stop once the import's receipt is kept; serve nothing, print no URL),
 #      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME, IMPORT_LOOP_WP_VERSION (studio.sh)
 # The plugins the import leaves on the site, with their versions, are recorded
 # in <site>/.studio-import/plugins.json ([{name, version}]). Given a base
@@ -77,6 +78,7 @@ log="$site/.studio-import/receipt.log"
 if [ "$imported" != 0 ] && ! grep -q '"code":"static_site_importer_quality_failed"' "$log"; then
   tail -c 2000 "$log" >&2; stop; exit 1
 fi
+[ -z "${IMPORT_LOOP_IMPORT_ONLY:-}" ] || exit 0
 
 # A site left in maintenance mode imports "successfully" but serves only the
 # Maintenance screen: refuse it, so nothing measures that screen as the import.

@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
-import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { useWordPress } from './studio.mjs';
@@ -75,8 +75,7 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
   const clone = (name) => repoClone(repos[name].github, runs);
   const tip = (name) => { gitNetwork(['-C', clone(name), 'fetch', '-q', 'origin', repos[name].branch]); return execFileSync('git', ['-C', clone(name), 'rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(); };
   const be = repos['blocks-engine'], trunk = tip('blocks-engine');
-  const trunkDir = path.join(work, `trunk-${trunk.slice(0, 12)}`);
-  if (!fs.existsSync(trunkDir)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), clone('blocks-engine'), trunk, trunk, trunkDir, ...be.candidate.paths]);
+  const trunkDir = treeAt(trunk, path.join(work, `trunk-${trunk.slice(0, 12)}`), { clone: clone('blocks-engine'), paths: be.candidate.paths });
   const zip = path.join(work, 'static-site-importer.zip');
   const release = execFileSync('bash', [path.join(here, 'ssi-release.sh'), zip], { encoding: 'utf8', env: { ...process.env, SSI_ZIP: '' } }).trim().split('\n').pop();
   const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip } };
@@ -141,7 +140,9 @@ async function main() {
     // A head that conflicts with its base cannot ship as is; GitHub reports that conflict itself.
     if (!fs.existsSync(dir)) { log(pr.url, 'conflicts with its base; skipped'); continue; }
     const verdict = { failing: [], reasons: [] };
-    heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir }) });
+    // The importer sources the head was merged onto: its CPU is judged against them (recheckCpu).
+    const importerBase = tools || repo.candidate.slot !== 'importer' ? {} : { importerBase: treeAt(base, path.join(work, `importer-${base.slice(0, 12)}`), { clone: clone(name), paths: repo.candidate.paths }) };
+    heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir, ...importerBase }) });
   }
   // A head gets `pending` when its measurement starts, so an unstarted head keeps no stale status.
   const post = (head, state, description) => { if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`); };

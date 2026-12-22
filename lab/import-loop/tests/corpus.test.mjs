@@ -224,7 +224,8 @@ test('a concurrent corpus replay posts the same statuses as a serial one', async
 });
 
 // SSI#4041: a CPU regression against a baseline recorded under another load
-// stands only when the head also compiles slower than trunk in pairs.
+// stands only when the head is also slower than its base in pairs: trunk's
+// transformer, or the importer sources the head was merged onto (SSI#4063).
 test('corpus CPU: a repeated regression is settled by alternating pairs', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
@@ -235,7 +236,7 @@ test('corpus CPU: a repeated regression is settled by alternating pairs', async 
   // Uneven machine load over a head's own cost.
   const loaded = (cost) => {
     let n = 0;
-    return ({ trunk, head, run }) => pairedCpu({ trunk, head, run, compile: async (side) => 1000 * [1.4, 1, 1.1, 1.3, 1][n++ % 5] * (side === head ? cost : 1) });
+    return (pair) => pairedCpu({ ...pair, compile: async (side) => 1000 * [1.4, 1, 1.1, 1.3, 1][n++ % 5] * (side === pair.head ? cost : 1) });
   };
   const broken = async () => { throw new Error('no kept payload'); };
   for (const [name, { cells = [cpu], keep = true, importer, measure }, state] of [
@@ -245,7 +246,9 @@ test('corpus CPU: a repeated regression is settled by alternating pairs', async 
     ['same speed with a regressed page', { cells: ['/@390', cpu], measure: loaded(1) }, 'failure'],
     ['no kept artifact', { keep: false, measure: loaded(1) }, 'failure'],
     ['compile fails', { measure: broken }, 'failure'],
-    ['importer head', { importer: '/importer', measure: loaded(1) }, 'failure'],
+    ['importer head, same speed as its base', { importer: '/importer', keep: false, measure: loaded(1) }, 'success'],
+    ['importer head, 25% slower than its base', { importer: '/importer', keep: false, measure: loaded(1.25) }, 'failure'],
+    ['importer head whose import fails', { importer: '/importer', measure: broken }, 'failure'],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-cpu-'));
     try {
@@ -259,9 +262,12 @@ test('corpus CPU: a repeated regression is settled by alternating pairs', async 
       const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk', reimport: { ssi_zip: '' } };
       const runCorpus = (mode, args) => ({ sites: [{ site: 'agency', regressions: args.includes('/trunk') && !importer ? [] : args.includes('--importer-source') || args.includes('/head') ? cells : [], ...(keep ? { kept_path: kept } : {}) }] });
       const verdict = { failing: [], reasons: [] };
-      const { summary } = await corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus, measureCpu: measure, heads: [{ verdict, key: 'pr', transformer: importer ? '/trunk' : '/head', ...(importer ? { importer } : {}) }] });
+      const pairsOf = [];
+      const measureCpu = (pair) => { pairsOf.push([pair.base, pair.head, pair.input]); return measure(pair); };
+      const { summary } = await corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus, measureCpu, heads: [{ verdict, key: 'pr', transformer: importer ? '/trunk' : '/head', ...(importer ? { importer, importerBase: '/importer-base' } : {}) }] });
       const status = corpusStatus(verdict, summary.sites);
       assert.equal(status.state, state, `${name}: ${status.description}`);
+      assert.deepEqual(pairsOf, importer ? [['/importer-base', importer, path.join(root, 'agency', 'capture')]] : keep ? [['/trunk', '/head', run]] : [], name);
       if (state === 'success') assert.match(status.description, /1 flaky: agency/, name);
       if (cells.length > 1) assert.match(status.description, /worse on agency \(1\)/, name);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }

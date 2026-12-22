@@ -1022,12 +1022,20 @@ medians for CPU and wall time. Replay lists `page_bytes_max_route`,
 (`METRIC_NOISE` in `corpus-metrics.mjs`; 10% for CPU). The corpus gate
 rechecks them as it rechecks cells. CPU time for one input still varies with
 the machine's load, so a CPU regression that repeats is settled by `recheckCpu`:
-it compiles the replay's kept import artifact with trunk and with the head in
-alternating pairs (`compile-cpu.mjs`) and fails the head only when its
-fastest compile exceeds trunk's by more than the limit. Importer heads, and replays that keep no artifact (the
-loop's own confirm), use the plain recheck. If either side lacks CPU telemetry, the
-speed comparison is unmeasured. Refresh older baselines through `record`
-using a CPU-capable importer and PHP runtime. The `measure` mode
+it measures the head and its base in alternating pairs (`compile-cpu.mjs`) and
+fails the head only when its fastest run exceeds the base's by more than the
+limit. A transformer head's pairs compile the replay's kept import artifact with
+trunk and with the head; replays that keep no artifact (the loop's own confirm)
+use the plain recheck. An importer head's pairs import the site's frozen capture
+with the importer sources the head was merged onto (not the released zip) and
+with the head's, reading only the import's `cpu_ms_per_page`. Pairs run only for
+sites whose CPU cell regressed, 7 to 15 of them: compiles stop after 7 once five
+minutes have passed; whole imports vary more, so they stop after 7 only when the
+head is within the limit, or once thirty minutes have passed. The log line names
+which pairs decided; a site whose pairs cannot be measured keeps its regression.
+If either side lacks CPU telemetry, the speed comparison is unmeasured. Refresh
+older baselines through `record` using a CPU-capable importer and PHP runtime.
+The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
