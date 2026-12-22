@@ -37,7 +37,7 @@ Host facts are the only options:
 
 Everything else is SSI's default policy from `Static_Site_Importer_Website_Artifact_Import_Input`: a block theme, WordPress default content removed, dependencies materialized, proven dynamic client assets required, the default client-script policy, and every declared provider entity materialized whether or not a captured page binds to it. There are no policy flags; a host that needs different policy uses `--request`.
 
-The site title is resolved in this order: `--site-title`, then `--name`, then the artifact's `site_title`, `title`, `name` or `provenance.title`, then the capture receipt's `title`. Without any of them SSI derives it from the source documents ([Site identity](site-identity.md)).
+The site title is resolved in this order: `--site-title`, then `--name`, then the artifact's `site_title`, `title`, `name` or `provenance.title`, then the capture receipt's `title`. A receipt title that only repeats the entry document's `<title>` is skipped, and one that shares exactly one separator segment with it is trimmed to that segment. Without any of them SSI derives it from the source documents ([Site identity](site-identity.md)).
 
 A directory, capture root or `.zip` source is read in place, and the command writes its short-lived continuation request beside the source, so the source's parent directory must be writable.
 

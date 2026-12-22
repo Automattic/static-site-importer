@@ -1,0 +1,20 @@
+{
+  "schema": "blocks-engine-capture/capture-receipt/v1",
+  "title": "Juniper & Vale | Garden design",
+  "websiteRoot": "website",
+  "entrypoint": "website/index.html",
+  "source": {
+    "url": "https://juniper-vale.example/"
+  },
+  "routes": [
+    {
+      "url": "https://juniper-vale.example/",
+      "path": "website/index.html"
+    }
+  ],
+  "reports": [
+    "capture-receipt.json",
+    "interaction-states.json"
+  ],
+  "assets": []
+}
