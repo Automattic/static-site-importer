@@ -10,7 +10,7 @@ import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, installClient } from './playwright.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
-import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { importInstructions, mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
@@ -212,7 +212,8 @@ export async function replayCorpus(mode, args, evaluate) {
       // Structure and weight of the import; a failure to measure them never hides the cells.
       try {
         const { stylesheet, ...structure } = await siteStructure(STUDIO_WP, wp);
-        const receipt = siteImportTime(wp);
+        const time = siteImportTime(wp), counted = path.join(wp, '.studio-import', 'instructions');
+        const receipt = time && fs.existsSync(counted) ? { ...time, instructions_per_page: Math.round(Number(fs.readFileSync(counted, 'utf8')) / time.pages) } : time;
         result.metrics = { ...structure, stylesheet, css: await routeCss(url, captureRoutes(capture)), page: await routeWeight(url, captureRoutes(capture)), import: receipt };
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
@@ -265,8 +266,8 @@ export async function replayCorpus(mode, args, evaluate) {
     for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
     if (evaluate) return runs[0];
     const { recordable, ...merged } = mergeRuns(runs);
-    if (mode === 'record' && !(merged.metrics?.import?.cpu_ms_per_page > 0)) {
-      merged.unmeasured.push('import_cpu_ms_per_page: missing baseline measurement');
+    if (mode === 'record' && !importInstructions(merged.metrics?.import)) {
+      merged.unmeasured.push('import_instructions_per_page: missing baseline measurement');
     }
     if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, wordpress, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
     return merged;

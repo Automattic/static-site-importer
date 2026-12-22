@@ -8,17 +8,14 @@
 // (corpus-metrics.mjs METRIC_NOISE) are listed with the regressed cells. A regressed
 // cell is rechecked on the head and on trunk (recheckRegressions): one the
 // head's recheck drops is flaky, and one trunk's own replay also reports is
-// pre-existing on trunk; neither is a regression. An import CPU regression that
-// repeats is settled by compiling the kept artifact with trunk and the head in
-// alternating pairs (recheckCpu). Regressions
+// pre-existing on trunk; neither is a regression. Regressions
 // refute the head, and confirm records them on its pull request (CORPUS_NOTE),
 // where the next triage reads them to rework it. A head the corpus could not
 // measure stays unconfirmed.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { artifactRun, pairedCpu } from './compile-cpu.mjs';
-import { METRIC_NOISE, metricChanges, metricSummary } from './corpus-metrics.mjs';
+import { metricChanges, metricSummary } from './corpus-metrics.mjs';
 import { baselineDir, staleBaselines, wordpressMatches } from './corpus.mjs';
 import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
@@ -98,29 +95,6 @@ export function recheckRegressions(first, headAgain, trunkAgain) {
   return { regressed, flaky, preexisting };
 }
 
-// Import CPU depends on the machine's load, and the baseline was recorded under
-// another one (SSI#4041). A regressed CPU cell stands only when the head also
-// compiles the site's kept artifact slower than trunk, past the noise floor, in
-// alternating pairs; otherwise it is flaky. A site whose replay kept no
-// artifact, or that cannot be compiled, keeps its regression.
-export const CPU_CELL = 'import_cpu_ms_per_page';
-export async function recheckCpu(outcome, { trunk, head, keptSite, log, measure = pairedCpu }) {
-  for (const entry of outcome.regressed.filter((r) => r.cells.includes(CPU_CELL))) {
-    const kept = keptSite(entry.site);
-    const run = kept && artifactRun(path.join(kept, 'site'));
-    if (!run) { log(`${entry.site} CPU: the replay kept no import artifact to compile`); continue; }
-    let paired;
-    try { paired = await measure({ trunk, head, run }); } catch (error) { log(`${entry.site} CPU: ${error.message}`); continue; }
-    const held = paired.ratio > 1 + METRIC_NOISE[CPU_CELL];
-    log(`${entry.site} CPU: ${((paired.ratio - 1) * 100).toFixed(1)}% against trunk, fastest of ${paired.pairs} pairs: ${held ? 'regressed' : 'flaky'}`);
-    if (held) continue;
-    entry.cells = entry.cells.filter((c) => c !== CPU_CELL);
-    const flaky = outcome.flaky.find((f) => f.site === entry.site);
-    if (flaky) flaky.cells.push(CPU_CELL); else outcome.flaky.push({ site: entry.site, cells: [CPU_CELL] });
-  }
-  outcome.regressed = outcome.regressed.filter((r) => r.cells.length);
-}
-
 const parsed = (run) => {
   try { return JSON.parse(String(run.stdout || '').trim().split('\n').at(-1)); } catch { return { sites: [], unmeasured: [`corpus.mjs exit ${run.status}: ${String(run.stderr || run.stdout || '').trim().slice(-300)}`] }; }
 };
@@ -176,7 +150,7 @@ function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log
 // report; tests replay fixtures through it. Recording the baseline runs alone;
 // head replays then run `concurrency` at a time, each corpus.mjs run in its own
 // scratch directory, and summary.heads keeps the order heads were given in.
-export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1, replayOut, onKept = () => {}, measureCpu = pairedCpu }) {
+export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1, replayOut, onKept = () => {} }) {
   if (!corpus) return { summary: { status: 'not_configured' } };
   const root = path.resolve(corpus);
   // Every replay and recording runs one WordPress version: the pass's, else the loop's pin.
@@ -223,12 +197,7 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
   await pooled(measured.map((head) => async () => {
     if (!baselined.length) { head.verdict.reasons.push(`the corpus has no measured baseline at ${path.basename(baseline)}`); return; }
     const start = Date.now();
-    const keptSites = new Map();
-    const replay = async (on) => {
-      const result = await corpusRun('replay', ['--blocks-engine', head.transformer, '--baseline', baseline, '--sites', on.join(','), ...(head.importer ? ['--importer-source', head.importer] : [])]);
-      for (const s of result.sites || []) if (s.kept_path) keptSites.set(s.site, s.kept_path);
-      return corpusOutcome(result);
-    };
+    const replay = async (on) => corpusOutcome(await corpusRun('replay', ['--blocks-engine', head.transformer, '--baseline', baseline, '--sites', on.join(','), ...(head.importer ? ['--importer-source', head.importer] : [])]));
     const outcome = await replay(baselined);
     // A cell can fail one replay on a loaded machine; a regression stands only
     // when a second replay of its sites repeats it and trunk stays put there.
@@ -238,8 +207,6 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
       const sites = outcome.regressed.map((r) => r.site);
       const again = await replay(sites);
       Object.assign(outcome, recheckRegressions(outcome.regressed, again.regressed, await trunkRecheck(sites)));
-      // An importer head compiles with trunk's own transformer: pairs cannot tell them apart.
-      if (!head.importer) await recheckCpu(outcome, { trunk: triage.transformer, head: head.transformer, keptSite: (site) => keptSites.get(site), log: (line) => log(head.key, line), measure: measureCpu });
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
     const seconds = (Date.now() - start) / 1000;

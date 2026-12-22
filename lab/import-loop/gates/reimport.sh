@@ -19,6 +19,8 @@
 # wordpress.org's newest (a Jetpack release between the base and this import
 # changes the served pages, #3788). A version that cannot be installed (a
 # generated companion plugin) is named on stderr as dependency_pin_skipped.
+# The user-space CPU instructions the import ran are recorded in
+# <site>/.studio-import/instructions when Linux `perf` can count them.
 # The site runs the loop's pinned WordPress version (studio.sh passes it to
 # `site create --wp`), recorded in <site>/.studio-import/wordpress-version.
 set -euo pipefail
@@ -64,10 +66,14 @@ if [ -n "${IMPORT_LOOP_BASE_PLUGINS:-}" ]; then
   done < <(jq -r '.[] | "\(.name) \(.version)"' "$IMPORT_LOOP_BASE_PLUGINS")
 fi
 
+# Count the CPU instructions the import runs, where the machine can.
+count=()
+if perf stat -e instructions:u true > /dev/null 2>&1; then count=(perf stat -x, -e instructions:u -o "$work/instructions" --); fi
 # Only quality refusals can still be measured; other failures refuse the head.
 imported=0
-studio wp --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
+${count[@]+"${count[@]}"} bash "$here/../studio.sh" wp --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
 mkdir -p "$site/.studio-import"
+if [ -s "$work/instructions" ]; then awk -F, '$3 ~ /^instructions/ { print $1 }' "$work/instructions" > "$site/.studio-import/instructions"; fi
 cp "$log" "$site/.studio-import/receipt.log"
 studio wp-version > "$site/.studio-import/wordpress-version"
 studio wp --path="$site" plugin list --format=json --fields=name,version,status 2> /dev/null | sed -n '/^\[/,$p' |

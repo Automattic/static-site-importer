@@ -1014,20 +1014,17 @@ measure them is `metrics_error`, never a lost cell verdict. Performance
 metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`
 (the heaviest route, as `page_weight` measures it) and `import.ms_per_page`
 (the import's phase wall time over its pages, reported but not gated).
-`import.cpu_ms_per_page` sums the PHP CPU time of all page compiles and
-composition and divides it by the page count. `--repeat N` takes separate
-medians for CPU and wall time. Replay lists `page_bytes_max_route`,
-`page_requests_max_route` and `import_cpu_ms_per_page` among a site's
+`import.instructions_per_page` is the user-space CPU instructions the import
+command ran (`perf stat`, in `gates/reimport.sh`) over its pages. Unlike CPU
+time, it barely depends on the machine's load, so a baseline recorded at one
+load compares with a head replayed at another. `--repeat N` takes separate
+medians for instructions and wall time. Replay lists `page_bytes_max_route`,
+`page_requests_max_route` and `import_instructions_per_page` among a site's
 `regressions` when the head worsens them past their noise floor
-(`METRIC_NOISE` in `corpus-metrics.mjs`; 10% for CPU). The corpus gate
-rechecks them as it rechecks cells. CPU time for one input still varies with
-the machine's load, so a CPU regression that repeats is settled by `recheckCpu`:
-it compiles the replay's kept import artifact with trunk and with the head in
-alternating pairs (`compile-cpu.mjs`) and fails the head only when its
-fastest compile exceeds trunk's by more than the limit. Importer heads, and replays that keep no artifact (the
-loop's own confirm), use the plain recheck. If either side lacks CPU telemetry, the
-speed comparison is unmeasured. Refresh older baselines through `record`
-using a CPU-capable importer and PHP runtime. The `measure` mode
+(`METRIC_NOISE` in `corpus-metrics.mjs`; 5% for instructions). The corpus gate
+rechecks them as it rechecks cells. If either side has no count (no Linux
+`perf`, or an older baseline), the speed comparison is unmeasured; record the
+baseline again on a machine that has it. The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.

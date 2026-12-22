@@ -94,9 +94,8 @@ export function mergeRuns(runs) {
   const measured = runs.find((r) => r.metrics);
   const times = runs.map((r) => r.metrics?.import).filter(Boolean).sort((a, b) => a.ms_per_page - b.ms_per_page);
   const wall = times[Math.floor((times.length - 1) / 2)];
-  const cpuTimes = times.filter(hasImportCpu).sort((a, b) => a.cpu_ms_per_page - b.cpu_ms_per_page);
-  const cpu = cpuTimes.length === runs.length ? cpuTimes[Math.floor((cpuTimes.length - 1) / 2)] : null;
-  const importTime = wall && { ...wall, cpu_ms: cpu?.cpu_ms, cpu_ms_per_page: cpu?.cpu_ms_per_page };
+  const counts = times.map(importInstructions).filter(Boolean).sort((a, b) => a - b);
+  const importTime = wall && { ...wall, instructions_per_page: counts.length === runs.length ? counts[Math.floor((counts.length - 1) / 2)] : undefined };
   return {
     ...first,
     cells,
@@ -116,17 +115,19 @@ export const METRIC_KEYS = [
   ['css_max_route_bytes', (m) => m?.css?.max_route_bytes], ['css_total_bytes', (m) => m?.css?.total_bytes],
   ['page_bytes_max_route', (m) => m?.page?.max_route_bytes], ['page_requests_max_route', (m) => m?.page?.max_route_requests],
   ['import_ms_per_page', (m) => m?.import?.ms_per_page],
-  ['import_cpu_ms_per_page', (m) => hasImportCpu(m?.import) ? m.import.cpu_ms_per_page : null],
+  ['import_instructions_per_page', (m) => importInstructions(m?.import)],
 ];
 // The performance metrics a head may not worsen, each with its noise floor:
 // the share of growth replays of one import show without any change (page
-// bytes vary with nonces; a request is a request; CPU time is less sensitive
-// to shared-runner load than wall time, which is reported but not gated).
-export const METRIC_NOISE = { page_bytes_max_route: 0.02, page_requests_max_route: 0, import_cpu_ms_per_page: 0.1 };
-const hasImportCpu = (time) => Number.isFinite(time?.cpu_ms_per_page) && time.cpu_ms_per_page > 0;
+// bytes vary with nonces; a request is a request). Import speed is the CPU
+// instructions the import runs: on a loaded machine they stay within 2% between
+// replays, where its CPU time varies by over 50% (SSI#4063). Wall time is
+// reported but not gated.
+export const METRIC_NOISE = { page_bytes_max_route: 0.02, page_requests_max_route: 0, import_instructions_per_page: 0.05 };
+export const importInstructions = (time) => (time?.instructions_per_page > 0 ? time.instructions_per_page : null);
 export function metricUnmeasured(before, after) {
-  const missing = [!hasImportCpu(before?.import) && 'baseline', !hasImportCpu(after?.import) && 'head'].filter(Boolean);
-  return missing.length ? [`import_cpu_ms_per_page: missing ${missing.join(' and ')} measurement`] : [];
+  const missing = [!importInstructions(before?.import) && 'baseline', !importInstructions(after?.import) && 'head'].filter(Boolean);
+  return missing.length ? [`import_instructions_per_page: missing ${missing.join(' and ')} measurement`] : [];
 }
 // The gated metrics a head worsened beyond their noise floor, as regression
 // keys a replay lists beside its regressed cells (corpus-check.mjs rechecks both).
@@ -144,5 +145,5 @@ export function metricChanges(sites) {
   }
   return out;
 }
-const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css', page_bytes_max_route: 'page max', page_requests_max_route: 'requests max', import_ms_per_page: 'ms/page', import_cpu_ms_per_page: 'CPU ms/page' };
+const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css', page_bytes_max_route: 'page max', page_requests_max_route: 'requests max', import_ms_per_page: 'ms/page', import_instructions_per_page: 'instructions/page' };
 export const metricSummary = (changes) => changes.map(({ site, changes: c }) => `${site} ${Object.entries(c).map(([k, [a, b]]) => `${SHORT[k]} ${a}→${b}`).join(' ')}`).join('; ');
