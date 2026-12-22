@@ -759,6 +759,80 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return $graph;
 	}
 
+	/**
+	 * The layout node of the wrapper the provider form replaces inside the
+	 * source form, when that wrapper is an item of a flex or grid row the page
+	 * keeps.
+	 *
+	 * A form that also holds copy beside its controls stays a page group, and
+	 * the producer binds the provider to the wrapper around the controls
+	 * alone. The readable root then holds that wrapper as its only child, so
+	 * the child's source classes name a wrapper below the form's own children.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return array<string,mixed>|null
+	 */
+	public static function control_slot( array $form ): ?array {
+		$children = $form['readable_blocks'][0]['innerBlocks'] ?? array();
+		$opening  = 1 === count( $children ) ? ( $children[0]['innerContent'][0] ?? null ) : null;
+		if ( ! is_string( $opening ) ) {
+			return null;
+		}
+		$tag = new WP_HTML_Tag_Processor( $opening );
+		if ( ! $tag->next_tag() ) {
+			return null;
+		}
+		$classes = Static_Site_Importer_Form_Presentation::class_tokens( array( 'class' => (string) $tag->get_attribute( 'class' ) ) );
+		$nodes   = array_column( is_array( $form['layout_graph']['nodes'] ?? null ) ? $form['layout_graph']['nodes'] : array(), null, 'id' );
+		$matches = array();
+		$control = current( array_filter( array_keys( $nodes ), static fn( $node ): bool => str_starts_with( (string) $node, 'control-' ) ) );
+		$id      = $nodes[ $control ]['parent'] ?? null;
+		while ( is_string( $id ) && 'form' !== $id && isset( $nodes[ $id ] ) ) {
+			$source = $nodes[ $id ]['source']['classes'] ?? array();
+			if ( array() !== $source && array() === array_diff( $source, $classes ) ) {
+				$matches[] = $id;
+			}
+			$id = $nodes[ $id ]['parent'] ?? null;
+		}
+		// Ancestors that share the classes leave the slot undecided.
+		$parent = 1 === count( $matches ) ? ( $nodes[ $matches[0] ]['parent'] ?? 'form' ) : 'form';
+		if ( 'form' === $parent ) {
+			return null;
+		}
+		$displays = array( $nodes[ $parent ]['layout']['display'] ?? null );
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( $parent === $variant['node'] ) {
+				$displays[] = $variant['layout_patch']['display'] ?? null;
+			}
+		}
+		return array() !== array_intersect( $displays, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ) ) ? $nodes[ $matches[0] ] : null;
+	}
+
+	/**
+	 * Hook the readable root's only child, the control slot, for the overlay.
+	 *
+	 * @param array<string,mixed> $root       Substituted readable root block.
+	 * @param string              $class_name Slot presentation hook.
+	 * @return array<string,mixed>
+	 */
+	public static function with_control_slot_hook( array $root, string $class_name ): array {
+		$slot = $root['innerBlocks'][0];
+		if ( isset( $slot['attrs']['wrappers'][0] ) ) {
+			// A layout shell saves its classes on its wrappers, not as a className.
+			$tag = new WP_HTML_Tag_Processor( (string) $slot['innerContent'][0] );
+			$tag->next_tag();
+			$tag->add_class( $class_name );
+			$slot['innerContent'][0] = $tag->get_updated_html();
+
+			$slot['attrs']['wrappers'][0]['attributes']['class'] = trim( ( $slot['attrs']['wrappers'][0]['attributes']['class'] ?? '' ) . ' ' . $class_name );
+		} else {
+			$slot = self::with_saved_class( $slot, $class_name );
+		}
+		$slot['innerHTML']      = implode( '', array_filter( $slot['innerContent'], 'is_string' ) );
+		$root['innerBlocks'][0] = $slot;
+		return $root;
+	}
+
 	/** Preserve saved wrapper fragments, changing only their child slots. */
 	public static function substitute( array $block, Static_Site_Importer_Form_Plan_State $state, string $parent_name = '' ): ?array {
 		if ( isset( $block['form_choice_group_index'] ) ) {
