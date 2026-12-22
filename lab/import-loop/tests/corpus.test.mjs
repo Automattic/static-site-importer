@@ -145,17 +145,17 @@ test('corpus-pr defers a head whose estimated wall time exceeds the remaining bu
 });
 
 // SSI#3657: a head a loop confirm is waiting to ship is replayed first, even
-// when it is the least recently updated; without one the order is unchanged.
-test('corpus-pr replays a head a confirm is shipping first, and keeps the order otherwise', async () => {
+// when others have waited longer. The rest go longest waiting first (SSI#4046).
+test('corpus-pr replays a head a confirm is shipping first, then the longest waiting', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
   const { orderPending } = await import('../corpus-pr.mjs');
   const { clearLandings, recordLandings, waitingLandings } = await import('../lib.mjs');
-  const head = (github, sha, updatedAt) => ({ repo: { github }, pr: { url: `https://github.com/${github}/pull/${sha}`, headRefOid: sha.repeat(40), updatedAt } });
+  const head = (github, sha, waitingSince) => ({ repo: { github }, pr: { url: `https://github.com/${github}/pull/${sha}`, headRefOid: sha.repeat(40) }, waitingSince });
   const pending = [
-    head('Automattic/blocks-engine', 'a', '2026-01-01T00:00:00Z'),
-    head('Automattic/static-site-importer', 'b', '2026-01-03T00:00:00Z'),
+    head('Automattic/blocks-engine', 'a', '2026-01-03T00:00:00Z'),
+    head('Automattic/static-site-importer', 'b', '2026-01-01T00:00:00Z'),
     head('Automattic/blocks-engine', 'c', '2026-01-02T00:00:00Z'),
   ];
   const order = (landings) => orderPending(pending, landings).map((h) => h.pr.headRefOid[0]);

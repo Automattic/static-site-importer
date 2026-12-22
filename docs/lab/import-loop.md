@@ -1210,7 +1210,9 @@ registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
 Each head is measured once, up to `max` per run: heads a confirm is shipping
-first (`<runs>/landings/`), then the rest most recently updated first.
+first (`<runs>/landings/`), then the rest longest waiting first. A head waits from its
+commit date, or from its last unfinished attempt when that is later, so a head
+that cannot be measured goes behind the others.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
