@@ -7,7 +7,7 @@ import path from 'node:path';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
-import { notApplicable } from '../../lib/authoring-parity.mjs';
+import { authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, progressSummary } from './progress.mjs';
@@ -840,7 +840,7 @@ async function measureImport(args, getClient, freezeReference) {
       if (!reason) throw new Error('No imported layout clusters');
       cover({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else if (compared.length) cover({ check: 'authoring_parity', status: 'measured' });
-    for (const row of compared.filter(row => !row.pass)) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, route: row.sibling ? new URL(row.sibling, args['wp-url']).pathname : null, evidence: row }));
+    for (const finding of authoringParityFindings(compared, args['wp-url'])) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
     authoring = rows;
   }, { browser: true });
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
