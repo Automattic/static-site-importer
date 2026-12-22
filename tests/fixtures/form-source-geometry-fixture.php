@@ -303,6 +303,11 @@ namespace {
 			$wrapping_row . '.send{width:180px}',
 			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
 		),
+		// The same row with a submit the source never styles.
+		'wrapping_row_plain_submit' => array(
+			$wrapping_row,
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button type="submit">Subscribe</button></form>',
+		),
 		// The submits the source does stretch stay full width: by width, by
 		// basis, by growth, and only on phones.
 		'wrapping_row_full_submit' => array(
