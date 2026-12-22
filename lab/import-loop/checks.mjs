@@ -23,6 +23,7 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
+import { servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
@@ -225,9 +226,10 @@ export const parityCellReports = (cell) => {
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
   if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
-  // A compare navigation probes the capture path, not necessarily the
-  // WordPress permalink. A 404 (including an intermittent response on a
-  // loaded server) proves no parity and does not prove a page was omitted.
+  // Compare visits the permalink where only that serves the page
+  // (candidate-routes.mjs). A remaining 404 (including an intermittent
+  // response on a loaded server) proves no parity and does not prove a page
+  // was omitted.
   const missing = pendingReasons(cell, /\bHTTP 404\b/);
   if (missing.length) return [{ measured: false, subject: 'observation_404', evidence: { route: cell.route, reasons: missing } }];
   // A device profile the reference holds no entry for (visual.mjs
@@ -750,6 +752,15 @@ async function measureImport(args, getClient, freezeReference) {
     fs.writeFileSync(scopeFile, JSON.stringify(scope));
     if (hasVisualScope) compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
   }
+  // Pages WordPress serves only at their permalink, not at the capture route
+  // compare visits. The map stays in the findings: the capture route's 404 is
+  // recorded even though the page is measured.
+  const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], routes, importedRoutes) : {};
+  if (Object.keys(compareRoutes).length) {
+    const routesFile = path.resolve(args.out, 'compare-routes.json');
+    fs.writeFileSync(routesFile, JSON.stringify(compareRoutes));
+    compareCommand = withCandidateRoutes(compareCommand, routesFile);
+  }
   timings.setup = Date.now() - mark; mark = Date.now();
   const run = hasVisualScope ? spawnSync(compareCommand[0], compareCommand.slice(1), { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
   const compareLog = path.join(args.out, 'compare.log');
@@ -893,7 +904,7 @@ async function measureImport(args, getClient, freezeReference) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
   const list = result.findings;
