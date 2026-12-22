@@ -305,7 +305,7 @@ $linked_item = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer:
 $linked_img  = $linked_item['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $assert( str_starts_with( (string) ( $linked_item['innerContent'][0] ?? '' ), '<a class="item"' ), 'linked card keeps its source anchor' );
 $assert( 'woocommerce/product-image' === ( $linked_img['blockName'] ?? '' ) && false === ( $linked_img['attrs']['isLink'] ?? null ), 'loop image inside a linked card does not link again' );
-// A locale-formatted card price (ponte-bonita018.rdi.store) lives in a styled
+// A locale-formatted card price (euro sign first, decimal comma) lives in a styled
 // inline element inside an unstyled carrier paragraph. The live price keeps
 // that element's typography; a non-price number in the card stays literal.
 $price_span   = '<span data-v-96b9e5e1="" class="text-lg font-bold leading-[27px] sm:text-[22px] text-pickled-bluewood">€ 15,00</span>';

@@ -201,7 +201,22 @@ Open the PR in the owning repository, linking the issue. Include the failing-the
 
 ## 10. Clean up Studio sites
 
-`evaluate.mjs` stops the measured site when it exits, even if a check fails. Delete superseded pass sites and scratch sites with `studio site delete --path <site>`. Keep only the baseline and latest pass sites until you are done with the source, then delete those too.
+`evaluate.mjs` stops the measured site when it exits, even if a check fails. After each evaluated pass, clean the directory that holds your by-hand sites, captures and evaluations:
+
+```sh
+node lab/import-loop/ops/clean.mjs /tmp/loop --keep example --keep example-p2          # dry run: list what would go, and what stays and why
+node lab/import-loop/ops/clean.mjs /tmp/loop --keep example --keep example-p2 --apply  # delete it
+```
+
+The command treats a site as superseded when it is stopped, has not changed for `--age-days` (default 2; `0` for no minimum) and is not named by `--keep`. It can't tell which site is your baseline or latest pass, so name both with `--keep` until you are done with the source, and read the dry run before you add `--apply`. `--keep` takes a path relative to the root and can be repeated.
+
+- **Superseded sites** are unregistered from your own Studio with `studio site delete --no-files`, then their directories are removed. If Studio can't unregister a site, its directory stays. `--studio <executable>` names a Studio CLI other than the `studio` on your `PATH`.
+- **Evaluations** of the same age lose their `parity-capture` and check `source` copies. Findings, reports and logs stay.
+- **Always kept**, with the reason listed: running or recently changed sites, sites your Studio does not list (all of them when Studio can't be listed), anything holding a Git checkout or worktree, frozen captures (`*-source`), symlinks and anything the command does not recognize.
+
+It refuses a root that is a symlink, `/` or another top-level directory, your home directory, `~/Studio`, a temporary directory such as `/tmp` itself, or a path inside a site, capture or Git checkout. It exits 1 if a removal failed and 2 if it refused to run.
+
+Do not use plain `studio site delete --path <site>` for this: by default it moves the site's files to the OS Trash, which frees no disk space until you empty it. The automated loop has its own [retention](#automating-the-loop-with-homeboy) and does not use this command.
 
 ## URL loop intake
 
@@ -589,7 +604,10 @@ else the log's last line) without what varies between identical runs:
 timestamps, sizes, line numbers and temporary directories. The step prints the
 signature and the inputs on stderr.
 
-The first failure exits 1 and Homeboy retries the step. When a later attempt
+The first failure exits 1 and Homeboy retries the step. A retry on the same
+capture imports with the failed attempt's importer release and transformer
+commit, not the newest ones: both release while a pass runs, and moving inputs
+would keep a deterministic failure from ever repeating. When a later attempt
 fails with the same error signature on identical inputs, the failure is
 deterministic. The step writes `failure.json`, prints
 `{ "imported": false, "failure": "<pass>-import-failure/failure.json", ... }`
@@ -703,7 +721,7 @@ Inputs:
 | `cook_model` | required | Model route Cook uses (see `homeboy agent-task providers`). |
 | `cook_placement` | `auto` | As `homeboy agent-task cook --placement`. |
 | `cook_priority` | `high` | Cook priority. |
-| `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and can re-import the base too, so it needs about twice the site's import time plus measurement. At 5400, alephexperts (57-minute re-import under Cook load) timed out as `gate_environment_unavailable`. |
+| `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and can re-import the base too, so it needs about twice the site's import time plus measurement. At 5400, a site with a 57-minute re-import under Cook load timed out as `gate_environment_unavailable`. |
 | `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
 
 Capture and import retry failures, not budget overruns. On an overrun, the step ends its process group and writes `step_budget_exceeded` with the phase, elapsed time and budget. The pass skips downstream measurement and does not start another pass; the supervisor reports the stop instead of relaunching it. The scoreboard's `phase_timing` records the last completed attempt's elapsed seconds and exported route count for each phase, with `seconds_per_route` for a fresh capture or successful import. Reusing the frozen capture is not a capture speed sample. Those observations also size the next pass. Each phase's budget is the greatest of three values: its minimum, the route count times its rate, and 1.5 times the slowest of the site's last three observations per route, multiplied by this pass's route count. The site's earlier chains (`<site>-s<N>`) count as history, and an overrun counts as at least its elapsed time. So a site that grows or slows down raises its own budget on the next pass instead of waiting for an operator. The step log and the timing or overrun record name the basis (`minimum`, `rate` or `history`). The chain's overall deadline still applies.
@@ -997,14 +1015,27 @@ metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`
 (the heaviest route, as `page_weight` measures it) and `import.ms_per_page`
 (the import's phase wall time over its pages, reported but not gated).
 `import.cpu_ms_per_page` sums the PHP CPU time of all page compiles and
-composition and divides it by the page count. `--repeat N` takes separate
-medians for CPU and wall time. Replay lists `page_bytes_max_route`,
-`page_requests_max_route` and `import_cpu_ms_per_page` among a site's
-`regressions` when the head worsens them past their noise floor
-(`METRIC_NOISE` in `corpus-metrics.mjs`; 10% for CPU). The corpus gate
-rechecks them as it rechecks cells. If either side lacks CPU telemetry, the
-speed comparison is unmeasured. Refresh older baselines through `record`
-using a CPU-capable importer and PHP runtime. The `measure` mode
+composition and divides it by the page count; it is reported but not gated
+either, since both times depend on the machine's load.
+`import.instructions_per_page` is the speed the corpus gates: the user-space
+instructions of the import command's PHP and every PHP process it starts, over
+its pages. `reimport.sh` runs the import through `studio.sh count`, which starts
+PHP as Studio does under `perf stat -e instructions:u` and writes the count and
+the PHP build to `<site>/.studio-import/instructions.json`; site creation, Node
+and serving are not counted. `--repeat N` takes separate medians for each.
+Replay lists `page_bytes_max_route`, `page_requests_max_route` and
+`import_instructions_per_page` among a site's `regressions` when the head
+worsens them past their noise floor (`METRIC_NOISE` in `corpus-metrics.mjs`; 2%
+for instructions). A regressed instruction count is rechecked once per side, the
+head against its own base, as described under Corpus no-regression checks.
+
+Counting needs Linux `perf` and `kernel.perf_event_paranoid` at 2 or lower
+(`sysctl kernel.perf_event_paranoid=2`). Where it is unavailable (macOS, or a
+kernel that refuses) the import still runs, and the speed comparison is
+unmeasured with that reason, never passed and never judged on CPU time. A
+baseline counted with another PHP build, or without a count, is a rebaseline as
+one from another WordPress version is.
+The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
@@ -1055,7 +1086,9 @@ measured findings count as progress. A check that does not apply emits no findin
 structural fact with its value). An empty authoring-parity result earns that
 record only when WordPress confirms the sole published page is its static front
 page. A result whose rows are all WooCommerce-assigned pages (`status:
-"not_applicable"`) records `{ woocommerce_pages: <count> }`. The editor's text
+"not_applicable"`) records `{ woocommerce_pages: <count> }`. Failing clusters report
+one finding per content kind (`page`, `post`, `taxonomy:post_tag`), with one
+occurrence per cluster and the cluster's template in the evidence. The editor's text
 probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
 do not apply to a WooCommerce-assigned page with no paragraph or heading of its
 own outside `woocommerce/*` blocks. The probes that edit text
@@ -1169,10 +1202,14 @@ be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
 A head replay that still meets a baseline on another version gets an `error`
-status naming the rebaseline, never a regression. A regressed
-site is replayed a second time, and trunk is replayed against its own
-recording (`recheckRegressions`). A cell counts only when both head replays
-fail it and trunk's replay does not. A cell both head replays and trunk's
+status naming the rebaseline, never a regression. A head
+replay that finds baselines counted with another PHP build, or with no
+instruction count, has them recorded again the same way and replays those sites
+once more. A regressed site is replayed a second time, and so is the head's own
+base (`recheckRegressions`): trunk's transformer, with the importer sources an
+importer head was merged onto. A cell counts only when both head replays
+fail it and the base's replay does not; a regressed instruction count only when
+the head's second count is worse than the base's by more than the noise floor. A cell both head replays and the base's
 replay report is pre-existing on trunk; one the head's second replay drops is
 flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the status counts them, for example
 `no regression on 4 corpus sites (1 flaky: agency; 2 pre-existing on trunk: sdnunca)`.
@@ -1200,7 +1237,9 @@ registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
 Each head is measured once, up to `max` per run: heads a confirm is shipping
-first (`<runs>/landings/`), then the rest most recently updated first.
+first (`<runs>/landings/`), then the rest longest waiting first. A head waits from its
+commit date, or from its last unfinished attempt when that is later, so a head
+that cannot be measured goes behind the others.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in

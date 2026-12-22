@@ -234,4 +234,10 @@ $partial                         = $intake( $invalid );
 $assert( 1 === count( $partial['artifact']['metadata']['runtime_declarations'][0]['payload']['entities'] ) && 1 === $partial['catalog']['declaration']['rejected'], 'An unpriced catalog row is rejected without dropping the others.', $partial['catalog']['declaration'] );
 $assert( 'commerce_catalog_product_skipped' === ( $partial['findings'][0]['code'] ?? '' ) && '$.products[1].regular_price' === $partial['findings'][0]['path'], 'The rejected row is an intake finding.', $partial['findings'] );
 
+// A slash in a name splits the product's URL; a listing URL is still never a product route.
+$route = static fn( string $name, string $slug, string $path ): ?string => Static_Site_Importer_Commerce_Catalog::product_rows( array( array( 'name' => $name, 'slug' => $slug, 'source_url' => 'https://shop.example' . $path ) ) )[0]['source_route'] ?? null;
+$assert( '/ribbons/ribbon-5000/roll' === $route( 'Ribbon 5000/Roll', 'ribbon-5000-roll', '/ribbons/ribbon-5000/roll' ), 'A URL split by a slash in the name is the product route.' );
+$assert( '/ribbon-5000/roll' === $route( 'Ribbon 5000/Roll', 'roll', '/ribbon-5000/roll' ), 'A last-segment slug keeps its route.' );
+$assert( null === $route( 'Oak Lamp', 'oak-lamp', '/oak/lamp' ) && null === $route( 'Ribbon 5000/Roll', 'ribbon-5000-roll', '/ribbons' ), 'A listing URL is not a product route.' );
+
 echo "PASS: source commerce catalog seeds faithful WooCommerce products.\n";

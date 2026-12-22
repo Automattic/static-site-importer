@@ -7,7 +7,7 @@ import path from 'node:path';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
-import { notApplicable } from '../../lib/authoring-parity.mjs';
+import { authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, parityFailureClass, progressSummary } from './progress.mjs';
@@ -182,7 +182,8 @@ const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((
 // and fails every region and text run it pushes. A cell's pixel-level classes
 // are one finding, keyed by the first diverging region (the earliest y where
 // source and copy differ), with each class's failures kept as evidence
-// (asicontaexpert.ro, #3607). Element-identifying classes stay separate.
+// (a page whose early shift moves every later region, #3607).
+// Element-identifying classes stay separate.
 const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
 const divergenceY = (failure) => {
   const text = String(failure);
@@ -248,7 +249,8 @@ export const parityCellReports = (cell) => {
   // its reference scope has no cell for it at this width) is a measurement:
   // compare had no source observation to score the import against. That is
   // the capture's finding, owned by the compare client and counted under
-  // visual_parity's measurement (alephexperts.com, #3536).
+  // visual_parity's measurement (a blog whose reference lists posts it never
+  // froze, #3536).
   if (!classes.size && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
     return [{ stage: 'capture', check: 'capture_reference_unscoped', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'reference_unscoped', evidence: { route: cell.route, width: cell.width } }];
   }
@@ -841,7 +843,7 @@ async function measureImport(args, getClient, freezeReference) {
       if (!reason) throw new Error('No imported layout clusters');
       cover({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else if (compared.length) cover({ check: 'authoring_parity', status: 'measured' });
-    for (const row of compared.filter(row => !row.pass)) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', subject: row.cluster, route: row.sibling ? new URL(row.sibling, args['wp-url']).pathname : null, evidence: row }));
+    for (const finding of authoringParityFindings(compared, args['wp-url'])) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
     authoring = rows;
   }, { browser: true });
   timings.authoring_parity = Date.now() - mark; mark = Date.now();

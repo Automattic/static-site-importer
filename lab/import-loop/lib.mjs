@@ -617,6 +617,12 @@ export function reimportSite(transformer, reimport, dir, importer = '') {
   return reimportUrl(spawnSync('bash', [gate, ...rest], { ...options, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'pipe'] }), dir);
 }
 
+// `paths` of `commit` itself, written once to `dir`: the base a merged head is compared with.
+export function treeAt(commit, dir, { clone, paths }) {
+  if (!fs.existsSync(dir)) execFileSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, commit, commit, dir, ...paths]);
+  return dir;
+}
+
 // A pull request is judged as it would ship: its head merged onto the base the
 // pass measured (`at.base`: Blocks Engine's trunk for the transformer, the
 // importer release's commit for the importer), against that measurement

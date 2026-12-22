@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { corpusCheck, corpusStatus } from './corpus-check.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
-import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
+import { CORPUS_CONTEXT, gh, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { useWordPress } from './studio.mjs';
@@ -38,12 +38,12 @@ export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) =>
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // The order heads are measured in: heads a loop confirm is waiting to ship
-// (landings: [{repo, head}]) first, then the rest; each group most recently
-// updated first. pending: [{repo: {github}, pr: {headRefOid, updatedAt}}].
+// (landings: [{repo, head}]) first, then the rest; each group longest waiting
+// first. pending: [{repo: {github}, pr: {headRefOid}, waitingSince}].
 export function orderPending(pending, landings = []) {
   const waiting = new Set(landings.map((l) => `${l.repo}@${l.head}`));
   const rank = (h) => (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`) ? 0 : 1);
-  return [...pending].sort((a, b) => rank(a) - rank(b) || b.pr.updatedAt.localeCompare(a.pr.updatedAt));
+  return [...pending].sort((a, b) => rank(a) - rank(b) || Date.parse(a.waitingSince) - Date.parse(b.waitingSince));
 }
 
 // A tools head's wall time before one is measured in the run: on the Lab one
@@ -75,8 +75,7 @@ export function trunkSetup(runsDir, workName = 'corpus-pr') {
   const clone = (name) => repoClone(repos[name].github, runs);
   const tip = (name) => { gitNetwork(['-C', clone(name), 'fetch', '-q', 'origin', repos[name].branch]); return execFileSync('git', ['-C', clone(name), 'rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(); };
   const be = repos['blocks-engine'], trunk = tip('blocks-engine');
-  const trunkDir = path.join(work, `trunk-${trunk.slice(0, 12)}`);
-  if (!fs.existsSync(trunkDir)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), clone('blocks-engine'), trunk, trunk, trunkDir, ...be.candidate.paths]);
+  const trunkDir = treeAt(trunk, path.join(work, `trunk-${trunk.slice(0, 12)}`), { clone: clone('blocks-engine'), paths: be.candidate.paths });
   const zip = path.join(work, 'static-site-importer.zip');
   const release = execFileSync('bash', [path.join(here, 'ssi-release.sh'), zip], { encoding: 'utf8', env: { ...process.env, SSI_ZIP: '' } }).trim().split('\n').pop();
   const triage = { trunk, bases: { 'static-site-importer': release }, transformer: path.join(trunkDir, be.candidate.paths[0]), reimport: { ssi_zip: zip } };
@@ -104,7 +103,7 @@ async function main() {
   const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
-    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,updatedAt,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
+    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
     for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
       // A verdict stands; a replay that could not measure (`error`) runs again.
@@ -121,7 +120,10 @@ async function main() {
         if (!args['dry-run']) gh('api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=changes no ${repo.candidate.slot} path; nothing to replay`);
         continue;
       }
-      pending.push({ name, repo, pr, tools });
+      // A head waits from its commit, or from its last unfinished attempt, so
+      // one that keeps failing to measure does not hold the front of the queue.
+      const committed = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}`)).commit.committer.date;
+      pending.push({ name, repo, pr, tools, waitingSince: prior && Date.parse(prior.created_at) > Date.parse(committed) ? prior.created_at : committed });
     }
   }
   const landings = waitingLandings(args.runs);
@@ -138,7 +140,9 @@ async function main() {
     // A head that conflicts with its base cannot ship as is; GitHub reports that conflict itself.
     if (!fs.existsSync(dir)) { log(pr.url, 'conflicts with its base; skipped'); continue; }
     const verdict = { failing: [], reasons: [] };
-    heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir }) });
+    // The importer sources the head was merged onto: its recheck compares it with them (baseRecheck).
+    const importerBase = tools || repo.candidate.slot !== 'importer' ? {} : { importerBase: treeAt(base, path.join(work, `importer-${base.slice(0, 12)}`), { clone: clone(name), paths: repo.candidate.paths }) };
+    heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir, ...importerBase }) });
   }
   // A head gets `pending` when its measurement starts, so an unstarted head keeps no stale status.
   const post = (head, state, description) => { if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`); };

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { authoringLandmarks, authoringParityExpression, authoringParityPasses, compareAuthoringCluster } from '../../../lib/authoring-parity.mjs';
+import { authoringLandmarks, authoringParityExpression, authoringParityFindings, authoringParityPasses, compareAuthoringCluster } from '../../../lib/authoring-parity.mjs';
 
 // Recorded at 1440 from a five-page import: the first listed sibling sets its
 // copy in a narrower column than the others, one sibling has no body text.
@@ -41,6 +41,16 @@ test('recorded evidence revalidates against every listed sibling', () => {
   assert.equal(authoringParityPasses([row(cluster, true)]), true);
   assert.equal(authoringParityPasses([row(undefined, true)]), false, 'without siblings the row compares with its one sibling');
   assert.equal(authoringParityPasses([row(cluster.slice(0, 1), true)]), false, 'a forged pass is rejected');
+});
+
+test('templates of one content kind fail as occurrences of one finding', () => {
+  const row = (cluster, route, pass = false) => ({ cluster, sibling: `http://site.test${route}`, pass });
+  const rows = [
+    row('taxonomy:post_tag × t//tag-audit', '/tag/audit/'), row('taxonomy:post_tag × t//tag-camera', '/tag/camera/'),
+    row('page × t//page-contact', '/contact/'), row('page × t//page', '/about/', true),
+  ];
+  assert.deepEqual(authoringParityFindings(rows, 'http://site.test').map(({ subject, route }) => [subject, route]),
+    [['taxonomy:post_tag', '/tag/audit/'], ['taxonomy:post_tag', '/tag/camera/'], ['page', '/contact/']]);
 });
 
 test('an inline paragraph is not measured as the content column', async () => {

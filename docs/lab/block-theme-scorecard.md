@@ -1,6 +1,6 @@
 # Block theme scorecard — phase 1
 
-Issue: https://github.com/Automattic/static-site-importer/issues/2120 (including the Blackcat and dgti.uerj.br measurements).
+Issue: https://github.com/Automattic/static-site-importer/issues/2120 (including the measurements of two imported sites).
 
 Every import report carries `block_theme_scorecard`. After materialization the diagnostic projection measures the generated theme and reads persisted route posts, using WordPress `parse_blocks`. The focused measurement class is read-only; callers supply source CSS, distinct-menu and existing editability/design-system evidence. A missing theme/parser is explicitly `not_measured`, never a synthetic pass.
 

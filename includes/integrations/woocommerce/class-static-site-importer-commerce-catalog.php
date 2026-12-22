@@ -173,7 +173,7 @@ final class Static_Site_Importer_Commerce_Catalog {
 				'name' => (string) ( $product['name'] ?? '' ),
 				'slug' => (string) ( $product['slug'] ?? '' ),
 			);
-			$route = self::source_route( (string) ( $product['source_url'] ?? '' ), $row['slug'] );
+			$route = self::source_route( (string) ( $product['source_url'] ?? '' ), $row['slug'], $row['name'] );
 			if ( '' !== $route ) {
 				$row['source_route'] = $route;
 			}
@@ -216,18 +216,25 @@ final class Static_Site_Importer_Commerce_Catalog {
 	}
 
 	/**
-	 * The product's own source URL path, when its last segment is the
-	 * product's slug (`/products/<handle>`, `/shop/p/<handle>`). Otherwise the
-	 * URL names the listing the product was read from and is not its route.
+	 * The product's own source URL path, when it ends in the product's slug
+	 * (`/products/<handle>`, `/shop/p/<handle>`). Otherwise the URL names the
+	 * listing the product was read from and is not its route.
+	 *
+	 * A slash in the product's name can split its URL: `Ribbon 5000/Roll` at
+	 * `/ribbon-5000/roll` has the slug `ribbon-5000-roll`. As many trailing
+	 * segments as the name has slash-separated parts then spell the slug.
 	 *
 	 * @param string $url  Catalog `source_url`.
 	 * @param string $slug Catalog slug.
+	 * @param string $name Catalog name.
 	 */
-	private static function source_route( string $url, string $slug ): string {
+	public static function source_route( string $url, string $slug, string $name ): string {
 		$path     = (string) preg_replace( '~^[a-z][a-z0-9+.-]*://[^/]*|[?#].*$~is', '', $url );
-		$segments = explode( '/', trim( $path, '/' ) );
-		$last     = strtolower( rawurldecode( (string) end( $segments ) ) );
-		if ( '' === $slug || '' === $last || strtolower( rawurldecode( $slug ) ) !== $last || ! str_starts_with( $path, '/' ) ) {
+		$segments = array_map( static fn( string $segment ): string => strtolower( rawurldecode( $segment ) ), explode( '/', trim( $path, '/' ) ) );
+		$slug     = strtolower( trim( rawurldecode( $slug ), '/ ' ) );
+		$parts    = substr_count( $name, '/' ) + 1;
+		$split    = count( $segments ) >= $parts ? implode( '-', array_slice( $segments, -$parts ) ) : '';
+		if ( '' === $slug || ! str_starts_with( $path, '/' ) || ! in_array( $slug, array( end( $segments ), $split ), true ) ) {
 			return '';
 		}
 		return '/' . trim( $path, '/' );

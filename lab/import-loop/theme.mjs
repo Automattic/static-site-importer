@@ -60,10 +60,7 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
       if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
     }
     const before = await observe();
-    const styles = structuredClone(original.styles || {});
-    styles.color = { ...styles.color, background: '#132435', text: '#e1d2c3' };
-    styles.typography = { ...styles.typography, fontFamily: 'monospace' };
-    styles.elements = { ...styles.elements, link: { color: { text: '#bada55' } }, button: { color: { background: '#bada55', text: '#132435' } }, heading: { ...styles.elements?.heading, color: { text: '#f0c419' }, typography: { ...styles.elements?.heading?.typography, fontFamily: 'monospace' } } };
+    const styles = restyledStyles(original.styles);
     await api(`/wp/v2/global-styles/${entity.id}`, 'POST', { styles });
     const after = await observe();
     // Style ownership: after the restyle, each visible text element's color
@@ -84,6 +81,26 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
     await api(`/wp/v2/global-styles/${entity.id}`, 'POST', { styles: original.styles, settings: original.settings });
     await frontContext.close();
   }
+}
+
+// The Global Styles `styles` the restyle saves: new root, heading, link and
+// button values over the given ones, which are left unchanged. WordPress prints
+// each h1-h6 rule after the shared heading rule at the same specificity, so a
+// level with its own colour or font only follows when it is restyled too.
+export function restyledStyles(original) {
+  const { color, typography, elements, ...rest } = structuredClone(original || {});
+  const heading = (element) => ({ ...element, color: { ...element?.color, text: '#f0c419' }, typography: { ...element?.typography, fontFamily: 'monospace' } });
+  return {
+    ...rest,
+    color: { ...color, background: '#132435', text: '#e1d2c3' },
+    typography: { ...typography, fontFamily: 'monospace' },
+    elements: {
+      ...elements,
+      link: { color: { text: '#bada55' } },
+      button: { color: { background: '#bada55', text: '#132435' } },
+      ...Object.fromEntries(['heading', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((name) => [name, heading(elements?.[name])])),
+    },
+  };
 }
 
 // Each route's observed [background, color, font] lists, body first, before

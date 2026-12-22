@@ -289,6 +289,8 @@ export function siteImportTime(site) {
   const pageCpu = fromReceipt ? observations.page_compile_cpu_ms : pageCompileMs(payload.page_compile_cpu_ms);
   const cpu = fromReceipt ? {} : cpuPerPage(pageCpu, payload.compose_cpu_ms, time.pages);
   const heaviest = pageMs && Object.entries(pageMs).map(([page, ms]) => ({ page, ms: Math.round(Number(ms)) })).filter((p) => Number.isFinite(p.ms)).sort((a, b) => b.ms - a.ms)[0];
+  // Written by reimport.sh beside the receipt; a site imported by hand has none.
+  const counted = readJson(path.join(path.dirname(file), 'instructions.json'));
   const skipped = [
     ...(pageMs ? [] : ['page_compile: the run records no page_compile_ms (an importer before #3824)']),
     ...(peak ? [] : ['peak_memory: the run records no peak_memory_bytes (an importer before #3824)']),
@@ -296,6 +298,7 @@ export function siteImportTime(site) {
   return Object.defineProperty({
     ...time,
     ...cpu,
+    ...(counted?.instructions > 0 ? { instructions: counted.instructions, instructions_per_page: Math.round(counted.instructions / time.pages), php: counted.php } : counted?.unmeasured ? { instructions_unmeasured: counted.unmeasured } : {}),
     ...(peak ? { peak_memory_bytes: peak.max, peak_memory_phase: peak.phase } : {}),
     ...(heaviest ? { page_compile: { pages: Object.keys(pageMs).length, heaviest: { ...heaviest, route: receiptRoute(heaviest.page) } } } : {}),
     ...(skipped.length ? { skipped } : {}),
