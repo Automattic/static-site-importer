@@ -407,9 +407,9 @@ final class Static_Site_Importer_Commerce_Scorecard {
 				$by_name[ self::name( (string) ( $product['name'] ?? '' ) ) ][] = $index;
 			}
 			foreach ( $catalog['products'] ?? array() as $source ) {
-				$path     = self::path( (string) preg_replace( '~^[a-z][a-z0-9+.-]*://[^/]*|[?#].*$~is', '', (string) $source['source_url'] ) );
-				$segments = explode( '/', trim( $path, '/' ) );
-				if ( '' === $source['slug'] || self::slug( (string) end( $segments ) ) !== self::slug( $source['slug'] ) ) {
+				$route = Static_Site_Importer_Commerce_Catalog::source_route( (string) $source['source_url'], (string) $source['slug'], (string) ( $source['name'] ?? '' ) );
+				$path  = self::path( $route );
+				if ( '' === $route ) {
 					++$skipped;
 					continue;
 				}
