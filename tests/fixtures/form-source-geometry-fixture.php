@@ -33,6 +33,9 @@ namespace {
 		. '.px-4{padding-left:16px;padding-right:16px}.py-3{padding-top:12px;padding-bottom:12px}.border{border:1px solid #d4d4d8}'
 		. '.btn{background-color:#18181b;color:#fff;padding:12px 24px;border:0;font-size:16px}';
 	$input    = 'w-full px-4 py-3 border';
+	// The checkbox is as large as Jetpack's editor forces its own to be (`1em`).
+	$consent  = '.fields label{display:block;margin-bottom:4px}.fields input[type="email"]{box-sizing:border-box;width:100%;height:40px;padding:8px;border:1px solid #777}'
+		. '.fields input[type="checkbox"]{width:16px;height:16px;margin:0 5px 0 0;padding:0}';
 	$cases    = array(
 		'full_width_submit' => array(
 			'*,::before,::after{box-sizing:border-box}.send{width:100%;padding:5px 10px!important}',
@@ -133,6 +136,41 @@ namespace {
 				. '<label>Location<select name="loc"><option>North</option><option>South</option></select></label></div>'
 				. '<label class="consent"><input type="checkbox" name="ok"><span>I agree to the <a href="/privacy/">privacy policy</a>.</span></label>'
 				. '<button style="align-self:flex-end" type="submit">Send</button></form>',
+		),
+		// A block label wraps its checkbox and the text flows inline after it: the
+		// text starts on the checkbox's line and wraps under it.
+		'inline_consent_text' => array(
+			$consent,
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// The same label with its text in an inline element, centred. The
+		// editor's missing space before the text shifts the centred line there.
+		'inline_consent_span' => array(
+			$consent . '.fields .consent{text-align:center}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label class="consent"> <input type="checkbox" name="ok"> <span>By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+			false,
+		),
+		// The same label with its checkbox out of the layout: only the text has a box.
+		'hidden_consent_input' => array(
+			$consent . '.fields .consent input{display:none}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label class="consent"> <input type="checkbox" name="ok"> By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// A caption that is a block of its own starts below the checkbox.
+		'block_consent_text' => array(
+			$consent,
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <div>By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</div></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
 		),
 		// A centered flex column parent: the provider container holds the form
 		// box's old slot now, so it must carry the form's own parent-referencing

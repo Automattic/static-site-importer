@@ -51,6 +51,7 @@ export const JETPACK_FRONT_CSS = `
 .contact-form input[type="checkbox"] { min-width: 1em; width: 1em; height: 1em; margin: 0 0.75rem 0 0; opacity: 1; }
 .contact-form input[type="checkbox"] { top: 0; margin-left: 0; border-radius: 4px; }
 .contact-form label { float: none; display: block; }
+.contact-form__checkbox-wrap { display: inline-flex; align-items: baseline; }
 .contact-form :where(legend.grunion-field-label),
 .contact-form :where(label) { margin-bottom: 0.25em; font-weight: 700; }
 :where(.contact-form legend.grunion-field-label) { padding-inline: 0; }
@@ -198,6 +199,7 @@ export const JETPACK_EDITOR_CSS = `
 .jetpack-field.jetpack-field-checkbox .jetpack-field-option__checkbox { margin: 0 0.75rem 0 0; border-color: currentColor; opacity: 1; }
 .jetpack-field .jetpack-field-option { display: flex; align-items: center; justify-content: flex-start; margin: unset; }
 .jetpack-field .jetpack-field-option .wp-block { margin: unset; }
+.jetpack-field-option__label-wrapper { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
 :where(.jetpack-field .jetpack-field__input, .jetpack-field .jetpack-field__textarea) { padding: 16px; margin: 0; }
 :where(.jetpack-field .jetpack-field__textarea) {
 	border: var(--jetpack--contact-form--border, 1px solid #8c8f94);

@@ -102,6 +102,22 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		return false;
 	}
 
+	/** Whether the text of the label that wraps the control starts with a block element, so it never shares the control's line. */
+	public static function source_label_text_is_block( array $form, int $index ): bool {
+		$blocks = is_array( $form['readable_blocks'] ?? null ) ? $form['readable_blocks'] : array();
+		while ( array() !== $blocks ) {
+			$block = array_shift( $blocks );
+			if ( ! is_array( $block ) ) {
+				continue;
+			}
+			if ( ( $block['form_control_index'] ?? null ) === $index && is_string( $block['form_field']['label'] ?? null ) ) {
+				return 1 === preg_match( '/^\s*<(?:address|article|blockquote|div|dl|h[1-6]|ol|p|section|ul)\b/i', $block['form_field']['label'] );
+			}
+			$blocks = array_merge( $blocks, is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array() );
+		}
+		return false;
+	}
+
 	/**
 	 * Label margin properties whose every source rule selects the control's
 	 * parent wrapper by classes it carries: a row gap the producer resolved
