@@ -41,6 +41,16 @@ final class Static_Site_Importer_Product_Presentation {
 		'purchase-button'  => 'form.cart .single_add_to_cart_button',
 	);
 
+	/** Fill the source frame even when flex or grid alignment disables stretching. */
+	public static function gallery_width_reset(): array {
+		return self::artifact( array(
+			'layout:gallery-block' => self::layout_declarations( array(
+				'width'     => '100%',
+				'max-width' => 'none',
+			) ),
+		) );
+	}
+
 	/** Project only presentation, never source selectors or purchase behavior. */
 	public static function capture( array $entity ): array {
 		$rules       = array();

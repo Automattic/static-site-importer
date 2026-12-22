@@ -211,6 +211,7 @@
           "tests/smoke-product-summary-readability.php",
           "tests/smoke-product-field-binding-wording.php",
           "tests/smoke-product-field-presentation.php",
+          "tests/smoke-product-gallery-width.php",
           "tests/smoke-plan-content-loss-quality.php",
           "tests/smoke-dependency-created-route-adoption.php",
           "tests/form-fallback-contract-equivalence.php",
