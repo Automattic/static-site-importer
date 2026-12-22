@@ -589,7 +589,10 @@ else the log's last line) without what varies between identical runs:
 timestamps, sizes, line numbers and temporary directories. The step prints the
 signature and the inputs on stderr.
 
-The first failure exits 1 and Homeboy retries the step. When a later attempt
+The first failure exits 1 and Homeboy retries the step. A retry on the same
+capture imports with the failed attempt's importer release and transformer
+commit, not the newest ones: both release while a pass runs, and moving inputs
+would keep a deterministic failure from ever repeating. When a later attempt
 fails with the same error signature on identical inputs, the failure is
 deterministic. The step writes `failure.json`, prints
 `{ "imported": false, "failure": "<pass>-import-failure/failure.json", ... }`
