@@ -50,14 +50,13 @@ final class Static_Site_Importer_Product_Presentation {
 			) ),
 		) );
 
-		// Percentages resolve only against a definite frame. Keep intrinsic height
-		// otherwise, and let authored sizing win over these zero-specificity rules.
+		// Pass the frame height through Woo's wrappers for percentage-sized
+		// photos. Leave the image's own sizing and cropping to the theme.
 		$path  = ' > .woocommerce-product-gallery > .woocommerce-product-gallery__wrapper > .woocommerce-product-gallery__image:only-child > a';
 		$scope = '.' . $overlay['className'] . ':has(' . $path . ' > img.wp-post-image)';
 		$chain = ':is(.woocommerce-product-gallery,.woocommerce-product-gallery__wrapper,.woocommerce-product-gallery__image,.woocommerce-product-gallery__image > a)';
 
-		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}'
-			. ':where(.' . $overlay['className'] . $path . ' > img.wp-post-image){max-height:100%}';
+		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}';
 		return $overlay;
 	}
 

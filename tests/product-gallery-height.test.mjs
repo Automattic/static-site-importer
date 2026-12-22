@@ -31,19 +31,39 @@ test('a single Woo photo respects its frame without resizing other gallery conte
       * { box-sizing:border-box }
       .frame { width:682px; max-width:304px; border:1px solid; aspect-ratio:4/3; overflow:hidden }
       .frame img { width:100%; height:100%; object-fit:contain; padding:14px }
-      .woocommerce div.product div.images img { display:block; width:100%; height:auto }
+      /* Imported pages layer the store styles so authored image heights win. */
+      @layer woocommerce {
+        .woocommerce div.product div.images img { display:block; width:100%; height:auto }
+        .woocommerce .wp-block-woocommerce-product-image-gallery { position:relative; max-width:512px }
+      }
+      .crop, .padded { width:300px; overflow:hidden }
+      .crop { height:200px }
+      .padded { height:0; padding-bottom:75%; position:relative }
+      .padded img { position:absolute; inset:0; object-fit:cover; height:100% }
+      /* Also exercise the plain Woo rule when it wins the cascade. */
+      .woocommerce div.product .padded div.images img { height:auto }
       a { display:block }
-      .woocommerce .wp-block-woocommerce-product-image-gallery { max-width:512px }
       ${overlay.context_css ?? ''}
       ${overlay.css}
     </style><main class="woocommerce"><div class="product">
       <div class="frame">${gallery(slide)}</div>
       <div class="frame" style="aspect-ratio:auto">${gallery(slide)}</div>
       <div class="frame">${gallery(slide + slide)}</div>
+      <div class="crop">${gallery(slide)}</div>
+      <div style="width:300px">
+        <div class="padded">${gallery(slide)}</div>
+        <div class="padded" style="height:auto">${gallery(slide)}</div>
+      </div>
     </div></main>`);
     const sizes = await page.locator('.wp-post-image').evaluateAll(images =>
       images.map(image => [image.offsetWidth, image.offsetHeight, getComputedStyle(image).objectFit]));
-    assert.deepEqual(sizes, [[302, 226, 'contain'], ...Array(3).fill([302, 302, 'contain'])]);
+    assert.deepEqual(sizes, [
+      [302, 226, 'contain'],
+      ...Array(3).fill([302, 302, 'contain']),
+      [300, 300, 'fill'],
+      [300, 300, 'cover'],
+      [300, 300, 'cover'],
+    ]);
     assert.equal(await page.locator('.zoomImg').first().evaluate(image => image.offsetHeight), 900);
   } finally {
     await browser.close();
