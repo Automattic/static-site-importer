@@ -240,7 +240,7 @@ unset( $GLOBALS['ssi_identity_filters'] );
 foreach ( array(
 	'Café Lumen · Lakeside rooms' => 'cafe-lumen-lakeside-rooms',
 	'Café Lumen ｜ Lakeside rooms' => 'cafe-lumen-lakeside-rooms',
-	'Café 日本'                   => 'cafe-e6-97-a5-e6-9c-ac',
+	'Café 日本'                   => 'cafe-ri-ben',
 ) as $name => $expected ) {
 	$identity = Static_Site_Importer_Site_Identity::resolve( array( 'site_title' => $name ) );
 	$assert( $expected === $identity['slug'], 'unicode-punctuation-slug: ' . $name, $identity['slug'] );
@@ -262,6 +262,45 @@ foreach ( array(
 	$actual = Static_Site_Importer_Site_Identity::site_title_from_capture_title( $recorded, '<title>' . $document . '</title>' );
 	$assert( $expected === $actual, 'capture-title-brand: ' . $recorded . ' / ' . $document, $actual );
 }
+
+// Non-Latin names are spelled in Latin letters, never as escaped octets.
+foreach ( array(
+	'Маникюр'        => 'manikyur',
+	'Большая школа'  => 'bolshaya-shkola',
+	'Объект · Дом 2' => 'obyekt-dom-2',
+	'美甲沙龙'           => 'mei-jia-sha-long',
+	'Αθήνα'          => 'athena',
+) as $name => $expected ) {
+	$actual = Static_Site_Importer_Site_Identity::resolve( array( 'name' => (string) $name ) )['slug'];
+	$assert( $expected === $actual, 'romanized-slug: ' . $name, $actual );
+	$assert( $expected === Static_Site_Importer_Site_Identity::sanitize_slug( $actual ), 'romanized-slug-stable: ' . $name );
+}
+
+// A site imported before romanized slugs keeps its theme when imported again.
+$theme_root = sys_get_temp_dir() . '/ssi-identity-' . uniqid( '', true );
+mkdir( $theme_root );
+if ( ! function_exists( 'get_theme_root' ) ) {
+	function get_theme_root(): string {
+		return $GLOBALS['theme_root'];
+	}
+}
+if ( ! function_exists( 'trailingslashit' ) ) {
+	function trailingslashit( string $path ): string {
+		return rtrim( $path, '/' ) . '/';
+	}
+}
+$slug_for = static fn( array $context ): string => Static_Site_Importer_Site_Identity::resolve( $context, true )['slug'];
+$escaped  = 'd0-bc-d0-b0-d0-bd-d0-b8-d0-ba-d1-8e-d1-80';
+$assert( 'manikyur' === $slug_for( array( 'name' => 'маникюр' ) ), 'fresh-import-romanized' );
+mkdir( $theme_root . '/' . $escaped );
+$assert( 'manikyur' === $slug_for( array( 'name' => 'маникюр' ) ), 'unowned-escaped-theme-ignored' );
+file_put_contents( $theme_root . '/' . $escaped . '/' . Static_Site_Importer_Import_Destination::MANIFEST_FILE, json_encode( array( 'schema' => Static_Site_Importer_Import_Destination::MANIFEST_SCHEMA ) ) );
+$assert( $escaped === $slug_for( array( 'name' => 'маникюр' ) ), 'reimport-keeps-escaped-theme', $slug_for( array( 'name' => 'маникюр' ) ) );
+$assert( 'chosen' === $slug_for( array( 'name' => 'маникюр', 'slug' => 'chosen' ) ), 'explicit-slug-wins' );
+$assert( 'plain-name' === $slug_for( array( 'name' => 'Plain Name' ) ), 'latin-name-unaffected' );
+unlink( $theme_root . '/' . $escaped . '/' . Static_Site_Importer_Import_Destination::MANIFEST_FILE );
+rmdir( $theme_root . '/' . $escaped );
+rmdir( $theme_root );
 
 if ( empty( $failures ) ) {
 	echo 'OK: site identity smoke passed (' . (int) $assertions . " assertions)\n";
