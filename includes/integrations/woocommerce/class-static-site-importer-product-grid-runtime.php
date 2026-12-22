@@ -675,6 +675,44 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		}
 		wp_enqueue_style( $handle );
 		wp_add_inline_style( $handle, self::layout_css() );
+		if ( function_exists( 'is_product' ) && is_product() ) {
+			wp_register_script( $handle, false, array(), '1', array( 'in_footer' => true ) );
+			wp_add_inline_script( $handle, self::gallery_height_script() );
+			wp_enqueue_script( $handle );
+		}
+	}
+
+	/** Only pass frame height to an in-flow photo authored to fill it. */
+	public static function gallery_height_script(): string {
+		return <<<'JS'
+(function () {
+	const photos = document.querySelectorAll('.wp-block-woocommerce-product-image-gallery[class*="ssi-product-"] > .woocommerce-product-gallery > .woocommerce-product-gallery__wrapper > .woocommerce-product-gallery__image:only-child > a > img.wp-post-image');
+	if (!photos.length) return;
+
+	function fillsFrame(photo) {
+		const position = getComputedStyle(photo).position;
+		if (position === 'absolute' || position === 'fixed') return false;
+		if (photo.computedStyleMap) return String(photo.computedStyleMap().get('height')) === '100%';
+
+		// Without Typed OM, a hidden element exposes the computed percentage instead of used pixels.
+		const style = photo.getAttribute('style');
+		try {
+			photo.style.setProperty('display', 'none', 'important');
+			return getComputedStyle(photo).height === '100%';
+		} finally {
+			if (style === null) photo.removeAttribute('style');
+			else photo.setAttribute('style', style);
+		}
+	}
+
+	function update() {
+		photos.forEach(photo => photo.classList.toggle('ssi-frame-height', fillsFrame(photo)));
+	}
+	update();
+	window.addEventListener('load', update, { once: true });
+	window.addEventListener('resize', update);
+})();
+JS;
 	}
 
 	/**
