@@ -314,13 +314,17 @@ final class Static_Site_Importer_Woo_Plan {
 	}
 
 	/**
-	 * Whether a bound document carries none of its products' own names, so it
-	 * can render any other product without showing theirs.
+	 * Check for captured breadcrumb trails and literal product names.
 	 *
 	 * @param array<mixed> $state   Materialization state.
 	 * @param int[]        $members Page indexes served by the document.
 	 */
 	private static function is_product_neutral( array $state, array $members, string $markup ): bool {
+		// A captured trail can name the current product with a shorter label
+		// than its catalog title. Keep that document scoped to its owners.
+		if ( str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) ) {
+			return false;
+		}
 		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
 		foreach ( $members as $index ) {
 			$name = trim( (string) ( $state['ordered_pages'][ $index ]['product_data']['name'] ?? '' ) );
