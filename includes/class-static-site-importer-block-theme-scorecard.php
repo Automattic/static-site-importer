@@ -207,6 +207,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'shared_shell'         => self::shared_shell( $template_blocks, $parts, $json, $routes, $route_blocks, $context ),
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
+				'design_scale'         => self::design_scale( $json ),
 				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
@@ -907,6 +908,35 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/**
+	 * Measure the design system an owner chooses from in the editor: how many
+	 * palette colors and font sizes theme.json offers, and how many of them are
+	 * named by a CSS formula instead of words. The limits sit just past
+	 * developer-built block themes (at most 11 colors and 9 font sizes,
+	 * lab/import-loop/calibrate.mjs).
+	 *
+	 * @param array<string,mixed> $json Parsed theme.json.
+	 * @return array<string,mixed>
+	 */
+	private static function design_scale( array $json ): array {
+		$palette  = $json['settings']['color']['palette'] ?? array();
+		$sizes    = $json['settings']['typography']['fontSizes'] ?? array();
+		$formulas = count( array_filter( array_merge( $palette, $sizes ), static fn( $preset ): bool => (bool) preg_match( '/\b(?:var|calc)\(/i', (string) ( $preset['name'] ?? '' ) ) ) );
+		return self::check(
+			array(
+				'palette_count'      => count( $palette ),
+				'font_size_count'    => count( $sizes ),
+				'formula_name_count' => $formulas,
+			),
+			array(
+				'palette_count_max'      => 12,
+				'font_size_count_max'    => 10,
+				'formula_name_count_max' => 0,
+			),
+			count( $palette ) <= 12 && count( $sizes ) <= 10 && 0 === $formulas
+		);
+	}
+
+	/**
 	 * Count a block style object's color, border color and font values as
 	 * preset references or literals.
 	 *
@@ -1003,7 +1033,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		);
 	}
 
-	/** Measure proportionate assets. */
+	/**
+	 * Measure proportionate assets. The functions.php limit sits just past
+	 * developer-built block themes (at most 6.4 KB, lab/import-loop/calibrate.mjs).
+	 */
 	private static function proportionate_assets( string $theme_dir, array $context ): array {
 		$css       = self::files( $theme_dir, 'css' );
 		$bytes     = array_sum( array_map( 'strlen', $css ) );
@@ -1021,9 +1054,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			array(
 				'css_ratio_max'           => 3,
 				'css_file_count_max'      => 20,
-				'functions_php_bytes_max' => 65536,
+				'functions_php_bytes_max' => 8192,
 			),
-			null === $ratio ? null : $ratio <= 3 && count( $css ) <= 20 && $functions <= 65536
+			null === $ratio ? null : $ratio <= 3 && count( $css ) <= 20 && $functions <= 8192
 		);
 	}
 

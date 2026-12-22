@@ -35,6 +35,8 @@ test('scorecard findings are blockers except the provisional, noisy checks', () 
   assert.equal(severityOf('theme_scorecard_content_quality'), 'advisory');
   assert.equal(severityOf('theme_scorecard_proportionate_assets'), 'advisory');
   assert.equal(severityOf('theme_scorecard_class_naming'), 'advisory');
+  assert.equal(severityOf('theme_scorecard_design_scale'), 'advisory');
+  assert.equal(severityOf('theme_scorecard_design_tokens'), 'blocker');
 });
 
 test('a report without scorecard findings reports none', () => {

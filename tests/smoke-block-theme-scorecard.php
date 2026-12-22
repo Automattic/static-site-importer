@@ -225,6 +225,33 @@ try {
 		$naming = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', array( array( 'route' => '/', 'post_content' => '<!-- wp:paragraph {"className":"' . $class_name . '"} --><p class="' . $class_name . '">Hi</p><!-- /wp:paragraph -->' ) ), $context )['checks']['class_naming'];
 		scorecard_assert( $status === $naming['status'] && $engine === $naming['measured']['engine_class_tokens'] && $opaque === $naming['measured']['opaque_class_tokens'] && $namespaced === $naming['measured']['theme_namespaced_tokens'], $name . ': class naming ' . json_encode( $naming['measured'] ) );
 	}
+	// A design system a person can choose from: few colors and sizes, each with
+	// a readable name. A theme at the limits passes; one past any of them fails.
+	$scale_theme = $root . '/scale'; mkdir( $scale_theme . '/templates', 0777, true ); mkdir( $scale_theme . '/parts' );
+	foreach ( array( 'style.css', 'screenshot.png', 'templates/index.html', 'parts/header.html', 'parts/footer.html' ) as $file ) { copy( $root . '/good/' . $file, $scale_theme . '/' . $file ); }
+	$scale_json = json_decode( file_get_contents( $root . '/good/theme.json' ), true );
+	foreach ( array(
+		'at the limits'      => array( 12, 10, 'Accent (Hover)', 'pass', 0 ),
+		'too many colors'    => array( 13, 10, 'Accent', 'fail', 0 ),
+		'too many sizes'     => array( 12, 11, 'Accent', 'fail', 0 ),
+		'a formula for name' => array( 12, 10, 'Gray Shade (RGB(FROM VAR(--WP--PRESET--COLOR--ACCENT-2) CALC(R - 3) G B))', 'fail', 1 ),
+	) as $name => list( $colors, $sizes, $label, $status, $formula_names ) ) {
+		$scale_json['settings']['color']['palette'] = $scale_json['settings']['typography']['fontSizes'] = array();
+		for ( $i = 0; $i < $colors; ++$i ) { $scale_json['settings']['color']['palette'][] = array( 'slug' => 'color-' . $i, 'name' => 0 === $i ? $label : 'Color ' . $i, 'color' => '#0000' . sprintf( '%02d', $i ) ); }
+		for ( $i = 0; $i < $sizes; ++$i ) { $scale_json['settings']['typography']['fontSizes'][] = array( 'slug' => 'size-' . $i, 'name' => 'Size ' . $i, 'size' => ( 12 + $i ) . 'px' ); }
+		file_put_contents( $scale_theme . '/theme.json', json_encode( $scale_json ) );
+		$checks = Static_Site_Importer_Block_Theme_Scorecard::measure( $scale_theme, $routes, $context )['checks'];
+		scorecard_assert( $status === $checks['design_scale']['status'] && array( 'palette_count' => $colors, 'font_size_count' => $sizes, 'formula_name_count' => $formula_names ) === $checks['design_scale']['measured'], $name . ': design scale ' . json_encode( $checks['design_scale'] ) );
+		scorecard_assert( 'pass' === $checks['design_tokens']['status'], $name . ': preset use is a separate check' );
+	}
+	$report = Static_Site_Importer_Import_Report::from_array( array( 'materialization_receipt' => array( 'theme' => array( 'dir' => $scale_theme ), 'scorecard_context' => $context ) ) );
+	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
+	scorecard_assert( array( 'design_scale' ) === $report['compact_summary']['block_theme_scorecard']['failing_checks'] && empty( $report['quality']['fail_import'] ) && empty( $report['import_validation_result']['fail_import'] ), 'A design scale past its limits is reported and never fails an import' );
+	foreach ( array( 8192 => 'pass', 8193 => 'fail' ) as $bytes => $status ) {
+		file_put_contents( $scale_theme . '/functions.php', str_pad( '<?php ', $bytes, '/' ) );
+		$assets = Static_Site_Importer_Block_Theme_Scorecard::measure( $scale_theme, $routes, $context )['checks']['proportionate_assets'];
+		scorecard_assert( $status === $assets['status'] && $bytes === $assets['measured']['functions_php_bytes'], 'functions.php limit at ' . $bytes . ' bytes: ' . json_encode( $assets ) );
+	}
 	// A renamed engine class is still an engine class: the plan's rename map
 	// decides, so an authored class sharing the namespace stays clean.
 	$renamed_theme = $root . '/renamed'; mkdir( $renamed_theme . '/templates', 0777, true ); mkdir( $renamed_theme . '/parts' );
