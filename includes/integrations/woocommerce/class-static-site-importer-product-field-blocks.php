@@ -94,10 +94,9 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * them without a render-time rewrite.
 	 */
 	private static function gallery_block( array $node, array $gallery, ?array &$presentations ): array {
-		$geometry = Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
-		$capture  = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery + $geometry ) );
-		$block    = self::field( $node, 'image' );
-		$attrs    = $block['attrs'];
+		$capture = Static_Site_Importer_Product_Presentation::capture_gallery( $node, $gallery );
+		$block   = self::field( $node, 'image' );
+		$attrs   = $block['attrs'];
 		if ( $capture ) {
 			$presentations[] = $capture;
 		}
