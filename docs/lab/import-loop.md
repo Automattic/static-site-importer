@@ -406,7 +406,7 @@ finding takes the `reopen` path.
 | --- | --- |
 | No configured owner or no faithful acceptance cells | `wait` |
 | Record is `awaiting_release` | `wait` (`awaiting release`) |
-| Product measurement blocked by a tools finding | `wait` |
+| The finding's own check could not measure one of its cells | `wait` |
 | Linked PR already refuted at the same head and measured bases (and, in the tools lane, the same tools commit) | `wait`; neither triage nor confirm remeasures it |
 | Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
 | Linked PR not refuted | `confirm_existing` |
@@ -1086,8 +1086,8 @@ reports its `baseline` directory per site.
 A check that cannot measure records its reason as a finding with `measured: false`,
 `owner_repo: static-site-importer` and `owner_path: lab/import-loop`. Triage
 routes these findings to local tools Cooks scoped to `lab/import-loop/`, with
-no product design rounds or accepted exceptions. Product Cooks wait because
-their gate cannot prove a fix against incomplete measurements. The loop still
+no product design rounds or accepted exceptions. Product Cooks run beside them,
+except for a finding whose own check could not measure its cells. The loop still
 stops after unchanged passes, but confirmed tools heads, merges and newly
 measured findings count as progress. A check that does not apply emits no finding; it records
 `{ check, status: "not_applicable", reason: { pages: 1 } }` (or another
