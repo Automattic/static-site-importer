@@ -70,6 +70,16 @@ selector/path/hash provenance, parent/order relation, a per-property base
 value, and property-scoped media patches. Then the existing graph and target
 map can project it without site-specific CSS.
 
+## Item sizing of a replaced wrapper
+
+A form with copy beside its controls stays a page group, and the provider form
+replaces only the wrapper around the controls. When that wrapper is an item of
+a flex or grid row, the provider container takes the wrapper's item sizing, and
+the wrapper's own copy inside the provider form is released so a percentage
+applies once. The same rule holds one level down: a growing text control's
+percentage width is its share of the source row, so the provider field wrapper
+takes it and the control fills that wrapper.
+
 ## Provider presentation destinations
 
 The source presentation graph describes controls and labels independently of the

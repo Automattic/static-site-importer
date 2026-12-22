@@ -362,6 +362,47 @@ final class Static_Site_Importer_Form_Presentation {
 	}
 
 	/**
+	 * The item facts of a provider form that replaces one wrapper inside the
+	 * source form: that wrapper's own, since the provider container is the
+	 * item of the source row now.
+	 *
+	 * @param array<string,mixed> $graph Producer layout graph.
+	 * @param array<string,mixed> $slot  Replaced wrapper's layout node.
+	 * @param string              $hook  Selector suffix of the wrapper inside the provider form.
+	 * @return array{nodes:array<int,array<string,mixed>>,variants:array<int,array<string,mixed>>}
+	 */
+	public static function slot_item_layout_graph( array $graph, array $slot, string $hook ): array {
+		// Size limits are element presentation, not layout, in the producer graph.
+		$limits   = array_flip( array( 'min_width', 'max_width' ) );
+		$variants = array();
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( $slot['id'] === $variant['node'] ) {
+				$variants[] = array( 'node' => 'form' ) + $variant;
+			}
+		}
+		foreach ( $slot['presentation']['variants'] ?? array() as $variant ) {
+			$patch = array_intersect_key( $variant['styles'] ?? array(), $limits );
+			if ( array() !== $patch ) {
+				$variants[] = array(
+					'node'         => 'form',
+					'condition'    => $variant['condition'] ?? null,
+					'layout_patch' => $patch,
+				);
+			}
+		}
+		return array(
+			'nodes'    => array(
+				array(
+					'id'     => 'form',
+					'layout' => $slot['layout'] + array_intersect_key( $slot['presentation']['styles'] ?? array(), $limits ),
+					'box'    => $hook,
+				),
+			),
+			'variants' => $variants,
+		);
+	}
+
+	/**
 	 * Whether a margin fact was captured through a sibling-combinator rule.
 	 *
 	 * A sibling-stacking utility (Tailwind's `space-y-*`) is authored as
