@@ -102,8 +102,38 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		return false;
 	}
 
-	/** Whether the text of the label that wraps the control starts with a block element, so it never shares the control's line. */
-	public static function source_label_text_is_block( array $form, int $index ): bool {
+	/**
+	 * How the text of the label that wraps the control sits beside it: `block`
+	 * below the control, `inline-block` as one box on its line when it fits, or
+	 * `inline`. The elements the text starts in decide: by the display the
+	 * producer states on them, else by their tag.
+	 */
+	public static function source_label_text_display( array $form, int $index ): string {
+		$tags = new WP_HTML_Tag_Processor( self::source_label_markup( $form, $index ) );
+		while ( $tags->next_token() ) {
+			if ( '#text' === $tags->get_token_type() && '' !== trim( $tags->get_modifiable_text() ) ) {
+				break;
+			}
+			if ( '#tag' !== $tags->get_token_type() || $tags->is_tag_closer() ) {
+				continue;
+			}
+			$style   = $tags->get_attribute( 'style' );
+			$display = is_string( $style ) && preg_match_all( '/(?:^|;)\s*display\s*:\s*([a-z-]+)/i', $style, $matches ) ? strtolower( (string) end( $matches[1] ) ) : '';
+			if ( in_array( $display, array( 'block', 'flex', 'flow-root', 'grid', 'list-item', 'table' ), true ) ) {
+				return 'block';
+			}
+			if ( in_array( $display, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true ) ) {
+				return 'inline-block';
+			}
+			if ( '' === $display && in_array( $tags->get_tag(), array( 'ADDRESS', 'ARTICLE', 'BLOCKQUOTE', 'DIV', 'DL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'OL', 'P', 'SECTION', 'UL' ), true ) ) {
+				return 'block';
+			}
+		}
+		return 'inline';
+	}
+
+	/** The source markup of the label text the producer reports for a control's field block. */
+	private static function source_label_markup( array $form, int $index ): string {
 		$blocks = is_array( $form['readable_blocks'] ?? null ) ? $form['readable_blocks'] : array();
 		while ( array() !== $blocks ) {
 			$block = array_shift( $blocks );
@@ -111,11 +141,11 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 				continue;
 			}
 			if ( ( $block['form_control_index'] ?? null ) === $index && is_string( $block['form_field']['label'] ?? null ) ) {
-				return 1 === preg_match( '/^\s*<(?:address|article|blockquote|div|dl|h[1-6]|ol|p|section|ul)\b/i', $block['form_field']['label'] );
+				return $block['form_field']['label'];
 			}
 			$blocks = array_merge( $blocks, is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array() );
 		}
-		return false;
+		return '';
 	}
 
 	/**

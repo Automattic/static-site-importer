@@ -172,6 +172,30 @@ namespace {
 				. '<button type="submit">Send</button></form>',
 			'<div style="max-width:600px">',
 		),
+		// The same, where the caption is a block by its own rule rather than its tag.
+		'block_consent_span' => array(
+			$consent . '.fields .caption{display:block}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <span class="caption">By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// A caption that is one inline box drops below the checkbox when it is too wide.
+		'inline_block_consent_span' => array(
+			$consent . '.fields .caption{display:inline-block}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <span class="caption">By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// The same caption stays on the checkbox's line when it fits.
+		'short_inline_block_consent' => array(
+			$consent . '.fields .caption{display:inline-block}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <span class="caption">I agree to updates.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
 		// A centered flex column parent: the provider container holds the form
 		// box's old slot now, so it must carry the form's own parent-referencing
 		// item sizing or a `width:100%` card collapses to its content width.

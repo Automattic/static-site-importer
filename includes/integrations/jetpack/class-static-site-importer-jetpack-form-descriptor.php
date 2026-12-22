@@ -122,9 +122,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 
 	/**
 	 * @param array<int,string> $row_carried_label_margins Label margin properties the rebuilt source row already supplies.
-	 * @param bool              $block_caption             Whether the source label's text is a block of its own.
+	 * @param string            $caption_display           How a wrapping source label's text sits beside its control: `inline`, `inline-block` or `block`.
 	 */
-	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), bool $block_caption = false ): array {
+	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline' ): array {
 		$control_class      = isset( $roles['control'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) : '';
 		$label_class        = isset( $roles['label'] ) || isset( $roles['required_marker'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' ) : '';
 		$phone_destinations = array();
@@ -403,8 +403,8 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'priority'   => 'important',
 				);
 			}
-			if ( $choice_box && $wrapping_label && ! $block_caption ) {
-				// The source text flows inline after the checkbox its label wraps.
+			if ( $choice_box && $wrapping_label && 'block' !== $caption_display ) {
+				// The source text shares the line of the checkbox its label wraps.
 				// The provider puts that text in a block `<label>` of its own, which
 				// a choice box that is not a flex or grid container breaks onto the
 				// next line. A flex or grid box blockifies its items either way.
@@ -413,7 +413,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'role'       => 'label',
 					'selector'   => '.' . $scope . ' .' . $label_class . ' > label',
 					'properties' => array(),
-					'resets'     => array( 'display' => 'inline' ),
+					'resets'     => array( 'display' => $caption_display ),
 				);
 			}
 			if ( $choice_box ) {
