@@ -32,11 +32,13 @@ test('an empty editor canvas is a mismatch', () => {
 });
 
 test('template parts count as rendered only once each has blocks', () => {
-  const blocks = { a: { innerBlocks: [{}] }, b: { innerBlocks: [] } };
-  globalThis.window = { wp: { data: { select: () => ({ getBlocksByName: () => ['a', 'b'], getBlock: (id) => blocks[id] }) } } };
+  // As core/block-editor answers: a part's blocks are controlled, so getBlock
+  // never lists them.
+  const order = { a: ['1'], b: [] };
+  globalThis.window = { wp: { data: { select: () => ({ getBlocksByName: () => ['a', 'b'], getBlock: () => ({ innerBlocks: [] }), getBlockOrder: (id) => order[id] }) } } };
   try {
     assert.equal(templatePartsRendered(), false);
-    blocks.b.innerBlocks.push({});
+    order.b.push('2');
     assert.equal(templatePartsRendered(), true);
   } finally { delete globalThis.window; }
 });
