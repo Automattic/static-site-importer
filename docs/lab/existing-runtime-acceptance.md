@@ -333,7 +333,7 @@ This exercises aggregate/stage/scope/hash/persistence predicates, a neutral real
 Chromium health/fatal fixture and an explicitly unproven public-API seam fixture.
 The seam fixture has no comparison/scoring implementation. It cannot validate
 DLA fidelity or real WordPress editing. A validated DLA runtime, real WordPress
-endpoint and retained Crosby were not supplied for this attempt. Capture/candidate
+endpoint and retained site capture were not supplied for this attempt. Capture/candidate
 geometry, live-origin immutability and successful/failed real Gutenberg text/image
 roundtrips must be observed with those supplied inputs; absence stays pending.
 Homeboy owns the authoritative `npm test` gate after harvest.
