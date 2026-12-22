@@ -39,6 +39,12 @@ $hidden_label = Static_Site_Importer_Product_Field_Blocks::bind_document( $parag
 $assert( str_contains( $hidden_label, 'woocommerce/product-price' ) && ! str_contains( $hidden_label, 'Now:' ), 'Hidden price wording is not a visible prefix' );
 $unmatched = $paragraph( 'Save 2 on $27.99' );
 $assert( $unmatched === Static_Site_Importer_Product_Field_Blocks::bind_document( $unmatched, array( 'price' => '27.99' ) ), 'Multiple numeric values are not a price' );
+foreach ( array( 'This laser engraved hat features fluttering butterflies and over 150 iridescent rhinestones.', 'Over 150 iridescent rhinestones', 'A $150 deposit holds your place until the hat is finished and ready to ship.' ) as $prose ) {
+	$assert( $paragraph( $prose ) === Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $prose ), array( 'price' => '150.00' ) ), 'Prose holding the price figure is not a price: ' . $prose );
+}
+foreach ( array( '150', '$150', 'Fra 150 kr', 'Price: from $150 USD' ) as $figure ) {
+	$assert( str_contains( Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $figure ), array( 'price' => '150.00' ) ), 'woocommerce/product-price' ), 'A price label stays a price: ' . $figure );
+}
 $existing = '<!-- wp:woocommerce/product-image-gallery /-->' . $group( 'gallery-lightbox-wrapper', '<!-- wp:image --><figure><img src="/other.jpg" /></figure><!-- /wp:image -->' );
 $assert( $existing === Static_Site_Importer_Product_Field_Blocks::bind_document( $existing, array( 'images' => array( array( 'src' => '/product.jpg' ) ) ) ), 'Unrelated lightbox photos survive' );
 echo "PASS product field binding\n";

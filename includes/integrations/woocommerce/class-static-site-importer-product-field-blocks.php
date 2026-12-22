@@ -262,6 +262,20 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return trim( preg_replace( '/\s+/u', ' ', html_entity_decode( strip_tags( $value ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
 
+	/**
+	 * Whether a text is the product's price: the amount, its currency and at
+	 * most a short label ("from $3.50"). A sentence that happens to hold the
+	 * same number ("over 150 rhinestones" on a 150.00 product) is prose.
+	 */
+	private static function shows_price( string $text, string $price ): bool {
+		if ( '' === $price || ! preg_match( '/^([^\d]*?)(\d+(?:[,.]\d+)*)([^\d]*)$/u', $text, $match ) || (float) str_replace( ',', '', $match[2] ) !== (float) $price ) {
+			return false;
+		}
+		$currency = '(?:\p{Sc}|\b[A-Z]{3}\b)';
+		$marked   = preg_match( '/' . $currency . '\s*$/u', $match[1] ) || preg_match( '/^\s*' . $currency . '/u', $match[3] );
+		return preg_match_all( '/\p{L}+/u', $match[1] . ' ' . $match[3] ) <= ( $marked ? 6 : 2 );
+	}
+
 	/** Exact resource aliases from the producer plan and its attachment projection. */
 	public static function image_identities( array $state ): array {
 		$aliases     = array();
@@ -588,7 +602,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			if ( in_array( $node['blockName'], array( 'core/paragraph', 'core/heading' ), true ) ) {
 				foreach ( array( 'price', 'regular_price', 'sale_price' ) as $key ) {
 					$price = (string) ( $product[ $key ] ?? '' );
-					if ( '' !== $price && preg_match( '/^[^\d]*?([\d]+(?:[,.][\d]+)*)[^\d]*$/u', $text, $match ) && (float) str_replace( ',', '', $match[1] ) === (float) $price ) {
+					if ( self::shows_price( $text, $price ) ) {
 						$role = 'price';
 					}
 				}
