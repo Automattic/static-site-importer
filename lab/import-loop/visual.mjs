@@ -35,6 +35,24 @@ export function frozenCells(reference, url) {
   if (!entries.length && !scoped.length) return null;
   return new Set([...entries, ...scoped].map(([route, viewport]) => `${frozenKey(route, url)}@${viewport}`));
 }
+// Compare's reason for a source cell without exactly one frozen observation.
+export const SOURCE_UNOBSERVED = /\bSource observation missing or ambiguous\b/;
+// The profiles compare reports unobserved at one route and width that the
+// reference holds no entry for: the capture lost that device document (its
+// receipt's `route_profile_uncaptured` diagnostic says why). A profile with an
+// entry, or a pending item naming no profile, stays unexplained.
+function unfrozenProfiles(reference, diagnostics, pending, route, width, url) {
+  const entries = reference?.entries || [];
+  if (!entries.length) return [];
+  const key = frozenKey(route, url);
+  const held = entries.filter(e => e?.route && e.viewport === width && frozenKey(e.route, url) === key);
+  const lost = pending.filter(p => p.profile && SOURCE_UNOBSERVED.test(String(p.reason || ''))
+    && !held.some(e => (e.profile ?? p.profile) === p.profile && (e.state ?? p.state) === p.state));
+  return [...new Set(lost.map(p => p.profile))].map(profile => {
+    const why = diagnostics.find(d => d.code === 'route_profile_uncaptured' && d.profile === profile && d.url && frozenKey(d.url, url) === key);
+    return { profile, capture_reason: why?.reason ?? null };
+  });
+}
 export function visualCells(capture, routes, parity, url) {
   // A capture without a frozen reference (deferred and never frozen) measured
   // no cell: each stays a blocker cell marked reference_missing.
@@ -42,6 +60,8 @@ export function visualCells(capture, routes, parity, url) {
   const reference = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
   const sampled = reference?.scope?.referenceSample === undefined ? null : new Set((reference.entries || []).map(e => e.route));
   const frozen = frozenCells(reference, url);
+  const receipt = path.join(capture, 'capture-receipt.json');
+  const diagnostics = (fs.existsSync(receipt) && JSON.parse(fs.readFileSync(receipt, 'utf8')).discoveryDiagnostics) || [];
   const cells = [], unsampled = [];
   for (const route of routes) for (const width of WIDTHS) {
     const sameRoute = item => new URL(item.route, url).pathname === route;
@@ -55,6 +75,8 @@ export function visualCells(capture, routes, parity, url) {
     // capture held the page but froze no observation of it) gives compare
     // nothing to score: the cell records that structural reason.
     if (frozen && !scores.length && !pending.length && !frozen.has(`${frozenKey(route, url)}@${width}`)) cell.reference_unscoped = true;
+    const unfrozen = unfrozenProfiles(reference, diagnostics, pending, route, width, url);
+    if (unfrozen.length) cell.unfrozen_profiles = unfrozen;
     if (sampled && !sampled.has(route) && !scores.length && !pending.length) unsampled.push(cell);
     else cells.push(cell);
   }

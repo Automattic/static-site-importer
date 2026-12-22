@@ -21,7 +21,7 @@ import { readCaptureHtml } from './capture-includes.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
-import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
@@ -175,7 +175,6 @@ const findReport = (dir) => {
 };
 
 // Pending reasons that name the source side compare could not prove.
-const SOURCE_UNOBSERVED = /\bSource observation missing or ambiguous\b/;
 const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
@@ -231,10 +230,19 @@ export const parityCellReports = (cell) => {
   // loaded server) proves no parity and does not prove a page was omitted.
   const missing = pendingReasons(cell, /\bHTTP 404\b/);
   if (missing.length) return [{ measured: false, subject: 'observation_404', evidence: { route: cell.route, reasons: missing } }];
-  // A cell whose source side was never frozen (the capture's reference holds
-  // no single observation for it) is unmeasured on the source; the
-  // materializer cannot prove a cell against nothing.
-  const unobservedReasons = pendingReasons(cell, SOURCE_UNOBSERVED);
+  // A device profile the reference holds no entry for (visual.mjs
+  // unfrozenProfiles) is a measurement: the capture lost that profile's
+  // document, so compare has no source to score it against. That is the
+  // capture's finding, counted under visual_parity's measurement (#4083).
+  const lost = cell.unfrozen_profiles || [];
+  const unfrozen = lost.length ? {
+    stage: 'capture', check: 'capture_profile_unfrozen', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'profile_unfrozen',
+    evidence: { route: cell.route, profiles: lost },
+  } : null;
+  // Any other unobserved source (an ambiguous observation, or one the
+  // reference does hold) is unmeasured; the materializer cannot prove a cell
+  // against nothing.
+  const unobservedReasons = pendingReasons({ pending: (cell.pending || []).filter((p) => !lost.some(({ profile }) => profile === p.profile)) }, SOURCE_UNOBSERVED);
   const unobserved = unobservedReasons.length ? { measured: false, subject: 'source_unobserved', evidence: { route: cell.route, reasons: unobservedReasons } } : null;
   // A source replay compare could not make ready (images or fonts pending,
   // motion disagreeing with the capture, a reference over its budget) is a
@@ -246,7 +254,7 @@ export const parityCellReports = (cell) => {
     stage: 'capture', check: 'capture_source_unready', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'source_unready',
     evidence: { route: cell.route, profiles: [...new Set((cell.pending || []).filter((p) => SOURCE_UNREADY.test(String(p.reason || ''))).map((p) => p.profile ?? null))], reasons: unreadyReasons },
   } : null;
-  const source = [unobserved, unready].filter(Boolean);
+  const source = [unfrozen, unobserved, unready].filter(Boolean);
   if (!classes.size && source.length) return source;
   // A cell the frozen reference never froze (the capture held the route but
   // its reference scope has no cell for it at this width) is a measurement:
