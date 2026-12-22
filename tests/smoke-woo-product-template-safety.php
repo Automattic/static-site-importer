@@ -71,7 +71,7 @@ HTML;
 	}
 }
 
-$trail   = '<!-- wp:breadcrumbs {"metadata":{"blocksEngineBreadcrumbTrail":[{"label":"North","route":null}],"blocksEngineCommerceBreadcrumb":true}} /-->';
+$trail   = '<!-- wp:breadcrumbs {"metadata":{"blocksEngineBreadcrumbTrail":[{"label":"Shop","route":"/#catalog"},{"label":"North","route":null}],"blocksEngineCommerceBreadcrumb":true}} /-->';
 $title   = '<!-- wp:post-title /-->';
 $cart    = '<!-- wp:woocommerce/add-to-cart-form /-->';
 $gallery = '<!-- wp:woocommerce/product-image-gallery /-->';
@@ -91,10 +91,10 @@ $cases   = array(
 $cases['different']    = $cases['grid'];
 $cases['different'][1] = str_replace( 'columns', 'stacked', $cases['grid'][1] );
 $cases['styled']       = array( $cases['bound'][0], str_replace( $title, '<!-- wp:post-title {"className":"special"} /-->', $cases['bound'][1] ) );
-$cases['no-category'] = $cases['grid'];
-$cases['linked']      = array_map( static fn( $html ) => str_replace( '<p>', '<p><a href="/shop/winter">Winter</a>', $html ), $cases['grid'] );
-$cases['partial']     = $cases['linked'];
-$cases['future-tags'] = array( $trail . $grid . $end, str_replace( 'North', 'South', $trail ) . $grid . $end );
+$cases['linked'] = array_map( static fn( $html ) => str_replace( '<p>', '<p><a href="/shop/winter">Winter</a>', $html ), $cases['grid'] );
+$cases['plain']  = array( $trail . $grid . $end, str_replace( 'North', 'South', $trail ) . $grid . $end );
+$terms           = '<!-- wp:post-terms {"term":"product_cat"} /--><!-- wp:post-terms {"term":"product_tag"} /-->';
+$cases['terms']  = array_map( static fn( $html ) => $html . $terms, $cases['plain'] );
 foreach ( $cases['grid'] as $index => $document ) {
 	$marker  = 0 === $index ? 'aaaaaaaaaaaa' : 'bbbbbbbbbbbb';
 	$wrapped = '<!-- wp:group {"className":"photo","style":{"@mobile":{"layout":{"columnSpan":2}}}} --><div class="wp-block-group photo">'
@@ -128,15 +128,9 @@ foreach ( $cases as $case => $documents ) {
 			$page = array(
 				'source_path'     => "item-$index",
 				'post_type'       => 'product',
-				'product_data'    => array( 'name' => "Scarf $index", 'categories' => 'no-category' === $case ? array() : array( 'Winter' ) ),
+				'product_data'    => array( 'name' => "Scarf $index", 'categories' => array( 'Winter', 'Sale' ), 'tags' => array( 'Woven' ) ),
 				'served_template' => $file,
 			);
-			if ( in_array( $case, array( 'linked', 'no-category' ), true ) ) {
-				$page['product_data']['tags'] = array( 'Woven' );
-			}
-			if ( 'partial' === $case ) {
-				$page['product_data']['categories'][] = 'Sale';
-			}
 			$state['ordered_pages'][] = $page;
 			file_put_contents( "$dir/$file", Static_Site_Importer_Woo_Plan::bind_document( $document, 'product', $state, $page ) );
 		}
@@ -146,22 +140,29 @@ foreach ( $cases as $case => $documents ) {
 		$default = "$dir/templates/single-product.html";
 		$markup  = is_file( $default ) ? file_get_contents( $default ) : '';
 		$second  = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][1] );
-		if ( 'wrapped' === $case && ( ! str_contains( $markup, '"columnSpan":2' ) || ! str_contains( $markup, 'wp-block-group photo' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) || preg_match( '/aaaaaaaaaaaa|bbbbbbbbbbbb/', $markup ) || ! str_contains( $second, 'product_cat' ) || ! str_contains( $second, 'bbbbbbbbbbbb' ) ) ) {
-			$failures[] = 'Keep gallery placement and live terms without sharing a product presentation.';
+		if ( 'wrapped' === $case && ( ! str_contains( $markup, '"columnSpan":2' ) || ! str_contains( $markup, 'wp-block-group photo' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) || preg_match( '/aaaaaaaaaaaa|bbbbbbbbbbbb/', $markup ) || ! str_contains( $second, 'bbbbbbbbbbbb' ) ) ) {
+			$failures[] = 'Keep gallery placement without sharing a product presentation.';
 		}
 		if ( 'reset' === $case && ! str_contains( $markup, $reset ) ) {
 			$failures[] = 'A shared gallery needs the provider width reset.';
 		}
-		if ( in_array( $case, array( 'direct-style', 'wrapped-style' ), true ) && ( ! str_contains( $second, 'product_cat' ) || ! str_contains( $second, '"align":"wide"' ) || '' !== $markup ) ) {
-			$failures[] = "$case should keep its terms and alignment on the product only.";
+		if ( in_array( $case, array( 'direct-style', 'wrapped-style' ), true ) && ( ! str_contains( $second, '"align":"wide"' ) || '' !== $markup ) ) {
+			$failures[] = "$case should keep its alignment on the product only.";
 		}
 		if ( 'pinned' === $case && '' !== $markup ) {
 			$failures[] = 'A gallery with a fixed product must not supply the default.';
 		}
-		if ( 'future-tags' === $case && ( ! str_contains( $markup, 'product_tag' ) || $second !== $markup ) ) {
-			$failures[] = 'A shared template must show tags added after import.';
+		if ( 'terms' === $case ) {
+			if ( ! str_ends_with( $markup, $terms ) || $second !== $markup ) {
+				$failures[] = 'Existing live category and tag blocks must survive sharing.';
+			}
+		} elseif ( str_contains( $markup . $second, 'wp:post-terms' ) ) {
+			$failures[] = "$case added public links for catalog data.";
 		}
-		if ( 'bound' === $case && ( ! str_contains( $markup, $cart ) || $second !== $markup ) ) {
+		if ( 'linked' === $case && ( $documents[1] !== $second || str_contains( $markup, '/shop/winter' ) ) ) {
+			$failures[] = 'Keep the source archive link and breadcrumb only on the captured product.';
+		}
+		if ( in_array( $case, array( 'bound', 'plain' ), true ) && ( ! str_contains( $markup, $cart ) || $second !== $markup ) ) {
 			$failures[] = 'Fully bound products with different breadcrumb labels should share.';
 		}
 		if ( 'subset' === $case && ( ! str_contains( $markup, '/help' ) || ! str_contains( $second, '/south' ) ) ) {
@@ -172,12 +173,6 @@ foreach ( $cases as $case => $documents ) {
 		}
 		if ( 'different' === $case && '' !== $markup ) {
 			$failures[] = 'Conflicting gallery layouts must not supply a default.';
-		}
-		if ( in_array( $case, array( 'linked', 'no-category' ), true ) && ( str_contains( $second, 'product_cat' ) || ! str_contains( $second, 'product_tag' ) ) ) {
-			$failures[] = "$case must keep tag links without adding a category.";
-		}
-		if ( 'partial' === $case && ! str_contains( $second, 'product_cat' ) ) {
-			$failures[] = 'One existing category link must not suppress other categories.';
 		}
 		if ( 'grid' === $case ) {
 			if ( ! str_contains( $markup, '"slug":"header"' ) || ! str_contains( $markup, '"slug":"footer"' ) ) {
@@ -191,8 +186,8 @@ foreach ( $cases as $case => $documents ) {
 			if ( ! str_contains( $markup, 'wp-block-group columns' ) || ! str_contains( $markup, $gallery ) || ! str_contains( $markup, $cart ) || ! str_contains( $markup, 'woocommerce/product-price' ) || preg_match( '/North|South|Wool|Linen/', $markup ) ) {
 				$failures[] = 'The default must keep the shared grid and use live fields only.';
 			}
-			if ( ! str_contains( $second, 'Linen' ) || ! str_contains( $second, 'product_cat' ) || ! str_contains( $markup, 'product_cat' ) ) {
-				$failures[] = 'Both the captured and new product need live category links.';
+			if ( $documents[1] !== $second ) {
+				$failures[] = 'Keep the original breadcrumb, destination and details.';
 			}
 		}
 	} finally {

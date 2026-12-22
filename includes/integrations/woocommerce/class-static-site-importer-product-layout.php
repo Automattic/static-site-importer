@@ -8,8 +8,6 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Static_Site_Importer_Product_Layout {
-	private const TERMS = '<!-- wp:post-terms {"term":"product_cat"} /--><!-- wp:post-terms {"term":"product_tag"} /-->';
-
 	/** Captured breadcrumb labels resolve by route. Only the remaining document is shared. */
 	public static function without_trail( string $markup ): string {
 		return preg_replace_callback(
@@ -24,37 +22,6 @@ final class Static_Site_Importer_Product_Layout {
 			},
 			$markup
 		);
-	}
-
-	/** Keep the captured navigation and expose the product's current taxonomy links below the grid. */
-	public static function with_terms( string $markup, array $product ): string {
-		if ( ! str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
-			return $markup;
-		}
-		$categories = (array) ( $product['categories'] ?? $product['category_names'] ?? array() );
-		foreach ( (array) ( $product['category_paths'] ?? array() ) as $path ) {
-			$categories = array_merge( $categories, (array) $path );
-		}
-		preg_match_all( '~<a\b[^>]*>(.*?)</a>~is', $markup, $links );
-		$labels = array_map( static fn( $label ) => trim( html_entity_decode( wp_strip_all_tags( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ), $links[1] );
-		$terms  = '';
-		foreach ( array( 'product_cat' => $categories, 'product_tag' => (array) ( $product['tags'] ?? array() ) ) as $taxonomy => $values ) {
-			$names = array_filter( array_map( static fn( $name ) => is_scalar( $name ) ? trim( (string) $name ) : '', $values ) );
-			// An empty tag block can serve later edits. Woo assigns a default category even without a captured one.
-			$needed = ( 'product_tag' === $taxonomy && ! $names ) || array_diff( $names, $labels );
-			if ( $needed && ! preg_match( '~<!-- wp:post-terms [^>]*"term"\s*:\s*"' . $taxonomy . '"~', $markup ) ) {
-				$terms .= get_comment_delimited_block_content( 'core/post-terms', array( 'term' => $taxonomy ), '' );
-			}
-		}
-		if ( '' === $terms ) {
-			return $markup;
-		}
-		$grid = self::grid_path( parse_blocks( $markup ) );
-		if ( ! $grid ) {
-			return $markup;
-		}
-		$original = serialize_block( end( $grid ) );
-		return str_replace( $original, $original . $terms, $markup );
 	}
 
 	/** Use a common gallery and details column only when every captured frame agrees. */
@@ -91,7 +58,7 @@ final class Static_Site_Importer_Product_Layout {
 			if ( null === $frame ) {
 				return null;
 			}
-			$frame = '<!-- wp:woocommerce/breadcrumbs /--><!-- wp:woocommerce/store-notices /-->' . $frame . self::TERMS;
+			$frame = '<!-- wp:woocommerce/breadcrumbs /--><!-- wp:woocommerce/store-notices /-->' . $frame;
 			foreach ( array_reverse( $path ) as $group ) {
 				$frame = self::wrap( $group, $frame );
 				if ( null === $frame ) {
@@ -145,8 +112,6 @@ final class Static_Site_Importer_Product_Layout {
 				continue;
 			}
 			$children = $block['innerBlocks'];
-			// A styled gallery still locates the product's own terms, even when
-			// its attributes cannot be carried into the shared template.
 			$first = $children[0] ?? array();
 			if ( 'core/group' === ( $first['blockName'] ?? '' ) && 1 === count( $first['innerBlocks'] ) ) {
 				$first = $first['innerBlocks'][0];

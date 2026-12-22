@@ -452,7 +452,6 @@ final class Static_Site_Importer_Woo_Plan {
 					}
 				}
 			}
-			return Static_Site_Importer_Product_Layout::with_terms( $markup, $page['product_data'] );
 		}
 		return $markup;
 	}
