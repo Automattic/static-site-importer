@@ -720,7 +720,6 @@ $slow_policy = static function ( ?float $import_deadline ) use ( &$slow_clock ):
 			return array_merge(
 				$policy,
 				array(
-					'compile_fanout_pages'     => 20,
 					'compile_in_process_pages' => 1,
 					'max_invocation_seconds'   => 10.0,
 					'import_deadline_seconds'  => $import_deadline,
@@ -879,7 +878,6 @@ $successful_fanout_shards = array();
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
 	static function ( array $policy ) use ( &$successful_fanout_shards ): array {
 		$policy['compile_memory']      = array( 'available_bytes' => 2800000000, 'budget_bytes' => 1024000000, 'reserve_bytes' => 300000000 );
-		$policy['compile_fanout_pages'] = 4;
 		$policy['compile_workers']     = 2;
 		$policy['compile_shard_pages'] = 2;
 		$policy['compile_fanout']      = static function ( string $import_id, array $shards ) use ( &$successful_fanout_shards ) {
@@ -897,7 +895,7 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 );
 $fanout_succeeded = Static_Site_Importer_Canonical_Import_Service::import( $input( 'plan' ) );
 $successful_fanout_work = $fanout_succeeded['artifact_run']['work'] ?? array();
-$assert( array( 'compile_workers' => 2, 'compile_memory' => array( 'available_bytes' => 2800000000, 'budget_bytes' => 1024000000, 'reserve_bytes' => 300000000 ) ) === ( $successful_fanout_work['compile_policy'] ?? null ), 'run evidence must retain the filtered worker count and memory sizing inputs' );
+$assert( array( 'compile_workers' => 2, 'compile_cpus' => null, 'compile_memory' => array( 'available_bytes' => 2800000000, 'budget_bytes' => 1024000000, 'reserve_bytes' => 300000000 ) ) === ( $successful_fanout_work['compile_policy'] ?? null ), 'run evidence must retain the filtered worker count and memory sizing inputs' );
 $assert( ! empty( $fanout_succeeded['success'] ) && empty( $fanout_succeeded['continuation'] ) && array( 2, 1 ) === ( $successful_fanout_shards[0] ?? null ) && 2 === ( $successful_fanout_work['compile_batches'] ?? 0 ) && array( 1, 1, 1 ) === ( $successful_fanout_work['page_compile_counts'] ?? null ), 'successful bounded fan-out must adopt every immutable worker receipt before the coordinator composes the result' );
 if ( function_exists( 'getrusage' ) ) {
 	$assert( 3 === count( $fanout_succeeded['artifact_run']['page_compile_cpu_ms'] ?? array() ), 'fan-out must adopt a CPU sample for every page, including pages sharing a worker shard' );
@@ -927,7 +925,6 @@ $interrupt_worker = static function ( object $compiler ): object {
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_compiler'][] = $interrupt_worker;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
 	static function ( array $policy ) use ( &$fanout_shards ): array {
-		$policy['compile_fanout_pages'] = 4;
 		$policy['compile_workers']     = 2;
 		$policy['compile_shard_pages'] = 2;
 		$policy['compile_fanout']      = static function ( string $import_id, array $shards ) use ( &$fanout_shards ) {
@@ -1514,7 +1511,6 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 		$policy,
 		array(
 			'compile_in_process_pages' => 1,
-			'compile_fanout_pages'     => 20,
 		)
 	),
 );
@@ -1580,8 +1576,8 @@ try {
 }
 $assert( ! empty( static_site_importer_cli_decode_import_step( $child->stdout )['success'] ) && 0 === $child->return_code && 100000 === strlen( $child->stderr ) && array( 2 ) === array_column( $child_progress, 'completed_units' ), 'fresh-runtime progress must reach the existing publication seam while the child runs and both pipes drain' );
 
-// Observe the ordinary CLI publication callback while one multi-batch step is
-// still on the stack, including preparation and the final fanout batch.
+// Observe the ordinary CLI publication callback while the one page queue is still
+// running, including preparation and the last page.
 $progress_input = $input( 'plan' );
 $progress_input['slug'] = 'fanout-progress-fixture';
 foreach ( array( 'extra-one.html', 'extra-two.html', 'extra-three.html' ) as $name ) {
@@ -1593,18 +1589,18 @@ $fanout_calls = 0;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
 	static function ( array $policy ) use ( &$fanout_calls, &$published_progress, $assert ): array {
 		return array_merge( $policy, array(
-			'compile_fanout_pages' => 2,
 			'compile_workers' => 2,
 			'compile_shard_pages' => 1,
 			'compile_batches_per_invocation' => 1000,
-			'compile_fanout' => static function ( string $import_id, array $shards ) use ( &$fanout_calls, &$published_progress, $assert ) {
-				$assert( 2 * $fanout_calls === ( end( $published_progress )['completed_units'] ?? -1 ), 'each fanout starts after the previous batch progress was published' );
+			'compile_fanout' => static function ( string $import_id, array $shards, ?int $workers, array $bounds ) use ( &$fanout_calls, &$published_progress, $assert ) {
 				++$fanout_calls;
-				foreach ( $shards as $ids ) {
+				foreach ( $shards as $done => $ids ) {
+					$assert( $done === ( end( $published_progress )['completed_units'] ?? -1 ), 'each page publishes its progress before the queue ends' );
 					$result = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $ids );
 					if ( is_wp_error( $result ) ) {
 						return $result;
 					}
+					$bounds['on_finish']();
 				}
 				return true;
 			},
@@ -1626,7 +1622,7 @@ Static_Site_Importer_Import_Command::run_host(
 		}
 	}
 );
-$assert( 3 === $fanout_calls && array( 0, 2, 4, 6 ) === array_column( $published_progress, 'completed_units' ) && array( 6 ) === array_values( array_unique( array_column( $published_progress, 'total_units' ) ) ) && array( 'compile_pages' ) === array_values( array_unique( array_column( $published_progress, 'phase' ) ) ), 'the existing CLI progress record must announce planned pages after preparation and advancing receipts once per fanout batch' );
+$assert( 1 === $fanout_calls && array( 0, 1, 2, 3, 4, 5, 6 ) === array_values( array_unique( array_column( $published_progress, 'completed_units' ) ) ) && array( 6 ) === array_values( array_unique( array_column( $published_progress, 'total_units' ) ) ) && array( 'compile_pages' ) === array_values( array_unique( array_column( $published_progress, 'phase' ) ) ), 'the existing CLI progress record must announce planned pages after preparation and advancing receipts as pages finish' );
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
 
 // One page per worker, largest first (#3090): the entrypoint gets its own shard
@@ -1643,7 +1639,6 @@ $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'
 		return array_merge(
 		$policy,
 		array(
-			'compile_fanout_pages'           => 8,
 			'compile_workers'                => 2,
 			'compile_shard_pages'            => 1,
 			'compile_batches_per_invocation' => 1000,

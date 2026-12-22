@@ -1317,15 +1317,48 @@ $assert( null === WP_CLI::$halt && 'completed' === ( $host_events[2]['status'] ?
 $reset_oom_state();
 
 // The smallest units a retried runtime works in.
-$base_policy = array( 'compile_fanout_pages' => 2, 'compile_workers' => 1, 'compile_shard_pages' => 2, 'compile_fanout' => null, 'compile_in_process_pages' => 1, 'compile_batches_per_invocation' => 1 );
+$base_policy = array( 'compile_workers' => 1, 'compile_shard_pages' => 2, 'compile_fanout' => null, 'compile_in_process_pages' => 1, 'compile_batches_per_invocation' => 1 );
 $normal      = static_site_importer_cli_direct_artifact_run_policy( $base_policy );
-$assert( $normal['compile_workers'] === Static_Site_Importer_Compile_Workers::count( $normal['compile_memory']['available_bytes'], $normal['compile_memory']['budget_bytes'], $normal['compile_memory']['reserve_bytes'] ) && $normal['compile_fanout_pages'] === $normal['compile_workers'] * 4, 'normal-policy-sizes-workers-and-batches-from-reported-memory-inputs' );
+$assert( is_callable( $normal['compile_fanout'] ) && 1 <= $normal['compile_workers'] && 0 < $normal['compile_memory']['budget_bytes'], 'normal-policy-fans-out-with-a-host-sized-worker-count' );
 $assert( 1 === $normal['compile_shard_pages'], 'normal-policy-dispatches-one-page-per-worker-so-the-largest-page-never-shares-a-worker' );
 static_site_importer_cli_constrained_runtime( true );
 $small = static_site_importer_cli_direct_artifact_run_policy( $base_policy );
 static_site_importer_cli_constrained_runtime( false );
 $assert( true === $small['yield_after_compose'] && null === $small['compile_fanout'] && 1 === $small['compile_in_process_pages'] && 1 === $small['compile_batches_per_invocation'], 'constrained-runtime-compiles-one-page-in-process-and-yields-after-each-batch' );
 $assert( ! isset( $small['compile_workers'] ) || 1 === $small['compile_workers'], 'constrained-runtime-never-fans-out-workers' );
+
+// Workers follow the CPUs this process may use and the free memory, whichever allows fewer.
+$cpu_status   = static fn ( string $list ): array => array( 'proc/self/status' => "Name:\tphp\nCpus_allowed:\tffffffff\nCpus_allowed_list:\t" . $list . "\n" );
+$cpu_cgroup   = array(
+	'proc/self/cgroup'    => "0::/jobs/import\n",
+	'proc/self/mountinfo' => "46 43 0:29 / /sys/fs/cgroup rw,nosuid shared:7 - cgroup2 cgroup2 rw,nsdelegate\n",
+);
+$cpu_cgroup_1 = array(
+	'proc/self/cgroup'    => "5:memory:/box\n4:cpu,cpuacct:/box\n",
+	'proc/self/mountinfo' => "31 23 0:26 /box /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory\n32 23 0:27 /box /sys/fs/cgroup/cpu,cpuacct rw - cgroup cgroup rw,cpu,cpuacct\n",
+);
+$gb           = 1024 ** 3;
+$worker_cases = array(
+	'many-cpus-much-memory' => array( $cpu_status( '0-31' ), 64 * $gb, 32 ),
+	'few-cpus'              => array( $cpu_status( '0,4-5' ), 64 * $gb, 3 ),
+	'cgroup-v2-quota'       => array( $cpu_status( '0-31' ) + $cpu_cgroup + array( 'sys/fs/cgroup/jobs/import/cpu.max' => "600000 100000\n" ), 64 * $gb, 6 ),
+	'parent-cgroup-quota'   => array( $cpu_status( '0-31' ) + $cpu_cgroup + array( 'sys/fs/cgroup/jobs/import/cpu.max' => "max 100000\n", 'sys/fs/cgroup/jobs/cpu.max' => "150000 100000\n" ), 64 * $gb, 2 ),
+	'cgroup-v1-quota'       => array( $cpu_status( '0-31' ) + $cpu_cgroup_1 + array( 'sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us' => "500000\n", 'sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us' => "100000\n" ), 64 * $gb, 5 ),
+	'little-memory'         => array( $cpu_status( '0-31' ), 2 * $gb, 1 ),
+	'unreadable-cpu-count'  => array( array(), 64 * $gb, 4 ),
+	'unreadable-memory'     => array( $cpu_status( '0-31' ), null, 4 ),
+);
+foreach ( $worker_cases as $name => [ $files, $available, $expected ] ) {
+	$cpu_root = sys_get_temp_dir() . '/ssi-cpus-' . bin2hex( random_bytes( 6 ) );
+	foreach ( $files as $file => $content ) {
+		if ( ! is_dir( dirname( $cpu_root . '/' . $file ) ) ) {
+			mkdir( dirname( $cpu_root . '/' . $file ), 0700, true );
+		}
+		file_put_contents( $cpu_root . '/' . $file, $content );
+	}
+	$workers = Static_Site_Importer_Compile_Workers::count( $available, $gb, intdiv( $gb, 4 ), Static_Site_Importer_Compile_Workers::available_cpus( $cpu_root ) );
+	$assert( $expected === $workers, 'compile-workers-' . $name . '-got-' . $workers );
+}
 
 // Externally driven continuation (#1779).
 //
