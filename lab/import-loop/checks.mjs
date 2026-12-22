@@ -79,17 +79,36 @@ const scorecardMeasure = (measured, threshold) => {
 const NO_CORE_INPUT_TYPES = new Set(['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range', 'file']);
 const keptInput = (b, slug) => slug === 'authored-input' && NO_CORE_INPUT_TYPES.has(String(b.inputType || '').toLowerCase());
 
+// The parts of Blocks Engine's in-page collection filter
+// (CollectionFilterBlockGenerator): core has no block that filters or searches
+// the items already on a page, so a filter and its parts are advisory too. A
+// part outside a `collection-filter` controls nothing and still blocks.
+const COLLECTION_FILTER = 'collection-filter';
+const COLLECTION_FILTER_PARTS = new Set(['field', 'choice', 'choices', 'empty', 'status'].map((part) => `${COLLECTION_FILTER}-${part}`));
+const generatedSlug = (b) => (/^(ssi-[a-z0-9-]+|custom)\//.test(b.name) ? slugStem(b.name.split('/').pop()) : null);
+const keptFilter = (b, slug, blocks) => {
+  if (slug === COLLECTION_FILTER) return true;
+  if (!COLLECTION_FILTER_PARTS.has(slug)) return false;
+  for (let up = blocks[b.parent]; up; up = blocks[up.parent]) if (generatedSlug(up) === COLLECTION_FILTER) return true;
+  return false;
+};
+
 // A route's generated (non-core) block findings from the editor's block walk,
 // skipping slugs already reported as raw HTML companion blocks.
 export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   const findings = [];
-  const generated = blocks.filter((b) => /^(ssi-[a-z0-9-]+|custom)\//.test(b.name)).map((b) => ({ b, slug: slugStem(b.name.split('/').pop()) })).filter(({ slug }) => !rawSlugs.has(slug));
+  const generated = blocks.map((b) => ({ b, slug: generatedSlug(b) })).filter(({ slug }) => slug !== null && !rawSlugs.has(slug));
   const blocking = new Map();
   const kept = new Map();
+  const filter = new Map();
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
       const type = String(b.inputType).toLowerCase();
       kept.set(type, (kept.get(type) || 0) + 1);
+      continue;
+    }
+    if (keptFilter(b, slug, blocks)) {
+      filter.set(slug, (filter.get(slug) || 0) + 1);
       continue;
     }
     const subject = blockSubject(slug, blockShape(b));
@@ -97,6 +116,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   }
   for (const [subject, count] of blocking) findings.push({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length } });
   if (kept.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'authored-input', evidence: { count: [...kept.values()].reduce((n, c) => n + c, 0), of: blocks.length, types: Object.fromEntries(kept) } });
+  if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
 }
 
