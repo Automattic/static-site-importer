@@ -195,6 +195,27 @@ final class Static_Site_Importer_Product_Presentation {
 	}
 
 	/**
+	 * Whether the captured purchase form shows no quantity control: beside its
+	 * marked cart action it holds only product options. Any other control may be
+	 * a quantity or one of its steppers.
+	 */
+	public static function lacks_quantity( array $entity ): bool {
+		$action = self::purchase_action( $entity );
+		if ( null === $action ) {
+			return false;
+		}
+		foreach ( $entity['controls'] as $index => $control ) {
+			$tag  = strtolower( (string) ( $control['tag'] ?? '' ) );
+			$type = strtolower( (string) ( $control['type'] ?? '' ) );
+			$name = strtolower( (string) ( $control['name'] ?? '' ) );
+			if ( $index !== $action && ( 'quantity' === $name || ! ( 'select' === $tag || ( 'input' === $tag && in_array( $type, array( 'radio', 'checkbox' ), true ) ) ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Actions beside the marked cart action that the native add-to-cart form
 	 * cannot carry, such as a direct-checkout button. Each is a reported loss of
 	 * one control; quantity stepper flanks are carried by the native stepper.

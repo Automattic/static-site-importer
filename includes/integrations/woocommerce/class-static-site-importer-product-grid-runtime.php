@@ -328,15 +328,30 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return null;
 	}
 
-	/** Remove classic Woo outer spacing only inside importer-bound blocks. */
+	/**
+	 * Remove classic Woo outer spacing only inside importer-bound blocks. A form
+	 * whose source shows no quantity control submits Woo's default quantity from
+	 * a hidden input, as Woo does for a product with a fixed quantity.
+	 */
 	public static function render_bound_layout( string $content, array $block ): string {
 		if ( 'woocommerce/add-to-cart-form' !== ( $block['blockName'] ?? '' ) || true !== ( $block['attrs']['metadata']['staticSiteImporterFieldPresentation']['bound'] ?? false ) ) {
 			return $content;
 		}
-		$tags = new WP_HTML_Tag_Processor( $content );
+		$fixed = false === ( $block['attrs']['metadata']['staticSiteImporterFieldPresentation']['quantity'] ?? null );
+		$tags  = new WP_HTML_Tag_Processor( $content );
 		while ( $tags->next_tag() ) {
+			if ( $fixed && 'DIV' === $tags->get_tag() && $tags->has_class( 'quantity' ) ) {
+				$tags->set_attribute( 'style', 'display:none' );
+			} elseif ( $fixed && 'INPUT' === $tags->get_tag() && 'quantity' === $tags->get_attribute( 'name' ) ) {
+				$tags->set_attribute( 'type', 'hidden' );
+			}
+			// Woo lays the row out as columns for the quantity box and the button.
+			$row = $fixed && ( ( 'FORM' === $tags->get_tag() && $tags->has_class( 'cart' ) && ! $tags->has_class( 'variations_form' ) ) || $tags->has_class( 'woocommerce-variation-add-to-cart' ) );
 			if ( ( 'FORM' === $tags->get_tag() && $tags->has_class( 'cart' ) ) || ( 'TABLE' === $tags->get_tag() && $tags->has_class( 'variations' ) ) ) {
 				$tags->set_attribute( 'style', rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';margin:0' );
+			}
+			if ( $row ) {
+				$tags->set_attribute( 'style', rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';display:block' );
 			}
 		}
 		return $tags->get_updated_html();
