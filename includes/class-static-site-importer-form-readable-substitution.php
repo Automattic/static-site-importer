@@ -1380,9 +1380,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		// field that consumes the trigger renders its own popup, so the captured
 		// panel leaves with the trigger.
 		$consumed_trigger = false;
-		// Whether every child this wrapper loses is a label its provider field
-		// now renders (a grid's label cell).
-		$only_labels = true;
+		// Whether every child this wrapper loses left no box in the source
+		// wrapper's place: a label its provider field now renders (a grid's
+		// label cell), or a hidden input.
+		$keeps_box = true;
 		foreach ( $block['innerContent'] ?? array() as $part ) {
 			if ( null !== $part ) {
 				$slots[] = $part;
@@ -1397,12 +1398,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			$source = $block['innerBlocks'][ $index++ ];
 			if ( isset( $consumed[ $index - 1 ] ) ) {
-				$only_labels = false;
+				$keeps_box = false;
 				continue;
 			}
 			if ( $consumed_trigger && self::is_captured_listbox_panel( $source ) ) {
 				$consumed_trigger = false;
-				$only_labels      = false;
+				$keeps_box        = false;
 				continue;
 			}
 			$child            = self::substitute( $source, $state, (string) ( $block['blockName'] ?? '' ) );
@@ -1410,8 +1411,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( null !== $child ) {
 				$children[] = $child;
 				$slots[]    = null;
-			} elseif ( ! self::is_provider_field_label( $source, $state ) ) {
-				$only_labels = false;
+			} elseif ( ! self::is_provider_field_label( $source, $state ) && ! self::is_hidden_input( $source, $state ) ) {
+				$keeps_box = false;
 			}
 		}
 		// A wrapper left holding nothing held only suppressed controls: it was
@@ -1419,7 +1420,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		// held only a label its provider field now renders keeps its own box:
 		// it is still an item of its parent's layout, and its placement, margin
 		// and per-device presentation (a label cell's row spacing) still apply.
-		if ( 0 < $index && array() === $children && ! $only_labels ) {
+		// So does a wrapper that held only hidden inputs: they never rendered,
+		// and the empty box still takes a row and a gap of a grid or flex form.
+		if ( 0 < $index && array() === $children && ! $keeps_box ) {
 			return null;
 		}
 		$source_children       = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
@@ -1429,6 +1432,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
 		$fieldset              = self::radio_fieldset_wrapper( $block, $state, $source_children );
 		return null === $fieldset ? $block : self::with_saved_class( $block, self::radio_fieldset_wrapper_class( $state->scope, $fieldset ) );
+	}
+
+	/** Whether a readable slot is a source `<input type="hidden">`. */
+	private static function is_hidden_input( array $block, Static_Site_Importer_Form_Plan_State $state ): bool {
+		$control = $state->controls[ $block['form_control_index'] ?? -1 ] ?? array();
+		return 'input' === strtolower( (string) ( $control['tag'] ?? '' ) ) && 'hidden' === strtolower( (string) ( $control['type'] ?? '' ) );
 	}
 
 	/**
