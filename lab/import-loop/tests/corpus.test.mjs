@@ -223,47 +223,94 @@ test('a concurrent corpus replay posts the same statuses as a serial one', async
   assert.match(serial.statuses[3].description, /pre-existing on trunk: sdnunca/);
 });
 
-// SSI#4041: a CPU regression against a baseline recorded under another load
-// stands only when the head also compiles slower than trunk in pairs.
-test('corpus CPU: a repeated regression is settled by alternating pairs', async () => {
+// SSI#4063: a regressed instruction count is measured once more on the head and
+// once on its own base: trunk's transformer, or the importer sources the head
+// was merged onto. It stands only when the head is worse than that base.
+test('corpus instructions: a regression is rechecked against the head\'s own base', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
   const { corpusCheck, corpusStatus } = await import('../corpus-check.mjs');
-  const { pairedCpu } = await import('../compile-cpu.mjs');
-  const cpu = 'import_cpu_ms_per_page';
-  // Uneven machine load over a head's own cost.
-  const loaded = (cost) => {
-    let n = 0;
-    return ({ trunk, head, run }) => pairedCpu({ trunk, head, run, compile: async (side) => 1000 * [1.4, 1, 1.1, 1.3, 1][n++ % 5] * (side === head ? cost : 1) });
-  };
-  const broken = async () => { throw new Error('no kept payload'); };
-  for (const [name, { cells = [cpu], keep = true, importer, measure }, state] of [
-    ['same speed as trunk', { measure: loaded(1) }, 'success'],
-    ['5% slower', { measure: loaded(1.05) }, 'success'],
-    ['25% slower', { measure: loaded(1.25) }, 'failure'],
-    ['same speed with a regressed page', { cells: ['/@390', cpu], measure: loaded(1) }, 'failure'],
-    ['no kept artifact', { keep: false, measure: loaded(1) }, 'failure'],
-    ['compile fails', { measure: broken }, 'failure'],
-    ['importer head', { importer: '/importer', measure: loaded(1) }, 'failure'],
+  const { metricRegressions } = await import('../corpus-metrics.mjs');
+  const cell = 'import_instructions_per_page', old = '8.4.1 sha256:a', now = '8.4.2 sha256:b';
+  const metrics = (count, php = now) => ({ import: { ms_per_page: 1, php, ...(count ? { instructions_per_page: count } : {}) } });
+  const recounted = (label) => ({ baseline: label, measured: now, php: now });
+  for (const [name, { base = 1000, head, importer, page = [], stored = metrics(1000), rerecords = true }, state, { calls, says } = {}] of [
+    ['same count', { head: 1000 }, 'success', { calls: ['replay head'] }],
+    ['transformer head, 5% more than trunk', { head: 1050 }, 'failure', { calls: ['replay head', 'replay head', 'replay base'] }],
+    ['trunk counts as much today', { base: 1050, head: 1050 }, 'success', { says: /1 flaky: agency/ }],
+    ['that, with a regressed page', { base: 1050, head: 1050, page: ['/@390'] }, 'failure', { says: /worse on agency \(1\)/ }],
+    ['base goes uncounted', { base: 0, head: 1050 }, 'failure'],
+    ['importer head, 5% more than its base', { head: 1050, importer: true }, 'failure', { calls: ['replay head', 'replay head', 'replay base'] }],
+    ['importer head, its base is as slow', { base: 1050, head: 1050, importer: true }, 'success', { says: /1 flaky: agency/ }],
+    ['baseline of another PHP build', { head: 1000, stored: metrics(2000, old) }, 'success', { calls: ['replay head', 'record base', 'replay head'] }],
+    ['baseline without counts, slower head', { head: 1050, stored: metrics(0, null) }, 'failure', { calls: ['replay head', 'record base', 'replay head', 'replay head', 'replay base'] }],
+    ['baseline that cannot be recorded again', { head: 1000, stored: metrics(2000, old), rerecords: false }, 'error', { says: /needs a rebaseline: agency/ }],
   ]) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-cpu-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-instructions-'));
     try {
-      const baseline = path.join(root, '.baselines', `${'t'.repeat(12)}-v1.0.0`), kept = path.join(root, 'kept');
-      const run = path.join(kept, 'site/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-1');
-      fs.mkdirSync(baseline, { recursive: true });
-      fs.mkdirSync(run, { recursive: true });
-      fs.writeFileSync(path.join(run, 'artifact.json'), '{}');
-      fs.writeFileSync(path.join(baseline, 'agency.json'), '{}');
-      fs.writeFileSync(path.join(baseline, '.recorded.json'), JSON.stringify({ unmeasured: [] }));
+      const dir = path.join(root, '.baselines', `${'t'.repeat(12)}-v1.0.0`), file = path.join(dir, 'agency.json');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ metrics: stored }));
+      fs.writeFileSync(path.join(dir, '.recorded.json'), JSON.stringify({ unmeasured: [] }));
       const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk', reimport: { ssi_zip: '' } };
-      const runCorpus = (mode, args) => ({ sites: [{ site: 'agency', regressions: args.includes('/trunk') && !importer ? [] : args.includes('--importer-source') || args.includes('/head') ? cells : [], ...(keep ? { kept_path: kept } : {}) }] });
+      const seen = [];
+      const runCorpus = (mode, args) => {
+        const side = args.includes('/head') ? 'head' : 'base', count = side === 'head' ? head : base;
+        seen.push(`${mode} ${side}`);
+        if (importer && mode === 'replay') assert.ok(args.includes(side === 'head' ? '--importer-source' : '/importer-base'), name);
+        if (mode === 'record') { if (rerecords) fs.writeFileSync(file, JSON.stringify({ metrics: metrics(base) })); return { sites: [] }; }
+        const before = JSON.parse(fs.readFileSync(file, 'utf8')).metrics, after = metrics(count);
+        if (before.import.php !== now || !before.import.instructions_per_page) return { sites: [{ site: 'agency', rebaseline: recounted('old'), unmeasured: ['rebaseline'], metrics: after }] };
+        return { sites: [{ site: 'agency', regressions: [...(side === 'head' ? page : []), ...metricRegressions(before, after)], metrics: after, baseline_metrics: before }] };
+      };
       const verdict = { failing: [], reasons: [] };
-      const { summary } = await corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus, measureCpu: measure, heads: [{ verdict, key: 'pr', transformer: importer ? '/trunk' : '/head', ...(importer ? { importer } : {}) }] });
+      const { summary } = await corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus, heads: [{ verdict, key: 'pr', transformer: importer ? '/trunk' : '/head', ...(importer ? { importer: '/head', importerBase: '/importer-base' } : {}) }] });
       const status = corpusStatus(verdict, summary.sites);
       assert.equal(status.state, state, `${name}: ${status.description}`);
-      if (state === 'success') assert.match(status.description, /1 flaky: agency/, name);
-      if (cells.length > 1) assert.match(status.description, /worse on agency \(1\)/, name);
+      if (calls) assert.deepEqual(seen, calls, name);
+      if (says) assert.match(status.description, says, name);
+      if (state === 'failure' && !page.length) assert.deepEqual(verdict.failing[0].corpus, [{ site: 'agency', cells: [cell] }], name);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+// `studio.sh count`: PHP is started under perf as Studio starts it, and a
+// machine that cannot count still imports, with the reason recorded.
+test('studio.sh counts the PHP process of a WP-CLI command', { skip: process.platform !== 'linux' }, async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const { siteImportTime } = await import('../performance.mjs');
+  const receipt = '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":2},"phase_timings":{"compile_pages_seconds":0.1}}}}';
+  const count = (lines) => `[ "$3" != -o ] && { echo '1,,instructions:u' >&2; exit; }; out=$4; while [ "$1" != -- ]; do shift; done; shift; status=0; COUNTED=1 "$@" || status=$?; printf '${lines}' > "$out"; exit $status`;
+  for (const [name, { perf, fails }, expected] of [
+    ['counted', { perf: count('300,,instructions:u,1,100.00,,\\n') }, { instructions: 300, instructions_per_page: 150, counted: '1' }],
+    ['two kinds of core', { perf: count('300,,cpu_core/instructions:u/,1,60.00,,\\n100,,cpu_atom/instructions:u/,1,40.00,,\\n') }, { instructions: 400, instructions_per_page: 200, counted: '1' }],
+    ['a failed import', { perf: count('300,,instructions:u,1,100.00,,\\n'), fails: '3' }, { instructions: 300, instructions_per_page: 150, counted: '1' }],
+    ['a kernel that refuses', { perf: 'echo "<not supported>,,instructions:u" >&2' }, { unmeasured: /kernel\.perf_event_paranoid/, counted: '' }],
+    ['no perf', { perf: 'exit 127' }, { unmeasured: /kernel\.perf_event_paranoid/, counted: '' }],
+  ]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-count-'));
+    try {
+      const site = path.join(root, 'site'), records = path.join(site, '.studio-import'), bin = path.join(root, 'bin');
+      fs.mkdirSync(records, { recursive: true });
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'perf'), `#!/usr/bin/env bash\n${perf}\n`, { mode: 0o755 });
+      // A Studio CLI that starts PHP with its own arguments and environment.
+      fs.writeFileSync(path.join(root, 'wp.php'), `<?php if ( 'eval' === $argv[1] ) { eval( $argv[2] ); exit; } file_put_contents( '${records}/ran', json_encode( array( array_slice( $argv, 1 ), getenv( 'FROM_STUDIO' ), (string) getenv( 'COUNTED' ), getcwd() ) ) ); echo '${receipt}', PHP_EOL; exit( ${fails || 0} );`);
+      fs.writeFileSync(path.join(root, 'studio'), `#!/usr/bin/env bash\ncd "\${2#--path=}"\nFROM_STUDIO='a b' php -d memory_limit=1G '${root}/wp.php' "\${@:3}"\n`, { mode: 0o755 });
+      const run = spawnSync('bash', [new URL('../studio.sh', import.meta.url).pathname, 'count', path.join(records, 'instructions.json'), `--path=${site}`, 'static-site-importer', 'import', '--request=a b'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, IMPORT_LOOP_STUDIO: path.join(root, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(root, 'home') } });
+      assert.equal(run.status, Number(fails || 0), `${name}: ${run.stderr}`);
+      const [argv, fromStudio, counted, cwd] = JSON.parse(fs.readFileSync(path.join(records, 'ran'), 'utf8'));
+      assert.deepEqual([argv, fromStudio, counted, cwd], [['static-site-importer', 'import', '--request=a b'], 'a b', expected.counted, fs.realpathSync(site)], name);
+      fs.writeFileSync(path.join(records, 'receipt.log'), run.stdout);
+      const time = siteImportTime(site);
+      assert.equal(time.instructions, expected.instructions, name);
+      assert.equal(time.instructions_per_page, expected.instructions_per_page, name);
+      if (expected.unmeasured) assert.match(time.instructions_unmeasured, expected.unmeasured, name);
+      else assert.match(time.php, /^\d+\.\d+\.\S+ sha256:[0-9a-f]{12}$/, name);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
 });

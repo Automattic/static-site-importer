@@ -27,7 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, recordLandings, repoClone, trustedAccounts } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
@@ -124,7 +124,7 @@ const corpus = await corpusCheck({ corpus: args.corpus, sites: args['corpus-site
   heads: [...verdicts.values()].filter((v) => !v.failing.length && !v.reasons.length && v.at).map((v) => {
     const { item, pr, at } = v.at;
     const dir = mergedHead(item, pr, at);
-    return { verdict: v, key: `${pr.github}#${pr.number}`, ...(at.candidate.slot === 'transformer' ? { transformer: path.join(dir, at.candidate.paths[0]) } : at.candidate.slot === 'importer' ? { transformer: triage.transformer, importer: dir } : { skip: `the frozen corpus does not exercise ${at.candidate.slot} candidates` }) };
+    return { verdict: v, key: `${pr.github}#${pr.number}`, ...(at.candidate.slot === 'transformer' ? { transformer: path.join(dir, at.candidate.paths[0]) } : at.candidate.slot === 'importer' ? { transformer: triage.transformer, importer: dir, importerBase: treeAt(at.base, path.join(path.resolve(args.work), `importer-${at.base.slice(0, 12)}`), { clone: at.clone, paths: at.candidate.paths }) } : { skip: `the frozen corpus does not exercise ${at.candidate.slot} candidates` }) };
   }) });
 const entries = [...verdicts];
 // A head this pass replayed carries its corpus verdict as the required status
