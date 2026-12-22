@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -17,6 +18,11 @@ const cases = [
   // segment the entry document title repeats is the brand, and the rest of the
   // document title is the tagline.
   { label: 'capture social title', source: 'social-title-capture', slug: 'cafe-lumen', title: 'Café Lumen', tagline: 'Rooms by the lake', pages: ['Home'] },
+  // A capture whose receipt title only repeats the entry document title: it is
+  // no separate evidence, so the document names the brand and the tagline. The
+  // zipped capture root resolves the same way.
+  { label: 'capture document title', source: 'same-title-capture', slug: 'juniper-vale', title: 'Juniper & Vale', tagline: 'Garden design', pages: ['Home'] },
+  { label: 'zipped capture document title', source: 'same-title-capture.zip', slug: 'juniper-vale', title: 'Juniper & Vale', tagline: 'Garden design', pages: ['Home'] },
   // A site-artifact directory: the artifact's site_title names the site and its
   // own theme_materialization (classic) is not honored.
   { label: 'artifact.json', source: 'artifact', slug: 'copperleaf', title: 'Copperleaf Bakery', pages: ['Fresh bread daily'] },
@@ -29,6 +35,7 @@ test('import <path> classifies each source and imports it with SSI defaults', as
   let runtime;
   try {
     await cp(fixtures, join(workDir, 'sources'), { recursive: true });
+    execFileSync('zip', ['-qr', '../same-title-capture.zip', '.'], { cwd: join(workDir, 'sources/same-title-capture') });
     for (const [index, row] of cases.entries()) {
       runtime = await provisionWordPress({ workDir: join(workDir, `runtime-${index}`) });
       await symlink(resolve('.'), join(runtime.wpDir, 'wp-content/plugins/static-site-importer'));

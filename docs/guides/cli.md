@@ -37,7 +37,7 @@ Host facts are the only options:
 
 Everything else is SSI's default policy from `Static_Site_Importer_Website_Artifact_Import_Input`: a block theme, WordPress default content removed, dependencies materialized, proven dynamic client assets required, the default client-script policy, and every declared provider entity materialized whether or not a captured page binds to it. There are no policy flags; a host that needs different policy uses `--request`.
 
-The site title is resolved in this order: `--site-title`, then `--name`, then the artifact's `site_title`, `title`, `name` or `provenance.title`, then the capture receipt's `title`. Without any of them SSI derives it from the source documents ([Site identity](site-identity.md)).
+The site title is resolved in this order: `--site-title`, then `--name`, then the artifact's `site_title`, `title`, `name` or `provenance.title`, then the capture receipt's `title`. A receipt title that only repeats the entry document's `<title>` is skipped, and one that shares exactly one separator segment with it is trimmed to that segment. Without any of them SSI derives it from the source documents ([Site identity](site-identity.md)).
 
 A directory, capture root or `.zip` source is read in place, and the command writes its short-lived continuation request beside the source, so the source's parent directory must be writable.
 
@@ -149,6 +149,7 @@ Direct artifact run telemetry is retained in `run.json` under `payload` and expo
 - `page_compile_ms` maps each compiled page ID to its wall-clock compile time in milliseconds. A retry records the latest compile that produced a receipt; pages omitted without a compile have no entry.
 - `page_compile_cpu_ms` maps page IDs to PHP user plus system CPU milliseconds when the runtime provides them. Both in-process batches and worker shards measure each page separately.
 - `compose_cpu_ms` is PHP CPU time for the compiler's compose call. `step_timings.compose_progress` gives wall and CPU milliseconds for each observed compose progress stage; these are separate from the compiler's internal wall-only `step_timings.compose` in `run.json`. CPU observations are optional when the runtime cannot measure them.
+- `step_timings.materialize` (in `run.json` only) lists the materialize steps in first-entered order as `{ step, ms, calls }`: wall milliseconds and how often the step was entered, such as once per page for `materialize.pages`. Steps never overlap, so they add up to `timings.materialize_seconds`. A failed materialization keeps the steps it reached.
 - `peak_memory_bytes` maps observed phases (`freeze`, `prepare_shared`, `prepare_pages`, `compile_pages`, `compose`, `materialize`) to the largest PHP process high-water mark sampled in that phase, including samples returned with compile worker receipts. `max` is the largest value across phases. These are PHP allocator peaks (`memory_get_peak_usage( true )`), not RSS or a sum across workers; a process that runs multiple phases can carry its earlier peak forward.
 
 The observations survive resuming and terminal checkpoint pruning. They are not part of checkpoint payloads or digests, or the `run.json` payload checksum.

@@ -131,10 +131,11 @@ $prepared = Static_Site_Importer_Site_Plan_Preparation::prepare(
 	array(
 		'slug'                        => 'portable-store',
 		'whole_page_provider_results' => $claims,
-	),
-	$resolutions
+	)
 );
 $assert( 'prepared' === $prepared['status'], 'Preparation: ' . json_encode( $prepared['errors'] ?? $prepared['status'] ) );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::bind_attachments( $prepared, $resolutions );
+$assert( 'prepared' === $prepared['status'], 'Attachment binding: ' . json_encode( $prepared['errors'] ?? $prepared['status'] ) );
 $prepared = Static_Site_Importer_Site_Plan_Preparation::admit_prepared( $prepared );
 $receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 $assert( 'completed' === $receipt['status'], 'Materialization completes: ' . json_encode( $receipt['errors'] ?? $receipt['status'] ) );

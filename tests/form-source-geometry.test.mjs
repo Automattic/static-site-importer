@@ -53,6 +53,14 @@ function measure( { form, controls, parentBox, choices } ) {
 		const rect = node.getBoundingClientRect();
 		return { left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height };
 	};
+	// A checkbox paints its own box per surface; its corners are not authored.
+	const corners = ( node ) => {
+		if ( node.matches( '[type="checkbox"]' ) ) {
+			return {};
+		}
+		const style = getComputedStyle( node );
+		return Object.fromEntries( [ 'TopLeft', 'TopRight', 'BottomRight', 'BottomLeft' ].map( ( corner ) => [ `radius${ corner }`, parseFloat( style[ `border${ corner }Radius` ] ) ] ) );
+	};
 	// Decorative images inside the form (a field's leading icon): their box,
 	// and whether they paint at their own centre rather than under a sibling.
 	const decorations = [ ...root.querySelectorAll( 'img' ) ].map( ( node ) => {
@@ -63,6 +71,9 @@ function measure( { form, controls, parentBox, choices } ) {
 	// The source parent the case wraps the form in: its box, relative to the
 	// form, shows whether the form's vertical margins still collapse through it.
 	const parent = document.querySelector( parentBox );
+	// Copy the page keeps beside the provider form sits where it sat in the source.
+	const copy = document.querySelector( '.terms' );
+	const beside = copy ? { copyLeft: copy.getBoundingClientRect().left - origin.left, copyTop: copy.getBoundingClientRect().top - origin.top } : {};
 	const placement = parent ? { parentTop: parent.getBoundingClientRect().top - origin.top, parentHeight: parent.getBoundingClientRect().height } : {};
 	// Where a single checkbox's text starts, and where its last line ends.
 	const choiceTexts = [ ...document.querySelectorAll( choices ) ].map( ( node ) => {
@@ -77,7 +88,7 @@ function measure( { form, controls, parentBox, choices } ) {
 		const from = start.getBoundingClientRect();
 		return { left: from.left - origin.left, top: from.top - origin.top, bottom: all.getBoundingClientRect().bottom - origin.top };
 	} );
-	return { choiceTexts, form: { width: origin.width, height: origin.height, ...placement }, controls: [ ...document.querySelectorAll( controls ) ].map( box ), decorations };
+	return { choiceTexts, form: { width: origin.width, height: origin.height, ...placement, ...beside }, controls: [ ...document.querySelectorAll( controls ) ].map( ( node ) => ( { ...box( node ), ...corners( node ) } ) ), decorations };
 }
 
 /** Differences over the tolerance between two surfaces' boxes. */
@@ -131,7 +142,8 @@ test( 'imported forms keep the source form geometry on the front end and in the 
 						assert.ok( slots.length, `${ form.name } ${ surface }: submit keeps its required buttons parent` );
 						assert.ok( slots.every( ( display ) => display === 'contents' ), `${ form.name } ${ surface }: the required parent does not introduce a source layout box` );
 					}
-					boxes[ surface ] = await page.evaluate( measure, SURFACES[ surface ] );
+					const selectors = 'source' === surface && form.sourceForm ? { ...SURFACES.source, form: form.sourceForm } : SURFACES[ surface ];
+					boxes[ surface ] = await page.evaluate( measure, selectors );
 				}
 				results.push( { form: form.name, width, boxes } );
 			}

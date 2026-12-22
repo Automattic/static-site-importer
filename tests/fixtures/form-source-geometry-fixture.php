@@ -289,6 +289,31 @@ namespace {
 				. '<div><button type="submit" class="btn">Send</button></div></form>',
 			'<div class="band">',
 		),
+		// A joined email and submit group in one column of a row, with terms
+		// copy after it. The copy keeps the source form a page group, so the
+		// provider form stands where the column stood: it takes the column's
+		// share of the row, the field wrapper takes the input's share of the
+		// group, and the outer corners stay round. The column is the form box
+		// here. The editor holds the same blocks, so it follows the front end.
+		'joined_input_group' => array(
+			'*,::before,::after{box-sizing:border-box}input,button{margin:0}.wrap{width:300px}@media(min-width:768px){.wrap{width:474px}}'
+				. '.line{display:flex;flex-wrap:wrap}.ten{position:relative;width:100%;flex:0 0 83.3333%;max-width:83.3333%;padding:0 15px}'
+				. '.joined{position:relative;display:flex;flex-wrap:wrap;align-items:stretch;width:100%}'
+				. '.entry{display:block;width:100%;height:40px;padding:8px 10px;border:1px solid #ccc;border-radius:50px;font-size:12px}'
+				. '.joined>.entry{position:relative;flex:1 1 auto;width:1%;min-width:0;border-top-right-radius:0;border-bottom-right-radius:0}'
+				. '.joined-end{display:flex}.go{display:inline-block;height:40px;padding:6px 20px;border:1px solid #b45309;background:#b45309;color:#fff;border-radius:0;font-size:12px}'
+				. '.joined .joined-end>.go{border-top-right-radius:50px;border-bottom-right-radius:50px}.terms{margin-top:15px;font-size:12px}',
+			'<form><div class="line"><div class="ten"><div class="joined"><input class="entry" type="email" name="email" placeholder="Your email address">'
+				. '<div class="joined-end"><button type="submit" class="go">Sign up</button></div></div></div>'
+				. '<div class="terms">Read the full terms <a href="/terms/">here</a></div></div></form>',
+			'<div class="wrap">',
+			true,
+			array(
+				'form'  => 'main .ten',
+				'open'  => '<div class="wrap"><div class="line">',
+				'close' => '<div class="terms">Read the full terms <a href="/terms/">here</a></div></div></div>',
+			),
+		),
 	);
 
 	$forms = array();
@@ -323,7 +348,10 @@ namespace {
 			'sourceHtml' => $source,
 			'blocks'     => $blocks,
 			'frontHtml'  => ssi_role_box_render_form( $blocks[0] ),
-			'outerWrap'  => $wrap,
+			'outerWrap'  => $cases[ $name ][4]['open'] ?? $wrap,
+			'outerClose' => $cases[ $name ][4]['close'] ?? '</div>',
+			// The source box the provider form replaces, when it is not the form.
+			'sourceForm' => $cases[ $name ][4]['form'] ?? null,
 			'editorParity' => (bool) ( $cases[ $name ][3] ?? true ),
 			// The frontend loads style.css before the scoped form overlay stylesheet.
 			'css'        => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ),

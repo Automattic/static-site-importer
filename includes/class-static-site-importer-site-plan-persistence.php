@@ -16,6 +16,9 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Document_Type_Classifier' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-document-type-classifier.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Materialize_Timings' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-materialize-timings.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Persistence_Journal' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-persistence-journal.php';
 }
@@ -197,6 +200,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				)
 			);
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.destination_check' );
 		$state = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $state );
 		if ( 'prepared' !== ( $state['status'] ?? '' ) ) {
 			return $state['receipt'];
@@ -210,47 +214,26 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			return self::failed_receipt_from_error( $state, $capabilities );
 		}
 		// Preparation remains read-only. Only after admission may media uploads
-		// bind a fresh projection; all new attachments join the rollback journal.
-		$resolutions = Static_Site_Importer_Media_Library_Materializer::resolve_plan_assets( $state );
+		// bind to it; all new attachments join the rollback journal.
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_staging' );
+		$media_state = $state;
+		$resolutions = Static_Site_Importer_Media_Library_Materializer::resolve_plan_assets( $media_state );
 		if ( is_wp_error( $resolutions ) ) {
-			return self::failed_receipt_from_error( $state, $resolutions );
+			return self::failed_receipt_from_error( $media_state, $resolutions );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_rebind' );
 		$fileless_resolutions = array();
 		if ( 'existing_theme' === ( $state['destination']['mode'] ?? '' ) ) {
 			$fileless_resolutions = $resolutions;
 			$media_tokens         = array_column( array_filter( $state['plan']['assets'], static fn( array $asset ): bool => 'media_library' === ( $asset['destination'] ?? '' ) ), 'token' );
 			$resolutions          = array_intersect_key( $resolutions, array_flip( $media_tokens ) );
 		}
-		if ( ! empty( $resolutions ) ) {
-			$media_state  = $state;
-			$resolve_args = $state['args'];
-			$resolve_args['_static_site_importer_payload_reader'] = $state['payload_reader'];
-			// Provider anchors were prepared against theme URLs. Rebind those
-			// fragments through the same producer resolver as their documents.
-			$canonical_urls = array();
-			foreach ( $state['plan']['assets'] as $asset ) {
-				if ( isset( $resolutions[ $asset['token'] ] ) ) {
-					$canonical_urls[ $state['theme']['uri'] . '/' . $asset['target_path'] ] = '{{wordpress-site-plan:asset:' . $asset['token'] . '}}';
-				}
-			}
-			$references = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::references( $state['plan']['reference_tokens'], $state['theme']['uri'], $resolutions );
-			foreach ( $resolve_args['runtime_entity_bindings'] ?? array() as $index => $binding ) {
-				foreach ( array( 'search_block_markup', 'replacement_block_markup', 'archive_replacement_block_markup' ) as $key ) {
-					if ( is_string( $binding[ $key ] ?? null ) ) {
-						$resolve_args['runtime_entity_bindings'][ $index ][ $key ] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver::resolveMarkup( strtr( $binding[ $key ], $canonical_urls ), $references, $resolutions );
-					}
-				}
-				// The resolved fragment is the materialized block; its proof hash follows it.
-				if ( '' !== (string) ( $binding['materialized_block_hash'] ?? '' ) ) {
-					$resolve_args['runtime_entity_bindings'][ $index ]['materialized_block_hash'] = hash( 'sha256', (string) $resolve_args['runtime_entity_bindings'][ $index ]['replacement_block_markup'] );
-				}
-			}
-			$bound = Static_Site_Importer_Site_Plan_Preparation::prepare( $state['plan'], $resolve_args, $resolutions );
-			if ( 'prepared' !== ( $bound['status'] ?? '' ) ) {
-				return self::rebind_failure( $state, $bound['receipt'] );
-			}
-			$bound['receipt_instance_id'] = $state['receipt_instance_id'];
-			$state                        = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $bound );
+		if ( empty( $resolutions ) ) {
+			$state = $media_state;
+		} else {
+			// The admitted state precedes staging, so staging evidence for bytes
+			// that are now attachments never reaches the theme asset sweep.
+			$state = Static_Site_Importer_Site_Plan_Preparation::bind_attachments( $state, $resolutions );
 			if ( 'prepared' !== ( $state['status'] ?? '' ) ) {
 				return self::rebind_failure( $media_state, $state['receipt'] );
 			}
@@ -279,6 +262,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		}
 		// Theme package writes participate in the normal journal and are installed
 		// before editor admission, including page-ready imports before activation.
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.theme_runtime' );
 		$runtime_payload = $state['args']['theme_runtime_payload'] ?? null;
 		if ( is_array( $runtime_payload ) ) {
 			require_once __DIR__ . '/class-static-site-importer-generated-runtime-package.php';
@@ -312,6 +296,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt_from_error( $state, $result );
 			}
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.block_validation' );
 		try {
 			Static_Site_Importer_Site_Plan_Preparation::validate_materialized_block_documents( $state['resolved'], $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'] );
 		} catch ( InvalidArgumentException $error ) {
@@ -328,6 +313,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
 	 */
 	private static function materialize_entities_and_pages( array &$state ): ?array {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.source_routes' );
 		$args                          = $state['args'];
 		$state['source_route_aliases'] = Static_Site_Importer_Redirects_Manifest::aliases_for_source_paths(
 			isset( $args['source_route_aliases'] ) && is_array( $args['source_route_aliases'] ) ? $args['source_route_aliases'] : array(),
@@ -347,23 +333,28 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		// Resolve entity references before handoffs snapshot page markup into
 		// route/product templates or provider posts.
 		require_once __DIR__ . '/class-static-site-importer-navigation-entity-materializer.php';
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.navigation' );
 		$navigation_entities = Static_Site_Importer_Navigation_Entity_Materializer::materialize( $state );
 		if ( is_wp_error( $navigation_entities ) ) {
 			return self::failed_receipt_from_error( $state, $navigation_entities );
 		}
 		require_once __DIR__ . '/class-static-site-importer-synced-pattern-materializer.php';
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.synced_patterns' );
 		$synced_patterns = Static_Site_Importer_Synced_Pattern_Materializer::materialize( $state );
 		if ( is_wp_error( $synced_patterns ) ) {
 			return self::failed_receipt_from_error( $state, $synced_patterns );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.page_handoffs' );
 		$handoffs = self::apply_whole_page_handoffs( $state );
 		if ( is_wp_error( $handoffs ) ) {
 			return self::failed_receipt_from_error( $state, $handoffs );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.editorial_entities' );
 		$authors = Static_Site_Importer_Editorial_Entity_Materializer::materialize_author_entities( $state );
 		if ( is_wp_error( $authors ) ) {
 			return self::failed_receipt_from_error( $state, $authors );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.source_routes' );
 		$retired = self::retire_archive_pages( $state );
 		if ( null !== $retired ) {
 			return $retired;
@@ -384,6 +375,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( ! empty( $page['skip_materialization'] ) ) {
 				continue;
 			}
+			Static_Site_Importer_Materialize_Timings::enter( 'materialize.pages' );
 			Static_Site_Importer_Persistence_Journal::journal_post( $state, $page );
 			$post = self::materialize_page( $page, $state['source_ids'], (string) ( $args['import_run_id'] ?? '' ), $state['diagnostics'] );
 			if ( is_wp_error( $post ) ) {
@@ -523,6 +515,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
 	 */
 	private static function reconcile_materialized_routes( array &$state ): ?array {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.editorial_entities' );
 		$args     = $state['args'];
 		$comments = Static_Site_Importer_Editorial_Entity_Materializer::materialize_comment_entities( $state );
 		if ( is_wp_error( $comments ) ) {
@@ -538,6 +531,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( is_wp_error( $term_references ) ) {
 			return self::failed_receipt_from_error( $state, $term_references );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.source_routes' );
 		// Reading settings determine the front-page permalink before links are stored.
 		if ( ! empty( $args['activate'] ) ) {
 			Static_Site_Importer_Persistence_Journal::journal_runtime( $state );
@@ -564,10 +558,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		if ( ! self::serve_route_document_titles( $state ) ) {
 			return self::failed_receipt( $state, 'route_document_titles_not_applied' );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.route_links' );
 		$route_links = self::rewrite_materialized_route_links( $state );
 		if ( is_wp_error( $route_links ) ) {
 			return self::failed_receipt_from_error( $state, $route_links );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.source_routes' );
 		if ( ! self::keep_page_routes_reachable( $state ) ) {
 			return self::failed_receipt( $state, 'rewrite_base_not_applied' );
 		}
@@ -583,6 +579,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
 	 */
 	private static function write_files_and_overlays( array &$state, array $package, array &$destination ): ?array {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.theme_files' );
 		$args                  = $state['args'];
 		$font_overlay          = $state['font_overlay'];
 		$internal_link_overlay = $state['internal_link_overlay'] ?? array();
@@ -600,6 +597,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			'permits_activation' => true,
 		);
 		foreach ( $state['resolved']['writes'] as $write ) {
+			Static_Site_Importer_Materialize_Timings::enter( self::theme_write_step( $write ) );
 			// A destination-owned theme keeps its own scaffold, bootstrap, and
 			// templates. Withholding is recorded so the receipt never implies
 			// this import replaced the host theme's design.
@@ -643,6 +641,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$state['applied']['files'][] = $result + array( 'publication' => $publication );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.style_overlays' );
 		Static_Site_Importer_Template_Writer::complete_template_part_entity_bindings( $state );
 		$provider_layout_overlays = isset( $args['provider_layout_overlays'] ) && is_array( $args['provider_layout_overlays'] ) ? $args['provider_layout_overlays'] : array();
 		if ( ! empty( $provider_layout_overlays ) ) {
@@ -652,14 +651,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$state['applied']['provider_layout_overlays'] = $provider_layout_materialization;
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.output_verification' );
 		$publications = Static_Site_Importer_Asset_Publication::verify_asset_publications( $state );
 		if ( is_wp_error( $publications ) ) {
 			return self::failed_receipt( $state, $publications->get_error_code() );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_binding' );
 		$media_library = Static_Site_Importer_Media_Library_Materializer::materialize( $state );
 		if ( is_wp_error( $media_library ) ) {
 			return self::failed_receipt_from_error( $state, $media_library );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.route_metadata' );
 		$platform_metadata = Static_Site_Importer_Route_Head_Metadata::materialize_platform_fields( $state );
 		if ( is_wp_error( $platform_metadata ) ) {
 			return self::failed_receipt_from_error( $state, $platform_metadata );
@@ -668,18 +670,21 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		// language are recorded on the imported post, never rendered.
 		$state['applied']['route_languages'] = Static_Site_Importer_Site_Language::materialize_route_languages( $state );
 		$state['applied']['media_library']   = $media_library;
-		$font_materialization                = Static_Site_Importer_Asset_Publication::apply_font_overlay( $state, $font_overlay );
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.fonts' );
+		$font_materialization = Static_Site_Importer_Asset_Publication::apply_font_overlay( $state, $font_overlay );
 		if ( is_wp_error( $font_materialization ) ) {
 			return self::failed_receipt_from_error( $state, $font_materialization );
 		}
 		$state['applied']['font_materialization'] = $font_materialization;
 		$state['applied']['viewport_metadata']    = $state['viewport_metadata'];
-		$internal_link_materialization            = self::apply_internal_link_overlay( $state, $internal_link_overlay );
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.route_links' );
+		$internal_link_materialization = self::apply_internal_link_overlay( $state, $internal_link_overlay );
 		if ( is_wp_error( $internal_link_materialization ) ) {
 			return self::failed_receipt_from_error( $state, $internal_link_materialization );
 		}
 		$state['applied']['internal_links'] = $internal_link_materialization;
-		$svg_receipts                       = Static_Site_Importer_Asset_Publication::verify_svg_font_materialization( $state );
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.output_verification' );
+		$svg_receipts = Static_Site_Importer_Asset_Publication::verify_svg_font_materialization( $state );
 		if ( is_wp_error( $svg_receipts ) ) {
 			return self::failed_receipt( $state, $svg_receipts->get_error_code() );
 		}
@@ -695,6 +700,18 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 		return null;
 	}
 
+	/** Name the materialize timing step one theme write belongs to. */
+	private static function theme_write_step( array $write ): string {
+		$target = (string) ( $write['target_path'] ?? '' );
+		if ( 'theme.json' === $target || ( str_starts_with( $target, 'styles/' ) && str_ends_with( $target, '.json' ) ) ) {
+			return 'materialize.global_styles';
+		}
+		if ( str_starts_with( $target, 'templates/' ) || str_starts_with( $target, 'parts/' ) ) {
+			return 'materialize.templates';
+		}
+		return 'theme_asset' === ( $write['kind'] ?? '' ) ? 'materialize.theme_assets' : 'materialize.theme_files';
+	}
+
 	/**
 	 * Apply activation and site-wide settings only for a destination that permits it.
 	 *
@@ -703,6 +720,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 * @return array<string,mixed>|null Terminal receipt, or null to continue.
 	 */
 	private static function activate_materialized_theme( array &$state, array $destination ): ?array {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.activation' );
 		$args = $state['args'];
 		// Activation is a destination right, not a caller preference: an import
 		// into a theme the site already runs must never switch the active theme.
@@ -732,6 +750,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( self::injected_failure( $args, 'after_activation' ) ) {
 				return self::failed_receipt( $state, 'injected_after_activation_failure' );
 			}
+			Static_Site_Importer_Materialize_Timings::enter( 'materialize.site_identity' );
 			$identity = Static_Site_Importer_Media_Library_Materializer::materialize_identity( $state );
 			if ( is_wp_error( $identity ) ) {
 				return self::failed_receipt_from_error( $state, $identity );
@@ -782,6 +801,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 	 * @return array<string,mixed> Terminal receipt.
 	 */
 	private static function finalize_materialization( array &$state, bool $projects_manifest ): array {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.finalization' );
 		$args   = $state['args'];
 		$early  = $state['applied']['runtime_policy']['remove_default_content'] ?? null;
 		$report = ! empty( $args['remove_default_content'] )
@@ -826,6 +846,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 		}
 
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.output_verification' );
 		$references = self::validate_output_references( $state );
 		if ( is_wp_error( $references ) ) {
 			return self::failed_receipt_from_error( $state, $references );

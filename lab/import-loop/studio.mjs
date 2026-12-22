@@ -61,6 +61,20 @@ export function startSite(site, wpCli) {
 // names the Studio holding the site (studioOf).
 export const stopSite = (site, wpCli) => run(studioOf(wpCli), ['site', 'stop', '--path', site]);
 
+// Restart a site whose running server lost its auto_prepend_file: Studio writes
+// it under the TMPDIR of the command that started the server, and a removed
+// TMPDIR leaves a server that answers every request with this PHP error (HTTP
+// 200, "in Unknown": before any script ran), which `site start` takes for a
+// running site. Returns whether it restarted the site.
+export async function restartBrokenSite(url, site, wpCli) {
+  let body;
+  try { body = await (await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) })).text(); } catch { return false; }
+  if (!/Failed opening required [^\n]* in (?:<b>)?Unknown\b/.test(body)) return false;
+  process.stderr.write(`studio_server_broken: ${url} lost its auto_prepend_file; restarting ${site}\n`);
+  stopSite(site, wpCli);
+  return startSite(site, wpCli).status === 0;
+}
+
 // Drop a site from Studio and remove its files. Studio's own removal moves the
 // files to the trash, which would keep every pass's site on disk.
 export function deleteSite(site) {

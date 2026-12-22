@@ -170,8 +170,10 @@ unset( $plan['assets'][ $shared_index ] );
 $plan['assets'] = array_values( $plan['assets'] );
 $plan['assets'][] = $duplicate;
 $plan['plan_identity'] = WordPressSitePlan::planIdentity( $plan );
-$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $plan, array( 'slug' => 'real-gallery', 'whole_page_provider_results' => array( $claim, $other_claim ) ), $resolutions );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $plan, array( 'slug' => 'real-gallery', 'whole_page_provider_results' => array( $claim, $other_claim ) ) );
 $assert( 'prepared' === $prepared['status'], 'Preparation: ' . json_encode( $prepared ) );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::bind_attachments( $prepared, $resolutions );
+$assert( 'prepared' === $prepared['status'], 'Attachment binding: ' . json_encode( $prepared ) );
 $identities = Static_Site_Importer_Product_Field_Blocks::image_identities( $prepared );
 $assert( $identities[ '/' . $responsive_paths[100] ] === $identities[ '/' . $responsive_paths[750] ], 'Plan srcset co-membership joins independently captured responsive renditions.' );
 // Browser-root references map through the entry directory, not basenames.

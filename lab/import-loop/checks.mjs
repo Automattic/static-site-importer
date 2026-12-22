@@ -23,7 +23,7 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
-import { startSite, stopSite } from './studio.mjs';
+import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -292,7 +292,7 @@ const missingRouteCodes = new Set([
 ]);
 // A route the source itself answers 404 (a dead sitemap or link entry) is not
 // a page the import can hold: it is a source limit, reported as an advisory.
-export const absentRoutes = (receipt) => diagnosticRoutes(receipt, 'route_not_found');
+const absentRoutes = (receipt) => diagnosticRoutes(receipt, 'route_not_found');
 
 export function captureCoverageFindings(receipt, templateReport) {
   const { summary, captureOptions, templateGroups } = receipt;
@@ -346,12 +346,19 @@ export function captureCoverageFindings(receipt, templateReport) {
 
 // Routes the compare declares (its capture's reference) that the capture's
 // portable site does not hold. Those pages were never imported, so scoring the
-// import would silently shrink the site instead of measuring it.
+// import would silently shrink the site instead of measuring it. The compare also
+// declares linked routes the capture never meant to export: one the source
+// answers 404, or a sampled-out member of a captured template. Those are already
+// reported (captureCoverageFindings' `coverage`), so they are not lost. Any other
+// omission stays unexported. Sampled members match by full URL: an omitted query
+// variant must not hide its lost page.
 const routeKey = (route, url) => new URL(route, url).pathname.replace(/(.)\/$/, '$1');
-export const unexportedRoutes = (held, parity, url, absent = []) => {
-  const keys = new Set([...held, ...absent].map((route) => routeKey(route, url)));
+export const unexportedRoutes = (held, parity, url, coverage = []) => {
+  const reported = (name) => coverage.filter(({ check }) => check === name).flatMap(({ evidence }) => evidence.routes);
+  const keys = new Set([...held, ...reported('capture_routes_absent').map((r) => r.url)].map((route) => routeKey(route, url)));
+  const sampled = new Set(reported('capture_routes_uncompared').filter(({ status }) => status === 'omitted').map((r) => sourceKey(r.url)));
   const declared = [...(parity?.scores || []), ...(parity?.pending || [])].map((s) => s.route);
-  return [...new Set(declared.filter((route) => !keys.has(routeKey(route, url))))].sort();
+  return [...new Set(declared.filter((route) => !keys.has(routeKey(route, url)) && !sampled.has(sourceKey(new URL(route, url)))))].sort();
 };
 
 // Form controls a page renders, counted by tag and type: the exported page
@@ -539,12 +546,15 @@ const answers = async (url) => {
 // checkImport other than evaluate.mjs (the tools gate re-evaluating a served
 // pass) does not start it. Every check that reads the site over HTTP would
 // then record a measurement gap. Start a Studio site that does not answer at
-// its URL, and stop it again once measured; a running server is left as is.
+// its URL, or whose server lost its files (restartBrokenSite), and stop it again
+// once measured; any other running server is left as is.
 // evaluate.mjs starts and stops the site itself and passes { serve: false }:
 // a second start would only wait out a URL that does not answer.
 async function serveSite(args) {
-  if (!fs.existsSync(path.join(args.site, 'wp-config.php')) || await answers(args['wp-url'])) return false;
-  if (startSite(args.site, args['wp-cli']).status !== 0) return false;
+  if (!fs.existsSync(path.join(args.site, 'wp-config.php'))) return false;
+  if (await answers(args['wp-url'])) {
+    if (!await restartBrokenSite(args['wp-url'], args.site, args['wp-cli'])) return false;
+  } else if (startSite(args.site, args['wp-cli']).status !== 0) return false;
   for (let tries = 0; tries < 30 && !(await answers(args['wp-url'])); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
   return true;
 }
@@ -655,7 +665,8 @@ async function measureImport(args, getClient, freezeReference) {
   const groupFile = path.join(captureRoot, 'template-groups.json');
   const templateReport = receipt.templateGroups?.report === 'template-groups.json' && fs.existsSync(groupFile)
     ? JSON.parse(fs.readFileSync(groupFile, 'utf8')) : null;
-  for (const finding of captureCoverageFindings(receipt, templateReport)) report(finding);
+  const captureCoverage = captureCoverageFindings(receipt, templateReport);
+  for (const finding of captureCoverage) report(finding);
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
@@ -743,7 +754,7 @@ async function measureImport(args, getClient, freezeReference) {
   const drift = referenceDrift(capture, args.url);
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
-  const unexported = scope ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, absentRoutes(receipt).map(({ url }) => url));
+  const unexported = scope ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, captureCoverage);
   if (parity && !unexported.length && !scope) measuredCheck('capture_route_unexported');
   if (scope && args.inherit) coverage.push(...(args.inherit.coverage || []).filter(({ check }) => check === 'capture_route_unexported'));
   if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
@@ -783,6 +794,7 @@ async function measureImport(args, getClient, freezeReference) {
   if (time.time) {
     measuredCheck('import_wall');
     measuredCheck('compose_step');
+    if (time.time.run.step_timings.materialize.length) measuredCheck('materialize_step');
     if (time.time.page_compile) measuredCheck('page_compile');
     if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
   }

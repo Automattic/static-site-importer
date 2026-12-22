@@ -328,17 +328,24 @@ class Static_Site_Importer_Site_Identity {
 	 * A capture can record a social title ("Brand · Place") as the site title
 	 * while the entry document title is "Brand · Tagline". The one segment both
 	 * titles share is the brand; without exactly one, the recorded title is kept.
+	 * A recorded title that only repeats the entry title is no separate evidence:
+	 * it returns '', which leaves the title to site_title_from_website_artifact().
 	 *
 	 * @param string $title      Site title the capture recorded.
 	 * @param string $entry_html Entry document HTML.
 	 * @return string
 	 */
 	public static function site_title_from_capture_title( string $title, string $entry_html ): string {
+		$entry_title = self::title_from_html( $entry_html, false );
+		$normalize   = static fn( string $value ): string => trim( (string) preg_replace( '/\s+/u', ' ', $value ) );
+		if ( $normalize( self::clean_title( $title, false ) ) === $normalize( $entry_title ) ) {
+			return '';
+		}
 		$segments = static function ( string $value ): array {
 			$parts = preg_split( self::title_separator_pattern(), trim( $value ) );
 			return is_array( $parts ) && count( $parts ) >= 2 ? array_filter( array_map( 'trim', $parts ), static fn( string $part ): bool => '' !== $part ) : array();
 		};
-		$shared   = array_values( array_unique( array_intersect( $segments( $title ), $segments( self::title_from_html( $entry_html, false ) ) ) ) );
+		$shared   = array_values( array_unique( array_intersect( $segments( $title ), $segments( $entry_title ) ) ) );
 		return 1 === count( $shared ) ? $shared[0] : $title;
 	}
 
