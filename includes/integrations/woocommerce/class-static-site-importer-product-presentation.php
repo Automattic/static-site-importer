@@ -43,12 +43,22 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/** Fill the source frame even when flex or grid alignment disables stretching. */
 	public static function gallery_width_reset(): array {
-		return self::artifact( array(
+		$overlay = self::artifact( array(
 			'layout:gallery-block' => self::layout_declarations( array(
 				'width'     => '100%',
 				'max-width' => 'none',
 			) ),
 		) );
+
+		// Percentages resolve only against a definite frame. Keep intrinsic height
+		// otherwise, and let authored sizing win over these zero-specificity rules.
+		$path  = ' > .woocommerce-product-gallery > .woocommerce-product-gallery__wrapper > .woocommerce-product-gallery__image:only-child > a';
+		$scope = '.' . $overlay['className'] . ':has(' . $path . ' > img.wp-post-image)';
+		$chain = ':is(.woocommerce-product-gallery,.woocommerce-product-gallery__wrapper,.woocommerce-product-gallery__image,.woocommerce-product-gallery__image > a)';
+
+		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}'
+			. ':where(.' . $overlay['className'] . $path . ' > img.wp-post-image){max-height:100%}';
+		return $overlay;
 	}
 
 	/** Project only presentation, never source selectors or purchase behavior. */
@@ -1040,6 +1050,10 @@ final class Static_Site_Importer_Product_Presentation {
 	public static function validate_overlay( mixed $overlay ): ?array {
 		if ( ! is_array( $overlay ) || 'static-site-importer/product-presentation/v1' !== ( $overlay['schema'] ?? '' ) || ! is_array( $overlay['rules'] ?? null ) ) {
 			return null;
+		}
+		if ( isset( $overlay['context_css'] ) ) {
+			$expected = self::gallery_width_reset();
+			return $expected === $overlay ? $expected : null;
 		}
 		$controls = array();
 		$gallery  = array();
