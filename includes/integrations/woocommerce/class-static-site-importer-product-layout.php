@@ -73,9 +73,9 @@ final class Static_Site_Importer_Product_Layout {
 				return null;
 			}
 			$grid    = array_pop( $path );
-			$gallery = $grid['innerBlocks'][0];
+			$gallery = self::gallery_markup( $grid['innerBlocks'][0] );
 			$details = $grid['innerBlocks'][1];
-			if ( array_diff( array_keys( $gallery['attrs'] ), array( 'className' ) ) || '' !== $gallery['innerHTML'] ) {
+			if ( null === $gallery ) {
 				return null;
 			}
 			$fields = '<!-- wp:post-title {"level":1,"__woocommerceNamespace":"woocommerce/product-title"} /-->'
@@ -87,7 +87,7 @@ final class Static_Site_Importer_Product_Layout {
 			if ( null === $column ) {
 				return null;
 			}
-			$frame = self::wrap( $grid, serialize_block( $gallery ) . $column );
+			$frame = self::wrap( $grid, $gallery . $column );
 			if ( null === $frame ) {
 				return null;
 			}
@@ -108,6 +108,36 @@ final class Static_Site_Importer_Product_Layout {
 		return $header . $common . $footer;
 	}
 
+	/** A single gallery can sit inside a Group that owns its responsive placement. */
+	private static function gallery_markup( array $block ): ?string {
+		$wrapped = 'core/group' === $block['blockName'];
+		if ( $wrapped && 1 !== count( $block['innerBlocks'] ) ) {
+			return null;
+		}
+		$gallery = $wrapped ? $block['innerBlocks'][0] : $block;
+		if ( 'woocommerce/product-image-gallery' !== $gallery['blockName'] || $gallery['innerBlocks'] || '' !== $gallery['innerHTML'] || array_diff( array_keys( $gallery['attrs'] ), array( 'className' ) ) ) {
+			return null;
+		}
+		if ( ! is_string( $gallery['attrs']['className'] ?? '' ) ) {
+			return null;
+		}
+		if ( ! $wrapped ) {
+			return serialize_block( $gallery );
+		}
+		// Only the provider's common width reset belongs on a new product.
+		$class = $gallery['attrs']['className'] ?? '';
+		if ( '' !== $class ) {
+			if ( ! preg_match( '/^ssi-product-[a-f0-9]{12}$/D', $class ) ) {
+				return null;
+			}
+			$reset = method_exists( Static_Site_Importer_Product_Presentation::class, 'gallery_width_reset' ) ? Static_Site_Importer_Product_Presentation::gallery_width_reset() : array();
+			if ( $class !== ( $reset['className'] ?? '' ) ) {
+				unset( $gallery['attrs']['className'] );
+			}
+		}
+		return self::wrap( $block, serialize_block( $gallery ) );
+	}
+
 	/** Find the ancestors of a gallery beside the current product's title and purchase form. */
 	private static function grid_path( array $blocks ): array {
 		foreach ( $blocks as $block ) {
@@ -115,7 +145,7 @@ final class Static_Site_Importer_Product_Layout {
 				continue;
 			}
 			$children = $block['innerBlocks'];
-			if ( 2 === count( $children ) && 'woocommerce/product-image-gallery' === $children[0]['blockName'] && 'core/group' === $children[1]['blockName'] ) {
+			if ( 2 === count( $children ) && 'core/group' === $children[1]['blockName'] && null !== self::gallery_markup( $children[0] ) ) {
 				$details = serialize_block( $children[1] );
 				if ( str_contains( $details, 'wp:post-title ' ) && str_contains( $details, 'wp:woocommerce/add-to-cart-form ' ) ) {
 					return array( $block );

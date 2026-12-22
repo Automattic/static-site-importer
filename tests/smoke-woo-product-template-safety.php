@@ -95,6 +95,13 @@ $cases['no-category'] = $cases['grid'];
 $cases['linked']      = array_map( static fn( $html ) => str_replace( '<p>', '<p><a href="/shop/winter">Winter</a>', $html ), $cases['grid'] );
 $cases['partial']     = $cases['linked'];
 $cases['future-tags'] = array( $trail . $grid . $end, str_replace( 'North', 'South', $trail ) . $grid . $end );
+foreach ( $cases['grid'] as $index => $document ) {
+	$marker  = 0 === $index ? 'aaaaaaaaaaaa' : 'bbbbbbbbbbbb';
+	$wrapped = '<!-- wp:group {"className":"photo","style":{"@mobile":{"layout":{"columnSpan":2}}}} --><div class="wp-block-group photo">'
+		. '<!-- wp:woocommerce/product-image-gallery {"className":"ssi-product-' . $marker . '"} /--></div><!-- /wp:group -->';
+	$cases['wrapped'][] = str_replace( $gallery, $wrapped, $document );
+	$cases['pinned'][]  = str_replace( $gallery, str_replace( '{"className":"ssi-product-', '{"productId":5,"className":"ssi-product-', $wrapped ), $document );
+}
 foreach ( $cases as $case => $documents ) {
 	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
 	$state = array( 'theme_dir' => $dir );
@@ -129,6 +136,12 @@ foreach ( $cases as $case => $documents ) {
 		$default = "$dir/templates/single-product.html";
 		$markup  = is_file( $default ) ? file_get_contents( $default ) : '';
 		$second  = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][1] );
+		if ( 'wrapped' === $case && ( ! str_contains( $markup, '"columnSpan":2' ) || ! str_contains( $markup, 'wp-block-group photo' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) || preg_match( '/aaaaaaaaaaaa|bbbbbbbbbbbb/', $markup ) || ! str_contains( $second, 'product_cat' ) || ! str_contains( $second, 'bbbbbbbbbbbb' ) ) ) {
+			$failures[] = 'Keep gallery placement and live terms without sharing a product presentation.';
+		}
+		if ( 'pinned' === $case && '' !== $markup ) {
+			$failures[] = 'A gallery with a fixed product must not supply the default.';
+		}
 		if ( 'future-tags' === $case && ( ! str_contains( $markup, 'product_tag' ) || $second !== $markup ) ) {
 			$failures[] = 'A shared template must show tags added after import.';
 		}
