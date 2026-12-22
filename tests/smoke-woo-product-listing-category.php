@@ -116,6 +116,7 @@ function wp_delete_term( int $id, string $taxonomy ): bool {
 	return true;
 }
 add_filter( 'sanitize_title', 'sanitize_title_with_dashes', 10, 3 );
+add_filter( 'pre_option_default_product_cat', static fn(): int => 80 );
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
@@ -200,4 +201,18 @@ $assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses exist
 $rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
 $assert( 'rolled_back' === $rolled['status'] && array( 70 ) === array_keys( $GLOBALS['ssi_category_terms'] ), 'Rollback deletes only created terms.' );
 $assert( $before[11] === $GLOBALS['ssi_category_memberships'][11] && array() === $GLOBALS['ssi_category_memberships'][12], 'Rollback removes new assignments and preserves prior memberships.' );
+
+// WooCommerce puts every product without a category in its default one. A
+// listing of such products is not the listing of that whole category.
+$GLOBALS['ssi_category_terms'][80]   = new WP_Term( 80, 'Uncategorized', 'uncategorized' );
+$GLOBALS['ssi_category_memberships'] = array(
+	11 => array( 80 ),
+	12 => array( 80 ),
+);
+$listings[0]['grid']['items']        = array( array( 'product' => 'second-item' ) );
+$report                              = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $listings[0] ) ) );
+$row                                 = $report['product_listings'][0];
+$assert( 80 !== $row['term_id'] && $row['term_created'] && 'supplies' === $GLOBALS['ssi_category_terms'][ $row['term_id'] ]->slug, 'A listing of uncategorized products gets its own category, not the default one.' );
+$assert( has_term( $row['term_id'], 'product_cat', 12 ) && ! has_term( $row['term_id'], 'product_cat', 11 ), 'Its category holds only the products it lists.' );
+Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
 echo "Woo product listing category smoke passed.\n";
