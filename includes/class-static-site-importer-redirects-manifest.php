@@ -131,7 +131,7 @@ final class Static_Site_Importer_Redirects_Manifest {
 		$aliases = array();
 		foreach ( $receipt['duplicateRoutes'] as $duplicate ) {
 			$path = $duplicate['path'] ?? null;
-			if ( ! is_string( $path ) || ! isset( $routes[ $path ] ) || $routes[ $path ] !== ( $duplicate['canonicalUrl'] ?? null ) ) {
+			if ( ! is_string( $path ) || ! isset( $routes[ $path ] ) || ( $duplicate['canonicalUrl'] ?? null ) !== $routes[ $path ] ) {
 				continue;
 			}
 			$public  = Static_Site_Importer_Source_Route::public_source_route( $path );
