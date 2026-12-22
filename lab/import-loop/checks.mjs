@@ -23,7 +23,7 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
-import { startSite, stopSite } from './studio.mjs';
+import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -539,12 +539,15 @@ const answers = async (url) => {
 // checkImport other than evaluate.mjs (the tools gate re-evaluating a served
 // pass) does not start it. Every check that reads the site over HTTP would
 // then record a measurement gap. Start a Studio site that does not answer at
-// its URL, and stop it again once measured; a running server is left as is.
+// its URL, or whose server lost its files (restartBrokenSite), and stop it again
+// once measured; any other running server is left as is.
 // evaluate.mjs starts and stops the site itself and passes { serve: false }:
 // a second start would only wait out a URL that does not answer.
 async function serveSite(args) {
-  if (!fs.existsSync(path.join(args.site, 'wp-config.php')) || await answers(args['wp-url'])) return false;
-  if (startSite(args.site, args['wp-cli']).status !== 0) return false;
+  if (!fs.existsSync(path.join(args.site, 'wp-config.php'))) return false;
+  if (await answers(args['wp-url'])) {
+    if (!await restartBrokenSite(args['wp-url'], args.site, args['wp-cli'])) return false;
+  } else if (startSite(args.site, args['wp-cli']).status !== 0) return false;
   for (let tries = 0; tries < 30 && !(await answers(args['wp-url'])); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
   return true;
 }
