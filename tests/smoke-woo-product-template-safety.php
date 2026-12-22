@@ -102,6 +102,16 @@ foreach ( $cases['grid'] as $index => $document ) {
 	$cases['wrapped'][] = str_replace( $gallery, $wrapped, $document );
 	$cases['pinned'][]  = str_replace( $gallery, str_replace( '{"className":"ssi-product-', '{"productId":5,"className":"ssi-product-', $wrapped ), $document );
 }
+foreach ( array( 'direct-style' => 'grid', 'wrapped-style' => 'wrapped' ) as $case => $source ) {
+	$cases[ $case ] = array_map(
+		static fn( $document ) => preg_replace( '~wp:woocommerce/product-image-gallery(?: \{.*?\})? /-->~', 'wp:woocommerce/product-image-gallery {"align":"wide"} /-->', $document ),
+		$cases[ $source ]
+	);
+}
+if ( method_exists( Static_Site_Importer_Product_Presentation::class, 'gallery_width_reset' ) ) {
+	$reset          = Static_Site_Importer_Product_Presentation::gallery_width_reset()['className'];
+	$cases['reset'] = preg_replace( '/ssi-product-[a-f0-9]{12}/', $reset, $cases['wrapped'] );
+}
 foreach ( $cases as $case => $documents ) {
 	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
 	$state = array( 'theme_dir' => $dir );
@@ -138,6 +148,12 @@ foreach ( $cases as $case => $documents ) {
 		$second  = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][1] );
 		if ( 'wrapped' === $case && ( ! str_contains( $markup, '"columnSpan":2' ) || ! str_contains( $markup, 'wp-block-group photo' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) || preg_match( '/aaaaaaaaaaaa|bbbbbbbbbbbb/', $markup ) || ! str_contains( $second, 'product_cat' ) || ! str_contains( $second, 'bbbbbbbbbbbb' ) ) ) {
 			$failures[] = 'Keep gallery placement and live terms without sharing a product presentation.';
+		}
+		if ( 'reset' === $case && ! str_contains( $markup, $reset ) ) {
+			$failures[] = 'A shared gallery needs the provider width reset.';
+		}
+		if ( in_array( $case, array( 'direct-style', 'wrapped-style' ), true ) && ( ! str_contains( $second, 'product_cat' ) || ! str_contains( $second, '"align":"wide"' ) || '' !== $markup ) ) {
+			$failures[] = "$case should keep its terms and alignment on the product only.";
 		}
 		if ( 'pinned' === $case && '' !== $markup ) {
 			$failures[] = 'A gallery with a fixed product must not supply the default.';

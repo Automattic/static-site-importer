@@ -145,7 +145,13 @@ final class Static_Site_Importer_Product_Layout {
 				continue;
 			}
 			$children = $block['innerBlocks'];
-			if ( 2 === count( $children ) && 'core/group' === $children[1]['blockName'] && null !== self::gallery_markup( $children[0] ) ) {
+			// A styled gallery still locates the product's own terms, even when
+			// its attributes cannot be carried into the shared template.
+			$first = $children[0] ?? array();
+			if ( 'core/group' === ( $first['blockName'] ?? '' ) && 1 === count( $first['innerBlocks'] ) ) {
+				$first = $first['innerBlocks'][0];
+			}
+			if ( 2 === count( $children ) && 'core/group' === $children[1]['blockName'] && 'woocommerce/product-image-gallery' === $first['blockName'] ) {
 				$details = serialize_block( $children[1] );
 				if ( str_contains( $details, 'wp:post-title ' ) && str_contains( $details, 'wp:woocommerce/add-to-cart-form ' ) ) {
 					return array( $block );
