@@ -10,7 +10,10 @@ define( 'WPINC', 'wp-includes' );
 require_once ABSPATH . WPINC . '/plugin.php';
 require_once ABSPATH . WPINC . '/load.php';
 require_once ABSPATH . WPINC . '/functions.php';
-require_once ABSPATH . WPINC . '/block-template-utils.php';
+require_once __DIR__ . '/fixtures/core-block-parser.php';
+ssi_test_require_core_block_parser( ABSPATH );
+require_once __DIR__ . '/fixtures/core-html-api.php';
+require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-field-blocks.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-plan.php';
 
@@ -56,6 +59,77 @@ HTML;
 			$slug = $page['source_path'];
 			if ( "templates/single-product-$slug.html" !== $page['served_template'] || $original[ $slug ] !== Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page ) ) {
 				$failures[] = "$slug lost its own details or purchase form.";
+			}
+		}
+	} finally {
+		foreach ( glob( "$dir/templates/*.html" ) as $file ) {
+			unlink( $file );
+		}
+		rmdir( "$dir/templates" );
+		rmdir( $dir );
+	}
+}
+
+$trail   = '<!-- wp:breadcrumbs {"metadata":{"blocksEngineBreadcrumbTrail":[{"label":"North","route":null}],"blocksEngineCommerceBreadcrumb":true}} /-->';
+$title   = '<!-- wp:post-title /-->';
+$cart    = '<!-- wp:woocommerce/add-to-cart-form /-->';
+$gallery = '<!-- wp:woocommerce/product-image-gallery /-->';
+$grid    = '<!-- wp:group {"className":"columns"} --><div class="wp-block-group columns">' . $gallery . '<!-- wp:group --><div class="wp-block-group">' . $title;
+$end     = $cart . '</div><!-- /wp:group --></div><!-- /wp:group -->';
+$cases   = array(
+	'bound'  => array( $trail . $title . $cart, str_replace( 'North', 'South', $trail ) . $title . $cart ),
+	'subset' => array(
+		$title . '<!-- wp:paragraph --><p><a href="/help">Guide</a></p><!-- /wp:paragraph -->',
+		$trail . $title . '<!-- wp:paragraph --><p><a href="/south">Guide</a></p><!-- /wp:paragraph -->',
+	),
+	'grid'   => array(
+		$trail . $grid . '<!-- wp:paragraph --><p>Wool</p><!-- /wp:paragraph -->' . $end,
+		str_replace( 'North', 'South', $trail ) . $grid . '<!-- wp:paragraph --><p>Linen</p><!-- /wp:paragraph -->' . $end,
+	),
+);
+$cases['different']    = $cases['grid'];
+$cases['different'][1] = str_replace( 'columns', 'stacked', $cases['grid'][1] );
+$cases['styled']       = array( $cases['bound'][0], str_replace( $title, '<!-- wp:post-title {"className":"special"} /-->', $cases['bound'][1] ) );
+foreach ( $cases as $case => $documents ) {
+	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
+	$state = array( 'theme_dir' => $dir );
+	mkdir( $dir . '/templates', 0700, true );
+	try {
+		foreach ( $documents as $index => $document ) {
+			$file = "templates/single-product-$index.html";
+			$page = array(
+				'source_path'     => "item-$index",
+				'post_type'       => 'product',
+				'product_data'    => array( 'name' => "Scarf $index" ),
+				'served_template' => $file,
+			);
+			$state['ordered_pages'][] = $page;
+			file_put_contents( "$dir/$file", Static_Site_Importer_Woo_Plan::bind_document( $document, 'product', $state, $page ) );
+		}
+		if ( true !== Static_Site_Importer_Woo_Plan::share_product_templates( $state ) ) {
+			throw new RuntimeException( 'Layout sharing failed.' );
+		}
+		$default = "$dir/templates/single-product.html";
+		$markup  = is_file( $default ) ? file_get_contents( $default ) : '';
+		$second  = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][1] );
+		if ( 'bound' === $case && ( ! str_contains( $markup, $cart ) || $second !== $markup ) ) {
+			$failures[] = 'Fully bound products with different breadcrumb labels should share.';
+		}
+		if ( 'subset' === $case && ( ! str_contains( $markup, '/help' ) || ! str_contains( $second, '/south' ) ) ) {
+			$failures[] = 'Matching words must not replace a product guide link.';
+		}
+		if ( 'styled' === $case && ! str_contains( $second, 'special' ) ) {
+			$failures[] = 'Different title styling must survive sharing.';
+		}
+		if ( 'different' === $case && '' !== $markup ) {
+			$failures[] = 'Conflicting gallery layouts must not supply a default.';
+		}
+		if ( 'grid' === $case ) {
+			if ( ! str_contains( $markup, 'wp-block-group columns' ) || ! str_contains( $markup, $gallery ) || ! str_contains( $markup, $cart ) || ! str_contains( $markup, 'woocommerce/product-price' ) || preg_match( '/North|South|Wool|Linen/', $markup ) ) {
+				$failures[] = 'The default must keep the shared grid and use live fields only.';
+			}
+			if ( ! str_contains( $second, 'Linen' ) || ! str_contains( $second, 'product_cat' ) || ! str_contains( $markup, 'product_cat' ) ) {
+				$failures[] = 'Both the captured and new product need live category links.';
 			}
 		}
 	} finally {

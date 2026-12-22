@@ -7,6 +7,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-static-site-importer-product-layout.php';
+
 final class Static_Site_Importer_Woo_Plan {
 	/** Capture supported gallery geometry using the same identities as persistence. */
 	public static function capture_product_presentations( array &$state ): void {
@@ -271,9 +273,29 @@ final class Static_Site_Importer_Woo_Plan {
 		if ( null !== $default ) {
 			$shown = self::shown_content( $documents[ $default ] );
 			foreach ( $groups as $hash => $members ) {
-				if ( $default !== $hash && 1 === count( $members ) && ! array_diff( self::shown_content( $documents[ $hash ] ), $shown ) && self::is_product_neutral( $state, $members, $documents[ $hash ] ) ) {
+				if ( $default === $hash || 1 !== count( $members ) ) {
+					continue;
+				}
+				$candidate = $documents[ $hash ];
+				if ( str_contains( $candidate, '"blocksEngineBreadcrumbTrail"' ) || str_contains( $documents[ $default ], '"blocksEngineBreadcrumbTrail"' ) ) {
+					// Route-specific labels may differ. Links, styles and field bindings must agree.
+					if ( Static_Site_Importer_Product_Layout::without_trail( $candidate ) !== Static_Site_Importer_Product_Layout::without_trail( $documents[ $default ] ) ) {
+						continue;
+					}
+				}
+				if ( ! array_diff( self::shown_content( $candidate ), $shown ) && self::is_product_neutral( $state, $members, $candidate ) ) {
 					$groups[ $default ] = array_merge( $groups[ $default ], $members );
 					unset( $groups[ $hash ] );
+				}
+			}
+		}
+		if ( null === $default && $groups ) {
+			$frame = Static_Site_Importer_Product_Layout::shared_default( $documents, $state['theme_dir'] );
+			if ( null !== $frame ) {
+				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
+				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );
+				if ( is_wp_error( $result ) ) {
+					return $result;
 				}
 			}
 		}
@@ -320,10 +342,11 @@ final class Static_Site_Importer_Woo_Plan {
 	 * @param int[]        $members Page indexes served by the document.
 	 */
 	private static function is_product_neutral( array $state, array $members, string $markup ): bool {
-		// A captured trail can name the current product with a shorter label
-		// than its catalog title. Keep that document scoped to its owners.
 		if ( str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) ) {
-			return false;
+			$markup = Static_Site_Importer_Product_Layout::without_trail( $markup );
+			if ( self::shown_content( $markup ) || preg_match( '/blocksEngineBreadcrumbTrail|productId|href=|src=/', $markup ) ) {
+				return false;
+			}
 		}
 		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
 		foreach ( $members as $index ) {
@@ -351,25 +374,10 @@ final class Static_Site_Importer_Woo_Plan {
 				return $registered;
 			}
 		}
-		Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
-		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
-			$state['theme_dir'],
-			array(
-				'target_path' => $target,
-				'source_path' => $state['ordered_pages'][ $members[0] ]['source_path'],
-				'payload'     => array(
-					'encoding' => 'utf8',
-					'data'     => $markup,
-				),
-			),
-			null,
-			null,
-			$state['runtime_asset_tokens'] ?? array()
-		);
-		if ( is_wp_error( $written ) ) {
-			return $written;
+		$result = self::write_product_template( $state, $target, $state['ordered_pages'][ $members[0] ]['source_path'], $markup );
+		if ( is_wp_error( $result ) ) {
+			return $result;
 		}
-		$state['applied']['files'][] = $written;
 		foreach ( $members as $index ) {
 			$obsolete = $state['ordered_pages'][ $index ]['served_template'];
 			foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
@@ -396,6 +404,30 @@ final class Static_Site_Importer_Woo_Plan {
 	}
 
 
+	/** Journal the generated file just like the per-product templates. */
+	private static function write_product_template( array &$state, string $target, string $source, string $markup ) {
+		Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
+		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
+			$state['theme_dir'],
+			array(
+				'target_path' => $target,
+				'source_path' => $source,
+				'payload'     => array(
+					'encoding' => 'utf8',
+					'data'     => $markup,
+				),
+			),
+			null,
+			null,
+			$state['runtime_asset_tokens'] ?? array()
+		);
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+		$state['applied']['files'][] = $written;
+		return true;
+	}
+
 	/** Bind the provider-owned document and track replaced source photos. */
 	public static function bind_document( string $markup, string $post_type, array &$state, array $page ): string {
 		if ( 'product' === $post_type && ! empty( $page['product_data'] ) ) {
@@ -420,6 +452,7 @@ final class Static_Site_Importer_Woo_Plan {
 					}
 				}
 			}
+			return Static_Site_Importer_Product_Layout::with_terms( $markup );
 		}
 		return $markup;
 	}
