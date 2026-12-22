@@ -61,7 +61,7 @@ async function run() {
     if (decision.status === 'skipped') return skip(decision);
     target = decision.status === 'needs_attribution' ? { unprobeable: decision.unprobeable } : decision;
     const baseKey = (bases) => Object.keys(repos).map((repo) => bases[repo]);
-    const cacheKey = createHash('sha256').update(JSON.stringify([current.url, baseKey(previousBases), baseKey(currentBases)])).digest('hex');
+    const cacheKey = createHash('sha256').update(JSON.stringify([current.url, fs.statSync(path.join(reimport.capture, 'capture-receipt.json')).mtimeMs, baseKey(previousBases), baseKey(currentBases)])).digest('hex');
     cache = path.join(runs, `bisect-cache-${cacheKey}.json`);
     if (fs.existsSync(cache)) return write(read(cache));
 

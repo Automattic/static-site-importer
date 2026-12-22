@@ -62,6 +62,13 @@ test('a timed-out import reports its budget and keeps the capture measurement', 
   assert.match(status, /step_budget_exceeded: import stopped after 3600\.2 seconds/);
 });
 
+test('the scoreboard records whether the pass reused its capture and why it captured again', (t) => {
+  const decision = { url: 'https://example.com/', reused: false, recapture_reason: 'capture_findings_recorded', recapture_detail: ['capture_source_unready:abc'] };
+  const { line } = runScore(t, { idle: true }, { capture: decision });
+  assert.deepEqual(line.capture, { reused: false, recapture_reason: 'capture_findings_recorded', recapture_detail: ['capture_source_unready:abc'] });
+  assert.equal(runScore(t, { idle: true }, { capture: { ...decision, instance: 'wf-old' } }).line.capture, null);
+});
+
 // `runs show` without `--format json` is the operator projection, which
 // replaces any string over 512 bytes with `[omitted N bytes; sha256=…]`; a
 // Homeboy mechanics reason (a gate timeout's supervision line) is longer.

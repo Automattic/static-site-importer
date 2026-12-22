@@ -30,6 +30,8 @@ const phaseRecord = (suffix) => {
   return evidence;
 };
 const phaseTiming = Object.fromEntries(['capture', 'import'].map((phase) => [phase, phaseRecord(`${phase}-timing`)]));
+// Whether this pass reused the site's kept capture, or why it captured again (site-capture.mjs).
+const captured = phaseRecord('capture');
 const budgetExceeded = phaseRecord('capture-budget') ?? phaseRecord('import-budget');
 const blockers = (findings) => findings && Object.fromEntries(findings.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, occurrences(f)]));
 
@@ -171,6 +173,7 @@ const line = {
   cost: passCost(run, cooks),
   // What its wall time waited on: pass_wall_ms, step_times, critical_path.
   ...passTiming(run),
+  capture: captured && { reused: captured.reused, recapture_reason: captured.recapture_reason, recapture_detail: captured.recapture_detail },
   phase_timing: phaseTiming,
   ...(budgetExceeded ? { step_budget_exceeded: budgetExceeded } : {}),
   tools: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),

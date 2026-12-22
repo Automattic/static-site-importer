@@ -5,14 +5,17 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { siteCapture } from './site-capture.mjs';
 
-const [, , phase, pass, capture, floor, perRoute, routeHint, program, ...args] = process.argv;
+// <capture> is a capture directory, or the source URL whose kept capture it is.
+const [, , phase, pass, captureOrUrl, floor, perRoute, routeHint, program, ...args] = process.argv;
 const units = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 const duration = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(floor);
 const rate = Number(perRoute), hint = Number(routeHint);
 if (!['capture', 'import'].includes(phase) || !program || !duration || !Number.isFinite(rate) || rate < 0 || !Number.isSafeInteger(hint) || hint < 0) {
   throw new Error('Expected capture/import, a budget duration, nonnegative seconds per route and route hint, and a command');
 }
+const capture = /^https?:/i.test(captureOrUrl) ? siteCapture(path.dirname(pass), captureOrUrl) : captureOrUrl;
 
 function routeCount(dir, discovered = false) {
   try {
