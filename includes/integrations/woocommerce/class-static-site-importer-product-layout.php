@@ -40,7 +40,9 @@ final class Static_Site_Importer_Product_Layout {
 		$terms  = '';
 		foreach ( array( 'product_cat' => $categories, 'product_tag' => (array) ( $product['tags'] ?? array() ) ) as $taxonomy => $values ) {
 			$names = array_filter( array_map( static fn( $name ) => is_scalar( $name ) ? trim( (string) $name ) : '', $values ) );
-			if ( array_diff( $names, $labels ) && ! preg_match( '~<!-- wp:post-terms [^>]*"term"\s*:\s*"' . $taxonomy . '"~', $markup ) ) {
+			// An empty tag block can serve later edits. Woo assigns a default category even without a captured one.
+			$needed = ( 'product_tag' === $taxonomy && ! $names ) || array_diff( $names, $labels );
+			if ( $needed && ! preg_match( '~<!-- wp:post-terms [^>]*"term"\s*:\s*"' . $taxonomy . '"~', $markup ) ) {
 				$terms .= get_comment_delimited_block_content( 'core/post-terms', array( 'term' => $taxonomy ), '' );
 			}
 		}

@@ -94,6 +94,7 @@ $cases['styled']       = array( $cases['bound'][0], str_replace( $title, '<!-- w
 $cases['no-category'] = $cases['grid'];
 $cases['linked']      = array_map( static fn( $html ) => str_replace( '<p>', '<p><a href="/shop/winter">Winter</a>', $html ), $cases['grid'] );
 $cases['partial']     = $cases['linked'];
+$cases['future-tags'] = array( $trail . $grid . $end, str_replace( 'North', 'South', $trail ) . $grid . $end );
 foreach ( $cases as $case => $documents ) {
 	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
 	$state = array( 'theme_dir' => $dir );
@@ -128,6 +129,9 @@ foreach ( $cases as $case => $documents ) {
 		$default = "$dir/templates/single-product.html";
 		$markup  = is_file( $default ) ? file_get_contents( $default ) : '';
 		$second  = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][1] );
+		if ( 'future-tags' === $case && ( ! str_contains( $markup, 'product_tag' ) || $second !== $markup ) ) {
+			$failures[] = 'A shared template must show tags added after import.';
+		}
 		if ( 'bound' === $case && ( ! str_contains( $markup, $cart ) || $second !== $markup ) ) {
 			$failures[] = 'Fully bound products with different breadcrumb labels should share.';
 		}
