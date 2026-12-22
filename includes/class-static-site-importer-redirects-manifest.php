@@ -22,7 +22,7 @@ final class Static_Site_Importer_Redirects_Manifest {
 	 *
 	 * @param array<string,mixed> $artifact Website artifact.
 	 * @param object|null         $payload_reader Opaque payload reference reader.
-	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>}|WP_Error
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string,document?:string}>}|WP_Error
 	 */
 	public static function extract( array $artifact, ?object $payload_reader = null ) {
 		$files   = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
@@ -34,6 +34,13 @@ final class Static_Site_Importer_Redirects_Manifest {
 				continue;
 			}
 			$path = isset( $file['path'] ) && is_scalar( $file['path'] ) ? (string) $file['path'] : '';
+			if ( 'capture-receipt.json' === $path ) {
+				$content = Static_Site_Importer_Content_Policy::file_bytes( $file, $payload_reader, true );
+				if ( $content instanceof WP_Error ) {
+					return $content;
+				}
+				$aliases = array_merge( $aliases, self::document_aliases( json_decode( (string) $content, true ) ) );
+			}
 			if ( ! Static_Site_Importer_Content_Policy::is_redirects_manifest_path( $path ) ) {
 				$kept[] = $file;
 				continue;
@@ -102,6 +109,49 @@ final class Static_Site_Importer_Redirects_Manifest {
 	}
 
 	/**
+	 * A directory and its document URL can both have been served. Require the
+	 * receipt to identify both addresses and the exact retained file.
+	 *
+	 * @return array<int,array{from:string,to:string,document:string}>
+	 */
+	private static function document_aliases( mixed $receipt ): array {
+		if ( ! is_array( $receipt ) || 'blocks-engine-capture/capture-receipt/v1' !== ( $receipt['schema'] ?? null ) ) {
+			return array();
+		}
+		$url = $receipt['source']['url'] ?? null;
+		if ( ! is_array( $receipt['duplicateRoutes'] ?? null ) || ! is_array( $receipt['routes'] ?? null ) || ! is_string( $url ) || ! preg_match( '~^https?://[^/?#@]+/~', $url, $origin ) ) {
+			return array();
+		}
+		$routes = array();
+		foreach ( $receipt['routes'] as $route ) {
+			if ( is_string( $route['path'] ?? null ) && is_string( $route['url'] ?? null ) ) {
+				$routes[ $route['path'] ] = $route['url'];
+			}
+		}
+		$aliases = array();
+		foreach ( $receipt['duplicateRoutes'] as $duplicate ) {
+			$path = $duplicate['path'] ?? null;
+			if ( ! is_string( $path ) || ! isset( $routes[ $path ] ) || $routes[ $path ] !== ( $duplicate['canonicalUrl'] ?? null ) ) {
+				continue;
+			}
+			$public  = Static_Site_Importer_Source_Route::public_source_route( $path );
+			$address = $origin[0] . $public;
+			if ( '' === $public || ! self::is_same_site_path( '/' . $public ) || str_contains( $public, '#' ) ) {
+				continue;
+			}
+			if ( ( $duplicate['url'] ?? null ) !== $address || $routes[ $path ] . basename( $public ) !== $address ) {
+				continue;
+			}
+			$aliases[ $path ] = array(
+				'from'     => $public,
+				'to'       => $public,
+				'document' => $path,
+			);
+		}
+		return array_values( $aliases );
+	}
+
+	/**
 	 * @return array<int,array{from:string,to:string}>
 	 */
 	public static function parse( string $content ): array {
@@ -149,7 +199,7 @@ final class Static_Site_Importer_Redirects_Manifest {
 	}
 
 	/**
-	 * @param array<int,array{from:string,to:string}> $rules
+	 * @param array<int,array{from:string,to:string,document?:string}> $rules
 	 * @param array<int,string>                       $source_paths
 	 * @return array<string,array<int,string>>
 	 */
@@ -175,6 +225,10 @@ final class Static_Site_Importer_Redirects_Manifest {
 		foreach ( $rules as $rule ) {
 			$from = $rule['from'];
 			$to   = $rule['to'];
+			if ( isset( $rule['document'] ) && ( $targets[ $from ] ?? null ) === $rule['document'] ) {
+				$aliases[ $rule['document'] ][] = $from;
+				continue;
+			}
 			if ( '' === $from || '' === $to || isset( $primary[ $from ] ) || ! isset( $targets[ $to ] ) ) {
 				continue;
 			}
@@ -198,7 +252,7 @@ final class Static_Site_Importer_Redirects_Manifest {
 	 * Run after twin collapse, with every alias the import will materialize.
 	 *
 	 * @param array<string,mixed>                     $artifact Website artifact.
-	 * @param array<int,array{from:string,to:string}> $rules    Source-route aliases.
+	 * @param array<int,array{from:string,to:string,document?:string}> $rules    Source-route aliases.
 	 * @return array<string,mixed>
 	 */
 	public static function reserve_alias_routes( array $artifact, array $rules ): array {
