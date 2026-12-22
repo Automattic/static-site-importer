@@ -245,7 +245,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$args['unsafe_layout_constraint_diagnostics']  = Static_Site_Importer_Stylesheet_Diagnostics::unsafe_layout_constraint_diagnostics( $plan, $artifact );
 		$inventory_plan                                = $plan;
 		$inventory_plan['compiler_diagnostics']        = is_array( $compiled['diagnostics'] ?? null ) ? $compiled['diagnostics'] : array();
-		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan );
+		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan, $payload_reader, is_array( $args['client_script_policy_report']['dropped'] ?? null ) ? $args['client_script_policy_report']['dropped'] : array() );
 		$args['captured_interaction_diagnostics']      = $interaction_inventory['diagnostics'];
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
 		$args['unrendered_landmarks']                  = Static_Site_Importer_Unrendered_Landmarks::from_artifact( $artifact, $payload_reader );
