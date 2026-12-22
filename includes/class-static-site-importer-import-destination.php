@@ -115,6 +115,15 @@ final class Static_Site_Importer_Import_Destination {
 		);
 	}
 
+	/** Whether a completed import already owns the generated theme of this slug. */
+	public static function owns_generated_theme( string $slug, string $destination ): bool {
+		if ( '' === $slug || self::GENERATED_THEME !== $destination || ! function_exists( 'get_theme_root' ) ) {
+			return false;
+		}
+		$theme_dir = trailingslashit( get_theme_root() ) . $slug;
+		return ! is_link( $theme_dir ) && self::has_import_manifest( $theme_dir );
+	}
+
 	/** Check the source-of-truth manifest written by a completed generated-theme import. */
 	private static function has_import_manifest( string $theme_dir ): bool {
 		$path = $theme_dir . '/' . self::MANIFEST_FILE;
