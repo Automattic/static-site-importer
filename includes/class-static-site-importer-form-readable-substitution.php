@@ -782,10 +782,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( ! $tag->next_tag() ) {
 			return null;
 		}
-		$classes = preg_split( '/\s+/', (string) $tag->get_attribute( 'class' ), -1, PREG_SPLIT_NO_EMPTY );
+		$classes = Static_Site_Importer_Form_Presentation::class_tokens( array( 'class' => (string) $tag->get_attribute( 'class' ) ) );
 		$nodes   = array_column( is_array( $form['layout_graph']['nodes'] ?? null ) ? $form['layout_graph']['nodes'] : array(), null, 'id' );
 		$matches = array();
-		$control = current( preg_grep( '/^control-[0-9]+$/D', array_keys( $nodes ) ) );
+		$control = current( array_filter( array_keys( $nodes ), static fn( $node ): bool => str_starts_with( (string) $node, 'control-' ) ) );
 		$id      = $nodes[ $control ]['parent'] ?? null;
 		while ( is_string( $id ) && 'form' !== $id && isset( $nodes[ $id ] ) ) {
 			$source = $nodes[ $id ]['source']['classes'] ?? array();
