@@ -87,6 +87,51 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return array( 'className' => implode( ' ', $classes ) );
 	}
 
+	/** Move only the grid or flex child settings, leaving container styles in place. */
+	private static function take_placement( array &$style ): array {
+		$layout = $style['layout'] ?? null;
+		if ( ! is_array( $layout ) || ! function_exists( 'wp_get_layout_child_values' ) || ! function_exists( 'wp_get_layout_container_values' ) ) {
+			return array();
+		}
+		$placement = wp_get_layout_child_values( $layout );
+		if ( ! $placement ) {
+			return array();
+		}
+		$style['layout'] = wp_get_layout_container_values( $layout );
+		if ( ! $style['layout'] ) {
+			unset( $style['layout'] );
+		}
+		return array( 'layout' => $placement );
+	}
+
+	/** The frame takes the photo's place in the parent layout at every breakpoint. */
+	private static function gallery_frame_attrs( string $class_name, array &$gallery_attrs ): array {
+		$frame = array( 'className' => $class_name );
+		if ( ! is_array( $gallery_attrs['style'] ?? null ) ) {
+			return $frame;
+		}
+		$style     = &$gallery_attrs['style'];
+		$placement = self::take_placement( $style );
+		foreach ( $style as $key => $value ) {
+			if ( is_array( $value ) && str_starts_with( (string) $key, '@' ) ) {
+				$override = self::take_placement( $style[ $key ] );
+				if ( $override ) {
+					$placement[ $key ] = $override;
+					if ( ! $style[ $key ] ) {
+						unset( $style[ $key ] );
+					}
+				}
+			}
+		}
+		if ( $placement ) {
+			$frame['style'] = $placement;
+			if ( ! $style ) {
+				unset( $gallery_attrs['style'] );
+			}
+		}
+		return $frame;
+	}
+
 	/**
 	 * Save the plan's gallery classes on the provider's live gallery.
 	 *
@@ -94,10 +139,25 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * them without a render-time rewrite.
 	 */
 	private static function gallery_block( array $node, array $gallery, ?array &$presentations ): array {
-		$geometry = Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
-		$capture  = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery + $geometry ) );
+		$gallery += Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
 		$block    = self::field( $node, 'image' );
 		$attrs    = $block['attrs'];
+		$frame    = trim( (string) ( $attrs['className'] ?? '' ) );
+		if ( ! $gallery && '' !== $frame ) {
+			// Keep authored max-width rules on the frame, outside the Woo reset.
+			$reset                       = Static_Site_Importer_Product_Presentation::gallery_width_reset();
+			$presentations[]             = $reset;
+			$block['attrs']['className'] = $reset['className'];
+			$open                        = '<div class="wp-block-group ' . htmlspecialchars( $frame, ENT_QUOTES, 'UTF-8' ) . '">';
+			return array(
+				'blockName'    => 'core/group',
+				'attrs'        => self::gallery_frame_attrs( $frame, $block['attrs'] ),
+				'innerBlocks'  => array( $block ),
+				'innerHTML'    => $open . '</div>',
+				'innerContent' => array( $open, null, '</div>' ),
+			);
+		}
+		$capture = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery ) );
 		if ( $capture ) {
 			$presentations[] = $capture;
 		}
