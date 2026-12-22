@@ -170,7 +170,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * A source `<label>` that wraps its checkbox is the choice field's box,
 	 * which the producer's field-box shell already states with the source
 	 * classes. The provider choice wrap keeps only the label's arrangement
-	 * (the input beside its text), released from any box of its own; the
+	 * (the input beside its text, and their alignment), released from any box of its own; the
 	 * provider field draws no container fill. The box's paint stays on the
 	 * shell alone, so the field is one inset row.
 	 *
@@ -185,7 +185,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			if ( 'choice_label_box' === $part ) {
-				$destination['properties'] = array_values( array_intersect( $destination['properties'], self::FIELD_BOX_ARRANGEMENT_FACTS ) );
+				$destination['properties'] = array_values( array_intersect( $destination['properties'], array( ...self::FIELD_BOX_ARRANGEMENT_FACTS, 'text_align' ) ) );
 				$destination['resets']     = array(
 					'margin'     => '0',
 					'padding'    => '0',

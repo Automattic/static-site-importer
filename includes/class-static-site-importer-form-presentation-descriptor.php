@@ -103,6 +103,52 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 	}
 
 	/**
+	 * How the text of the label that wraps the control sits beside it: `block`
+	 * below the control, `inline-block` as one box on its line when it fits, or
+	 * `inline`. The elements the text starts in decide: by the display the
+	 * producer states on them, else by their tag.
+	 */
+	public static function source_label_text_display( array $form, int $index ): string {
+		$tags = new WP_HTML_Tag_Processor( self::source_label_markup( $form, $index ) );
+		while ( $tags->next_token() ) {
+			if ( '#text' === $tags->get_token_type() && '' !== trim( $tags->get_modifiable_text() ) ) {
+				break;
+			}
+			if ( '#tag' !== $tags->get_token_type() || $tags->is_tag_closer() ) {
+				continue;
+			}
+			$style   = $tags->get_attribute( 'style' );
+			$display = is_string( $style ) && preg_match_all( '/(?:^|;)\s*display\s*:\s*([a-z-]+)/i', $style, $matches ) ? strtolower( (string) end( $matches[1] ) ) : '';
+			if ( in_array( $display, array( 'block', 'flex', 'flow-root', 'grid', 'list-item', 'table' ), true ) ) {
+				return 'block';
+			}
+			if ( in_array( $display, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true ) ) {
+				return 'inline-block';
+			}
+			if ( '' === $display && in_array( $tags->get_tag(), array( 'ADDRESS', 'ARTICLE', 'BLOCKQUOTE', 'DIV', 'DL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'OL', 'P', 'SECTION', 'UL' ), true ) ) {
+				return 'block';
+			}
+		}
+		return 'inline';
+	}
+
+	/** The source markup of the label text the producer reports for a control's field block. */
+	private static function source_label_markup( array $form, int $index ): string {
+		$blocks = is_array( $form['readable_blocks'] ?? null ) ? $form['readable_blocks'] : array();
+		while ( array() !== $blocks ) {
+			$block = array_shift( $blocks );
+			if ( ! is_array( $block ) ) {
+				continue;
+			}
+			if ( ( $block['form_control_index'] ?? null ) === $index && is_string( $block['form_field']['label'] ?? null ) ) {
+				return $block['form_field']['label'];
+			}
+			$blocks = array_merge( $blocks, is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array() );
+		}
+		return '';
+	}
+
+	/**
 	 * Label margin properties whose every source rule selects the control's
 	 * parent wrapper by classes it carries: a row gap the producer resolved
 	 * onto the label. A `for` sibling label shares that parent with its control.

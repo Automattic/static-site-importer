@@ -122,8 +122,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 
 	/**
 	 * @param array<int,string> $row_carried_label_margins Label margin properties the rebuilt source row already supplies.
+	 * @param string            $caption_display           How a wrapping source label's text sits beside its control: `inline`, `inline-block` or `block`.
 	 */
-	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array() ): array {
+	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline' ): array {
 		$control_class      = isset( $roles['control'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) : '';
 		$label_class        = isset( $roles['label'] ) || isset( $roles['required_marker'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' ) : '';
 		$phone_destinations = array();
@@ -348,7 +349,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		}
 		if ( isset( $roles['label'] ) ) {
 			$text_properties = array( 'color', 'font', 'font_family', 'font_size', 'font_style', 'font_variant', 'font_weight', 'letter_spacing', 'line_height', 'text_align', 'text_decoration', 'text_transform' );
-			$destinations[]  = array(
+			if ( $choice_box && $wrapping_label ) {
+				// The source label aligns its checkbox and text as one line, so the
+				// alignment belongs on the choice box; the text inherits it.
+				$text_properties = array_values( array_diff( $text_properties, array( 'text_align' ) ) );
+			}
+			$destinations[] = array(
 				'part'       => $choice_box ? 'choice_label' : 'label',
 				'role'       => 'label',
 				'selector'   => '.' . $scope . ' .' . $label_class . ( $choice_box ? ' > label' : '' ),
@@ -395,6 +401,19 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'properties' => array(),
 					'resets'     => array_fill_keys( $row_carried_label_margins, '0' ),
 					'priority'   => 'important',
+				);
+			}
+			if ( $choice_box && $wrapping_label && 'block' !== $caption_display ) {
+				// The source text shares the line of the checkbox its label wraps.
+				// The provider puts that text in a block `<label>` of its own, which
+				// a choice box that is not a flex or grid container breaks onto the
+				// next line. A flex or grid box blockifies its items either way.
+				$destinations[] = array(
+					'part'       => 'choice_label_flow',
+					'role'       => 'label',
+					'selector'   => '.' . $scope . ' .' . $label_class . ' > label',
+					'properties' => array(),
+					'resets'     => array( 'display' => $caption_display ),
 				);
 			}
 			if ( $choice_box ) {
@@ -576,7 +595,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			'checkbox_control'          => array(
 				'replace'       => array( ' input.', ' .' ),
 				'retarget'      => array( '', ' > input.jetpack-field-option__checkbox' ),
-				'add_resets'    => array( 'transform' => 'none' ),
+				'add_resets'    => array(
+					// The editor draws the checkbox as a flex box, which would break
+					// the line it shares with its text in a block choice box.
+					'display'   => 'inline-block',
+					'transform' => 'none',
+				),
 				'checked_state' => true,
 			),
 			// The submit button.
@@ -593,8 +617,15 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			// the label class only as a choice-label marker, around the native
 			// checkbox and the label RichText.
 			'choice_label'              => array(
+				'replace'    => array( ' .', ' .ssi-source-choice-label--' ),
+				'retarget'   => array( ' > label', ' > .jetpack-field-option__label-wrapper > .rich-text' ),
+				// Inline in an inline wrapper (`choice_label_flow`); the
+				// provider's own grid wrapper blockifies it as before.
+				'add_resets' => array( 'display' => 'inline' ),
+			),
+			'choice_label_flow'         => array(
 				'replace'  => array( ' .', ' .ssi-source-choice-label--' ),
-				'retarget' => array( ' > label', ' > .jetpack-field-option__label-wrapper > .rich-text' ),
+				'retarget' => array( ' > label', ' > .jetpack-field-option__label-wrapper' ),
 			),
 			'choice_label_box'          => array( 'replace' => array( ' .', ' .ssi-source-choice-label--' ) ),
 			'required_marker'           => array(),
