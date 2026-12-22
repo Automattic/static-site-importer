@@ -204,7 +204,7 @@ test('template sampling advises only for members with a captured representative'
   const dangling = { ...aliased, routes: aliased.routes.filter(({ url }) => url !== alias) };
 
   // A derived member the capture holds as a redirect alias of its representative
-  // is held, not omitted (olhonaescolha.blogspot.com, #3979).
+  // is held, not omitted (a blog post reached by two URLs, #3979).
   const derivedAlias = { ...receipt,
     routes: receipt.routes.filter(({ url }) => url !== second),
     duplicateRoutes: [{ url: second, canonicalUrl: first, path: 'website/post/first/index.html' }] };

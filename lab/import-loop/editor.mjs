@@ -428,7 +428,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         try {
           // The front page shares the editor's budget: on a loaded runner the
           // default 30s locator wait timed out on a page that renders, and
-          // reported a working canvas as a blocker (replit-zach-s21 p8).
+          // reported a working canvas as a blocker (pass 8 of one site's chain).
           await loadFront(front, url);
           const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
           const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });

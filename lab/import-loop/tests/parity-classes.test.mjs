@@ -114,7 +114,7 @@ test('a scored profile beside a source-unready profile measures the cell (sdnunc
   assert.deepEqual(mixed[1].evidence, [other]);
 });
 
-test('a cell\'s pixel-level failures are one finding at the first divergence; element failures stay separate (asicontaexpert.ro /@1440, #3607)', () => {
+test('a cell\'s pixel-level failures are one finding at the first divergence; element failures stay separate (a home page at 1440, #3607)', () => {
   const header = 'pixel region 0,96 1440x48 (30 tiles) in header';
   const regions = [failures.pageHeight, 'pixel region 0,2400 1440x96 (60 tiles) in footer', header, 'pixel region 0,1200 96x48 (2 tiles) in div'];
   const reports = parityCellReports(cell([score([failures.textContent, ...regions, failures.imageGeometry]), { ...score([failures.textPosition]), profile: 'mobile' }]));

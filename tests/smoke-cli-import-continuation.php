@@ -548,7 +548,7 @@ unlink( $parsed_over_cap_dir . '/index.html' );
 rmdir( $parsed_over_cap_dir );
 
 // Media the compiler never opens no longer spends the budget that bounds what
-// it parses. madalenatavares.net (runs r26/r36) projects 9.9 MiB of text beside
+// it parses. A photography portfolio (runs r26/r36) projects 9.9 MiB of text beside
 // 336.5 MiB of Pixieset srcset candidates, and used to be refused outright on
 // the 256 MiB aggregate: 270 MiB of media beside a page is now admitted whole.
 $media_aggregate_dir = sys_get_temp_dir() . '/ssi-request-bundle-media-aggregate-' . bin2hex( random_bytes( 6 ) );
@@ -570,7 +570,7 @@ foreach ( scandir( $media_aggregate_dir ) as $entry ) {
 rmdir( $media_aggregate_dir );
 
 
-// www.ghestilistes.com (run r65) is refused for a capture report, not for its
+// An image-heavy capture (run r65) is refused for a capture report, not for its
 // pages: asset-evidence.json is 10,666,142 bytes (10.17 MiB) beside a 47 MB
 // website tree with no oversized file in it. A declared capture report is
 // evidence about the capture, not page source the compiler converts, so it is

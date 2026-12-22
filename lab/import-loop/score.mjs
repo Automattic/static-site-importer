@@ -109,7 +109,7 @@ const timing = (outer) => {
 // `agent-task status` timed out on a loaded runner, or Homeboy settled the
 // outcome a moment after the item. Read it again, then fall back to
 // diagnose's root cause, so a refused gate is scored gate_failed rather than
-// unknown (alephexperts-s9: a Cook whose re-verification on a moved main was
+// unknown (seen once: a Cook whose re-verification on a moved main was
 // red read as unknown, and status later said gate_refused).
 const ROOT_CAUSE_OUTCOME = { 'agent_task.promotion_gate_failed': { kind: 'gate_refused' } };
 const STATUS_RETRY_SECONDS = process.env.IMPORT_LOOP_STATUS_RETRY_SECONDS ?? '15';

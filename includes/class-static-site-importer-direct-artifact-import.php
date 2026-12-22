@@ -2560,9 +2560,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	/**
-	 * Estimate atomic compose. Locally Pupcare took 13 s for one page and
-	 * 103 s for 12, while Sandaberar took 133 s for 51. Allow 12 s for
-	 * shared work plus 8.5 s/page (Pupcare's ~8.2 s per additional page).
+	 * Estimate atomic compose. Locally one site took 13 s for one page and
+	 * 103 s for 12, while another took 133 s for 51. Allow 12 s for
+	 * shared work plus 8.5 s/page (the first site's ~8.2 s per additional page).
 	 * Use the observed compile rate if it is higher, as a slow-runtime signal
 	 * (#3498: 38 s/page compile, compose still running at 21 s/page).
 	 *

@@ -96,7 +96,7 @@ class StaticSiteImporterMediaLibraryMaterializerTest extends WP_UnitTestCase {
 			'510' => array( 510, 286, 510 ),
 			'210' => array( 210, 118, 210 ),
 		);
-		// Blogger mixes crops in one srcset (lloydlofthouse, #3137).
+		// Blogger mixes crops in one srcset (#3137).
 		$mixed = array(
 			'402' => array( 402, 286, 402 ),
 			'330' => array( 330, 185, 330 ),
