@@ -972,13 +972,17 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			if ( ! is_string( $persisted_markup ) ) {
 				return new WP_Error( 'whole_page_destination_content_unavailable', 'The committed provider document could not be read.' );
 			}
-			$provenance = array(
+			$provenance     = array(
 				'schema'                  => 'static-site-importer/page-provenance/v1',
 				'import_run_id'           => $state['args']['import_run_id'] ?? '',
 				'source_path'             => $source,
 				'reconciliation_identity' => $page['reconciliation_identity'],
 				'content_hash'            => hash( 'sha256', $persisted_markup ),
 			);
+			$document_title = Static_Site_Importer_Route_Document_Metadata::title_from_page( $page );
+			if ( '' !== $document_title ) {
+				$provenance['document_title'] = $document_title;
+			}
 			if ( ! self::write_post_meta( $destination, self::RECONCILIATION_META_KEY, $page['reconciliation_identity'] ) || ! self::write_post_meta( $destination, self::PRODUCER_RECONCILIATION_META_KEY, $page['reconciliation_identity'] ) || ! self::write_post_meta( $destination, '_static_site_importer_provenance', (string) wp_json_encode( $provenance ) ) ) {
 				return new WP_Error( 'whole_page_destination_provenance_failed' );
 			}
