@@ -175,6 +175,23 @@ foreach ( array(
 	$archive_receipt['completed'] = array();
 	$assert( array() === Static_Site_Importer_Redirection_Materializer::routes( $archive_receipt, array() ), 'Uncommitted archives cannot claim routes.' );
 }
+// A capture can store a document under another letter case than its links use.
+// Its rule answers both spellings, unless that would shadow another address or loop.
+$assert(
+	array( '/Guide/index-2.html' => true, '/Notes' => false, '/a.html' => false, '/A.html' => false, '/Team/' => false, '/team' => false, '^/topics/News/page/([1-9][0-9]*)/?$' => false )
+	=== Static_Site_Importer_Redirection_Materializer::case_insensitive_sources(
+		array(
+			'/Guide/index-2.html' => 'https://native.test/guide/index-2/',
+			'/Notes'              => 'https://native.test/notes/',
+			'/a.html'             => 'https://native.test/first/',
+			'/A.html'             => 'https://native.test/second/',
+			'/Team/'              => 'https://native.test/people/',
+			'/team'               => 'https://native.test/crew/',
+			'^/topics/News/page/([1-9][0-9]*)/?$' => 'https://native.test/category/news/page/$1/',
+		)
+	),
+	'Only a source no other address shares apart from case ignores case.'
+);
 // An on-demand activation must expose its real report before native writes.
 $GLOBALS['dependency_report'] = array(
 	'slug' => 'redirection',
