@@ -104,6 +104,9 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			if ( Static_Site_Importer_Product_Presentation::quantity_stepper( $entity ) ) {
 				$attributes['quantitySelectorStyle'] = 'stepper';
 			}
+			if ( Static_Site_Importer_Product_Presentation::lacks_quantity( $entity ) ) {
+				$attributes['metadata']['staticSiteImporterFieldPresentation']['quantity'] = false;
+			}
 			$attrs = ' ' . json_encode( $attributes ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Standalone binding contract.
 			return $id > 0 ? '<!-- wp:woocommerce/single-product {"productId":' . $id . '} --><div class="wp-block-woocommerce-single-product"><!-- wp:woocommerce/add-to-cart-form' . $attrs . ' /--></div><!-- /wp:woocommerce/single-product -->' : '';
 		}

@@ -356,9 +356,9 @@ const trustedIssueBody = (url, allowlist, run) => {
   const issue = JSON.parse(run('issue', 'view', url, '--json', 'body,author'));
   return trustedAuthor(issue, allowlist) ? issue.body || '' : '';
 };
-function mergedPulls(github, { key, fields, branch, run, eligible = () => true, issueBody, refs }) {
+function mergedPulls(github, { key, fields, branch, run, eligible = () => true, issueBody, refs, limit = 50 }) {
   if (mergedPullsCache.has(key)) return mergedPullsCache.get(key);
-  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', ...(branch ? ['--base', branch] : []), '--json', `url,mergedAt,closingIssuesReferences,${fields}`, '-L', '50'));
+  const prs = JSON.parse(run('pr', 'list', '-R', github, '--state', 'merged', ...(branch ? ['--base', branch] : []), '--json', `url,mergedAt,closingIssuesReferences,${fields}`, '-L', String(limit)));
   const pulls = prs.filter(eligible).map((pr) => ({
     url: pr.url,
     mergedAt: pr.mergedAt,
@@ -388,33 +388,40 @@ const REF_TOKEN = '`?' + ISSUE_REF.source + '`?';
 const REFS_CLAUSE = new RegExp(`\\brefs:?[ \\t]+(${REF_TOKEN}(?:[ \\t]*(?:,|\\band\\b)[ \\t]*${REF_TOKEN})*)`, 'gi');
 const refsUrls = (github, body) => [...String(body || '').matchAll(REFS_CLAUSE)].flatMap(([, clause]) =>
   [...clause.matchAll(new RegExp(ISSUE_REF, 'gi'))].map(([, full, qualified, number]) => `https://github.com/${full || qualified || github}/issues/${number}`));
-export function owningPulls(github, branch, run = gh) {
-  return mergedPulls(github, { key: `owner\0${github}\0${branch}`, fields: 'body', branch, run, refs: (body) => refsUrls(github, body) });
+export function owningPulls(github, branch, run = gh, limit = 50) {
+  return mergedPulls(github, { key: `owner\0${github}\0${branch}\0${limit}`, fields: 'body,mergeCommit', branch, run, limit, refs: (body) => refsUrls(github, body) });
 }
 // The measured target a tools pull request on `github` repairs: the `Loop
 // signature` of the issues it closes (closingIssuesReferences) or links in its
 // body (an issue URL on `github`, or `#N`), read only from an issue a trusted
-// account wrote, as toolsPulls reads closed issues. Returns the signature when
-// those issues name exactly one, else null (the corpus compares as without a
-// target). corpus-pr.mjs passes it to toolsGate as a corpus target.
-export function toolsTargetSignature(pr, github, allowlist, run = gh) {
+// account wrote, as toolsPulls reads closed issues. One issue can report a root
+// cause that several findings show, so every signature it names is a target.
+// The issues it closes decide; a link counts only when those name none, since a
+// link can be background. Issues that name different signatures leave the target
+// ambiguous: none (the corpus compares as without a target). corpus-pr.mjs
+// passes them to toolsGate as corpus targets.
+export function toolsTargetSignatures(pr, github, allowlist, run = gh) {
   const escaped = github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const body = String(pr.body || '');
   const linked = [
     ...[...body.matchAll(new RegExp(`github\\.com/${escaped}/issues/(\\d+)(?!\\d)`, 'gi'))].map((m) => m[1]),
     ...[...body.matchAll(/(?<![\w/#-])#(\d+)(?!\d)/g)].map((m) => m[1]),
   ].map((number) => `https://github.com/${github}/issues/${number}`);
-  const signatures = new Set();
-  for (const url of new Set([...closingUrls(pr), ...linked])) {
-    let text;
-    // A `#N` can name a pull request or a missing issue: it links no target.
-    try { text = trustedIssueBody(url, allowlist, run); } catch { continue; }
-    for (const [, signature] of text.matchAll(/Loop signature: `([0-9a-f]{12})`/g)) signatures.add(signature);
+  for (const urls of [closingUrls(pr), linked]) {
+    const named = new Set();
+    for (const url of new Set(urls)) {
+      let text;
+      // A `#N` can name a pull request or a missing issue: it links no target.
+      try { text = trustedIssueBody(url, allowlist, run); } catch { continue; }
+      const signatures = [...new Set([...text.matchAll(/Loop signature: `([0-9a-f]{12})`/g)].map((m) => m[1]))].sort();
+      if (signatures.length) named.add(signatures.join(' '));
+    }
+    if (named.size) return named.size === 1 ? [...named][0].split(' ') : [];
   }
-  return signatures.size === 1 ? [...signatures][0] : null;
+  return [];
 }
 // Tools PRs link by closure or reroute scope; owning-branch PRs can also link by Refs.
-const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
+export const linksPull = (pr, issueUrl) => (pr.closes || []).some((closed) => closed.url === issueUrl || scopeOf(closed.body)?.from === issueUrl)
   || (pr.refs || []).some((url) => url.toLowerCase() === issueUrl.toLowerCase());
 // `pulls`: merged tools pull requests the pass's tools base contains (toolsPulls).
 // A note carries the merge commit, which cookHistory checks a later decision's
@@ -610,6 +617,12 @@ export function reimportSite(transformer, reimport, dir, importer = '') {
   return reimportUrl(spawnSync('bash', [gate, ...rest], { ...options, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'pipe'] }), dir);
 }
 
+// `paths` of `commit` itself, written once to `dir`: the base a merged head is compared with.
+export function treeAt(commit, dir, { clone, paths }) {
+  if (!fs.existsSync(dir)) execFileSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, commit, commit, dir, ...paths]);
+  return dir;
+}
+
 // A pull request is judged as it would ship: its head merged onto the base the
 // pass measured (`at.base`: Blocks Engine's trunk for the transformer, the
 // importer release's commit for the importer), against that measurement
@@ -618,8 +631,9 @@ export function reimportSite(transformer, reimport, dir, importer = '') {
 // writes the repository's `candidate.paths` of the merge once per head under
 // `work`/heads (gates/merge-onto.sh); a conflict is an import_failed reason.
 const heads = new Map();
+export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
-  const dir = `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
+  const dir = headDir(item, pr, { base, work });
   if (!heads.has(dir) && !fs.existsSync(dir)) {
     gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
     const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8' });

@@ -711,6 +711,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 				if ( isset( $resolutions[ $asset['token'] ] ) ) {
 					continue;
 				}
+				Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_uploads' );
 				$alt = '';
 				foreach ( $documents as $page ) {
 					$markup = (string) ( $page['resolved_block_markup'] ?? '' );
@@ -773,6 +774,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			}
 			return $resolutions;
 		} finally {
+			Static_Site_Importer_Materialize_Timings::enter( 'materialize.media_staging' );
 			$release_route_slugs();
 			foreach ( $files as $file ) {
 				wp_delete_file( $file );

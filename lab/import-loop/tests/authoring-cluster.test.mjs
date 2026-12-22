@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { authoringLandmarks, authoringParityExpression, authoringParityPasses, compareAuthoringCluster } from '../../../lib/authoring-parity.mjs';
+import { authoringLandmarks, authoringParityExpression, authoringParityFindings, authoringParityPasses, compareAuthoringCluster } from '../../../lib/authoring-parity.mjs';
 
 // Recorded at 1440 from a five-page import: the first listed sibling sets its
 // copy in a narrower column than the others, one sibling has no body text.
@@ -43,6 +43,16 @@ test('recorded evidence revalidates against every listed sibling', () => {
   assert.equal(authoringParityPasses([row(cluster.slice(0, 1), true)]), false, 'a forged pass is rejected');
 });
 
+test('templates of one content kind fail as occurrences of one finding', () => {
+  const row = (cluster, route, pass = false) => ({ cluster, sibling: `http://site.test${route}`, pass });
+  const rows = [
+    row('taxonomy:post_tag × t//tag-audit', '/tag/audit/'), row('taxonomy:post_tag × t//tag-camera', '/tag/camera/'),
+    row('page × t//page-contact', '/contact/'), row('page × t//page', '/about/', true),
+  ];
+  assert.deepEqual(authoringParityFindings(rows, 'http://site.test').map(({ subject, route }) => [subject, route]),
+    [['taxonomy:post_tag', '/tag/audit/'], ['taxonomy:post_tag', '/tag/camera/'], ['page', '/contact/']]);
+});
+
 test('an inline paragraph is not measured as the content column', async () => {
   const browser = await chromium.launch();
   try {
@@ -53,6 +63,22 @@ test('an inline paragraph is not measured as the content column', async () => {
     </main></body>`);
     const { contentLeft, contentWidth, contentColumns } = await page.evaluate(authoringLandmarks, 'Page');
     assert.deepEqual([contentLeft, contentWidth, contentColumns], [340, 400, [[340, 400]]]);
+  } finally { await browser.close(); }
+});
+
+test('a paragraph is measured where its text sits, inside its own padding', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const measure = async style => {
+      await page.setContent(`<body style="margin:0"><main><p style="margin:0 auto;box-sizing:border-box;${style}">Body copy.</p></main></body>`);
+      const { contentLeft, contentWidth, contentColumns } = await page.evaluate(authoringLandmarks, 'Page');
+      return [contentLeft, contentWidth, contentColumns];
+    };
+    const inMargins = await measure('max-width:1160px');
+    assert.deepEqual(inMargins, [140, 1160, [[140, 1160]]]);
+    assert.deepEqual(await measure('max-width:1200px;padding:0 20px'), inMargins, 'gutters as padding place the text alike');
+    assert.deepEqual(await measure('max-width:1200px'), [120, 1200, [[120, 1200]]], 'a wider text column still differs');
   } finally { await browser.close(); }
 });
 

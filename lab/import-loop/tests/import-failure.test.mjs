@@ -78,17 +78,19 @@ test('the import step fails once, then stops with imported: false on the identic
     fs.mkdirSync(path.join(runner, 'gates'), { recursive: true });
     for (const file of ['import-step.sh', 'git-network.sh', 'git-network.mjs', 'capture.sh', 'gh.mjs', 'import-failure.mjs', 'lib.mjs', 'studio.mjs', 'decide.mjs', 'tools-paths.mjs', 'gate-env.mjs', 'capture-dir.mjs', 'entry.mjs', 'repos.json', 'compare-client.json', 'studio.sh', 'loop.json']) fs.cpSync(path.join(loop, file), path.join(runner, file));
     fs.writeFileSync(path.join(runner, 'gh'), '#!/bin/bash\ncase "$1" in api) echo fixture.tgz ;; *) exit 1 ;; esac\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(runner, 'ssi-release.sh'), 'touch "$1"; echo v1.0.0\n');
+    fs.writeFileSync(path.join(runner, 'ssi-release.sh'), 'touch "$1"; echo "${SSI_RELEASE_TAG:-$(cat "$(dirname "$0")/newest")}"\n');
+    const newest = (tag) => fs.writeFileSync(path.join(runner, 'newest'), tag);
+    newest('v1.0.0');
     const runs = path.join(dir, 'runs');
     const cap = path.join(runs, 'site-s2-capture');
     fs.mkdirSync(cap, { recursive: true });
     const { capture_options: options } = JSON.parse(fs.readFileSync(path.join(runner, 'compare-client.json')));
     fs.writeFileSync(path.join(cap, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation', version: '0.42.0', package: 'fixture.tgz' }, captureOptions: { acquisition: 'browser', ...options } }));
     const reimport = (body) => fs.writeFileSync(path.join(runner, 'gates', 'reimport.sh'), body);
-    const run = (pass) => {
+    const run = (pass, pinned = engine) => {
       const out = path.join(dir, `${pass}.json`);
       fs.rmSync(out, { force: true });
-      const result = spawnSync('bash', [path.join(runner, 'import-step.sh'), 'https://example.com', path.join(runs, pass), cap, clone, engine], { encoding: 'utf8', env: { ...process.env, PATH: `${runner}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: out } });
+      const result = spawnSync('bash', [path.join(runner, 'import-step.sh'), 'https://example.com', path.join(runs, pass), cap, clone, pinned], { encoding: 'utf8', env: { ...process.env, PATH: `${runner}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: out } });
       return { ...result, output: fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null };
     };
     reimport('mkdir -p "$3"; echo http://localhost:1234\n');
@@ -105,7 +107,11 @@ test('the import step fails once, then stops with imported: false on the identic
     assert.equal(first.status, 1, 'the first failure is retried');
     assert.match(first.stderr, /inputs: capture [0-9a-f]{12} \(client fixture\.tgz\), importer v1\.0\.0, transformer [0-9a-f]{12}/);
     reimport(`echo "${oom(40960, 'b').replace(/\n/g, ' ')}" >&2; exit 1\n`);
-    const repeat = run('site-s2-p2');
+    // Both inputs release while the pass runs; the retry keeps the failed attempt's.
+    newest('v1.0.1');
+    fs.writeFileSync(path.join(upstream, 'php-transformer', 'VERSION'), 'y');
+    git(upstream, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qam', 'y');
+    const repeat = run('site-s2-p2', '');
     assert.equal(repeat.status, 0, repeat.stderr);
     assert.equal(repeat.output.imported, false);
     assert.equal(repeat.output.failure, path.join(runs, 'site-s2-p2-import-failure', 'failure.json'));

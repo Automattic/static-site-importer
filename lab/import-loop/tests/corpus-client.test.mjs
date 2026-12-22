@@ -30,6 +30,7 @@ function fixture(t) {
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json'), CALLS: path.join(root, 'calls'), IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(root, 'studio-home') };
   delete env.IMPORT_LOOP_CLIENT_PACKAGE;
   delete env.FAIL_BROWSER;
+  delete env.npm_config_cache;
   script('npx', 'echo unexpected-npx >> "$CALLS"; exit 99');
   // Exercise the real launcher and its package-local Playwright resolution;
   // stand in for the network install and browser/download with a tiny client.
@@ -61,6 +62,7 @@ if (process.env.FAIL_BROWSER) process.exit(1);
   script('npm', `
 [[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${pkg}' ]]
 printf 'install %s\\n' "$3" >> "$CALLS"
+echo "$npm_config_cache" >> "$CALLS.cache"
 modules="$3/node_modules"
 mkdir -p "$modules/.bin" "$modules/playwright" "$modules/playwright-core" "$3/npm-logs"
 cp "$CLIENT_FIXTURE" "$modules/.bin/data-liberation"
@@ -88,10 +90,10 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
   const trunk = 'a'.repeat(40), head = 'b'.repeat(40), release = 'v1.0.0';
   const baseline = path.join(corpus, '.baselines', `${trunk.slice(0, 12)}-${release}`);
-  const pr = { number: 1, headRefOid: head, url: 'https://github.com/Automattic/blocks-engine/pull/1', updatedAt: '2026-01-01', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: 'php-transformer/example.php' }] };
+  const pr = { number: 1, headRefOid: head, url: 'https://github.com/Automattic/blocks-engine/pull/1', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: 'php-transformer/example.php' }] };
   for (const name of ['agency', 'bizcasual', 'bolt-lumen']) {
     capture(path.join(corpus, name, 'capture'));
-    write(path.join(baseline, `${name}.json`), { client_package: pkg, metrics: { import: { cpu_ms_per_page: 30 } }, cells: parity.scores.map(score => ({ route: '/', width: score.viewport, verified: true, pass: true, scores: [score] })) });
+    write(path.join(baseline, `${name}.json`), { client_package: pkg, metrics: { import: { instructions_per_page: 30, php: '8.4.0 sha256:a' } }, cells: parity.scores.map(score => ({ route: '/', width: score.viewport, verified: true, pass: true, scores: [score] })) });
   }
   write(path.join(baseline, '.recorded.json'), { unmeasured: [] });
   script('gh', `case "$*" in
@@ -99,6 +101,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
     'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify([pr])}' ;;
     'pr list '*) echo '[]' ;;
     'api '*'/statuses?per_page=100') echo '[]' ;;
+    'api repos/Automattic/blocks-engine/commits/${head}') echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}' ;;
     *) exit 1 ;;
   esac`);
   script('git', `case "$*" in
@@ -114,8 +117,10 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
       # The run must finish the install before any site starts importing.
       prefix=$(head -n 1 "$CALLS")
       [[ -f "\${prefix#install }/npm-logs/debug.log" ]]
+      cat '${runs}/corpus-pr/.claims/'held-*.json > '${root}/claims.json'
       mkdir -p "$4/.studio-import"
       echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":1},"phase_timings":{"compile_pages_seconds":0.1},"page_compile_cpu_ms":{"home":20},"compose_cpu_ms":10}}}' > "$4/.studio-import/receipt.log"
+      echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"
       echo 'full import diagnostic' >&2; echo http://127.0.0.1:${server.address().port} ;;
     *) exec /bin/bash "$@" ;;
   esac`);
@@ -126,10 +131,16 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.equal(measured[0].state, 'error');
   assert.ok(replayDir.startsWith(`${runs}${path.sep}`));
   assert.equal(path.dirname(kept), replayDir);
+  // While it replayed, the run claimed every tree it used, so a pass scored
+  // meanwhile could not expire one (retain.mjs); its claims end with it.
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-on-${trunk.slice(0, 8)}`]);
+  assert.deepEqual(fs.readdirSync(path.join(runs, 'corpus-pr', '.claims')), []);
   const [install, ...compares] = calls();
   assert.match(install, /^install /);
   const prefix = install.slice('install '.length);
   assert.equal(path.dirname(prefix), kept);
+  // The install's HOME is disposable, but its downloads are reused between runs.
+  assert.equal(fs.readFileSync(`${env.CALLS}.cache`, 'utf8').trim(), path.join(root, '.npm'));
   assert.deepEqual(compares, Array(3).fill(`compare ${prefix}/node_modules/.bin/data-liberation`));
   const failed = path.join(kept, 'bizcasual');
   assert.match(fs.readFileSync(path.join(failed, 'compare.log'), 'utf8'), /full compare diagnostic/);

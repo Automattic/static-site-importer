@@ -5,7 +5,7 @@
  * search-replaces only the database), so the generated templates keep the
  * plan's asset tokens and attachment IDs, never this site's own URL.
  *
- * Regression for the yerbae.com import: `templates/single-product-*.html`
+ * Regression for a store import: `templates/single-product-*.html`
  * held the product page's resolved Media Library and theme URLs.
  */
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
@@ -131,10 +131,11 @@ $prepared = Static_Site_Importer_Site_Plan_Preparation::prepare(
 	array(
 		'slug'                        => 'portable-store',
 		'whole_page_provider_results' => $claims,
-	),
-	$resolutions
+	)
 );
 $assert( 'prepared' === $prepared['status'], 'Preparation: ' . json_encode( $prepared['errors'] ?? $prepared['status'] ) );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::bind_attachments( $prepared, $resolutions );
+$assert( 'prepared' === $prepared['status'], 'Attachment binding: ' . json_encode( $prepared['errors'] ?? $prepared['status'] ) );
 $prepared = Static_Site_Importer_Site_Plan_Preparation::admit_prepared( $prepared );
 $receipt  = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 $assert( 'completed' === $receipt['status'], 'Materialization completes: ' . json_encode( $receipt['errors'] ?? $receipt['status'] ) );

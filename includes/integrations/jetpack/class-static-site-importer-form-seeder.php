@@ -386,7 +386,13 @@ class Static_Site_Importer_Form_Seeder {
 		// so the group keeps the source form's layout around its children.
 		// The source form's classes live on that group, so the provider block
 		// carries only the layout scope.
-		$root                    = self::form_root_as_group( Static_Site_Importer_Form_Readable_Substitution::substitute( $state->form['readable_blocks'][0], $state ) );
+		$root      = self::form_root_as_group( Static_Site_Importer_Form_Readable_Substitution::substitute( $state->form['readable_blocks'][0], $state ) );
+		$slot      = Static_Site_Importer_Form_Readable_Substitution::control_slot( $state->form );
+		$slot_hook = '';
+		if ( null !== $slot && 1 === count( $root['innerBlocks'] ) ) {
+			$slot_hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $slot['id'] );
+			$root      = Static_Site_Importer_Form_Readable_Substitution::with_control_slot_hook( $root, $slot_hook );
+		}
 		$form_attrs              = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
 		$form_attrs['className'] = $state->scope;
 		// Jetpack otherwise constructs a legacy Submit button for a buttonless form.
@@ -406,13 +412,14 @@ class Static_Site_Importer_Form_Seeder {
 			'innerBlocks' => array( $root ),
 		);
 
-		// No wrapper/layout facts enter the overlay except the form element's
-		// own item sizing: the provider container holds its old slot in the
-		// source parent's layout now. The presentation destinations still own
+		// No wrapper/layout facts enter the overlay except the item sizing of
+		// the element the provider container replaces (the form, or the wrapper
+		// around its controls): the container holds its old slot in the source
+		// parent's layout now. The presentation destinations still own
 		// label paint, input sizing and the textarea rows policy.
 		$presentation_form                       = $state->form;
-		$presentation_form['layout_graph']       = Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null );
-		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_submit_item_placement( $state->form );
+		$presentation_form['layout_graph']       = '' === $slot_hook ? Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null ) : Static_Site_Importer_Form_Presentation::slot_item_layout_graph( $state->form['layout_graph'], $slot, ' .' . $slot_hook );
+		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_control_item_placement( $state->form, $state->presentation_descriptors );
 		$state->presentation_descriptors         = array_intersect_key( $state->presentation_descriptors, $state->field_blocks );
 		$field_box_labels                        = array();
 		$checkbox_layouts                        = Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form );
@@ -774,7 +781,7 @@ class Static_Site_Importer_Form_Seeder {
 			return;
 		}
 		$choice_box                                        = null !== Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $form, $control_index );
-		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ) );
+		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_text_display( $form, $control_index ) );
 		if ( isset( $state->suppressed_controls[ $control_index ] ) ) {
 			$state->record_suppressed( $control_index, isset( $state->choice_pairs[ $control_index ] ) ? 'choice_carrier' : 'radio_group_member' );
 			return;

@@ -32,11 +32,13 @@ test('an empty editor canvas is a mismatch', () => {
 });
 
 test('template parts count as rendered only once each has blocks', () => {
-  const blocks = { a: { innerBlocks: [{}] }, b: { innerBlocks: [] } };
-  globalThis.window = { wp: { data: { select: () => ({ getBlocksByName: () => ['a', 'b'], getBlock: (id) => blocks[id] }) } } };
+  // As core/block-editor answers: a part's blocks are controlled, so getBlock
+  // never lists them.
+  const order = { a: ['1'], b: [] };
+  globalThis.window = { wp: { data: { select: () => ({ getBlocksByName: () => ['a', 'b'], getBlock: () => ({ innerBlocks: [] }), getBlockOrder: (id) => order[id] }) } } };
   try {
     assert.equal(templatePartsRendered(), false);
-    blocks.b.innerBlocks.push({});
+    order.b.push('2');
     assert.equal(templatePartsRendered(), true);
   } finally { delete globalThis.window; }
 });
@@ -212,10 +214,46 @@ test('an image the front end renders as an inline SVG image matches the editor i
     const svg = (color = 'inherit') => `<div class="badge" style="color: ${color}"><svg role="img" aria-label="Brand logo" viewBox="0 0 120 40" width="120" height="40"><text x="0" y="30" font-family="Display, sans-serif">Brand</text></svg></div>`;
     const editor = await sample('<div class="badge"><figure class="wp-block-image"><img alt="Brand logo" width="120" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></figure></div>');
     const frontend = await sample(`${svg()}<svg aria-hidden="true" width="24" height="24"><path d="M0 0h24v24H0z"/></svg>`);
-    assert.deepEqual(frontend.map(({ tag, text }) => ({ tag, text })), [{ tag: 'SVG', text: '' }]);
+    assert.deepEqual(frontend.filter((e) => !e.decorative).map(({ tag, text }) => ({ tag, text })), [{ tag: 'SVG', text: '' }]);
     assert.deepEqual(canvasParityMismatches(editor, frontend), []);
     assert.equal(canvasParityMismatches(editor, await sample(svg('rgb(0, 0, 0)'))).length, 1);
     assert.equal(canvasParityMismatches(editor, await sample('<p></p><svg aria-hidden="true" width="24" height="24"></svg>')).length, 1);
+  } finally {
+    await browser.close();
+  }
+});
+
+// A decorative icon is a core/image in the editor and inline `<svg>` without
+// `role="img"` on the front end. It accounts for the editor image only when it
+// draws the same shapes in the same color, so another icon on the page cannot
+// hide one that is missing or painted differently.
+test('a decorative inline SVG matches the editor image that draws the same shapes', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main style="color: rgb(12, 18, 26)">${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const icon = (d, attributes = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" ${attributes}><path d="${d}"></path></svg>`;
+    const moon = 'M20.985 12.486a9 9 0 1 1-9.473-9.472';
+    const sources = {
+      base64: `data:image/svg+xml;base64,${Buffer.from(icon(moon)).toString('base64')}`,
+      encoded: `data:image/svg+xml,${encodeURIComponent(icon(moon))}`,
+    };
+    for (const [name, src] of Object.entries(sources)) {
+      const editor = await sample(`<p>Shop</p><figure><img alt="" width="24" height="24" src="${src}"></figure>`);
+      const missing = async (html) => canvasParityMismatches(editor, await sample(`<p>Shop</p>${html}`)).length;
+      assert.equal(await missing(icon(moon, 'class="moon"')), 0, `${name}: same shapes, same color`);
+      assert.equal(await missing(icon('M4 12h16')), 1, `${name}: another icon`);
+      assert.equal(await missing(icon(moon, 'style="color: rgb(242, 238, 230)"')), 1, `${name}: another color`);
+      assert.equal(await missing(''), 1, `${name}: no icon`);
+    }
+    // Editor chrome and menu icons are not content the front end owes.
+    assert.deepEqual(canvasParityMismatches(await sample(`<p>Shop</p>${icon('M4 12h16')}`), await sample('<p>Shop</p>')), []);
+    // A canvas with nothing but icons is still an empty canvas.
+    assert.deepEqual(canvasParityMismatches(await sample(icon(moon)), await sample('<p>Shop</p>')), [{ reason: 'empty_editor_canvas' }]);
   } finally {
     await browser.close();
   }

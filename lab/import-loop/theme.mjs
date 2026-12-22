@@ -10,7 +10,7 @@
 import { themeCss, QUALITY } from './quality.mjs';
 import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
-export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map()) {
+export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map(), tabs = Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) {
   // The Site Editor boots in the editor pages' budget, not the tab's 10 s
   // default: it timed out on a loaded host whose editor pages all loaded.
   await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load', timeout: 120_000 });
@@ -36,36 +36,53 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
   const original = await api(`/wp/v2/global-styles/${entity.id}?context=edit`);
   // Imported routes share the editor's origin, not its authenticated session.
   const frontContext = await page.context().browser().newContext();
-  const front = await frontContext.newPage();
-  const observe = async () => {
-    const snapshots = [];
-    for (const route of routes) {
-      await front.goto(new URL(route, wpUrl).href);
-      snapshots.push(await front.evaluate(() => {
-        const nodes = [document.body, ...document.querySelectorAll('main p, main h1, main a, main button, .wp-block-button__link')];
-        return nodes.slice(0, 60).map((n) => { const s = getComputedStyle(n); return [s.backgroundColor, s.color, s.fontFamily]; });
-      }));
-    }
-    return snapshots;
+  // Measures every route on its own load, a few at once, in route order. The
+  // site serves several requests in parallel, as for the editor pages.
+  const onRoutes = async (measure) => {
+    const results = new Array(routes.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(routes.length, tabs) }, async () => {
+      const front = await frontContext.newPage();
+      while (next < routes.length) {
+        const at = next++;
+        await front.goto(new URL(routes[at], wpUrl).href);
+        results[at] = await measure(front);
+      }
+      await front.close();
+    }));
+    return results;
   };
+  const snapshot = (front) => front.evaluate(() => {
+    const nodes = [document.body, ...document.querySelectorAll('main p, main h1, main a, main button, .wp-block-button__link')];
+    return nodes.slice(0, 60).map((n) => { const s = getComputedStyle(n); return [s.backgroundColor, s.color, s.fontFamily]; });
+  });
   try {
-    // The CSS each route loads, before the restyle below changes Global Styles.
-    for (const route of routes) {
-      await front.goto(new URL(route, wpUrl).href);
-      const css = themeCss(await front.evaluate(async () => [
-        ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: (await (await fetch(l.href)).arrayBuffer()).byteLength }))),
-        ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: new TextEncoder().encode(s.textContent).byteLength })),
-      ]), provenance);
-      const evidence = themeCssWeight(css, sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
+    // The CSS each route loads and its styles, before the restyle below
+    // changes Global Styles.
+    const before = await onRoutes(async (front) => ({
+      styles: await snapshot(front),
+      css: await front.evaluate(async () => {
+        // A loaded site server can drop a connection; that says nothing about
+        // the file, so ask again before giving up.
+        const size = async (href, retries = 2) => {
+          try { return (await (await fetch(href)).arrayBuffer()).byteLength; } catch (error) {
+            if (!retries) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            return size(href, retries - 1);
+          }
+        };
+        return [
+          ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: await size(l.href) }))),
+          ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: new TextEncoder().encode(s.textContent).byteLength })),
+        ];
+      }),
+    }));
+    routes.forEach((route, at) => {
+      const evidence = themeCssWeight(themeCss(before[at].css, provenance), sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
       if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
-    }
-    const before = await observe();
-    const styles = structuredClone(original.styles || {});
-    styles.color = { ...styles.color, background: '#132435', text: '#e1d2c3' };
-    styles.typography = { ...styles.typography, fontFamily: 'monospace' };
-    styles.elements = { ...styles.elements, link: { color: { text: '#bada55' } }, button: { color: { background: '#bada55', text: '#132435' } }, heading: { ...styles.elements?.heading, color: { text: '#f0c419' }, typography: { ...styles.elements?.heading?.typography, fontFamily: 'monospace' } } };
+    });
+    const styles = restyledStyles(original.styles);
     await api(`/wp/v2/global-styles/${entity.id}`, 'POST', { styles });
-    const after = await observe();
     // Style ownership: after the restyle, each visible text element's color
     // and font must come from WordPress, either following Global Styles
     // (text, heading, link and button elements) or set by a block's own
@@ -74,16 +91,36 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
     // Global Styles cannot reach. The unowned share is measured against a
     // limit, so a fix that moves part of the design into WordPress shows as
     // progress.
-    for (const route of routes) {
-      await front.goto(new URL(route, wpUrl).href);
-      const owned = await front.evaluate(styleOwnership);
+    const after = await onRoutes(async (front) => ({ styles: await snapshot(front), owned: await front.evaluate(styleOwnership) }));
+    routes.forEach((route, at) => {
+      const { owned } = after[at];
       if (owned.total && owned.unowned / owned.total > QUALITY.unowned_style_share) report({ stage: 'theme', check: 'theme_style_ownership', owner_repo: 'blocks-engine', subject: 'theme_style_ownership', route, evidence: { ...owned, measure: { value: Math.round((owned.unowned / owned.total) * 1000) / 1000, limit: QUALITY.unowned_style_share } } });
-    }
-    for (const evidence of liveRestyleFailures(routes, before, after)) fail('theme_live_restyle', evidence);
+    });
+    for (const evidence of liveRestyleFailures(routes, before.map((b) => b.styles), after.map((a) => a.styles))) fail('theme_live_restyle', evidence);
   } finally {
     await api(`/wp/v2/global-styles/${entity.id}`, 'POST', { styles: original.styles, settings: original.settings });
     await frontContext.close();
   }
+}
+
+// The Global Styles `styles` the restyle saves: new root, heading, link and
+// button values over the given ones, which are left unchanged. WordPress prints
+// each h1-h6 rule after the shared heading rule at the same specificity, so a
+// level with its own colour or font only follows when it is restyled too.
+export function restyledStyles(original) {
+  const { color, typography, elements, ...rest } = structuredClone(original || {});
+  const heading = (element) => ({ ...element, color: { ...element?.color, text: '#f0c419' }, typography: { ...element?.typography, fontFamily: 'monospace' } });
+  return {
+    ...rest,
+    color: { ...color, background: '#132435', text: '#e1d2c3' },
+    typography: { ...typography, fontFamily: 'monospace' },
+    elements: {
+      ...elements,
+      link: { color: { text: '#bada55' } },
+      button: { color: { background: '#bada55', text: '#132435' } },
+      ...Object.fromEntries(['heading', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((name) => [name, heading(elements?.[name])])),
+    },
+  };
 }
 
 // Each route's observed [background, color, font] lists, body first, before

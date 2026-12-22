@@ -5,7 +5,8 @@
 // Each attempt is recorded with its error signature (the normalized error) and
 // its inputs: the capture (its receipt digest and the client release that
 // made it), the Static Site Importer release and the Blocks Engine commit.
-// The first failure exits 1, so Homeboy retries the step. A failure that
+// The first failure exits 1, so Homeboy retries the step, on the same importer
+// release and transformer commit (`retry-inputs`). A failure that
 // repeats with the same error signature on identical inputs is deterministic:
 // `attempt` writes failure.json, prints the step's output
 // ({imported: false, failure, ...}) and exits 0, which stops the retries. The
@@ -35,6 +36,8 @@
 // Usage:
 //   import-failure.mjs attempt --dir <pass>-import-failure --log <reimport.log> --url <url>
 //     --capture <dir> --importer <tag> --ssi-zip <zip> --transformer <sha>
+//   import-failure.mjs retry-inputs --dir <pass>-import-failure --capture <dir>
+//     (prints "<importer tag> <transformer sha>", or nothing on a first attempt)
 //   import-failure.mjs imported --ledger <runs>/<site>-imports.jsonl --pass <pass dir>
 //     --capture <dir> --importer <tag> --ssi-zip <zip> --transformer <sha>
 //   import-failure.mjs route --failure <failure.json> --runs <dir> --blocks-engine <clone>
@@ -123,6 +126,16 @@ export function recordAttempt(dir, { log, inputs, url = null, at = new Date().to
   const failurePath = path.join(dir, 'failure.json');
   fs.writeFileSync(failurePath, `${JSON.stringify(failure, null, 2)}\n`);
   return { attempt, attempts: earlier.length + 1, failure, failure_path: failurePath };
+}
+
+// What a retry of the step imports with: the importer release and transformer
+// commit of the last failed attempt on this capture. Both move while a pass
+// runs, so a retry that resolved them again would rarely repeat identical
+// inputs, and a deterministic failure would use up every retry.
+export function retryInputs(dir, capture) {
+  const id = importInputs({ capture }).capture.id;
+  const last = id && readLines(path.join(dir, 'attempts.jsonl')).findLast((attempt) => attempt.inputs?.capture?.id === id);
+  return last && last.inputs.importer?.id && last.inputs.transformer?.id ? { importer: last.inputs.importer.id, transformer: last.inputs.transformer.id } : null;
 }
 
 // The site a chain slug belongs to: the supervisor names chains <site>-s<N>.
@@ -228,7 +241,7 @@ function reimportProbe({ dir, clone, gateEnv }) {
 
 // The last import's inputs, resolved to what is still on disk: a capture
 // replaced in place by a newer client is kept beside it as <capture>-previous
-// (import-step.sh), and a release zip that is gone is downloaded again.
+// (capture-step.sh), and a release zip that is gone is downloaded again.
 function resolveGood(entry, work, gh) {
   if (!entry) return null;
   const inputs = structuredClone(entry.inputs);
@@ -380,6 +393,9 @@ if (isEntry(import.meta.url)) {
     console.error('the same error on identical inputs: deterministic, not retrying; the import_failed step routes it');
     // Printed for the step: import-step.sh passes it on as its own output.
     process.stdout.write(`${JSON.stringify({ imported: false, failure: result.failure_path, error_signature: result.failure.error_signature, subject: result.failure.subject, inputs: result.failure.inputs })}\n`);
+  } else if (command === 'retry-inputs') {
+    const retry = retryInputs(args.dir, args.capture);
+    if (retry) console.log(`${retry.importer} ${retry.transformer}`);
   } else if (command === 'imported') {
     recordImport(args.ledger, { pass: path.resolve(args.pass), inputs: inputs() });
   } else if (command === 'route') {
@@ -387,7 +403,7 @@ if (isEntry(import.meta.url)) {
     (await import('./studio.mjs')).useWordPress(args['wp-version']);
     output(await route(args));
   } else {
-    console.error('usage: import-failure.mjs attempt|imported|route ...');
+    console.error('usage: import-failure.mjs attempt|retry-inputs|imported|route ...');
     process.exit(2);
   }
 }

@@ -152,41 +152,114 @@ test('importing a module with a URL in process.argv[1] does not run its command 
   assert.equal(imported.stdout, '');
 });
 
-// SSI#3557: every tools head in a corpus-pr run shares the base tree's two
-// evaluations of each site, through toolsGate's baseCache.
-test('tools gate: two heads share one pair of base evaluations per site', async () => {
+// A gate fixture: trees whose checkImport logs its name and reports findings,
+// and a replay that materializes one corpus site anew, as replayCorpus does.
+async function gateFixture(t) {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
-  const { toolsGate } = await import('../gates/tools.mjs');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-base-cache-'));
-  const calls = path.join(root, 'calls.log');
-  // A tree whose checkImport logs its name and reports the given findings.
-  const tree = (name, findings) => {
-    const dir = path.join(root, name, 'lab', 'import-loop');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
+  const { toolsGate, evaluate } = await import('../gates/tools.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-gate-reuse-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // macOS has no flock: a stand-in that runs the command without the lock.
+  const { spawnSync } = await import('node:child_process');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  if (spawnSync('flock', ['--version']).error) fs.writeFileSync(path.join(bin, 'flock'), '#!/bin/sh\nshift 2\nexec "$@"\n', { mode: 0o755 });
+  const PATH = process.env.PATH, CALLS = process.env.CALLS;
+  process.env.PATH = `${bin}:${PATH}`;
+  process.env.CALLS = path.join(root, 'calls.log');
+  t.after(() => { process.env.PATH = PATH; if (CALLS === undefined) delete process.env.CALLS; else process.env.CALLS = CALLS; });
+  const tree = (dir, name, findings) => {
+    const loop = path.join(root, dir, 'lab', 'import-loop');
+    fs.mkdirSync(loop, { recursive: true });
+    fs.writeFileSync(path.join(loop, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
 export async function checkImport(inputs) {
   fs.appendFileSync(process.env.CALLS, '${name}\\n');
+  if (${JSON.stringify(name)} === 'slow') await new Promise((resolve) => setTimeout(resolve, 5000));
   fs.mkdirSync(inputs.out, { recursive: true });
   fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(findings)}, coverage: [] }));
 }\n`);
-    return path.join(root, name);
+    return path.join(root, dir);
   };
-  const base = tree('base', []);
-  const candidate = tree('candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }]);
-  // Each head materializes the site anew, as replayCorpus does.
+  const corpus = path.join(root, 'corpus'), capture = path.join(corpus, 'agency', 'capture');
+  fs.mkdirSync(capture, { recursive: true });
+  const recapture = (id) => fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ id }));
+  recapture(1);
+  const transformer = path.join(root, 'transformer');
+  fs.mkdirSync(transformer);
+  fs.mkdirSync(path.join(root, 'pass', 'site'), { recursive: true });
+  const passFindings = (findings) => {
+    const file = path.join(root, 'eval', 'findings.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ site: path.join(root, 'pass', 'site'), url: 'https://pass.example', wp_url: 'http://localhost', findings, coverage: [] }));
+    return file;
+  };
   const replay = async (mode, args, evaluate) => {
     const dir = fs.mkdtempSync(path.join(root, 'site-'));
-    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: { ...process.env, CALLS: calls } }) }] };
+    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture, wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: process.env }) }] };
   };
-  try {
-    const at = { base, candidate, corpus: root, transformer: root, baseCache: path.join(root, 'cache'), replay };
-    const first = await toolsGate(at), second = await toolsGate(at);
-    for (const result of [first, second]) assert.deepEqual(result.corpus[0].differences, ['x: new finding new without a base measurement gap']);
-    const log = fs.readFileSync(calls, 'utf8').trim().split('\n');
-    assert.deepEqual([log.filter((l) => l === 'base').length, log.filter((l) => l === 'candidate').length], [2, 4]);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  const calls = () => { const log = fs.existsSync(process.env.CALLS) ? fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n') : []; fs.rmSync(process.env.CALLS, { force: true }); return log; };
+  return { root, tree, corpus, capture, recapture, transformer, passFindings, replay, calls, toolsGate, evaluate, path, fs };
+}
+
+// SSI#3557: every gate shares the base tree's two evaluations of each site.
+test('tools gate: gates share one pair of base evaluations per site and capture', async (t) => {
+  const { tree, corpus, recapture, transformer, replay, calls, toolsGate } = await gateFixture(t);
+  const candidate = tree('candidate', 'candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }]);
+  const gate = (base) => toolsGate({ base, candidate, corpus, transformer, replay });
+  const count = (log) => ['base', 'candidate'].map((name) => log.filter((line) => line === name).length);
+  // The second gate runs from another checkout of the same tools.
+  for (const base of [tree('base', 'base', []), tree('base-again', 'base', [])]) {
+    const result = await gate(base);
+    assert.deepEqual(result.corpus[0].differences, ['x: new finding new without a base measurement gap']);
+  }
+  assert.deepEqual(count(calls()), [2, 4]);
+  recapture(2);
+  await gate(tree('base', 'base', []));
+  assert.deepEqual(count(calls()), [2, 2], 'a recaptured site is measured again');
+});
+
+test('tools gate: confirm reuses a passing verdict for the same tools files only', async (t) => {
+  const { tree, corpus, capture, recapture, transformer, passFindings, replay, calls, toolsGate } = await gateFixture(t);
+  const target = { ...failure, signature: 'target', measured: false };
+  const at = { base: tree('base', 'base', []), corpus, transformer, findings: passFindings([target]), signature: 'target', capture, replay };
+  const cook = tree('cook', 'candidate', [{ ...failure, signature: 'target' }]);
+  // The pass had the gap; the corpus site has it on both sides.
+  const same = (dir) => tree(dir, 'candidate', [{ ...failure, signature: 'target' }]);
+  at.base = tree('base', 'base', [{ ...failure, signature: 'target' }]);
+  const first = await toolsGate({ ...at, candidate: cook });
+  assert.equal(first.pass, true, JSON.stringify(first));
+  assert.equal(first.reused, undefined);
+  calls();
+  const published = await toolsGate({ ...at, candidate: same('head') });
+  assert.deepEqual([published.pass, published.reused, published.corpus], [true, true, first.corpus]);
+  assert.deepEqual(calls(), []);
+  // Any other tools content, finding or capture is measured.
+  const changed = await toolsGate({ ...at, candidate: tree('changed', 'changed', [{ ...failure, signature: 'target' }]) });
+  assert.equal(changed.reused, undefined);
+  assert.ok(calls().includes('changed'));
+  recapture(2);
+  assert.equal((await toolsGate({ ...at, candidate: same('head') })).reused, undefined);
+});
+
+test('tools gate: the unchanged Cook base is evaluated once per pass and never against the corpus', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
+  const targets = ['one', 'two'].map((signature) => ({ ...failure, check: signature, signature, measured: false }));
+  const at = { base: tree('base', 'base', []), corpus, transformer, findings: passFindings(targets), capture, unchanged: true, replay: () => assert.fail('the corpus was replayed') };
+  const candidate = tree('candidate', 'candidate', [targets[0], { ...targets[1], measured: true }]);
+  assert.equal((await toolsGate({ ...at, candidate, signature: 'one' })).pass, false);
+  assert.deepEqual(calls(), ['candidate']);
+  // The second Cook's target is measured this time: its repro passes on base.
+  assert.equal((await toolsGate({ ...at, candidate, signature: 'two' })).pass, true);
+  assert.deepEqual(calls(), []);
+});
+
+test('tools gate: an evaluation has its own time limit once it holds the lock', async (t) => {
+  const { root, tree, evaluate, path } = await gateFixture(t);
+  const inputs = { out: path.join(root, 'out') };
+  assert.throws(() => evaluate(tree('slow', 'slow', []), inputs, process.env, { lock: path.join(root, 'lock'), seconds: 1 }), /evaluation exceeded 1 seconds/);
+  assert.deepEqual(evaluate(tree('quick', 'quick', []), inputs, process.env, { lock: path.join(root, 'lock'), seconds: 30 }).findings, []);
 });
 
 // SSI#3604: the loop's measurement runs lib/ too, so a lib/-only head is
@@ -215,6 +288,8 @@ export async function checkImport(inputs) {
     return path.join(root, name);
   };
   const base = tree('base', [], []);
+  fs.mkdirSync(path.join(root, 'capture'));
+  fs.writeFileSync(path.join(root, 'capture', 'capture-receipt.json'), '{}');
   const candidate = tree('candidate', [{ check: 'lib_check', signature: 'from-lib', occurrences: [{ route: '/' }] }], [{ check: 'importer', signature: 'from-includes', occurrences: [{ route: '/' }] }]);
   const replay = async (mode, args, evaluate) => {
     const dir = fs.mkdtempSync(path.join(root, 'site-'));
@@ -250,6 +325,8 @@ for (const [name, corpusAfter, pass, gate = 'measured'] of [
   ['corpus-only gate with a target: target removed and another finding removed', [], false, 'corpus'],
   ['corpus-only gate with a target: target removed with a new finding', [other, over], false, 'corpus'],
   ['corpus-only gate with a target: another finding changed', [wrong, { ...other, occurrences: [] }], false, 'corpus'],
+  ['corpus-only gate with two targets: both removed', [], true, 'both'],
+  ['corpus-only gate with two targets: a new finding', [over], false, 'both'],
   ['corpus-only gate without a target: target removed is a difference', [other], false, 'none'],
   ['corpus-only gate without a target: target with fewer occurrences is a difference', [{ ...wrong, occurrences: [wrong.occurrences[1]] }, other], false, 'none'],
 ]) test(`tools gate, measured target: ${name}`, async () => {
@@ -275,6 +352,7 @@ export async function checkImport(inputs) {
   const candidate = tree('candidate', { [passUrl]: [other], [corpusUrl]: corpusAfter });
   fs.mkdirSync(path.join(root, 'pass-site'));
   fs.mkdirSync(path.join(root, 'capture'));
+  fs.writeFileSync(path.join(root, 'capture', 'capture-receipt.json'), '{}');
   const findings = path.join(root, 'findings.json');
   fs.writeFileSync(findings, JSON.stringify({ site: path.join(root, 'pass-site'), url: passUrl, wp_url: 'http://localhost', findings: [wrong, other], coverage: [] }));
   const replay = async (mode, args, evaluate) => {
@@ -283,7 +361,7 @@ export async function checkImport(inputs) {
   };
   try {
     const site = gate === 'measured' ? { findings, capture: path.join(root, 'capture'), out: path.join(root, 'site-check') } : {};
-    const target = gate === 'none' ? {} : { signature: wrong.signature };
+    const target = gate === 'none' ? {} : gate === 'measured' ? { signature: wrong.signature } : { targets: gate === 'both' ? [wrong.signature, other.signature] : [wrong.signature] };
     const result = await toolsGate({ base, candidate, corpus: root, transformer: root, replay, ...target, ...site });
     if (gate === 'measured') assert.deepEqual(result.site, { pass: true, check: wrong.check, measured: true });
     assert.equal(result.pass, pass, JSON.stringify(result));
@@ -293,13 +371,14 @@ export async function checkImport(inputs) {
 // SSI#3671: a tools head's corpus target is the `Loop signature` of the issue
 // it closes or links, read only from a trusted author's issue.
 test('tools target: the signature of a trusted closed or linked issue', async () => {
-  const { toolsTargetSignature } = await import('../lib.mjs');
+  const { toolsTargetSignatures } = await import('../lib.mjs');
   const github = 'Automattic/static-site-importer', url = (n) => `https://github.com/${github}/issues/${n}`;
   const issue = (login, sig) => ({ author: { login }, body: `## Finding\n\nLoop signature: \`${sig}\`\n\n---\nFiled by the loop.` });
   const issues = {
     [url(3646)]: issue('bot', 'ccda24eed3e8'),
     [url(3647)]: issue('mallory', 'a1b2c3d4e5f6'),
     [url(3648)]: issue('bot', 'a1b2c3d4e5f6'),
+    [url(3650)]: issue('bot', 'ccda24eed3e8`\nLoop signature: `a1b2c3d4e5f6'),
     [url(3649)]: { author: { login: 'bot' }, body: 'No loop finding here.' },
   };
   const run = (...argv) => {
@@ -309,18 +388,21 @@ test('tools target: the signature of a trusted closed or linked issue', async ()
   };
   const closes = (n) => ({ closingIssuesReferences: [{ url: url(n) }] });
   for (const [name, pr, expected] of [
-    ['closed issue', { body: 'Fixes the check.', ...closes(3646) }, 'ccda24eed3e8'],
-    ['closed issue by repository reference', { closingIssuesReferences: [{ number: 3646, repository: { owner: { login: 'Automattic' }, name: 'static-site-importer' } }] }, 'ccda24eed3e8'],
-    ['linked issue URL', { body: `For ${url(3646)}.` }, 'ccda24eed3e8'],
-    ['linked #N', { body: 'Repairs #3646.' }, 'ccda24eed3e8'],
-    ['closed and linked naming one signature', { body: `See ${url(3646)}.`, ...closes(3646) }, 'ccda24eed3e8'],
-    ['untrusted issue author', { ...closes(3647) }, null],
-    ['issue without a signature', { ...closes(3649) }, null],
-    ['two different signatures', { body: 'And #3648.', ...closes(3646) }, null],
-    ['#N that is not an issue', { body: 'After #9999.' }, null],
-    ['issue URL on another repository', { body: 'https://github.com/Automattic/blocks-engine/issues/3646' }, null],
-    ['no linked issue', { body: 'Tidies the loop.' }, null],
-  ]) assert.equal(toolsTargetSignature(pr, github, ['bot'], run), expected, name);
+    ['closed issue', { body: 'Fixes the check.', ...closes(3646) }, ['ccda24eed3e8']],
+    ['closed issue by repository reference', { closingIssuesReferences: [{ number: 3646, repository: { owner: { login: 'Automattic' }, name: 'static-site-importer' } }] }, ['ccda24eed3e8']],
+    ['linked issue URL', { body: `For ${url(3646)}.` }, ['ccda24eed3e8']],
+    ['linked #N', { body: 'Repairs #3646.' }, ['ccda24eed3e8']],
+    ['closed and linked naming one signature', { body: `See ${url(3646)}.`, ...closes(3646) }, ['ccda24eed3e8']],
+    ['untrusted issue author', { ...closes(3647) }, []],
+    ['issue without a signature', { ...closes(3649) }, []],
+    ['one issue naming two signatures', { ...closes(3650) }, ['a1b2c3d4e5f6', 'ccda24eed3e8']],
+    ['closed issue over a background link', { body: 'Since #3648.', ...closes(3646) }, ['ccda24eed3e8']],
+    ['two linked issues naming different signatures', { body: 'For #3646 and #3648.' }, []],
+    ['two closed issues naming different signatures', { closingIssuesReferences: [{ url: url(3646) }, { url: url(3648) }] }, []],
+    ['#N that is not an issue', { body: 'After #9999.' }, []],
+    ['issue URL on another repository', { body: 'https://github.com/Automattic/blocks-engine/issues/3646' }, []],
+    ['no linked issue', { body: 'Tidies the loop.' }, []],
+  ]) assert.deepEqual(toolsTargetSignatures(pr, github, ['bot'], run), expected, name);
 });
 
 // The release archive export-ignores lab/: merging a tools head writes every

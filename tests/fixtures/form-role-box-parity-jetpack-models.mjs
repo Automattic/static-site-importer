@@ -51,6 +51,7 @@ export const JETPACK_FRONT_CSS = `
 .contact-form input[type="checkbox"] { min-width: 1em; width: 1em; height: 1em; margin: 0 0.75rem 0 0; opacity: 1; }
 .contact-form input[type="checkbox"] { top: 0; margin-left: 0; border-radius: 4px; }
 .contact-form label { float: none; display: block; }
+.contact-form__checkbox-wrap { display: inline-flex; align-items: baseline; }
 .contact-form :where(legend.grunion-field-label),
 .contact-form :where(label) { margin-bottom: 0.25em; font-weight: 700; }
 :where(.contact-form legend.grunion-field-label) { padding-inline: 0; }
@@ -104,6 +105,11 @@ export const JETPACK_FRONT_CSS = `
 }
 .contact-form__input-error { margin: 0; opacity: 0; max-height: 0; overflow: hidden; display: flex; }
 .contact-form__error { display: none; }
+@media only screen and (max-width: 480px) {
+	.wp-block-jetpack-contact-form .grunion-field-wrap { flex-basis: 100%; max-width: none; }
+	.wp-block-jetpack-contact-form :is(.wp-block-button, .wp-block-jetpack-button) { flex-basis: 100%; }
+	.wp-block-jetpack-contact-form :is(.wp-block-button, .wp-block-jetpack-button) .wp-block-button__link { width: 100%; }
+}
 `;
 
 // contact-form/css/jetpack-forms-layout.scss: the block stylesheet block.json
@@ -198,6 +204,7 @@ export const JETPACK_EDITOR_CSS = `
 .jetpack-field.jetpack-field-checkbox .jetpack-field-option__checkbox { margin: 0 0.75rem 0 0; border-color: currentColor; opacity: 1; }
 .jetpack-field .jetpack-field-option { display: flex; align-items: center; justify-content: flex-start; margin: unset; }
 .jetpack-field .jetpack-field-option .wp-block { margin: unset; }
+.jetpack-field-option__label-wrapper { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
 :where(.jetpack-field .jetpack-field__input, .jetpack-field .jetpack-field__textarea) { padding: 16px; margin: 0; }
 :where(.jetpack-field .jetpack-field__textarea) {
 	border: var(--jetpack--contact-form--border, 1px solid #8c8f94);
@@ -237,6 +244,10 @@ export const JETPACK_EDITOR_CSS = `
 .jetpack-field-dropdown__icon {
 	width: 0.8em; height: 0.8em; position: relative; display: flex; align-items: center; justify-content: center;
 	box-sizing: border-box; border: 2px solid transparent; overflow: visible; margin-right: 4px; color: inherit; font-size: inherit;
+}
+@media (max-width: 480px) {
+	.wp-block-jetpack-contact-form :is(.jetpack-contact-form, [class*="wp-block-jetpack-field-option"]) .wp-block.wp-block-jetpack-button { flex-basis: 100%; }
+	.wp-block-jetpack-contact-form :is(.jetpack-contact-form, [class*="wp-block-jetpack-field-option"]) .wp-block.wp-block-jetpack-button .wp-block-button__link { width: 100%; }
 }
 `;
 
@@ -468,10 +479,10 @@ export function editorBlockHtml( block, parent = null ) {
 // to both surfaces.
 const BUTTON_CSS = readFileSync( createRequire( import.meta.url ).resolve( '@wordpress/block-library/build-style/button/style.css' ), 'utf8' );
 
-/** The front end: block styles, then the theme's style.css, in a block theme's site wrapper. `layoutCss` as for editorDocument. An optional `outerWrap` reproduces the source parent chain the imported page keeps around the provider form. */
+/** The front end: block styles, then the theme's style.css, in a block theme's site wrapper. `layoutCss` as for editorDocument. An optional `outerWrap` reproduces the source parent chain the imported page keeps around the provider form, and `outerClose` ends it (the copy beside the form, then the closing tags). */
 export function frontDocument( form, { layoutCss = CORE_LAYOUT_CSS } = {} ) {
 	const providerCss = [ BUTTON_CSS, layoutCss, JETPACK_FRONT_CSS, JETPACK_LAYOUT_CSS, JETPACK_FRONT_PHONE_CSS, JETPACK_COMBOBOX_CSS ].join( '\n' );
-	const inner = form.outerWrap ? form.outerWrap + form.frontHtml + '</div>' : form.frontHtml;
+	const inner = form.outerWrap ? form.outerWrap + form.frontHtml + ( form.outerClose ?? '</div>' ) : form.frontHtml;
 	return `<!doctype html><html><head><style>${ providerCss }</style><style>${ form.css }</style></head>`
 		+ `<body><div class="wp-site-blocks"><div id="ssi-role-root">${ inner }</div></div></body></html>`;
 }
@@ -486,7 +497,7 @@ export function frontDocument( form, { layoutCss = CORE_LAYOUT_CSS } = {} ) {
 export function editorDocument( form, { layoutCss = CORE_LAYOUT_CSS } = {} ) {
 	const providerCss = [ BUTTON_CSS, layoutCss, JETPACK_EDITOR_CSS, JETPACK_LAYOUT_CSS, JETPACK_EDITOR_PHONE_CSS, JETPACK_COMBOBOX_CSS ].join( '\n' );
 	const blocks = form.blocks.map( ( block ) => editorBlockHtml( block ) ).join( '' );
-	const inner = form.outerWrap ? form.outerWrap + blocks + '</div>' : blocks;
+	const inner = form.outerWrap ? form.outerWrap + blocks + ( form.outerClose ?? '</div>' ) : blocks;
 	return `<!doctype html><html><head><style>${ providerCss }</style><style>${ form.editorCss }</style></head>`
 		+ `<body class="editor-styles-wrapper block-editor-iframe__body"><div id="ssi-role-root" class="is-root-container is-layout-flow wp-block-post-content block-editor-block-list__layout">${ inner }</div></body></html>`;
 }

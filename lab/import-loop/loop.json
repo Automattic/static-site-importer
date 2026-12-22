@@ -44,6 +44,7 @@
     "corpus_sites": {
       "default": ""
     },
+    "capture_max_age_days": { "default": "7" },
     "capture_budget": { "default": "60m" },
     "import_budget": { "default": "60m" },
     "gate_timeout_seconds": { "default": "10800" },
@@ -99,12 +100,13 @@
         "args": [
           "step-budget.mjs", "capture",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-capture",
+          "{{inputs.url}}",
           "{{inputs.capture_budget}}", "{{inputs.capture_seconds_per_route}}", "{{inputs.capture_route_hint}}",
           "bash", "capture-step.sh",
           "{{inputs.url}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-capture"
+          "",
+          "{{inputs.capture_max_age_days}}"
         ]
       }
     },

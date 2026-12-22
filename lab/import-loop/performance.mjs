@@ -1,7 +1,7 @@
 // Performance, measured the way quality is: what an imported page weighs
 // against the captured source page it came from (page_weight, per route), and
 // what the import cost against the hosted importer's budgets (import_wall,
-// page_compile, peak_memory and compose_step, per site).
+// page_compile, peak_memory, compose_step and materialize_step, per site).
 //
 // Page weight counts the bytes and requests a page's document, stylesheets,
 // scripts, images and fonts take, read the same static way on both sides: the
@@ -289,6 +289,8 @@ export function siteImportTime(site) {
   const pageCpu = fromReceipt ? observations.page_compile_cpu_ms : pageCompileMs(payload.page_compile_cpu_ms);
   const cpu = fromReceipt ? {} : cpuPerPage(pageCpu, payload.compose_cpu_ms, time.pages);
   const heaviest = pageMs && Object.entries(pageMs).map(([page, ms]) => ({ page, ms: Math.round(Number(ms)) })).filter((p) => Number.isFinite(p.ms)).sort((a, b) => b.ms - a.ms)[0];
+  // Written by reimport.sh beside the receipt; a site imported by hand has none.
+  const counted = readJson(path.join(path.dirname(file), 'instructions.json'));
   const skipped = [
     ...(pageMs ? [] : ['page_compile: the run records no page_compile_ms (an importer before #3824)']),
     ...(peak ? [] : ['peak_memory: the run records no peak_memory_bytes (an importer before #3824)']),
@@ -296,10 +298,11 @@ export function siteImportTime(site) {
   return Object.defineProperty({
     ...time,
     ...cpu,
+    ...(counted?.instructions > 0 ? { instructions: counted.instructions, instructions_per_page: Math.round(counted.instructions / time.pages), php: counted.php } : counted?.unmeasured ? { instructions_unmeasured: counted.unmeasured } : {}),
     ...(peak ? { peak_memory_bytes: peak.max, peak_memory_phase: peak.phase } : {}),
     ...(heaviest ? { page_compile: { pages: Object.keys(pageMs).length, heaviest: { ...heaviest, route: receiptRoute(heaviest.page) } } } : {}),
     ...(skipped.length ? { skipped } : {}),
-  }, 'run', { value: { peak, page_compile_ms: pageMs, page_compile_cpu_ms: pageCpu, step_timings: { compose: steps(payload.step_timings?.compose), compile: steps(payload.step_timings?.compile), compose_progress: steps(observations.compose_progress ?? payload.step_timings?.compose_progress) } }, enumerable: false });
+  }, 'run', { value: { peak, page_compile_ms: pageMs, page_compile_cpu_ms: pageCpu, step_timings: { compose: steps(payload.step_timings?.compose), compile: steps(payload.step_timings?.compile), materialize: steps(payload.step_timings?.materialize), compose_progress: steps(observations.compose_progress ?? payload.step_timings?.compose_progress) } }, enumerable: false });
 }
 
 // Blocks Engine compiles pages and composes the site plan; the importer
@@ -328,8 +331,9 @@ export function overBudgetSteps(list, limit) {
 // The hosted importer's budgets for one imported site, as findings
 // checkImport reports: the whole import's wall time (import_wall), the
 // heaviest page compile (page_compile), the run's peak memory (peak_memory)
-// and each compose step (compose_step). A run that records no page compile
-// times or peak memory skips those budgets and says so in the time's `skipped`.
+// and each compose and materialize step (compose_step, materialize_step). A
+// run that records no page compile times or peak memory skips those budgets
+// and says so in the time's `skipped`.
 export function importTimeFindings(site) {
   const time = siteImportTime(site);
   if (!time) return { findings: [{ stage: 'performance', check: 'import_wall', measured: false, subject: 'import_wall', evidence: `No import receipt with phase timings at ${importReceiptLog(site)} or ${artifactRoot(site)}` }], time };
@@ -337,7 +341,7 @@ export function importTimeFindings(site) {
   const findings = [];
   const finding = (check, owner_repo, subject, evidence, route) => findings.push({ stage: 'performance', check, owner_repo, subject, evidence, ...(route ? { route } : {}) });
   if (time.wall_ms > QUALITY.import_wall_ms) {
-    finding('import_wall', importTimeOwner(time.phase_ms), 'import_wall', { wall_ms: time.wall_ms, pages: time.pages, phase_ms: time.phase_ms, slowest_steps: { compose: slowest(step_timings.compose), compile: slowest(step_timings.compile), ...(step_timings.compose_progress.length ? { compose_progress: slowest(step_timings.compose_progress) } : {}) }, measure: { value: time.wall_ms, limit: QUALITY.import_wall_ms } });
+    finding('import_wall', importTimeOwner(time.phase_ms), 'import_wall', { wall_ms: time.wall_ms, pages: time.pages, phase_ms: time.phase_ms, slowest_steps: { compose: slowest(step_timings.compose), compile: slowest(step_timings.compile), ...(step_timings.materialize.length ? { materialize: slowest(step_timings.materialize) } : {}), ...(step_timings.compose_progress.length ? { compose_progress: slowest(step_timings.compose_progress) } : {}) }, measure: { value: time.wall_ms, limit: QUALITY.import_wall_ms } });
   }
   const heaviest = time.page_compile?.heaviest;
   if (heaviest && heaviest.ms > QUALITY.page_compile_ms) {
@@ -349,6 +353,9 @@ export function importTimeFindings(site) {
   }
   for (const { step, ms, calls } of overBudgetSteps(step_timings.compose, QUALITY.compose_step_ms)) {
     finding('compose_step', 'blocks-engine', `compose_step:${step}`, { step, ms, calls, measure: { value: ms, limit: QUALITY.compose_step_ms } });
+  }
+  for (const { step, ms, calls } of overBudgetSteps(step_timings.materialize, QUALITY.compose_step_ms)) {
+    finding('materialize_step', 'static-site-importer', `materialize_step:${step}`, { step, ms, calls, measure: { value: ms, limit: QUALITY.compose_step_ms } });
   }
   return { findings, time };
 }

@@ -57,8 +57,17 @@ foreach ( array( 'family' => '', 'outside-srcset' => '', 'img-tag' => '', 'indep
 	$media_plan['plan_identity'] = WordPressSitePlan::planIdentity( $media_plan );
 	$register_plan_blocks( $media_plan );
 	$before_media = array_keys( $GLOBALS['ssi_media_files'] ?? array() );
+	// WordPress asks this once for every preparation of the site's documents.
+	$media_preparations = 0;
+	$count_preparation = static function ( $remove ) use ( &$media_preparations ) {
+		++$media_preparations;
+		return $remove;
+	};
+	add_filter( 'static_site_importer_remove_default_content', $count_preparation );
 	$media_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $media_plan, array( 'slug' => 'srcset-' . $case ) );
+	remove_filter( 'static_site_importer_remove_default_content', $count_preparation );
 	$assert( 'completed' === $media_receipt['status'], 'public srcset plan materializes (' . $case . '): ' . wp_json_encode( $media_receipt['errors'] ?? array() ) );
+	$assert( 1 === $media_preparations, 'importing uploaded media prepares each document once (' . $case . '): ' . $media_preparations );
 	$new_media = array_values( array_diff( array_keys( $GLOBALS['ssi_media_files'] ?? array() ), $before_media ) );
 	$assert( ( in_array( $case, array( 'independent-src', 'independent-href' ), true ) ? 2 : 1 ) === count( $new_media ), 'srcset-only files fold, independent src/href references retain attachments: ' . $case );
 	$id = $new_media[0];

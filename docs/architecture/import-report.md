@@ -69,6 +69,8 @@ A website artifact may carry `website/source-findings.json` (schema `static-site
 | `loss_class` | classification above |
 | `acceptability` | derived from the final `loss_class` |
 
+When a capture marks interactions as unreproduced, `source_interactivity_unreproduced` asks the owner to test the controls against the original page. The warning identifies each imported page by `source_path` once and defers to specific interaction omissions or empty script targets. The compact warning summary groups these checks after more specific findings and points to the full report for the list of pages. They do not count as confirmed content loss or change script handling.
+
 Single compiler diagnostics keep `unit`, `owning_layer`, `reason_code`, `source_path`, `path`, `url`, `selector`, numeric `metrics` and `omitted_count` through the compiler diagnostic bound.
 
 ### Compact summary

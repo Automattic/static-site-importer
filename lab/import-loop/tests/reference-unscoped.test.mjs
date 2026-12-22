@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parityCellReports } from '../checks.mjs';
 import { visualCells } from '../visual.mjs';
 
-// The frozen alephexperts.com reference (#3536): its scope lists every source
+// A blog's frozen reference (#3536): its scope lists every source
 // URL, but neither its scope cells nor its observation entries hold one route,
 // so compare scored nothing there and the cells read as a bare no_score.
 const url = 'https://www.alephexperts.com/';

@@ -33,6 +33,11 @@ namespace {
 		. '.px-4{padding-left:16px;padding-right:16px}.py-3{padding-top:12px;padding-bottom:12px}.border{border:1px solid #d4d4d8}'
 		. '.btn{background-color:#18181b;color:#fff;padding:12px 24px;border:0;font-size:16px}';
 	$input    = 'w-full px-4 py-3 border';
+	// The checkbox is as large as Jetpack's editor forces its own to be (`1em`).
+	$consent  = '.fields label{display:block;margin-bottom:4px}.fields input[type="email"]{box-sizing:border-box;width:100%;height:40px;padding:8px;border:1px solid #777}'
+		. '.fields input[type="checkbox"]{width:16px;height:16px;margin:0 5px 0 0;padding:0}';
+	$wrapping_row = '*,::before,::after{box-sizing:border-box}.signup{display:flex;flex-wrap:wrap}.group{flex:1 0 100%;margin-bottom:16px}.group input{width:100%;padding:12px;border:1px solid #777}'
+		. '.send{display:flex;align-items:center;justify-content:center;padding:12px;border:0;background:#246;color:#fff}';
 	$cases    = array(
 		'full_width_submit' => array(
 			'*,::before,::after{box-sizing:border-box}.send{width:100%;padding:5px 10px!important}',
@@ -134,6 +139,65 @@ namespace {
 				. '<label class="consent"><input type="checkbox" name="ok"><span>I agree to the <a href="/privacy/">privacy policy</a>.</span></label>'
 				. '<button style="align-self:flex-end" type="submit">Send</button></form>',
 		),
+		// A block label wraps its checkbox and the text flows inline after it: the
+		// text starts on the checkbox's line and wraps under it.
+		'inline_consent_text' => array(
+			$consent,
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// The same label with its text in an inline element, centred. The
+		// editor's missing space before the text shifts the centred line there.
+		'inline_consent_span' => array(
+			$consent . '.fields .consent{text-align:center}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label class="consent"> <input type="checkbox" name="ok"> <span>By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+			false,
+		),
+		// The same label with its checkbox out of the layout: only the text has a box.
+		'hidden_consent_input' => array(
+			$consent . '.fields .consent input{display:none}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label class="consent"> <input type="checkbox" name="ok"> By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// A caption that is a block of its own starts below the checkbox.
+		'block_consent_text' => array(
+			$consent,
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <div>By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</div></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// The same, where the caption is a block by its own rule rather than its tag.
+		'block_consent_span' => array(
+			$consent . '.fields .caption{display:block}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <span class="caption">By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// A caption that is one inline box drops below the checkbox when it is too wide.
+		'inline_block_consent_span' => array(
+			$consent . '.fields .caption{display:inline-block}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <span class="caption">By checking this box and sending this form you agree that we may write to you about upcoming events. You can stop these messages at any time.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
+		// The same caption stays on the checkbox's line when it fits.
+		'short_inline_block_consent' => array(
+			$consent . '.fields .caption{display:inline-block}',
+			'<form class="fields"><div><label for="e">Email</label><input id="e" name="e" type="email"></div>'
+				. '<div><label> <input type="checkbox" name="ok"> <span class="caption">I agree to updates.</span></label></div>'
+				. '<button type="submit">Send</button></form>',
+			'<div style="max-width:600px">',
+		),
 		// A centered flex column parent: the provider container holds the form
 		// box's old slot now, so it must carry the form's own parent-referencing
 		// item sizing or a `width:100%` card collapses to its content width.
@@ -203,6 +267,65 @@ namespace {
 				. '<input id="signup-email" type="email" required placeholder="you@example.com" class="flex-1 px-5 py-4">'
 				. '<button type="submit" class="cta">Join the list</button></form>',
 		),
+		// A framework's generic control rule sets a padding shorthand, and the
+		// page's own later rule of the same specificity widens single sides. That
+		// rule also wins the reset's colour, so the producer lists it first.
+		'later_padding_longhands' => array(
+			'*,::before,::after{box-sizing:border-box}input,textarea{color:inherit}.input{display:block;width:100%;margin:0 0 10px;padding:8px 12px;border:1px solid #777;vertical-align:middle}.button{display:inline-block;padding:9px 15px;border:0;background:#222;color:#fff}'
+				. '.field{background-color:#fff;color:#111;border-radius:8px;padding-top:14px;padding-bottom:14px}.send{background-color:#0152db;border-radius:8px;width:100%;padding-top:15px;padding-bottom:15px}',
+			'<form><input class="input field" name="name" placeholder="Name"><textarea class="input field" name="message" placeholder="Message" rows="3"></textarea><input class="button send" type="submit" value="Send"></form>',
+		),
+		// The controls themselves are the items of the form's grid: bare inputs,
+		// a select, a phone and a textarea span its tracks through their own
+		// placement rules, and the submit is centred in a full row. On phones
+		// the form is a flex column. Each provider field wrapper stands where
+		// its control stood, so it takes the control's placement.
+		'grid_item_controls' => array(
+			'*,::before,::after{box-sizing:border-box}.form{display:grid;grid-template-columns:auto auto auto auto;gap:10px}'
+				. '.field{display:block;width:100%;height:48px;padding:8px 12px;border:1px solid #777}.area{height:100px}'
+				. '.half{grid-area:span 1 / span 2 / span 1 / span 2}.full{grid-area:span 1 / span 4 / span 1 / span 4}'
+				. '.send{grid-column:1 / 5;place-self:center;padding:10px 20px;border:0;background:#222;color:#fff}'
+				. '@media (max-width:767px){.form{display:flex;flex-direction:column}.half,.full{grid-area:span 1 / span 1 / span 1 / span 1}}',
+			'<form class="form"><input class="field half" name="first" placeholder="First"><input class="field half" name="last" placeholder="Last">'
+				. '<input class="field full" name="email" type="email" placeholder="Email">'
+				. '<select class="field half" name="topic" aria-label="Topic"><option>One</option><option>Two</option></select><input class="field half" name="phone" type="tel" placeholder="Phone">'
+				. '<textarea class="field area full" name="message" placeholder="Message"></textarea>'
+				. '<input class="send" type="submit" value="Send"></form>',
+		),
+		// The form is a wrapping flex row whose submit is a direct item. Jetpack
+		// gives every form button a full-row basis on phones: a submit with no
+		// authored width keeps its caption width there, and so does a fixed one.
+		'wrapping_row_submit' => array(
+			$wrapping_row,
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_fixed_submit' => array(
+			$wrapping_row . '.send{width:180px}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		// The same row with a submit the source never styles.
+		'wrapping_row_plain_submit' => array(
+			$wrapping_row,
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button type="submit">Subscribe</button></form>',
+		),
+		// The submits the source does stretch stay full width: by width, by
+		// basis, by growth, and only on phones.
+		'wrapping_row_full_submit' => array(
+			$wrapping_row . '.send{width:100%}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_basis_submit' => array(
+			$wrapping_row . '.send{flex:0 0 100%}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_growing_submit' => array(
+			$wrapping_row . '.send{flex-grow:1}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_phone_full_submit' => array(
+			$wrapping_row . '@media (max-width:480px){.send{width:100%}}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.
@@ -226,6 +349,31 @@ namespace {
 				. '<div><label for="n" class="block mb-2 text-sm">Name</label><input id="n" name="n" class="field"></div>'
 				. '<div><button type="submit" class="btn">Send</button></div></form>',
 			'<div class="band">',
+		),
+		// A joined email and submit group in one column of a row, with terms
+		// copy after it. The copy keeps the source form a page group, so the
+		// provider form stands where the column stood: it takes the column's
+		// share of the row, the field wrapper takes the input's share of the
+		// group, and the outer corners stay round. The column is the form box
+		// here. The editor holds the same blocks, so it follows the front end.
+		'joined_input_group' => array(
+			'*,::before,::after{box-sizing:border-box}input,button{margin:0}.wrap{width:300px}@media(min-width:768px){.wrap{width:474px}}'
+				. '.line{display:flex;flex-wrap:wrap}.ten{position:relative;width:100%;flex:0 0 83.3333%;max-width:83.3333%;padding:0 15px}'
+				. '.joined{position:relative;display:flex;flex-wrap:wrap;align-items:stretch;width:100%}'
+				. '.entry{display:block;width:100%;height:40px;padding:8px 10px;border:1px solid #ccc;border-radius:50px;font-size:12px}'
+				. '.joined>.entry{position:relative;flex:1 1 auto;width:1%;min-width:0;border-top-right-radius:0;border-bottom-right-radius:0}'
+				. '.joined-end{display:flex}.go{display:inline-block;height:40px;padding:6px 20px;border:1px solid #b45309;background:#b45309;color:#fff;border-radius:0;font-size:12px}'
+				. '.joined .joined-end>.go{border-top-right-radius:50px;border-bottom-right-radius:50px}.terms{margin-top:15px;font-size:12px}',
+			'<form><div class="line"><div class="ten"><div class="joined"><input class="entry" type="email" name="email" placeholder="Your email address">'
+				. '<div class="joined-end"><button type="submit" class="go">Sign up</button></div></div></div>'
+				. '<div class="terms">Read the full terms <a href="/terms/">here</a></div></div></form>',
+			'<div class="wrap">',
+			true,
+			array(
+				'form'  => 'main .ten',
+				'open'  => '<div class="wrap"><div class="line">',
+				'close' => '<div class="terms">Read the full terms <a href="/terms/">here</a></div></div></div>',
+			),
 		),
 	);
 
@@ -261,7 +409,10 @@ namespace {
 			'sourceHtml' => $source,
 			'blocks'     => $blocks,
 			'frontHtml'  => ssi_role_box_render_form( $blocks[0] ),
-			'outerWrap'  => $wrap,
+			'outerWrap'  => $cases[ $name ][4]['open'] ?? $wrap,
+			'outerClose' => $cases[ $name ][4]['close'] ?? '</div>',
+			// The source box the provider form replaces, when it is not the form.
+			'sourceForm' => $cases[ $name ][4]['form'] ?? null,
 			'editorParity' => (bool) ( $cases[ $name ][3] ?? true ),
 			// The frontend loads style.css before the scoped form overlay stylesheet.
 			'css'        => implode( "\n", array_diff_key( $writes, array( '/theme/assets/css/editor-style.css' => true ) ) ),

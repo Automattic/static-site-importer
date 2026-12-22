@@ -13,6 +13,7 @@ require_once __DIR__ . '/class-static-site-importer-entity-compensation.php';
 require_once __DIR__ . '/class-static-site-importer-runtime-entity-binding-validation.php';
 require_once __DIR__ . '/class-static-site-importer-receipt-projection.php';
 require_once __DIR__ . '/class-static-site-importer-route-slug-reservation.php';
+require_once __DIR__ . '/class-static-site-importer-materialize-timings.php';
 
 final class Static_Site_Importer_Prepared_Plan_Application {
 	/**
@@ -33,6 +34,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 
 	/** @return array<string,mixed>|WP_Error */
 	private static function materialize_reserved( array $prepared, array $lifecycle, $companion_payload, array $gutenberg_gaps, array $theme_materialization ) {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.theme_runtime' );
 		$args      = is_array( $prepared['args'] ?? null ) ? $prepared['args'] : array();
 		$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::with_resolved_binding_manifests( $lifecycle, is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array() );
 		if ( is_wp_error( $lifecycle ) ) {
@@ -105,6 +107,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			foreach ( array( 'font_overlay', 'internal_link_overlay' ) as $overlay ) {
 				unset( $prepared[ $overlay ] );
 			}
+			Static_Site_Importer_Materialize_Timings::enter( 'materialize.destination_check' );
 			$prepared = Static_Site_Importer_Site_Plan_Preparation::refresh_prepared_destination( $prepared );
 			if ( 'prepared' !== ( $prepared['status'] ?? '' ) ) {
 				$rejection = $prepared['receipt'] ?? array();
@@ -139,10 +142,12 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( is_wp_error( $companion ) ) {
 			return $companion;
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.dependencies' );
 		$dependencies = $page_ready ? array() : Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( $lifecycle, $args );
 		if ( is_wp_error( $dependencies ) ) {
 			return $dependencies;
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.provider_entities' );
 		$entity_args = $args;
 		if ( ! $page_ready ) {
 			$entity_args['whole_page_documents']    = Static_Site_Importer_Whole_Page_Handoff::documents( $prepared['resolved']['pages'] ?? array() );
@@ -159,6 +164,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( null !== $entity_result['error'] ) {
 			return self::lifecycle_failure( $entity_result['error'], $lifecycle, $dependencies, $entities, 'entity_materialization' );
 		}
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.entity_bindings' );
 		if ( ! $page_ready ) {
 			$bind = Static_Site_Importer_Entity_Materializer_Registry::operation( 'bind_provider_fallbacks' );
 			if ( null !== $bind ) {
@@ -248,6 +254,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			return new WP_Error( (string) ( $error['code'] ?? 'static_site_importer_materialization_failed' ), (string) ( $error['message'] ?? 'WordPress site plan materialization failed.' ), $receipt );
 		}
 		if ( ! $page_ready ) {
+			Static_Site_Importer_Materialize_Timings::enter( 'materialize.provider_entities' );
 			$late_args                          = $entity_args;
 			$late_args['materialization_stage'] = 'after_pages';
 			$late_args['materialized_receipt']  = $receipt;

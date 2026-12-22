@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { costOf, costSummary, formatCost, passCost } from '../cost.mjs';
+import { costOf, costSummary, formatCost, passCost, passTiming } from '../cost.mjs';
 import { costNote } from '../supervise.mjs';
 
 test('pass cost reads only what Homeboy reports', () => {
@@ -88,4 +88,89 @@ test('the report sums cost per site and in total against blockers removed and fi
   });
   assert.equal(formatCost(summary.sites.a), '3 CPU h and 6 Cook h (2 Cooks) over 2 passes; 2 blockers removed (2 in 2 passes with CPU: 1.5 CPU h each; 2 in 2 passes with Cook hours: 3 Cook h each); 2 merged fixes (2 in 2 passes with Cook hours: 3 Cook h each)');
   assert.equal(formatCost(summary.sites.c), '? CPU h and ? Cook h (? Cooks) over 1 pass (1 without CPU, 1 without Cook hours); 1 blockers removed (0 in 0 passes with CPU: unknown; 0 in 0 passes with Cook hours: unknown); 1 merged fixes (0 in 0 passes with Cook hours: unknown)');
+});
+
+// A record shaped like `homeboy runs show wf-import-findings-loop-895e8a81ccb8`,
+// times in ms from the pass start.
+const T0 = 1797705725425;
+const iso = (ms) => new Date(T0 + ms).toISOString();
+const step = (start, extra = {}) => ({ started_at_ms: start == null ? null : T0 + start, attempt: start == null ? 0 : 1, reused: false, items: [], attempts: [], ...extra });
+const item = (index, start, wall, extra = {}) => ({ index, ...step(start), usage: { wall_ms: wall }, ...extra });
+const skipped = step(null, { outcome: 'skipped' });
+const phase = (id, wall_ms, instances = 1) => ({ phase: `workflow.step.${id}`, wall_ms, instances });
+const passRecord = () => ({
+  job: { created_at_ms: T0, finished_at_ms: T0 + 1000 },
+  steps: {
+    tools: step(0), capture: step(10), import: step(100), import_failed: skipped, cook_import_failed: skipped, cook_note_import_failed: skipped, confirm_import_failed: skipped,
+    evaluate: step(200), bisect: step(300), triage: step(300),
+    cook: step(null, { items: [item(0, 400, 300), item(1, 400, 200)] }),
+    confirm: step(null, { items: [item(0, 700, 50), item(1, 600, 350)] }),
+    confirm_uncooked: step(400), cook_note: step(700), score: step(950),
+  },
+  resources: { phases: [phase('tools', 10), phase('capture', 90), phase('import', 100), phase('evaluate', 100), phase('bisect', 5), phase('triage', 100), phase('confirm_uncooked', 60), phase('cook_note', 5), phase('cook', 500, 2), phase('confirm', 400, 2)] },
+});
+const pathOf = (timing) => timing.critical_path?.map((s) => [s.item == null ? s.step : `${s.step}#${s.item}`, s.ms]) ?? null;
+
+test('the critical path follows the item the pass waited for, not the longest step sum', () => {
+  const timing = passTiming(passRecord());
+  assert.equal(timing.pass_wall_ms, 1000);
+  // Cook 0 ran longest, but the pass waited for Cook 1's confirm.
+  assert.deepEqual(pathOf(timing), [['tools', 10], ['capture', 90], ['import', 100], ['evaluate', 100], ['triage', 100], ['cook#1', 200], ['confirm#1', 350], ['score', 50]]);
+  assert.deepEqual(timing.critical_path[6], { step: 'confirm', item: 1, ms: 350, share: 0.35 });
+});
+
+test('step times are only what Homeboy reports: no finish is null, never start plus duration', () => {
+  const run = passRecord();
+  run.steps.import.finished_at = iso(199);
+  for (const [n, i] of run.steps.confirm.items.entries()) i.finished_at = iso([750, 949][n]);
+  run.steps.cook.items[0].finished_at = iso(699);
+  const { step_times: times } = passTiming(run);
+  assert.deepEqual(times.import, { start_ms: 100, end_ms: 199 });
+  assert.deepEqual(times.confirm, { start_ms: 600, end_ms: 949 });
+  assert.deepEqual(times.cook, { start_ms: 400, end_ms: null });
+  assert.deepEqual(times.triage, { start_ms: 300, end_ms: null });
+  assert.deepEqual(times.import_failed, { start_ms: null, end_ms: null });
+});
+
+test('a pass being scored is measured up to now, and one without a record is null', () => {
+  const run = passRecord();
+  run.job.finished_at_ms = null;
+  const timing = passTiming(run, { now: T0 + 1200 });
+  assert.equal(timing.pass_wall_ms, 1200);
+  assert.deepEqual(pathOf(timing).at(-1), ['score', 250]);
+  assert.deepEqual(passTiming(null), { pass_wall_ms: null, step_times: null, critical_path: null });
+});
+
+test('a retried step keeps its earlier attempts on the path', () => {
+  const run = passRecord();
+  // Homeboy reports only the last attempt's launch once the first job is gone.
+  Object.assign(run.steps.triage, { attempt: 3, started_at_ms: T0 + 380 });
+  Object.assign(run.resources.phases.find((p) => p.phase.endsWith('.triage')), { instances: 3, wall_ms: 60 });
+  let timing = passTiming(run);
+  assert.deepEqual(timing.step_times.triage, { start_ms: null, end_ms: null });
+  assert.deepEqual(pathOf(timing)[4], ['triage', 100]);
+  run.steps.triage.attempts = [{ attempt: 1, queued_at: iso(305) }, { attempt: 3, queued_at: iso(381) }];
+  timing = passTiming(run);
+  assert.equal(timing.step_times.triage.start_ms, 305);
+  assert.deepEqual(pathOf(timing)[4], ['triage', 95]);
+});
+
+test('a skipped need leads to what settled it', () => {
+  const run = passRecord();
+  // Triage failed: score waited for it through every skipped step after it.
+  for (const id of ['cook', 'confirm', 'confirm_uncooked', 'cook_note']) run.steps[id] = skipped;
+  run.steps.triage.attempt = 2;
+  assert.deepEqual(pathOf(passTiming(run)).slice(-2), [['triage', 650], ['score', 50]]);
+});
+
+test('the path is null when the record cannot tell which need settled last', () => {
+  const run = passRecord();
+  // A retried confirm_uncooked is bounded by its attempts' total run time.
+  const uncooked = run.resources.phases.find((p) => p.phase.endsWith('.confirm_uncooked'));
+  run.steps.confirm_uncooked.attempt = 2;
+  Object.assign(uncooked, { instances: 2, wall_ms: 500 });
+  assert.equal(pathOf(passTiming(run)).at(-2)[0], 'confirm#1');
+  uncooked.wall_ms = 600;
+  assert.equal(passTiming(run).critical_path, null);
+  assert.equal(passTiming(run).pass_wall_ms, 1000);
 });

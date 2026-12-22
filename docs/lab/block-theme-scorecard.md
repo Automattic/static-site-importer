@@ -1,10 +1,10 @@
 # Block theme scorecard — phase 1
 
-Issue: https://github.com/Automattic/static-site-importer/issues/2120 (including the Blackcat and dgti.uerj.br measurements).
+Issue: https://github.com/Automattic/static-site-importer/issues/2120 (including the measurements of two imported sites).
 
 Every import report carries `block_theme_scorecard`. After materialization the diagnostic projection measures the generated theme and reads persisted route posts, using WordPress `parse_blocks`. The focused measurement class is read-only; callers supply source CSS, distinct-menu and existing editability/design-system evidence. A missing theme/parser is explicitly `not_measured`, never a synthetic pass.
 
-Ten check groups carry `measured`, `pass_threshold` and `status` (`pass`, `fail`, `not_measured`). The owner-handoff report card includes a table of the signals without changing its acceptance dimensions or quality gate. Thresholds are provisional, intentionally visible and not import admission policy. Gating comes in phase 2 after a fixture baseline.
+Eleven check groups carry `measured`, `pass_threshold` and `status` (`pass`, `fail`, `not_measured`). The owner-handoff report card includes a table of the signals without changing its acceptance dimensions or quality gate. Thresholds are provisional, intentionally visible and not import admission policy. Gating comes in phase 2 after a fixture baseline.
 
 Example section (one check shown):
 
@@ -40,9 +40,13 @@ Template fingerprints retain block names, hierarchy, layout type and tag name, i
 
 `theme_metadata` always measures the required `style.css` headers and fails if any are missing or empty; otherwise, when the artifact has no `site-preview.png`, it reports `not_measured` for the missing screenshot evidence.
 
+`design_scale` measures the design system an owner picks from: at most 12 palette colors and 10 font sizes, none named by a CSS formula (`formula_name_count`). `design_tokens` measures whether blocks use the presets; this measures whether the presets are a usable set. These limits and `proportionate_assets`' 8 KB `functions.php` limit sit just past the maximum `lab/import-loop/calibrate.mjs` measures across Ipsum, Twenty Twenty-Five, Twenty Twenty-Four, Ollie and Frost (11 colors, 9 font sizes, 6.4 KB).
+
+`class_naming` counts engine classes by origin, not spelling: internal `be-*` and `blocks-engine-*` classes, plus every class the site plan's `published_class_names` map says the compiler renamed into the theme's namespace (`renamed_engine_class_tokens`, included in `engine_class_tokens`). An authored class that happens to share the namespace is not counted. Like every check, it is report-only and never fails an import.
+
 ## How the import loop uses it
 
-The scorecard measures; the import loop decides. `lab/import-loop/checks.mjs` reads each failing check's finding packet from the import report and reports it as `theme_scorecard_<check>`. The loop treats every check as a blocker except `content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the loop's editor checks) and `proportionate_assets` (its shipped-CSS ratio is provisional; the loop's `theme_css_weight` measures the CSS each route loads), which are advisory. The loop no longer measures these properties itself; see [import-loop.md](import-loop.md#3-evaluate).
+The scorecard measures; the import loop decides. `lab/import-loop/checks.mjs` reads each failing check's finding packet from the import report and reports it as `theme_scorecard_<check>`. The loop treats every check as a blocker except `content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the loop's editor checks) and `proportionate_assets` (its shipped-CSS ratio is provisional; the loop's `theme_css_weight` measures the CSS each route loads), `class_naming` and `design_scale` (engine-wide design choices, not per-site defects), which are advisory. The loop no longer measures these properties itself; see [import-loop.md](import-loop.md#3-evaluate).
 
 `theme_json` requires `settings.appearanceTools`, which turns on the editor's margin, padding, border, line height, link color and position controls. It reports `settings.layout.contentSize` and `wideSize` without requiring them.
 

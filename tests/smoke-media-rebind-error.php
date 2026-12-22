@@ -29,15 +29,10 @@ class Static_Site_Importer_Media_Library_Materializer {
 	public static function resolve_plan_assets( $state ) { return array( 'image' => array( 'id' => 1, 'url' => 'https://example.org/image.png' ) ); }
 }
 class Static_Site_Importer_Site_Plan_Preparation {
-	public static $reject_refresh = false;
 	public static $reason = '';
-	public static function refresh_prepared_destination( $state ) {
-		return ! empty( $state['rebound'] ) && self::$reject_refresh ? self::rejection() : $state;
-	}
+	public static function refresh_prepared_destination( $state ) { return $state; }
 	public static function admit_prepared( $state ) { return $state; }
-	public static function prepare( $plan, $args, $resolutions ) {
-		return self::$reject_refresh ? array( 'status' => 'prepared', 'rebound' => true ) : self::rejection();
-	}
+	public static function bind_attachments( $state, $resolutions ) { return self::rejection(); }
 	private static function rejection() {
 		return array(
 			'status' => 'rejected',
@@ -71,17 +66,14 @@ $state = array(
 	'theme_materialization' => array(),
 );
 $reason = 'WordPress site plan webfont SVG consumer is detached from canonical assets or writes.';
-foreach ( array( false, true ) as $reject_refresh ) {
-	Static_Site_Importer_Site_Plan_Preparation::$reject_refresh = $reject_refresh;
-	foreach ( array( $reason, $reason . ' /srv/private/secret.php token=supersecret https://private.example/secret ' . str_repeat( 'padding ', 200 ) ) as $detail ) {
-		Static_Site_Importer_Site_Plan_Preparation::$reason = $detail;
-		$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $state );
-		$error = $receipt['errors'][0];
-		$assert( 'media_library_resolution_failed' === $error['code'], 'Stable media failure code must survive.' );
-		$assert( str_contains( $error['message'], $reason ), 'Public error must state the rejected rebind reason: ' . $error['message'] );
-		$assert( strlen( $error['message'] ) < 700, 'Public error must remain bounded.' );
-		$assert( ! str_contains( $error['message'], '/srv/private' ) && ! str_contains( $error['message'], 'supersecret' ) && ! str_contains( $error['message'], 'private.example' ), 'Public error must redact paths, credentials and URLs.' );
-		$assert( in_array( $detail, array_column( $receipt['diagnostics'], 'reason_code' ), true ), 'Rejected diagnostics must survive in the failed receipt.' );
-	}
+foreach ( array( $reason, $reason . ' /srv/private/secret.php token=supersecret https://private.example/secret ' . str_repeat( 'padding ', 200 ) ) as $detail ) {
+	Static_Site_Importer_Site_Plan_Preparation::$reason = $detail;
+	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $state );
+	$error = $receipt['errors'][0];
+	$assert( 'media_library_resolution_failed' === $error['code'], 'Stable media failure code must survive.' );
+	$assert( str_contains( $error['message'], $reason ), 'Public error must state the rejected rebind reason: ' . $error['message'] );
+	$assert( strlen( $error['message'] ) < 700, 'Public error must remain bounded.' );
+	$assert( ! str_contains( $error['message'], '/srv/private' ) && ! str_contains( $error['message'], 'supersecret' ) && ! str_contains( $error['message'], 'private.example' ), 'Public error must redact paths, credentials and URLs.' );
+	$assert( in_array( $detail, array_column( $receipt['diagnostics'], 'reason_code' ), true ), 'Rejected diagnostics must survive in the failed receipt.' );
 }
 echo "Media rebind error smoke passed.\n";

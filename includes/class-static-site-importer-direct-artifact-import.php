@@ -30,6 +30,9 @@ if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Public_Error_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-public-error-projection.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Materialize_Timings' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-materialize-timings.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Site_Identity' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 }
@@ -1271,11 +1274,13 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$run     = $entered;
 					$started = microtime( true );
+					Static_Site_Importer_Materialize_Timings::start( 'materialize.source_handoff' );
 					self::before_phase( 'materialize', $run );
 					$materialized = Static_Site_Importer_Theme_Generator::import_website_artifact( $artifact, $args );
 					if ( is_wp_error( $materialized ) ) {
 						return self::fail( $workspace, $run, 'materialize', $materialized );
 					}
+					Static_Site_Importer_Materialize_Timings::enter( 'materialize.result_checkpoint' );
 					$plan_path = $workspace->path( 'composed-result.json' );
 					if ( is_wp_error( $plan_path ) ) {
 						return self::fail( $workspace, $run, 'plan_evidence', $plan_path );
@@ -1295,6 +1300,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					self::record_peak_memory( $run, 'materialize', memory_get_peak_usage( true ) );
 					$run['refs']['materialization']        = $ref;
 					$run['work']['materializations']       = 1;
+					$run['step_timings']['materialize']    = Static_Site_Importer_Materialize_Timings::stop();
 					$run['timings']['materialize_seconds'] = microtime( true ) - $started;
 					$write                                 = self::write_run( $workspace, $run );
 					if ( is_wp_error( $write ) ) {
@@ -1903,6 +1909,11 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			'diagnostics'        => array_slice( $diagnostics, 0, Static_Site_Importer_Public_Error_Projection::FAILURE_EVIDENCE_MAX_DIAGNOSTICS ),
 			'at'                 => gmdate( 'c' ),
 		);
+		// A failed materialization keeps the steps it reached.
+		$materialize_steps = Static_Site_Importer_Materialize_Timings::stop();
+		if ( ! empty( $materialize_steps ) ) {
+			$run['step_timings']['materialize'] = $materialize_steps;
+		}
 		if ( in_array( $phase, self::PEAK_MEMORY_PHASES, true ) ) {
 			self::record_peak_memory( $run, $phase, memory_get_peak_usage( true ) );
 		}
@@ -2560,9 +2571,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	/**
-	 * Estimate atomic compose. Locally Pupcare took 13 s for one page and
-	 * 103 s for 12, while Sandaberar took 133 s for 51. Allow 12 s for
-	 * shared work plus 8.5 s/page (Pupcare's ~8.2 s per additional page).
+	 * Estimate atomic compose. Locally one site took 13 s for one page and
+	 * 103 s for 12, while another took 133 s for 51. Allow 12 s for
+	 * shared work plus 8.5 s/page (the first site's ~8.2 s per additional page).
 	 * Use the observed compile rate if it is higher, as a slow-runtime signal
 	 * (#3498: 38 s/page compile, compose still running at 21 s/page).
 	 *

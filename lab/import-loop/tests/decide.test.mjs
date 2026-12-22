@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decide, headPlan } from '../decide.mjs';
+import { measurementPending } from '../acceptance.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations } from '../triage-history.mjs';
 import { execFileSync } from 'node:child_process';
 import { containsCommit, unreleasedFix, cookHistory, designScope, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
@@ -32,6 +33,20 @@ test('a tools-lane item cooks only when the pass has a corpus', () => {
   }
 });
 
+test('a product finding waits only for a gap in its own check and cells', () => {
+  const finding = { check: 'non_core_block', measurement: 'editor', occurrences: [{ route: '/a/', width: 1440 }] };
+  const gap = (patch) => ({ check: 'editor_saved_image', measurement: 'editor', measured: false, occurrences: [{ route: '/a/', width: 1440 }], ...patch });
+  for (const [name, gaps, expected, subject = finding] of [
+    ['no gap', [], false],
+    ['its check on its route', [gap()], true],
+    ['its check nowhere (a site-wide failure)', [gap({ occurrences: [{ route: null, width: null }] })], true],
+    ['its check on another route', [gap({ occurrences: [{ route: '/b/', width: 1440 }] })], false],
+    ['another check on its route', [gap({ check: 'visual_parity', measurement: undefined })], false],
+    ['a site-wide finding', [gap()], true, { ...finding, occurrences: [{ route: null }] }],
+    ['the unmeasured finding itself', [gap()], false, gap()],
+  ]) assert.equal(measurementPending(subject, gaps), expected, name);
+});
+
 test('triage precedence and what re-arms a Cook', async (t) => {
   for (const [name, patch, expected, finding = {}] of [
     ['measured owner outranks bisect and design', { measuredOwner: importer, bisect: { repo: client }, history: { rerouted: { repo: client } } }, { type: 'cook', repo: importer }],
@@ -43,7 +58,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['unknown repository', { issue: null }, { type: 'wait', reason: 'no repository config' }, { owner_repo: 'unknown' }],
     ['closed record reopens', { issue: { ...issue, state: 'closed' } }, { type: 'cook', record: 'reopen' }],
     ['predicate gap', { predicateGap: true }, { type: 'wait', reason: 'predicate gap' }],
-    ['product waits during tools repair', { repairTools: true }, { type: 'wait', reason: 'measurement repair pending', deferred: true }],
+    ['product waits during tools repair', { measurementPending: true }, { type: 'wait', reason: 'measurement repair pending', deferred: true }],
     ['unchanged refutation waits even when history wants design', { pr, previous: { pr: pr.url, head: 'a', bases }, stopped }, { type: 'wait', reason: 'refuted at unchanged head and bases' }],
     ['changed head is confirmed', { pr: { ...pr, headRefOid: 'b' }, previous: { pr: pr.url, head: 'a', bases } }, { type: 'confirm_existing', pr: pr.url }],
     ['changed base measures again', { pr, previous: { pr: pr.url, head: 'a', bases: { ...bases, [importer]: 'old' } } }, { type: 'confirm_existing' }],
@@ -69,7 +84,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
       'merge conflict': { conflicting: true, cells: [{ exit: 'import_failed', reason: 'import_failed: head conflicts with 12345678 in file' }] },
       'CI-only failure': { ci: ['lint'] },
     }).map(([reason, refuted]) => [`refuted head uses repro after ${reason}`, { pr, refuted, unreproduced: true }, { type: 'cook', gate: 'repro', intermittent: false, task: pr.url }]),
-    ['tools ignore competing owners and product design history', { repairTools: true, measuredOwner: engine, history: { accepted: true }, stopped, issue: null }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', gate: 'tools' }, { measured: false }],
+    ['tools ignore competing owners and product design history', { measurementPending: true, measuredOwner: engine, history: { accepted: true }, stopped, issue: null }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', gate: 'tools' }, { measured: false }],
     ['tools head goes to confirm', { pr }, { type: 'confirm_existing' }, { measured: false }],
     ['design reroute to the loop tools files in the tools lane', { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', record: 'reroute', reroute: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop', measured: undefined }, gate: 'tools' }],
     ['a tools-lane reroute record keeps cooking in the tools lane', { issue: { ...issue, repository: { name: importer }, body: `<!-- import-loop:reroute-scope ${JSON.stringify({ site: 'https://a.test/', from: issue.url, path: 'lab/import-loop' })} -->` } }, { type: 'tools_cook', repo: importer, path: 'lab/import-loop', record: 'track' }],

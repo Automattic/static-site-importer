@@ -1,3 +1,10 @@
+// Whether imports and passes make progress. The exports compare two imports'
+// findings; run as a script, it reports where each site's passes spend time:
+//
+//   node progress.mjs --runs <dir> [--sites a,b] [--passes <n>] [--json]
+import { spawnSync } from 'node:child_process';
+import { isEntry } from './entry.mjs';
+
 // Counts are actual block instances where evidence supplies a count, not
 // merely the number of route/width cells carrying the finding.
 const inCells = (finding, cells) => (finding?.occurrences || []).filter((o) => !cells || cells.some((c) => (c.source_route != null && o.source_route != null ? c.source_route === o.source_route : c.route === o.route) && (c.width == null || c.width === o.width)));
@@ -80,6 +87,9 @@ export const unmeasuredFindings = (findings) => findings.filter((f) => f.measure
 // regression. Site-wide occurrences (no route) count wherever their check ran.
 // An unmeasured finding is itself the gap, compared as is.
 const covers = (gap, o) => (gap.route == null || (gap.source_route ?? gap.route) === (o.source_route ?? o.route)) && (gap.width == null || gap.width === o.width);
+// Whether two cells can be the same one: a missing route or width matches any.
+export const overlaps = (a, b) => (a.route == null || b.route == null || (a.source_route ?? a.route) === (b.source_route ?? b.route))
+  && (a.width == null || b.width == null || a.width === b.width);
 export const measurementOf = (f) => (f.check === 'capture_reference_drift' ? 'visual_parity' : f.measurement ?? f.check);
 function measuredIn(state) {
   const scored = new Set((state.visual || []).map((v) => `${v.route}@${v.width}`));
@@ -157,4 +167,55 @@ export function compareImports(before, after, signature, cells) {
   const worse = others.filter((f) => !warnings.includes(f));
   const pass = Boolean(signature && change(own.before, own.after, ownExcess.before, ownExcess.after) < 0 && !unchecked.length && !worse.length && !regressions.length && measured && after.visual?.length);
   return { pass, own, blockers, warnings, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured };
+}
+
+// Per site, its last passes in order: wall time, capture and import seconds
+// per route, and the critical-path steps that took longest. `rows` are
+// scoreboard lines with their `site` and `chain`.
+export function passTrend(rows, passes = 5, top = 3) {
+  const sites = {};
+  for (const row of [...rows].sort((a, b) => String(a.at).localeCompare(String(b.at)))) (sites[row.site] ??= []).push(row);
+  return Object.fromEntries(Object.entries(sites).sort(([a], [b]) => a.localeCompare(b)).map(([site, lines]) => [site, lines.slice(-passes).map((l) => ({
+    chain: l.chain,
+    iteration: l.iteration,
+    instance: l.instance ?? null,
+    at: l.at,
+    pass_wall_ms: l.pass_wall_ms ?? null,
+    capture_seconds_per_route: l.phase_timing?.capture?.seconds_per_route ?? null,
+    import_seconds_per_route: l.phase_timing?.import?.seconds_per_route ?? null,
+    critical_path: l.critical_path ? [...l.critical_path].sort((a, b) => b.ms - a.ms).slice(0, top) : null,
+  }))]));
+}
+
+const known = (value, format) => (value == null ? '?' : format(value));
+const minutes = (ms) => `${Math.round(ms / 60_000)} min`;
+export const formatTrend = (trend) => Object.entries(trend).map(([site, passes]) => [
+  `## ${site}`,
+  '',
+  '| Pass | Wall | Capture s/route | Import s/route | Waited on |',
+  '|---|---|---|---|---|',
+  ...passes.map((p) => `| ${p.chain} p${p.iteration} | ${known(p.pass_wall_ms, minutes)} | ${known(p.capture_seconds_per_route, (s) => s.toFixed(1))} | ${known(p.import_seconds_per_route, (s) => s.toFixed(1))} | ${known(p.critical_path, (path) => path.map((s) => `${s.step} ${minutes(s.ms)} (${known(s.share, (v) => `${Math.round(v * 100)}%`)})`).join(', '))} |`),
+].join('\n')).join('\n\n');
+
+if (isEntry(import.meta.url)) {
+  const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
+  const runs = flag('runs');
+  if (!runs) throw new Error('progress_argument_missing: --runs');
+  const passes = Number(flag('passes') ?? 5);
+  if (!Number.isSafeInteger(passes) || passes < 1) throw new Error('progress_argument_invalid: --passes');
+  const only = flag('sites')?.split(',').filter(Boolean);
+  const { readBoards, siteOf } = await import('./loop-health.mjs');
+  const { passTiming } = await import('./cost.mjs');
+  const rows = readBoards(runs).map((row) => ({ ...row, site: siteOf(row.chain) })).filter((row) => !only || only.includes(row.site));
+  const shown = new Set(Object.values(passTrend(rows, passes)).flat().map((p) => p.instance));
+  // A pass scored before its critical path was recorded: read it from Homeboy's
+  // run record, unknown once Homeboy has expired it.
+  const timed = rows.map((row) => {
+    if (!row.instance || !shown.has(row.instance) || Object.hasOwn(row, 'critical_path')) return row;
+    // `runs show` exits nonzero for a failed pass and still prints its record.
+    const { stdout } = spawnSync('homeboy', ['runs', 'show', row.instance, '--format', 'json'], { encoding: 'utf8', maxBuffer: 256 << 20, timeout: 90_000 });
+    try { return { ...row, ...passTiming(JSON.parse(stdout).data) }; } catch { return row; }
+  });
+  const trend = passTrend(timed, passes);
+  console.log(process.argv.includes('--json') ? JSON.stringify(trend, null, 2) : formatTrend(trend));
 }

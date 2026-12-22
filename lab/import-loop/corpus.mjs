@@ -91,15 +91,20 @@ export function wordpressMatches(expected, wordpress = wordpressVersion()) {
 }
 // The corpus baseline for a Blocks Engine trunk and an importer release.
 export const baselineDir = (corpus, trunk, release) => path.join(path.resolve(corpus), '.baselines', `${String(trunk).slice(0, 12)}-${String(release).slice(0, 12)}`);
+// Whether a baseline's instruction count was made by `php`, the build a replay
+// just counted with: another build runs other instructions for the same code.
+// A replay that counted nothing names no build and matches any baseline.
+export const phpMatches = (expected, php) => !php || expected?.metrics?.import?.php === php;
 // Sites whose baseline under `baseline` was recorded from another capture than
-// the corpus now holds (a recapture made them stale), or on another WordPress
-// version than `wordpress` (a rebaseline). A site without a readable capture or
+// the corpus now holds (a recapture made them stale), on another WordPress
+// version than `wordpress` (a rebaseline), or, given `php`, with another PHP
+// build or no instruction count. A site without a readable capture or
 // baseline is not stale; replay reports it.
-export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion()) {
+export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion(), php) {
   return sites.filter((site) => {
     try {
       const expected = json(path.join(baseline, `${site}.json`));
-      return !wordpressMatches(expected, wordpress) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
+      return !wordpressMatches(expected, wordpress) || !phpMatches(expected, php) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
     } catch {
       return false;
     }
@@ -217,6 +222,12 @@ export async function replayCorpus(mode, args, evaluate) {
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
+      const php = result.metrics?.import?.php;
+      if (expected && !phpMatches(expected, php)) {
+        const was = expected.metrics?.import?.php || 'no instruction count';
+        result.rebaseline = { baseline: was, measured: php, php };
+        throw new Error(`rebaseline: ${expectedPath(site)} was measured with ${was}, this replay runs PHP ${php}; record it again`);
+      }
       const { command: [program, ...argv], reportPath, timeoutMs } = compareInvocation(capture, url, clientEntry);
       fs.rmSync(reportPath, { force: true });
       const log = path.join(dir, 'compare.log');
@@ -242,9 +253,9 @@ export async function replayCorpus(mode, args, evaluate) {
       } else {
         Object.assign(result, compareCells(expected.cells, result.cells));
         result.baseline_metrics = expected.metrics ?? null;
-        // Page weight and import time worse than the baseline's beyond their noise floor.
+        // Page weight and import instructions worse than the baseline's beyond their noise floor.
         result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
-        result.unmeasured.push(...metricUnmeasured(result.baseline_metrics, result.metrics));
+        result.unmeasured.push(...metricUnmeasured({ baseline: result.baseline_metrics, head: result.metrics }));
         result.frozen_unmeasured = result.frozen_unmeasured.filter(c => expected.frozen_unmeasured?.some(e => e.route === c.route && e.width === c.width));
       }
       result.unmeasured = result.unmeasured.filter(key => !result.frozen_unmeasured.some(c => key === `${c.route}@${c.width}`));
@@ -265,9 +276,7 @@ export async function replayCorpus(mode, args, evaluate) {
     for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
     if (evaluate) return runs[0];
     const { recordable, ...merged } = mergeRuns(runs);
-    if (mode === 'record' && !(merged.metrics?.import?.cpu_ms_per_page > 0)) {
-      merged.unmeasured.push('import_cpu_ms_per_page: missing baseline measurement');
-    }
+    if (mode === 'record') merged.unmeasured.push(...metricUnmeasured({ baseline: merged.metrics }));
     if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, wordpress, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
     return merged;
   }

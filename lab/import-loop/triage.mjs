@@ -14,6 +14,7 @@ import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
+import { measurementPending } from './acceptance.mjs';
 import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
@@ -141,10 +142,12 @@ const unreproduced = new Set((() => {
     return (last?.cooks || []).filter((c) => c.failure === 'unreproduced').map((c) => c.signature);
   } catch { return []; }
 })());
-// The product gate cannot prove a fix while the base has unchecked findings.
-// Don't spend product attempts (or their caps) until the tools can measure.
-// Without a corpus no tools repair can be cooked (#3799), so product work runs.
-const repairTools = Boolean(args.corpus) && blockers.some(toolsFinding);
+// Tools repairs and product Cooks run side by side. Only a finding whose own
+// check could not measure one of its cells waits (acceptance.mjs
+// measurementPending): its gate could not prove a fix.
+// Without a corpus no tools repair can be cooked (#3799), so all product work runs.
+const gaps = args.corpus ? result.findings.filter(toolsFinding) : [];
+const repairTools = blockers.some((finding) => gaps.includes(finding));
 // The pinned tools checkout triage runs from. Confirm runs from the staged
 // gate-tools copy, which is not a git checkout, so it reads this from triage.json.
 const toolsBase = path.resolve(here, '../..');
@@ -390,7 +393,7 @@ function prepare(finding) {
     const pending = replay ? saved?.awaiting_release : unreleasedFix(issue, bases, clones);
     return pending ? [[issue.url, pending]] : [];
   }));
-  const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, repairTools, cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
+  const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, measurementPending: measurementPending(finding, gaps), cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
   const selected = destination(finding, facts);
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
   const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
@@ -471,11 +474,14 @@ if (!replay) {
     .map(({ item, pr }) => ({ item, pr, at: headAt(item) })));
 }
 const scheduled = new Set();
-for (const context of contexts.toSorted((a, b) => (b.item.cells?.length || 0) - (a.item.cells?.length || 0))) {
+// Tools repairs take the pass's Cooks first: they are few, and each lets later
+// passes measure more. Then the findings with the most failing cells.
+for (const context of contexts.toSorted((a, b) => (b.item.lane === 'tools') - (a.item.lane === 'tools') || (b.item.cells?.length || 0) - (a.item.cells?.length || 0))) {
   const { item, facts, finding } = context;
   await measureHead(context);
   const action = decide(finding, { ...facts, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
   decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
+  if (facts.measurementPending && item.lane !== 'tools') item.measurement_pending = true;
   const count = cook_items.length;
   actionEffects[action.type](context, action);
   if (cook_items.length > count) scheduled.add(item.issue_url);

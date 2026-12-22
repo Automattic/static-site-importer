@@ -32,7 +32,7 @@ export const QUALITY = {
   page_compile_ms: 10_000,
   // A hosted import process past 1 GiB runs out of memory.
   peak_memory_bytes: 1024 ** 3,
-  // One compose step past five minutes takes a tenth of the import budget: one bounded fix each.
+  // One compose or materialize step past five minutes takes a tenth of the import budget: one bounded fix each.
   compose_step_ms: 300_000,
 };
 

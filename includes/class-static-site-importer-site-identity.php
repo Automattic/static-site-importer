@@ -89,7 +89,13 @@ class Static_Site_Importer_Site_Identity {
 
 		if ( $allocate_theme_slug && '' === self::sanitize_slug( (string) ( $context['slug'] ?? '' ) ) ) {
 			require_once __DIR__ . '/class-static-site-importer-import-destination.php';
-			$slug = Static_Site_Importer_Import_Destination::allocate_derived_slug( $slug, (string) ( $context['destination'] ?? Static_Site_Importer_Import_Destination::GENERATED_THEME ) );
+			$destination = (string) ( $context['destination'] ?? Static_Site_Importer_Import_Destination::GENERATED_THEME );
+			// An earlier import may own a theme named by the escaped octets of a
+			// non-Latin name; importing the site again updates that theme.
+			$escaped = self::sanitize_slug( $name, false );
+			$slug    = self::sanitize_slug( $name ) === $slug && $escaped !== $slug && Static_Site_Importer_Import_Destination::owns_generated_theme( $escaped, $destination )
+				? $escaped
+				: Static_Site_Importer_Import_Destination::allocate_derived_slug( $slug, $destination );
 		}
 
 		$block_namespace = 'ssi-' . $slug;
@@ -328,17 +334,24 @@ class Static_Site_Importer_Site_Identity {
 	 * A capture can record a social title ("Brand · Place") as the site title
 	 * while the entry document title is "Brand · Tagline". The one segment both
 	 * titles share is the brand; without exactly one, the recorded title is kept.
+	 * A recorded title that only repeats the entry title is no separate evidence:
+	 * it returns '', which leaves the title to site_title_from_website_artifact().
 	 *
 	 * @param string $title      Site title the capture recorded.
 	 * @param string $entry_html Entry document HTML.
 	 * @return string
 	 */
 	public static function site_title_from_capture_title( string $title, string $entry_html ): string {
+		$entry_title = self::title_from_html( $entry_html, false );
+		$normalize   = static fn( string $value ): string => trim( (string) preg_replace( '/\s+/u', ' ', $value ) );
+		if ( $normalize( self::clean_title( $title, false ) ) === $normalize( $entry_title ) ) {
+			return '';
+		}
 		$segments = static function ( string $value ): array {
 			$parts = preg_split( self::title_separator_pattern(), trim( $value ) );
 			return is_array( $parts ) && count( $parts ) >= 2 ? array_filter( array_map( 'trim', $parts ), static fn( string $part ): bool => '' !== $part ) : array();
 		};
-		$shared   = array_values( array_unique( array_intersect( $segments( $title ), $segments( self::title_from_html( $entry_html, false ) ) ) ) );
+		$shared   = array_values( array_unique( array_intersect( $segments( $title ), $segments( $entry_title ) ) ) );
 		return 1 === count( $shared ) ? $shared[0] : $title;
 	}
 
@@ -904,10 +917,11 @@ PHP;
 	/**
 	 * Normalize a slug to alphanumeric groups joined by dashes, with a portable fallback.
 	 *
-	 * @param string $value Raw slug source.
+	 * @param string $value    Raw slug source.
+	 * @param bool   $romanize Whether to spell non-Latin letters in Latin ones.
 	 * @return string
 	 */
-	public static function sanitize_slug( string $value ): string {
+	public static function sanitize_slug( string $value, bool $romanize = true ): string {
 		$value = trim( $value );
 		if ( '' === $value ) {
 			return '';
@@ -921,11 +935,13 @@ PHP;
 				$value = $sanitized;
 			}
 			// Punctuation WordPress leaves escaped (a middle dot) separates words
-			// like ASCII punctuation; other escaped characters keep their octets.
+			// like ASCII punctuation; other escaped characters are romanized, or
+			// keep their octets when they cannot be.
 			$value = (string) preg_replace_callback(
 				'/(?:%[0-9a-f]{2})+/i',
-				static function ( array $run ): string {
-					$chars = preg_split( '//u', rawurldecode( $run[0] ), -1, PREG_SPLIT_NO_EMPTY );
+				static function ( array $run ) use ( $romanize ): string {
+					$text  = rawurldecode( $run[0] );
+					$chars = preg_split( '//u', $romanize ? self::romanize( $text ) : $text, -1, PREG_SPLIT_NO_EMPTY );
 					return is_array( $chars ) ? implode( '', array_map( static fn( string $char ): string => preg_match( '/^[\p{P}\p{S}\p{Z}]$/u', $char ) ? '-' : strtolower( rawurlencode( $char ) ), $chars ) ) : $run[0];
 				},
 				$value
@@ -941,6 +957,26 @@ PHP;
 		);
 
 		return trim( $value, '_-' );
+	}
+
+	/**
+	 * Spell non-Latin letters in Latin ones, so a name such as "Маникюр" reads
+	 * as "manikyur". Returns the text unchanged without the intl extension.
+	 *
+	 * @param string $text UTF-8 text.
+	 * @return string
+	 */
+	private static function romanize( string $text ): string {
+		if ( ! class_exists( 'Transliterator' ) ) {
+			return $text;
+		}
+		// Any-Latin alone spells Cyrillic in the scholarly way ("škola"), which
+		// loses its diacritics to ASCII; BGN spells it as people do ("shkola").
+		$transliterator = Transliterator::create( 'Russian-Latin/BGN; Any-Latin; Latin-ASCII; Lower()' ) ?? Transliterator::create( 'Any-Latin; Latin-ASCII; Lower()' );
+		$latin          = null === $transliterator ? false : $transliterator->transliterate( $text );
+
+		// Apostrophes and quotes spell soft and hard signs inside a word.
+		return is_string( $latin ) ? str_replace( array( "'", '"', '`' ), '', $latin ) : $text;
 	}
 
 	/**

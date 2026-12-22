@@ -207,12 +207,13 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'shared_shell'         => self::shared_shell( $template_blocks, $parts, $json, $routes, $route_blocks, $context ),
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
+				'design_scale'         => self::design_scale( $json ),
 				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
 				'theme_metadata'       => self::theme_metadata( $theme_dir, $context ),
 				'template_economy'     => self::template_economy( $template_blocks ),
-				'class_naming'         => self::class_naming( basename( $theme_dir ), $template_blocks, $part_blocks, $route_blocks ),
+				'class_naming'         => self::class_naming( basename( $theme_dir ), $context, $template_blocks, $part_blocks, $route_blocks ),
 			),
 		);
 	}
@@ -907,6 +908,35 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/**
+	 * Measure the design system an owner chooses from in the editor: how many
+	 * palette colors and font sizes theme.json offers, and how many of them are
+	 * named by a CSS formula instead of words. The limits sit just past
+	 * developer-built block themes (at most 11 colors and 9 font sizes,
+	 * lab/import-loop/calibrate.mjs).
+	 *
+	 * @param array<string,mixed> $json Parsed theme.json.
+	 * @return array<string,mixed>
+	 */
+	private static function design_scale( array $json ): array {
+		$palette  = $json['settings']['color']['palette'] ?? array();
+		$sizes    = $json['settings']['typography']['fontSizes'] ?? array();
+		$formulas = count( array_filter( array_merge( $palette, $sizes ), static fn( $preset ): bool => (bool) preg_match( '/\b(?:var|calc)\(/i', (string) ( $preset['name'] ?? '' ) ) ) );
+		return self::check(
+			array(
+				'palette_count'      => count( $palette ),
+				'font_size_count'    => count( $sizes ),
+				'formula_name_count' => $formulas,
+			),
+			array(
+				'palette_count_max'      => 12,
+				'font_size_count_max'    => 10,
+				'formula_name_count_max' => 0,
+			),
+			count( $palette ) <= 12 && count( $sizes ) <= 10 && 0 === $formulas
+		);
+	}
+
+	/**
 	 * Count a block style object's color, border color and font values as
 	 * preset references or literals.
 	 *
@@ -1003,7 +1033,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		);
 	}
 
-	/** Measure proportionate assets. */
+	/**
+	 * Measure proportionate assets. The functions.php limit sits just past
+	 * developer-built block themes (at most 6.4 KB, lab/import-loop/calibrate.mjs).
+	 */
 	private static function proportionate_assets( string $theme_dir, array $context ): array {
 		$css       = self::files( $theme_dir, 'css' );
 		$bytes     = array_sum( array_map( 'strlen', $css ) );
@@ -1021,9 +1054,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			array(
 				'css_ratio_max'           => 3,
 				'css_file_count_max'      => 20,
-				'functions_php_bytes_max' => 65536,
+				'functions_php_bytes_max' => 8192,
 			),
-			null === $ratio ? null : $ratio <= 3 && count( $css ) <= 20 && $functions <= 65536
+			null === $ratio ? null : $ratio <= 3 && count( $css ) <= 20 && $functions <= 8192
 		);
 	}
 
@@ -1229,12 +1262,15 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	/**
 	 * Measure the class names written into block content. Clean output names
 	 * every class it authors in the theme's vocabulary: no converter-internal
-	 * prefixes and no opaque digests a person cannot read or reuse.
+	 * prefixes and no opaque digests a person cannot read or reuse. An engine
+	 * class the compiler renamed into the theme's namespace is still one, so
+	 * the plan's rename map identifies it rather than its spelling.
 	 *
 	 * @param string $theme_slug      Theme namespace authored classes may use.
+	 * @param array  $context         Scorecard context (`published_engine_classes`).
 	 * @param array  ...$block_groups Parsed block trees keyed by template, part or route.
 	 */
-	private static function class_naming( string $theme_slug, array ...$block_groups ): array {
+	private static function class_naming( string $theme_slug, array $context, array ...$block_groups ): array {
 		$tokens = array();
 		foreach ( $block_groups as $group ) {
 			foreach ( $group as $blocks ) {
@@ -1246,23 +1282,27 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				}
 			}
 		}
-		$engine     = array_values( array_filter( $tokens, static fn( string $token ): bool => (bool) preg_match( '/^(?:be|blocks-engine)-/', $token ) ) );
+		$published  = array_fill_keys( $context['published_engine_classes'] ?? array(), true );
+		$renamed    = array_values( array_filter( $tokens, static fn( string $token ): bool => isset( $published[ $token ] ) ) );
+		$internal   = array_values( array_filter( $tokens, static fn( string $token ): bool => ! isset( $published[ $token ] ) && preg_match( '/^(?:be|blocks-engine)-/', $token ) ) );
+		$engine     = array_merge( $internal, $renamed );
 		$opaque     = array_values( array_filter( $tokens, static fn( string $token ): bool => (bool) preg_match( '/(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{8,}/', $token ) ) );
 		$namespaced = '' === $theme_slug ? array() : array_filter( $tokens, static fn( string $token ): bool => str_starts_with( $token, $theme_slug . '-' ) );
 		$families   = array();
-		foreach ( $engine as $token ) {
+		foreach ( $internal as $token ) {
 			$family              = preg_replace( '/-?[0-9a-f]{6,}(?:-\d+)?$/', '', $token );
 			$families[ $family ] = ( $families[ $family ] ?? 0 ) + 1;
 		}
 		arsort( $families );
 		return self::check(
 			array(
-				'class_tokens'            => count( $tokens ),
-				'engine_class_tokens'     => count( $engine ),
-				'distinct_engine_classes' => count( array_unique( $engine ) ),
-				'opaque_class_tokens'     => count( $opaque ),
-				'theme_namespaced_tokens' => count( $namespaced ),
-				'engine_class_families'   => $families,
+				'class_tokens'                => count( $tokens ),
+				'engine_class_tokens'         => count( $engine ),
+				'renamed_engine_class_tokens' => count( $renamed ),
+				'distinct_engine_classes'     => count( array_unique( $engine ) ),
+				'opaque_class_tokens'         => count( $opaque ),
+				'theme_namespaced_tokens'     => count( $namespaced ),
+				'engine_class_families'       => $families,
 			),
 			array(
 				'engine_class_tokens_max' => 0,

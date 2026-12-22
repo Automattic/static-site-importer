@@ -153,7 +153,7 @@ $assert( ! is_wp_error( $undeclared_form ) && ! isset( $undeclared_form['files']
 
 // A provider entity's readable fallback carries generated blocks as parsed
 // blocks, not delimiters; its binding renders them into the page after the
-// runtime is packaged, so they ship (lipsum.com's generator form keeps its
+// runtime is packaged, so they ship (a text-generator form keeps its
 // table wrappers in a layout-shell).
 $entity_lifecycle = array(
 	'entities' => array(

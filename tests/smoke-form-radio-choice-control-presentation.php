@@ -2,7 +2,7 @@
 /**
  * A radio group whose labels paint each choice keeps that paint on the editable provider options.
  *
- * Source shape (asicontaexpert.ro review form): each radio sits in its own
+ * Source shape (a review form): each radio sits in its own
  * label with a star glyph, the group row lays the labels out in a line, the
  * native radio is hidden, and the label's text carrier paints the star. The
  * producer reports these as resolved presentation facts: the radio's control

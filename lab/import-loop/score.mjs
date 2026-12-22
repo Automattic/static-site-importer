@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
 import { blockerMeasures, excess, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
-import { passCost } from './cost.mjs';
+import { passCost, passTiming } from './cost.mjs';
 import { maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
@@ -30,6 +30,8 @@ const phaseRecord = (suffix) => {
   return evidence;
 };
 const phaseTiming = Object.fromEntries(['capture', 'import'].map((phase) => [phase, phaseRecord(`${phase}-timing`)]));
+// Whether this pass reused the site's kept capture, or why it captured again (site-capture.mjs).
+const captured = phaseRecord('capture');
 const budgetExceeded = phaseRecord('capture-budget') ?? phaseRecord('import-budget');
 const blockers = (findings) => findings && Object.fromEntries(findings.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, occurrences(f)]));
 
@@ -107,7 +109,7 @@ const timing = (outer) => {
 // `agent-task status` timed out on a loaded runner, or Homeboy settled the
 // outcome a moment after the item. Read it again, then fall back to
 // diagnose's root cause, so a refused gate is scored gate_failed rather than
-// unknown (alephexperts-s9: a Cook whose re-verification on a moved main was
+// unknown (seen once: a Cook whose re-verification on a moved main was
 // red read as unknown, and status later said gate_refused).
 const ROOT_CAUSE_OUTCOME = { 'agent_task.promotion_gate_failed': { kind: 'gate_refused' } };
 const STATUS_RETRY_SECONDS = process.env.IMPORT_LOOP_STATUS_RETRY_SECONDS ?? '15';
@@ -169,6 +171,9 @@ const line = {
   cook_failures: cooks.filter((c) => c.failure).reduce((m, c) => ({ ...m, [c.failure]: (m[c.failure] || 0) + 1 }), {}),
   // What this pass cost, as Homeboy reports it (cost.mjs).
   cost: passCost(run, cooks),
+  // What its wall time waited on: pass_wall_ms, step_times, critical_path.
+  ...passTiming(run),
+  capture: captured && { reused: captured.reused, recapture_reason: captured.recapture_reason, recapture_detail: captured.recapture_detail },
   phase_timing: phaseTiming,
   ...(budgetExceeded ? { step_budget_exceeded: budgetExceeded } : {}),
   tools: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),

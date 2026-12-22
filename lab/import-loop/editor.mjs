@@ -142,16 +142,32 @@ const SAVED_IMAGE_PROBES = 5;
 // A point of an image block that the block itself receives, relative to its
 // box, or null when other blocks cover all of it. A source can lay a badge or
 // caption over the middle of a picture; an owner clicks the uncovered part,
-// so the probe does too instead of always clicking the centre. Runs in the
-// editor canvas; the block must be scrolled into view.
+// so the probe does too instead of always clicking the centre. Overlapping
+// pictures (a collage) can cover every one of the usual spots and still leave
+// a wide strip in the open, so a fine grid over the box follows them. Runs in
+// the editor canvas; the block must be scrolled into view.
 export function uncoveredPoint(figure) {
   const box = figure.getBoundingClientRect();
   const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
+  const steps = 24;
+  for (let row = 0; row < steps; row++) for (let column = 0; column < steps; column++) spots.push([(column + 0.5) / steps, (row + 0.5) / steps]);
   for (const [fx, fy] of spots) {
     const hit = figure.ownerDocument.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
     if (hit && figure.contains(hit)) return { x: box.width * fx, y: box.height * fy };
   }
   return null;
+}
+
+// Selects an image block as an owner does, by clicking a part of it that is
+// in the open. The previous probe leaves its own image selected, and that
+// block's floating toolbar can lie over the next image and take the click, so
+// the selection is cleared first. An image other blocks cover completely is
+// still clicked at its centre, and fails.
+export async function selectImage(page, image) {
+  await page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
+  await image.scrollIntoViewIfNeeded();
+  const point = await image.evaluate(uncoveredPoint);
+  await image.click(point ? { position: point } : {});
 }
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
@@ -167,15 +183,30 @@ async function loadFront(page, url) {
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
 
-// Gutenberg's savePost resolves even when the REST write fails. Never score
-// the old frontend as ignoring the controls after an unsuccessful save.
-async function saveEdit(page) {
-  const saved = await page.evaluate(async () => {
-    const editor = window.wp.data.select('core/editor');
-    await window.wp.data.dispatch('core/editor').savePost();
-    return !editor.didPostSaveRequestFail() && !editor.isEditedPostDirty();
-  });
-  if (!saved) throw unobserved('Editor did not save the probe edit');
+// Saves the post as its owner's Save button does. Gutenberg's savePost returns
+// without a request or an error while another save is in flight, and the editor
+// autosaves a changed post every 60 seconds, which a slow page's probes
+// outlast: wait for that save, then start this one in the same task, so no
+// autosave can start in between. savePost also resolves when the REST write
+// fails. Never score the old frontend as ignoring the edit after an
+// unsuccessful save, and say why it did not save.
+export async function saveEdit(page, timeout = 120_000) {
+  const failure = await page.evaluate(async (timeout) => {
+    const { select, dispatch } = window.wp.data;
+    const editor = select('core/editor');
+    const deadline = Date.now() + timeout;
+    while (editor.isSavingPost()) {
+      if (Date.now() >= deadline) return `another save was still in flight after ${timeout} ms`;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await dispatch('core/editor').savePost();
+    if (editor.didPostSaveRequestFail()) {
+      const error = select('core').getLastEntitySaveError('postType', editor.getCurrentPostType(), editor.getCurrentPostId());
+      return `the save request failed: ${error?.message || error?.code || 'no error message'}`;
+    }
+    return editor.isEditedPostDirty() ? 'the post still has unsaved changes after the save' : null;
+  }, timeout);
+  if (failure) throw unobserved(`Editor did not save the probe edit: ${failure}`);
 }
 
 // Runs in the editor: the blocks of the page's template and of every template
@@ -412,7 +443,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         try {
           // The front page shares the editor's budget: on a loaded runner the
           // default 30s locator wait timed out on a page that renders, and
-          // reported a working canvas as a blocker (replit-zach-s21 p8).
+          // reported a working canvas as a blocker (pass 8 of one site's chain).
           await loadFront(front, url);
           const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
           const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
@@ -473,9 +504,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const image = images.nth(index);
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
-              await image.scrollIntoViewIfNeeded();
-              const point = await image.evaluate(uncoveredPoint);
-              await image.click(point ? { position: point } : {});
+              await selectImage(page, image);
               await page.getByRole('button', { name: /replace/i }).first().click();
               await page.getByRole('menuitem', { name: /media library/i }).click();
               const dialog = page.getByRole('dialog');

@@ -341,7 +341,19 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return;
 		}
 		$base_hidden = null !== self::form_hidden_fact( $node['layout'] );
-		self::compile_form_item_rule( $pass, $node['layout'], null, $base_hidden );
+		$box         = is_string( $node['box'] ?? null ) ? $node['box'] : null;
+		if ( null !== $box ) {
+			// The replaced wrapper keeps its source classes inside the provider
+			// container, where a percentage would apply a second time.
+			$rule            = self::surface_selector( $pass['declared']['prefix'], self::authoritative_presentation_selector( $pass['scope'] . $box ) ) . '{width:auto!important;max-width:none!important}';
+			$pass['rules'][] = $rule;
+			if ( ! $pass['declared']['front_end_form_dom'] ) {
+				// The editor repeats the form's class on an element inside its
+				// block wrapper; only the wrapper takes the row share.
+				$pass['rules'][] = self::surface_selector( $pass['declared']['prefix'], self::authoritative_presentation_selector( $pass['scope'] . ' > div.jetpack-contact-form' ) ) . '{width:auto!important;max-width:none!important}';
+			}
+		}
+		self::compile_form_item_rule( $pass, $node['layout'], null, $base_hidden, $box );
 		foreach ( $graph['variants'] ?? array() as $variant ) {
 			if ( 'form' !== ( $variant['node'] ?? null ) || ! is_array( $variant['layout_patch'] ?? null ) ) {
 				continue;
@@ -352,7 +364,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			} elseif ( ! self::safe_condition( $condition ) || 'state' === ( $condition['kind'] ?? null ) ) {
 				continue;
 			}
-			self::compile_form_item_rule( $pass, $variant['layout_patch'], $condition, $base_hidden );
+			self::compile_form_item_rule( $pass, $variant['layout_patch'], $condition, $base_hidden, $box );
 		}
 	}
 
@@ -379,9 +391,11 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @param array                  $pass      Compile pass.
 	 * @param array<string,string>   $layout    Source item facts.
 	 * @param array<string,mixed>|null $condition Variant condition.
+	 * @param bool                     $base_hidden Whether the base layout hides the form.
+	 * @param string|null              $box         Selector suffix of the replaced box, or null for the form's own.
 	 * @phpstan-param Surface_Pass $pass
 	 */
-	private static function compile_form_item_rule( array &$pass, array $layout, ?array $condition = null, bool $base_hidden = false ): void {
+	private static function compile_form_item_rule( array &$pass, array $layout, ?array $condition = null, bool $base_hidden = false, ?string $box = null ): void {
 		$declared     = $pass['declared'];
 		$map          = self::form_item_fact_map();
 		$declarations = array();
@@ -424,7 +438,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$pass['rules'][] = null === $condition ? $rule : self::conditional_rule( $condition, $rule );
 		if ( array() !== $box_resets ) {
 			// The source form's box, directly inside the provider's form body.
-			$rule            = self::surface_selector( $declared['prefix'], self::authoritative_presentation_selector( $pass['scope'] . ' > div.wp-block-group' ) ) . '{' . implode( ';', $box_resets ) . '}';
+			$rule            = self::surface_selector( $declared['prefix'], self::authoritative_presentation_selector( $pass['scope'] . ( $box ?? ' > div.wp-block-group' ) ) ) . '{' . implode( ';', $box_resets ) . '}';
 			$pass['rules'][] = null === $condition ? $rule : self::conditional_rule( $condition, $rule );
 		}
 		$pass['operations'][] = array(
@@ -524,7 +538,43 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$pass['control_flex_grow'][ $index ] = $grow ?? 0.0;
 		}
 		$grow ??= 'control' === $role ? ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) : 0.0;
+		if ( 'control' === $role && isset( $styles['width'] ) && ( $grow > 0 || ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) > 0 ) ) {
+			$destinations = self::with_wrapper_item_width( $destinations, (string) $styles['width'] );
+		}
 		self::compile_presentation_destinations( $destinations, $styles, $index, $role, $condition, $pass['declared']['prefix'], $pass['rules'], $pass['operations'], $pass['losses'], $emit_resets, $grow );
+	}
+
+	/**
+	 * A growing control's percentage width is its share of the source row. The
+	 * provider field wrapper is the row's item, so the wrapper takes that
+	 * width and the control fills the wrapper. Against the wrapper, a small
+	 * share (`flex: 1 1 auto; width: 1%`) would collapse the control to its
+	 * padding. Any other width stays on the control, with an auto wrapper.
+	 *
+	 * @param array<int,array<string,mixed>> $destinations Control destinations.
+	 * @param string                         $width        Authored width.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function with_wrapper_item_width( array $destinations, string $width ): array {
+		$wrapper = null;
+		foreach ( $destinations as $key => $destination ) {
+			if ( 'auto' === ( $destination['resets']['width'] ?? null ) && in_array( 'flex', $destination['properties'], true ) ) {
+				$wrapper = $key;
+			}
+		}
+		if ( null === $wrapper ) {
+			return $destinations;
+		}
+		$share = str_contains( $width, '%' );
+		foreach ( $destinations as $key => $destination ) {
+			if ( $key === $wrapper ) {
+				$destinations[ $key ]['properties'][] = 'width';
+				$destinations[ $key ]['width']        = $share ? $width : 'auto';
+			} elseif ( $share && in_array( 'width', $destination['properties'], true ) ) {
+				$destinations[ $key ]['width'] = '100%';
+			}
+		}
+		return $destinations;
 	}
 
 	/** The flex grow factor styles state, or null when they leave it to the cascade. */
@@ -1617,6 +1667,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * serialized. Keep a stronger longhand after its shorthand: dropping the
 	 * shorthand would also discard its non-conflicting components.
 	 *
+	 * The producer has already dropped every longhand its shorthand resets, and
+	 * it groups provenance by property name, not by source order. Two rules of
+	 * equal specificity therefore leave the captured longhand standing.
+	 *
 	 * @param array<string,string>              $styles Captured values.
 	 * @param array<int,array<string,mixed>>    $provenance Source selector ownership.
 	 * @param array<string,array<string,mixed>> $precedence Responsive cascade ranks.
@@ -1624,7 +1678,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 */
 	private static function resolve_presentation_cascade( array $styles, array $provenance, array $precedence = array() ): array {
 		$ranks = array();
-		foreach ( $provenance as $order => $fact ) {
+		foreach ( $provenance as $fact ) {
 			$selector = $fact['selector'] ?? '';
 			$weight   = '[style]' === $selector ? 10000 : 0;
 			if ( class_exists( '\\Automattic\\BlocksEngine\\PhpTransformer\\Css\\CssSelectorMatcher' ) && '[style]' !== $selector ) {
@@ -1632,7 +1686,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$weight = \Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::specificity( $parsed );
 			}
 			foreach ( $fact['properties'] ?? array() as $property ) {
-				$ranks[ str_replace( '-', '_', $property ) ] = array( false, $weight, $order );
+				$ranks[ str_replace( '-', '_', $property ) ] = array( false, $weight, 0 );
 			}
 		}
 		foreach ( $precedence as $property => $rank ) {
@@ -1738,6 +1792,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			if ( ! $is_submit && 'control' === $role && 'auto' === ( $styles['width'] ?? null ) && $grow > 0 && in_array( 'width', $destination['properties'], true ) && preg_match( '/ \.' . self::NODE . '$/D', $destination['selector'] ) ) {
 				$emit_styles['width'] = '100%';
 			}
+			if ( isset( $destination['width'] ) ) {
+				$emit_styles['width'] = $destination['width'];
+			}
 			if ( str_ends_with( (string) ( $destination['selector'] ?? '' ), ' > .wp-block-button__link' ) ) {
 				$emit_styles = array_diff_key( $styles, array_flip( array( 'position', 'inset', 'top', 'right', 'bottom', 'left' ) ) );
 				// The link is the source button's inner box, so its display is the
@@ -1819,10 +1876,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					$guard = ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])';
 				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( 'padding' === $property || str_starts_with( $property, 'padding-' ) ) ) {
 					$guard = ':not([style*="padding"])';
-				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && in_array( $property, array( 'letter-spacing', 'text-transform', 'border-radius' ), true ) ) {
+				} elseif ( $is_submit && 'important' === ( $destination['priority'] ?? '' ) && ( in_array( $property, array( 'letter-spacing', 'text-transform' ), true ) || str_ends_with( $property, '-radius' ) ) ) {
 					// Core saves a button's tracking, case and corners inline on its
-					// link; the imported value is only the fallback for them.
-					$guard = ':not([style*="' . ( 'border-radius' === $property ? 'radius' : $property ) . '"])';
+					// link; the imported value is only the fallback for them. A
+					// single corner shares the shorthand's guard, or the shorthand's
+					// more specific rule would square it.
+					$guard = ':not([style*="' . ( str_ends_with( $property, '-radius' ) ? 'radius' : $property ) . '"])';
 				} elseif ( 'color' === $property && str_contains( $destination['selector'], ' > .wp-block-button__link' ) ) {
 					// Core saves a button's text colour on its link as
 					// `has-text-color`; the imported paint of the link and its
@@ -1857,6 +1916,19 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			if ( '' !== $dropdown_reset && str_ends_with( $destination['selector'], ' select' ) && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) {
 				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( substr( $destination['selector'], 0, -strlen( ' select' ) ) ) ) . $dropdown_reset;
 				$rules[] = null === $condition || $state ? $icon : self::conditional_rule( $condition, $icon );
+			}
+		}
+		// The provider may give its buttons a full-row basis on phones. A source
+		// button with neither a full width nor a flex basis of its own has the
+		// initial basis, so its wrapper restates it.
+		if ( null === $condition && '100%' !== ( $styles['width'] ?? null ) && ! isset( $styles['flex'] ) && ! isset( $styles['flex_basis'] ) ) {
+			$suffix = ' > .wp-block-button__link';
+			foreach ( $destinations as $destination ) {
+				if ( str_ends_with( $destination['selector'], $suffix ) ) {
+					$wrapper = substr( $destination['selector'], 0, -strlen( $suffix ) );
+					$rules[] = self::surface_selector( $prefix, self::authoritative_presentation_selector( $wrapper ) ) . '{flex-basis:auto}';
+					break;
+				}
 			}
 		}
 		// A captured property outside every ordinary destination's own vocabulary
