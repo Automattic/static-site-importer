@@ -3,7 +3,7 @@
 // source draws it) must not make the probe click the badge.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { uncoveredPoint } from '../editor.mjs';
+import { selectImage, uncoveredPoint } from '../editor.mjs';
 
 const page = (overlay) => `<style>body{margin:0}.card{position:relative;width:400px;height:160px;display:flex;align-items:center;justify-content:center}
 figure{margin:0;width:100%;height:100%}img{display:block;width:100%;height:100%}.badge{position:absolute;background:#222;color:#fff;padding:8px 16px}
@@ -25,5 +25,46 @@ test('the probe point avoids a badge over the image centre', async (t) => {
     const target = await tab.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point);
     assert.equal(target, 'IMG', 'the chosen point reaches the image');
     assert.equal(await hits('<div class="cover"></div>'), null, 'a fully covered image has no point');
+  } finally { await browser.close(); }
+});
+
+// A collage: five pictures laid over a sixth cover all nine usual spots and
+// leave open strips between them, where an owner would click.
+const collage = `<style>body{margin:0}figure{position:absolute;margin:0;left:0;top:0;width:400px;height:400px;background:#ccc}
+i{position:absolute;background:#345}</style><figure></figure>
+<i style="left:0;top:0;width:150px;height:150px"></i><i style="left:250px;top:0;width:150px;height:150px"></i>
+<i style="left:0;top:250px;width:150px;height:150px"></i><i style="left:250px;top:250px;width:150px;height:150px"></i>
+<i style="left:160px;top:160px;width:80px;height:80px"></i>`;
+
+// The editor in miniature: selecting an image opens a toolbar above it that
+// covers the image before it, until the selection is cleared.
+const editor = `<style>body{margin:0}figure{margin:0;width:400px;height:60px;background:#ccc}#bar{position:absolute;left:0;top:0;width:400px;height:60px;background:#fff}</style>
+<figure id="one"></figure><figure id="two"></figure><div id="bar" hidden></div><script>
+let selected = null;
+const bar = document.getElementById('bar');
+const select = (id) => { selected = id; bar.hidden = id !== 'two'; };
+for (const figure of document.querySelectorAll('figure')) figure.addEventListener('click', () => select(figure.id));
+window.wp = { data: { dispatch: () => ({ clearSelectedBlock: () => select(null) }) } };
+</script>`;
+
+test('the probe reaches an image between overlapping pictures and under the last selection toolbar', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const tab = await browser.newPage({ viewport: { width: 600, height: 500 } });
+    tab.setDefaultTimeout(2000);
+    await tab.setContent(collage);
+    const point = await tab.locator('figure').evaluate(uncoveredPoint);
+    assert.ok(point, 'a strip between the pictures is found');
+    assert.equal(await tab.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point), 'FIGURE', 'the strip reaches the image');
+
+    await tab.setContent(editor);
+    await selectImage(tab, tab.locator('#two'));
+    assert.equal(await tab.evaluate(() => document.getElementById('bar').hidden), false, 'the selected image shows its toolbar');
+    await selectImage(tab, tab.locator('#one'));
+    assert.equal(await tab.evaluate(() => selected), 'one', 'the toolbar of the last image does not take the click');
+
+    await tab.setContent(`${editor}<div style="position:absolute;inset:0;background:#fff"></div>`);
+    await assert.rejects(selectImage(tab, tab.locator('#one')), /Timeout/, 'a fully covered image still fails');
   } finally { await browser.close(); }
 });

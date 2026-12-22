@@ -142,16 +142,32 @@ const SAVED_IMAGE_PROBES = 5;
 // A point of an image block that the block itself receives, relative to its
 // box, or null when other blocks cover all of it. A source can lay a badge or
 // caption over the middle of a picture; an owner clicks the uncovered part,
-// so the probe does too instead of always clicking the centre. Runs in the
-// editor canvas; the block must be scrolled into view.
+// so the probe does too instead of always clicking the centre. Overlapping
+// pictures (a collage) can cover every one of the usual spots and still leave
+// a wide strip in the open, so a fine grid over the box follows them. Runs in
+// the editor canvas; the block must be scrolled into view.
 export function uncoveredPoint(figure) {
   const box = figure.getBoundingClientRect();
   const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
+  const steps = 24;
+  for (let row = 0; row < steps; row++) for (let column = 0; column < steps; column++) spots.push([(column + 0.5) / steps, (row + 0.5) / steps]);
   for (const [fx, fy] of spots) {
     const hit = figure.ownerDocument.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
     if (hit && figure.contains(hit)) return { x: box.width * fx, y: box.height * fy };
   }
   return null;
+}
+
+// Selects an image block as an owner does, by clicking a part of it that is
+// in the open. The previous probe leaves its own image selected, and that
+// block's floating toolbar can lie over the next image and take the click, so
+// the selection is cleared first. An image other blocks cover completely is
+// still clicked at its centre, and fails.
+export async function selectImage(page, image) {
+  await page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
+  await image.scrollIntoViewIfNeeded();
+  const point = await image.evaluate(uncoveredPoint);
+  await image.click(point ? { position: point } : {});
 }
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
@@ -473,9 +489,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const image = images.nth(index);
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
-              await image.scrollIntoViewIfNeeded();
-              const point = await image.evaluate(uncoveredPoint);
-              await image.click(point ? { position: point } : {});
+              await selectImage(page, image);
               await page.getByRole('button', { name: /replace/i }).first().click();
               await page.getByRole('menuitem', { name: /media library/i }).click();
               const dialog = page.getByRole('dialog');
