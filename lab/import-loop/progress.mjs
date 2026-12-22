@@ -87,6 +87,9 @@ export const unmeasuredFindings = (findings) => findings.filter((f) => f.measure
 // regression. Site-wide occurrences (no route) count wherever their check ran.
 // An unmeasured finding is itself the gap, compared as is.
 const covers = (gap, o) => (gap.route == null || (gap.source_route ?? gap.route) === (o.source_route ?? o.route)) && (gap.width == null || gap.width === o.width);
+// Whether two cells can be the same one: a missing route or width matches any.
+export const overlaps = (a, b) => (a.route == null || b.route == null || (a.source_route ?? a.route) === (b.source_route ?? b.route))
+  && (a.width == null || b.width == null || a.width === b.width);
 export const measurementOf = (f) => (f.check === 'capture_reference_drift' ? 'visual_parity' : f.measurement ?? f.check);
 function measuredIn(state) {
   const scored = new Set((state.visual || []).map((v) => `${v.route}@${v.width}`));

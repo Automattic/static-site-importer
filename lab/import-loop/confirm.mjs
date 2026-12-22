@@ -64,7 +64,8 @@ const skipped = new Set(triage.tracked.flatMap((item) => linked.get(item)
   .filter((pr) => skippedHeads[item.signature]?.some((prior) => unchangedRefutation(pr, prior, triage.bases, item.lane === 'tools' ? triage.tools_commit ?? null : undefined)))
   .map((pr) => pr.url)));
 for (const [item, prs] of linked) linked.set(item, prs.filter((pr) => !skipped.has(pr.url)));
-const eligible = triage.tracked.filter((item) => !triage.repair_tools || item.lane === 'tools');
+// Findings a tools repair must measure first are judged on a later pass.
+const eligible = triage.tracked.filter((item) => !item.measurement_pending);
 const chosen = eligible.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
 // A pull request linked to several findings is judged on all of them.
 const prs = new Set(chosen.flatMap((item) => linked.get(item).map((pr) => pr.url)));
@@ -87,6 +88,7 @@ for (const item of scope) {
       const outcome = prior || await toolsHead(item, pr, {
         base: triage.tools_base, clone: clones[item.repo], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer: triage.transformer, zip: triage.reimport.ssi_zip, findings: triage.findings_path, capture: triage.reimport.capture, wpCli: triage.wp_cli,
       });
+      if (outcome.reused) log(pr.url, item.signature, 'reuses the Cook gate verdict on the same tools files');
       if (!outcome.pass) verdict.failing.push({ signature: item.signature, tools: outcome });
       continue;
     }
