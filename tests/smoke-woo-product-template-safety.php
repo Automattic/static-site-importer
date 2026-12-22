@@ -10,6 +10,7 @@ define( 'WPINC', 'wp-includes' );
 require_once ABSPATH . WPINC . '/plugin.php';
 require_once ABSPATH . WPINC . '/load.php';
 require_once ABSPATH . WPINC . '/functions.php';
+require_once ABSPATH . WPINC . '/formatting.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( ABSPATH );
 require_once __DIR__ . '/fixtures/core-html-api.php';
@@ -90,17 +91,25 @@ $cases   = array(
 $cases['different']    = $cases['grid'];
 $cases['different'][1] = str_replace( 'columns', 'stacked', $cases['grid'][1] );
 $cases['styled']       = array( $cases['bound'][0], str_replace( $title, '<!-- wp:post-title {"className":"special"} /-->', $cases['bound'][1] ) );
+$cases['no-category'] = $cases['grid'];
+$cases['linked']      = array_map( static fn( $html ) => str_replace( '<p>', '<p><a href="/shop/winter">Winter</a>', $html ), $cases['grid'] );
 foreach ( $cases as $case => $documents ) {
 	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
 	$state = array( 'theme_dir' => $dir );
 	mkdir( $dir . '/templates', 0700, true );
 	try {
+		if ( 'grid' === $case ) {
+			$state['resolved']['writes'] = array(
+				array( 'target_path' => 'parts/header.html' ),
+				array( 'target_path' => 'parts/footer.html' ),
+			);
+		}
 		foreach ( $documents as $index => $document ) {
 			$file = "templates/single-product-$index.html";
 			$page = array(
 				'source_path'     => "item-$index",
 				'post_type'       => 'product',
-				'product_data'    => array( 'name' => "Scarf $index" ),
+				'product_data'    => array( 'name' => "Scarf $index", 'categories' => 'no-category' === $case ? array() : array( 'Winter' ) ),
 				'served_template' => $file,
 			);
 			$state['ordered_pages'][] = $page;
@@ -124,7 +133,18 @@ foreach ( $cases as $case => $documents ) {
 		if ( 'different' === $case && '' !== $markup ) {
 			$failures[] = 'Conflicting gallery layouts must not supply a default.';
 		}
+		if ( in_array( $case, array( 'linked', 'no-category' ), true ) && str_contains( $second, 'wp:post-terms ' ) ) {
+			$failures[] = "$case should not gain extra links.";
+		}
 		if ( 'grid' === $case ) {
+			if ( ! str_contains( $markup, '"slug":"header"' ) || ! str_contains( $markup, '"slug":"footer"' ) ) {
+				$failures[] = 'New products need the planned header and footer before parts are written.';
+			}
+			file_put_contents( $default, 'stale' );
+			$state['applied']['files'] = array();
+			if ( true !== Static_Site_Importer_Woo_Plan::share_product_templates( $state ) || $markup !== file_get_contents( $default ) ) {
+				$failures[] = 'Reimport must refresh the generated default.';
+			}
 			if ( ! str_contains( $markup, 'wp-block-group columns' ) || ! str_contains( $markup, $gallery ) || ! str_contains( $markup, $cart ) || ! str_contains( $markup, 'woocommerce/product-price' ) || preg_match( '/North|South|Wool|Linen/', $markup ) ) {
 				$failures[] = 'The default must keep the shared grid and use live fields only.';
 			}

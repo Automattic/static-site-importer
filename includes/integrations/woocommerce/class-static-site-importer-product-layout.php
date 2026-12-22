@@ -27,9 +27,23 @@ final class Static_Site_Importer_Product_Layout {
 	}
 
 	/** Keep the captured navigation and expose the product's current taxonomy links below the grid. */
-	public static function with_terms( string $markup ): string {
+	public static function with_terms( string $markup, array $product ): string {
 		if ( ! str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) || str_contains( $markup, 'wp:post-terms ' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
 			return $markup;
+		}
+		$categories = (array) ( $product['categories'] ?? $product['category_names'] ?? array() );
+		foreach ( (array) ( $product['category_paths'] ?? array() ) as $path ) {
+			$categories = array_merge( $categories, (array) $path );
+		}
+		$categories = array_filter( array_map( static fn( $name ) => is_scalar( $name ) ? trim( (string) $name ) : '', $categories ) );
+		if ( ! $categories ) {
+			return $markup;
+		}
+		preg_match_all( '~<a\b[^>]*>(.*?)</a>~is', $markup, $links );
+		foreach ( $links[1] as $label ) {
+			if ( in_array( trim( html_entity_decode( wp_strip_all_tags( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ), $categories, true ) ) {
+				return $markup;
+			}
 		}
 		$grid = self::grid_path( parse_blocks( $markup ) );
 		if ( ! $grid ) {
@@ -40,13 +54,14 @@ final class Static_Site_Importer_Product_Layout {
 	}
 
 	/** Use a common gallery and details column only when every captured frame agrees. */
-	public static function shared_default( array $documents, string $theme_dir ): ?string {
-		if ( count( $documents ) < 2 || is_file( $theme_dir . '/templates/single-product.html' ) ) {
+	public static function shared_default( array $documents, array $state ): ?string {
+		$targets = array_column( $state['resolved']['writes'] ?? array(), 'target_path' );
+		if ( count( $documents ) < 2 || in_array( 'templates/single-product.html', $targets, true ) ) {
 			return null;
 		}
 		$common = null;
 		foreach ( $documents as $markup ) {
-			if ( ! str_contains( $markup, self::TERMS ) ) {
+			if ( ! str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) ) {
 				return null;
 			}
 			$path = self::grid_path( parse_blocks( $markup ) );
@@ -84,8 +99,8 @@ final class Static_Site_Importer_Product_Layout {
 			}
 			$common = $frame;
 		}
-		$header = is_file( $theme_dir . '/parts/header.html' ) ? '<!-- wp:template-part {"slug":"header","area":"header"} /-->' : '';
-		$footer = is_file( $theme_dir . '/parts/footer.html' ) ? '<!-- wp:template-part {"slug":"footer","area":"footer"} /-->' : '';
+		$header = in_array( 'parts/header.html', $targets, true ) ? '<!-- wp:template-part {"slug":"header","area":"header"} /-->' : '';
+		$footer = in_array( 'parts/footer.html', $targets, true ) ? '<!-- wp:template-part {"slug":"footer","area":"footer"} /-->' : '';
 		return $header . $common . $footer;
 	}
 

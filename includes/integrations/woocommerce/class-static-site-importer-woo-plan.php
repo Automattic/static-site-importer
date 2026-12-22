@@ -290,7 +290,7 @@ final class Static_Site_Importer_Woo_Plan {
 			}
 		}
 		if ( null === $default && $groups ) {
-			$frame = Static_Site_Importer_Product_Layout::shared_default( $documents, $state['theme_dir'] );
+			$frame = Static_Site_Importer_Product_Layout::shared_default( $documents, $state );
 			if ( null !== $frame ) {
 				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
 				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );
@@ -452,7 +452,7 @@ final class Static_Site_Importer_Woo_Plan {
 					}
 				}
 			}
-			return Static_Site_Importer_Product_Layout::with_terms( $markup );
+			return Static_Site_Importer_Product_Layout::with_terms( $markup, $page['product_data'] );
 		}
 		return $markup;
 	}
