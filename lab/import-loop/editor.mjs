@@ -183,15 +183,30 @@ async function loadFront(page, url) {
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
 
-// Gutenberg's savePost resolves even when the REST write fails. Never score
-// the old frontend as ignoring the controls after an unsuccessful save.
-async function saveEdit(page) {
-  const saved = await page.evaluate(async () => {
-    const editor = window.wp.data.select('core/editor');
-    await window.wp.data.dispatch('core/editor').savePost();
-    return !editor.didPostSaveRequestFail() && !editor.isEditedPostDirty();
-  });
-  if (!saved) throw unobserved('Editor did not save the probe edit');
+// Saves the post as its owner's Save button does. Gutenberg's savePost returns
+// without a request or an error while another save is in flight, and the editor
+// autosaves a changed post every 60 seconds, which a slow page's probes
+// outlast: wait for that save, then start this one in the same task, so no
+// autosave can start in between. savePost also resolves when the REST write
+// fails. Never score the old frontend as ignoring the edit after an
+// unsuccessful save, and say why it did not save.
+export async function saveEdit(page, timeout = 120_000) {
+  const failure = await page.evaluate(async (timeout) => {
+    const { select, dispatch } = window.wp.data;
+    const editor = select('core/editor');
+    const deadline = Date.now() + timeout;
+    while (editor.isSavingPost()) {
+      if (Date.now() >= deadline) return `another save was still in flight after ${timeout} ms`;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await dispatch('core/editor').savePost();
+    if (editor.didPostSaveRequestFail()) {
+      const error = select('core').getLastEntitySaveError('postType', editor.getCurrentPostType(), editor.getCurrentPostId());
+      return `the save request failed: ${error?.message || error?.code || 'no error message'}`;
+    }
+    return editor.isEditedPostDirty() ? 'the post still has unsaved changes after the save' : null;
+  }, timeout);
+  if (failure) throw unobserved(`Editor did not save the probe edit: ${failure}`);
 }
 
 // Runs in the editor: the blocks of the page's template and of every template
