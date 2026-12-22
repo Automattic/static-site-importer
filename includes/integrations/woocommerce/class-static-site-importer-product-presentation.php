@@ -170,7 +170,9 @@ final class Static_Site_Importer_Product_Presentation {
 			$type    = $quantity['type'] ?? 'text';
 			$pattern = trim( (string) ( $quantity['pattern'] ?? '' ), '^$' );
 			$numeric = 'number' === $type || ( in_array( $type, array( 'tel', 'text' ), true ) && ( 'numeric' === ( $quantity['inputmode'] ?? '' ) || in_array( $pattern, array( '[0-9]*', '[0-9]+', '\\d*', '\\d+' ), true ) ) );
-			if ( 'input' !== ( $quantity['tag'] ?? '' ) || ! $numeric || 'button' !== ( $before['tag'] ?? '' ) || 'button' !== ( $after['tag'] ?? '' ) ) {
+			// The quantity is an input, or a readout the producer typed as a number:
+			// text between the buttons that the source's script updates.
+			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || 'button' !== ( $before['tag'] ?? '' ) || 'button' !== ( $after['tag'] ?? '' ) ) {
 				continue;
 			}
 			// A producer-marked cart action settles which control purchases:

@@ -294,6 +294,8 @@ $stepper_cases = array(
 	'right flank only submit'     => array( array( 'type' => 'number' ), 'button', 'submit', null, false ),
 	'default flank only submit'   => array( array( 'type' => 'number' ), '', 'button', null, false ),
 	'non-submit outside row'      => array( array( 'type' => 'number' ), '', '', 'button', false ),
+	'number readout'              => array( array( 'tag' => 'span', 'type' => 'number' ), 'button', 'button', 'submit', true ),
+	'plain text readout'          => array( array( 'tag' => 'span' ), 'button', 'button', 'submit', false ),
 	'explicit buttons unchanged'  => array( array( 'type' => 'number' ), 'button', 'button', null, true ),
 );
 foreach ( $stepper_cases as $label => list( $quantity, $before_type, $after_type, $submit_type, $expected ) ) {
