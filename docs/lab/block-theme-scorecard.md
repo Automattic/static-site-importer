@@ -40,6 +40,8 @@ Template fingerprints retain block names, hierarchy, layout type and tag name, i
 
 `theme_metadata` always measures the required `style.css` headers and fails if any are missing or empty; otherwise, when the artifact has no `site-preview.png`, it reports `not_measured` for the missing screenshot evidence.
 
+`class_naming` counts engine classes by origin, not spelling: internal `be-*` and `blocks-engine-*` classes, plus every class the site plan's `published_class_names` map says the compiler renamed into the theme's namespace (`renamed_engine_class_tokens`, included in `engine_class_tokens`). An authored class that happens to share the namespace is not counted. Like every check, it is report-only and never fails an import.
+
 ## How the import loop uses it
 
 The scorecard measures; the import loop decides. `lab/import-loop/checks.mjs` reads each failing check's finding packet from the import report and reports it as `theme_scorecard_<check>`. The loop treats every check as a blocker except `content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the loop's editor checks) and `proportionate_assets` (its shipped-CSS ratio is provisional; the loop's `theme_css_weight` measures the CSS each route loads), which are advisory. The loop no longer measures these properties itself; see [import-loop.md](import-loop.md#3-evaluate).

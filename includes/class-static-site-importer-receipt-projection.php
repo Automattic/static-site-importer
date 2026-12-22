@@ -235,15 +235,17 @@ class Static_Site_Importer_Receipt_Projection {
 			$shell_exclusions[ $area ] = array_values( array_unique( array_merge( $shell_exclusions[ $area ] ?? array(), $part['placement']['excluded_template_slugs'] ?? array() ) ) );
 		}
 		$receipt['scorecard_context'] = array(
-			'source_css_bytes'     => $receipt['design_system']['metrics']['unique_source_css_bytes'] ?? null,
+			'source_css_bytes'         => $receipt['design_system']['metrics']['unique_source_css_bytes'] ?? null,
+			// Engine classes the plan renamed into the theme's namespace.
+			'published_engine_classes' => array_values( array_unique( array_filter( (array) ( $plan['published_class_names'] ?? array() ), 'is_string' ) ) ),
 			// Menus the plan declares as navigation entities (a `token` the
 			// materializer saves as wp_navigation). A link inventory row
 			// without one is never saved, so no block can reference it.
-			'distinct_menus'       => count( array_filter( $plan['menus'] ?? array(), static fn( $menu ): bool => is_array( $menu ) && is_string( $menu['token'] ?? null ) ) ),
-			'shell_exclusions'     => $shell_exclusions,
-			'editability_report'   => $args['source_reports']['editability_report'] ?? array(),
+			'distinct_menus'           => count( array_filter( $plan['menus'] ?? array(), static fn( $menu ): bool => is_array( $menu ) && is_string( $menu['token'] ?? null ) ) ),
+			'shell_exclusions'         => $shell_exclusions,
+			'editability_report'       => $args['source_reports']['editability_report'] ?? array(),
 			// Capture evidence of landmarks unrendered at rest, by source path.
-			'unrendered_landmarks' => is_array( $args['unrendered_landmarks'] ?? null ) ? $args['unrendered_landmarks'] : array(),
+			'unrendered_landmarks'     => is_array( $args['unrendered_landmarks'] ?? null ) ? $args['unrendered_landmarks'] : array(),
 		);
 		$report['materialization_receipt'] = self::report_receipt( $receipt );
 		if ( is_array( $receipt['design_system'] ?? null ) && array() !== $receipt['design_system'] ) {

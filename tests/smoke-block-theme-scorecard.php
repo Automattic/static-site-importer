@@ -225,6 +225,21 @@ try {
 		$naming = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', array( array( 'route' => '/', 'post_content' => '<!-- wp:paragraph {"className":"' . $class_name . '"} --><p class="' . $class_name . '">Hi</p><!-- /wp:paragraph -->' ) ), $context )['checks']['class_naming'];
 		scorecard_assert( $status === $naming['status'] && $engine === $naming['measured']['engine_class_tokens'] && $opaque === $naming['measured']['opaque_class_tokens'] && $namespaced === $naming['measured']['theme_namespaced_tokens'], $name . ': class naming ' . json_encode( $naming['measured'] ) );
 	}
+	// A renamed engine class is still an engine class: the plan's rename map
+	// decides, so an authored class sharing the namespace stays clean.
+	$renamed_theme = $root . '/renamed'; mkdir( $renamed_theme . '/templates', 0777, true ); mkdir( $renamed_theme . '/parts' );
+	foreach ( array( 'theme.json', 'style.css', 'screenshot.png', 'templates/index.html', 'parts/header.html', 'parts/footer.html' ) as $file ) { copy( $root . '/good/' . $file, $renamed_theme . '/' . $file ); }
+	file_put_contents( $renamed_theme . '/parts/footer.html', '<!-- wp:paragraph {"className":"eyebrow good-hero good-paragraph-m"} --><p class="eyebrow good-hero good-paragraph-m">Footer</p><!-- /wp:paragraph -->' );
+	$renamed_context = $context + array( 'published_engine_classes' => array( 'good-paragraph-m', 'good-unused' ) );
+	$naming          = Static_Site_Importer_Block_Theme_Scorecard::measure( $renamed_theme, $routes, $renamed_context )['checks']['class_naming'];
+	scorecard_assert( 'fail' === $naming['status'] && 1 === $naming['measured']['engine_class_tokens'] && 1 === $naming['measured']['renamed_engine_class_tokens'], 'Renamed engine classes are counted: ' . json_encode( $naming['measured'] ) );
+	$naming = Static_Site_Importer_Block_Theme_Scorecard::measure( $renamed_theme, $routes, $context )['checks']['class_naming'];
+	scorecard_assert( 'pass' === $naming['status'] && 0 === $naming['measured']['renamed_engine_class_tokens'], 'Theme-named classes the engine did not write pass' );
+	// Production imports report the finding and still succeed.
+	$report = Static_Site_Importer_Import_Report::from_array( array( 'materialization_receipt' => array( 'theme' => array( 'dir' => $renamed_theme ), 'scorecard_context' => $renamed_context ) ) );
+	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
+	scorecard_assert( array( 'class_naming' ) === $report['compact_summary']['block_theme_scorecard']['failing_checks'] && 1 === $report['finding_packets']['count'], 'Renamed engine classes become one finding' );
+	scorecard_assert( false === $report['block_theme_scorecard']['gating'] && empty( $report['quality']['fail_import'] ) && empty( $report['import_validation_result']['fail_import'] ), 'Class naming never fails an import' );
 	file_put_contents( $root . '/bad/parts/footer-unused.html', $footer );
 	$repeated = '<!-- wp:group --><div><!-- wp:paragraph --><p>Sidebar</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 	for ( $i = 1; $i <= 3; ++$i ) { file_put_contents( $root . '/bad/templates/page-' . $i . '.html', $template . $repeated . '<!-- wp:heading {"anchor":"id-' . $i . '"} --><h2>Page ' . $i . '</h2><!-- /wp:heading -->' ); }
