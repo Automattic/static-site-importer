@@ -17,7 +17,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * the browser default under the authored control chrome.
 	 */
 	/** Paint-visibility facts the producer reports on a label or required-marker role. */
-	private const LABEL_PAINT_PROPERTIES = array( 'visibility' );
+	private const LABEL_PAINT_PROPERTIES = array( 'opacity', 'visibility' );
 
 	private const EDITOR_PLACEHOLDER_RESETS = array(
 		'color'   => 'revert',
@@ -374,8 +374,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				),
 			);
 			// A source label hidden by its paint (`visibility:hidden`) stays
-			// unpainted on the front end, with the marker inside it. The editor
-			// keeps the label visible so its text stays editable.
+			// unpainted on the front end, with the marker inside it, and one it
+			// mutes (`opacity`) stays muted. The editor keeps the label visible
+			// so its text stays editable.
 			$destinations[] = array(
 				'part'       => $choice_box ? 'choice_label_visibility' : 'label_visibility',
 				'role'       => 'label',
