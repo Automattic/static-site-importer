@@ -28,29 +28,31 @@ final class Static_Site_Importer_Product_Layout {
 
 	/** Keep the captured navigation and expose the product's current taxonomy links below the grid. */
 	public static function with_terms( string $markup, array $product ): string {
-		if ( ! str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) || str_contains( $markup, 'wp:post-terms ' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
+		if ( ! str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) ) {
 			return $markup;
 		}
 		$categories = (array) ( $product['categories'] ?? $product['category_names'] ?? array() );
 		foreach ( (array) ( $product['category_paths'] ?? array() ) as $path ) {
 			$categories = array_merge( $categories, (array) $path );
 		}
-		$categories = array_filter( array_map( static fn( $name ) => is_scalar( $name ) ? trim( (string) $name ) : '', $categories ) );
-		if ( ! $categories ) {
-			return $markup;
-		}
 		preg_match_all( '~<a\b[^>]*>(.*?)</a>~is', $markup, $links );
-		foreach ( $links[1] as $label ) {
-			if ( in_array( trim( html_entity_decode( wp_strip_all_tags( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ), $categories, true ) ) {
-				return $markup;
+		$labels = array_map( static fn( $label ) => trim( html_entity_decode( wp_strip_all_tags( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ), $links[1] );
+		$terms  = '';
+		foreach ( array( 'product_cat' => $categories, 'product_tag' => (array) ( $product['tags'] ?? array() ) ) as $taxonomy => $values ) {
+			$names = array_filter( array_map( static fn( $name ) => is_scalar( $name ) ? trim( (string) $name ) : '', $values ) );
+			if ( array_diff( $names, $labels ) && ! preg_match( '~<!-- wp:post-terms [^>]*"term"\s*:\s*"' . $taxonomy . '"~', $markup ) ) {
+				$terms .= get_comment_delimited_block_content( 'core/post-terms', array( 'term' => $taxonomy ), '' );
 			}
+		}
+		if ( '' === $terms ) {
+			return $markup;
 		}
 		$grid = self::grid_path( parse_blocks( $markup ) );
 		if ( ! $grid ) {
 			return $markup;
 		}
 		$original = serialize_block( end( $grid ) );
-		return str_replace( $original, $original . self::TERMS, $markup );
+		return str_replace( $original, $original . $terms, $markup );
 	}
 
 	/** Use a common gallery and details column only when every captured frame agrees. */

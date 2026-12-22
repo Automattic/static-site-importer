@@ -93,6 +93,7 @@ $cases['different'][1] = str_replace( 'columns', 'stacked', $cases['grid'][1] );
 $cases['styled']       = array( $cases['bound'][0], str_replace( $title, '<!-- wp:post-title {"className":"special"} /-->', $cases['bound'][1] ) );
 $cases['no-category'] = $cases['grid'];
 $cases['linked']      = array_map( static fn( $html ) => str_replace( '<p>', '<p><a href="/shop/winter">Winter</a>', $html ), $cases['grid'] );
+$cases['partial']     = $cases['linked'];
 foreach ( $cases as $case => $documents ) {
 	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
 	$state = array( 'theme_dir' => $dir );
@@ -112,6 +113,12 @@ foreach ( $cases as $case => $documents ) {
 				'product_data'    => array( 'name' => "Scarf $index", 'categories' => 'no-category' === $case ? array() : array( 'Winter' ) ),
 				'served_template' => $file,
 			);
+			if ( in_array( $case, array( 'linked', 'no-category' ), true ) ) {
+				$page['product_data']['tags'] = array( 'Woven' );
+			}
+			if ( 'partial' === $case ) {
+				$page['product_data']['categories'][] = 'Sale';
+			}
 			$state['ordered_pages'][] = $page;
 			file_put_contents( "$dir/$file", Static_Site_Importer_Woo_Plan::bind_document( $document, 'product', $state, $page ) );
 		}
@@ -133,8 +140,11 @@ foreach ( $cases as $case => $documents ) {
 		if ( 'different' === $case && '' !== $markup ) {
 			$failures[] = 'Conflicting gallery layouts must not supply a default.';
 		}
-		if ( in_array( $case, array( 'linked', 'no-category' ), true ) && str_contains( $second, 'wp:post-terms ' ) ) {
-			$failures[] = "$case should not gain extra links.";
+		if ( in_array( $case, array( 'linked', 'no-category' ), true ) && ( str_contains( $second, 'product_cat' ) || ! str_contains( $second, 'product_tag' ) ) ) {
+			$failures[] = "$case must keep tag links without adding a category.";
+		}
+		if ( 'partial' === $case && ! str_contains( $second, 'product_cat' ) ) {
+			$failures[] = 'One existing category link must not suppress other categories.';
 		}
 		if ( 'grid' === $case ) {
 			if ( ! str_contains( $markup, '"slug":"header"' ) || ! str_contains( $markup, '"slug":"footer"' ) ) {
