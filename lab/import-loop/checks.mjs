@@ -182,7 +182,8 @@ const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((
 // and fails every region and text run it pushes. A cell's pixel-level classes
 // are one finding, keyed by the first diverging region (the earliest y where
 // source and copy differ), with each class's failures kept as evidence
-// (asicontaexpert.ro, #3607). Element-identifying classes stay separate.
+// (a page whose early shift moves every later region, #3607).
+// Element-identifying classes stay separate.
 const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
 const divergenceY = (failure) => {
   const text = String(failure);
@@ -248,7 +249,8 @@ export const parityCellReports = (cell) => {
   // its reference scope has no cell for it at this width) is a measurement:
   // compare had no source observation to score the import against. That is
   // the capture's finding, owned by the compare client and counted under
-  // visual_parity's measurement (alephexperts.com, #3536).
+  // visual_parity's measurement (a blog whose reference lists posts it never
+  // froze, #3536).
   if (!classes.size && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
     return [{ stage: 'capture', check: 'capture_reference_unscoped', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'reference_unscoped', evidence: { route: cell.route, width: cell.width } }];
   }

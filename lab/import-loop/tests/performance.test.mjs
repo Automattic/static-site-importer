@@ -235,7 +235,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       },
     },
     {
-      // ellenbauer's `studio site create --from` import: only the retained final response.
+      // A by-hand `studio site create --from` import: only the retained final response.
       name: 'a real by-hand Studio final response',
       site: () => path.join(fixture, 'studio-site'),
       findings: [],

@@ -856,12 +856,12 @@ shape: Chromium/version, viewport/DPR, source path and stable selector, normaliz
 asset hash, intrinsic/rendered dimensions, transform matrix/origin, and nearest
 clipping bounds. Default static intake does not add this step or alter artifacts.
 
-Replay for mrfoxtalbot:
+Replay for one fixture:
 
 ```sh
 SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1 \
 node lab/bench/static-site-fixture-matrix.bench.mjs --run \
-  --fixture-ids mrfoxtalbot --fixture-root <fixtures> \
+  --fixture-ids <id> --fixture-root <fixtures> \
   --static-site-importer-path /Users/chubes/Developer/static-site-importer@feat-796-runtime-media-evidence
 ```
 

@@ -208,7 +208,7 @@ $local_overlay_without_diagnostics = Static_Site_Importer_Font_Materializer::pre
 $local_write_paths_without_diagnostics = array_column( $local_overlay_without_diagnostics['writes'] ?? array(), 'target_path' );
 $assert( ! is_wp_error( $local_overlay_without_diagnostics ) && in_array( 'functions.php', $local_write_paths_without_diagnostics, true ) && in_array( 'assets/js/font-readiness.js', $local_write_paths_without_diagnostics, true ) && ! in_array( 'assets/css/embedded-fonts.css', $local_write_paths_without_diagnostics, true ) && $request_count === count( $GLOBALS['ssi_webfont_requests'] ), 'an authoritative zero-face contract emits readiness while suppressing legacy Google requests' );
 
-// Producer-shaped Blocks Engine #1129 contract observed in Coffee Festival.
+// Producer-shaped Blocks Engine #1129 contract observed on a site with direct font files.
 $direct_font_url   = 'https://cdn.coffee-festival.example/assets/ObsidianDisplay.woff2';
 $direct_source     = array( 'url' => $direct_font_url, 'format' => 'font', 'expected_digest' => null, 'observed_digest' => null );
 $direct_import_id  = 'webfont-import-coffee-festival';

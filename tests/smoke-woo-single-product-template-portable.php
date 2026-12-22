@@ -5,7 +5,7 @@
  * search-replaces only the database), so the generated templates keep the
  * plan's asset tokens and attachment IDs, never this site's own URL.
  *
- * Regression for the yerbae.com import: `templates/single-product-*.html`
+ * Regression for a store import: `templates/single-product-*.html`
  * held the product page's resolved Media Library and theme URLs.
  */
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
