@@ -133,6 +133,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-site-plan-preparation.php',
 	'class-static-site-importer-rewrite-base-collision.php',
 	'class-static-site-importer-route-link-rewriter.php',
+	'class-static-site-importer-materialize-timings.php',
 	'class-static-site-importer-persistence-journal.php',
 	'class-static-site-importer-editorial-entity-materializer.php',
 	'class-static-site-importer-template-writer.php',

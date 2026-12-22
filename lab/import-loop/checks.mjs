@@ -781,6 +781,7 @@ async function measureImport(args, getClient, freezeReference) {
   if (time.time) {
     measuredCheck('import_wall');
     measuredCheck('compose_step');
+    if (time.time.run.step_timings.materialize.length) measuredCheck('materialize_step');
     if (time.time.page_compile) measuredCheck('page_compile');
     if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
   }

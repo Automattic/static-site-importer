@@ -140,7 +140,7 @@ test('page_weight reports plugin runtime bytes without charging them to the budg
 // run.json (step timings live only there).
 const GiB = 1024 ** 3;
 const step = (name, seconds, calls = 1) => ({ step: name, ms: seconds * 1000, calls });
-function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], receipt = true }) {
+function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], materialize, receipt = true }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-budget-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ids = Array.from({ length: pages }, (_, i) => (i ? `website/p${i}/index.html` : 'website/index.html'));
@@ -156,7 +156,7 @@ function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, com
     fs.mkdirSync(path.join(dir, '.studio-import'));
     fs.writeFileSync(path.join(dir, '.studio-import/receipt.log'), 'Importing...\n' + JSON.stringify({ schema: 'static-site-importer/import-cli-receipt/v1', status: 'completed', response: { success: true, artifact_run: { ...artifact_run, ...observations } } }) + '\n');
   }
-  fs.writeFileSync(path.join(run, 'run.json'), JSON.stringify({ schema: 'static-site-importer/direct-artifact-run/v1', payload: { state: 'completed', page_ids: ids, timings: artifact_run.phase_timings, step_timings: { compose, compile }, ...observations } }));
+  fs.writeFileSync(path.join(run, 'run.json'), JSON.stringify({ schema: 'static-site-importer/direct-artifact-run/v1', payload: { state: 'completed', page_ids: ids, timings: artifact_run.phase_timings, step_timings: { compose, compile, materialize }, ...observations } }));
   fs.writeFileSync(path.join(run, 'final-response.json'), JSON.stringify({ kind: 'final', payload: { response: { success: true, artifact_run } } }));
   return dir;
 }
@@ -206,6 +206,18 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.pages', measure: { value: 350_000, limit: QUALITY.compose_step_ms } },
       ],
       evidence: (by) => assert.equal(by.peak_memory.phase, 'materialize'),
+    },
+    {
+      name: 'an over-budget materialize step is the importer\'s finding',
+      site: () => importedSite(t, { pages: 87, phases: { ...fastPhases, materialize: 3325 }, pageMs: () => 9_000, peak: { max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, materialize: [step('materialize.theme_files', 12, 40), step('materialize.pages', 2900, 87), step('materialize.media_uploads', 300, 210)] }),
+      findings: [
+        { check: 'import_wall', owner_repo: 'static-site-importer', subject: 'import_wall', measure: { value: 3_493_000, limit: QUALITY.import_wall_ms } },
+        { check: 'materialize_step', owner_repo: 'static-site-importer', subject: 'materialize_step:materialize.pages', measure: { value: 2_900_000, limit: QUALITY.compose_step_ms } },
+      ],
+      evidence: (by) => {
+        assert.deepEqual(by.import_wall.slowest_steps.materialize.map((s) => s.step), ['materialize.pages', 'materialize.media_uploads', 'materialize.theme_files']);
+        assert.deepEqual(by.materialize_step, { step: 'materialize.pages', ms: 2_900_000, calls: 87, measure: { value: 2_900_000, limit: QUALITY.compose_step_ms } });
+      },
     },
     {
       name: 'a fast import is clean, read from a by-hand import with no receipt',

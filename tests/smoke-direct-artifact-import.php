@@ -110,6 +110,11 @@ class Static_Site_Importer_Theme_Generator {
 		if ( 'blocks-engine/wordpress-site-plan-view/v2' === ( $args['compiled_artifact_result']['schema'] ?? '' ) ) {
 			$args['compiled_artifact_result'] = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanView::materialize( $args['compiled_artifact_result'] );
 		}
+		// Outside a measured materialization (the prepare pass) this must record nothing.
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.pages' );
+		usleep( 2000 );
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.navigation' );
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.pages' );
 		if ( is_wp_error( $GLOBALS['ssi_direct_materialization_error'] ?? null ) ) {
 			return $GLOBALS['ssi_direct_materialization_error'];
 		}
@@ -595,7 +600,14 @@ $assert( 0 === ( $terminal_work['html_document_transform_count'] ?? -1 ) && 0 ==
 $assert( ! str_contains( (string) json_encode( $terminal['artifact_run'] ), $test_root ) && ! str_contains( (string) json_encode( array_diff_key( $terminal['artifact_run'], array( 'page_compile_ms' => true, 'page_compile_cpu_ms' => true ) ) ), 'website/index.html' ), 'public run evidence must remain bounded and path-free' );
 $assert( null === $frozen_workspace->read_raw( 'composed-result.json' ) && is_string( $frozen_workspace->read_raw( 'artifact.json' ) ) && is_string( $frozen_workspace->read_raw( 'shared-plan.json' ) ) && is_string( $frozen_workspace->read_raw( 'final-response.json' ) ), 'a quality-failed completed run retains composition inputs and its terminal response' );
 $completed_run = json_decode( (string) $frozen_workspace->read_raw( 'run.json' ), true );
-$assert( $timed_run['payload']['step_timings'] === ( $completed_run['payload']['step_timings'] ?? null ), 'compile and compose step timings must survive resume and terminal checkpoint pruning' );
+$completed_timings = $completed_run['payload']['step_timings'] ?? array();
+$materialize_steps = $completed_timings['materialize'] ?? array();
+unset( $completed_timings['materialize'] );
+$assert( ! isset( $timed_run['payload']['step_timings']['materialize'] ) && array( 'materialize.source_handoff' => 1, 'materialize.pages' => 2, 'materialize.navigation' => 1, 'materialize.result_checkpoint' => 1 ) === array_column( $materialize_steps, 'calls', 'step' ), 'run.json must record each materialize step once with its call count' );
+$materialize_ms = 1000 * ( $completed_run['payload']['timings']['materialize_seconds'] ?? 0 );
+$step_ms        = array_sum( array_column( $materialize_steps, 'ms' ) );
+$assert( min( array_column( $materialize_steps, 'ms' ) ) >= 0 && $step_ms >= 2 && $step_ms <= $materialize_ms + 1 && $step_ms > 0.9 * $materialize_ms, 'materialize step totals must account for materialize_seconds without double-counting' );
+$assert( $timed_run['payload']['step_timings'] === $completed_timings, 'compile and compose step timings must survive resume and terminal checkpoint pruning' );
 $page_ms = $completed_run['payload']['page_compile_ms'] ?? array();
 $peaks = $completed_run['payload']['peak_memory_bytes'] ?? array();
 $assert( 3 === count( $page_ms ) && ! array_diff( $timed_run['payload']['page_ids'], array_keys( $page_ms ) ) && min( $page_ms ) > 0 && max( $page_ms ) < 60000 && $page_ms === $timed_run['payload']['page_compile_ms'], 'run must retain plausible wall times for every compiled page across resume and pruning' );
