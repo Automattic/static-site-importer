@@ -246,13 +246,18 @@ foreach ( array(
 	$assert( $expected === $identity['slug'], 'unicode-punctuation-slug: ' . $name, $identity['slug'] );
 }
 
-// A capture's recorded title is trimmed only to the one segment the entry title repeats.
+// A capture's recorded title is trimmed only to the one segment the entry title
+// repeats. One that only repeats the entry title is no separate evidence.
 foreach ( array(
 	array( 'Café Lumen · Lakeside rooms', 'Café Lumen · Rooms by the lake', 'Café Lumen' ),
 	array( 'Lakeside rooms | Café Lumen', 'Café Lumen - Rooms by the lake', 'Café Lumen' ),
 	array( 'Café Lumen', 'Café Lumen · Rooms by the lake', 'Café Lumen' ),
 	array( 'Café Lumen · Lakeside rooms', 'Welcome', 'Café Lumen · Lakeside rooms' ),
-	array( 'Café Lumen · Lakeside rooms', 'Café Lumen · Lakeside rooms', 'Café Lumen · Lakeside rooms' ),
+	array( 'Café Lumen · Lakeside rooms', 'Café Lumen | Lakeside rooms', 'Café Lumen · Lakeside rooms' ),
+	array( 'Café Lumen · Lakeside rooms', 'Café Lumen · Lakeside rooms', '' ),
+	array( 'Juniper & Vale | Garden design', "\n  Juniper &amp; Vale |\n  Garden&nbsp;design ", '' ),
+	array( 'Welcome', 'Welcome', '' ),
+	array( 'Welcome', '', 'Welcome' ),
 ) as list( $recorded, $document, $expected ) ) {
 	$actual = Static_Site_Importer_Site_Identity::site_title_from_capture_title( $recorded, '<title>' . $document . '</title>' );
 	$assert( $expected === $actual, 'capture-title-brand: ' . $recorded . ' / ' . $document, $actual );
