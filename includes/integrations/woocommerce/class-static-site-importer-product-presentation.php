@@ -53,7 +53,7 @@ final class Static_Site_Importer_Product_Presentation {
 		// Pass the frame height through Woo's wrappers for percentage-sized
 		// photos. Leave the image's own sizing and cropping to the theme.
 		$path  = ' > .woocommerce-product-gallery > .woocommerce-product-gallery__wrapper > .woocommerce-product-gallery__image:only-child > a';
-		$scope = '.' . $overlay['className'] . ':has(' . $path . ' > img.wp-post-image)';
+		$scope = '.' . $overlay['className'] . ':has(' . $path . ' > img.wp-post-image.ssi-frame-height)';
 		$chain = ':is(.woocommerce-product-gallery,.woocommerce-product-gallery__wrapper,.woocommerce-product-gallery__image,.woocommerce-product-gallery__image > a)';
 
 		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}';

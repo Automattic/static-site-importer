@@ -19,6 +19,11 @@ test('a single Woo photo respects its frame without resizing other gallery conte
     Static_Site_Importer_Product_Field_Blocks::bind_document($source, array('image' => 'photo.jpg'), $overlays);
     echo json_encode(Static_Site_Importer_Product_Presentation::validate_overlay($overlays[0]));
   `]));
+  const script = execFileSync('php', ['-r', `
+    define('ABSPATH', getcwd() . '/');
+    require 'includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
+    echo Static_Site_Importer_Product_Grid_Runtime::gallery_height_script();
+  `], { encoding: 'utf8' });
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -36,8 +41,12 @@ test('a single Woo photo respects its frame without resizing other gallery conte
         .woocommerce div.product div.images img { display:block; width:100%; height:auto }
         .woocommerce .wp-block-woocommerce-product-image-gallery { position:relative; max-width:512px }
       }
+      @media (max-width:500px) { .frame img { height:auto } }
       .crop, .padded { width:300px; overflow:hidden }
       .crop { height:200px }
+      .center { display:flex; align-items:center; width:300px; height:600px }
+      .center img { width:100%; height:auto }
+      .zoom .woocommerce-product-gallery__image { overflow:hidden }
       .padded { height:0; padding-bottom:75%; position:relative }
       .padded img { position:absolute; inset:0; object-fit:cover; height:100% }
       /* Also exercise the plain Woo rule when it wins the cascade. */
@@ -54,7 +63,18 @@ test('a single Woo photo respects its frame without resizing other gallery conte
         <div class="padded">${gallery(slide)}</div>
         <div class="padded" style="height:auto">${gallery(slide)}</div>
       </div>
+      <div class="center">${gallery(slide)}</div>
+      <div class="crop zoom" style="overflow:visible">${gallery(slide)}</div>
     </div></main>`);
+    await page.addScriptTag({ content: script });
+    const positions = await page.evaluate(() => {
+      const center = document.querySelector('.center');
+      return [
+        center.querySelector('.wp-post-image').getBoundingClientRect().top - center.getBoundingClientRect().top,
+        document.querySelector('.zoom .woocommerce-product-gallery__image').offsetHeight,
+      ];
+    });
+    assert.deepEqual(positions, [150, 300]);
     const sizes = await page.locator('.wp-post-image').evaluateAll(images =>
       images.map(image => [image.offsetWidth, image.offsetHeight, getComputedStyle(image).objectFit]));
     assert.deepEqual(sizes, [
@@ -63,8 +83,14 @@ test('a single Woo photo respects its frame without resizing other gallery conte
       [300, 300, 'fill'],
       [300, 300, 'cover'],
       [300, 300, 'cover'],
+      [300, 300, 'fill'],
+      [300, 300, 'fill'],
     ]);
     assert.equal(await page.locator('.zoomImg').first().evaluate(image => image.offsetHeight), 900);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForFunction(() => document.querySelector('.frame .woocommerce-product-gallery__image').offsetHeight === 302);
+    await page.setViewportSize({ width: 768, height: 800 });
+    await page.waitForFunction(() => document.querySelector('.frame .wp-post-image').offsetHeight === 226);
   } finally {
     await browser.close();
   }
