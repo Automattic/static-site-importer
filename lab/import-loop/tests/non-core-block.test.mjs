@@ -38,3 +38,17 @@ test('other generated blocks are non_core_block blockers; raw companion slugs ar
   const found = nonCoreBlockFindings([{ name: 'ssi-site/accessible-link', valid: true, depth: 1, parent: -1 }, { name: 'custom/raw', valid: true, depth: 1, parent: -1 }], new Set(['raw']));
   assert.deepEqual(found.map((f) => [f.check, f.subject, f.evidence.count]), [['non_core_block', 'accessible-link', 1]]);
 });
+
+test('a collection filter and the parts inside it are advisory; a part outside one still blocks', () => {
+  const hash = 'a'.repeat(64);
+  const part = (slug, parent) => ({ name: `ssi-site/${slug}-${hash}`, valid: true, depth: parent + 1, parent });
+  const filter = [part('collection-filter', -1), { name: 'core/group', valid: true, depth: 1, parent: 0 }, part('collection-filter-choice', 1), part('collection-filter-choice', 1), part('collection-filter-empty', 0)];
+  const found = nonCoreBlockFindings(filter);
+  assert.deepEqual(found.map((f) => [f.check, f.subject]), [['non_core_block_no_core_equivalent', 'collection-filter']]);
+  assert.equal(severityOf(found[0].check), 'advisory');
+  assert.deepEqual(found[0].evidence, { count: 4, of: 5, parts: { 'collection-filter': 1, 'collection-filter-choice': 2, 'collection-filter-empty': 1 } });
+
+  const stray = nonCoreBlockFindings([...filter, part('collection-filter-choice', -1)]);
+  const blocker = stray.find((f) => f.check === 'non_core_block');
+  assert.deepEqual([blocker.subject, blocker.evidence.count], ['collection-filter-choice', 1]);
+});
