@@ -105,6 +105,11 @@ export const JETPACK_FRONT_CSS = `
 }
 .contact-form__input-error { margin: 0; opacity: 0; max-height: 0; overflow: hidden; display: flex; }
 .contact-form__error { display: none; }
+@media only screen and (max-width: 480px) {
+	.wp-block-jetpack-contact-form .grunion-field-wrap { flex-basis: 100%; max-width: none; }
+	.wp-block-jetpack-contact-form :is(.wp-block-button, .wp-block-jetpack-button) { flex-basis: 100%; }
+	.wp-block-jetpack-contact-form :is(.wp-block-button, .wp-block-jetpack-button) .wp-block-button__link { width: 100%; }
+}
 `;
 
 // contact-form/css/jetpack-forms-layout.scss: the block stylesheet block.json
@@ -239,6 +244,10 @@ export const JETPACK_EDITOR_CSS = `
 .jetpack-field-dropdown__icon {
 	width: 0.8em; height: 0.8em; position: relative; display: flex; align-items: center; justify-content: center;
 	box-sizing: border-box; border: 2px solid transparent; overflow: visible; margin-right: 4px; color: inherit; font-size: inherit;
+}
+@media (max-width: 480px) {
+	.wp-block-jetpack-contact-form :is(.jetpack-contact-form, [class*="wp-block-jetpack-field-option"]) .wp-block.wp-block-jetpack-button { flex-basis: 100%; }
+	.wp-block-jetpack-contact-form :is(.jetpack-contact-form, [class*="wp-block-jetpack-field-option"]) .wp-block.wp-block-jetpack-button .wp-block-button__link { width: 100%; }
 }
 `;
 

@@ -36,6 +36,8 @@ namespace {
 	// The checkbox is as large as Jetpack's editor forces its own to be (`1em`).
 	$consent  = '.fields label{display:block;margin-bottom:4px}.fields input[type="email"]{box-sizing:border-box;width:100%;height:40px;padding:8px;border:1px solid #777}'
 		. '.fields input[type="checkbox"]{width:16px;height:16px;margin:0 5px 0 0;padding:0}';
+	$wrapping_row = '*,::before,::after{box-sizing:border-box}.signup{display:flex;flex-wrap:wrap}.group{flex:1 0 100%;margin-bottom:16px}.group input{width:100%;padding:12px;border:1px solid #777}'
+		. '.send{display:flex;align-items:center;justify-content:center;padding:12px;border:0;background:#246;color:#fff}';
 	$cases    = array(
 		'full_width_submit' => array(
 			'*,::before,::after{box-sizing:border-box}.send{width:100%;padding:5px 10px!important}',
@@ -289,6 +291,35 @@ namespace {
 				. '<select class="field half" name="topic" aria-label="Topic"><option>One</option><option>Two</option></select><input class="field half" name="phone" type="tel" placeholder="Phone">'
 				. '<textarea class="field area full" name="message" placeholder="Message"></textarea>'
 				. '<input class="send" type="submit" value="Send"></form>',
+		),
+		// The form is a wrapping flex row whose submit is a direct item. Jetpack
+		// gives every form button a full-row basis on phones: a submit with no
+		// authored width keeps its caption width there, and so does a fixed one.
+		'wrapping_row_submit' => array(
+			$wrapping_row,
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_fixed_submit' => array(
+			$wrapping_row . '.send{width:180px}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		// The submits the source does stretch stay full width: by width, by
+		// basis, by growth, and only on phones.
+		'wrapping_row_full_submit' => array(
+			$wrapping_row . '.send{width:100%}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_basis_submit' => array(
+			$wrapping_row . '.send{flex:0 0 100%}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_growing_submit' => array(
+			$wrapping_row . '.send{flex-grow:1}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
+		),
+		'wrapping_row_phone_full_submit' => array(
+			$wrapping_row . '@media (max-width:480px){.send{width:100%}}',
+			'<form class="signup"><div class="group"><input name="email" type="email" placeholder="Your email"></div><button class="send" type="submit">Subscribe</button></form>',
 		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider

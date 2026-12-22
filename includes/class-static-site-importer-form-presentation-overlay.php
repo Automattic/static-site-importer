@@ -1764,8 +1764,11 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$is_submit   = (bool) array_filter( $destinations, static fn( array $destination ): bool => str_contains( $destination['selector'], 'wp-block-button__link' ) || str_ends_with( $destination['selector'], ' .rich-text' ) );
 		// The provider adds a flex item around the source button. Its percentage
 		// width must resolve against a full row, not a shrink-to-fit label box.
-		if ( ! $state && isset( $styles['width'] ) && ( '100%' === $styles['width'] || null !== $condition ) ) {
-			$basis = '100%' === $styles['width'] ? '100%' : 'auto';
+		// Any other width, or none, restates the initial basis: the provider may
+		// give its buttons a full-row basis on phones. An authored flex fact
+		// follows on the same wrapper and wins.
+		if ( ! $state && ( null === $condition || isset( $styles['width'] ) ) ) {
+			$basis = '100%' === ( $styles['width'] ?? null ) ? '100%' : 'auto';
 			foreach ( $destinations as $destination ) {
 				$suffix = ' > .wp-block-button__link';
 				if ( str_ends_with( $destination['selector'], $suffix ) ) {
