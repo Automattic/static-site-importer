@@ -51,6 +51,14 @@ foreach ( array( '4.25', '6.50' ) as $price ) {
 	$assert( 'From ' . $html . ' &amp; up' === apply_filters( 'woocommerce_get_price_html', $html, $product ), 'Affixes surround the live price without replacing sale markup' );
 	$assert( $html === apply_filters( 'woocommerce_get_price_html', $html, new WC_Product( array() ) ), 'An unbound price is unchanged' );
 }
+// A source showing whole amounts without decimals keeps showing them so.
+$whole = $validate( array( 'price_presentation' => array( 'prefix' => 'From ', 'suffix' => '', 'decimals' => 0 ) ) );
+$assert( array( 'prefix' => 'From ', 'suffix' => '', 'decimals' => 0 ) === $whole['price_presentation'], 'The manifest keeps the whole-amount fact' );
+$whole_product = new WC_Product( $whole['price_presentation'] );
+$amount = static fn( string $figure ): string => '<span class="amount" data-price="' . $figure . '"><bdi><span>&#36;</span>' . $figure . '</bdi></span>';
+$assert( 'From ' . str_replace( '1,150.00</bdi>', '1,150</bdi>', $amount( '1,150.00' ) ) === apply_filters( 'woocommerce_get_price_html', $amount( '1,150.00' ), $whole_product ), 'A whole live price drops its zero decimals, in text only' );
+$assert( 'From ' . $amount( '12.50' ) === apply_filters( 'woocommerce_get_price_html', $amount( '12.50' ), $whole_product ), 'A fractional live price keeps its decimals' );
+$assert( ! isset( $row['price_presentation']['decimals'] ), 'Decimals are only dropped on source evidence' );
 $product->price = '';
 $assert( 'Request a quote' === apply_filters( 'woocommerce_get_price_html', 'Request a quote', $product ), 'Affixes do not decorate an unpriced product' );
 
