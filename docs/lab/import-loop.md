@@ -1002,7 +1002,12 @@ medians for CPU and wall time. Replay lists `page_bytes_max_route`,
 `page_requests_max_route` and `import_cpu_ms_per_page` among a site's
 `regressions` when the head worsens them past their noise floor
 (`METRIC_NOISE` in `corpus-metrics.mjs`; 10% for CPU). The corpus gate
-rechecks them as it rechecks cells. If either side lacks CPU telemetry, the
+rechecks them as it rechecks cells. CPU time for one input still varies with
+the machine's load, so a CPU regression that repeats is settled by `recheckCpu`:
+it compiles the replay's kept import artifact with trunk and with the head in
+alternating pairs (`compile-cpu.mjs`) and fails the head only when its
+fastest compile exceeds trunk's by more than the limit. Importer heads, and replays that keep no artifact (the
+loop's own confirm), use the plain recheck. If either side lacks CPU telemetry, the
 speed comparison is unmeasured. Refresh older baselines through `record`
 using a CPU-capable importer and PHP runtime. The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
