@@ -62,6 +62,7 @@ export function assertClientBrowser(run, parity, log) {
 // The standalone capture steps still supply a binary name via npx's PATH.
 if (isEntry(import.meta.url)) {
   const [executable, ...args] = process.argv.slice(2);
+  const candidateRoutes = args[0] === '--candidate-routes' ? args.splice(0, 2)[1] : null;
   let entry;
   try {
     const binary = path.isAbsolute(executable) ? executable : process.env.PATH.split(path.delimiter).map((dir) => path.join(dir, executable)).find((file) => fs.existsSync(file));
@@ -79,7 +80,11 @@ if (isEntry(import.meta.url)) {
   const command = args[0] === '--scoped-compare'
     ? [fileURLToPath(new URL('./bisect-compare.mjs', import.meta.url)), entry, ...args.slice(1)]
     : [entry, ...args];
-  const run = spawnSync(process.execPath, command, { stdio: 'inherit' });
+  const run = candidateRoutes
+    ? spawnSync(process.execPath, ['--import', new URL('./candidate-routes.mjs', import.meta.url).href, ...command], {
+      stdio: 'inherit', env: { ...process.env, IMPORT_LOOP_CANDIDATE_ROUTES: candidateRoutes, IMPORT_LOOP_CLIENT_ENTRY: entry },
+    })
+    : spawnSync(process.execPath, command, { stdio: 'inherit' });
   if (run.error) throw run.error;
   process.exitCode = run.status ?? 2;
 }
