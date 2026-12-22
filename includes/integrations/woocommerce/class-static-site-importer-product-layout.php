@@ -12,10 +12,10 @@ final class Static_Site_Importer_Product_Layout {
 	public static function without_trail( string $markup ): string {
 		return preg_replace_callback(
 			'/<!-- wp:breadcrumbs (\{.*?\}) \/-->/s',
-			static function ( $match ) {
-				$attrs = json_decode( $match[1], true );
+			static function ( $matches ) {
+				$attrs = json_decode( $matches[1], true );
 				if ( empty( $attrs['metadata']['blocksEngineCommerceBreadcrumb'] ) ) {
-					return $match[0];
+					return $matches[0];
 				}
 				unset( $attrs['metadata']['blocksEngineBreadcrumbTrail'] );
 				return get_comment_delimited_block_content( 'core/breadcrumbs', $attrs, '' );
@@ -97,8 +97,8 @@ final class Static_Site_Importer_Product_Layout {
 			if ( ! preg_match( '/^ssi-product-[a-f0-9]{12}$/D', $class ) ) {
 				return null;
 			}
-			$reset = method_exists( Static_Site_Importer_Product_Presentation::class, 'gallery_width_reset' ) ? Static_Site_Importer_Product_Presentation::gallery_width_reset() : array();
-			if ( $class !== ( $reset['className'] ?? '' ) ) {
+			$reset = Static_Site_Importer_Product_Presentation::gallery_width_reset();
+			if ( $reset['className'] !== $class ) {
 				unset( $gallery['attrs']['className'] );
 			}
 		}
@@ -112,7 +112,7 @@ final class Static_Site_Importer_Product_Layout {
 				continue;
 			}
 			$children = $block['innerBlocks'];
-			$first = $children[0] ?? array();
+			$first    = $children[0] ?? array();
 			if ( 'core/group' === ( $first['blockName'] ?? '' ) && 1 === count( $first['innerBlocks'] ) ) {
 				$first = $first['innerBlocks'][0];
 			}

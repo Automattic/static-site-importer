@@ -108,10 +108,8 @@ foreach ( array( 'direct-style' => 'grid', 'wrapped-style' => 'wrapped' ) as $ca
 		$cases[ $source ]
 	);
 }
-if ( method_exists( Static_Site_Importer_Product_Presentation::class, 'gallery_width_reset' ) ) {
-	$reset          = Static_Site_Importer_Product_Presentation::gallery_width_reset()['className'];
-	$cases['reset'] = preg_replace( '/ssi-product-[a-f0-9]{12}/', $reset, $cases['wrapped'] );
-}
+$reset          = Static_Site_Importer_Product_Presentation::gallery_width_reset()['className'];
+$cases['reset'] = preg_replace( '/ssi-product-[a-f0-9]{12}/', $reset, $cases['wrapped'] );
 foreach ( $cases as $case => $documents ) {
 	$dir   = sys_get_temp_dir() . '/ssi-layout-' . bin2hex( random_bytes( 8 ) );
 	$state = array( 'theme_dir' => $dir );
