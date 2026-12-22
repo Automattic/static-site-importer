@@ -60,19 +60,21 @@ function pruneParityCapture(capture) {
 // Bulky, reconstructable gate outputs under one pass directory: each check's
 // source tree and every parity-capture, at any depth (never inside a site).
 // Symlinks are not followed: a linked capture is not this pass's to prune.
+export function gateOutputs(dir) {
+  return dirs(dir).flatMap((child) => {
+    const name = path.basename(child);
+    if (name === 'parity-capture' || (name === 'source' && /-checks-/.test(path.basename(dir)))) return [child];
+    return fs.existsSync(path.join(child, 'wp-config.php')) ? [] : gateOutputs(child);
+  });
+}
+
 export function pruneGateOutputs(dir) {
-  let pruned = 0;
-  const walk = (d) => {
-    for (const child of dirs(d)) {
-      const name = path.basename(child);
-      if (name === 'parity-capture') { pruneParityCapture(child); pruned++; continue; }
-      if (name === 'source' && /-checks-/.test(path.basename(d))) { fs.rmSync(child, { recursive: true, force: true }); pruned++; continue; }
-      if (fs.existsSync(path.join(child, 'wp-config.php'))) continue;
-      walk(child);
-    }
-  };
-  walk(dir);
-  return pruned;
+  const outputs = gateOutputs(dir);
+  for (const output of outputs) {
+    if (path.basename(output) === 'parity-capture') pruneParityCapture(output);
+    else fs.rmSync(output, { recursive: true, force: true });
+  }
+  return outputs.length;
 }
 
 export function retain(runs, slug, keep) {
