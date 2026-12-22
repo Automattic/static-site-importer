@@ -419,7 +419,7 @@ class Static_Site_Importer_Form_Seeder {
 		// label paint, input sizing and the textarea rows policy.
 		$presentation_form                       = $state->form;
 		$presentation_form['layout_graph']       = '' === $slot_hook ? Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null ) : Static_Site_Importer_Form_Presentation::slot_item_layout_graph( $state->form['layout_graph'], $slot, ' .' . $slot_hook );
-		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_submit_item_placement( $state->form );
+		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_control_item_placement( $state->form, $state->presentation_descriptors );
 		$state->presentation_descriptors         = array_intersect_key( $state->presentation_descriptors, $state->field_blocks );
 		$field_box_labels                        = array();
 		$checkbox_layouts                        = Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form );

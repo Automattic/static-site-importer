@@ -273,6 +273,23 @@ namespace {
 				. '.field{background-color:#fff;color:#111;border-radius:8px;padding-top:14px;padding-bottom:14px}.send{background-color:#0152db;border-radius:8px;width:100%;padding-top:15px;padding-bottom:15px}',
 			'<form><input class="input field" name="name" placeholder="Name"><textarea class="input field" name="message" placeholder="Message" rows="3"></textarea><input class="button send" type="submit" value="Send"></form>',
 		),
+		// The controls themselves are the items of the form's grid: bare inputs,
+		// a select, a phone and a textarea span its tracks through their own
+		// placement rules, and the submit is centred in a full row. On phones
+		// the form is a flex column. Each provider field wrapper stands where
+		// its control stood, so it takes the control's placement.
+		'grid_item_controls' => array(
+			'*,::before,::after{box-sizing:border-box}.form{display:grid;grid-template-columns:auto auto auto auto;gap:10px}'
+				. '.field{display:block;width:100%;height:48px;padding:8px 12px;border:1px solid #777}.area{height:100px}'
+				. '.half{grid-area:span 1 / span 2 / span 1 / span 2}.full{grid-area:span 1 / span 4 / span 1 / span 4}'
+				. '.send{grid-column:1 / 5;place-self:center;padding:10px 20px;border:0;background:#222;color:#fff}'
+				. '@media (max-width:767px){.form{display:flex;flex-direction:column}.half,.full{grid-area:span 1 / span 1 / span 1 / span 1}}',
+			'<form class="form"><input class="field half" name="first" placeholder="First"><input class="field half" name="last" placeholder="Last">'
+				. '<input class="field full" name="email" type="email" placeholder="Email">'
+				. '<select class="field half" name="topic" aria-label="Topic"><option>One</option><option>Two</option></select><input class="field half" name="phone" type="tel" placeholder="Phone">'
+				. '<textarea class="field area full" name="message" placeholder="Message"></textarea>'
+				. '<input class="send" type="submit" value="Send"></form>',
+		),
 		// A form narrower than its parent keeps that width through its own box
 		// facts (width with auto margins), with or without the provider
 		// wrappers between it and the parent.

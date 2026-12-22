@@ -10,7 +10,7 @@ defined( 'ABSPATH' ) || exit;
 final class Static_Site_Importer_Jetpack_Form_Descriptor {
 
 	/** A wrapped control's placement in its source container, which its field wrapper takes. */
-	private const FIELD_WRAPPER_ITEM_PROPERTIES = array( 'align_self', 'justify_self', 'order', 'flex', 'flex_basis', 'flex_grow' );
+	private const FIELD_WRAPPER_ITEM_PROPERTIES = array( 'align_self', 'justify_self', 'order', 'flex', 'flex_basis', 'flex_grow', 'grid_column', 'grid_row', 'grid_area' );
 
 	/**
 	 * Editor `::placeholder` resets: Jetpack's editor placeholder styles yield to
@@ -110,6 +110,22 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		);
 	}
 
+	/**
+	 * The provider field wrapper, the item of the source container.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function field_wrapper_item_destination( string $scope, int $index ): array {
+		return array(
+			'part'       => 'field_wrapper_item',
+			'role'       => 'control',
+			// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
+			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
+			'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
+			'resets'     => array( 'width' => 'auto' ),
+		);
+	}
+
 	/** The declared part of a non-phone control's own (inner) destination. */
 	private static function control_part( string $type ): string {
 		return match ( $type ) {
@@ -136,7 +152,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		if ( '' !== $control_class ) {
 			if ( in_array( $type, array( 'phone', 'tel' ), true ) ) {
 				$phone_destinations = self::phone_presentation_destinations( $scope, $index );
-				$destinations       = $phone_destinations;
+				$destinations       = array_merge( $phone_destinations, array( self::field_wrapper_item_destination( $scope, $index ) ) );
 			} else {
 				$properties   = array_keys( $core_button ? Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() : Static_Site_Importer_Form_Presentation_Overlay::presentation_property_keys() );
 				$inner_suffix = $core_button ? ' > .wp-block-button__link' : ( 'select' === $type ? ' select' : '' );
@@ -262,20 +278,13 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				// `flex: 1 1 100%` and `width: 100%`, and pushes its siblings to
 				// the row's end. An auto width fills a block or grid line as that
 				// percentage did, and sizes a flex item to its control.
-				$field_wrapper = 'control' === $destination['part'] && '' === $inner_suffix;
+				$field_wrapper = in_array( $destination['part'], array( 'control', 'select_control' ), true );
 				if ( $field_wrapper ) {
 					$destination['properties'] = array_values( array_diff( $properties, self::FIELD_WRAPPER_ITEM_PROPERTIES ) );
 				}
 				$destinations[] = $destination;
 				if ( $field_wrapper ) {
-					$destinations[] = array(
-						'part'       => 'field_wrapper_item',
-						'role'       => 'control',
-						// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
-						'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
-						'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
-						'resets'     => array( 'width' => 'auto' ),
-					);
+					$destinations[] = self::field_wrapper_item_destination( $scope, $index );
 				}
 				if ( $core_button && $has_caption ) {
 					// The caption span keeps its source classes, so a source rule
