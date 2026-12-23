@@ -403,6 +403,7 @@
           "tests/smoke-source-normalizer.php",
           "tests/smoke-submit-caption-color.php",
           "tests/smoke-form-label-gap.php",
+          "tests/smoke-form-label-links.php",
           "tests/smoke-form-hidden-grid-item.php",
           "tests/smoke-synced-pattern-materializer.php",
           "tests/smoke-tec-event-seeder.php",

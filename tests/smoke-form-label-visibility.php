@@ -3,8 +3,9 @@
  * A field label the source keeps in the layout but hides with
  * `height:0;visibility:hidden` stays unpainted on the front end, with the
  * required marker inside it, while the editor keeps it visible for editing.
+ * A label the source mutes with `opacity` stays muted there the same way.
  *
- * The producer reports the label's and marker's resolved `visibility` in the
+ * The producer reports the label's and marker's resolved paint in the
  * presentation graph (Blocks Engine FormPresentationGraphBuilder). An engine
  * that predates that fact gets it stated here, as the producer reports it.
  *
@@ -46,6 +47,17 @@ $seed = static function ( string $marker_visibility = '' ): array {
 		}
 	}
 	unset( $control );
+	$muted = &$validated['forms'][0]['presentation_graph']['controls'][0]['label'];
+
+	$muted['styles']['opacity'] = '.8';
+	$muted['provenance'][]      = array(
+		'source_path'   => 'inline-style',
+		'source_sha256' => str_repeat( 'a', 64 ),
+		'selector'      => '.field-label',
+		'condition'     => null,
+		'properties'    => array( 'opacity' ),
+	);
+	unset( $muted );
 	return array( $validated, Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0] );
 };
 
@@ -65,6 +77,8 @@ $checks = array(
 	'visible label stays painted'              => ! $rule( $front, '/' . preg_quote( $label( 0 ), '/' ) . '[^{]*\{[^}]*visibility:/' ),
 	'marker inherits its label visibility'     => ! $rule( $front, '/' . preg_quote( $label( 1 ), '/' ) . ' > \.grunion-label-required\{[^}]*visibility:/' ),
 	'editor keeps the hidden label editable'   => '' !== $editor && ! str_contains( $editor, 'visibility:' ),
+	'muted label keeps its opacity'            => $rule( $front, '/' . preg_quote( $label( 0 ), '/' ) . '\{[^}]*opacity:\.8/' ),
+	'editor shows the muted label in full'     => ! $rule( $editor, '/' . preg_quote( $label( 0 ), '/' ) . '[^{]*\{[^}]*opacity:/' ),
 	'no provider structure mismatch for label' => ! str_contains( (string) wp_json_encode( $row ), 'provider_structure_mismatch' ),
 );
 

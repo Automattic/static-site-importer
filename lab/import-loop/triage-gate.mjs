@@ -163,6 +163,11 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // acceptance compares it with itself and cannot pass. That verdict needs
         // no re-import, which costs every Cook about a quarter hour.
         `if git diff --quiet ${quote(bases[item.repo])} "$candidate" -- ${repo.candidate.paths.map(quote).join(' ')}; then echo "import-loop-gate: the candidate ships trunk ${bases[item.repo].slice(0, 8)} unchanged; its acceptance is this pass's evaluation of trunk, which still has the finding"; phase trunk_unchanged; exit 1; fi`,
+        // Cook starts from the branch as it is now, often some commits past the
+        // pass's trunk. A tree that is only that branch holds no fix to accept, so
+        // the repro check of an advanced base skips the same re-import and checks.
+        // A PR head is not on the branch and is still measured.
+        ...(repo.branch ? [`if [ "\${#parents[@]}" -eq 2 ] && git diff --quiet HEAD "$candidate" && git merge-base --is-ancestor HEAD ${quote(`refs/remotes/origin/${repo.branch}`)} 2>/dev/null; then echo "import-loop-gate: the candidate is ${repo.branch} at $(git rev-parse --short=8 HEAD) with no change of its own, so there is no fix to accept; not measured: this pass found the finding on ${bases[item.repo].slice(0, 8)}"; phase no_candidate_change; exit 1; fi`] : []),
         `bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')} || exit 1; phase merge_onto_base`,
         client
           ? `url=$(SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/client-candidate.sh" "$scratch/merged" ${quote(result.url)} "$IMPORT_LOOP_CAPTURE" "$scratch/capture" "$IMPORT_LOOP_TRANSFORMER/php-transformer" "$site") || exit 1; url=$(tail -n1 <<<"$url"); phase capture_reimport`
