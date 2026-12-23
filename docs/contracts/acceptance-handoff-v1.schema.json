@@ -290,6 +290,9 @@
             "number",
             "null"
           ]
+        },
+        "titleCovered": {
+          "type": "boolean"
         }
       }
     }
