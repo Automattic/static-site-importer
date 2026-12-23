@@ -23,13 +23,13 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
-import { servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
+import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent', 'source_fixed_viewport']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -722,6 +722,7 @@ async function measureImport(args, getClient, freezeReference) {
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
   let sourceRoutes = new Map();
+  let viewports = new Map();
   // Block slugs the import report names as raw HTML: the editor check leaves
   // them to that finding, whether or not the scope reports it.
   const rawSlugs = new Set();
@@ -737,6 +738,7 @@ async function measureImport(args, getClient, freezeReference) {
     // supply a snapshot of the materialized posts. Both evaluation and
     // acceptance use this mapping to fetch the actual imported routes.
     sourceRoutes = importedSourceRoutes([], {}, receipt);
+    viewports = fixedViewports(receipt, path.join(captureRoot, 'website'));
     // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
     // captured route's page title and slug, and Media Library ownership of
     // page images, read from the WordPress the import wrote.
@@ -802,9 +804,14 @@ async function measureImport(args, getClient, freezeReference) {
   // compare visits. The map stays in the findings: the capture route's 404 is
   // recorded even though the page is measured.
   const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], routes, importedRoutes) : {};
-  if (Object.keys(compareRoutes).length) {
+  const servedLayouts = path.resolve(args.out, 'served-layouts.json');
+  fs.rmSync(servedLayouts, { force: true });
+  if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size)) {
     const routesFile = path.resolve(args.out, 'compare-routes.json');
-    fs.writeFileSync(routesFile, JSON.stringify(compareRoutes));
+    fs.writeFileSync(routesFile, JSON.stringify({
+      routes: compareRoutes, source: args.url, record: servedLayouts,
+      viewports: Object.fromEntries([...viewports].map(([route, viewport]) => [new URL(route, args['wp-url']).href, viewport])),
+    }));
     compareCommand = withCandidateRoutes(compareCommand, routesFile);
   }
   timings.setup = Date.now() - mark; mark = Date.now();
@@ -847,6 +854,18 @@ async function measureImport(args, getClient, freezeReference) {
   for (const cell of visual) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;
     for (const partial of parityCellReports(cell)) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width });
+  }
+  // Phone cells compared with the source's fixed-width viewport
+  // (candidate-routes.mjs): the viewport itself is one advisory, with the
+  // layout visitors are served. Everything else at that width was still scored.
+  const layouts = fs.existsSync(servedLayouts) ? JSON.parse(fs.readFileSync(servedLayouts, 'utf8')) : [];
+  for (const cell of visual) {
+    const layout = layouts.find(({ asked, width }) => width === cell.width && asked === new URL(cell.route, args['wp-url']).href);
+    if (layout) report({
+      stage: 'materialization', check: 'source_fixed_viewport', measurement: 'visual_parity', owner_repo: 'static-site-importer', subject: 'fixed_viewport',
+      evidence: { source_viewport: viewports.get(cell.route).content, served_layout_width: layout.layout_width, served_scroll_width: layout.scroll_width },
+      route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width,
+    });
   }
   // Performance (performance.mjs): each route's page weight against its
   // captured source page, and the import against the hosted importer's budgets.
