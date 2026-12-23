@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decide, TOOLS_LANE } from '../decide.mjs';
 import { checkWrong, cookHistory, designScope, rerouteCause, rerouteOf, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE } from '../lib.mjs';
-import { designChoices, issueEffects } from '../triage-issues.mjs';
+import { cookChoices, designChoices, issueEffects } from '../triage-issues.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
@@ -92,8 +92,15 @@ test('check-wrong files a tools issue linking the original, and a tools fix link
   assert.equal(lifted.reopened, true);
 });
 
-test('the design prompt offers check-wrong next to accept', () => {
-  const prompt = designChoices(repos, 'blocks-engine').join('\n');
-  for (const text of ['**check-wrong**', '**accept**: the output is imperfect and no sound fix exists', 'what the check should accept instead', '`Decision: check-wrong`']) assert.ok(prompt.includes(text), text);
-  assert.deepEqual(rerouteOf(prompt.match(/`(Decision: check-wrong)`/)[1]), { ...TOOLS_LANE });
+test('design rounds and ordinary Cooks are offered check-wrong and reroute in the same words; only a design round may accept', () => {
+  const design = designChoices(repos, 'blocks-engine');
+  const ordinary = cookChoices(repos, 'blocks-engine');
+  for (const start of ['- **check-wrong**', '- **reroute <repo>**', '- Before you reroute']) {
+    const line = design.find((text) => text.startsWith(start));
+    assert.ok(line && ordinary.includes(line), start);
+  }
+  for (const [name, prompt, own] of [['design', design.join('\n'), true], ['ordinary', ordinary.join('\n'), false]]) {
+    assert.deepEqual(rerouteOf(prompt.match(/`(Decision: check-wrong)`/)[1]), { ...TOOLS_LANE }, name);
+    for (const text of ['**narrow**', '**approach**', '**accept**: the output is imperfect and no sound fix exists', '`Decision: accept`', '`accept` ends cooking']) assert.equal(prompt.includes(text), own, `${name}: ${text}`);
+  }
 });
