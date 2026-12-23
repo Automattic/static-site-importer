@@ -580,7 +580,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	public static function field_box_presentation( array $graph, array $indices ): array {
-		$text = array_flip( array_merge( self::LABEL_TEXT_FACTS, self::FIELD_BOX_ARRANGEMENT_FACTS ) );
+		// The producer reports a wrapping label's opacity only from its text element.
+		$text = array_flip( array( ...self::LABEL_TEXT_FACTS, 'opacity', ...self::FIELD_BOX_ARRANGEMENT_FACTS ) );
 		foreach ( $graph['controls'] ?? array() as $key => $control ) {
 			if ( isset( $indices[ $control['index'] ?? -1 ] ) ) {
 				unset( $graph['controls'][ $key ]['control_container'] );
@@ -643,7 +644,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					// The provider's editor sets the button block's line-height.
 					'line-height' => 'inherit',
 				);
-			} elseif ( 'submit_link' === $part ) {
+			} elseif ( in_array( $part, array( 'submit_link', 'submit_element' ), true ) ) {
 				$descriptor['destinations'][ $index ]['properties'] = array_values( array_diff( $destination['properties'], array( 'grid_column', 'grid_row', 'grid_area' ), self::SUBMIT_OFFSET_FACTS ) );
 				// The editor repeats the wrapper classes on its RichText link.
 				// Keep the button paint above the wrapper's box neutralization.

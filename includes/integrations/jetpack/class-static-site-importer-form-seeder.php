@@ -781,7 +781,7 @@ class Static_Site_Importer_Form_Seeder {
 			return;
 		}
 		$choice_box                                        = null !== Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $form, $control_index );
-		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_text_display( $form, $control_index ) );
+		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_text_display( $form, $control_index ), $tag );
 		if ( isset( $state->suppressed_controls[ $control_index ] ) ) {
 			$state->record_suppressed( $control_index, isset( $state->choice_pairs[ $control_index ] ) ? 'choice_carrier' : 'radio_group_member' );
 			return;
@@ -871,6 +871,10 @@ class Static_Site_Importer_Form_Seeder {
 		$label = Static_Site_Importer_Form_Field_Markup::control_label( $control );
 		if ( ! isset( $state->submit_presentation['label_classes'] ) && ! isset( $state->submit_presentation['label_parts'] ) && isset( $label['parts'] ) ) {
 			$state->submit_presentation['label_parts'] = $label['parts'];
+		}
+		unset( $state->submit_presentation['label_image'] );
+		if ( isset( $label['image'] ) ) {
+			$state->submit_presentation['label_image'] = $label['image'];
 		}
 		// The provider emits every submit as a `<button>`; a retagged control
 		// carries the marker the projected stylesheet excludes with its tag.

@@ -93,6 +93,14 @@ try {
 	theme_checks_assert( array( array( 'value' => '#e6a756', 'count' => 2 ), array( 'value' => '2.5rem', 'count' => 1 ) ) === $tokens['top_literal_values'], 'Most frequent literal values' );
 	theme_checks_assert( 0.1 === $checks['design_tokens']['pass_threshold']['literal_style_share_max'], 'Literal share limit' );
 
+	// A tint theme.json computes from a palette color follows that color, as a
+	// preset does. A custom color with a fixed value, or none, is a literal.
+	$custom = static fn( string $slug ): string => '<!-- wp:paragraph {"style":{"color":{"text":"var(--wp--custom--color--' . $slug . ')"}}} --><p>C</p><!-- /wp:paragraph -->';
+	file_put_contents( $dir . '/theme.json', json_encode( array( 'settings' => array( 'custom' => array( 'color' => array( 'accent-1-alpha-60' => 'color-mix(in srgb, var(--wp--preset--color--accent-1) 60%, transparent)', 'fixed' => '#123456' ) ) ) ) ) );
+	$tokens = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $custom( 'accent-1-alpha-60' ) . $custom( 'fixed' ) . $custom( 'missing' ) ) ) )['design_tokens']['measured'];
+	unlink( $dir . '/theme.json' );
+	theme_checks_assert( 1 === $tokens['preset_style_values'] && 2 === $tokens['literal_style_values'], 'Only a tint of a preset counts as a preset reference: ' . json_encode( $tokens ) );
+
 	// Shell landmarks: a page carrying its own site header fails; an article's
 	// or section's own header is content, and so is a page's introductory
 	// header that holds the page title and no site navigation or identity.

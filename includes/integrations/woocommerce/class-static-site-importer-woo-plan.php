@@ -252,14 +252,17 @@ final class Static_Site_Importer_Woo_Plan {
 	public static function share_product_templates( array &$state ) {
 		$groups    = array();
 		$documents = array();
+		$served    = array();
 		foreach ( $state['ordered_pages'] as $index => $page ) {
 			if ( 'product' !== ( $page['post_type'] ?? '' ) || empty( $page['product_data'] ) || empty( $page['served_template'] ) ) {
 				continue;
 			}
-			$markup             = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
-			$hash               = hash( 'sha256', $markup );
+			$markup = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
+			// Captured trails resolve by route, so they never make a document unique.
+			$hash               = hash( 'sha256', Static_Site_Importer_Product_Layout::without_trail( $markup ) );
 			$groups[ $hash ][]  = $index;
-			$documents[ $hash ] = $markup;
+			$documents[ $hash ] = $documents[ $hash ] ?? $markup;
+			$served[]           = $markup;
 		}
 		// The most common layout is the default; ties are stable in source order.
 		uasort( $groups, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
@@ -290,7 +293,7 @@ final class Static_Site_Importer_Woo_Plan {
 			}
 		}
 		if ( null === $default && $groups ) {
-			$frame = Static_Site_Importer_Product_Layout::shared_default( $documents, $state );
+			$frame = Static_Site_Importer_Product_Layout::shared_default( $served, $state );
 			if ( null !== $frame ) {
 				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
 				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );

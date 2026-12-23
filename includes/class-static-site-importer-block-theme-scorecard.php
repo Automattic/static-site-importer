@@ -208,7 +208,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
 				'design_scale'         => self::design_scale( $json ),
-				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
+				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks, $routes ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
 				'theme_metadata'       => self::theme_metadata( $theme_dir, $context ),
@@ -860,13 +860,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	private static function design_tokens( array $json, array $context, array ...$block_groups ): array {
 		$preset_values = 0;
 		$literals      = array();
+		$derived       = self::preset_derived_colors( $json );
 		foreach ( $block_groups as $group ) {
 			foreach ( $group as $parsed ) {
 				foreach ( self::flatten( $parsed ) as $block ) {
 					$attrs          = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 					$preset_values += count( array_intersect_key( $attrs, array_flip( array( 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily' ) ) ) );
 					if ( isset( $attrs['style'] ) ) {
-						self::style_values( $attrs['style'], 'style', $preset_values, $literals );
+						self::style_values( $attrs['style'], 'style', $derived, $preset_values, $literals );
 					}
 				}
 			}
@@ -937,18 +938,38 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/**
+	 * The `settings.custom.color` properties whose value is computed from a
+	 * palette preset (a tint or shade). A block reading one follows its palette
+	 * color when the owner changes it, as a preset reference does.
+	 *
+	 * @param array<string,mixed> $json Parsed theme.json.
+	 * @return array<string,true> CSS custom property names.
+	 */
+	private static function preset_derived_colors( array $json ): array {
+		$derived = array();
+		$custom  = $json['settings']['custom']['color'] ?? array();
+		foreach ( is_array( $custom ) ? $custom : array() as $slug => $value ) {
+			if ( is_string( $value ) && str_contains( $value, 'var(--wp--preset--color--' ) ) {
+				$derived[ '--wp--custom--color--' . $slug ] = true;
+			}
+		}
+		return $derived;
+	}
+
+	/**
 	 * Count a block style object's color, border color and font values as
 	 * preset references or literals.
 	 *
 	 * @param mixed               $value    Style value.
 	 * @param string              $path     Dotted path from `style`.
+	 * @param array<string,true>  $derived  Custom color properties derived from a preset.
 	 * @param int                 $presets  Preset reference count.
 	 * @param array<string,int>   $literals Literal value counts.
 	 */
-	private static function style_values( $value, string $path, int &$presets, array &$literals ): void {
+	private static function style_values( $value, string $path, array $derived, int &$presets, array &$literals ): void {
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $child ) {
-				self::style_values( $child, $path . '.' . $key, $presets, $literals );
+				self::style_values( $child, $path . '.' . $key, $derived, $presets, $literals );
 			}
 			return;
 		}
@@ -958,7 +979,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		if ( in_array( strtolower( trim( $value ) ), array( 'inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent' ), true ) ) {
 			return;
 		}
-		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) ) {
+		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) || ( preg_match( '/^var\((--wp--custom--color--[\w-]+)\)$/', trim( $value ), $custom ) && isset( $derived[ $custom[1] ] ) ) ) {
 			++$presets;
 		} else {
 			$literals[ $value ] = ( $literals[ $value ] ?? 0 ) + 1;
@@ -976,21 +997,44 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * them itself (button, image) are not text links. Block style count is
 	 * reported, not required: no source evidence implies a per-block style.
 	 *
+	 * A page's button that the capture saw unrendered at rest, such as a pager
+	 * link the source hides, is reported and not counted as used.
+	 *
 	 * The editor's appearance controls (margin, padding, border, line height,
 	 * link color, position) are required: without `settings.appearanceTools`
 	 * core hides them, however well the theme is styled. Layout sizes are
 	 * reported, not required: a source need not have one content width.
 	 *
 	 * @param array<string,mixed>    $json            Parsed theme.json.
-	 * @param array<array-key,mixed> ...$block_groups Parsed templates, parts and routes, each keyed by file or route.
+	 * @param array<array-key,mixed> $template_blocks Parsed templates by file.
+	 * @param array<array-key,mixed> $part_blocks     Parsed template parts by file.
+	 * @param array<array-key,mixed> $route_blocks    Parsed route content, keyed as `$routes`.
+	 * @param array<array-key,mixed> $routes          Measured routes.
 	 * @return array<string,mixed>
 	 */
-	private static function theme_json( array $json, array ...$block_groups ): array {
-		$used   = array();
-		$blocks = array();
-		foreach ( $block_groups as $group ) {
+	private static function theme_json( array $json, array $template_blocks, array $part_blocks, array $route_blocks, array $routes ): array {
+		$used       = array();
+		$blocks     = array();
+		$unrendered = array();
+		foreach ( array( $template_blocks, $part_blocks ) as $group ) {
 			foreach ( $group as $parsed ) {
 				array_push( $blocks, ...self::flatten( $parsed ) );
+			}
+		}
+		foreach ( $route_blocks as $key => $parsed ) {
+			$hidden = array();
+			foreach ( $routes[ $key ]['unrendered_landmarks'] ?? array() as $row ) {
+				if ( 'button' === ( $row['area'] ?? '' ) ) {
+					$hidden[ (string) ( $row['text_fingerprint'] ?? '' ) ] = true;
+				}
+			}
+			foreach ( self::flatten( $parsed ) as $block ) {
+				if ( $hidden && 'core/button' === $block['blockName'] && isset( $hidden[ self::block_fingerprint( array( $block ) ) ] ) ) {
+					$path                = (string) ( $routes[ $key ]['route'] ?? $key );
+					$unrendered[ $path ] = ( $unrendered[ $path ] ?? 0 ) + 1;
+					continue;
+				}
+				$blocks[] = $block;
 			}
 		}
 		foreach ( $blocks as $block ) {
@@ -1018,12 +1062,13 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$unstyled = array_keys( array_filter( $elements, static fn( array $element ): bool => $element['used'] && ! $element['styled'] ) );
 		return self::check(
 			array(
-				'elements'          => $elements,
-				'unstyled_used'     => $unstyled,
-				'block_style_count' => count( $json['styles']['blocks'] ?? array() ),
-				'appearance_tools'  => $controls,
-				'content_size'      => $layout['contentSize'] ?? null,
-				'wide_size'         => $layout['wideSize'] ?? null,
+				'elements'           => $elements,
+				'unstyled_used'      => $unstyled,
+				'unrendered_buttons' => $unrendered,
+				'block_style_count'  => count( $json['styles']['blocks'] ?? array() ),
+				'appearance_tools'   => $controls,
+				'content_size'       => $layout['contentSize'] ?? null,
+				'wide_size'          => $layout['wideSize'] ?? null,
 			),
 			array(
 				'unstyled_used'    => 0,

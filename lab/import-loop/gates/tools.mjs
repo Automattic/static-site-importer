@@ -82,6 +82,21 @@ export function toolsSiteOutcome(base, candidate, signature) {
   return { pass: Boolean(measured && outcome), check, coverage, ...(attempts ? { attempts } : {}), ...(!measured || !outcome ? { reason: 'target has no complete measurement' } : {}) };
 }
 
+// The check-scope (checks.mjs) an unmeasured target's verdict needs: its check
+// on every cell where the pass could not measure that check. The check's
+// coverage counts all of them, not only the target's own. Null when the
+// verdict needs the whole evaluation: a measured target, whose other findings
+// must stay the same. A cell the capture never sampled cannot be measured, and
+// does not count towards coverage, so it is left out unless it is the target.
+export function toolsSiteScope(pass, signature) {
+  const target = pass.findings.find((f) => f.signature === signature);
+  if (target?.measured !== false) return null;
+  const check = measurement(target);
+  const gaps = unmeasuredFindings(pass.findings).filter((f) => measurement(f) === check && (f === target || f.subject !== 'reference_sample'));
+  const cells = new Map(gaps.flatMap((f) => f.occurrences.map(({ route, source_route, width }) => [`${source_route ?? route}@${width}`, { route, source_route, width }])));
+  return [{ check, cells: [...cells.keys()].sort().map((key) => cells.get(key)) }];
+}
+
 // A finding's identity: what it measured and where, without its evidence or retry history.
 // Evidence carries the measurement's raw output (pixel regions, tile counts),
 // which differs between two evaluations of one materialization.
@@ -170,6 +185,7 @@ const [module, inputs, clientEntry, saved] = process.argv.slice(1);
 const args = JSON.parse(inputs), findings = args.out + '/findings.json';
 if (saved && fs.existsSync(saved)) { fs.mkdirSync(args.out, { recursive: true }); fs.copyFileSync(saved, findings); }
 else {
+  if (args.inherit) args.inherit = JSON.parse(fs.readFileSync(args.inherit, 'utf8'));
   const { checkImport } = await import(module);
   await checkImport(args, { clientEntry: clientEntry || undefined });
   if (saved) { fs.mkdirSync(saved.slice(0, saved.lastIndexOf('/')), { recursive: true }); fs.copyFileSync(findings, saved + '.' + process.pid); fs.renameSync(saved + '.' + process.pid, saved); }
@@ -177,6 +193,7 @@ else {
 
 // `lock` serializes evaluations of one live site; `saved` is where this exact
 // evaluation is shared (only trusted, unchanged tools may write one).
+// `inputs.inherit` names a findings file: a pass does not fit in an argument.
 export function evaluate(repo, inputs, env, { lock, clientEntry, saved, seconds = EVALUATION_SECONDS } = {}) {
   fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
   const module = pathToFileURL(path.join(repo, TOOLS_LANE.path, 'checks.mjs')).href;
@@ -214,6 +231,8 @@ const corpusCaptures = (corpus) => fs.readdirSync(corpus).sort().flatMap((site) 
 // unchanged: the candidate is the Cook base itself (Homeboy's repro run before
 // dispatch). Its evaluation of the pass is shared by the pass's Cooks, and it
 // has no change for the corpus to check.
+// An unmeasured target's site evaluation is scoped (toolsSiteScope), with the
+// pass's evidence for the rest of the site; the scope is in both cache keys.
 export async function toolsGate({ base, candidate, corpus, sites, transformer, zip, findings, signature, targets = [], capture, wpCli = STUDIO_WP, wpUrl, out, unchanged = false, replayOut, replay = replayCorpus }) {
   if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
@@ -222,7 +241,8 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     const baseTools = treeDigest(path.resolve(base), TOOLS_PATHS), candidateTools = treeDigest(tree, TOOLS_PATHS);
     const imports = { baseTools, transformer: treeDigest(path.resolve(transformer)), zip: fileDigest(zip), wordpress: wordpressVersion() };
     const saved = findings && path.join(path.dirname(path.resolve(findings)), 'tools-gate');
-    const verdictFile = findings && path.join(saved, `verdict-${cacheKey([imports, candidateTools, signature, sites || null, fileDigest(findings), corpusCaptures(corpus)])}.json`);
+    const pass = findings && json(findings), scope = pass ? toolsSiteScope(pass, signature) : null;
+    const verdictFile = findings && path.join(saved, `verdict-${cacheKey([imports, candidateTools, signature, scope, sites || null, fileDigest(findings), corpusCaptures(corpus)])}.json`);
     const proved = verdictFile && !unchanged && readCached(verdictFile);
     if (proved?.pass) return { ...proved, reused: true };
     let site;
@@ -233,12 +253,11 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     };
     if (findings) {
       if (!signature || !capture) throw new Error('the site gate needs --signature and --capture');
-      const pass = json(findings);
       const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
       const env = privateGateEnv(scratch), lock = path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock');
       // checkImport retries a thrown target probe under the same lock before
       // reporting its final measurement. Do not rerun the whole evaluation.
-      const after = evaluate(tree, args, env, { lock, ...(unchanged ? { saved: path.join(saved, `evaluation-${cacheKey([baseTools, candidateTools])}.json`) } : {}) });
+      const after = evaluate(tree, scope ? { ...args, 'check-scope': scope, inherit: path.resolve(findings) } : args, env, { lock, ...(unchanged ? { saved: path.join(saved, `evaluation-${cacheKey([baseTools, candidateTools, scope, fileDigest(findings)])}.json`) } : {}) });
       site = toolsSiteOutcome(pass, after, signature);
       // A finding near its threshold appears in some evaluations of one import
       // and not others (SSI#3721: visual_parity motion on sdnunca). Take a

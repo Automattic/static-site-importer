@@ -18,6 +18,26 @@ require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-stat
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-plan.php';
 
+$GLOBALS['ssi_assigned_templates'] = array();
+if ( ! function_exists( 'update_post_meta' ) ) {
+	function update_post_meta( $post, $key, $value ) {
+		$GLOBALS['ssi_assigned_templates'][ $post ][ $key ] = $value;
+		return true;
+	}
+}
+if ( ! function_exists( 'get_post_meta' ) ) {
+	function get_post_meta( $post, $key = '', $single = false ) {
+		unset( $single );
+		return $GLOBALS['ssi_assigned_templates'][ $post ][ $key ] ?? '';
+	}
+}
+if ( ! function_exists( 'metadata_exists' ) ) {
+	function metadata_exists( $type, $post, $key ) {
+		unset( $type );
+		return isset( $GLOBALS['ssi_assigned_templates'][ $post ][ $key ] );
+	}
+}
+
 $products = array(
 	'north' => array( 101, 'North', 'red', 'Wool', '20cm', '12' ),
 	'south' => array( 102, 'South', 'blue', 'Linen', '30cm', '19' ),
@@ -88,6 +108,12 @@ $cases   = array(
 		str_replace( 'North', 'South', $trail ) . $grid . '<!-- wp:paragraph --><p>Linen</p><!-- /wp:paragraph -->' . $end,
 	),
 );
+// The same literal details on every page: one assigned template serves these
+// products, but a new product must not inherit their stock or description.
+$literal        = $title . '<!-- wp:paragraph --><p>Only 1 available. <a href="/faq">Sizing</a></p><!-- /wp:paragraph -->' . $cart;
+$cases['alike'] = array( $trail . $literal, str_replace( 'North', 'South', $trail ) . $literal );
+// The same details inside a common grid still leave new products a live layout.
+$cases['alike-grid']   = array( $trail . $grid . '<!-- wp:paragraph --><p>Only 1 available</p><!-- /wp:paragraph -->' . $end, str_replace( 'North', 'South', $trail ) . $grid . '<!-- wp:paragraph --><p>Only 1 available</p><!-- /wp:paragraph -->' . $end );
 $cases['different']    = $cases['grid'];
 $cases['different'][1] = str_replace( 'columns', 'stacked', $cases['grid'][1] );
 $cases['styled']       = array( $cases['bound'][0], str_replace( $title, '<!-- wp:post-title {"className":"special"} /-->', $cases['bound'][1] ) );
@@ -121,6 +147,14 @@ foreach ( $cases as $case => $documents ) {
 				array( 'target_path' => 'parts/footer.html' ),
 			);
 		}
+		if ( str_starts_with( $case, 'alike' ) ) {
+			$state['resolved']['writes'] = array(
+				array(
+					'target_path' => 'theme.json',
+					'payload'     => array( 'encoding' => 'utf8', 'data' => '{"version":3}' ),
+				),
+			);
+		}
 		foreach ( $documents as $index => $document ) {
 			$file = "templates/single-product-$index.html";
 			$page = array(
@@ -129,7 +163,8 @@ foreach ( $cases as $case => $documents ) {
 				'product_data'    => array( 'name' => "Scarf $index", 'categories' => array( 'Winter', 'Sale' ), 'tags' => array( 'Woven' ) ),
 				'served_template' => $file,
 			);
-			$state['ordered_pages'][] = $page;
+			$state['ordered_pages'][]            = $page;
+			$state['source_ids']["item-$index"] = 201 + $index;
 			file_put_contents( "$dir/$file", Static_Site_Importer_Woo_Plan::bind_document( $document, 'product', $state, $page ) );
 		}
 		if ( true !== Static_Site_Importer_Woo_Plan::share_product_templates( $state ) ) {
@@ -162,6 +197,18 @@ foreach ( $cases as $case => $documents ) {
 		}
 		if ( in_array( $case, array( 'bound', 'plain' ), true ) && ( ! str_contains( $markup, $cart ) || $second !== $markup ) ) {
 			$failures[] = 'Fully bound products with different breadcrumb labels should share.';
+		}
+		if ( 'alike-grid' === $case && ( ! str_contains( $markup, 'wp:woocommerce/product-price' ) || str_contains( $markup, 'Only 1' ) ) ) {
+			$failures[] = 'A common grid should give new products live fields.';
+		}
+		if ( str_starts_with( $case, 'alike' ) ) {
+			$served = array_unique( array_column( $state['ordered_pages'], 'served_template' ) );
+			if ( 1 !== count( $served ) || ! str_starts_with( $served[0], 'templates/single-product-shared-' ) || basename( $served[0], '.html' ) !== get_post_meta( 202, '_wp_page_template', true ) || ! str_contains( $second, 'Only 1 available' ) ) {
+				$failures[] = 'Products that differ only in their breadcrumb label should share one template.';
+			}
+			if ( 'alike' === $case && '' !== $markup ) {
+				$failures[] = 'Literal details must not supply the default for new products.';
+			}
 		}
 		if ( 'subset' === $case && ( ! str_contains( $markup, '/help' ) || ! str_contains( $second, '/south' ) ) ) {
 			$failures[] = 'Matching words must not replace a product guide link.';

@@ -1993,8 +1993,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		foreach ( $resets as $property => $value ) {
 			// A transform or word-break reset may only release the provider's own
 			// default, and a colour reset may only defer to the parent's paint.
-			// Tracking, case and corners may also revert to the control default.
-			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value && ( 'border-radius' !== $property || 'revert' !== $value ) ) || ( in_array( $property, array( 'letter-spacing', 'text-transform' ), true ) && 'revert' !== $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
+			// Tracking, case and corners may also revert to the control default;
+			// tracking and case may defer to the parent's text.
+			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value && ( 'border-radius' !== $property || 'revert' !== $value ) ) || ( in_array( $property, array( 'letter-spacing', 'text-transform' ), true ) && ! in_array( $value, array( 'revert', 'inherit' ), true ) ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
 				return false;
 			}
 		}

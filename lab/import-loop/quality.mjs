@@ -19,15 +19,17 @@
 // lovable-apex, an imported page weighs 0.8-2.11 times its captured source page
 // (p50 1.18, p90 1.43).
 //
-// Import budgets are the hosted importer's limits (#3825): a site that takes
-// longer, a page that compiles longer or a run that peaks higher fails there,
-// whatever its per-page average.
+// Import wall time and peak memory are the hosted importer's limits (#3825): a
+// site that takes longer or a run that peaks higher fails there, whatever its
+// per-page average. Page compile time is a stricter product target (#4028).
 export const QUALITY = {
   min_blocks: 25, groups_per_leaf: 1.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1, page_weight_ratio: 2.5,
   // The hosted deadline is one hour; Lab Studio PHP runs slower per core, so 50 minutes is conservative.
   import_wall_ms: 50 * 60_000,
-  // The hosted importer's per-request budget for compiling one page.
-  page_compile_ms: 60_000,
+  // The product target for one page's compile, below the hosted importer's 60 s
+  // per-request budget. The corpus CPU-ms-per-page ratchet (#3969) keeps every
+  // gain; this limit keeps compile-speed fixes flowing until the target is met.
+  page_compile_ms: 10_000,
   // A hosted import process past 1 GiB runs out of memory.
   peak_memory_bytes: 1024 ** 3,
   // One compose or materialize step past five minutes takes a tenth of the import budget: one bounded fix each.

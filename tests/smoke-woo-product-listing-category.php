@@ -116,6 +116,7 @@ function wp_delete_term( int $id, string $taxonomy ): bool {
 	return true;
 }
 add_filter( 'sanitize_title', 'sanitize_title_with_dashes', 10, 3 );
+add_filter( 'pre_option_default_product_cat', static fn(): int => 80 );
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-entity-materializer-registry.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/load.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-preparation.php';
@@ -182,6 +183,38 @@ $grid                    = array(
 		),
 	),
 );
+
+// A narrower listing whose products all sit in a wider listing's category gets
+// its own category; a further page of the wider listing keeps sharing it.
+$initial    = array( $GLOBALS['ssi_category_terms'], $GLOBALS['ssi_category_memberships'] );
+$listing_of = static fn( string $name, string $slug, array $products ): array => array(
+	'source_path' => '/' . $slug . '.html',
+	'category'    => array(
+		'name' => $name,
+		'slug' => $slug,
+	),
+	'grid'        => array( 'items' => array_map( static fn( string $product ): array => array( 'product' => $product ), $products ) ) + $grid,
+	'bindings'    => array( array() ),
+);
+$terms_of   = static function ( array $listings ): array {
+	$GLOBALS['ssi_category_terms']       = array( 60 => new WP_Term( 60, 'Supplies', 'supplies' ) );
+	$GLOBALS['ssi_category_memberships'] = array(
+		11 => array( 60 ),
+		12 => array( 60 ),
+	);
+	return array_column( Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) )['product_listings'], 'term_id' );
+};
+$wide       = $listing_of( 'Supplies', 'supplies', array( 'first-item', 'second-item' ) );
+$narrow     = $listing_of( 'Gloves', 'gloves', array( 'first-item' ) );
+$assert( array( 60, 61 ) === $terms_of( array( $wide, $narrow ) ), 'A narrower listing does not adopt the wider listing\'s category.' );
+$assert( has_term( 61, 'product_cat', 11 ) && ! has_term( 61, 'product_cat', 12 ), 'The narrower category holds only its own products.' );
+$assert( array( 61, 60 ) === $terms_of( array( $narrow, $wide ) ), 'The narrower listing is recognized before the wider one is mapped.' );
+$assert(
+	array( 60, 60 ) === $terms_of( array( $listing_of( 'Supplies', 'supplies', array( 'first-item' ) ), $listing_of( 'Supplies page two', 'supplies-2', array( 'second-item' ) ) ) ),
+	'A further page of a paginated listing shares its category.'
+);
+list( $GLOBALS['ssi_category_terms'], $GLOBALS['ssi_category_memberships'] ) = $initial;
+
 $listings[0]['grid']     = $grid;
 $listings[0]['bindings'] = array( array() );
 // The existing category already contains this collection's only product.
@@ -200,4 +233,18 @@ $assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses exist
 $rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
 $assert( 'rolled_back' === $rolled['status'] && array( 70 ) === array_keys( $GLOBALS['ssi_category_terms'] ), 'Rollback deletes only created terms.' );
 $assert( $before[11] === $GLOBALS['ssi_category_memberships'][11] && array() === $GLOBALS['ssi_category_memberships'][12], 'Rollback removes new assignments and preserves prior memberships.' );
+
+// WooCommerce puts every product without a category in its default one. A
+// listing of such products is not the listing of that whole category.
+$GLOBALS['ssi_category_terms'][80]   = new WP_Term( 80, 'Uncategorized', 'uncategorized' );
+$GLOBALS['ssi_category_memberships'] = array(
+	11 => array( 80 ),
+	12 => array( 80 ),
+);
+$listings[0]['grid']['items']        = array( array( 'product' => 'second-item' ) );
+$report                              = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $listings[0] ) ) );
+$row                                 = $report['product_listings'][0];
+$assert( 80 !== $row['term_id'] && $row['term_created'] && 'supplies' === $GLOBALS['ssi_category_terms'][ $row['term_id'] ]->slug, 'A listing of uncategorized products gets its own category, not the default one.' );
+$assert( has_term( $row['term_id'], 'product_cat', 12 ) && ! has_term( $row['term_id'], 'product_cat', 11 ), 'Its category holds only the products it lists.' );
+Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
 echo "Woo product listing category smoke passed.\n";

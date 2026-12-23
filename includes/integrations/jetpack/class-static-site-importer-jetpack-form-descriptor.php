@@ -17,7 +17,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * the browser default under the authored control chrome.
 	 */
 	/** Paint-visibility facts the producer reports on a label or required-marker role. */
-	private const LABEL_PAINT_PROPERTIES = array( 'visibility' );
+	private const LABEL_PAINT_PROPERTIES = array( 'opacity', 'visibility' );
 
 	private const EDITOR_PLACEHOLDER_RESETS = array(
 		'color'   => 'revert',
@@ -139,8 +139,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	/**
 	 * @param array<int,string> $row_carried_label_margins Label margin properties the rebuilt source row already supplies.
 	 * @param string            $caption_display           How a wrapping source label's text sits beside its control: `inline`, `inline-block` or `block`.
+	 * @param string            $source_tag                Tag of the source control: a link that submits has no browser button look to restore.
 	 */
-	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline' ): array {
+	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline', string $source_tag = '' ): array {
 		$control_class      = isset( $roles['control'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) : '';
 		$label_class        = isset( $roles['label'] ) || isset( $roles['required_marker'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' ) : '';
 		$phone_destinations = array();
@@ -255,6 +256,17 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						'select' === $type ? array( 'appearance' => 'auto' ) : array()
 					),
 				);
+				if ( $core_button && ! in_array( $source_tag, array( '', 'button', 'input' ), true ) ) {
+					// A link (or other element) that submits is drawn by its author's
+					// rules alone: no browser button font, padding, border or corners.
+					// Both surfaces state that, so the editor needs no stand-in.
+					$destination['part']   = 'submit_element';
+					$destination['resets'] = array_merge(
+						$destination['resets'],
+						array_fill_keys( array( 'font-family', 'line-height', 'font-size', 'font-weight', 'letter-spacing', 'text-transform' ), 'inherit' ),
+						array_fill_keys( array( 'padding', 'border', 'border-radius' ), '0' )
+					);
+				}
 				if ( 'select' === $type ) {
 					// Jetpack forces `border:0!important` on the nested `<select>`.
 					$destination['priority'] = 'important';
@@ -374,8 +386,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				),
 			);
 			// A source label hidden by its paint (`visibility:hidden`) stays
-			// unpainted on the front end, with the marker inside it. The editor
-			// keeps the label visible so its text stays editable.
+			// unpainted on the front end, with the marker inside it, and one it
+			// mutes (`opacity`) stays muted. The editor keeps the label visible
+			// so its text stays editable.
 			$destinations[] = array(
 				'part'       => $choice_box ? 'choice_label_visibility' : 'label_visibility',
 				'role'       => 'label',
@@ -615,6 +628,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			// The submit button.
 			'submit_wrapper'            => array( 'placeholder' => $placeholder ),
 			'submit_link'               => $button_font,
+			'submit_element'            => array(),
 			'submit_link_margin_reset'  => array(),
 			'submit_caption'            => array(),
 			'submit_input_height_reset' => array( 'placeholder' => $placeholder ),

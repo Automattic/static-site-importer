@@ -375,7 +375,8 @@ try {
 	remove_filter( 'static_site_importer_cli_compile_worker_command', $yield_command );
 }
 $assert( ! empty( $yielded['continuation'] ) && 'deadline_exhausted' === ( $yielded['continuation_reason'] ?? '' ) && 0 < $first_starts && $first_starts < 8 && $first_starts === ( $yielded['artifact_run']['progress']['receipt_count'] ?? 0 ), 'invocation deadline: a queue holding every page still yields between pages' );
-$assert( ! empty( $resumed['success'] ) && 8 === count( $yield_starts ) && 8 === count( array_unique( $yield_starts ) ), 'invocation deadline: resuming compiles only the pages no step published: ' . implode( ' ', $yield_starts ) );
+// A step left with exactly one page compiles it in process, without a worker.
+$assert( ! empty( $resumed['success'] ) && 8 === count( $resumed['result']['pages'] ?? array() ) && 7 <= count( $yield_starts ) && count( $yield_starts ) === count( array_unique( $yield_starts ) ), 'invocation deadline: resuming compiles only the pages no step published: ' . implode( ' ', $yield_starts ) );
 
 // A stalled multi-page shard retains receipts published before the stall.
 $use_policy( array(
