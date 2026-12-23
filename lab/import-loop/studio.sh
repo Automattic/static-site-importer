@@ -26,6 +26,12 @@
 # which also stops its server. Sites whose directory exists are left alone. A
 # failed reap is ignored; it never blocks the create or start that triggered it.
 #
+# One Studio daemon per HOME runs the PHP servers of every site. Studio starts it
+# from whichever command needs it first, and Homeboy kills everything a job
+# started when the job ends, so that job would take every other site's server
+# with it. Where systemd user units exist, studio.sh starts the daemon as one
+# before a `site` command, outside every job. Elsewhere Studio starts it.
+#
 # `studio.sh count <json> --path=<site> <wp-cli arguments>` runs that WP-CLI
 # command as `studio.sh wp` does, and writes the user-space instructions its PHP
 # processes ran to <json>: {"instructions": N, "php": "<version> <binary digest>"},
@@ -74,6 +80,19 @@ studio() {
     *) "$bin" "$@" ;;
   esac
 }
+daemon() {
+  local script socket=$home/.studio/daemon/daemon.sock runtime=/run/user/$UID node try
+  script=$(dirname "$bin")/process-manager-daemon.mjs
+  [ -f "$script" ] && [ -S "$runtime/bus" ] && command -v systemd-run > /dev/null || return 0
+  node=$(command -v node) || return 0
+  answers() { node -e 'require("net").connect(process.argv[1]).on("connect", () => process.exit(0)).on("error", () => process.exit(1))' "$socket"; }
+  answers && return 0
+  # A unit of this name that already runs is another command starting the same daemon.
+  XDG_RUNTIME_DIR=$runtime systemd-run --user --quiet --collect --unit="import-loop-studio-$(cksum <<< "$home" | cut -d' ' -f1)" \
+    --setenv=HOME="$home" --setenv=PATH="$PATH" --setenv=TMPDIR="$home/tmp" --setenv=TMP="$home/tmp" --setenv=TEMP="$home/tmp" \
+    "$node" "$script" > /dev/null 2>&1 || true
+  for try in {1..50}; do answers && return 0; sleep 0.1; done
+}
 reap() {
   local listing gone=()
   listing=$(studio site list --format json 2> /dev/null) || return 0
@@ -91,6 +110,7 @@ reap() {
   [ "${#gone[@]}" -gt 0 ] || return 0
   studio site delete --no-files "${gone[@]}" > /dev/null 2>&1 < /dev/null || return 0
 }
+if [ "${1:-}" = site ]; then daemon || true; fi
 if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then reap || true; fi
 count() {
   local json=$1 site=${2#--path=} dir php=() pair counted='' status=0 why
