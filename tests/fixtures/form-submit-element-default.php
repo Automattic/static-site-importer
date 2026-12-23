@@ -13,6 +13,11 @@ $source   = (string) file_get_contents( __DIR__ . '/submit-element-default-typog
 if ( in_array( '--plain', $argv, true ) ) {
 	$source = str_replace( 'class="signup-button"', 'class="plain-submit"', $source );
 }
+// `--link`: a link that submits, which no browser button look ever dressed.
+if ( in_array( '--link', $argv, true ) ) {
+	$source = preg_replace( '#<button class="signup-button".*?</button>#s', '<a class="submit-btn" href="#">Sign Up</a>', $source );
+	$source = str_replace( '</style>', '.submit-btn{color:#262626;text-decoration:none}</style>', $source );
+}
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $source ) ) )->toArray();
 $plan     = $compiled['source_reports']['wordpress_site_plan'];
 $theme    = array();
