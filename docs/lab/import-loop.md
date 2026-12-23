@@ -205,6 +205,22 @@ Triage gives performance Cooks a frozen target and a checkpoint bundle from the 
 
 The gate starts base and candidate together. It requires matching output hashes and a candidate that crosses the budget or meets the frozen relative target (candidate/base at most 0.80 by default). A finding may specify `replay_ratio` or an exact hash-pair exception in `replay_output_change` (`reason`, `base`, `candidate`). Missing retained inputs block dispatch for a replayable finding rather than starting a full-site re-import in Cook. Confirm still re-imports the whole capture to check the fix in context.
 
+### Compile a finding's routes
+
+`gates/compile-routes.sh` shows what a Blocks Engine change does to captured pages without importing the site again:
+
+```sh
+SSI_ZIP=static-site-importer.zip bash lab/import-loop/gates/compile-routes.sh \
+  <site>/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-<id> \
+  /src/blocks-engine/php-transformer /tmp/compiled /about/ /contact/
+```
+
+It compiles each route's retained page plan in its own PHP process (`COMPILE_ROUTES_JOBS` at once, by default up to 4) and compares the result with the receipt the import kept, so trunk is not compiled again. Per page it writes `trunk/` and `candidate/` (`blocks.html`, `styles/`, `diagnostics.json`, and `facts.json` for what else the page hands to composition) and `changes.diff`. An unchanged transformer gives an empty diff. The run needs `retain_replay: true` and is only read; a missing or corrupt checkpoint fails with its name.
+
+The first output line says whether the shared plan was reused. A reused plan does not show a change to the shared preparation, and the command cannot tell that a candidate makes one: pass `--prepare` to redo that stage and learn whether its result changed. Site-wide composition and materialization are not covered: composition needs every page of the site, so its result for a few routes would differ from the import's.
+
+Triage gives each Blocks Engine Cook with recorded routes the retained import as provider evidence `retained-replay`, and the prompt gives the command with the finding's pages. When the archive passes Homeboy's evidence limit, triage leaves out the largest media payloads (images, video, audio, fonts, PDF; never text), only as many as needed. Compiling a page does not normally read them; one that does fails and names the payload that was left out because of its size. When the import kept no replay, or the archive is still too large, the prompt leaves the command out.
+
 ## 9. Open a pull request
 
 Open the PR in the owning repository, linking the issue. Include the failing-then-passing test, the before/after finding counts on the full site and the AI disclosure required by [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests). After it merges, the next import of the frozen capture should no longer report the signature.
