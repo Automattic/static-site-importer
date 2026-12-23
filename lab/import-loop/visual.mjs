@@ -53,6 +53,25 @@ function unfrozenProfiles(reference, diagnostics, pending, route, width, url) {
     return { profile, capture_reason: why?.reason ?? null };
   });
 }
+// What the reference declares for a route: the views (profile and state) at one
+// width, and the profiles at any other width, whether or not this evaluation
+// measures it. Both read its scope cells and its entries. A scope cell names
+// only a source URL, whose path is not the route when the source lives under a
+// subdirectory, so its entries map it. Null when the reference does not say: a
+// declaration at that width names no profile or state, or compare scored a view
+// that is not declared.
+function declaredViews(reference, scores, route, width, url) {
+  const entries = (reference?.entries || []).filter(e => e?.route);
+  const routes = new Map(entries.filter(e => e.sourceUrl).map(e => [e.sourceUrl, e.route]));
+  const scoped = (reference?.scope?.cells || []).filter(c => c?.sourceUrl).map(c => ({ ...c, route: routes.get(c.sourceUrl) ?? c.sourceUrl }));
+  const onRoute = [...entries, ...scoped].filter(c => frozenKey(c.route, url) === frozenKey(route, url));
+  const views = onRoute.filter(c => c.viewport === width).map(({ profile, state }) => ({ profile, state }));
+  if (!views.length || views.some(v => !v.profile || !v.state) || scores.some(s => !views.some(v => v.profile === s.profile && v.state === s.state))) return null;
+  return {
+    declared_views: [...new Map(views.map(v => [`${v.profile}/${v.state}`, v])).values()],
+    declared_elsewhere: [...new Set(onRoute.filter(c => c.viewport != null && c.viewport !== width && c.profile).map(c => c.profile))],
+  };
+}
 export function visualCells(capture, routes, parity, url) {
   // A capture without a frozen reference (deferred and never frozen) measured
   // no cell: each stays a blocker cell marked reference_missing.
@@ -75,6 +94,7 @@ export function visualCells(capture, routes, parity, url) {
     // capture held the page but froze no observation of it) gives compare
     // nothing to score: the cell records that structural reason.
     if (frozen && !scores.length && !pending.length && !frozen.has(`${frozenKey(route, url)}@${width}`)) cell.reference_unscoped = true;
+    Object.assign(cell, declaredViews(reference, scores, route, width, url));
     const unfrozen = unfrozenProfiles(reference, diagnostics, pending, route, width, url);
     if (unfrozen.length) cell.unfrozen_profiles = unfrozen;
     if (sampled && !sampled.has(route) && !scores.length && !pending.length) unsampled.push(cell);

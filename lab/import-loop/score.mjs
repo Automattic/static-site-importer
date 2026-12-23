@@ -83,7 +83,7 @@ const explain = (runId, outcome) => {
   const verdict = (data?.gate_failure_outputs || []).join('\n').split('\n').filter((l) => l.startsWith('{"pass":')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).at(-1);
   if (verdict) {
     if ('site' in verdict || 'error' in verdict) return verdict.error || verdict.site?.reason || verdict.corpus?.flatMap((r) => [...r.errors, ...r.differences].map((reason) => `${r.site}: ${reason}`))[0] || 'tools gate failed';
-    const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; regressed ${verdict.blockers_regressed?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions`;
+    const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; regressed ${verdict.blockers_regressed?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions${verdict.visual_dropped?.length ? `; ${verdict.visual_dropped.length} reference views dropped` : ''}`;
     return verdict.pass ? `acceptance passed (${measured})` : measured;
   }
   return data?.root_cause?.message ?? outcome?.error_code ?? outcome?.kind ?? null;

@@ -4,6 +4,7 @@
 //   node progress.mjs --runs <dir> [--sites a,b] [--passes <n>] [--json]
 import { spawnSync } from 'node:child_process';
 import { isEntry } from './entry.mjs';
+import { findingSignature } from './lib.mjs';
 
 // Counts are actual block instances where evidence supplies a count, not
 // merely the number of route/width cells carrying the finding.
@@ -56,6 +57,51 @@ export const parityFailureClass = (failure) => {
   // subject, so the scorer's new class is measured on its own, not bundled.
   const words = text.toLowerCase().match(/[a-z]+/g)?.slice(0, 3).join('_');
   return { subject: words || 'other', owner_repo: 'blocks-engine' };
+};
+
+// Pixel-level failures measure where the copy's pixels drift from the source,
+// not which element is wrong: one upstream defect shifts everything below it
+// and fails every region and text run it pushes. A cell's pixel-level classes
+// are one finding, keyed by the first diverging region (the earliest y where
+// source and copy differ), with each class's failures kept as evidence
+// (a page whose early shift moves every later region, #3607).
+// Element-identifying classes stay separate.
+const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
+const divergenceY = (failure) => {
+  const text = String(failure);
+  const region = text.match(/^pixel region \d+,(\d+)/);
+  if (region) return Number(region[1]);
+  const height = text.match(/^page height (\d+)px !== source (\d+)px/);
+  if (height) return Math.min(Number(height[1]), Number(height[2]));
+  const runs = [...text.matchAll(/(?:source|copy) \(-?\d+(?:\.\d+)?,(-?\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]));
+  return runs.length ? Math.min(...runs) : Infinity;
+};
+const divergenceReport = (classes) => {
+  const failures = classes.flatMap((c) => c.failures);
+  const first = classes.flatMap((c) => c.failures.map((failure) => ({ y: divergenceY(failure), subject: c.subject, failure })))
+    .reduce((best, f) => (f.y < best.y ? f : best));
+  const key = first.subject.startsWith('pixel_region:') ? first.subject.slice('pixel_region:'.length) : first.subject;
+  return {
+    owner_repo: classes[0].owner_repo, subject: `first_divergence:${key}`,
+    evidence: { count: failures.length, failures, first_divergence: { ...first, y: Number.isFinite(first.y) ? first.y : null }, regions: Object.fromEntries(classes.map((c) => [c.subject, c.failures])) },
+  };
+};
+
+// A cell's scores as findings: one report per failure class, its failures
+// deduplicated across the scores.
+export const parityClassReports = (scores) => {
+  const classes = new Map();
+  for (const failure of scores.flatMap((score) => score.failures || [])) {
+    const cls = parityFailureClass(failure);
+    const entry = classes.get(cls.subject) || { ...cls, failures: [] };
+    if (!entry.failures.includes(failure)) entry.failures.push(failure);
+    classes.set(cls.subject, entry);
+  }
+  const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
+  return [...classes.values()].flatMap((c) => {
+    if (!PIXEL_LEVEL.test(c.subject)) return [{ owner_repo: c.owner_repo, subject: c.subject, evidence: { count: c.failures.length, failures: c.failures } }];
+    return c === pixel[0] ? [divergenceReport(pixel)] : [];
+  });
 };
 
 // A state's failures as counts per class, the measure its finding reports:
@@ -114,9 +160,63 @@ export const progressSummary = (progress) => {
   return `-${sum(progress.removed, (f) => f.before - f.after)} removed, +${sum(progress.regressed, (f) => Math.max(0, f.delta))} regressed, +${sum(progress.newly_measured, (f) => f.count)} newly measured`;
 };
 
+const sameView = (a, b) => a.profile === b.profile && a.state === b.state;
+// The views (state/profile) of a cell both imports scored that the later
+// import's reference no longer declares: dropped, not regressed. The cell must
+// be verified and record what its reference declares (visual.mjs
+// `declared_views`; an evaluation from before that record has none, so its
+// missing scores stay regressions), and the reference must still declare the
+// profile on the route at another width (`declared_elsewhere`), measured or not.
+function droppedViews(was, now) {
+  if (!was.verified || !now?.verified || !now.declared_views) return [];
+  return was.scores.filter((score) => ![...now.scores, ...now.declared_views].some((view) => sameView(view, score))
+    && now.declared_elsewhere?.includes(score.profile));
+}
+// The earlier findings as its remaining views report them. A parity finding
+// merges a cell's views, and its subject can name a region only a dropped view
+// showed: compared as is, the loss of the view would read as one blocker fixed
+// and another appearing.
+function withoutViews(findings, cells) {
+  if (!cells.length) return findings;
+  const inCell = (o) => cells.some(({ cell }) => cell.route === (o.source_route ?? o.route) && cell.width === o.width);
+  const kept = new Map(findings.map((f) => [f.signature, f.check === 'visual_parity' && f.measured !== false ? { ...f, occurrences: f.occurrences.filter((o) => !inCell(o)) } : f]));
+  for (const { cell, views } of cells) {
+    for (const { evidence, ...report } of parityClassReports(cell.scores.filter((score) => !views.includes(score)))) {
+      const signature = findingSignature('materialization', 'visual_parity', report.owner_repo, report.subject);
+      const finding = kept.get(signature) ?? { signature, severity: 'blocker', stage: 'materialization', check: 'visual_parity', ...report, occurrences: [] };
+      kept.set(signature, { ...finding, occurrences: [...finding.occurrences, { route: cell.route, source_route: cell.route, width: cell.width, evidence }] });
+    }
+  }
+  return [...kept.values()];
+}
+// Whether a finding can no longer be shown fixed at an occurrence, because the
+// view it came from is gone: `was` and `now` are the cell before and after.
+// 'lost': only views without a score now showed it. 'unknown': a view is gone
+// and the evidence does not say which view the finding came from. Null when a
+// view still scored showed it, so its absence there is proof.
+export function viewLoss(finding, o, was, now) {
+  if (measurementOf(finding) !== 'visual_parity' || !was || !now?.verified) return null;
+  const scored = (view) => now.scores.some((score) => (view.state === undefined ? score.profile === view.profile : sameView(score, view)));
+  if ([...was.scores, ...(was.pending || []).filter((p) => p.profile)].every(scored)) return null;
+  const { first_divergence: first, failures, profiles } = o.evidence || {};
+  // A divergence finding is named by its first region alone.
+  const shown = first ? [first.failure] : failures;
+  const from = shown ? was.scores.filter((score) => (score.failures || []).some((failure) => shown.includes(failure)))
+    : (profiles || []).map((p) => ({ profile: p?.profile ?? p })).filter(({ profile }) => typeof profile === 'string');
+  if (!from.length) return 'unknown';
+  return from.some(scored) ? null : 'lost';
+}
+
 export function compareImports(before, after, signature, cells) {
   const blockers = { removed: [], regressed: [], unchanged: [], newly_measured: [] };
-  const a = new Map(before.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
+  const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
+  // A cell whose capture reference and export disagree (checks.mjs
+  // referenceDrift) measures the copy against a page it was never given: its
+  // scores cannot show a regression. The drift stays a tracked blocker.
+  const drifted = new Set([...before.findings, ...after.findings].filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
+  const dropped = (before.visual || []).filter((v) => !drifted.has(`${v.route}@${v.width}`))
+    .map((cell) => ({ cell, views: droppedViews(cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
+  const a = new Map(withoutViews(before.findings, dropped).filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const b = new Map(after.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const wasMeasured = measuredIn(before), nowMeasured = measuredIn(after);
   for (const key of new Set([...a.keys(), ...b.keys()])) {
@@ -129,11 +229,6 @@ export function compareImports(before, after, signature, cells) {
     if (unseen) blockers.newly_measured.push({ signature: key, count: unseen });
   }
   const regressions = [], unmeasured = [], newlyMeasured = [];
-  const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
-  // A cell whose capture reference and export disagree (checks.mjs
-  // referenceDrift) measures the copy against a page it was never given: its
-  // scores cannot show a regression. The drift stays a tracked blocker.
-  const drifted = new Set([...before.findings, ...after.findings].filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
   for (const v of before.visual || []) {
     const key = `${v.route}@${v.width}`, next = current.get(key);
     // Compare each state/profile, not just route-wide pass/fail. A newly
@@ -146,7 +241,9 @@ export function compareImports(before, after, signature, cells) {
     if ((!v.verified && !next?.verified) || drifted.has(key)) { unmeasured.push(key); continue; }
     if (!v.verified) { newlyMeasured.push(key); continue; }
     if (!next?.verified) { regressions.push(key); continue; }
+    const gone = dropped.find(({ cell }) => cell === v)?.views ?? [];
     for (const score of v.scores) {
+      if (gone.includes(score)) continue;
       const n = next.scores.find((s) => s.state === score.state && s.profile === score.profile);
       if (!n || visualScoreRegressed(score, n)) regressions.push(key);
     }
@@ -166,7 +263,8 @@ export function compareImports(before, after, signature, cells) {
   const warnings = others.filter((f) => f.before > 0 && f.after === f.before && f.excess);
   const worse = others.filter((f) => !warnings.includes(f));
   const pass = Boolean(signature && change(own.before, own.after, ownExcess.before, ownExcess.after) < 0 && !unchecked.length && !worse.length && !regressions.length && measured && after.visual?.length);
-  return { pass, own, blockers, warnings, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured };
+  return { pass, own, blockers, warnings, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured,
+    visual_dropped: dropped.flatMap(({ cell, views }) => views.map(({ profile, state }) => ({ route: cell.route, width: cell.width, profile, state }))) };
 }
 
 // Per site, its last passes in order: wall time, capture and import seconds

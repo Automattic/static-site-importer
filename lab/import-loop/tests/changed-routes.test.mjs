@@ -15,6 +15,7 @@ import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { findingSignature } from '../lib.mjs';
 import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
+import { compareImports } from '../progress.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
 
 const fixtures = new URL('./fixtures/changed-routes/', import.meta.url).pathname;
@@ -163,6 +164,81 @@ test('a gap the base has too does not fail a fix to another check or cell', () =
   }
   const both = state({ findings: [cellGap], blind: true });
   assert.deepEqual(acceptanceVerdict(state({ findings: [fixed, cellGap], blind: true }), both, both, 'weight', scope).unmeasured_on_base, ['visual_parity:/contact/@1440', 'editor:/contact/@1440']);
+});
+
+test('a reference view the candidate no longer declares is dropped, not regressed, and proves nothing', () => {
+  // Nine views (three device documents at three widths) become seven: no phone
+  // shows its document at 1440px, no tablet its own at 390px.
+  const all = ['desktop', 'tablet', 'mobile'];
+  const nine = { 390: all, 768: all, 1440: all };
+  const seven = { 390: ['desktop', 'mobile'], 768: all, 1440: ['desktop', 'tablet'] };
+  const region = (y, block) => `pixel region 0,${y} 48x48 (4 tiles) in ${block}`;
+  const divergence = (block) => findingSignature('materialization', 'visual_parity', 'blocks-engine', `first_divergence:${block}`);
+  // `failing` is keyed `profile@width`; `declared` is what the reference holds
+  // (null: an evaluation from before the record); `pending` views are unready;
+  // `widths` are the ones measured.
+  const state = (views, failing = {}, { declared = views, pending = [], findings = [], widths = WIDTHS } = {}) => {
+    const visual = widths.map((width) => {
+      const view = (profile) => ({ state: 'baseline', profile, viewport: width });
+      const open = pending.filter((key) => key.endsWith(`@${width}`)).map((key) => ({ ...view(key.split('@')[0]), reason: 'Error: Source evidence unready: fonts pending' }));
+      const scores = views[width].filter((profile) => !open.some((p) => p.profile === profile)).map((profile) => {
+        const failures = failing[`${profile}@${width}`] || [];
+        return { ...view(profile), pass: !failures.length, failures };
+      });
+      return { route: '/', width, scores, pending: open, verified: !open.length, ...(declared ? {
+        declared_views: declared[width].map((profile) => ({ profile, state: 'baseline' })),
+        declared_elsewhere: [...new Set(WIDTHS.filter((w) => w !== width).flatMap((w) => declared[w]))],
+      } : {}) };
+    });
+    const parity = evaluation(visual, { routes: ['/'] });
+    return { ...parity, findings: [...parity.findings, ...findings] };
+  };
+  const weight = { signature: 'weight', check: 'page_weight', severity: 'blocker', occurrences: [{ route: '/' }] };
+  const unready = (profiles) => ({ signature: 'unready', check: 'capture_source_unready', measurement: 'visual_parity', severity: 'blocker', occurrences: [{ route: '/', width: 1440, evidence: { profiles } }] });
+  const other = { findings: [weight] };
+  const equal = { 'desktop@1440': [region(300, 'core/group')], 'mobile@1440': [region(100, 'core/image')], 'desktop@768': [textFailure] };
+  const drops = ['/@390 tablet', '/@1440 mobile'];
+  const noTablet = { 390: ['desktop', 'mobile'], 768: ['desktop', 'mobile'], 1440: ['desktop'] };
+  const noPhone = { 390: ['desktop'], 768: ['desktop', 'tablet'], 1440: ['desktop', 'tablet'] };
+  const wide = { widths: [1440] };
+  const at = (width) => [{ route: '/', width }];
+  const names = (views) => views.map((v) => `${v.route}@${v.width} ${v.profile}`);
+  for (const { label, before, after, signature = 'weight', finding = [{ route: '/' }], pass, dropped = drops, regressed = [], proved = true, unmeasured = false, retries = [], repro = null, widths = WIDTHS } of [
+    { label: 'nine views to seven with equal scores', before: state(nine, equal, other), after: state(seven, equal), pass: true },
+    { label: 'a base evaluated before the record', before: state(nine, equal, { ...other, declared: null }), after: state(seven, equal), pass: true },
+    { label: 'a remaining view gets worse', before: state(nine, {}, other), after: state(seven, { 'desktop@1440': [textFailure] }), pass: false, regressed: ['/@1440'], retries: ['/@1440'] },
+    { label: 'a profile gone from every width', before: state(nine, {}, other), after: state(noTablet), pass: false, dropped: ['/@1440 mobile'], regressed: ['/@390', '/@768', '/@1440'], retries: ['/@390', '/@768', '/@1440'] },
+    { label: 'only 1440px measured, the phone document still declared at 390px', before: state(nine, equal, { ...other, ...wide }), after: state(seven, equal, wide), ...wide, pass: true, dropped: ['/@1440 mobile'] },
+    { label: 'only 1440px measured, the phone document declared nowhere', before: state(nine, equal, { ...other, ...wide }), after: state(noPhone, equal, wide), ...wide, pass: false, dropped: [], regressed: ['/@1440'], retries: ['/@1440'] },
+    { label: 'a declared view without its score', before: state(nine, {}, other), after: state(seven, {}, { declared: nine }), pass: false, dropped: [], regressed: ['/@390', '/@1440'], retries: ['/@390', '/@1440'] },
+    { label: 'a candidate without the record', before: state(nine, {}, other), after: state(seven, {}, { declared: null }), pass: false, dropped: [], regressed: ['/@390', '/@1440'], retries: ['/@390', '/@1440'] },
+    { label: 'own finding only in a dropped view', before: state(nine, { 'mobile@1440': [textFailure] }), after: state(seven), signature: own, finding: at(1440), pass: false, proved: false, unmeasured: true },
+    { label: 'own finding only in a dropped view, despite a green repro', before: state(nine, { 'mobile@1440': [textFailure] }), after: state(seven), signature: own, finding: at(1440), repro: { before: 0, after: 1 }, pass: false, proved: false, unmeasured: true },
+    { label: 'own divergence named by a dropped view', before: state(nine, { 'mobile@1440': [region(100, 'core/image')], 'desktop@1440': [region(300, 'core/group')] }), after: state(seven, { 'desktop@1440': [region(300, 'core/group')] }), signature: divergence('core/image'), finding: at(1440), pass: false, proved: false, unmeasured: true },
+    { label: 'own finding whose view the evidence does not name', before: state(nine, {}, { findings: [{ ...weight, check: 'visual_parity', occurrences: at(1440) }] }), after: state(seven), finding: at(1440), pass: false, proved: false, unmeasured: true },
+    { label: 'own unready view, dropped rather than scored', before: state(nine, {}, { pending: ['mobile@1440'], findings: [unready(['mobile'])] }), after: state(seven), signature: 'unready', finding: at(1440), pass: false, dropped: ['/@390 tablet'], proved: false, unmeasured: true, retries: ['/@1440'] },
+    { label: 'own finding fixed in a view both hold', before: state(nine, { 'mobile@1440': [textFailure], 'desktop@1440': [textFailure] }), after: state(seven), signature: own, finding: at(1440), pass: true },
+    { label: 'own finding fixed at a width that keeps the view', before: state(nine, { 'mobile@1440': [textFailure], 'mobile@390': [textFailure] }), after: state(seven), signature: own, finding: [...at(390), ...at(1440)], pass: true },
+  ]) {
+    const scope = { cells: widths.map((width) => ({ route: '/', width })), finding_cells: finding };
+    const compared = compareImports(before, after, signature, finding);
+    assert.deepEqual([names(compared.visual_dropped), compared.visual_regressions], [dropped, regressed], label);
+    const flags = acceptanceConfirmation(before, after, signature, scope);
+    assert.deepEqual(flags.cells.map((c) => `${c.route}@${c.width}`).sort(), [...retries].sort(), `${label}: retried cells`);
+    const verdict = acceptanceVerdict(before, after, after, signature, scope, repro);
+    assert.deepEqual([verdict.pass, verdict.own_proved, verdict.own_unmeasured, names(verdict.visual_dropped)], [pass, proved, unmeasured, dropped], label);
+  }
+
+  // A retry of one width applies the same rule.
+  const scope = { cells: WIDTHS.map((width) => ({ route: '/', width })), finding_cells: [{ route: '/' }] };
+  const worse = { ...equal, 'desktop@1440': [...equal['desktop@1440'], textFailure] };
+  const before = state(nine, equal, other), flaky = state(seven, worse);
+  const flags = acceptanceConfirmation(before, flaky, 'weight', scope);
+  assert.deepEqual(flags.cells, at(1440));
+  for (const [retry, pass] of [[equal, true], [worse, false]]) {
+    const verdict = acceptanceVerdict(before, flaky, flaky, 'weight', scope, null, before, { ...flags, before: state(nine, equal, wide), after: state(seven, retry, wide) });
+    assert.deepEqual([verdict.pass, verdict.visual_regressions, names(verdict.visual_dropped)], [pass, pass ? [] : ['/@1440'], drops]);
+  }
 });
 
 test('route-local asset changes stay local', async (t) => {

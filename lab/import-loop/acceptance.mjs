@@ -1,5 +1,5 @@
 import { routeOf } from './changed-routes.mjs';
-import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings } from './progress.mjs';
+import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
@@ -158,13 +158,21 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
     ...(initial?.occurrences || []).filter((o) => !retried(o)), ...(retry?.occurrences || []).filter(retried),
   ] }, scope.finding_cells);
   const own = { before: proofCount(ownBefore, pair && findingFor(pair.before, signature)), after: proofCount(ownAfter, pair && findingFor(pair.after, signature)) };
-  const ownUnmeasured = scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
+  const cellsUnmeasured = scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
     || gaps.some((gap) => measurementOf(gap) === ownMeasurement && gap.occurrences.some((o) => inScope([cell], o) && !retried(o))))
     || (['editor', 'theme_checks', 'authoring_parity'].includes(ownMeasurement)
       && !measured.coverage.some(({ check, status }) => check === ownMeasurement && status === 'measured')
       && !confirmation?.noise.some((flag) => flag.kind === 'measurement' && flag.measurement === ownMeasurement && flag.cells.some((cell) => routeOf(cell) == null)));
-  const proof = repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0;
+  // The finding is not fixed where the view it came from is gone: unmeasured,
+  // unless another of its cells still shows it (viewLoss).
+  const ownLosses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => {
+    const now = visualFor(measured, o);
+    return viewLoss(ownBefore, o, visualFor(before, o), now?.verified || !pair ? now : visualFor(pair.after, o));
+  });
+  const ownViewGone = ownLosses.includes('unknown') || (ownLosses.length > 0 && ownLosses.every((loss) => loss === 'lost'));
+  const ownUnmeasured = cellsUnmeasured || ownViewGone;
+  const proof = !ownViewGone && (repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0);
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
   const siteOwn = { before: occurrences(siteBase.findings.find((finding) => finding.signature === signature)), after: occurrences(inherited.findings.find((finding) => finding.signature === signature)) };
