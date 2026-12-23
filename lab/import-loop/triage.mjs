@@ -13,7 +13,7 @@ import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
-import { useStudio, useWordPress } from './studio.mjs';
+import { studioInstallCommand, useStudio, useWordPress } from './studio.mjs';
 import { measurementPending } from './acceptance.mjs';
 import { decide, destination, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
@@ -48,7 +48,6 @@ fs.mkdirSync(args.work, { recursive: true });
 const studioCli = replay?.reimport.studio ?? useStudio();
 if (!replay && !studioCli) throw new Error('triage_studio_missing: no Studio CLI pinned with these tools (tools.sh) or set as IMPORT_LOOP_STUDIO');
 const studioInstall = (studioCli || '').replace(/\/node_modules\/wp-studio\/dist\/cli\/main\.mjs$/, '');
-const studioVersion = (() => { try { return JSON.parse(fs.readFileSync(path.join(studioInstall, 'node_modules', 'wp-studio', 'package.json'), 'utf8')).version; } catch { return 'latest'; } })();
 // Acceptance re-imports the capture through the importer release the import
 // step used (--ssi-zip), so a release landing mid-pass cannot split the pass;
 // confirm.mjs and every Cook gate reuse the same capture and zip.
@@ -293,7 +292,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
     ] : target ? [
       '- The bounded performance gate runs the measured base and your merged candidate against the same retained checkpoints. It checks output parity and the frozen timing or memory target. No capture or whole-site re-import runs here; confirm still checks the full import.',
       '- Extract the directory evidence archives under `$TMPDIR` and set `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_TRANSFORMER` (transformer), `IMPORT_LOOP_REPLAY` (retained-replay), and `IMPORT_LOOP_SSI_ZIP` (ssi-zip file). From your candidate worktree run `bash <performance-gate file>`. Read the JSON verdict for both measurements and hashes.',
-      ...(target.mode === 'compose' ? [`- Install wp-studio@${studioVersion} into a scratch prefix and set IMPORT_LOOP_STUDIO_CLI to that prefix.`] : []),
+      ...(target.mode === 'compose' ? [`- Install the Studio CLI with \`${studioInstallCommand(studioInstall)}\` and set \`IMPORT_LOOP_STUDIO_CLI\` to \`$TMPDIR/studio-cli\`.`] : []),
       untrustedData(JSON.stringify(target)),
     ] : checkable ? [
       '- Your change proves itself on the reduced page, or else clears every cell below, without regressing changed routes or the template sample. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
@@ -302,7 +301,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
         ? 'It merges your worktree onto `' + bases[item.repo] + '`, the commit of the Static Site Importer release this pass imported through (a conflict fails it), lays its `' + repo.candidate.paths.join('`, `') + '` over that release, re-imports the capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`), serves it,'
         : 'It merges your worktree onto trunk `' + trunk + '` (a conflict fails it), re-imports the capture through the Static Site Importer release with that transformer, serves it,') + ' and compares it with this pass\'s evaluation of trunk. Cook runs it from your worktree root with the capture, the route pages, the importer zip, and the loop tools as gate inputs (`IMPORT_LOOP_*`), so it is the gate\'s verdict, not a local run, that decides.',
       '- Put every clone, re-import and scratch file under `$TMPDIR`, which is yours for this attempt and removed when it ends. `/tmp` is shared with every other Cook on the runner.',
-      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. ' + agentGate.run + ' Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `npm install --prefix "$TMPDIR/studio-cli" wp-studio@' + studioVersion + '` and set the variable to `$TMPDIR/studio-cli`), ' + agentGate.use,
+      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. ' + agentGate.run + ' Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `' + studioInstallCommand(studioInstall) + '` and set the variable to `$TMPDIR/studio-cli`), ' + agentGate.use,
       ...(gate.compile_routes ? [
         '- To see what your change does to this finding\'s captured pages, use this command instead of writing a compile harness. It needs no WordPress site. Set `IMPORT_LOOP_REPLAY` to the extracted `retained-replay` evidence (this pass\'s own import), and `IMPORT_LOOP_TOOLS` and `IMPORT_LOOP_SSI_ZIP` as above, then run it from your worktree root:',
         '',
