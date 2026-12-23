@@ -415,6 +415,11 @@ test('an export with one document per device counts only the document the refere
     ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
     ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
     ['responsive assembly without a mobile document at phone and desktop widths', assembly('desktop'), [...phone, [1440, 'desktop']], search, null],
+    ['reconciled document hides the desktop search on phones', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, phone, contact, null],
+    ['reconciled document keeps the desktop search on desktops', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, [[1440, 'desktop']], search + contact, null],
+    ['reconciled document shows a phone-only field on phones alone', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, phone, search + contact, null],
+    ['reconciled document hides a phone-only field elsewhere', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, [[1440, 'desktop'], [768, 'tablet']], contact, null],
+    ['a field hidden only on tablets still counts on phones', `<div data-blocks-engine-capture-device-hide="tablet">${search}</div>` + contact, phone, contact, { missing: {}, extra: { 'input[type=search]': 1 } }],
     ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));

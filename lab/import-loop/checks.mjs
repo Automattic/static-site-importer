@@ -382,7 +382,9 @@ export const unexportedRoutes = (held, parity, url, coverage = []) => {
 // An export that ships one document per device shows only one of them at
 // runtime; the walk skips other device documents and responsive-assembly
 // wrappers hidden at the reference profile and width. An assembly without a
-// phone or middle document shows its desktop document at every width.
+// phone or middle document shows its desktop document at every width. A document
+// reconciled from several devices marks elements shown on one device only or
+// hidden on some; the walk skips those the reference profile is not shown.
 const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
 const assemblyDocument = (node) => {
   if (node.tagName !== 'div' || !node.attrs.some(({ name }) => name === 'data-blocks-engine-capture-document-scope')) return null;
@@ -397,10 +399,11 @@ const assemblyDocuments = (node, found = new Set()) => {
 };
 const formControls = (html, shown = null, entry = null) => {
   const document = parse(html);
+  const device = entry && (entry.profile ?? entry.device ?? 'desktop');
   let shownAssembly = null;
   if (entry) {
     const shipped = assemblyDocuments(document);
-    if ((entry.profile ?? entry.device) === 'mobile' && shipped.has('mobile')) shownAssembly = 'mobile';
+    if (device === 'mobile' && shipped.has('mobile')) shownAssembly = 'mobile';
     else shownAssembly = entry.viewport < 1024 && shipped.has('middle') ? 'middle' : 'desktop';
   }
   const counts = new Map();
@@ -411,6 +414,8 @@ const formControls = (html, shown = null, entry = null) => {
     if (attrs.role === 'dialog' && attrs['aria-hidden'] === 'true') return;
     if (attrs.role === 'tabpanel' && 'hidden' in attrs) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
+    if (device && (attrs['data-blocks-engine-capture-device-only'] ?? device) !== device) return;
+    if (device && attrs['data-blocks-engine-capture-device-hide']?.split(/\s+/).includes(device)) return;
     const assembly = shownAssembly && assemblyDocument(node);
     if (assembly && assembly !== shownAssembly) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
