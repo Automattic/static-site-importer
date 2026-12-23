@@ -171,7 +171,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       site: () => importedSite(t, {
         pages: 130,
         phases: { freeze: 7, prepare_shared: 63, prepare_pages: 21, compile_pages: 781, compose: 2600, materialize: 207 },
-        pageMs: (i) => (i === 7 ? 95_000 : i === 9 ? 70_000 : 4_000),
+        pageMs: (i) => (i === 7 ? 95_000 : i === 9 ? 12_000 : 4_000),
         pageCpu: () => 3000,
         composeCpu: 130_000,
         peak: { freeze: 0.2 * GiB, compile_pages: 1.4 * GiB, compose: 6 * GiB, materialize: 2 * GiB, max: 6 * GiB },
