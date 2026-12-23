@@ -119,6 +119,11 @@ final class Static_Site_Importer_Route_Occupant {
 		}
 		$core = self::core_route( $path, $post_id, $date_query, $exact_only, $ignored_rules );
 		$id   = $core['id'];
+		// With attachment pages off (the default since WordPress 6.4) the slug only
+		// redirects to the file, so the attachment serves no document there.
+		if ( $id > 0 && 'attachment' === get_post_type( $id ) && ! get_option( 'wp_attachment_pages_enabled' ) ) {
+			$id = 0;
+		}
 		if ( $id <= 0 && function_exists( 'sanitize_title_for_query' ) && function_exists( 'get_posts' ) && function_exists( 'get_page_uri' ) ) {
 			$id = (int) ( self::published_route_owner( $path )->ID ?? 0 );
 		}
