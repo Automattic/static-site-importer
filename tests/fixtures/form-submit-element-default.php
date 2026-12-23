@@ -13,10 +13,11 @@ $source   = (string) file_get_contents( __DIR__ . '/submit-element-default-typog
 if ( in_array( '--plain', $argv, true ) ) {
 	$source = str_replace( 'class="signup-button"', 'class="plain-submit"', $source );
 }
-// `--link`: a link that submits, which no browser button look ever dressed.
+// `--link`: a link that submits, which no browser button look ever dressed. It
+// is inline, so its vertical padding adds nothing to the height of its line.
 if ( in_array( '--link', $argv, true ) ) {
-	$source = preg_replace( '#<button class="signup-button".*?</button>#s', '<a class="submit-btn" href="#">Sign Up</a>', $source );
-	$source = str_replace( '</style>', '.submit-btn{color:#262626;text-decoration:none}</style>', $source );
+	$source = preg_replace( '#<button class="signup-button".*?</button>#s', '<div class="actions"><a class="submit-btn" href="#">Sign Up</a></div>', $source );
+	$source = str_replace( '</style>', '.submit-btn{color:#262626;text-decoration:none;padding:6px 0 24px}</style>', $source );
 }
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $source ) ) )->toArray();
 $plan     = $compiled['source_reports']['wordpress_site_plan'];
