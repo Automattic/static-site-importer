@@ -1412,8 +1412,9 @@ Quality checks hold the import to what developer-built block themes do
 (`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
 content block and a nesting depth of 10, and at most 10% of the site's block
 style values may be literal rather than theme presets (CSS-wide keywords such
-as `inherit` count as neither; the scorecard's `design_tokens` check measures
-an import's share). Each threshold sits just past the maximum
+as `inherit` count as neither, and a `settings.custom.color` tint counts as a
+preset only when theme.json computes it from a palette color; the scorecard's
+`design_tokens` check measures an import's share). Each threshold sits just past the maximum
 `calibrate.mjs` measures across Twenty Twenty-Five, Twenty Twenty-Four, Ollie
 and Frost; rerun it with more themes or `--site <imported WordPress>` to see an
 import against them. Each route may load up to the larger of 90 KB or its

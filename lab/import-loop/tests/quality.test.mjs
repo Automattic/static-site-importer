@@ -36,6 +36,16 @@ test('wrapper weight, repeated structures and literal styles are measured from r
   assert.deepEqual(styleTokens(markup), { presets: 2, literal: 3, share: 0.6, values: [{ value: '#e6a756', count: 2 }, { value: '2.5rem', count: 1 }] });
 });
 
+test('a custom color counts as a preset only when theme.json computes it from a palette color', () => {
+  const text = (value) => `<!-- wp:paragraph {"style":{"color":{"text":"${value}"}}} /-->`;
+  const markup = ['shade', 'fixed', 'missing'].map((slug) => text(`var(--wp--custom--color--${slug})`)).join('\n');
+  const theme = { settings: { custom: { color: { shade: 'rgb(from var(--wp--preset--color--accent) calc(r + 13) g b)', fixed: '#fff' } } } };
+  const literals = (...slugs) => slugs.map((slug) => ({ value: `var(--wp--custom--color--${slug})`, count: 1 }));
+  assert.deepEqual(styleTokens(markup, theme), { presets: 1, literal: 2, share: 0.67, values: literals('fixed', 'missing') });
+  // Without theme.json nothing proves the shade follows the palette.
+  assert.deepEqual(styleTokens(markup), { presets: 0, literal: 3, share: 1, values: literals('shade', 'fixed', 'missing') });
+});
+
 test('theme CSS counts theme stylesheets and non-core inline styles, not theme.json or core', () => {
   const kb = 1024;
   assert.deepEqual(themeCss([
