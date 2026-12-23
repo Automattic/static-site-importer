@@ -36,6 +36,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sourceObservationsDir } from './source-observations.mjs';
 import { deleteSite, listSites, stopSite } from './studio.mjs';
 
 const PASS = /^(.+)-p(\d+)(-.*)?$/;
@@ -311,6 +312,24 @@ export function expireCorpusWork(runs, days = maxAgeDays(), replayDays = Math.mi
 // it, and another sweep may be deleting it too: what fails is left for the next.
 function emptyTrash(work) {
   for (const dir of dirs(work)) if (path.basename(dir).startsWith(TRASH)) try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+}
+
+// Removes the shared source observations (source-observations.mjs) no compare
+// has used for `days`, with what an interrupted write left. The client does not
+// mark a reused entry, so last use is the later of its access and modification
+// times: relatime records an access once a day, and without access times an
+// entry goes `days` after it was stored and the next compare stores it again.
+// A compare that loses an entry to this renders that source. Returns the count.
+export function expireSourceObservations(days = maxAgeDays(), dir = sourceObservationsDir()) {
+  const cutoff = Date.now() - days * 86400e3;
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  return names.filter((name) => {
+    const file = path.join(dir, name), stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || Math.max(stat.atimeMs, stat.mtimeMs) > cutoff) return false;
+    fs.rmSync(file, { force: true });
+    return true;
+  }).length;
 }
 
 export function sweep(runs, staleDays = 2, ageDays = maxAgeDays()) {

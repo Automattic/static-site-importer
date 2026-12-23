@@ -23,6 +23,7 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { whileServed } from './studio.mjs';
@@ -753,7 +754,7 @@ async function measureImport(args, getClient, freezeReference) {
   if (visualScope && hasVisualScope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(visualScope));
-    compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
+    compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean));
   }
   // Pages WordPress serves only at their permalink, not at the capture route
   // compare visits. The map stays in the findings: the capture route's 404 is
@@ -773,6 +774,7 @@ async function measureImport(args, getClient, freezeReference) {
   const run = hasVisualScope ? spawnSync(compareCommand[0], compareCommand.slice(1), { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
   const compareLog = path.join(args.out, 'compare.log');
   fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
+  logSourceObservations(run.stderr);
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
