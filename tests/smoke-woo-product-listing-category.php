@@ -182,27 +182,10 @@ $grid                    = array(
 		),
 	),
 );
-$listings[0]['grid']     = $grid;
-$listings[0]['bindings'] = array( array() );
-// The existing category already contains this collection's only product.
-$listings[2]['grid']          = $grid;
-$listings[2]['grid']['items'] = array( array( 'product' => 'first-item' ) );
-$listings[2]['bindings']      = array( array() );
-$before                  = $GLOBALS['ssi_category_memberships'];
-$report                  = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) );
-$rows                    = $report['product_listings'];
-$assert( 4 === count( $GLOBALS['ssi_category_terms'] ), 'One term per listing, reusing the existing slug.' );
-$assert( 'Garden Supplies' === $GLOBALS['ssi_category_terms'][ $rows[0]['term_id'] ]->name && $rows[0]['term_created'], 'Creates the page-named term.' );
-$assert( array( 11, 12 ) === $rows[0]['assigned_product_ids'] && has_term( $rows[0]['term_id'], 'product_cat', 11 ) && has_term( $rows[0]['term_id'], 'product_cat', 12 ), 'Assigns both seeded products.' );
-$assert( ! has_term( $rows[0]['term_id'], 'product_cat', 13 ), 'Leaves the foreign product out of the listing category.' );
-$assert( $rows[1]['term_created'] && array() === $rows[1]['assigned_product_ids'], 'Empty listing ensures a term without products.' );
-$assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses existing slug.' );
-$rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
-$assert( 'rolled_back' === $rolled['status'] && array( 70 ) === array_keys( $GLOBALS['ssi_category_terms'] ), 'Rollback deletes only created terms.' );
-$assert( $before[11] === $GLOBALS['ssi_category_memberships'][11] && array() === $GLOBALS['ssi_category_memberships'][12], 'Rollback removes new assignments and preserves prior memberships.' );
 
 // A narrower listing whose products all sit in a wider listing's category gets
 // its own category; a further page of the wider listing keeps sharing it.
+$initial    = array( $GLOBALS['ssi_category_terms'], $GLOBALS['ssi_category_memberships'] );
 $listing_of = static fn( string $name, string $slug, array $products ): array => array(
 	'source_path' => '/' . $slug . '.html',
 	'category'    => array(
@@ -229,4 +212,24 @@ $assert(
 	array( 80, 80 ) === $terms_of( array( $listing_of( 'Supplies', 'supplies', array( 'first-item' ) ), $listing_of( 'Supplies page two', 'supplies-2', array( 'second-item' ) ) ) ),
 	'A further page of a paginated listing shares its category.'
 );
+list( $GLOBALS['ssi_category_terms'], $GLOBALS['ssi_category_memberships'] ) = $initial;
+
+$listings[0]['grid']     = $grid;
+$listings[0]['bindings'] = array( array() );
+// The existing category already contains this collection's only product.
+$listings[2]['grid']          = $grid;
+$listings[2]['grid']['items'] = array( array( 'product' => 'first-item' ) );
+$listings[2]['bindings']      = array( array() );
+$before                  = $GLOBALS['ssi_category_memberships'];
+$report                  = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) );
+$rows                    = $report['product_listings'];
+$assert( 4 === count( $GLOBALS['ssi_category_terms'] ), 'One term per listing, reusing the existing slug.' );
+$assert( 'Garden Supplies' === $GLOBALS['ssi_category_terms'][ $rows[0]['term_id'] ]->name && $rows[0]['term_created'], 'Creates the page-named term.' );
+$assert( array( 11, 12 ) === $rows[0]['assigned_product_ids'] && has_term( $rows[0]['term_id'], 'product_cat', 11 ) && has_term( $rows[0]['term_id'], 'product_cat', 12 ), 'Assigns both seeded products.' );
+$assert( ! has_term( $rows[0]['term_id'], 'product_cat', 13 ), 'Leaves the foreign product out of the listing category.' );
+$assert( $rows[1]['term_created'] && array() === $rows[1]['assigned_product_ids'], 'Empty listing ensures a term without products.' );
+$assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses existing slug.' );
+$rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
+$assert( 'rolled_back' === $rolled['status'] && array( 70 ) === array_keys( $GLOBALS['ssi_category_terms'] ), 'Rollback deletes only created terms.' );
+$assert( $before[11] === $GLOBALS['ssi_category_memberships'][11] && array() === $GLOBALS['ssi_category_memberships'][12], 'Rollback removes new assignments and preserves prior memberships.' );
 echo "Woo product listing category smoke passed.\n";
