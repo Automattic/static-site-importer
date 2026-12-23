@@ -139,37 +139,114 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
 
 // Runs gates/accept.mjs with recorded measurements in place of the browser
 // checks, and `bash` (the trunk re-import) and `node` (the predicate) logged.
-function runAccept(t, { before, measurements, cells, repro }) {
+// The stand-in checks serve the site as the real ones do (whileServed), in the
+// gate and in the process that measures the pass's site.
+async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false' }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
   const log = file('calls.log', '');
   file('bin/bash', `#!/bin/sh\necho reimport >> ${log}\necho http://base.test/\n`, 0o755);
   file('bin/node', `#!/bin/sh\necho predicate >> ${log}\nexit "$(basename "$2")"\n`, 0o755);
-  const checks = `import { appendFileSync } from 'node:fs';
-import { basename } from 'node:path';
+  // macOS has no flock: a stand-in that runs the command without the lock.
+  if (spawnSync('flock', ['--version']).error) file('bin/flock', '#!/bin/sh\n[ "$1" = --version ] && exit\nshift 2\nexec "$@"\n', 0o755);
+  const checks = file('checks.mjs', `import fs from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { whileServed } from ${JSON.stringify(new URL('../studio.mjs', import.meta.url).href)};
 export const WIDTHS = [390];
 const measurements = ${JSON.stringify(measurements)};
-export async function checkImport({ out, 'check-scope': scope }) {
-  const phase = basename(out);
-  appendFileSync(${JSON.stringify(log)}, phase + '\\n');
+export const checkImport = (args, { serve = true } = {}) => whileServed(args, async () => {
+  const phase = basename(args.out), scope = args['check-scope'], turns = join(dirname(args.site), 'turns.log');
+  fs.appendFileSync(${JSON.stringify(log)}, phase + '\\n');
   if (typeof scope === 'function') scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
+  if (fs.existsSync(turns)) {
+    fs.appendFileSync(turns, 'start ' + process.pid + '\\n');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    fs.appendFileSync(turns, 'end ' + process.pid + '\\n');
+  }
+  fs.mkdirSync(args.out, { recursive: true });
+  fs.writeFileSync(join(args.out, 'findings.json'), JSON.stringify(measurements[phase]));
   return { measuredResult: measurements[phase], result: measurements[phase] };
-}`;
+}, { required: serve === 'required' });`);
   const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
-registerHooks({ resolve: (specifier, context, next) => (specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')
-  ? { url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(checks)}`)}, shortCircuit: true } : next(specifier, context)) });`);
+registerHooks({ resolve: (specifier, context, next) => ((specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')) || (specifier.startsWith('file:') && specifier.endsWith('/lab/import-loop/checks.mjs'))
+  ? { url: ${JSON.stringify(`file://${checks}`)}, shortCircuit: true } : next(specifier, context)) });`);
   const out = path.join(dir, 'out');
-  const run = spawnSync(process.execPath, ['--import', stub, new URL('../gates/accept.mjs', import.meta.url).pathname,
+  const child = spawn(process.execPath, [new URL('../gates/accept.mjs', import.meta.url).pathname,
     '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', '{}')), '--url', 'https://example.com/',
-    '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', own, '--cells', JSON.stringify(cells), '--wp-cli', 'false', '--out', out,
+    '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', own, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
     // The stand-in predicate exits with its transformer's name.
     ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`] : []),
-  ], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
+  ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
+  const run = { stdout: '', stderr: '' };
+  for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
+  run.status = await new Promise((resolve) => child.on('close', resolve));
   assert.ok(fs.existsSync(path.join(out, 'acceptance.json')), run.stderr);
   return { run, calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
 }
+
+// A pass's own site: its server, and the Studio that starts and stops it.
+async function passSite(t, { running = true, starts = true, status = 200 } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-pass-'));
+  const site = path.join(root, 'site'), log = path.join(root, 'studio.log'), studio = path.join(root, 'studio');
+  fs.mkdirSync(site);
+  fs.writeFileSync(path.join(site, 'wp-config.php'), '<?php');
+  fs.writeFileSync(log, '');
+  // Studio's commands return once the server is up or down.
+  const server = http.createServer((request, response) => {
+    if (request.url === '/stop') { response.end(); up = false; return; }
+    if (request.url === '/start') { response.end(); up = true; return; }
+    if (!up) { request.socket.destroy(); return; }
+    response.writeHead(status).end('ok');
+  });
+  let up = running;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  fs.writeFileSync(studio, `#!/bin/sh\necho "$1 $2" >> ${log}\n${starts ? '' : '[ "$2" = start ] && exit 3\n'}exec ${process.execPath} -e 'fetch(process.argv[1])' "${url}/$2"\n`, { mode: 0o755 });
+  t.after(() => { server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  return { root, site, url, wpCli: `${studio} wp`, up: () => up, studio: () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) };
+}
+
+test('acceptance confirms on the pass\'s own trunk site, and imports trunk only without it', async (t) => {
+  const contact = { route: '/contact/', width: 390 };
+  const state = (failing = {}) => evaluation(['/', '/contact/'].map((route) => cell(route, 390, failing[route])), { routes: ['/', '/contact/'] });
+  const red = state({ '/contact/': [textFailure] });
+  const input = (pass, extra) => ({ cells: [contact], wpCli: pass.wpCli, before: { ...red, host: os.hostname(), site: pass.site, wp_url: pass.url, ...extra },
+    measurements: { after: state({ '/': [pixelFailure] }), 'confirm-before': red, 'confirm-after': state() } });
+  const trunkLine = (run) => run.stdout.split('\n').filter((line) => line.includes('phase=confirmation_trunk ')).map((line) => line.replace(/seconds=\d+$/, 'seconds=N'));
+  for (const { label, site = {}, extra, gone, reason, studio = [] } of [
+    { label: 'a serving site is left running' },
+    { label: 'a stopped site is started and stopped again', site: { running: false }, studio: ['site start', 'site stop'] },
+    { label: 'a site that does not start', site: { running: false, starts: false }, studio: ['site start'], reason: 'site_not_serving' },
+    { label: 'a site that answers with a server error', site: { status: 503 }, reason: 'site_not_serving' },
+    { label: 'a site that is gone', gone: true, reason: 'site_missing' },
+    { label: 'a pass from another host', extra: { host: 'the-controller' }, reason: 'other_host' },
+  ]) await t.test(label, async (t) => {
+    const pass = await passSite(t, site);
+    if (gone) fs.rmSync(pass.site, { recursive: true });
+    const { run, calls, result } = await runAccept(t, input(pass, extra));
+    assert.deepEqual(calls, ['after', ...(reason ? ['reimport'] : []), 'confirm-before', 'confirm-after'], run.stderr);
+    assert.equal(result.pass, true);
+    assert.deepEqual(trunkLine(run), [`import-loop-gate phase=confirmation_trunk trunk=${reason ? `import reason=${reason}` : 'pass_site'} seconds=N`]);
+    // The pass's site stays as it was: its files, and running or not.
+    assert.deepEqual(gone ? [] : fs.readdirSync(pass.site), gone ? [] : ['wp-config.php']);
+    assert.equal(pass.up(), site.running ?? true);
+    assert.deepEqual(pass.studio(), studio);
+  });
+
+  await t.test('two confirmations on one pass take turns, and the wait fails neither', { skip: spawnSync('flock', ['--version']).error && 'no flock' }, async (t) => {
+    const pass = await passSite(t, { running: false });
+    const turns = path.join(pass.root, 'turns.log');
+    fs.writeFileSync(turns, '');
+    const runs = await Promise.all([1, 2].map(() => runAccept(t, input(pass))));
+    assert.deepEqual(runs.map(({ run, result }) => [run.status, result.pass, trunkLine(run).length]), [[0, true, 1], [0, true, 1]]);
+    assert.ok(runs.every(({ calls }) => !calls.includes('reimport')));
+    const [first, second, third, fourth] = fs.readFileSync(turns, 'utf8').trim().split('\n').map((line) => line.split(' '));
+    assert.deepEqual([first[0], second, third[0], fourth], ['start', ['end', first[1]], 'start', ['end', third[1]]]);
+    assert.deepEqual(pass.studio(), ['site start', 'site stop', 'site start', 'site stop']);
+  });
+});
 
 test('acceptance confirms other differences only while its own finding can still be proved', async (t) => {
   const contact = { route: '/contact/', width: 390 };
@@ -197,8 +274,8 @@ test('acceptance confirms other differences only while its own finding can still
     { label: 'own finding cleared, the only visual difference a dropped view', before: state({ red: both, views: both }), after: state(), calls: ['after'], pass: true, dropped: drops },
     { label: 'own finding still there beside a dropped view', before: state({ red: both, views: both }), after: state({ red, side: true }), calls: ['after'], pass: false, dropped: drops, skipped: true },
     { label: 'own finding only in a dropped view, despite a green repro', before: state({ red: ['mobile'], views: both }), after: state({ side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate'], pass: false, dropped: drops, skipped: true, reason: 'dropped the reference view that showed the finding' },
-  ]) await t.test(label, (t) => {
-    const outcome = runAccept(t, { before, measurements: { after, ...pair }, cells: [contact], repro });
+  ]) await t.test(label, async (t) => {
+    const outcome = await runAccept(t, { before, measurements: { after, ...pair }, cells: [contact], repro });
     const { run, result } = outcome;
     assert.deepEqual(outcome.calls, calls);
     assert.equal(result.pass, pass);
@@ -327,7 +404,7 @@ test('route-local asset changes stay local', async (t) => {
   }
 });
 
-test('the Cook gate command streams phase lines while the gate still runs', async (t) => {
+test('the Cook gate command streams phase lines and progress while the gate waits', async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-stream-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const work = path.join(scratch, 'work');
@@ -335,16 +412,18 @@ test('the Cook gate command streams phase lines while the gate still runs', asyn
   const item = { signature: 'a1b2c3d4e5f6', repo: 'static-site-importer', check: 'visual_parity', issue_url: 'https://github.com/Automattic/static-site-importer/issues/3942', cells: [] };
   const { acceptanceGate } = cookGateEffects({ here: path.dirname(new URL(import.meta.url).pathname), args: { work, findings: path.join(scratch, 'findings.json') }, bases: {}, reimport: { wordpress: '6.8' }, result: {}, studioInstall: scratch, trunkTransformer: null });
   const { acceptance } = acceptanceGate(item, {});
-  // The gate's own phase(), then a phase that never ends (a gate at its budget).
+  // The gate's own phase(), then a phase that never ends: a gate at its budget,
+  // or one waiting for its turn on the pass's site. The heartbeat's minute is short.
   const phase = fs.readFileSync(path.join(work, `${item.signature}.accept.sh`), 'utf8').split('\n').find((line) => line.startsWith('phase() '));
   const gate = path.join(scratch, 'gate.sh');
-  fs.writeFileSync(gate, `${phase}\nsleep 1; phase reimport\nsleep 60\n`);
-  const child = spawn('bash', ['-c', acceptance], { env: { ...process.env, IMPORT_LOOP_GATE: gate }, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  fs.writeFileSync(gate, `${phase}\nsleep 1; phase reimport\ntail -f /dev/null\n`);
+  fs.writeFileSync(path.join(scratch, 'sleep'), '#!/bin/sh\nexec /bin/sleep 0.3\n', { mode: 0o755 });
+  const child = spawn('bash', ['-c', acceptance], { env: { ...process.env, PATH: `${scratch}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_GATE: gate }, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
   t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* exited */ } });
   let output = '';
   const seen = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), 15_000);
-    child.stdout.on('data', (chunk) => { output += chunk; if (/^import-loop-gate phase=reimport seconds=\d+$/m.test(output)) { clearTimeout(timer); resolve(true); } });
+    child.stdout.on('data', (chunk) => { output += chunk; if (/^import-loop-gate phase=reimport seconds=\d+$[\s\S]*(^import-loop-gate acceptance running$\s*){2}/m.test(output)) { clearTimeout(timer); resolve(true); } });
   });
   assert.equal(seen, true, output);
   assert.equal(child.exitCode, null, 'the gate is still running');
