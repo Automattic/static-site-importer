@@ -14,8 +14,7 @@ export const measurementPending = (finding, gaps) => finding.measured !== false 
 
 function scopedEvaluation(evaluation, cells) {
   const findings = evaluation.findings.map((finding) => ({ ...finding, occurrences: finding.occurrences.filter((o) => inScope(cells, o)) }));
-  // A dropped view needs its profile scored at another width, in scope or not.
-  return { ...evaluation, profile_cells: evaluation.profile_cells ?? evaluation.visual, findings: findings.filter((finding) => finding.occurrences.length), visual: evaluation.visual.filter((cell) =>
+  return { ...evaluation, findings: findings.filter((finding) => finding.occurrences.length), visual: evaluation.visual.filter((cell) =>
     cells.some((selected) => routeOf(selected) === cell.route && selected.width === cell.width)) };
 }
 
@@ -91,10 +90,7 @@ export function acceptanceConfirmation(before, after, signature, scope) {
 
 function confirm(result, firstBase, firstAfter, pair) {
   const noise = [], unmeasured = [], regressed = [], warnings = [], visualRegressions = [], visualUnmeasured = [];
-  const { before } = pair;
-  // The retry measures only the flagged cells; the first pass shows which
-  // profiles the candidate's reference still holds at the other widths.
-  const after = { ...pair.after, profile_cells: [...firstAfter.visual, ...pair.after.visual] };
+  const { before, after } = pair;
   // A failed check is not a zero count. Do not clear a flag using evidence
   // from a route or measurement that the retry could not observe.
   const findingEvidence = (state, flag) => {

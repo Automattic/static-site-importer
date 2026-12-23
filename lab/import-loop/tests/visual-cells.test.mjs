@@ -43,12 +43,12 @@ test('a cell records the views its reference declares, and nothing when the refe
   const view = (profile, viewport, make) => ({ profile, viewport, state: 'baseline', ...make });
   const declared = (reference, scored) => {
     fs.writeFileSync(path.join(capture, 'fidelity-reference.json'), JSON.stringify(reference));
-    return visualCells(capture, ['/about/'], { scores: scored.map((s) => ({ route: '/about/', failures: [], pass: true, ...s })) }, url).cells.map((cell) => cell.declared_views?.map((v) => v.profile) ?? null);
+    return visualCells(capture, ['/about/'], { scores: scored.map((s) => ({ route: '/about/', failures: [], pass: true, ...s })) }, url).cells.map((cell) => (cell.declared_views ? { here: cell.declared_views.map((v) => v.profile), elsewhere: cell.declared_elsewhere } : null));
   };
   const sourceUrl = `${url}/about`;
   const entry = (profile, viewport) => view(profile, viewport, { route: '/about/', sourceUrl });
   const reference = { scope: { cells: [view('desktop', 390, { sourceUrl }), view('mobile', 390, { sourceUrl }), view('desktop', 1440, { sourceUrl })] }, entries: [entry('desktop', 390), entry('desktop', 1440)] };
-  assert.deepEqual(declared(reference, [view('desktop', 390), view('desktop', 1440)]), [['desktop', 'mobile'], null, ['desktop']]);
+  assert.deepEqual(declared(reference, [view('desktop', 390), view('desktop', 1440)]), [{ here: ['desktop', 'mobile'], elsewhere: ['desktop'] }, null, { here: ['desktop'], elsewhere: ['desktop', 'mobile'] }]);
   assert.deepEqual(declared(reference, [view('tablet', 390)])[0], null, 'a scored view the reference does not declare');
   assert.deepEqual(declared({ entries: [{ route: '/about/', viewport: 390 }] }, [view('desktop', 390)])[0], null, 'a reference naming no profile');
 });

@@ -165,14 +165,12 @@ const sameView = (a, b) => a.profile === b.profile && a.state === b.state;
 // import's reference no longer declares: dropped, not regressed. The cell must
 // be verified and record what its reference declares (visual.mjs
 // `declared_views`; an evaluation from before that record has none, so its
-// missing scores stay regressions), and the profile must still be scored on the
-// route at another width. `profile_cells` are the cells that show the latter
-// when `visual` holds only part of what the import measured.
-function droppedViews(after, was, now) {
+// missing scores stay regressions), and the reference must still declare the
+// profile on the route at another width (`declared_elsewhere`), measured or not.
+function droppedViews(was, now) {
   if (!was.verified || !now?.verified || !now.declared_views) return [];
-  const elsewhere = (after.profile_cells ?? after.visual).filter((c) => c.route === was.route && c.width !== was.width).flatMap((c) => c.scores);
   return was.scores.filter((score) => ![...now.scores, ...now.declared_views].some((view) => sameView(view, score))
-    && elsewhere.some((other) => other.profile === score.profile));
+    && now.declared_elsewhere?.includes(score.profile));
 }
 // The earlier findings as its remaining views report them. A parity finding
 // merges a cell's views, and its subject can name a region only a dropped view
@@ -217,7 +215,7 @@ export function compareImports(before, after, signature, cells) {
   // scores cannot show a regression. The drift stays a tracked blocker.
   const drifted = new Set([...before.findings, ...after.findings].filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
   const dropped = (before.visual || []).filter((v) => !drifted.has(`${v.route}@${v.width}`))
-    .map((cell) => ({ cell, views: droppedViews(after, cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
+    .map((cell) => ({ cell, views: droppedViews(cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
   const a = new Map(withoutViews(before.findings, dropped).filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const b = new Map(after.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const wasMeasured = measuredIn(before), nowMeasured = measuredIn(after);
