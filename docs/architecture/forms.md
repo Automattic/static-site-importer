@@ -8,6 +8,8 @@ Jetpack form materialization prepares normalized controls, topology, provider la
 
 The existing `static_site_importer_form_receipt_loss_accepted` waiver filter receives the complete proposed emission row, including markup and overlays. When that filter is installed and a loss needs its decision, the plan lazily serializes the proposal and reuses those exact bytes for the final report. Declined proposals remain report evidence and do not become runtime bindings.
 
+A file upload maps to Jetpack's file field only when the site can accept uploads. That field takes its own fixed file types, so an optional upload the source limits with `accept` is left out and reported by name (`jetpack_file_field_accepts_fixed_types`), and the other fields stay editable. A required upload limited the same way keeps the whole form as source HTML.
+
 Submitted choice forms can stay editable while still needing a working way to save answers. Those imports complete successfully with a `form_submission_setup_required` finding; their reports explain the setup needed. Forms without a submit control keep their existing handling.
 
 Run `php tests/smoke-form-mapping-plan.php` for the phase-ordering, waiver, and loss-overflow contract, and the form-materializer smoke/topology and rendered-layout suites for output and presentation coverage. Form test runtime requirements are in [CONTRIBUTING.md](../../CONTRIBUTING.md#form-tests).
