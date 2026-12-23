@@ -59,7 +59,10 @@ final class Static_Site_Importer_Product_Presentation {
 		$scope = '.' . $overlay['className'] . ':has(' . $path . ' > img.wp-post-image.ssi-frame-height)';
 		$chain = ':is(.woocommerce-product-gallery,.woocommerce-product-gallery__wrapper,.woocommerce-product-gallery__image,.woocommerce-product-gallery__image > a)';
 
-		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}';
+		// The source frame held the photo alone, so Woo's space below its own
+		// gallery would make every imported frame taller than the source.
+		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}'
+			. str_repeat( '.' . $overlay['className'], 3 ) . '>.woocommerce-product-gallery{margin-bottom:0}';
 		return $overlay;
 	}
 
