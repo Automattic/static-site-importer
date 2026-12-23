@@ -169,6 +169,21 @@ export async function selectImage(page, image) {
   const point = await image.evaluate(uncoveredPoint);
   await image.click(point ? { position: point } : {});
 }
+
+// The image blocks to probe: visible, not inert, and in no transparent layer.
+// Playwright's visible ignores opacity: an image in a transparent layer (a
+// stacked slideshow's inactive slide, as the source shows it) is unseen, and
+// the opaque layer above it takes the click. Each block is held by its client
+// ID, not its place in the list: a replacement can leave an earlier image with
+// no width (a source margin wider than the new picture), and every later place
+// in a list of visible images would then name another block, or none.
+export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
+  const ids = await visible(frame.locator('[data-type="core/image"]:not([inert])')).evaluateAll((list) => list.flatMap((figure, index) => {
+    for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
+    return [{ index, id: figure.dataset.block }];
+  }));
+  return ids.slice(0, limit).map(({ index, id }) => ({ index, image: frame.locator(`[data-block="${id}"]`) }));
+}
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 // Blocks whose inner blocks are another entity's (a template part, a synced
@@ -499,17 +514,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // onto an unrelated image, and its Replace timeout was scored against
         // the fix without naming any image at all. Each probe reports its own
         // image by src or anchor, so a failure points at the defect.
-        // Playwright's visible ignores opacity: an image in a transparent
-        // layer (a stacked slideshow's inactive slide, as the source shows
-        // it) is unseen, and the opaque layer above it takes the click.
         if (blocks.some((b) => b.name === 'core/image')) {
-          const images = visible(frame.locator('[data-type="core/image"]:not([inert])'));
-          const seen = await images.evaluateAll((list) => list.flatMap((figure, index) => {
-            for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
-            return [index];
-          }));
-          for (const index of seen.slice(0, SAVED_IMAGE_PROBES)) {
-            const image = images.nth(index);
+          for (const { index, image } of await probedImages(frame)) {
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
               await selectImage(page, image);
