@@ -1,7 +1,7 @@
 // Gutenberg incompatibility registry aggregation for fixture-matrix runs.
 // Consumes generic findings, visual diff regions, and future editor render divergence signals.
 
-import { boundBlob } from './shared/bounds.mjs';
+import { boundBlob, truncateString } from './shared/bounds.mjs';
 import { compactObject, normalizeArray, numberValue, objectValue, pushUnique, slug } from './shared/utils.mjs';
 
 export const GUTENBERG_INCOMPATIBILITY_REGISTRY_SCHEMA = 'static-site-importer/gutenberg-incompatibility-registry/v1';
@@ -9,6 +9,9 @@ export const DEFAULT_CUSTOM_BLOCK_CANDIDATE_FIXTURE_THRESHOLD = 2;
 const EDITOR_PRESENTATION_SCHEMA = 'static-site-importer/editor-presentation-evidence/v3';
 const EDITOR_PRESENTATION_PROVIDER_SCHEMA = 'wp-codebox/editor-presentation/v1';
 const EDITOR_VALIDATION_SCHEMA = 'wp-codebox/editor-validate-blocks/v1';
+const EDITOR_INTERACTION_SCHEMA = 'static-site-importer/editor-interaction-evidence/v1';
+const ACCEPTANCE_SAMPLE_LIMIT = 5;
+const ACCEPTANCE_VALUE_LENGTH = 200;
 
 const PATTERNS = [
   pattern('static-form', 'Static newsletter/contact/search-style form markup that requires fields, submission semantics, validation, and response behavior.', 'core_html', 'WordPress core has no generic form block with field schema, submit handling, validation state, and submission response behavior.', 'custom-block-candidate', true, /<form\b|\bnewsletter\b|\bcontact\s+form\b|\bsubscribe\b/i),
@@ -451,46 +454,62 @@ export function editorPresentationEvidenceComplete(value) {
 }
 
 function stylesheetCoverageComplete(presentation) {
+  return stylesheetCoverageFailures(presentation).length === 0;
+}
+
+function stylesheetCoverageFailures(presentation) {
   const expected = normalizeArray(presentation.expected_identities);
   const observed = normalizeArray(presentation.observed_identities);
   const missing = normalizeArray(presentation.missing_identities);
   const canvasDocumentType = presentation.canvas_document_type;
-  const canvasDocumentCountValid = canvasDocumentType === 'iframe'
-    ? positiveIntegerValue(presentation.iframe_count)
-    : canvasDocumentType === 'parent' && presentation.iframe_count === 0;
-  if (presentation.schema !== EDITOR_PRESENTATION_SCHEMA
-    || presentation.expected_identities_complete !== true
-    || presentation.provider_schema !== EDITOR_PRESENTATION_PROVIDER_SCHEMA
-    || !canvasDocumentCountValid
-    || expected.length === 0
-    || !identitySet(expected)
-    || !identitySet(observed)
-    || !identitySet(missing)
-    || Number(presentation.expected_identity_count) !== expected.length
-    || Number(presentation.observed_identity_count) !== observed.length) {
-    return false;
-  }
-  const expectedSet = new Set(expected);
+  const parentCanvas = canvasDocumentType === 'parent';
   const observedSet = new Set(observed);
   const expectedMissing = expected.filter((identity) => !observedSet.has(identity));
-  return presentation.coverage_complete === true
-    && expectedMissing.length === 0
-    && missing.length === 0
-    && [...expectedSet].every((identity) => observedSet.has(identity));
+  const input = (name) => `editor_presentation.${name}`;
+  return failedChecks([
+    [input('schema'), presentation.schema, EDITOR_PRESENTATION_SCHEMA],
+    [input('provider_schema'), presentation.provider_schema, EDITOR_PRESENTATION_PROVIDER_SCHEMA],
+    [input('expected_identities_complete'), presentation.expected_identities_complete, true],
+    [input('canvas_document_type'), canvasDocumentType, 'iframe or parent', canvasDocumentType === 'iframe' || parentCanvas],
+    [input('iframe_count'), presentation.iframe_count, parentCanvas ? 0 : 'at least 1', parentCanvas ? presentation.iframe_count === 0 : positiveIntegerValue(presentation.iframe_count)],
+    [input('expected_identities.length'), expected.length, 'at least 1', expected.length > 0],
+    ...Object.entries({ expected_identities: expected, observed_identities: observed, missing_identities: missing })
+      .map(([name, values]) => [input(name), 'malformed or duplicate identities', 'unique SHA-256 identities', identitySet(values)]),
+    [input('expected_identity_count'), presentation.expected_identity_count, expected.length, Number(presentation.expected_identity_count) === expected.length],
+    [input('observed_identity_count'), presentation.observed_identity_count, observed.length, Number(presentation.observed_identity_count) === observed.length],
+    [input('stylesheet_coverage'), expected.length - expectedMissing.length, expected.length, expectedMissing.length === 0, {
+      missing_identity_count: expectedMissing.length,
+      missing_identities: sample(expectedMissing),
+    }],
+    // These restate a coverage gap; name them only when they contradict full coverage.
+    [input('coverage_complete'), presentation.coverage_complete, true, presentation.coverage_complete === true || expectedMissing.length > 0],
+    [input('missing_identities.length'), missing.length, 0, missing.length === 0 || expectedMissing.length > 0],
+  ]);
 }
 
 function matchedEditorRenderingComplete(presentation) {
-  if (!matchedEditorRenderingEvidencePresent(presentation)) return false;
+  return matchedEditorRenderingFailures(presentation).length === 0;
+}
+
+function matchedEditorRenderingFailures(presentation) {
   const idle = objectValue(presentation.idle_canvas || presentation.idleCanvas);
   const matched = objectValue(presentation.matched_rendering || presentation.matchedRendering);
-  return idle.status === 'captured'
-    && Number(idle.onboarding_modal_count) === 0
-    && matched.status === 'passed'
-    && matched.equivalent_canvas_widths === true
-    && matched.major_geometry_drift === false
-    && matched.unreadable_content === false
-    && matched.hidden_content === false
-    && Number(matched.unresolved_asset_count) === 0;
+  const input = (name) => `editor_presentation.${name}`;
+  return failedChecks([
+    [input('schema'), presentation.schema, EDITOR_PRESENTATION_SCHEMA],
+    [input('idle_canvas.schema'), idle.schema, 'wp-codebox/editor-idle-canvas/v1'],
+    [input('idle_canvas.status'), idle.status, 'captured'],
+    [input('idle_canvas.onboarding_modal_count'), idle.onboarding_modal_count, 0, Number(idle.onboarding_modal_count) === 0],
+    [input('matched_rendering.schema'), matched.schema, 'wp-codebox/editor-presentation-match/v1'],
+    [input('matched_rendering.status'), matched.status, 'passed'],
+    [input('matched_rendering.equivalent_canvas_widths'), matched.equivalent_canvas_widths, true],
+    [input('matched_rendering.major_geometry_drift'), matched.major_geometry_drift, false],
+    [input('matched_rendering.unreadable_content'), matched.unreadable_content, false],
+    [input('matched_rendering.hidden_content'), matched.hidden_content, false],
+    [input('matched_rendering.unresolved_asset_count'), matched.unresolved_asset_count, 0, Number(matched.unresolved_asset_count) === 0],
+    ...['frontend_screenshot', 'editor_screenshot', 'diff_screenshot']
+      .map((key) => [input(`matched_rendering.${key}`), matched[key], 'captured artifact path', typeof matched[key] === 'string' && matched[key].length > 0]),
+  ]);
 }
 
 function matchedEditorRenderingEvidencePresent(presentation) {
@@ -511,20 +530,85 @@ function matchedEditorRenderingEvidencePresent(presentation) {
 }
 
 export function editorInteractionEvidenceComplete(value) {
-  const interaction = objectValue(value);
-  return interaction.schema === 'static-site-importer/editor-interaction-evidence/v1'
-    && interaction.provider_schema === 'wp-codebox/editor-actions/v1'
-    && interaction.selection?.status === 'ok'
-    && interaction.text_mutation?.status === 'ok'
-    && interaction.text_mutation?.mutation_status === 'applied'
-    && interaction.block_movement?.status === 'ok'
-    && interaction.block_movement?.mutation_status === 'applied'
-    && interaction.save?.schema === 'wp-codebox/editor-save/v1'
-    && interaction.save?.status === 'saved'
-    && interaction.save?.marker_present === true
-    && interaction.reload?.status === 'ok'
-    && interaction.post_save_validation?.schema === 'wp-codebox/editor-validity/v1'
-    && interaction.post_save_validation?.status === 'clean';
+  return editorInteractionFailures(objectValue(value)).length === 0;
+}
+
+function editorInteractionFailures(interaction) {
+  const input = (name) => `editor_interaction.${name}`;
+  return failedChecks([
+    [input('schema'), interaction.schema, EDITOR_INTERACTION_SCHEMA],
+    [input('provider_schema'), interaction.provider_schema, 'wp-codebox/editor-actions/v1'],
+    [input('selection.status'), interaction.selection?.status, 'ok'],
+    [input('text_mutation.status'), interaction.text_mutation?.status, 'ok'],
+    [input('text_mutation.mutation_status'), interaction.text_mutation?.mutation_status, 'applied'],
+    [input('block_movement.status'), interaction.block_movement?.status, 'ok'],
+    [input('block_movement.mutation_status'), interaction.block_movement?.mutation_status, 'applied'],
+    [input('save.schema'), interaction.save?.schema, 'wp-codebox/editor-save/v1'],
+    [input('save.status'), interaction.save?.status, 'saved'],
+    [input('save.marker_present'), interaction.save?.marker_present, true],
+    [input('reload.status'), interaction.reload?.status, 'ok'],
+    [input('post_save_validation.schema'), interaction.post_save_validation?.schema, 'wp-codebox/editor-validity/v1'],
+    [input('post_save_validation.status'), interaction.post_save_validation?.status, 'clean'],
+  ]);
+}
+
+// Names the leaf inputs that kept a fixture from solved_candidate, with observed
+// and expected values. The evidence rows come from the same checks the decision
+// uses. native_editability_status is derived from inputs listed here, so it is
+// not repeated.
+export function failedAcceptanceInputs(fixture, decision) {
+  const presentation = objectValue(fixture.editor_presentation || fixture.editorPresentation);
+  const interaction = objectValue(fixture.editor_interaction || fixture.editorInteraction);
+  const validation = objectValue(fixture.editor_validation || fixture.editorValidation);
+  const visual = objectValue(fixture.visual_parity_artifacts || fixture.visualParityArtifacts);
+  const visualMetrics = objectValue(visual.metrics || visual.comparison);
+  const rows = failedChecks([
+    ['frontend_visual_status', decision.frontend_visual_status, 'passed', undefined, {
+      mismatch_ratio: visualMetrics.aligned_mismatch_ratio ?? visualMetrics.mismatch_ratio,
+      mismatch_pixels: visualMetrics.aligned_mismatch_pixels ?? visualMetrics.mismatch_pixels,
+    }],
+    ['editor_canvas_status', decision.editor_canvas_status, 'visible'],
+  ]);
+  if (decision.editor_presentation_status !== 'passed') {
+    rows.push(
+      ...evidenceFailures('editor_presentation', presentation, EDITOR_PRESENTATION_SCHEMA, (value) => [...stylesheetCoverageFailures(value), ...matchedEditorRenderingFailures(value)]),
+      ...evidenceFailures('editor_interaction', interaction, EDITOR_INTERACTION_SCHEMA, editorInteractionFailures),
+    );
+  }
+  if (decision.editor_validity_status !== 'valid') {
+    const failures = evidenceFailures('editor_validation', validation, EDITOR_VALIDATION_SCHEMA, editorValidationFailures);
+    // Invalid blocks can be known only from findings; the decision still holds the status.
+    rows.push(...(failures.length > 0 ? failures : failedChecks([['editor_validity_status', decision.editor_validity_status, 'valid']])));
+  }
+  rows.push(...failedChecks([
+    ['visible_html_island_count', decision.visible_html_island_count, 0],
+    ['runtime_island_count', decision.runtime_island_count, 0],
+    ...['gutenberg_gap_patterns', 'transformer_gap_patterns', 'intentional_runtime_patterns', 'visual_only_patterns', 'editor_risk_patterns'].map((key) => {
+      const patterns = normalizeArray(decision[key]);
+      return [`${key}.length`, patterns.length, 0, undefined, { patterns: sample(patterns) }];
+    }),
+  ]));
+  return [...new Map(rows.map((row) => [row.input, row])).values()];
+}
+
+function evidenceFailures(input, evidence, schema, failures) {
+  return Object.keys(evidence).length === 0 ? failedChecks([[input, null, schema]]) : failures(evidence);
+}
+
+// Each check is [input, observed, expected, passed = observed === expected, details].
+function failedChecks(checks) {
+  return checks
+    .filter(([, observed, expected, passed = observed === expected]) => !passed)
+    .map(([input, observed, expected, , details]) => ({ input, observed: boundedValue(observed), expected, ...compactObject(details) }));
+}
+
+function boundedValue(value) {
+  if (value && typeof value === 'object') return Array.isArray(value) ? 'array' : 'object';
+  return truncateString(value ?? null, ACCEPTANCE_VALUE_LENGTH);
+}
+
+function sample(values) {
+  return values.slice(0, ACCEPTANCE_SAMPLE_LIMIT).map(boundedValue);
 }
 
 // v1 did not persist a completeness marker. It remains acceptable only when the
@@ -600,21 +684,24 @@ function editorInvalidCountForFixture(fixture, fixtureFindings) {
 }
 
 function editorValidatedForFixture(fixture) {
-  const validation = objectValue(fixture.editor_validation || fixture.editorValidation);
+  return editorValidationFailures(objectValue(fixture.editor_validation || fixture.editorValidation)).length === 0;
+}
+
+function editorValidationFailures(validation) {
   const total = Number(validation.total_blocks);
-  return validation.schema === EDITOR_VALIDATION_SCHEMA
-    && validation.validation_method === 'wp.blocks.validateBlock'
-    && validation.validation_provider === 'wordpress-block-editor'
-    && validation.content_source === 'edited-post-content'
-    && positiveIntegerValue(validation.block_types_registered)
-    && positiveIntegerValue(total)
-    && Number.isInteger(Number(validation.valid_blocks))
-    && Number.isInteger(Number(validation.invalid_blocks))
-    && Number.isInteger(Number(validation.result_count))
-    && validation.results_complete === true
-    && Number(validation.result_count) === total
-    && Number(validation.valid_blocks) === total
-    && Number(validation.invalid_blocks) === 0;
+  const input = (name) => `editor_validation.${name}`;
+  return failedChecks([
+    [input('schema'), validation.schema, EDITOR_VALIDATION_SCHEMA],
+    [input('validation_method'), validation.validation_method, 'wp.blocks.validateBlock'],
+    [input('validation_provider'), validation.validation_provider, 'wordpress-block-editor'],
+    [input('content_source'), validation.content_source, 'edited-post-content'],
+    [input('block_types_registered'), validation.block_types_registered, 'at least 1', positiveIntegerValue(validation.block_types_registered)],
+    [input('total_blocks'), validation.total_blocks, 'at least 1', positiveIntegerValue(total)],
+    [input('results_complete'), validation.results_complete, true],
+    ...['result_count', 'valid_blocks']
+      .map((key) => [input(key), validation[key], validation.total_blocks ?? 'total_blocks', Number(validation[key]) === total]),
+    [input('invalid_blocks'), validation.invalid_blocks, 0, Number(validation.invalid_blocks) === 0],
+  ]);
 }
 
 function positiveIntegerValue(value) {

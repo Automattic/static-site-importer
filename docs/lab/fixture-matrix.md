@@ -482,6 +482,13 @@ A solved fixture that regresses in a later matrix run is surfaced as
 failure: solved fixtures must stay solved, and a regression requires either a fix
 or a reviewed demotion back to `fixtures/websites/`.
 
+When the gate fails a fixture, its `summary.gate_failure_reasons[]` row names the
+acceptance inputs that failed. `failed_inputs[]` gives each `input` with its
+`observed` and `expected` values, and `reason` repeats the first five. A stylesheet
+coverage gap also carries `missing_identity_count` and up to five
+`missing_identities`. The row's `raw_status` and `status` separate a demotion after
+conversion (`passed`, then `failed`) from a conversion failure.
+
 ## Generic Invocation
 
 ## Existing Runtime Review

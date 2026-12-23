@@ -46,6 +46,7 @@ import {
 } from './findings.mjs';
 import {
   buildGutenbergIncompatibilityRegistry,
+  failedAcceptanceInputs,
   renderGutenbergIncompatibilityRegistryMarkdown,
 } from './gutenberg-incompatibility-registry.mjs';
 import {
@@ -187,7 +188,8 @@ function applySolvedCandidateGate(fixtures, registry) {
     }
     const solvedRegression = decision.acceptance_status === 'solved_regression';
     const category = solvedRegression ? 'solved_regression' : 'promotion_candidate_failed';
-    const reason = solvedRegression
+    const failedInputs = failedAcceptanceInputs(fixture, decision);
+    const summary = solvedRegression
       ? 'Solved fixture no longer meets the solved_candidate acceptance contract.'
       : `Promotion target has acceptance_status "${decision.acceptance_status || 'unknown'}"; expected "solved_candidate".`;
     const gateReason = {
@@ -197,7 +199,11 @@ function applySolvedCandidateGate(fixtures, registry) {
       loss_class: category,
       repair_bucket: 'fixture_acceptance',
       candidate_repo: 'static-site-importer',
-      reason,
+      // raw_status "passed" here means a post-conversion acceptance input demoted the fixture.
+      raw_status: fixture.raw_status,
+      status: 'failed',
+      reason: `${summary} Failed inputs: ${describeFailedInputs(failedInputs)}.`,
+      failed_inputs: failedInputs,
     };
     return {
       ...fixture,
@@ -212,6 +218,13 @@ function applySolvedCandidateGate(fixtures, registry) {
       },
     };
   });
+}
+
+function describeFailedInputs(failedInputs, limit = 5) {
+  const described = failedInputs.slice(0, limit)
+    .map((row) => `${row.input} observed ${JSON.stringify(row.observed)}, expected ${JSON.stringify(row.expected)}`);
+  const remaining = failedInputs.length - described.length;
+  return [...described, ...(remaining > 0 ? [`${remaining} more in failed_inputs`] : [])].join('; ');
 }
 
 function solvedCandidateGateSummary(fixtures, enabled) {
