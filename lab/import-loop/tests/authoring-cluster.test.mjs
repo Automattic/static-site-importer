@@ -41,12 +41,11 @@ test('a tie for the most support passes on either layout', () => {
 test('siblings that match each other only through different columns are not one layout', () => {
   const body = [280, 880], cards = [[966.65625, 413.34375], [60, 413.328125]];
   const post = columns => ({ landmarks: { ...none, title: 1, contentLeft: columns[0][0], contentWidth: columns[0][1], contentColumns: columns } });
-  const posts = [post([body, cards[1]]), post([body, ...cards]), post([body, ...cards]), post(cards)];
+  const posts = [post([body]), post([body, cards[0]]), post([body, cards[1]]), post(cards)];
   assert.deepEqual(compareAuthoringCluster(posts, post([body]).landmarks), { index: 0, majority: 3, matched: 3, pass: true, differences: [] });
   assert.equal(compareAuthoringCluster(posts, { ...post([body]).landmarks, title: 0 }).pass, false, 'a missing title fails');
   assert.equal(compareAuthoringCluster(posts, post([[0, 1440]]).landmarks).pass, false, 'a full-width post fails');
-  const more = [...posts, post([body])];
-  assert.equal(compareAuthoringCluster(more, post([cards[0]]).landmarks).pass, false, 'a post in the width of a card fails');
+  assert.equal(compareAuthoringCluster(posts, post([cards[0]]).landmarks).pass, false, 'a post in the width of a card fails');
 });
 
 test('recorded evidence revalidates against every listed sibling', () => {
