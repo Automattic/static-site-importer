@@ -208,7 +208,8 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 				return '0';
 			}
 		}
-		$padding = explode( ' ', (string) preg_replace( '/\s+/', ' ', trim( (string) ( $styles['padding'] ?? '0' ) ) ) );
+		$padding = preg_split( '/\s+/', trim( (string) ( $styles['padding'] ?? '0' ) ) );
+		$padding = false === $padding ? array( '0' ) : $padding;
 		$padding = array(
 			$styles['padding_top'] ?? $padding[0],
 			$styles['padding_bottom'] ?? $padding[2] ?? $padding[0],
