@@ -136,14 +136,17 @@ test('an editor paragraph published as a label matches the front-end label', () 
   assert.deepEqual(canvasParityMismatches([el('Format', 'H2')], frontend), [el('Format', 'H2')]);
 });
 
-test('labels are sampled with headings, paragraphs and figure images', () => {
-  const nodes = [];
-  const root = { querySelectorAll: (selector) => { nodes.push(selector); return [{ tagName: 'LABEL', textContent: ' Format ', getBoundingClientRect: () => ({ width: 282 }), closest: () => null }]; } };
-  globalThis.getComputedStyle = () => ({ color: 'rgb(25, 43, 43)', fontFamily: 'Arial' });
+test('labels are sampled with headings, paragraphs and figure images', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
   try {
-    assert.deepEqual(sampleCanvas(root), [{ text: 'Format', tag: 'LABEL', color: 'rgb(25, 43, 43)', font: 'Arial' }]);
-    assert.ok(nodes[0].split(',').includes('label'));
-  } finally { delete globalThis.getComputedStyle; }
+    const page = await browser.newPage();
+    await page.setContent('<main><h2>Search</h2><p>Pick one</p><label> Format </label><figure><img alt="" width="9" height="9"></figure></main>');
+    const samples = await page.locator('main').evaluate(sampleCanvas);
+    assert.deepEqual(samples.map(({ tag, text }) => [tag, text]), [['H2', 'Search'], ['P', 'Pick one'], ['LABEL', 'Format'], ['IMG', '']]);
+  } finally {
+    await browser.close();
+  }
 });
 
 // A Jetpack required field: the editor renders the marker beside the label,
@@ -310,6 +313,32 @@ test('a boxless front-end paragraph around a link matches the boxed editor parag
     assert.deepEqual(frontend.map(({ tag, text }) => ({ tag, text })), [{ tag: 'P', text: 'Back to start ↗' }]);
     assert.deepEqual(canvasParityMismatches(editor, frontend), []);
     assert.deepEqual(await sample('<p style="display: contents"><a href="/" style="display: none">Gone</a></p><p style="display: none">Hidden</p>'), []);
+  } finally {
+    await browser.close();
+  }
+});
+
+// RichText stores one space where two collapsible spaces meet across elements,
+// and the front end paints one. Spaces that `white-space` preserves are painted,
+// so an editor that lost one still differs.
+test('text is compared as painted, so only painted spaces count', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const missing = async (editor, frontend) => {
+      const sample = async (html) => { await page.setContent(`<main>${html}</main>`); return page.locator('main').evaluate(sampleCanvas); };
+      return canvasParityMismatches(await sample(editor), await sample(frontend)).length;
+    };
+    const gap = '<span style="white-space: pre-wrap"> </span>';
+    assert.equal(await missing('<p><span>Street 7</span> <br>Madrid</p>', '<p><span>Street 7 </span> <br>Madrid</p>'), 0);
+    assert.equal(await missing('<p>One two</p>', '<p>One\n   <b> two</b></p>'), 0);
+    // RichText's own inline pre-wrap does not make the editor's spaces painted.
+    const field = (style, text) => `<p class="rich-text" contenteditable="true" style="${style}">${text}</p>`;
+    assert.equal(await missing(field('white-space: pre-wrap', 'One  two\n three'), '<p>One  two\n three</p>'), 0);
+    assert.equal(await missing(`<style>p { white-space: pre }</style>${field('white-space: pre-wrap', 'One two')}`, '<style>p { white-space: pre }</style><p>One  two</p>'), 1);
+    assert.equal(await missing(`<p>One${gap}two</p>`, `<p>One${gap}${gap}two</p>`), 1);
+    assert.equal(await missing('<p>Onetwo</p>', '<p>One <b>two</b></p>'), 1);
   } finally {
     await browser.close();
   }

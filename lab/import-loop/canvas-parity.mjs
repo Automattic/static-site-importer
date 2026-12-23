@@ -40,6 +40,14 @@
 // it can take focus (blocks-engine#8185). So a boxless element is visible
 // when its content renders, measured with a range over that content.
 //
+// Text is read as it is painted: spaces that collapse are one space, also where
+// they meet across elements (`<span>one </span> <br>two`). The editor's RichText
+// stores that one space and the front end prints the source's two, so raw text
+// would differ where no reader sees a difference. Spaces that `white-space`
+// preserves are painted, and every one of them counts (blocks-engine#8911).
+// RichText sets `white-space: pre-wrap` inline on every field it makes editable.
+// That is the editor's own setting, not the page's, so text is read without it.
+//
 // A block with no visible output of its own is edited through a settings form
 // drawn in the canvas: WordPress's Placeholder component holding its form
 // controls (BaseControl). A Jetpack hidden field shows "Name" and "Value" inputs
@@ -57,13 +65,39 @@ export function sampleCanvas(root) {
     range.selectNodeContents(e);
     return range.getBoundingClientRect().width > 0;
   };
+  const isPreserved = (e) => {
+    const field = e.closest('[contenteditable].rich-text');
+    const editing = field?.style.whiteSpace;
+    if (editing) field.style.whiteSpace = '';
+    const { whiteSpace } = getComputedStyle(e);
+    if (editing) field.style.whiteSpace = editing;
+    return /^(pre|pre-wrap|break-spaces)$/.test(whiteSpace);
+  };
+  const paintedText = (e) => {
+    const nodes = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let painted = '';
+    let afterCollapsible = false;
+    while (nodes.nextNode()) {
+      const { data, parentElement } = nodes.currentNode;
+      if (!data) continue;
+      if (isPreserved(parentElement)) {
+        painted += data;
+        afterCollapsible = false;
+        continue;
+      }
+      const collapsed = data.replace(/[ \t\r\n\f]+/g, ' ');
+      painted += afterCollapsible ? collapsed.replace(/^ /, '') : collapsed;
+      afterCollapsible = collapsed.endsWith(' ');
+    }
+    return painted.trim();
+  };
   const text = (e) => {
     if (e.tagName === 'svg') return '';
     const parent = e.tagName === 'LABEL' ? e.parentElement : null;
     const captionOnly = parent && parent !== root
       && !parent.querySelector('input,select,textarea,button,h1,h2,p,figure img')
       && parent.querySelectorAll('label').length === 1;
-    return (captionOnly ? parent : e).textContent.trim();
+    return paintedText(captionOnly ? parent : e);
   };
   const geometry = ['d', 'points', 'transform', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height'];
   const shapesHash = (svg) => {
