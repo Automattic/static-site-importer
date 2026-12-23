@@ -183,6 +183,16 @@ async function loadFront(page, url) {
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
 
+// Fills and submits the login form in one task. wp-login.php focuses and
+// selects the username 200 ms after it loads (wp_attempt_focus). Typed fields
+// race it: on a loaded host the password went into the username field, the
+// empty required password blocked the submit, and the login never left the page.
+export const submitLogin = (page, user, pass) => page.evaluate(([user, pass]) => {
+  document.querySelector('#user_login').value = user;
+  document.querySelector('#user_pass').value = pass;
+  document.querySelector('#wp-submit').click();
+}, [user, pass]);
+
 // Saves the post as its owner's Save button does. Gutenberg's savePost returns
 // without a request or an error while another save is in flight, and the editor
 // autosaves a changed post every 60 seconds, which a slow page's probes
@@ -347,8 +357,6 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(new URL('/wp-login.php', wpUrl).href);
-    await page.fill('#user_login', user);
-    await page.fill('#user_pass', pass);
     // Logging in lands on the first wp-admin load of a fresh import, which runs
     // one-time admin work that can outlast even an editor-boot budget on a
     // loaded host. Wait only for the redirect to wp-admin to commit, not for
@@ -356,7 +364,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     try {
       await Promise.all([
         page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
-        page.click('#wp-submit'),
+        submitLogin(page, user, pass),
       ]);
     } catch (error) {
       if (new URL(page.url()).pathname.includes('wp-login.php')) {
