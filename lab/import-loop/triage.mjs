@@ -21,7 +21,7 @@ import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { agentGateText, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
-import { issueEffects, evidenceText, designChoices, toolsChoices } from './triage-issues.mjs';
+import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
@@ -173,7 +173,7 @@ const untracked = [];
 const decisions = [];
 const regressionNotes = new Map();
 
-// A tools-lane item on a finding the pass measured: a design round rerouted it
+// A tools-lane item on a finding the pass measured: a Cook rerouted it
 // because the check measures it wrongly (the tools gate's measured-target mode).
 const measuredTarget = (item) => result.findings.some((f) => f.signature === item.signature && f.measured !== false);
 
@@ -227,7 +227,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       `This is design round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} (${action.reason}). The earlier Cook reports are in the filtered comments below. Read those before changing anything, then decide what this finding needs and act on it:`,
       ...designChoices(repos, item.repo),
       '',
-    ] : []),
+    ] : tools ? [] : [...cookChoices(repos, item.repo), '']),
     ...(item.intermittent ? [
       'This finding is intermittent. This pass found it, but the last Cook\'s acceptance gate captured the site again on the unchanged base and did not, so a fresh capture is not a reliable reproduction. Find the condition that makes it appear (timing, throttling, ordering, an empty or late response) from the evidence and filtered comments below, and reproduce that condition deterministically in your regression test: it must fail on the base every time and pass with your fix. The acceptance gate still runs on your change as a must-pass gate, so nothing else may regress.',
       '',

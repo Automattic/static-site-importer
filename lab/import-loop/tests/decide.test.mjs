@@ -7,7 +7,7 @@ import { decide, headPlan } from '../decide.mjs';
 import { measurementPending } from '../acceptance.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations } from '../triage-history.mjs';
 import { execFileSync } from 'node:child_process';
-import { containsCommit, unreleasedFix, cookHistory, designScope, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
+import { containsCommit, unreleasedFix, cookHistory, designScope, loopCookNote, rerouteScope, toolsFixNotes, withPullRequestNotes, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE, REWORK_NOTE } from '../lib.mjs';
 
 const engine = 'blocks-engine';
 const importer = 'static-site-importer';
@@ -204,4 +204,49 @@ test('a capture-only finding cooks in its capture owner or the tools lane, never
     const action = decide(finding, { ...facts, ...patch });
     assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected, name);
   }
+});
+
+// SSI#4229: an ordinary Cook that found the defect elsewhere, or the check
+// wrong, was never read, so a later design round repeated its work.
+test('an ordinary Cook\'s reroute or check-wrong counts for its own site, and a return becomes a design round', async (t) => {
+  const site = 'https://a.test/', other = 'https://b.test/';
+  const at = (minute, body, extra) => ({ createdAt: `2026-12-20T09:${minute}:00Z`, body, ...extra });
+  const note = (minute, summary, scope = {}) => at(minute, loopCookNote(`wf-o-cook-i1-n${minute}-a1`, summary, { site, instance: 'wf-o', ...scope }));
+  const design = (minute, instance = 'wf-d') => at(minute, `${DESIGN_NOTICE}\n${designScope({ site, instance })}\nDesign round.`);
+  const reroute = `Decision: reroute ${importer}\nThe importer drops the attribute.`;
+  const back = `Decision: reroute ${engine}\nThe engine emits it.`;
+  const url = (repo, n) => `https://github.com/Automattic/${repo}/issues/${n}`;
+  const record = (repo, n, from) => ({ url: url(repo, n), number: n, repository: { name: repo }, state: 'open', body: from ? `${rerouteScope({ site, from })}\n## Rerouted` : '' });
+  const rerouted = record(importer, 9, url(engine, 1));
+  const toolsFix = toolsFixNotes(url(engine, 1), [{ url: 'https://github.com/Automattic/static-site-importer/pull/8', mergedAt: '2026-12-20T09:05:00Z', commit: 'fix', closes: [{ url: url(engine, 1), body: '' }] }]);
+  const moved = { type: 'cook', repo: importer, record: 'reroute' };
+  const stays = { type: 'cook', repo: engine, record: 'track' };
+  for (const [name, comments, expected, failed, patch = {}] of [
+    ['reroute moves the finding', [note('01', reroute)], moved, 0],
+    ['check-wrong moves it to the tools lane', [note('01', 'Decision: check-wrong\nThe output is correct.')], { type: 'tools_cook', repo: importer, path: 'lab/import-loop', record: 'reroute' }, 0],
+    ['another site\'s reroute is ignored and is no failed Cook', [note('01', reroute, { site: other })], stays, 0],
+    ['a note without a site keeps its meaning', [at('01', loopCookNote('wf-o-cook-i1-n0-a1', reroute))], stays, 1],
+    ['a Homeboy note keeps its meaning', [at('01', `${COOK_NOTE}wf-o-cook-i1-n0-a1 -->\n${reroute}`)], stays, 1],
+    ['accept is not an ordinary Cook\'s to make', [note('01', 'Decision: accept\nNo sound fix exists.')], stays, 1],
+    ['no decision is a failed Cook', [note('01', 'Stopped.')], stays, 1],
+    ['a rework\'s decision takes back the Cook its rework note counted', [at('01', `${REWORK_NOTE}\nPass 2 on ${site} refuted x.`), { ...note('02', reroute), via: 'pull_request' }], moved, 0],
+    ['guidance resets it', [note('01', reroute), at('02', 'Fix it here.')], stays, 0],
+    ['a tools fix clears it', [note('01', reroute), ...toolsFix], stays, 0],
+    ['a decision made with tools older than the fix is not honoured', [...toolsFix, note('06', reroute, { instance: 'wf-old' })], stays, 0],
+    ['a decision made with the fixed tools is honoured', [...toolsFix, note('06', reroute)], moved, 0],
+    ['a return to the repository it came from is a design round', [note('01', back)], { type: 'design', repo: importer, record: 'track', round: 1 }, 0, { issue: rerouted }],
+    ['a return over two moves is a design round', [note('01', back)], { type: 'design', repo: client, record: 'track', round: 1 }, 0, { issue: record(client, 5, rerouted.url), byRepo: { [importer]: rerouted, [engine]: record(engine, 1) } }],
+    ['a return from an issue that only tracks it is a design round', [at('01', `${REROUTE_NOTICE}\n${rerouteScope({ site, from: url(engine, 1), signature: 'x' })}\nTracked here.`), note('02', back)], { type: 'design', repo: importer, record: 'track' }, 0, { issue: record(importer, 9) }],
+    ['another site\'s move is no return', [at('01', `${REROUTE_NOTICE}\n${rerouteScope({ site: other, from: url(engine, 1), signature: 'x' })}\nTracked here.`), note('02', back)], { type: 'cook', repo: engine, record: 'reroute' }, 0, { issue: record(importer, 9) }],
+    ['a decision the record cannot follow is a design round', [note('01', 'Decision: reroute nowhere')], { type: 'design', repo: engine, record: 'track' }, 0],
+    ['a design round replaces the ordinary decision', [note('01', back), design('02'), at('03', loopCookNote('wf-d-cook-i2-n0-a1', 'Decision: narrow\nPart of it.', { site, instance: 'wf-d' }))], { type: 'cook', repo: importer, record: 'track' }, 1, { issue: rerouted }],
+    ['a design round may still send it back', [design('02'), at('03', loopCookNote('wf-d-cook-i2-n0-a1', back, { site, instance: 'wf-d' }))], { type: 'cook', repo: engine, record: 'reroute' }, 1, { issue: rerouted }],
+    ['a return after the last design round is an exception', [design('01'), at('02', loopCookNote('wf-d-cook-i1-n0-a1', 'Decision: narrow', { site, instance: 'wf-d' })), design('02', 'wf-e'), at('03', loopCookNote('wf-e-cook-i2-n0-a1', 'Decision: narrow', { site, instance: 'wf-e' })), note('04', back)], { type: 'except', repo: importer }, 1, { issue: rerouted }],
+  ]) await t.test(name, () => {
+    const history = cookHistory(comments, site, (instance) => instance !== 'wf-old');
+    assert.equal(history.failed, failed);
+    assert.equal(history.accepted, false);
+    const action = decide({ owner_repo: engine }, { ...facts, history, ...patch });
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected);
+  });
 });

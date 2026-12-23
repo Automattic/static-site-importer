@@ -350,7 +350,7 @@ entry, so hit rate per pair can be measured.
 
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins over a completed bisect attribution. Otherwise the
-existing issue owns the default route and a site-scoped design decision can
+existing issue owns the default route and a site-scoped Cook decision can
 redirect it; with no issue, the finding's declared owner is the fallback. A
 trusted guidance comment can redirect a site by naming its URL and including
 `Decision: reroute <repo>`. The design prompt asks for that exact line;
@@ -360,7 +360,17 @@ Static Site Importer with `path: lab/import-loop` in its reroute scope, and it
 cooks as `tools_cook` on that site's later passes. Plain `static-site-importer`
 reroutes to the importer's product lane.
 
-A design round that finds the import's output correct and the check wrong
+An ordinary product Cook is offered `reroute` and `check-wrong` in the same
+words as a design round (`cookChoices` and `designChoices` in
+`triage-issues.mjs`); only a design round may `narrow`, `approach` or
+`accept`. Its decision is read from its Cook note and counts for the site that
+note names, under the same tools-fix and guidance rules, and it isn't a failed
+Cook. It does not move a finding back to a repository the finding was already
+rerouted from on that site: that, like a decision the record cannot follow,
+opens a design round, which replaces the ordinary decision and may still send
+the finding back.
+
+A product Cook that finds the import's output correct and the check wrong
 reports `Decision: check-wrong`, followed by why the output is correct, what
 the check should accept instead, and the measured evidence. It is a tools-lane
 reroute (`rerouteOf` reads it as `static-site-importer/lab/import-loop`):
@@ -444,7 +454,7 @@ hand-written.
 | Another unmeasured finding with the same recorded error has a Cook this pass or an open fix | `wait` (`shared_with` names its issue) |
 | Pass Cook budget spent | `wait` |
 | Unmeasured blocker | `tools_cook` with the same-import tools gate |
-| A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
+| A tools fix reopened the site's design decision, an ordinary Cook's reroute would return the finding or cannot be followed, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
 
 Unmeasured findings that recorded the same error share one Cook
@@ -560,7 +570,7 @@ and rework Cooks) `cook_note` posts one note per Cook that ended without a pull
 request, on the Cook's task (the issue, or the pull request a rework worked):
 
 ```text
-<!-- import-loop:cook-note <cook_id> -->
+<!-- import-loop:cook-note <cook_id> {"site":"<url>","instance":"<workflow instance>"} -->
 <the Cook's review summary>
 ```
 
@@ -579,13 +589,16 @@ triage file whose `cook_items` that step ran: `cook_note` passes the pass's
 `triage.json`, and `cook_note_import_failed` (after `cook_import_failed`,
 gated on `import_failed`'s `/cook_count`) passes `--step cook_import_failed`
 with `import_failed`'s `triage_path`.
+Their notes name no site or pass, because their ordinary Cooks are not offered
+a decision.
 
 This note is the record `cookHistory` (decisions, failed counts, design
 scopes), `triage-history.mjs` (`stoppedCook` and `guidanceAfterStop`) and the
 supervisor's guidance check read. They take it exactly like the
 `<!-- homeboy:key=agent-task-note:<cook_id> -->` notes Homeboy posted before,
 keyed by the same Cook id (`isCookNote` and `cookKey` in `lib.mjs`), and keep
-reading those older notes as history.
+reading those older notes as history. A note without a site decides only
+through a design round's scope, or as a tools-lane `check-right`.
 
 ### The `capture` step: `capture-step.sh`
 
@@ -1200,7 +1213,7 @@ The gates also
 replay each selected frozen capture once through the pinned transformer and
 importer, then evaluate the same served corpus import with base and candidate
 tools. An unmeasured target must become measured or structurally inapplicable.
-A measured target (a design round rerouted it to the tools because the check
+A measured target (a Cook rerouted it to the tools because the check
 measures it wrongly) must change or disappear on the re-evaluation of the pass:
 fewer occurrences, less excess, or gone. Every other finding and coverage entry
 on the pass must stay as the corpus comparison below reads it, so the target's

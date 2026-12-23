@@ -10,8 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRightTarget, decide, destination, TOOLS_LANE } from '../decide.mjs';
-import { checkRight, checkWrong, cookHistory, designScope, rerouteCause, rerouteOf, rerouteScope, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE } from '../lib.mjs';
-import { issueEffects, toolsChoices } from '../triage-issues.mjs';
+import { checkRight, checkWrong, cookHistory, designScope, loopCookNote, rerouteCause, rerouteOf, rerouteScope, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE } from '../lib.mjs';
+import { cookChoices, issueEffects, toolsChoices } from '../triage-issues.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
@@ -76,6 +76,11 @@ test('check-right is read only on a tools record, and a design round elsewhere d
   // A design round's Cook from another site does not count.
   const other = cookHistory([at('01', `${DESIGN_NOTICE}\n${designScope({ site: 'https://b.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`), toolsCook(checkRightNote, 'wf-a-cook-i1-n0-a1')], site);
   assert.equal(other.rerouted, undefined);
+  // Nor does a tools Cook whose note names another site.
+  for (const [noted, decided] of [[site, true], ['https://b.test/', false]]) {
+    const note = at('02', loopCookNote('wf-t-cook-i1-n0-a1', checkRightNote, { site: noted, instance: 'wf-t' }));
+    assert.equal(cookHistory([note], site).rerouted?.checkRight ?? false, decided, noted);
+  }
 });
 
 test('triage dry-run writes measured owner and bisect attribution for a blocker', (t) => {
@@ -175,6 +180,10 @@ esac
     const [item] = items;
     assert.equal(item.lane, measured ? 'product' : 'tools');
     if (flag !== 'verify') assert.deepEqual(item.verify, []);
+    // An ordinary product Cook may move the finding, not except it; a tools Cook gets its own choices.
+    const prompt = fs.readFileSync(item.prompt.slice(1), 'utf8');
+    for (const line of cookChoices(repos, item.repo)) assert.equal(prompt.includes(line), measured, line);
+    assert.ok(!prompt.includes('Decision: accept'));
     const field = flag.replaceAll('-', '_');
     assert.equal(cook[flag], `{{item.${field}}}`);
     assert.equal(item[field].length, 1);

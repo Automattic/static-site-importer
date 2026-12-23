@@ -10,7 +10,7 @@ export const recordedError = (finding) => {
   const errors = (finding.occurrences || []).map(({ evidence }) => (typeof evidence === 'string' ? evidence : evidence?.error));
   return errors.length && errors.every((error) => typeof error === 'string' && error.trim()) ? JSON.stringify([...new Set(errors)].sort()) : null;
 };
-// The loop's own tools: a finding they cannot measure, or one a design round
+// The loop's own tools: a finding they cannot measure, or one a Cook
 // or guidance rerouted to them (`Decision: reroute static-site-importer/lab/import-loop`),
 // cooks in the tools lane.
 export const TOOLS_LANE = Object.freeze({ repo: 'static-site-importer', path: 'lab/import-loop' });
@@ -34,6 +34,23 @@ export const checkRightTarget = (facts) => {
   const from = recordScope(facts.issue).from;
   const repo = from && ownerIssueRepo(from);
   return repo && facts.repos.includes(repo) ? { repo, note, issue: from } : null;
+};
+// An ordinary Cook's reroute (lib.mjs `cookHistory`) does not move a finding
+// back to a repository it was already rerouted from on this site: a design
+// round settles it. The site's own records and tracking notes name where it
+// came from; the tools lane is no repository's product lane.
+const returns = (facts) => {
+  const { rerouted, reroutedFrom = [] } = facts.history ?? {};
+  if (!rerouted?.ordinary || rerouted.path || rerouted.repo === facts.issue?.repository.name) return false;
+  const left = [...[facts.issue, ...Object.values(facts.byRepo ?? {})].map((issue) => recordScope(issue).from), ...reroutedFrom];
+  return left.some((url) => url && ownerIssueRepo(url) === rerouted.repo);
+};
+// An ordinary Cook's decision the route did not follow (a return, an unknown
+// repository, a higher-priority attribution) needs a design round, not a repeat.
+const unfollowed = (route, facts, { rerouted }) => {
+  if (!rerouted?.ordinary) return false;
+  const moved = route.reroute || route.path || route.issue?.url !== facts.issue?.url;
+  return !(moved && rerouted.repo === route.repo && rerouted.path === route.path);
 };
 const toolsLane = (finding, facts) => toolsFinding(finding) || Boolean(facts.path);
 // A measured capture-stage finding is computed from the capture alone (the
@@ -82,12 +99,12 @@ const table = {
     [toolsFinding, () => ({ ...TOOLS_LANE })],
     [(_, f) => f.repos.includes(f.measuredOwner), (_, f) => ({ repo: f.measuredOwner, measured: true, note: `The route's stylesheet provenance assigns this finding to ${f.measuredOwner}.` })],
     [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
-    // The existing issue owns the default. A site-scoped design decision can
+    // The existing issue owns the default. A site-scoped Cook decision can
     // redirect that issue only when neither higher-priority attribution exists.
     // A tools-lane Cook's `Decision: check-right` returns a tools record to
     // the owner lane for this site (checkRightTarget).
     [(_, f) => checkRightTarget(f), (_, f) => checkRightTarget(f)],
-    [(_, f) => f.issue?.state === 'open' && !f.history?.rerouted?.checkRight && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
+    [(_, f) => f.issue?.state === 'open' && !f.history?.rerouted?.checkRight && !returns(f) && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
     [(_, f) => f.issue, (_, f) => ({ repo: f.issue.repository.name, ...(toolsRecord(f.issue) ? { path: TOOLS_LANE.path } : {}) })],
     [() => true, (finding) => ({ repo: finding.owner_repo })],
   ],
@@ -100,7 +117,7 @@ const table = {
     [productBlocked, () => wait('measurement repair pending', { deferred: true })],
     [(finding, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases, refutationTools(finding, f)), () => wait('refuted at unchanged head and bases')],
     [(finding, f) => !toolsLane(finding, f) && f.history.accepted, (_, f) => except('accepted by design round', f)],
-    [(finding, f) => !toolsLane(finding, f) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
+    [(finding, f) => !toolsLane(finding, f) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation || f.unfollowed), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
     [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
     [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
     // Another unmeasured finding with the same recorded error already has the
@@ -113,6 +130,7 @@ const table = {
     [toolsLane, () => ({ type: 'tools_cook', gate: 'tools' })],
     // A tools fix reopened a design decision: the next Cook is a design round.
     [(_, f) => f.history.reopened, (_, f) => design('a tools fix reopened the design decision', f)],
+    [(_, f) => f.unfollowed, (_, f) => design(`an earlier Cook rerouted it to ${f.history.rerouted.path ?? f.history.rerouted.repo}, where it came from or cannot move`, f)],
     [(_, f) => f.needsInformation, (_, f) => design(`${f.stopped.terminal} without new information`, f)],
     [(_, f) => f.history.failed >= f.cookCap, (_, f) => design(`${f.history.failed} failed or unimproved merged Cooks since guidance`, f)],
     [() => true, () => ({ type: 'cook' })],
@@ -159,7 +177,8 @@ export function destination(finding, facts) {
 export function decide(finding, facts) {
   const route = destination(finding, facts);
   const { issue, ...record } = route;
-  const action = select(table.action, finding, { ...facts, ...route, history: facts.recordHistory ?? facts.history ?? {}, needsInformation: needsInformation(facts) });
+  const history = facts.recordHistory ?? facts.history ?? {};
+  const action = select(table.action, finding, { ...facts, ...route, history, needsInformation: needsInformation(facts), unfollowed: unfollowed(route, facts, history) });
   if (!['cook', 'design', 'tools_cook'].includes(action.type)) return { ...record, ...action };
   const intermittent = !toolsLane(finding, route) && !facts.refuted && Boolean(facts.unreproduced);
   return { ...record, gate: intermittent ? 'verify-require-pass' : 'repro', intermittent,

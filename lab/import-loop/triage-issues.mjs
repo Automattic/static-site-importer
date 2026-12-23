@@ -21,26 +21,38 @@ export const evidenceText = (evidence) => {
   return failures.length ? failures.join('; ') : JSON.stringify(evidence);
 };
 
-// The design prompt's ask before a reroute: find an open issue with the same
+// The product prompt's ask before a reroute: find an open issue with the same
 // cause in the target repository and name it, so the finding tracks there.
 export const rerouteSearchGuidance = (repos) => `- Before you reroute, search the target repository's open issues for the same cause (for example \`gh issue list -R <owner/repo> --state open --search '<cause keywords>'\`, where \`<owner/repo>\` is one of ${Object.values(repos).map((repo) => `\`${repo.github}\``).join(', ')}), including issues other reroutes filed in this pass. When an open issue there names the same cause, name it in your decision as \`owner/repo#N\` or its URL (for example \`Decision: reroute ${Object.values(repos)[0]?.github ?? 'owner/repo'}#123\`): the loop then tracks this finding on that issue instead of filing a new one. Otherwise name only the repository.`;
 
-// The design round's choices and the decision line it must report, for a
-// finding owned by `repo`. `Decision: check-wrong` routes to the tools lane
-// (lib.mjs `rerouteOf`); `Decision: accept` excepts the finding.
+// A product Cook's choices when the defect is not in `repo`, and the decision
+// line it must report. `Decision: check-wrong` routes to the tools lane (lib.mjs
+// `rerouteOf`). An ordinary Cook and a design round get the same text.
+const moveChoices = (repos, repo) => [
+  `- **check-wrong**: the import's output is correct for this site and the loop's check measures it wrongly; change nothing here. Say why the output is correct, what the check should accept instead, and the measured evidence (routes, widths, values). The loop routes it to its tools (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`) like a tools reroute and Cooks the check fix there.`,
+  `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
+  rerouteSearchGuidance(repos),
+];
+const decisionLine = (lines, effect = '') => `Begin your final summary with exactly one of these lines, on its own line: ${lines.map((line) => `\`Decision: ${line}\``).join(', ').replace(/, ([^,]*)$/, ' or $1')}, where \`<repo>\` is one of the repository names above, an open issue in one of them (\`owner/repo#N\` or its URL), or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): ${effect}\`check-wrong\` files or tracks a loop tools issue linking this one for this site with your summary as its evidence and cooks the check fix there, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (or tracks it on the issue you name) (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`;
+// The choices of an ordinary product Cook, which may move a finding but not
+// except it.
+export const cookChoices = (repos, repo) => [
+  'If the evidence shows there is nothing to fix in this repository, do not force a change. End this Cook without one and report one of these decisions, which the next pass acts on:',
+  ...moveChoices(repos, repo),
+  `Only when you change nothing for one of these reasons: ${decisionLine(['check-wrong', 'reroute <repo>'])}`,
+];
+// The design round's choices; `Decision: accept` excepts the finding.
 export const designChoices = (repos, repo) => [
   '- **narrow**: fix the part of the finding that has a sound root-cause fix, and say which occurrences remain and why.',
   '- **approach**: the earlier attempts share a wrong approach; fix it a different way and say what changed.',
   '- **accept**: the output is imperfect and no sound fix exists in any code path; change nothing. The finding stays an exception on this site until guidance arrives.',
-  `- **check-wrong**: the import's output is correct for this site and the loop's check measures it wrongly; change nothing here. Say why the output is correct, what the check should accept instead, and the measured evidence (routes, widths, values). The loop routes it to its tools (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`) like a tools reroute and Cooks the check fix there.`,
-  `- **reroute <repo>**: the defect originates in another repository's code path (one of ${Object.keys(repos).filter((name) => name !== repo).map((name) => `\`${name}\``).join(', ')}), or in the loop's own checks (\`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`, a check that mis-measures this finding); change nothing here, and give the evidence that places it there and what the fix there must do.`,
-  rerouteSearchGuidance(repos),
-  `Begin your final summary with exactly one of these lines, on its own line: \`Decision: narrow\`, \`Decision: approach\`, \`Decision: accept\`, \`Decision: check-wrong\` or \`Decision: reroute <repo>\`, where \`<repo>\` is one of the repository names above, an open issue in one of them (\`owner/repo#N\` or its URL), or \`${TOOLS_LANE.repo}/${TOOLS_LANE.path}\` for the loop's tools (for example \`Decision: reroute ${TOOLS_LANE.repo}/${TOOLS_LANE.path}\`). Follow it with the reason in one sentence. The loop reads only that exact line (not \`Decision this round:\` or a reroute without a repository): \`accept\` ends cooking for this finding, \`check-wrong\` files or tracks a loop tools issue linking this one for this site with your summary as its evidence and cooks the check fix there, and \`reroute\` files it in that repository for this site with your summary as its diagnosis (or tracks it on the issue you name) (the loop tools reroute cooks it in the tools lane), so use them only when the evidence supports it.`,
+  ...moveChoices(repos, repo),
+  decisionLine(['narrow', 'approach', 'accept', 'check-wrong', 'reroute <repo>'], '`accept` ends cooking for this finding, '),
 ];
 
 // The tools-lane Cook's way back to the owner lane, for a measured finding a
-// design round or guidance rerouted to the loop tools. `Decision: check-right`
-// is the mirror of the design round's `check-wrong` (lib.mjs `rerouteOf`).
+// product Cook or guidance rerouted to the loop tools. `Decision: check-right`
+// is the mirror of a product Cook's `check-wrong` (lib.mjs `rerouteOf`).
 export const toolsChoices = (repos) => [
   `- **check-right**: on the current tools the check measures this finding correctly, so the occurrences are real import output and there is nothing left to change in the loop tools. Change nothing, and say which evidence shows the measurement is right (routes, widths, values). Begin your final summary with \`Decision: check-right\` on its own line, followed by the reason in one sentence: the loop returns the finding to the owner issue it was rerouted from, for this site, and Cooks it there. When the defect belongs to a different open issue, name it instead: \`Decision: check-right reroute <owner/repo#N>\` (or its URL; for example \`Decision: check-right reroute ${Object.values(repos).find((repo) => !/static-site-importer$/.test(repo.github))?.github ?? 'owner/repo'}#123\`), where the issue is in one of ${Object.values(repos).map((repo) => `\`${repo.github}\``).join(', ')}, and the loop tracks the finding there for this site.`,
 ];
@@ -77,7 +89,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   }
   // Issues this pass filed for repository-only reroutes, by target, lane, stage and cause.
   const filedReroutes = new Map();
-  // A measurement, bisect or design round placed the defect in another
+  // A measurement, bisect or Cook placed the defect in another
   // repository on this site: file it there, scoped to this site. A decision
   // naming an open, trusted issue in a loop-owned repository tracks it there
   // instead, and a repository-only decision giving the same cause as one this
@@ -87,7 +99,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
     // `Decision: check-wrong`: the output is correct and the check mis-measures it.
     // `Decision: check-right`: a tools-lane Cook found the check right, so the output is wrong.
-    const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a design round that found the output correct and the check wrong' : checkRight(decision) ? 'a tools-lane Cook that found the check right on the current tools' : 'an attribution';
+    const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a Cook that found the output correct and the check wrong' : checkRight(decision) ? 'a tools-lane Cook that found the check right on the current tools' : 'an attribution';
     const existing = named && namedIssue(named, name);
     if (existing) return trackOn(finding, issue, existing, { name, lane, basis, decision });
     const cause = !measured && !named ? rerouteCause(note) : '';
