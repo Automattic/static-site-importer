@@ -333,6 +333,10 @@ test('text is compared as painted, so only painted spaces count', async (t) => {
     const gap = '<span style="white-space: pre-wrap"> </span>';
     assert.equal(await missing('<p><span>Street 7</span> <br>Madrid</p>', '<p><span>Street 7 </span> <br>Madrid</p>'), 0);
     assert.equal(await missing('<p>One two</p>', '<p>One\n   <b> two</b></p>'), 0);
+    // RichText's own inline pre-wrap does not make the editor's spaces painted.
+    const field = (style, text) => `<p class="rich-text" contenteditable="true" style="${style}">${text}</p>`;
+    assert.equal(await missing(field('white-space: pre-wrap', 'One  two\n three'), '<p>One  two\n three</p>'), 0);
+    assert.equal(await missing(`<style>p { white-space: pre }</style>${field('white-space: pre-wrap', 'One two')}`, '<style>p { white-space: pre }</style><p>One  two</p>'), 1);
     assert.equal(await missing(`<p>One${gap}two</p>`, `<p>One${gap}${gap}two</p>`), 1);
     assert.equal(await missing('<p>Onetwo</p>', '<p>One <b>two</b></p>'), 1);
   } finally {

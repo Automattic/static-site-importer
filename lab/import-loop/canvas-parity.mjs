@@ -45,6 +45,8 @@
 // stores that one space and the front end prints the source's two, so raw text
 // would differ where no reader sees a difference. Spaces that `white-space`
 // preserves are painted, and every one of them counts (blocks-engine#8911).
+// RichText sets `white-space: pre-wrap` inline on every field it makes editable.
+// That is the editor's own setting, not the page's, so text is read without it.
 //
 // A block with no visible output of its own is edited through a settings form
 // drawn in the canvas: WordPress's Placeholder component holding its form
@@ -63,6 +65,14 @@ export function sampleCanvas(root) {
     range.selectNodeContents(e);
     return range.getBoundingClientRect().width > 0;
   };
+  const isPreserved = (e) => {
+    const field = e.closest('[contenteditable].rich-text');
+    const editing = field?.style.whiteSpace;
+    if (editing) field.style.whiteSpace = '';
+    const { whiteSpace } = getComputedStyle(e);
+    if (editing) field.style.whiteSpace = editing;
+    return /^(pre|pre-wrap|break-spaces)$/.test(whiteSpace);
+  };
   const paintedText = (e) => {
     const nodes = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
     let painted = '';
@@ -70,7 +80,7 @@ export function sampleCanvas(root) {
     while (nodes.nextNode()) {
       const { data, parentElement } = nodes.currentNode;
       if (!data) continue;
-      if (/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(parentElement).whiteSpace)) {
+      if (isPreserved(parentElement)) {
         painted += data;
         afterCollapsible = false;
         continue;
