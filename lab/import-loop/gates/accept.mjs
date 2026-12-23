@@ -10,7 +10,7 @@ import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { compareScope, routeOf } from '../changed-routes.mjs';
 import { checkImport, WIDTHS } from '../checks.mjs';
-import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation } from '../acceptance.mjs';
 import { deleteSite, siteErrorLogs } from '../studio.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
@@ -117,9 +117,13 @@ const flags = acceptanceConfirmation(base, after.measuredResult, args.signature,
 let pair = null;
 if (flags.cells.length && !flags.provable) phase('import-loop-gate phase=acceptance_confirmation skipped=own_finding_not_proved');
 else if (flags.cells.length) {
-  phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${flags.cells.filter((cell) => routeOf(cell) != null).length}`);
-  const retry = [{ cells: flags.cells.filter((cell) => routeOf(cell) != null) }];
-  pair = { ...flags, before: await confirmTrunk('confirm-before', retry), after: (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult };
+  const routed = (list) => list.filter((cell) => routeOf(cell) != null);
+  const retry = [{ cells: routed(flags.cells) }];
+  phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${retry[0].cells.length}`);
+  const candidate = (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult;
+  const trunk = trunkConfirmation(base, decision, flags, candidate);
+  phase(`import-loop-gate phase=confirmation_candidate confirmed_cells=${retry[0].cells.length} trunk_cells=${routed(trunk.cells).length} flags_cleared=${trunk.cleared} flags_failed=${trunk.failed} flags_open=${trunk.open}${trunk.skipped ? ` trunk_skipped=${trunk.skipped}` : ''}`);
+  pair = { ...flags, before: trunk.skipped ? null : await confirmTrunk('confirm-before', [{ cells: routed(trunk.cells) }]), after: candidate };
 }
 const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
 const serverLogs = siteErrorLogs(args['candidate-site']);

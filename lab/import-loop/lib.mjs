@@ -756,9 +756,11 @@ export function refusalFeedback(pr, report) {
   const unproved = verdict?.own_view_gone ? 'the candidate capture dropped the reference view that showed the finding, so its absence proves nothing'
     : verdict?.own_repro ? 'the reduced page does not go from failing to passing'
       : `the finding's own cells count ${verdict?.own?.before} occurrences before and ${verdict?.own?.after} after`;
+  const regressed = (verdict?.blockers_regressed?.length ?? 0) - (verdict?.warnings?.length ?? 0) + (verdict?.visual_regressions?.length ?? 0);
   return [
     verdict?.own_proved === false
       ? `${head} does not prove its fix: ${unproved}. Continue on its branch and fix the finding first. Differences listed under \`unconfirmed\` were seen once and not confirmed, so they are not known regressions:`
+      : verdict?.confirmation_unmeasured && !regressed ? `${head} clears the defect where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
       : `${head} clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
   ];

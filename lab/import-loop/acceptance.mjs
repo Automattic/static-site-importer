@@ -28,6 +28,7 @@ const missingRoutes = (state, cells) => cells.some((cell) => routeOf(cell) != nu
 const visualFor = (state, cell) => state.visual.find((v) => keyOf(v) === keyOf(cell)) ?? null;
 const visualPair = (before, after, cell) => ({ before: visualFor(before, cell), after: visualFor(after, cell) });
 const visualGap = (pair) => !pair.before?.verified || !pair.after?.verified;
+const driftedIn = (state, cell) => state.findings.some((f) => f.check === 'capture_reference_drift' && f.occurrences.some((o) => routeOf(cell) != null && inScope([cell], o)));
 // Cells the base could not measure either, outside the finding's own check and
 // cells. They are the tools' to repair, not this candidate's doing: they do not
 // fail it, and a paired retry would only re-import the base to miss them again.
@@ -36,9 +37,8 @@ const visualGap = (pair) => !pair.before?.verified || !pair.after?.verified;
 function baseGaps(before, signature, scope) {
   const own = findingFor(before, signature);
   const mine = (measurement, cell) => own && measurementOf(own) === measurement && (routeOf(cell) == null || inScope(scope.finding_cells, cell));
-  const drifted = (cell) => before.findings.some((f) => f.check === 'capture_reference_drift' && f.occurrences.some((o) => keyOf(asCell(o)) === keyOf(cell)));
   return {
-    visual: (cell) => !mine('visual_parity', cell) && before.routes.includes(routeOf(cell)) && (!visualFor(before, cell)?.verified || drifted(cell)),
+    visual: (cell) => !mine('visual_parity', cell) && before.routes.includes(routeOf(cell)) && (!visualFor(before, cell)?.verified || driftedIn(before, cell)),
     measurement: (measurement, cell) => !mine(measurement, cell) && gapsIn(before, [cell], measurement).length > 0,
   };
 }
@@ -50,22 +50,25 @@ function findingDelta(before, after, signature, cells) {
 // The candidate's own proof, from the first comparison and what a retry
 // recovered. `gaps`: the measurement gaps a retry replaces; `pair`: its two
 // imports. The retry only replaces counts in cells that had a gap, never
-// using the absence of a finding in an incomplete retry. So before it runs,
+// using the absence of a finding in an incomplete retry. The trunk count is
+// replaced only where trunk was measured again (`trunk: 'retry'`). So before it runs,
 // with every gap it would retry, `provable` says whether it could still prove
 // the fix: occurrences left in any other own cell stay, a view the reference
 // dropped stays gone, and a reduced page (`repro`) replaces the counts.
 function ownProof(before, after, signature, scope, repro, gaps = [], pair = null) {
   const ownBefore = findingFor(before, signature);
   const measurement = ownBefore && measurementOf(ownBefore);
-  const cells = gaps.flatMap((flag) => {
+  const ownCells = (flags) => flags.flatMap((flag) => {
     if (flag.kind === 'visual_unmeasured') return measurement === 'visual_parity' ? [flag.cell] : [];
     return flag.kind === 'measurement' && flag.measurement === measurement ? flag.cells : [];
   });
-  const retried = (o) => cells.some((cell) => routeOf(o) == null ? routeOf(cell) == null : routeOf(cell) != null && inScope([cell], o));
-  const proofCount = (initial, retry) => occurrences({ occurrences: [
-    ...(initial?.occurrences || []).filter((o) => !retried(o)), ...(retry?.occurrences || []).filter(retried),
+  const within = (cells) => (o) => cells.some((cell) => routeOf(o) == null ? routeOf(cell) == null : routeOf(cell) != null && inScope([cell], o));
+  const cells = ownCells(gaps);
+  const retried = within(cells), retriedOnTrunk = within(ownCells(gaps.filter((flag) => flag.trunk === 'retry')));
+  const proofCount = (initial, retry, replaced) => occurrences({ occurrences: [
+    ...(initial?.occurrences || []).filter((o) => !replaced(o)), ...(retry?.occurrences || []).filter(replaced),
   ] }, scope.finding_cells);
-  const own = { before: proofCount(ownBefore, pair && findingFor(pair.before, signature)), after: proofCount(findingFor(after, signature), pair && findingFor(pair.after, signature)) };
+  const own = { before: proofCount(ownBefore, pair?.before && findingFor(pair.before, signature), retriedOnTrunk), after: proofCount(findingFor(after, signature), pair && findingFor(pair.after, signature), retried) };
   // The finding is not fixed where the view it came from is gone: unmeasured,
   // unless another of its cells still shows it (viewLoss). A retry only
   // replaces cells the first comparison did not verify, so it cannot undo this.
@@ -77,6 +80,10 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
   const proved = !viewGone && (repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0);
   return { own, proved, provable: proved || (!viewGone && !repro && own.after === 0 && cells.length > 0), viewGone, retried, measurement };
 }
+
+// Checks that open the selected routes: what they report without a route (an
+// invalid template block) depends on which routes those were.
+const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'page_weight'];
 
 export function acceptanceConfirmation(before, after, signature, scope, repro = null) {
   const base = scopedEvaluation(before, scope.cells);
@@ -109,7 +116,7 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
   // A route-less failure (e.g. login) has no finer attribution. Retry
   // route checks within the original scope, not across the whole import.
   const retryRoutes = (flag) => {
-    if (!['editor', 'theme_checks', 'authoring_parity', 'page_weight'].includes(flag.measurement) || !flag.cells.some((cell) => routeOf(cell) == null)) return flag;
+    if (!ROUTE_PROBES.includes(flag.measurement) || !flag.cells.some((cell) => routeOf(cell) == null)) return flag;
     const editor = ['editor', 'theme_checks'].includes(flag.measurement);
     const routes = scope.cells.filter((c) => routeOf(c) != null && (!editor || c.width == null || c.width === 1440));
     return { ...flag, cells: uniqueCells([...flag.cells, ...routes.map((c) => ({ route: routeOf(c), width: null }))]) };
@@ -120,53 +127,105 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
   return { provable, blockers: scopedBlockers, visual, unmeasured, cells: uniqueCells([...scopedBlockers.flatMap((f) => f.cells), ...visual.map((f) => f.cell), ...unmeasured.flatMap((f) => f.cells)]) };
 }
 
-function confirm(result, firstBase, firstAfter, pair) {
-  const noise = [], unmeasured = [], regressed = [], warnings = [], visualRegressions = [], visualUnmeasured = [];
-  const { before, after } = pair;
-  // A failed check is not a zero count. Do not clear a flag using evidence
-  // from a route or measurement that the retry could not observe.
-  const findingEvidence = (state, flag) => {
-    const finding = findingFor(state, flag.signature);
-    const scoped = finding && { ...finding, occurrences: finding.occurrences.filter((o) => inScope(flag.cells, o)) };
-    return { gaps: gapsIn(state, flag.cells, flag.measurement), missing_route: missingRoutes(state, flag.cells),
-      ...(flag.signature ? { count: occurrences(scoped), excess: excess(scoped) } : {}),
-      not_observed: ['editor', 'theme_checks', 'authoring_parity'].includes(flag.measurement) && !state.coverage.some(({ check, status }) => check === flag.measurement && status === 'measured') };
+// What one state holds for a flag. A failed check is not a zero count: do not
+// clear a flag using evidence from a route or measurement it did not observe.
+function flagEvidence(state, flag) {
+  const finding = findingFor(state, flag.signature);
+  const scoped = finding && { ...finding, occurrences: finding.occurrences.filter((o) => inScope(flag.cells, o)) };
+  return { gaps: gapsIn(state, flag.cells, flag.measurement), missing_route: missingRoutes(state, flag.cells),
+    ...(flag.signature ? { count: occurrences(scoped), excess: excess(scoped) } : {}),
+    not_observed: ['editor', 'theme_checks', 'authoring_parity'].includes(flag.measurement) && !state.coverage.some(({ check, status }) => check === flag.measurement && status === 'measured') };
+}
+const incomplete = (evidence) => evidence.gaps.length || evidence.missing_route || evidence.not_observed;
+const parityUnverified = (state, flag) => flag.measurement === 'visual_parity' && flag.cells.some((cell) => !visualFor(state, cell)?.verified);
+// Whether the candidate retry could not measure a flag's cells: it fails
+// acceptance whatever trunk shows.
+const candidateFailed = (candidate, flag) => (flag.cell ? !visualFor(candidate, flag.cell)?.verified || driftedIn(candidate, flag.cell)
+  : incomplete(flagEvidence(candidate, flag)) || (flag.kind !== 'measurement' && parityUnverified(candidate, flag)));
+// Whether a flag's count includes route-less occurrences, which compare only
+// between measurements that opened the same routes: the two retries, not the
+// first trunk measurement.
+const countsBySelection = (states, flag) => Boolean(flag.signature) && ROUTE_PROBES.includes(flag.measurement)
+  && states.some((state) => findingFor(state, flag.signature)?.occurrences.some((o) => routeOf(o) == null));
+
+// Judges each flag of the candidate retry against one trunk measurement:
+// 'noise' (complete on both, no regression), 'regressed' or 'unmeasured'.
+// The first trunk measurement (`trunk: 'first'`) has to clear a flag on its
+// own, so there drift counts as a gap, a recovered gap must show no regression
+// in its measurement, and a count that depends on the selected routes stays open.
+function judgeAgainst(trunk, state, candidate) {
+  const compared = compareImports(state, candidate);
+  const first = trunk === 'first';
+  return (flag) => {
+    if (flag.cell) {
+      const paired = visualPair(state, candidate, flag.cell), key = keyOf(flag.cell);
+      const outcome = visualGap(paired) || compared.visual_unmeasured.includes(key) ? 'unmeasured' : compared.visual_regressions.includes(key) ? 'regressed' : 'noise';
+      return { trunk, outcome, paired, observed: [] };
+    }
+    const paired = { before: flagEvidence(state, flag), after: flagEvidence(candidate, flag) };
+    const signatures = flag.signature ? [flag.signature]
+      : first ? candidate.findings.filter((f) => f.measured !== false && measurementOf(f) === flag.measurement).map((f) => f.signature) : [];
+    const observed = signatures.flatMap((signature) => findingDelta(state, candidate, signature, flag.cells) ?? []);
+    if (first && !observed.length && countsBySelection([state, candidate], flag)) {
+      const { cells, measurement, ...seen } = flag;
+      observed.push(seen);
+    }
+    const unmeasured = incomplete(paired.before) || incomplete(paired.after)
+      || ((flag.signature || first) && (parityUnverified(state, flag) || parityUnverified(candidate, flag)))
+      || (first && flag.measurement === 'visual_parity' && flag.cells.some((cell) => driftedIn(state, cell) || driftedIn(candidate, cell)));
+    return { trunk, outcome: unmeasured ? 'unmeasured' : observed.length ? 'regressed' : 'noise', paired, observed };
   };
-  const incomplete = (evidence) => evidence.gaps.length || evidence.missing_route || evidence.not_observed;
-  for (const flag of pair.blockers) {
-    const { signature, cells, measurement, ...first } = flag;
-    const paired = { before: findingEvidence(before, flag), after: findingEvidence(after, flag) };
-    const observed = findingDelta(before, after, signature, cells);
-    if (incomplete(paired.before) || incomplete(paired.after) || (measurement === 'visual_parity' && cells.some((cell) => visualGap(visualPair(before, after, cell))))) {
-      unmeasured.push({ kind: 'blocker', signature, cells, first, paired });
-    } else if (observed) {
-      regressed.push(observed);
-      if (result.warnings.some((f) => f.signature === signature) && observed.before > 0 && observed.delta === 0 && observed.excess) warnings.push(observed);
-    } else {
-      noise.push({ kind: 'blocker', signature, cells, first, paired });
-    }
-  }
-  const compared = compareImports(before, after);
-  for (const flag of pair.visual) {
-    const paired = visualPair(before, after, flag.cell);
-    const key = keyOf(flag.cell);
-    if (visualGap(paired) || compared.visual_unmeasured.includes(key)) {
-      visualUnmeasured.push(key);
-      unmeasured.push({ ...flag, paired });
-    }
-    else if (compared.visual_regressions.includes(key)) visualRegressions.push(key);
-    else noise.push({ ...flag, paired });
-  }
-  for (const flag of pair.unmeasured) {
-    const first = { before: findingEvidence(firstBase, flag), after: findingEvidence(firstAfter, flag) };
-    const paired = { before: findingEvidence(before, flag), after: findingEvidence(after, flag) };
-    const entry = { ...flag, first, paired };
-    if (incomplete(paired.before) || incomplete(paired.after)) unmeasured.push(entry);
-    else noise.push(entry);
-  }
-  return { noise, confirmation_unmeasured: unmeasured, confirmed: { ...result, blockers: { ...result.blockers, regressed }, warnings, visual_regressions: visualRegressions, visual_unmeasured: visualUnmeasured } };
 }
 
+const flagsOf = ({ blockers, visual, unmeasured }) => [...blockers, ...visual, ...unmeasured];
+
+// What the candidate retry leaves for trunk. A flag is cleared (the first trunk
+// measurement already shows no regression), failed (the candidate retry could
+// not measure it) or open. `cells` are the open flags' cells, to measure on
+// trunk (every retried cell for a count that depends on the selected routes);
+// none when a failed flag already decides the verdict (`skipped`).
+export function trunkConfirmation(before, scope, flags, candidate) {
+  const base = scopedEvaluation(before, scope.cells);
+  const judge = judgeAgainst('first', base, candidate);
+  const all = flagsOf(flags);
+  const failed = all.filter((flag) => candidateFailed(candidate, flag));
+  const rest = all.filter((flag) => !failed.includes(flag));
+  const open = rest.filter((flag) => judge(flag).outcome !== 'noise');
+  return { cleared: rest.length - open.length, failed: failed.length, open: open.length,
+    cells: failed.length ? [] : uniqueCells(open.flatMap((flag) => (countsBySelection([base, candidate], flag) ? flags.cells : flag.cells ?? [flag.cell]))),
+    skipped: failed.length ? 'candidate_unmeasured' : open.length ? null : 'all_cleared' };
+}
+
+// Decides every flag from the candidate retry (`pair.after`) and the trunk
+// measurement it needs: the first where that clears it, else the retry
+// (`pair.before`). Without a trunk retry a remaining regression is unconfirmed.
+function confirm(result, firstBase, firstAfter, pair) {
+  const noise = [], unmeasured = [], regressed = [], warnings = [], visualRegressions = [], visualUnmeasured = [], unconfirmed = { blockers: [], visual: [] };
+  const judgeFirst = judgeAgainst('first', firstBase, pair.after);
+  const judgeRetry = pair.before && judgeAgainst('retry', pair.before, pair.after);
+  for (const flag of flagsOf(pair)) {
+    const initial = judgeFirst(flag);
+    const { trunk, outcome, paired, observed } = initial.outcome === 'noise' || !judgeRetry ? initial : judgeRetry(flag);
+    const { signature, cells, measurement, ...seen } = flag;
+    const entry = flag.cell ? { ...flag, trunk, paired }
+      : signature ? { kind: 'blocker', signature, cells, first: seen, trunk, paired }
+        : { ...flag, first: { before: flagEvidence(firstBase, flag), after: flagEvidence(firstAfter, flag) }, trunk, paired };
+    if (outcome === 'noise') noise.push(entry);
+    else if (outcome === 'unmeasured') {
+      unmeasured.push(entry);
+      if (flag.cell) visualUnmeasured.push(keyOf(flag.cell));
+    } else if (flag.cell) (trunk === 'first' ? unconfirmed.visual : visualRegressions).push(keyOf(flag.cell));
+    else if (trunk === 'first') unconfirmed.blockers.push(...observed.filter((f) => !unconfirmed.blockers.some((known) => known.signature === f.signature)));
+    else {
+      regressed.push(...observed);
+      warnings.push(...observed.filter((f) => result.warnings.some((w) => w.signature === signature) && f.before > 0 && f.delta === 0 && f.excess));
+    }
+  }
+  return { noise, unconfirmed, confirmation_unmeasured: unmeasured, confirmed: { ...result, blockers: { ...result.blockers, regressed }, warnings, visual_regressions: visualRegressions, visual_unmeasured: visualUnmeasured } };
+}
+
+// `pair`: the confirmation's flags with the candidate retry (`after`) and the
+// trunk retry (`before`, null when trunkConfirmation needed none).
 export function acceptanceVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, pair = null) {
   const base = scopedEvaluation(before, scope.cells);
   const first = compareImports(base, measured, signature, scope.finding_cells);
@@ -191,13 +250,14 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const sharedVisual = new Set(scope.cells.map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
   const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured.filter((key) => !sharedVisual.has(key)), ...unmeasured.map(keyOf)])];
   const confirmationUnmeasured = confirmation?.confirmation_unmeasured ?? [];
-  // Without a proof still possible nothing was confirmed: what the first
-  // comparison saw elsewhere is listed apart from confirmed regressions.
+  // Without a proof still possible, or with a flag the candidate retry could
+  // not measure, trunk is not measured again: the differences seen are listed
+  // apart from confirmed regressions.
   const skipped = !pair && !acceptanceConfirmation(before, measured, signature, scope, repro).provable;
-  const unconfirmed = { blockers: skipped ? result.blockers.regressed : [], visual: skipped ? result.visual_regressions : [] };
+  const unconfirmed = confirmation?.unconfirmed ?? { blockers: skipped ? result.blockers.regressed : [], visual: skipped ? result.visual_regressions : [] };
   const reported = skipped ? { ...result, blockers: { ...result.blockers, regressed: [] }, warnings: [], visual_regressions: [] } : result;
   return { ...reported, unconfirmed, own_proved: proof, pass: proof && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
-      && !result.visual_regressions.length && !visualUnmeasured.length,
+      && !result.visual_regressions.length && !visualUnmeasured.length && !unconfirmed.blockers.length && !unconfirmed.visual.length,
     own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
     own_unmeasured: ownUnmeasured, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
