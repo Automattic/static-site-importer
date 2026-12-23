@@ -41,8 +41,11 @@ test( 'a link that submits takes no browser button look', async () => {
 		await page.setContent( fixture.source );
 		const source = await look( 'a.submit-btn' );
 		assert.equal( source.borderTopWidth, '0px' );
+		const rowHeight = () => page.locator( 'form .actions' ).evaluate( ( row ) => row.getBoundingClientRect().height );
+		const height = await rowHeight();
 		await page.setContent( `<style>${ fixture.global_styles }${ fixture.css }</style>${ fixture.html }` );
 		assert.deepEqual( await look( 'button[type="submit"]' ), source );
+		assert.equal( await rowHeight(), height, 'the padding of an inline link adds no height' );
 	} finally {
 		await browser.close();
 	}

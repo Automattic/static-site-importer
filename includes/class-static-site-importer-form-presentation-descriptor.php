@@ -172,6 +172,53 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		return array_values( array_map( static fn( string $fact ): string => $margins[ $fact ], $facts ) );
 	}
 
+	/**
+	 * Block margins that take an inline submit link's vertical padding back out
+	 * of its line. The padding of an inline link paints over the lines around it
+	 * and adds no height; the provider's button is a box, which the same padding
+	 * makes taller.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return string `margin-block` value, `0` when the source link is a box itself.
+	 */
+	public static function source_inline_link_margin_block( array $form, int $index ): string {
+		if ( 'a' !== strtolower( trim( (string) ( $form['controls'][ $index ]['tag'] ?? '' ) ) ) ) {
+			return '0';
+		}
+		$styles = array_column( $form['presentation_graph']['controls'] ?? array(), null, 'index' )[ $index ]['control']['styles'] ?? array();
+		$nodes  = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$id     = 'control-' . $index;
+		$parent = $nodes[ $id ]['parent'] ?? '';
+		if ( ! is_array( $styles ) || ! isset( $nodes[ $id ], $nodes[ $parent ] ) ) {
+			return '0';
+		}
+		// A box by its own rules, or as the item of a flex or grid container.
+		$facts = array_merge( $styles, $nodes[ $id ]['layout'] ?? array() );
+		if ( ! in_array( $facts['display'] ?? 'inline', array( '', 'inline' ), true ) || ! in_array( $facts['position'] ?? 'static', array( 'static', 'relative' ), true ) || 'none' !== ( $facts['float'] ?? 'none' ) || preg_match( '/flex|grid/', (string) ( $nodes[ $parent ]['layout']['display'] ?? '' ) ) ) {
+			return '0';
+		}
+		// One value cannot follow a link whose box changes with the viewport.
+		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['index'] ?? null ) === $index && 'control' === ( $variant['role'] ?? null ) && preg_grep( '/^(?:display|position|padding)/', array_keys( $variant['style_patch'] ?? array() ) ) ) {
+				return '0';
+			}
+		}
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( in_array( $variant['node'] ?? null, array( $id, $parent ), true ) && isset( $variant['layout_patch']['display'] ) ) {
+				return '0';
+			}
+		}
+		$padding = preg_split( '/\s+/', trim( (string) ( $styles['padding'] ?? '0' ) ) );
+		$padding = array(
+			$styles['padding_top'] ?? $padding[0],
+			$styles['padding_bottom'] ?? $padding[2] ?? $padding[0],
+		);
+		if ( array() !== preg_grep( '/^(?:0|\d*\.?\d+(?:px|r?em))$/D', $padding, PREG_GREP_INVERT ) ) {
+			return '0';
+		}
+		return implode( ' ', array_map( static fn( string $value ): string => 0.0 === (float) $value ? '0' : '-' . $value, $padding ) );
+	}
+
 	/** A source implicit choice label owns the complete field, not just its input. */
 	public static function source_choice_label( array $form, int $index ): ?array {
 		if ( 'checkbox' !== ( $form['controls'][ $index ]['type'] ?? '' ) || ! empty( $form['controls'][ $index ]['options'] ) ) {
