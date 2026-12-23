@@ -47,7 +47,38 @@ function findingDelta(before, after, signature, cells) {
   return compareImports(restrict(before), restrict(after)).blockers.regressed.find((f) => f.signature === signature);
 }
 
-export function acceptanceConfirmation(before, after, signature, scope) {
+// The candidate's own proof, from the first comparison and what a retry
+// recovered. `gaps`: the measurement gaps a retry replaces; `pair`: its two
+// imports. The retry only replaces counts in cells that had a gap, never
+// using the absence of a finding in an incomplete retry. So before it runs,
+// with every gap it would retry, `provable` says whether it could still prove
+// the fix: occurrences left in any other own cell stay, a view the reference
+// dropped stays gone, and a reduced page (`repro`) replaces the counts.
+function ownProof(before, after, signature, scope, repro, gaps = [], pair = null) {
+  const ownBefore = findingFor(before, signature);
+  const measurement = ownBefore && measurementOf(ownBefore);
+  const cells = gaps.flatMap((flag) => {
+    if (flag.kind === 'visual_unmeasured') return measurement === 'visual_parity' ? [flag.cell] : [];
+    return flag.kind === 'measurement' && flag.measurement === measurement ? flag.cells : [];
+  });
+  const retried = (o) => cells.some((cell) => routeOf(o) == null ? routeOf(cell) == null : routeOf(cell) != null && inScope([cell], o));
+  const proofCount = (initial, retry) => occurrences({ occurrences: [
+    ...(initial?.occurrences || []).filter((o) => !retried(o)), ...(retry?.occurrences || []).filter(retried),
+  ] }, scope.finding_cells);
+  const own = { before: proofCount(ownBefore, pair && findingFor(pair.before, signature)), after: proofCount(findingFor(after, signature), pair && findingFor(pair.after, signature)) };
+  // The finding is not fixed where the view it came from is gone: unmeasured,
+  // unless another of its cells still shows it (viewLoss). A retry only
+  // replaces cells the first comparison did not verify, so it cannot undo this.
+  const losses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => {
+    const now = visualFor(after, o);
+    return viewLoss(ownBefore, o, visualFor(before, o), now?.verified || !pair ? now : visualFor(pair.after, o));
+  });
+  const viewGone = losses.includes('unknown') || (losses.length > 0 && losses.every((loss) => loss === 'lost'));
+  const proved = !viewGone && (repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0);
+  return { own, proved, provable: proved || (!viewGone && !repro && own.after === 0 && cells.length > 0), viewGone, retried, measurement };
+}
+
+export function acceptanceConfirmation(before, after, signature, scope, repro = null) {
   const base = scopedEvaluation(before, scope.cells);
   const result = compareImports(base, after, signature, scope.finding_cells);
   const shared = baseGaps(before, signature, scope);
@@ -83,9 +114,10 @@ export function acceptanceConfirmation(before, after, signature, scope) {
     const routes = scope.cells.filter((c) => routeOf(c) != null && (!editor || c.width == null || c.width === 1440));
     return { ...flag, cells: uniqueCells([...flag.cells, ...routes.map((c) => ({ route: routeOf(c), width: null }))]) };
   };
-  const unmeasured = [...gaps].map(([measurement, cells]) => retryRoutes({ measurement, cells: uniqueCells(cells) }));
+  const unmeasured = [...gaps].map(([measurement, cells]) => retryRoutes({ kind: 'measurement', measurement, cells: uniqueCells(cells) }));
   const scopedBlockers = blockers.map(retryRoutes);
-  return { blockers: scopedBlockers, visual, unmeasured, cells: uniqueCells([...scopedBlockers.flatMap((f) => f.cells), ...visual.map((f) => f.cell), ...unmeasured.flatMap((f) => f.cells)]) };
+  const { provable } = ownProof(before, after, signature, scope, repro, [...visual, ...unmeasured]);
+  return { provable, blockers: scopedBlockers, visual, unmeasured, cells: uniqueCells([...scopedBlockers.flatMap((f) => f.cells), ...visual.map((f) => f.cell), ...unmeasured.flatMap((f) => f.cells)]) };
 }
 
 function confirm(result, firstBase, firstAfter, pair) {
@@ -128,7 +160,7 @@ function confirm(result, firstBase, firstAfter, pair) {
   for (const flag of pair.unmeasured) {
     const first = { before: findingEvidence(firstBase, flag), after: findingEvidence(firstAfter, flag) };
     const paired = { before: findingEvidence(before, flag), after: findingEvidence(after, flag) };
-    const entry = { kind: 'measurement', ...flag, first, paired };
+    const entry = { ...flag, first, paired };
     if (incomplete(paired.before) || incomplete(paired.after)) unmeasured.push(entry);
     else noise.push(entry);
   }
@@ -139,49 +171,34 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const base = scopedEvaluation(before, scope.cells);
   const first = compareImports(base, measured, signature, scope.finding_cells);
   const confirmation = pair && confirm(first, base, measured, pair);
-  const ownBefore = before.findings.find((finding) => finding.signature === signature);
-  const ownAfter = measured.findings.find((finding) => finding.signature === signature);
   const shared = baseGaps(before, signature, scope);
   const onBase = (gap, o) => shared.measurement(measurementOf(gap), asCell(o));
   const allGaps = unmeasuredFindings(measured.findings);
   const sharedGaps = allGaps.flatMap((gap) => gap.occurrences.filter((o) => onBase(gap, o)).map((o) => `${measurementOf(gap)}:${keyOf(asCell(o))}`));
   const gaps = allGaps.map((gap) => ({ ...gap, occurrences: gap.occurrences.filter((o) => !onBase(gap, o)) })).filter((gap) => gap.occurrences.length);
   const unmeasured = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified && !shared.visual(asCell(cell)));
-  const ownMeasurement = ownBefore && measurementOf(ownBefore);
-  // Only replace proof evidence where a first-pass gap was actually recovered.
-  // In particular, never use the absence of a finding in an incomplete retry.
+  const { own, proved: proof, viewGone: ownViewGone, retried, measurement: ownMeasurement } = ownProof(before, measured, signature, scope, repro, confirmation?.noise, pair);
   const recoveredVisual = confirmation?.noise.filter((flag) => flag.kind === 'visual_unmeasured').map((flag) => flag.cell) ?? [];
-  const recoveredOwn = [...(ownMeasurement === 'visual_parity' ? recoveredVisual : []), ...(confirmation?.noise.filter((flag) =>
-    flag.kind === 'measurement' && flag.measurement === ownMeasurement).flatMap((flag) => flag.cells) ?? [])];
-  const retried = (o) => recoveredOwn.some((cell) => routeOf(o) == null ? routeOf(cell) == null : routeOf(cell) != null && inScope([cell], o));
-  const proofCount = (initial, retry) => occurrences({ occurrences: [
-    ...(initial?.occurrences || []).filter((o) => !retried(o)), ...(retry?.occurrences || []).filter(retried),
-  ] }, scope.finding_cells);
-  const own = { before: proofCount(ownBefore, pair && findingFor(pair.before, signature)), after: proofCount(ownAfter, pair && findingFor(pair.after, signature)) };
-  const cellsUnmeasured = scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
+  const ownUnmeasured = ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
     || gaps.some((gap) => measurementOf(gap) === ownMeasurement && gap.occurrences.some((o) => inScope([cell], o) && !retried(o))))
     || (['editor', 'theme_checks', 'authoring_parity'].includes(ownMeasurement)
       && !measured.coverage.some(({ check, status }) => check === ownMeasurement && status === 'measured')
       && !confirmation?.noise.some((flag) => flag.kind === 'measurement' && flag.measurement === ownMeasurement && flag.cells.some((cell) => routeOf(cell) == null)));
-  // The finding is not fixed where the view it came from is gone: unmeasured,
-  // unless another of its cells still shows it (viewLoss).
-  const ownLosses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => {
-    const now = visualFor(measured, o);
-    return viewLoss(ownBefore, o, visualFor(before, o), now?.verified || !pair ? now : visualFor(pair.after, o));
-  });
-  const ownViewGone = ownLosses.includes('unknown') || (ownLosses.length > 0 && ownLosses.every((loss) => loss === 'lost'));
-  const ownUnmeasured = cellsUnmeasured || ownViewGone;
-  const proof = !ownViewGone && (repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0);
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
   const siteOwn = { before: occurrences(siteBase.findings.find((finding) => finding.signature === signature)), after: occurrences(inherited.findings.find((finding) => finding.signature === signature)) };
   const sharedVisual = new Set(scope.cells.map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
   const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured.filter((key) => !sharedVisual.has(key)), ...unmeasured.map(keyOf)])];
   const confirmationUnmeasured = confirmation?.confirmation_unmeasured ?? [];
-  return { ...result, own_proved: proof, pass: proof && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
+  // Without a proof still possible nothing was confirmed: what the first
+  // comparison saw elsewhere is listed apart from confirmed regressions.
+  const skipped = !pair && !acceptanceConfirmation(before, measured, signature, scope, repro).provable;
+  const unconfirmed = { blockers: skipped ? result.blockers.regressed : [], visual: skipped ? result.visual_regressions : [] };
+  const reported = skipped ? { ...result, blockers: { ...result.blockers, regressed: [] }, warnings: [], visual_regressions: [] } : result;
+  return { ...reported, unconfirmed, own_proved: proof, pass: proof && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
       && !result.visual_regressions.length && !visualUnmeasured.length,
     own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
-    own_unmeasured: ownUnmeasured, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
+    own_unmeasured: ownUnmeasured, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }

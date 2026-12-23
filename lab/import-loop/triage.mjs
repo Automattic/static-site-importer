@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -267,8 +267,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
     ] : []),
     ...(collateral?.exit === 1 ? [
       '',
-      `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`) clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
-      untrustedData(collateral.report.map((line) => line.slice(0, 400)).join('\n')),
+      ...refusalFeedback(pr, collateral.report),
     ] : []),
     '',
     'Done looks like:',
@@ -520,7 +519,7 @@ if (!dryRun) {
     const record = tracked.find((entry) => entry.signature === item.signature);
     if (keep) {
       record.near_miss = item.refuted.pr;
-      if (!prComments(item.refuted.pr).some((c) => c.body.startsWith(NEAR_MISS))) gh('pr', 'comment', item.refuted.pr, '--body', `${NEAR_MISS}\nKept open as a near miss: this head improves its finding but is refuted by collateral. The loop checks it again when the head or measured bases change.\n\n${disclosure}`);
+      if (!prComments(item.refuted.pr).some((c) => c.body.startsWith(NEAR_MISS))) gh('pr', 'comment', item.refuted.pr, '--body', `${NEAR_MISS}\nKept open as a near miss: this head improves its finding but does not pass acceptance. The loop checks it again when the head or measured bases change.\n\n${disclosure}`);
     }
     if (close) {
       gh('pr', 'close', item.refuted.pr, '--comment', `Closing: the import loop excepted ${item.issue_url} (${item.excepted.reason}) and this head does not fix it. Comment with guidance on the issue to re-arm the loop.\n\n${disclosure}`);
