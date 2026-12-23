@@ -510,7 +510,7 @@ class Static_Site_Importer_Form_Seeder {
 		// mistake an omitted control for a successfully submitted provider field.
 		foreach ( $state->field_contract as $contract ) {
 			$reason = $contract['reason_code'] ?? '';
-			if ( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan' !== $reason && 'unconditionally_hidden_control' !== $reason ) {
+			if ( ! in_array( $reason, array( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan', 'jetpack_file_field_accepts_fixed_types', 'unconditionally_hidden_control' ), true ) ) {
 				continue;
 			}
 			Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries(
@@ -597,6 +597,7 @@ class Static_Site_Importer_Form_Seeder {
 		$state    = new Static_Site_Importer_Form_Plan_State();
 		$form     = Static_Site_Importer_Form_Presentation::normalize_unconditional_layout_variants( $form );
 		$controls = isset( $form['controls'] ) && is_array( $form['controls'] ) ? $form['controls'] : array();
+		$controls = self::with_file_type_restrictions( $form, $controls );
 		foreach ( self::intrinsic_width_counts( $form, $controls ) as $index => $count ) {
 			$controls[ $index ]['intrinsic_width_count'] = $count;
 			$form                                        = self::with_control_styles(
@@ -619,6 +620,75 @@ class Static_Site_Importer_Form_Seeder {
 		$state->selector    = isset( $state->form['selector'] ) && is_scalar( $state->form['selector'] ) ? (string) $state->form['selector'] : '';
 		$state->source_path = isset( $state->form['source_path'] ) && is_scalar( $state->form['source_path'] ) ? (string) $state->form['source_path'] : '';
 		return $state;
+	}
+
+	/**
+	 * State the file types each upload control is limited to. The producer's
+	 * control facts omit `accept`, so it is read from the source form as the
+	 * native width attributes are. A control that takes any type carries none.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function with_file_type_restrictions( array $form, array $controls ): array {
+		$source = null;
+		foreach ( $controls as $index => $control ) {
+			if ( 'input' !== ( $control['tag'] ?? '' ) || 'file' !== ( $control['type'] ?? '' ) ) {
+				continue;
+			}
+			$source ??= self::source_accepted_file_types( $form );
+			$accept   = $control['accept'] ?? $source[ trim( (string) ( $control['name'] ?? '' ) ) . "\n" . trim( (string) ( $control['id'] ?? '' ) ) ] ?? '';
+			$accept   = is_string( $accept ) ? trim( $accept ) : '';
+			unset( $controls[ $index ]['accept'] );
+			if ( '' !== $accept && ! in_array( '*/*', array_map( 'trim', explode( ',', $accept ) ), true ) ) {
+				$controls[ $index ]['accept'] = $accept;
+			}
+		}
+		return $controls;
+	}
+
+	/**
+	 * The `accept` value of each source file input that declares one, keyed by
+	 * its name and ID. Hidden controls move in the manifest, so position is no identity.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return array<string,string>
+	 */
+	private static function source_accepted_file_types( array $form ): array {
+		$types = array();
+		foreach ( class_exists( 'DOMDocument' ) ? self::source_form_markup( $form ) : array() as $html ) {
+			if ( ! preg_match( '/\baccept\s*=/i', $html ) ) {
+				continue;
+			}
+			$document = new DOMDocument();
+			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+			foreach ( $document->getElementsByTagName( 'input' ) as $input ) {
+				$accept = trim( $input->getAttribute( 'accept' ) );
+				if ( '' !== $accept && 'file' === strtolower( trim( $input->getAttribute( 'type' ) ) ) ) {
+					$types += array( trim( $input->getAttribute( 'name' ) ) . "\n" . trim( $input->getAttribute( 'id' ) ) => $accept );
+				}
+			}
+		}
+		return $types;
+	}
+
+	/**
+	 * The markup the source form is known by: its replacement anchors, which are
+	 * complete, then the bounded fallback HTML.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return list<string>
+	 */
+	private static function source_form_markup( array $form ): array {
+		$markup = array();
+		foreach ( $form['bindings'] ?? array() as $binding ) {
+			if ( 'form' === ( $binding['role'] ?? null ) ) {
+				$markup[] = $binding['search_block_markup'] ?? null;
+			}
+		}
+		$markup[] = $form['html'] ?? null;
+		return array_values( array_filter( $markup, 'is_string' ) );
 	}
 
 	/**
@@ -687,15 +757,8 @@ class Static_Site_Importer_Form_Seeder {
 		if ( ! class_exists( 'DOMDocument' ) || empty( $controls ) ) {
 			return null;
 		}
-		$candidates = array();
-		foreach ( $form['bindings'] ?? array() as $binding ) {
-			if ( 'form' === ( $binding['role'] ?? null ) ) {
-				$candidates[] = $binding['search_block_markup'] ?? null;
-			}
-		}
-		$candidates[] = $form['html'] ?? null;
-		foreach ( $candidates as $html ) {
-			if ( ! is_string( $html ) || ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
+		foreach ( self::source_form_markup( $form ) as $html ) {
+			if ( ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
 				continue;
 			}
 			$document = new DOMDocument();
@@ -826,6 +889,19 @@ class Static_Site_Importer_Form_Seeder {
 				'control_index' => $control_index,
 			);
 			$state->record_handoff( $control_index, 'file_upload', 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan' );
+			return;
+		}
+		if ( 'file' === $type && 'input' === $tag && ! empty( $control['accept'] ) && empty( $control['required'] ) && 'true' !== strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) {
+			// Jetpack's picker takes its own fixed types, so it would accept files the
+			// source refuses. The visitor can submit without an optional upload: leave
+			// it out by name. A required one still declines the form with its losses.
+			$state->skipped[]                  = 'file';
+			$state->unsupported_capabilities[] = array(
+				'capability'    => 'file_type_restriction',
+				'reason_code'   => 'jetpack_file_field_accepts_fixed_types',
+				'control_index' => $control_index,
+			);
+			$state->record_handoff( $control_index, 'file_type_restriction', 'jetpack_file_field_accepts_fixed_types' );
 			return;
 		}
 		if ( 'select' === $tag && ( in_array( $type, array( 'select-multiple', 'multiple' ), true ) || ! empty( $control['multiple'] ) ) ) {
