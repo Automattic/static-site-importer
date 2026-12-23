@@ -172,15 +172,15 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         pages: 130,
         phases: { freeze: 7, prepare_shared: 63, prepare_pages: 21, compile_pages: 781, compose: 2600, materialize: 207 },
         pageMs: (i) => (i === 7 ? 95_000 : i === 9 ? 12_000 : 4_000),
-        pageCpu: () => 3000,
-        composeCpu: 130_000,
+        pageCpu: (i) => (i === 7 ? 90_000 : i === 9 ? 11_000 : 3000),
+        composeCpu: 35_000,
         peak: { freeze: 0.2 * GiB, compile_pages: 1.4 * GiB, compose: 6 * GiB, materialize: 2 * GiB, max: 6 * GiB },
         compose: [step('compose.receipt_validation', 3), step('compose.site_plan', 1700), step('compose.site_plan.pages', 1200), step('compose.site_plan.stylesheets', 420, 3), step('compose.artifact_assembly', 138, 2)],
         compile: [step('transform.source_preparation', 114, 260), step('transform.conversion', 500, 130)],
       }),
       findings: [
         { check: 'import_wall', owner_repo: 'blocks-engine', subject: 'import_wall', measure: { value: 3_679_000, limit: QUALITY.import_wall_ms } },
-        { check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p7/', measure: { value: 95_000, limit: QUALITY.page_compile_ms } },
+        { check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p7/', measure: { value: 90_000, limit: QUALITY.page_compile_ms } },
         { check: 'peak_memory', owner_repo: 'blocks-engine', subject: 'peak_memory', measure: { value: 6 * GiB, limit: QUALITY.peak_memory_bytes } },
         // compose.site_plan's time is almost all in its two over-budget steps.
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.pages', measure: { value: 1_200_000, limit: QUALITY.compose_step_ms } },
@@ -193,6 +193,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         assert.equal(by.import_wall.phase_ms.compose, 2_600_000);
         assert.equal(by.page_compile.page, 'website/p7/index.html');
         assert.equal(by.page_compile.pages_over, 2);
+        assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.cpu_ms], ['cpu', 95_000, 90_000]);
         assert.equal(by.peak_memory.phase, 'compose');
         assert.deepEqual(by['compose_step:compose.site_plan.stylesheets'], { step: 'compose.site_plan.stylesheets', ms: 420_000, calls: 3, measure: { value: 420_000, limit: QUALITY.compose_step_ms } });
       },
@@ -224,10 +225,26 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 9_000, pageCpu: () => 5000, composeCpu: 30_000, peak: { compile_pages: 0.3 * GiB, compose: 0.5 * GiB, max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, receipt: false }),
       findings: [],
       time: (time) => {
-        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, route: '/' });
+        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, cpu_ms: 5_000, value: 5_000, route: '/' });
         assert.equal(time.cpu_ms_per_page, 8000);
       },
     },
+    {
+      name: 'a loaded host slows every page without failing page_compile',
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? 25_000 : 17_000), pageCpu: (i) => (i === 5 ? 8_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } }),
+      findings: [],
+      time: (time) => assert.deepEqual(time.page_compile, { pages: 10, clock: 'cpu', heaviest: { page: 'website/p5/index.html', ms: 17_000, cpu_ms: 8_000, value: 8_000, route: '/p5/' } }),
+    },
+    ...[
+      ['no CPU times', undefined],
+      ['a CPU time missing for one page', (i) => (i === 4 ? null : 6_000)],
+      ['a CPU clock that is always zero', () => 0],
+    ].map(([name, pageCpu]) => ({
+      name: `page_compile compares wall time for a run with ${name}`,
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? 25_000 : 9_000), pageCpu, peak: { max: 0.5 * GiB } }),
+      findings: [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p3/', measure: { value: 25_000, limit: QUALITY.page_compile_ms } }],
+      evidence: (by) => assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.pages_over], ['wall', 25_000, 1]),
+    })),
     {
       name: 'a run from an importer before #3824 skips the page and memory budgets',
       site: () => importedSite(t, { pages: 10, phases: fastPhases, compose: fastCompose, compile: fastCompile }),
