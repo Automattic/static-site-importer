@@ -1,6 +1,7 @@
 {
   "hooks": [
     ["static_site_importer_purge_lifecycle_compile_checkpoints", ["Static_Site_Importer_Lifecycle_Compile_Checkpoint", "purge_expired"], 10, 1],
+    ["render_block_woocommerce/cart", ["Static_Site_Importer_Woo_Cart_Materializer", "release_empty_message_margins"], 10, 2],
     ["static_site_importer_purge_direct_artifact_imports", ["Static_Site_Importer_Direct_Artifact_Import", "purge_expired"], 10, 1],
     ["blocks_engine_figma_transformer_zstd_decoder", "closure", 10, 1],
     ["wp_enqueue_scripts", ["Static_Site_Importer_Commerce_Presentation", "enqueue"], 20, 1],
