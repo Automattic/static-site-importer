@@ -269,14 +269,23 @@ final class Static_Site_Importer_Unrendered_Landmarks {
 			return null;
 		}
 		$sheets = array();
-		foreach ( ( new DOMXPath( $document ) )->query( '//*[self::style or self::link][not(ancestor::template)]' ) as $element ) {
-			if ( ! $element instanceof DOMElement ) {
+		foreach ( $document->getElementsByTagName( '*' ) as $element ) {
+			if ( ! in_array( $element->tagName, array( 'style', 'link' ), true ) ) {
+				continue;
+			}
+			// A template's stylesheet never applies; a noscript one applies
+			// only in a browser without scripts.
+			$inert = array();
+			for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+				$inert[ $node->tagName ] = true;
+			}
+			if ( isset( $inert['template'] ) ) {
 				continue;
 			}
 			if ( 'style' === $element->tagName ) {
 				$css = $element->textContent;
 			} else {
-				if ( ! in_array( 'stylesheet', preg_split( '/\s+/', strtolower( $element->getAttribute( 'rel' ) ) ), true ) ) {
+				if ( 1 !== preg_match( '/(?:^|\s)stylesheet(?:\s|$)/i', $element->getAttribute( 'rel' ) ) ) {
 					continue;
 				}
 				$href = explode( '#', explode( '?', trim( $element->getAttribute( 'href' ) ), 2 )[0], 2 )[0];
@@ -290,14 +299,9 @@ final class Static_Site_Importer_Unrendered_Landmarks {
 			if ( ! is_string( $css ) || false !== stripos( $css, '@import' ) ) {
 				return null;
 			}
-			// Only a browser without scripts applies a noscript stylesheet.
-			$noscript = false;
-			for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-				$noscript = $noscript || 'noscript' === $node->tagName;
-			}
 			$sheets[] = array(
 				'content' => $css,
-				'media'   => $noscript ? 'not all' : $element->getAttribute( 'media' ),
+				'media'   => isset( $inert['noscript'] ) ? 'not all' : $element->getAttribute( 'media' ),
 			);
 		}
 		return $sheets;
