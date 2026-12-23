@@ -320,7 +320,7 @@ export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
   return result.filter(Boolean);
 }
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError } = {}) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError, inspect = true, theme = true } = {}) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -638,9 +638,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       return { id: ID, route, blocks, duplicates, templateBlocks, canvas_width: canvasWidth, ...(skipped ? { not_applicable: skipped } : {}) };
     };
     const open = async () => { const own = await context.newPage(); own.setDefaultTimeout(10_000); return own; };
-    const result = await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error) => {
+    // Without `inspect`, the pages are only listed, for the theme checks.
+    const result = !inspect ? todo.map(({ url }) => ({ route: new URL(url).pathname })) : await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error) => {
       report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: String(error.message || error) });
     });
+    if (!theme) return result;
     const themeRoutes = result.map((p) => p.route);
     const themeFindings = [];
     try {

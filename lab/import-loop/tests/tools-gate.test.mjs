@@ -243,16 +243,181 @@ test('tools gate: confirm reuses a passing verdict for the same tools files only
   assert.equal((await toolsGate({ ...at, candidate: same('head') })).reused, undefined);
 });
 
-test('tools gate: the unchanged Cook base is evaluated once per pass and never against the corpus', async (t) => {
+// Cooks of one pass share an evaluation of the unchanged base only when they
+// need the same work: a scoped result answers for its own check and cells, and
+// a full one for measured targets.
+test('tools gate: the unchanged Cook base is evaluated once per scope and never against the corpus', async (t) => {
   const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
-  const targets = ['one', 'two'].map((signature) => ({ ...failure, check: signature, signature, measured: false }));
+  const gapOf = (signature, check, route) => ({ check, signature, measured: false, occurrences: [{ route, width: null }] });
+  const targets = [gapOf('one', 'x', '/'), gapOf('two', 'x', '/'), gapOf('three', 'y', '/'), { ...wrong, signature: 'full' }];
   const at = { base: tree('base', 'base', []), corpus, transformer, findings: passFindings(targets), capture, unchanged: true, replay: () => assert.fail('the corpus was replayed') };
-  const candidate = tree('candidate', 'candidate', [targets[0], { ...targets[1], measured: true }]);
-  assert.equal((await toolsGate({ ...at, candidate, signature: 'one' })).pass, false);
+  // The base still cannot measure x, and measures y this time.
+  const candidate = tree('candidate', 'candidate', [targets[0], { ...targets[2], measured: true }, targets[3]]);
+  for (const [signature, pass, evaluated] of [
+    ['one', false, true], ['two', false, false], ['three', true, true], ['full', false, true],
+    ['one', false, false], ['three', true, false], ['full', false, false],
+  ]) {
+    assert.equal((await toolsGate({ ...at, candidate, signature })).pass, pass, signature);
+    assert.deepEqual(calls().filter(Boolean), evaluated ? ['candidate'] : [], signature);
+  }
+  // A re-evaluated pass is another pass, though its targets are the same.
+  passFindings([...targets, other]);
+  await toolsGate({ ...at, candidate, signature: 'one' });
   assert.deepEqual(calls(), ['candidate']);
-  // The second Cook's target is measured this time: its repro passes on base.
-  assert.equal((await toolsGate({ ...at, candidate, signature: 'two' })).pass, true);
-  assert.deepEqual(calls(), []);
+});
+
+// The real checkImport, through the gate, on a two-route pass. Only the
+// external probes are stubbed (the browser, WordPress and the capture client);
+// each logs its name. `state` says what they answer; the site is really served.
+async function servedPass(t) {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const { fileURLToPath } = await import('node:url');
+  const fixture = await gateFixture(t);
+  const { root, corpus, transformer, calls, toolsGate, evaluate } = fixture;
+  const write = (file, content) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), typeof content === 'string' ? content : JSON.stringify(content));
+    return path.join(root, file);
+  };
+  const setState = (state) => write('state.json', state);
+  setState({});
+  const prelude = `import fs from 'node:fs'; const state = () => JSON.parse(fs.readFileSync(${JSON.stringify(path.join(root, 'state.json'))}, 'utf8')); const log = (line) => fs.appendFileSync(${JSON.stringify(process.env.CALLS)}, line + '\\n');\n`;
+  // Compare scores every cell it is asked for; a pending one is not measured.
+  const client = write('client.mjs', `${prelude}
+const args = process.argv.slice(3);
+if (args[0] === '--candidate-routes') args.splice(0, 2);
+const [mode, capture, , scope] = args;
+const all = ['/', '/about/'].flatMap((route) => [390, 768, 1440].map((width) => ({ route, width })));
+const cells = mode === 'compare' ? all : JSON.parse(fs.readFileSync(scope, 'utf8')).flatMap((s) => s.cells).map((c) => ({ route: c.source_route ?? c.route, width: c.width }));
+log(['compare', ...cells.map(({ route, width }) => route + '@' + width)].join(' '));
+const pending = (c) => state().compare === c.route + '@' + c.width;
+const entries = (list) => list.map(({ route, width }) => ({ stage: 'materialization', route, viewport: width, state: 'baseline', profile: 'desktop' }));
+fs.mkdirSync(capture + '/compare/materialization', { recursive: true });
+fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringify({ scores: entries(cells.filter((c) => !pending(c))).map((c) => ({ ...c, pass: true, failures: [] })), pending: entries(cells.filter(pending)).map((c) => ({ ...c, reason: 'Observation HTTP 500' })) }));
+`);
+  const probes = {
+    'editor.mjs': `export async function editorPages(url, site, cli, report, cells, widths, capture, derived, sources, { inspect = true, theme = true, themeOnlyRoutes, onThemeError } = {}) {
+  const pages = [['/', '/'], ['/tag/about/', '/about/']].filter(([, source]) => !cells || cells.some((c) => c.route == null || (c.source_route ?? c.route) === source));
+  if (inspect && !themeOnlyRoutes) log('editor ' + pages.map(([, source]) => source).join(' '));
+  if (theme) log('theme');
+  if (theme && state().theme) { if (themeOnlyRoutes) throw new Error(state().theme); onThemeError(new Error(state().theme), ['/']); }
+  const failed = (route) => inspect && state().editor === route;
+  for (const [route] of pages) if (failed(route)) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route, width: 1440, evidence: 'editor boot' });
+  return pages.filter(([route]) => !failed(route)).map(([route]) => ({ route, blocks: [], duplicates: [] }));
+}`,
+    'authoring-parity.mjs': `export async function authoringParity() { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
+export const frontPageOnly = () => ({ pages: 1 });`,
+    'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
+export const purchaseFlowFinding = () => null;`,
+    'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
+export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];`,
+  };
+  const modules = Object.fromEntries(Object.entries(probes).map(([name, body]) => [`./${name}`, `data:text/javascript,${encodeURIComponent(prelude + body)}`]));
+  const hooks = write('hooks.mjs', `import { registerHooks } from 'node:module';
+const modules = ${JSON.stringify(modules)};
+registerHooks({ resolve: (specifier, context, next) => /\\/lab\\/import-loop\\/(checks|visual)\\.mjs$/.test(context.parentURL ?? '') && Object.hasOwn(modules, specifier) ? { url: modules[specifier], shortCircuit: true } : next(specifier, context) });\n`);
+  const NODE_OPTIONS = process.env.NODE_OPTIONS;
+  t.after(() => { if (NODE_OPTIONS === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = NODE_OPTIONS; });
+
+  const html = '<!doctype html><title>Page</title><p>Page</p>';
+  for (const file of ['index.html', 'about/index.html']) write(`capture/website/${file}`, html);
+  write('capture/capture-receipt.json', { producer: { name: 'data-liberation', version: '1.0.0' }, routes: ['', 'about/'].map((route) => ({ path: `website/${route}index.html`, url: `https://pass.example/${route}` })) });
+  write('capture/fidelity-reference.json', { entries: ['/', '/about/'].flatMap((route) => [390, 768, 1440].map((viewport) => ({ route, viewport }))) });
+  // WordPress serves /about/ at another permalink: only the import report's
+  // route mapping knows it, whatever check is in scope.
+  write('pass/site/wp-content/static-site-importer/run/import-report.json', {});
+  write('pass/site/wp-content/static-site-importer/run/materialization-receipt.json', { skipped_targets: [{ source_path: 'website/about/index.html', wordpress_route: '/tag/about/' }] });
+  // Its own process: the gate blocks this one while it evaluates.
+  const server = spawn(process.execPath, ['--input-type=module', '-e', `${prelude}
+import http from 'node:http';
+const server = http.createServer((request, response) => {
+  log('GET ' + request.url);
+  response.writeHead(state().down === request.url ? 404 : 200, { 'content-type': 'text/html' });
+  response.end(${JSON.stringify(html)});
+}).listen(0, '127.0.0.1', () => console.log(server.address().port));`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => server.kill());
+  const [port] = await once(server.stdout, 'data');
+  process.env.NODE_OPTIONS = [NODE_OPTIONS, `--import=${hooks}`].filter(Boolean).join(' ');
+
+  const repo = fileURLToPath(new URL('../../../', import.meta.url)), site = path.join(root, 'pass', 'site');
+  const capture = path.join(root, 'capture'), source = path.join(root, 'source');
+  fs.mkdirSync(source);
+  fs.symlinkSync(capture, path.join(source, 'pass.example'));
+  let runs = 0;
+  // A full evaluation, as evaluate.mjs makes the pass's own.
+  const full = (state, scope) => {
+    setState(state);
+    return evaluate(repo, { url: 'https://pass.example/', 'wp-url': `http://127.0.0.1:${String(port).trim()}`, site, source, out: path.join(root, `full-${++runs}`), 'wp-cli': 'false', ...(scope ? { 'check-scope': scope } : {}) }, process.env);
+  };
+  const gate = (pass, signature, state) => {
+    setState(state);
+    const findings = write(`eval-${++runs}/findings.json`, pass);
+    return toolsGate({ base: repo, candidate: repo, corpus, transformer, findings, signature, capture, wpCli: 'false', unchanged: true });
+  };
+  return { full, gate, calls };
+}
+
+// The verdict of an unmeasured target reads its own check only, so the gate
+// runs only that, where the pass could not measure it, and decides as a full
+// evaluation does. `ran` is every probe and request the gate made.
+test('tools gate: an unmeasured target is evaluated on its own check and cells, with the verdict of a full evaluation', async (t) => {
+  const { full, gate, calls } = await servedPass(t);
+  for (const [name, check, before, after, pass, ran] of [
+    ['page weight now measured', 'page_weight', { down: '/tag/about/' }, {}, true, ['GET /tag/about/']],
+    ['page weight still unmeasured', 'page_weight', { down: '/tag/about/' }, { down: '/tag/about/' }, false, ['GET /tag/about/']],
+    ['a compare cell now measured', 'visual_parity', { compare: '/about/@768' }, {}, true, ['GET /about/', 'compare /about/@768']],
+    ['a compare cell still unmeasured', 'visual_parity', { compare: '/about/@768' }, { compare: '/about/@768' }, false, ['GET /about/', 'compare /about/@768']],
+    ['one editor page now measured', 'editor', { editor: '/tag/about/' }, {}, true, ['editor /about/']],
+    ['one editor page still unmeasured', 'editor', { editor: '/tag/about/' }, { editor: '/tag/about/' }, false, ['editor /about/']],
+    ['theme checks now measured', 'theme_checks', { theme: 'no Site Editor' }, {}, true, ['theme']],
+    ['theme checks still unmeasured, after their retry', 'theme_checks', { theme: 'no Site Editor' }, { theme: 'no Site Editor' }, false, ['theme', 'theme']],
+    ['authoring now measured', 'authoring_parity', { authoring: 'throws' }, { authoring: 'fails' }, true, ['authoring']],
+    ['authoring still unmeasured, after its retry', 'authoring_parity', { authoring: 'throws' }, { authoring: 'throws' }, false, ['authoring', 'authoring']],
+    ['authoring structurally not applicable', 'authoring_parity', { authoring: 'throws' }, { authoring: 'none' }, true, ['authoring']],
+    ['purchase flow structurally not applicable', 'commerce_scorecard_purchase_flow', { purchase: 'no store' }, {}, true, ['purchase']],
+  ]) await t.test(name, async () => {
+    const base = full(before);
+    const target = base.findings.find((f) => f.measured === false && (f.measurement ?? f.check) === check);
+    assert.ok(target, JSON.stringify(base.findings.map((f) => [f.check, f.subject, f.measured])));
+    const whole = toolsSiteOutcome(base, full(after), target.signature);
+    calls();
+    const verdict = await gate(base, target.signature, after);
+    assert.deepEqual(calls().sort(), ran);
+    assert.equal(verdict.pass, pass, JSON.stringify(verdict));
+    // A failed verdict's coverage entry only says whether other routes were
+    // measured, which a scoped evaluation does not ask.
+    const decided = ({ coverage, ...site }) => pass ? { ...site, coverage } : site;
+    assert.deepEqual(decided(verdict.site), decided(whole));
+  });
+  await t.test('a measured target still gets every check on every route', async () => {
+    const base = full({ authoring: 'fails' });
+    const target = base.findings.find((f) => f.check === 'authoring_parity' && f.measured !== false);
+    calls();
+    const everything = (full({}), calls().sort());
+    const verdict = await gate(base, target.signature, {});
+    assert.deepEqual(calls().sort(), everything);
+    assert.deepEqual(verdict.site, { pass: true, check: 'authoring_parity', measured: true });
+    for (const probe of ['authoring', 'compare /@390 /@768 /@1440 /about/@390 /about/@768 /about/@1440', 'editor / /about/', 'theme', 'purchase', 'GET /']) assert.ok(everything.includes(probe), probe);
+  });
+  // The scopes of the other callers: bisect names a finding and its check, an
+  // acceptance names cells only.
+  await t.test('a scope that names a finding runs its check only and counts it as a full evaluation does', () => {
+    const whole = full({ authoring: 'fails' }).findings.find((f) => f.check === 'authoring_parity');
+    calls();
+    const scoped = full({ authoring: 'fails' }, [{ signature: whole.signature, check: 'authoring_parity', cells: whole.occurrences }]);
+    assert.deepEqual(calls(), ['authoring']);
+    assert.deepEqual(scoped.findings, [whole]);
+  });
+  await t.test('a scope that names cells only runs every check on them', () => {
+    calls();
+    full({}, [{ cells: [{ route: '/about/', width: 1440 }] }]);
+    const ran = calls();
+    for (const probe of ['authoring', 'compare /about/@1440', 'editor /about/', 'theme', 'purchase']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
+    assert.ok(!ran.includes('GET /'), String(ran));
+  });
 });
 
 test('tools gate: an evaluation has its own time limit once it holds the lock', async (t) => {

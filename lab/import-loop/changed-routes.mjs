@@ -179,7 +179,7 @@ export function compareScope(base, digests, routes, templateGroups, findingCells
 export function inheritRoutes(base, result, routes, measuredCell, measuredVisual) {
   const findings = new Map(result.findings.map((f) => [f.signature, f]));
   for (const finding of base.findings || []) {
-    const occurrences = finding.occurrences.filter((o) => routes.includes(routeOf(o)) && !measuredCell(o.route, routeOf(o), o.width));
+    const occurrences = finding.occurrences.filter((o) => routes.includes(routeOf(o)) && !measuredCell(o.route, routeOf(o), o.width, finding));
     if (!occurrences.length) continue;
     const mine = findings.get(finding.signature);
     findings.set(finding.signature, mine ? { ...mine, occurrences: [...mine.occurrences, ...occurrences] } : { ...finding, occurrences });
