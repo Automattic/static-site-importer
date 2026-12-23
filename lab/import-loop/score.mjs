@@ -84,7 +84,8 @@ const explain = (runId, outcome) => {
   if (verdict) {
     if ('site' in verdict || 'error' in verdict) return verdict.error || verdict.site?.reason || verdict.corpus?.flatMap((r) => [...r.errors, ...r.differences].map((reason) => `${r.site}: ${reason}`))[0] || 'tools gate failed';
     const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; regressed ${verdict.blockers_regressed?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions`;
-    return verdict.pass ? `acceptance passed (${measured})` : measured;
+    const unconfirmed = (verdict.unconfirmed?.blockers.length ?? 0) + (verdict.unconfirmed?.visual.length ?? 0);
+    return verdict.pass ? `acceptance passed (${measured})` : `${measured}${unconfirmed ? `; ${unconfirmed} other differences not confirmed` : ''}`;
   }
   return data?.root_cause?.message ?? outcome?.error_code ?? outcome?.kind ?? null;
 };

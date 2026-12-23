@@ -255,15 +255,20 @@ export const UNIMPROVED_MERGE = '<!-- import-loop:unimproved-merge -->';
 export const unimprovedMergeNote = ({ pr, at }) => ({ body: `${UNIMPROVED_MERGE}\n${pr} merged and the next pass still measured its blocker.`, createdAt: at, via: 'scoreboard' });
 export const DESIGN_NOTICE = '<!-- import-loop:design -->';
 export const NEAR_MISS = '<!-- import-loop:near-miss -->';
-// A refuted head is a near miss when only collateral refuted it (no failing
+// The verdict accept.mjs printed ({"pass":…}), or null when it printed none.
+export const printedVerdict = (stdout) => {
+  for (const line of String(stdout || '').trim().split('\n').reverse()) {
+    try { const v = JSON.parse(line); if (typeof v?.pass === 'boolean') return v; } catch { /* not the verdict */ }
+  }
+  return null;
+};
+// A refuted head is a near miss when only its acceptance refuted it (no failing
 // cell, CI job, conflict or corpus regression) and its own finding improved on
 // the whole re-import: returns that own count, else null.
 export const nearMiss = (refuted) => {
   if (!refuted?.collateral || refuted.cells?.length || refuted.ci || refuted.conflicting || refuted.corpus) return null;
-  for (const line of String(refuted.collateral[0] || '').trim().split('\n').reverse()) {
-    try { const v = JSON.parse(line); if (v && 'own' in v) return v.own && v.own.after < v.own.before ? v.own : null; } catch {}
-  }
-  return null;
+  const own = printedVerdict(refuted.collateral[0])?.own;
+  return own && own.after < own.before ? own : null;
 };
 export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-scope (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
@@ -717,8 +722,20 @@ const collaterals = new Map();
 // crash also exits 1 (node's uncaught error, a missing module), and measured
 // nothing: without the verdict line it is a failed comparison (2), which leaves
 // the head unconfirmed instead of refuting it and charging the issue a rework.
-const verdictLine = (stdout = '') => stdout.trim().split('\n').reverse().some((line) => { try { return JSON.parse(line)?.pass === false; } catch { return false; } });
-export const collateralResult = (run) => ({ exit: run.status === 1 && !verdictLine(run.stdout) ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
+export const collateralResult = (run) => ({ exit: run.status === 1 && printedVerdict(run.stdout)?.pass !== false ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
+// What a refused head's acceptance tells the next Cook. A head that does not
+// prove its own fix is told that first; differences accept.mjs did not confirm
+// are never presented as regressions.
+export function refusalFeedback(pr, report) {
+  const verdict = printedVerdict(report[0]);
+  const head = `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`)`;
+  return [
+    verdict?.own_proved === false
+      ? `${head} does not prove its fix: ${verdict.own_repro ? 'the reduced page does not go from failing to passing' : `the finding's own cells count ${verdict.own?.before} occurrences before and ${verdict.own?.after} after`}. Continue on its branch and fix the finding first. Differences listed under \`unconfirmed\` were seen once and not confirmed, so they are not known regressions:`
+      : `${head} clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
+    untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
+  ];
+}
 // Acceptance matches only these fields; large evidence can exceed argv limits.
 export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
 

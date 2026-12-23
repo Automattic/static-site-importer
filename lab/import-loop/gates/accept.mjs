@@ -42,26 +42,6 @@ const baseSource = path.join(args.out, 'base-source');
 linkCapture(args['base-capture'] || args.capture, path.join(baseSource, captureName(args.url)));
 const measureBase = async (out, scope) => (await checkImport({ ...common, source: baseSource, site: baseSite, 'wp-url': baseUrl, 'client-package': null, out: path.join(args.out, out), 'check-scope': scope })).measuredResult;
 const base = baseSite ? await measureBase('before', checks) : before;
-const flags = acceptanceConfirmation(base, after.measuredResult, args.signature, decision);
-let pair = null;
-if (flags.cells.length) {
-  phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${flags.cells.filter((cell) => routeOf(cell) != null).length}`);
-  const disposable = !baseSite && args['prepare-base-site'];
-  try {
-    if (disposable && args['prepare-base-transformer']) {
-      baseSite = path.resolve(disposable);
-      const gate = new URL('./reimport.sh', import.meta.url).pathname;
-      baseUrl = execFileSync('bash', [gate, args['prepare-base-transformer'], args['base-capture'] || args.capture, baseSite], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: privateGateEnv(path.dirname(baseSite), { ...process.env, SSI_SOURCE: '' }),
-      }).trim().split('\n').at(-1);
-    }
-    if (!baseSite || !baseUrl) throw new Error('accept_confirmation_requires_base: supply --base-site and --base-url');
-    const retry = [{ cells: flags.cells.filter((cell) => routeOf(cell) != null) }];
-    pair = { ...flags, before: await measureBase('confirm-before', retry), after: (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult };
-  } finally {
-    if (disposable && baseSite && fs.existsSync(baseSite)) deleteSite(baseSite);
-  }
-}
 let repro = null;
 if (args.repro) {
   const { subject, check, cell, target, captureContext } = JSON.parse(fs.readFileSync(args.repro, 'utf8'));
@@ -86,9 +66,31 @@ if (args.repro) {
     }
   }
 }
+const flags = acceptanceConfirmation(base, after.measuredResult, args.signature, decision, repro);
+let pair = null;
+if (flags.cells.length && !flags.provable) phase('import-loop-gate phase=acceptance_confirmation skipped=own_finding_not_proved');
+else if (flags.cells.length) {
+  phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${flags.cells.filter((cell) => routeOf(cell) != null).length}`);
+  const disposable = !baseSite && args['prepare-base-site'];
+  try {
+    if (disposable && args['prepare-base-transformer']) {
+      baseSite = path.resolve(disposable);
+      const gate = new URL('./reimport.sh', import.meta.url).pathname;
+      baseUrl = execFileSync('bash', [gate, args['prepare-base-transformer'], args['base-capture'] || args.capture, baseSite], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: privateGateEnv(path.dirname(baseSite), { ...process.env, SSI_SOURCE: '' }),
+      }).trim().split('\n').at(-1);
+    }
+    if (!baseSite || !baseUrl) throw new Error('accept_confirmation_requires_base: supply --base-site and --base-url');
+    const retry = [{ cells: flags.cells.filter((cell) => routeOf(cell) != null) }];
+    pair = { ...flags, before: await measureBase('confirm-before', retry), after: (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult };
+  } finally {
+    if (disposable && baseSite && fs.existsSync(baseSite)) deleteSite(baseSite);
+  }
+}
 const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
 const serverLogs = siteErrorLogs(args['candidate-site']);
 if (serverLogs.length) fs.writeFileSync(path.join(args.out, 'server-errors.log'), serverLogs.flatMap((log) => fs.readFileSync(log, 'utf8').split('\n')).filter((line) => /\[5\d\d\]|PHP (Fatal|Parse|Warning)/.test(line)).join('\n'));
 fs.writeFileSync(path.join(args.out, 'acceptance.json'), JSON.stringify(result, null, 2));
-console.log(JSON.stringify({ pass: result.pass, own: result.own, own_proved: result.own_proved, own_repro: repro, own_unmeasured: result.own_unmeasured, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map((f) => `${f.signature}:${f.after}`), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
+const count = (f) => `${f.signature}:${f.after}`;
+console.log(JSON.stringify({ pass: result.pass, own: result.own, own_proved: result.own_proved, own_repro: repro, own_unmeasured: result.own_unmeasured, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
 process.exitCode = result.pass ? 0 : 1;

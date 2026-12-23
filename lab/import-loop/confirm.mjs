@@ -27,7 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
 import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
@@ -35,7 +35,7 @@ import { unchangedRefutation } from './decide.mjs';
 import { readJson } from './triage-history.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
-const collateralWarnings = (report) => { for (const line of String(report[0] || '').trim().split('\n').reverse()) { try { const v = JSON.parse(line); if (v && 'pass' in v) return v.warnings || []; } catch {} } return []; };
+const collateralWarnings = (report) => printedVerdict(report[0])?.warnings || [];
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 for (const required of ['triage', 'blocks-engine', 'work']) if (!args[required]) throw new Error(`confirm_argument_missing: --${required}`);
