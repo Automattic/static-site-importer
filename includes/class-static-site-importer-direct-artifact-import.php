@@ -742,6 +742,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				// Batch-local checkpoint reads are released between batches.
 				$run['work']['compile_policy'] = array(
 					'compile_workers' => $policy['compile_workers'],
+					'compile_cpus'    => $policy['compile_cpus'] ?? null,
 					'compile_memory'  => $policy['compile_memory'] ?? null,
 				);
 				$batches                       = 0;
@@ -752,12 +753,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 
 				$compile_budget_exhausted = false;
 				do {
-					self::$checkpoint_read_cache = array_filter(
-						self::$checkpoint_read_cache,
-						static fn ( string $key ): bool => ! str_contains( $key, ':receipt:' ) && ! str_contains( $key, ':page_plan:' ),
-						ARRAY_FILTER_USE_KEY
-					);
-					$pending                     = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() ) );
+					self::release_page_checkpoints();
+					$pending = array_values( array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() ) );
 					// Build the entrypoint first so a short budget still produces a usable site.
 					if ( in_array( $entry_id, $pending, true ) ) {
 						$pending = array_merge( array( $entry_id ), array_values( array_diff( $pending, array( $entry_id ) ) ) );
@@ -765,10 +762,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					if ( 'fanout' === $policy['compile_mode'] ) {
 						$pending = self::largest_pages_first( $pending, $run['page_bytes'] ?? array(), $entry_id );
 					}
-					$batch_limit = 'fanout' === $policy['compile_mode']
-					? $policy['compile_fanout_pages']
-					: $policy['compile_in_process_pages'];
-					$batch_ids   = array_slice( $pending, 0, $batch_limit );
+					// Workers draw from one queue of every pending page, so a slow page never
+					// holds the others back; the fanout stops the queue at the deadlines.
+					$batch_ids = 'fanout' === $policy['compile_mode'] ? $pending : array_slice( $pending, 0, $policy['compile_in_process_pages'] );
 					if ( empty( $batch_ids ) ) {
 						break;
 					}
@@ -806,8 +802,27 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$run = $entered;
 					self::before_phase( 'compile_pages', $run, $batch_ids );
-					$plans  = array();
-					$shards = array_chunk( $batch_ids, $policy['compile_shard_pages'] );
+					$plans = array();
+					// Adopt published receipts as workers finish: the queue can hold the whole
+					// site, so progress and the run checkpoint cannot wait for its end.
+					$compile_seconds = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 );
+					$adopt           = static function () use ( &$run, $workspace, $shared, $clock, $started, $compile_seconds ) {
+						$adopted = self::adopt_receipts( $workspace, $run, $shared );
+						self::release_page_checkpoints();
+						if ( is_wp_error( $adopted ) ) {
+							return $adopted;
+						}
+						$run['refs']['receipts'] = $adopted;
+						foreach ( array_keys( $adopted ) as $page_id ) {
+							$run['work']['page_compile_counts'][ $page_id ] = 1;
+						}
+						$run['work']['pages_compiled']           = count( $adopted );
+						$run['progress']['receipt_count']        = count( $adopted );
+						$run['progress']['updated_at']           = gmdate( 'c' );
+						$run['timings']['compile_pages_seconds'] = $compile_seconds + (float) call_user_func( $clock ) - $started;
+						return $adopted;
+					};
+					$shards          = array_chunk( $batch_ids, $policy['compile_shard_pages'] );
 					// Bound optional workers by the compose reservation even for a single shard.
 					$fanout = 'fanout' === $policy['compile_mode'] && ( null !== $compile_deadline || 1 < count( $shards ) ) ? call_user_func(
 						$policy['compile_fanout'],
@@ -815,8 +830,16 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$shards,
 						$policy['compile_workers'],
 						array(
-							'deadline' => $worker_deadline,
-							'entry_id' => $entry_id,
+							'deadline'  => $worker_deadline,
+							'entry_id'  => $entry_id,
+							'yield_at'  => $deadline,
+							'on_finish' => static function () use ( &$run, $workspace, $adopt ): void {
+								$known = count( $run['refs']['receipts'] ?? array() );
+								// A failure here surfaces from the same calls after the fanout returns.
+								if ( ! is_wp_error( $adopt() ) && count( $run['refs']['receipts'] ) > $known && ! is_wp_error( self::write_run( $workspace, $run ) ) ) {
+									self::publish_compile_progress( $run );
+								}
+							},
 						)
 					) : null;
 
@@ -828,7 +851,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						return self::fail( $workspace, $run, 'compile_pages', $fanout, $batch_ids );
 					}
 					if ( true === $fanout || is_array( $fanout ) ) {
-						$adopted = self::adopt_receipts( $workspace, $run, $shared );
+						$adopted = $adopt();
 						if ( is_wp_error( $adopted ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', $adopted, $batch_ids );
 						}
@@ -847,25 +870,21 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						if ( in_array( $entry_id, $stalled_ids, true ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_omitted_entrypoint', 'The entrypoint compile worker stalled.', $run['stalled_pages'] ) );
 						}
-						if ( count( array_intersect( array_merge( array_keys( $adopted ), $stalled_ids ), $batch_ids ) ) !== count( $batch_ids ) ) {
+						// Pages the invocation deadline left unstarted stay pending for the next step.
+						$deferred_ids = array_diff( is_array( $fanout ) ? ( $fanout['deferred_pages'] ?? array() ) : array(), array_keys( $adopted ) );
+						if ( count( array_intersect( array_merge( array_keys( $adopted ), $stalled_ids, $deferred_ids ), $batch_ids ) ) !== count( $batch_ids ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Compile workers did not publish the exact requested receipt shards.' ), $batch_ids );
 						}
-						$run['refs']['receipts'] = $adopted;
-						foreach ( array_keys( $adopted ) as $page_id ) {
-							$run['work']['page_compile_counts'][ $page_id ] = 1;
-						}
 						self::record_peak_memory( $run, 'compile_pages', memory_get_peak_usage( true ) );
-						$run['work']['compile_batches']          = (int) $run['work']['compile_batches'] + count( $shards );
-						$run['work']['pages_compiled']           = count( $adopted );
-						$run['progress']['receipt_count']        = count( $adopted );
-						$run['progress']['updated_at']           = gmdate( 'c' );
-						$run['timings']['compile_pages_seconds'] = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) + (float) call_user_func( $clock ) - $started;
-						$write                                   = self::write_run( $workspace, $run );
+						$run['work']['compile_batches'] = (int) $run['work']['compile_batches'] + count( array_filter( $shards, static fn ( array $ids ): bool => ! empty( array_diff( $ids, $deferred_ids ) ) ) );
+						$write                          = self::write_run( $workspace, $run );
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
 						}
 						$batch = null;
 					} else {
+						// Without workers this process compiles one shard's worth of pages itself.
+						$batch_ids = array_slice( $batch_ids, 0, max( $policy['compile_in_process_pages'], count( $shards[0] ) ) );
 						if ( ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock ) ) {
 							$compile_budget_exhausted = true;
 							break;
@@ -1543,6 +1562,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$receipts[ $page_id ] = $row['receipt'];
 		}
 		return $receipts;
+	}
+
+	/** Drop page plans and receipts this runtime read; their checkpoints stay durable. */
+	private static function release_page_checkpoints(): void {
+		self::$checkpoint_read_cache = array_filter(
+			self::$checkpoint_read_cache,
+			static fn ( string $key ): bool => ! str_contains( $key, ':receipt:' ) && ! str_contains( $key, ':page_plan:' ),
+			ARRAY_FILTER_USE_KEY
+		);
 	}
 
 	private static function adopt_page_plans( Static_Site_Importer_Artifact_Run_Workspace $workspace, array $run, array $shared ) {
@@ -2380,7 +2408,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 
 	private static function run_policy(): array {
 		$policy = array(
-			'compile_fanout_pages'           => 2,
 			'compile_in_process_pages'       => 1,
 			'compile_workers'                => 1,
 			'compile_shard_pages'            => 2,
@@ -2414,9 +2441,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				$policy = array_merge( $policy, $filtered );
 			}
 		}
-		$policy['compile_fanout_pages']           = min( 20, max( 1, (int) $policy['compile_fanout_pages'] ) );
 		$policy['compile_in_process_pages']       = min( 4, max( 1, (int) $policy['compile_in_process_pages'] ) );
-		$policy['compile_workers']                = min( 4, max( 1, (int) $policy['compile_workers'] ) );
+		$policy['compile_workers']                = max( 1, (int) $policy['compile_workers'] );
 		$policy['compile_shard_pages']            = min( 4, max( 1, (int) $policy['compile_shard_pages'] ) );
 		$policy['compile_batches_per_invocation'] = min( 1000, max( 1, (int) $policy['compile_batches_per_invocation'] ) );
 		$policy['compile_fanout']                 = is_callable( $policy['compile_fanout'] ) ? $policy['compile_fanout'] : null;

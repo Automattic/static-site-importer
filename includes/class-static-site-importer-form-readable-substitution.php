@@ -864,8 +864,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				return null;
 			}
 			$field = $state->field_blocks[ $index ];
-			if ( 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
+			// A choice group's label is its caption; the first choice's own label is an option.
+			if ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
 				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
+				$field = self::with_label_links( $field, $block['form_field']['label'] );
 			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
@@ -1708,10 +1710,18 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( str_ends_with( (string) ( $child['blockName'] ?? '' ), '/authored-label' ) && 1 === count( self::control_indices( $block ) ) ) {
 				foreach ( self::control_indices( $block ) as $index ) {
 					$control = $state->controls[ $index ] ?? array();
-					if ( 'radio' === ( $control['type'] ?? '' ) && ( isset( $state->radio_groups['groups'][ $index ] ) || isset( $state->suppressed_controls[ $index ] ) ) && '' !== ( $control['id'] ?? '' ) && ( $child['attrs']['htmlFor'] ?? null ) === $control['id'] ) {
+					if ( in_array( $control['type'] ?? '', array( 'radio', 'checkbox' ), true ) && ( isset( $state->radio_groups['groups'][ $index ] ) || isset( $state->suppressed_controls[ $index ] ) ) && '' !== ( $control['id'] ?? '' ) && ( $child['attrs']['htmlFor'] ?? null ) === $control['id'] ) {
 						$consumed[ $slot ] = true;
 					}
 				}
+			}
+			$captioned = self::captioned_choice_group( $child, $state );
+			if ( null !== $captioned && isset( $state->field_blocks[ $captioned ] ) ) {
+				// The provider label takes the caption's presentation; the caption
+				// itself leaves its slot as any provider-rendered label does
+				// (is_provider_field_label()).
+				$state->field_blocks[ $captioned ] = self::with_legend_caption( $state->field_blocks[ $captioned ], $child['innerHTML'] ?? '', array_intersect_key( $child['attrs'] ?? array(), array( 'style' => true ) ) );
+				continue;
 			}
 			if ( 'core/paragraph' !== ( $child['blockName'] ?? '' ) || isset( $child['form_control_index'] ) ) {
 				continue;
@@ -1847,6 +1857,55 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return $field;
 	}
 
+	/**
+	 * A provider label links the same words as the source label.
+	 *
+	 * The label text is already settled (its description and required marker
+	 * moved out), so each source link is placed on its own words there. A label
+	 * missing any of those words stays plain text.
+	 *
+	 * @param array<string,mixed> $field Provider field.
+	 * @param string              $html  Source label content.
+	 */
+	private static function with_label_links( array $field, string $html ): array {
+		if ( false === stripos( $html, '<a ' ) || ! class_exists( 'DOMDocument' ) ) {
+			return $field;
+		}
+		$doc      = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$links = array();
+		foreach ( $doc->getElementsByTagName( 'a' ) as $anchor ) {
+			$text = trim( (string) preg_replace( '/\s+/u', ' ', $anchor->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+			$href = (string) preg_replace( '/[\x00-\x20]+/', '', $anchor->getAttribute( 'href' ) );
+			if ( '' === $text || '' === $href || 1 === preg_match( '/^(?!https?:|mailto:|tel:)[a-z][a-z0-9+.-]*:/i', $href ) ) {
+				continue;
+			}
+			$target  = '_blank' === $anchor->getAttribute( 'target' ) ? ' target="_blank"' : '';
+			$links[] = array( $text, '<a href="' . esc_attr( $href ) . '"' . $target . '>' . esc_html( $text ) . '</a>' );
+		}
+		foreach ( array() === $links ? array() : $field['innerBlocks'] ?? array() as $key => $child ) {
+			if ( ! in_array( $child['name'] ?? '', array( self::provider_markup( 'label' ), self::provider_markup( 'option' ) ), true ) ) {
+				continue;
+			}
+			$label  = (string) ( $child['attrs']['label'] ?? '' );
+			$linked = '';
+			$offset = 0;
+			foreach ( $links as list( $text, $link ) ) {
+				$at = strpos( $label, $text, $offset );
+				if ( false === $at ) {
+					continue 2;
+				}
+				$linked .= esc_html( substr( $label, $offset, $at - $offset ) ) . $link;
+				$offset  = $at + strlen( $text );
+			}
+			$field['innerBlocks'][ $key ]['attrs']['label'] = $linked . esc_html( substr( $label, $offset ) );
+		}
+		return $field;
+	}
+
 	/** Insert visible description copy immediately after the provider caption. */
 	private static function insert_description( array &$field, array $description ): void {
 		foreach ( $field['innerBlocks'] ?? array() as $index => $child ) {
@@ -1908,6 +1967,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param array<string,mixed> $block Readable block.
 	 */
 	private static function is_provider_field_label( array $block, Static_Site_Importer_Form_Plan_State $state ): bool {
+		if ( null !== self::captioned_choice_group( $block, $state ) ) {
+			return true;
+		}
 		$name = (string) ( $block['blockName'] ?? '' );
 		if ( str_ends_with( $name, '/authored-label' ) ) {
 			$for = trim( (string) ( $block['attrs']['htmlFor'] ?? '' ) );
@@ -1933,6 +1995,33 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The checkbox group a caption outside it names, by its first control.
+	 *
+	 * A group named by reference (`aria-labelledby`) can keep its caption in
+	 * another cell. The producer reports the caption's text as the group's name,
+	 * and the provider field renders that name as its label.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function captioned_choice_group( array $block, Static_Site_Importer_Form_Plan_State $state ): ?int {
+		$name = (string) ( $block['blockName'] ?? '' );
+		if ( ( 'core/paragraph' !== $name && ! str_ends_with( $name, '/authored-label' ) ) || isset( $block['form_control_index'] ) ) {
+			return null;
+		}
+		// Only an element another one can refer to is a caption by reference.
+		if ( '' === trim( (string) ( $block['attrs']['id'] ?? $block['attrs']['anchor'] ?? '' ) ) ) {
+			return null;
+		}
+		$text = preg_replace( '/\s+/', ' ', trim( html_entity_decode( wp_strip_all_tags( $block['innerHTML'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		foreach ( '' === $text ? array() : $state->radio_groups['groups'] as $index => $group ) {
+			if ( 'checkbox' === ( $group['type'] ?? null ) && ( $group['label'] ?? null ) === $text ) {
+				return $index;
+			}
+		}
+		return null;
 	}
 
 	/** The required buttons parent is not another source layout box. */

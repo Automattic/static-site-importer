@@ -39,6 +39,10 @@ $checks['inline source whitespace survives'] = str_contains( $row['block_markup'
 // A block-level wrapping label holds its caption and inline marker in one text run (#3555).
 $row = materialize_source_boundaries( '<form><label for="email">Email</label><input id="email" type="email"><label class="choice"><input type="checkbox" required><span>Yes, send me updates.<span aria-hidden="true">*</span></span></label><button type="submit">Send</button></form>' );
 $checks['block label adds no boundary before its inline marker'] = str_contains( $row['block_markup'], '"label":"Yes, send me updates.",' );
+// A select named only by its attributes has no rendered label; an authored label stays visible.
+$row = materialize_source_boundaries( '<form><input name="name"><select name="reason"><option value="" disabled selected>Pick one</option><option>A</option><option>B</option></select><label for="topic">Topic</label><select id="topic" name="topic"><option>C</option><option>D</option></select><button type="submit">Send</button></form>' );
+$checks['name-only select label is hidden'] = str_contains( $row['block_markup'], '{"label":"reason","metadata":{"blockVisibility":false}}' );
+$checks['authored select label stays visible'] = 1 === preg_match( '/\{"label":"Topic"(?![^}]*blockVisibility)/', $row['block_markup'] );
 foreach ( $checks as $name => $ok ) {
 	if ( ! $ok ) {
 		fwrite( STDERR, 'FAIL: ' . $name . "\n" );

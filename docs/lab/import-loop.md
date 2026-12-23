@@ -161,7 +161,7 @@ A check with no predicate yet cannot be reduced automatically; write the predica
 
 ## 6. File the issue
 
-File one issue in the owning repository. Include the reduced page, the exact predicate command that reproduces it (and the commit it was checked against), the finding's routes and widths, and the line `Loop signature: \`<signature>\`` so later passes find the issue instead of filing a duplicate. Before filing, search for an open or closed issue that already carries the signature; reopen a closed one whose finding still reproduces.
+File one issue in the owning repository. Include the reduced page, the exact predicate command that reproduces it (and the commit it was checked against), the finding's routes and widths, and the line `Loop signature: \`<signature>\`` so later passes find the issue instead of filing a duplicate. Before filing, search for an open or closed issue that already carries the signature; reopen a closed one only when it is the same bug, and otherwise link it as related.
 
 ## 7. Fix with a failing test
 
@@ -405,17 +405,22 @@ The destination's issue record decides what triage does to the issue itself:
 | Destination issue | Record |
 | --- | --- |
 | Rerouted to another repository or a named issue | `reroute`: files it there for this site, or tracks the named issue or the issue this pass filed for the same cause |
-| None | `file` |
-| Open | `track` |
+| None, or only closed hand-written issues whose merged fix the measured base contains (or that have none) | `file`: the new body links those closed issues as related |
+| Open, whoever wrote it | `track` |
 | Closed, a merged closing PR whose merge commit the pass's measured base for that PR's repository doesn't contain | `awaiting_release`: tracked, not reopened and not cooked; named in `triage.json` `awaiting_release`, the scoreboard line and the status page |
-| Closed otherwise | `reopen` |
+| Closed otherwise, and filed by the loop | `reopen` |
+
+A signature names a kind of finding, not one bug, so only the loop's own
+closed record is reopened: an issue whose body has the `LOOP_DISCLOSURE` line
+or a reroute-scope marker (`ownIssue` in `lib.mjs`).
 
 The measured base is `bases[repo]`: the commit of the importer release the
 pass imported through, the commit of the capture client release it captured
 with, and Blocks Engine's pass `trunk`. Containment is git ancestry of the
 merge commit against that base (`containsCommit` and `unreleasedFix` in
 `lib.mjs`). When a later pass measures a base that contains the merge, the
-finding takes the `reopen` path.
+finding takes the `reopen` path, or `file` when the closed issue is
+hand-written.
 
 | First applicable condition | Action |
 | --- | --- |
@@ -663,7 +668,8 @@ then:
    `ownIssue`), filing (`fileIssue` in `triage-issues.mjs`) and closed-issue
    rule. An open issue is tracked. A closed issue whose merged fix the failing
    inputs don't contain yet is tracked as `awaiting_release` (`unreleasedFix`).
-   Any other closed issue is reopened with an `import-loop:import-failed` note.
+   Any other closed issue the loop filed is reopened with an
+   `import-loop:import-failed` note; hand-written ones are linked from a new issue.
 4. Cooks the failure in the issue's repository, the way triage Cooks findings
    (`import-failed-cook.mjs`):
    - It freezes the failing inputs under
@@ -1477,7 +1483,7 @@ included in the workflow's stop-unchanged progress key.
 
 A merged fix is confirmed live by the next pass: `evaluate` compares against
 the previous pass (blockers removed, regressed, unchanged, newly measured), and triage reopens a
-closed issue whose finding still reproduces once the measured inputs contain
+closed issue the loop filed whose finding still reproduces once the measured inputs contain
 its merged fix (until then it is `awaiting_release`).
 
 ### Open limits
@@ -1487,7 +1493,9 @@ its merged fix (until then it is `awaiting_release`).
   headings, paragraphs, labels and figure images, and treats a paragraph and a
   label as the same element: Blocks Engine imports a `<label for>` as a
   paragraph that the editor shows as `<p>` and the front end publishes as
-  `<label>`, with the same text the visitor reads.
+  `<label>`, with the same text the visitor reads. It skips form controls inside
+  a WordPress `Placeholder`, the settings form a block without visible output
+  (a Jetpack hidden field) draws in the canvas.
 - The editor smoke test covers each check once, on one known-good and one
   broken page, not every block control.
 

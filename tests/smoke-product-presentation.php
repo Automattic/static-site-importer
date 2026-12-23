@@ -264,6 +264,36 @@ foreach ( $frame_cases as $label => $entity ) {
 		throw new RuntimeException( $label . ': open frame grammar.' );
 	}
 }
+// A frame that declares neither width nor background fits its three sized
+// controls and shows the page, not Woo's white box and 100% track.
+$fitted = $frame_cases['quantity stepper'];
+$fitted['controls'][2]['styles'] = array( 'width' => 'calc(.25rem * 8)' );
+$fitted['controls'][1]['styles'] = $fitted['controls'][3]['styles'] = array( 'width' => 'calc(.25rem * 9)', 'min_width' => 'calc(.25rem * 11)', 'min_height' => 'calc(.25rem * 11)' );
+$fitted['presentation_graph']['control_rows'][0]['styles'] = array( 'border' => '1px solid #333' );
+foreach ( array( 1 => 9, 2 => 8, 3 => 9 ) as $index => $steps ) {
+	$fitted['presentation_graph']['control_rows'][0]['members'][ $index - 1 ]['styles'] = array( 'width' => 'calc(.25rem * ' . $steps . ')' );
+}
+$fitted_rules = Static_Site_Importer_Product_Presentation::capture( $fitted );
+foreach ( array(
+	'quantity-frame'  => array( 'width:fit-content', 'background-color:transparent' ),
+	'quantity'        => array( 'width:calc(.25rem * 8)', 'min-width:0' ),
+	'quantity-button' => array( 'min-height:calc(.25rem * 11)', 'min-width:2.75rem' ),
+) as $slot => $declarations ) {
+	foreach ( $declarations as $declaration ) {
+		if ( ! str_contains( $fitted_rules['rules'][ $slot ] ?? '', $declaration . ' !important;' ) ) {
+			throw new RuntimeException( 'Fitted stepper: ' . $slot . ' is missing ' . $declaration . ': ' . wp_json_encode( $fitted_rules['rules'] ) );
+		}
+	}
+}
+if ( $fitted_rules !== Static_Site_Importer_Product_Presentation::validate_overlay( $fitted_rules ) ) {
+	throw new RuntimeException( 'Fitted stepper receipt rejected.' );
+}
+$fitted['presentation_graph']['control_rows'][0]['styles']['background'] = '#fafafa';
+unset( $fitted['presentation_graph']['control_rows'][0]['members'][1]['styles'] );
+$frame = Static_Site_Importer_Product_Presentation::capture( $fitted )['rules']['quantity-frame'];
+if ( str_contains( $frame, 'fit-content' ) || str_contains( $frame, 'transparent' ) || ! str_contains( $frame, 'background:#fafafa' ) ) {
+	throw new RuntimeException( 'A painted frame keeps its background, and one with an unsized control its track: ' . $frame );
+}
 // SSI #3883: a stepper frame and a gallery wrapper in one capture must keep
 // the capture's slot order through validation (the order feeds the class hash).
 $stepper_gallery            = $frame_cases['quantity stepper'];
@@ -294,6 +324,8 @@ $stepper_cases = array(
 	'right flank only submit'     => array( array( 'type' => 'number' ), 'button', 'submit', null, false ),
 	'default flank only submit'   => array( array( 'type' => 'number' ), '', 'button', null, false ),
 	'non-submit outside row'      => array( array( 'type' => 'number' ), '', '', 'button', false ),
+	'number readout'              => array( array( 'tag' => 'span', 'type' => 'number' ), 'button', 'button', 'submit', true ),
+	'plain text readout'          => array( array( 'tag' => 'span' ), 'button', 'button', 'submit', false ),
 	'explicit buttons unchanged'  => array( array( 'type' => 'number' ), 'button', 'button', null, true ),
 );
 foreach ( $stepper_cases as $label => list( $quantity, $before_type, $after_type, $submit_type, $expected ) ) {
@@ -752,6 +784,35 @@ $bad     = $overlay;
 $bad['purchase_wording']['submit']['label'] = '<b>Buy</b>';
 if ( $overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) || null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
 	throw new RuntimeException( 'Purchase wording receipt did not round trip exactly.' );
+}
+// The source's button icon is drawn beside Woo's plain-text caption: a mask that
+// follows the text color for a currentColor icon, an image for any other paint.
+$icon_entity = static fn( string $markup, string $side = 'before', int $parts = 1 ): array => array(
+	'controls'           => array( array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart' ) ),
+	'presentation_graph' => array(
+		'controls'     => array( array( 'index' => 0, 'control' => array( 'styles' => array( 'color' => '#222', 'display' => 'inline-flex', 'gap' => 'calc(.25rem * 2)', 'justify_content' => 'center' ) ) ) ),
+		'visual_parts' => array_fill( 0, $parts, array( 'index' => 0, 'kind' => 'inline_svg', 'label_side' => $side, 'markup' => $markup, 'intrinsic_size' => array( 'width' => 24, 'height' => 24 ), 'source_css' => array( 'state' => 'known', 'styles' => array( 'width' => 'calc(.25rem * 4)' ) ) ) ),
+	),
+);
+$bag     = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18"></path></svg>';
+$overlay = Static_Site_Importer_Product_Presentation::capture( $icon_entity( $bag ) );
+$icon    = $overlay['rules']['submit-before'] ?? '';
+if ( $overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) || ! str_contains( $icon, 'width:1rem !important;height:24px !important;background:currentColor !important;' ) || ! str_contains( $icon, 'mask:url(data:image/svg+xml,' . rawurlencode( '<svg xmlns="http://www.w3.org/2000/svg" viewBox' ) ) || ! str_contains( $overlay['rules']['submit-row'] ?? '', 'justify-content:center !important;gap:0.5rem !important;' ) ) {
+	throw new RuntimeException( 'Purchase button icon was not drawn: ' . wp_json_encode( $overlay ) );
+}
+$painted = Static_Site_Importer_Product_Presentation::capture( $icon_entity( str_replace( 'currentColor', '#c00', $bag ), 'after' ) );
+if ( $painted !== Static_Site_Importer_Product_Presentation::validate_overlay( $painted ) || str_contains( $painted['rules']['submit-after'] ?? 'mask', 'mask' ) || isset( $painted['rules']['submit-before'] ) ) {
+	throw new RuntimeException( 'A painted purchase icon must keep its own colors after the caption.' );
+}
+if ( isset( Static_Site_Importer_Product_Presentation::capture( $icon_entity( $bag, 'before', 2 ) )['rules']['submit-row'] ) || isset( Static_Site_Importer_Product_Presentation::capture( $icon_entity( '<b>x</b>' ) )['rules']['submit-row'] ) ) {
+	throw new RuntimeException( 'Only one inline SVG can be drawn as the purchase icon.' );
+}
+foreach ( array( str_replace( '%3Csvg', 'https://x.test/a.svg', $icon ), $icon . 'color:red !important;', str_replace( 'flex:none', 'position:fixed', $icon ) ) as $forged ) {
+	$bad                           = $overlay;
+	$bad['rules']['submit-before'] = $forged;
+	if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+		throw new RuntimeException( 'A forged purchase icon rule was accepted.' );
+	}
 }
 // A sliding-door link button paints its cap on the control and its body on the
 // caption carrier. One native Woo button draws both: the carrier as a ::before

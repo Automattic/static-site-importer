@@ -1,0 +1,67 @@
+<?php
+/**
+ * A named group holding only checkboxes is one editable multiple-choice field.
+ *
+ * Source shape (a booking form): each question is a fieldset of checkboxes, each
+ * in its own label and each submitting under a name of its own, named by a
+ * caption in another cell. The topology facts are stated here as the producer
+ * contract publishes them, so the grouping does not depend on the installed
+ * producer release.
+ */
+// phpcs:ignoreFile -- Standalone CLI regression.
+require_once __DIR__ . '/fixtures/core-html-api.php';
+require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+$choice = static fn( string $label, string $attributes = '' ): string => '<div><label><input type="checkbox" name="' . $label . '"' . $attributes . '><span>' . $label . '</span></label></div>';
+/** Seed one form whose fieldset is named by `$caption`, or by nothing. */
+$seed = static function ( string $fields, string $caption = 'Which days?*' ): array {
+	$html     = '<main><form method="post" action="/book"><label>Name<input type="text" name="visitor" required></label>'
+		. '<div class="cell"><label id="days-caption" class="caption" for="days">Which days?<span aria-hidden="true">*</span></label></div>'
+		. '<div class="cell"><fieldset id="days" class="days" aria-labelledby="days-caption">' . $fields . '</fieldset></div>'
+		. '<label><input type="checkbox" name="terms" required>I accept the terms</label><button type="submit">Send</button></form></main>';
+	$compiled = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
+	$form     = $compiled['fallbacks'][0] ?? array();
+	foreach ( $form['control_topology']['nodes'] ?? array() as $key => $node ) {
+		if ( 'fieldset' === ( $node['tag'] ?? null ) ) {
+			unset( $node['group_role'], $node['group_label'] );
+			$form['control_topology']['nodes'][ $key ] = '' === $caption ? $node : $node + array( 'group_role' => 'group', 'group_label' => $caption );
+		}
+	}
+	$valid = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $form ) ) );
+	$row   = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
+	return array( 'status' => $row['status'] ?? null, 'errors' => $valid['errors'] ?? null, 'markup' => (string) ( $row['block_markup'] ?? '' ) );
+};
+$groups     = static fn( array $row ): int => substr_count( $row['markup'], '<!-- wp:jetpack/field-checkbox-multiple ' );
+$singles    = static fn( array $row ): int => substr_count( $row['markup'], '<!-- wp:jetpack/field-checkbox ' );
+$separate   = static fn( array $row, int $count ): bool => 'mapped' === $row['status'] && 0 === $groups( $row ) && $count === $singles( $row );
+$options    = $choice( 'Monday' ) . $choice( 'Tuesday', ' checked' ) . $choice( 'None' );
+$grouped    = $seed( $options );
+$saved_html = (string) preg_replace( '/<!--.*?-->/s', '', $grouped['markup'] );
+
+$checks = array(
+	'producer manifest validates'                      => array() === $grouped['errors'],
+	'a named checkbox group is one field'              => 'mapped' === $grouped['status'] && 1 === $groups( $grouped ),
+	'the caption is the field label'                   => 1 === preg_match( '/<!-- wp:jetpack\/label \{"label":"Which days\?\*","className":"caption/', $grouped['markup'] ),
+	'the caption is not repeated as copy'              => ! str_contains( $saved_html, 'Which days?' ),
+	'the choices are the options'                      => str_contains( $grouped['markup'], '"options":["Monday","Tuesday","None"]' ) && 3 === preg_match_all( '/<!-- wp:jetpack\/option \{"label":"(?:Monday|Tuesday|None)"/', $grouped['markup'] ),
+	'the choice checked at first is the default'       => str_contains( $grouped['markup'], '"defaultValue":"Tuesday"' ),
+	'a consent checkbox outside the group stays alone' => 1 === $singles( $grouped ) && str_contains( $grouped['markup'], 'I accept the terms' ),
+	'an unnamed fieldset keeps its checkboxes apart'   => $separate( $seed( $options, '' ), 4 ),
+	'mixed controls keep their own fields'             => $separate( $seed( '<label>City<input type="text" name="city"></label>' . $options ), 4 ),
+	'a legend stays the heading of separate boxes'      => $separate( $seed( '<legend>Days</legend>' . $options, '' ), 4 ),
+	'a lone checkbox stays a lone checkbox'            => $separate( $seed( $choice( 'Monday' ) ), 2 ),
+	'a box required by itself stays required'          => $separate( $seed( $choice( 'Rules', ' required' ) . $choice( 'News' ) ), 3 ),
+	'several defaults are all kept'                    => $separate( $seed( $choice( 'Monday', ' checked' ) . $choice( 'Tuesday', ' checked' ) ), 3 ),
+);
+
+$failed = array_keys( array_filter( $checks, static fn( bool $passed ): bool => ! $passed ) );
+foreach ( $failed as $name ) {
+	fwrite( STDERR, "FAIL: {$name}\n" );
+}
+if ( $failed ) {
+	fwrite( STDERR, json_encode( $grouped['errors'] ) . "\n" . $grouped['markup'] . "\n" );
+	exit( 1 );
+}
+echo 'Form checkbox group field: ' . count( $checks ) . " checks passed\n";

@@ -152,6 +152,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * legend, its ARIA group name, or else the nearest preceding label in the
 	 * wrapper that wraps no control. No provider semantics are inferred.
 	 *
+	 * A group named by reference or ARIA that holds only checkboxes is one field
+	 * (checkbox_group_members()); its membership is the group, not the name,
+	 * since each choice may submit under a name of its own.
+	 *
 	 * @return array{groups:array<int,array<string,mixed>>,suppressed_controls:array<int,bool>,represented_semantic_nodes:array<int,string>,operations:array<int,array<string,mixed>>}
 	 */
 	public static function labelled_radio_groups( array $form, array $controls ): array {
@@ -204,6 +208,14 @@ final class Static_Site_Importer_Form_Field_Markup {
 
 		$groups = array();
 		foreach ( $nodes as $node ) {
+			$members = self::checkbox_group_members( $node, $children, $descendants( $node['id'] ), $controls );
+			if ( array() !== $members ) {
+				$groups[] = $node + array(
+					'radio_members' => $members,
+					'choice_type'   => 'checkbox',
+				);
+				continue;
+			}
 			$radiogroup = 'radiogroup' === ( $node['group_role'] ?? null );
 			// A captioned fieldset is the same named group: its legend names the
 			// radios however each option is wrapped.
@@ -255,6 +267,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || isset( $result['groups'][ $members[0] ] ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
 				continue;
 			}
+			$choice_type    = $group['choice_type'] ?? 'radio';
 			$first          = $controls[ $members[0] ] ?? null;
 			$name           = is_array( $first ) ? trim( (string) ( $first['name'] ?? '' ) ) : '';
 			$options        = array();
@@ -262,7 +275,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$required       = false;
 			foreach ( $members as $control_index ) {
 				$control = $controls[ $control_index ] ?? null;
-				if ( ! is_array( $control ) || 'input' !== strtolower( trim( (string) ( $control['tag'] ?? '' ) ) ) || 'radio' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) || trim( (string) ( $control['name'] ?? '' ) ) !== $name ) {
+				if ( ! is_array( $control ) || 'input' !== strtolower( trim( (string) ( $control['tag'] ?? '' ) ) ) || strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) !== $choice_type || ( 'radio' === $choice_type && trim( (string) ( $control['name'] ?? '' ) ) !== $name ) ) {
 					$unambiguous_shape = false;
 					break;
 				}
@@ -277,7 +290,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$options[] = $option;
 				$required  = $required || ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) );
 			}
-			if ( ! $unambiguous_shape || '' === $name || ( ! $explicit_group && count( $all_radio_names[ $name ] ?? array() ) !== count( $members ) ) ) {
+			if ( ! $unambiguous_shape || ( 'radio' === $choice_type && '' === $name ) || ( ! $explicit_group && count( $all_radio_names[ $name ] ?? array() ) !== count( $members ) ) ) {
 				continue;
 			}
 			$is_fieldset = isset( $legends[ $group['id'] ] );
@@ -310,7 +323,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$result['represented_semantic_nodes'] = array_merge( $result['represented_semantic_nodes'], $semantic_nodes );
 			$result['operations'][]               = array(
 				'dimension'     => 'semantic',
-				'strategy'      => $is_fieldset ? 'provider_radio_fieldset_equivalent' : 'provider_radio_group_equivalent',
+				'strategy'      => 'provider_' . $choice_type . ( $is_fieldset ? '_fieldset_equivalent' : '_group_equivalent' ),
 				'target_hash'   => hash( 'sha256', $group['id'] ),
 				'control_count' => count( $members ),
 				'required'      => $required,
@@ -318,6 +331,58 @@ final class Static_Site_Importer_Form_Field_Markup {
 		}
 
 		return $result;
+	}
+
+	/**
+	 * The checkboxes of a named group that is one multiple-choice question.
+	 *
+	 * The group keeps its separate fields when one provider field could not
+	 * carry the source's behavior: another control or a named group inside it,
+	 * a box that is required by itself (the provider only requires any one
+	 * choice), choices that read the same, or several choices checked at first
+	 * (the provider holds one default). A legend keeps its separate fields too:
+	 * it already renders above them as the group's heading.
+	 *
+	 * @param array<string,mixed>                              $node     Topology node.
+	 * @param array<int|string,array<int,array<string,mixed>>> $children Topology nodes by parent id.
+	 * @param array<int,int>                                   $members  Indexes of every control the node holds.
+	 * @param array<int,mixed>                                 $controls Source controls.
+	 * @return array<int,int> Member indexes, or none when the node is not such a group.
+	 */
+	private static function checkbox_group_members( array $node, array $children, array $members, array $controls ): array {
+		if ( 'wrapper' !== ( $node['kind'] ?? null ) || count( $members ) < 2 || ! self::is_named_group( $node ) || 'labelled_group' === ( $node['fieldset_semantics'] ?? null ) ) {
+			return array();
+		}
+		$pending = $children[ $node['id'] ] ?? array();
+		while ( array() !== $pending ) {
+			$inner = array_pop( $pending );
+			if ( self::is_named_group( $inner ) || 'labelled_group' === ( $inner['fieldset_semantics'] ?? null ) ) {
+				return array();
+			}
+			$pending = array_merge( $pending, $children[ $inner['id'] ] ?? array() );
+		}
+		$labels  = array();
+		$checked = 0;
+		foreach ( $members as $index ) {
+			$control = $controls[ $index ] ?? null;
+			if ( ! is_array( $control ) || 'input' !== strtolower( trim( (string) ( $control['tag'] ?? '' ) ) ) || 'checkbox' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) )
+				|| ! empty( $control['options'] ) || is_array( $control['hidden'] ?? null )
+				|| ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) {
+				return array();
+			}
+			$labels[] = Static_Site_Importer_Form_Fallback_Contract::control_text( array( 'label' => $control['label'] ?? null ) );
+			$checked += empty( $control['checked'] ) ? 0 : 1;
+		}
+		return $checked < 2 && count( array_unique( $labels ) ) === count( $labels ) ? $members : array();
+	}
+
+	/**
+	 * Whether the producer reports a wrapper as a group with a name of its own.
+	 *
+	 * @param array<string,mixed> $node Topology node.
+	 */
+	public static function is_named_group( array $node ): bool {
+		return in_array( $node['group_role'] ?? null, array( 'group', 'radiogroup' ), true ) && is_string( $node['group_label'] ?? null ) && '' !== trim( $node['group_label'] );
 	}
 
 	/**
@@ -435,6 +500,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$label = isset( $control['label'] ) && is_scalar( $control['label'] ) ? trim( (string) $control['label'] ) : '';
 		if ( '' === $label && in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
 			$label = Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
+			// A select has no caption of its own, so this text is a name the source never renders.
+			if ( 'select' === $lookup ) {
+				$control['label_visible'] = false;
+			}
 		}
 		$description = self::control_description( $control );
 		if ( '' !== $description && strlen( $label ) > strlen( $description ) && str_ends_with( $label, $description ) ) {
@@ -501,6 +570,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 			}
 		}
 		if ( 'checkbox' === $lookup && ! empty( $attrs['options'] ) ) {
+			// Each choice of a checkbox group is an option; the one checked at first is the default.
+			if ( is_string( $control['checked_option'] ?? null ) && in_array( $control['checked_option'], $attrs['options'], true ) ) {
+				$attrs['defaultValue'] = $control['checked_option'];
+			}
 			// A multi-checkbox field's rendered options can carry checked states,
 			// but the plain group path has no single-value default attribute to
 			// hold them; report the dropped default instead of shipping it silently.

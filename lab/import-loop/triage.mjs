@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -81,17 +81,28 @@ if (!replay && !fs.existsSync(transformer)) execFileSync('bash', [path.join(here
 
 const log = (...parts) => console.error('[triage]', ...parts);
 
+// The merged fix of a closed issue that this pass's measured bases lack, or null.
+const unreleasedFixes = new Map();
+const unreleasedOf = (issue) => {
+  if (!unreleasedFixes.has(issue.url)) unreleasedFixes.set(issue.url, unreleasedFix(issue, bases, clones));
+  return unreleasedFixes.get(issue.url);
+};
+
 function issueCandidates(finding) {
   // Fetch matching records without selecting a destination here.
   const search = (signature) => signatureHits(signature);
   const hits = search(finding.signature);
-  const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, ownIssue(hits, finding.signature, result.url, [repo], allowlist)]));
-  let issue = ownIssue(hits, finding.signature, result.url, repoNames, allowlist);
+  const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, ownIssue(hits, finding.signature, result.url, [repo], allowlist, unreleasedOf)]));
+  let issue = ownIssue(hits, finding.signature, result.url, repoNames, allowlist, unreleasedOf);
+  const related = relatedIssues(hits, finding.signature, repoNames, allowlist);
   if (!issue && finding.check === 'theme_css_weight' && finding.evidence?.measured_owner === 'static-site-importer') {
     const legacy = findingSignature(finding.stage, finding.check, 'blocks-engine', finding.subject);
-    issue = ownIssue(search(legacy), legacy, result.url, repoNames.filter((name) => name !== 'static-site-importer'), allowlist);
+    const legacyHits = search(legacy);
+    const legacyRepos = repoNames.filter((name) => name !== 'static-site-importer');
+    issue = ownIssue(legacyHits, legacy, result.url, legacyRepos, allowlist, unreleasedOf);
+    related.push(...relatedIssues(legacyHits, legacy, legacyRepos, allowlist));
   }
-  return { issue, byRepo };
+  return { issue, byRepo, related: [...new Set(related)] };
 }
 const issueComments = new Map();
 const trustedComments = ({ comments }) => comments.filter((comment) => trustedComment(comment, allowlist));
@@ -383,14 +394,14 @@ const readHistory = (issue, prs) => {
 function prepare(finding) {
   const saved = archived.get(finding.signature);
   const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened || saved.awaiting_release ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
-  const candidates = replay ? { issue: archiveIssue } : issueCandidates(finding);
+  const { related, ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   const attribution = bisect?.repo && regressed.has(finding.signature) ? { repo: bisect.repo, commit: bisect.culprit.commit, note: `The import-loop bisect reproduced the regression at ${bisect.culprit.pr} (\`${bisect.culprit.commit}\`).` } : null;
   // A closed record whose merged fix this pass's measured base does not
   // contain waits for the release instead of reopening (unreleasedFix).
   const closedRecords = [...new Map([candidates.issue, ...Object.values(candidates.byRepo || {})].filter((issue) => issue?.state === 'closed').map((issue) => [issue.url, issue])).values()];
   const unreleased = Object.fromEntries(closedRecords.flatMap((issue) => {
-    const pending = replay ? saved?.awaiting_release : unreleasedFix(issue, bases, clones);
+    const pending = replay ? saved?.awaiting_release : unreleasedOf(issue);
     return pending ? [[issue.url, pending]] : [];
   }));
   const facts = { repos: repoNames, ...candidates, measuredOwner, bisect: attribution, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, measurementPending: measurementPending(finding, gaps), cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
@@ -399,7 +410,7 @@ function prepare(finding) {
   const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
   facts.history = initial.history;
   const route = destination(finding, facts);
-  const owned = { ...finding, owner_repo: route.repo };
+  const owned = { ...finding, owner_repo: route.repo, related };
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
       : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` });

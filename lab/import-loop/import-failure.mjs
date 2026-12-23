@@ -48,7 +48,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
-import { canonicalSiteUrl } from './lib.mjs';
+import { canonicalSiteUrl, relatedLines } from './lib.mjs';
 
 export const AXES = ['capture', 'importer', 'transformer'];
 export const IMPORT_FAILED_NOTICE = '<!-- import-loop:import-failed -->';
@@ -185,7 +185,7 @@ export function issueAction(issue, pending) {
 const AXIS_LABEL = { capture: 'capture', importer: 'Static Site Importer release', transformer: 'Blocks Engine commit' };
 const show = (axis, input) => (axis === 'capture' ? `\`${input?.id?.slice(0, 12) ?? '?'}\` (client ${input?.client ?? '?'})` : `\`${axis === 'transformer' ? input?.id?.slice(0, 12) ?? '?' : input?.id ?? '?'}\``);
 
-export function issueBody({ failure, bisect, good, signature, owner, tools, untrustedData, disclosure }) {
+export function issueBody({ failure, bisect, good, signature, owner, tools, untrustedData, disclosure, related = [] }) {
   const culprit = bisect.culprit;
   return [
     '## Import failed',
@@ -214,6 +214,7 @@ export function issueBody({ failure, bisect, good, signature, owner, tools, untr
     `SSI_ZIP=<static-site-importer ${failure.inputs.importer.id} zip> bash lab/import-loop/gates/reimport.sh <blocks-engine>/php-transformer <capture> /tmp/import-failed-site`,
     '```',
     '',
+    ...relatedLines(related),
     `Loop signature: \`${signature}\``,
     '',
     '---',
@@ -277,8 +278,8 @@ async function route(args) {
   const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
   const allowlist = lib.trustedAccounts();
   const tools = spawnSync('git', ['-C', here, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || 'the pinned tools';
-  const body = issueBody({ failure, bisect, good, signature, owner, tools, untrustedData: lib.untrustedData, disclosure: lib.LOOP_DISCLOSURE });
-  const issue = lib.ownIssue(lib.signatureHits(signature), signature, failure.url, Object.keys(repos), allowlist);
+  const hits = lib.signatureHits(signature);
+  const body = issueBody({ failure, bisect, good, signature, owner, tools, untrustedData: lib.untrustedData, disclosure: lib.LOOP_DISCLOSURE, related: lib.relatedIssues(hits, signature, Object.keys(repos), allowlist) });
   // The commits the failing import measured: what a candidate merges onto.
   const client = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
   // The transformer commit is known without asking GitHub.
@@ -288,13 +289,14 @@ async function route(args) {
   const runsRoot = path.dirname(path.dirname(clone));
   const clones = { 'blocks-engine': clone, 'static-site-importer': () => lib.repoClone(repos['static-site-importer'].github, runsRoot), [client.owner_repo]: () => lib.repoClone(repos[client.owner_repo].github, runsRoot) };
   const cloneOf = (repo) => (typeof clones[repo] === 'function' ? (clones[repo] = clones[repo]()) : clones[repo]);
-  let pending = null;
-  if (issue?.state?.toLowerCase() === 'closed') {
+  const pendingOf = (closed) => {
     try {
       if (!bases) throw new Error('the measured commits are unresolved');
-      pending = lib.unreleasedFix(issue, bases, Object.fromEntries(Object.keys(clones).map((repo) => [repo, cloneOf(repo)])));
-    } catch (error) { log(`could not compare the closing fix with the failing inputs: ${error.message}`); pending = { unknown: error.message }; }
-  }
+      return lib.unreleasedFix(closed, bases, Object.fromEntries(Object.keys(clones).map((repo) => [repo, cloneOf(repo)])));
+    } catch (error) { log(`could not compare the closing fix with the failing inputs: ${error.message}`); return { unknown: error.message }; }
+  };
+  const issue = lib.ownIssue(hits, signature, failure.url, Object.keys(repos), allowlist, pendingOf);
+  const pending = issue?.state?.toLowerCase() === 'closed' ? pendingOf(issue) : null;
   const action = issueAction(issue, pending);
   const finding = { signature, check: 'import_failed', subject: failure.subject };
   let issueUrl = issue?.url ?? null;

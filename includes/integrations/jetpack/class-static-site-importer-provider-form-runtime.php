@@ -714,7 +714,19 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			);
 			$wrapped        = is_string( $prefixed ) ? $prefixed : $wrapped;
 		}
-		return self::with_native_sizing( self::project_choice_label( $wrapped, $choice_label ), $textarea_rows, $intrinsic_width );
+		return self::with_native_sizing( self::project_choice_label( self::without_choice_clearfix( $wrapped ), $choice_label ), $textarea_rows, $intrinsic_width );
+	}
+
+	/**
+	 * The provider ends its checkbox wrap with an empty clearing `<div>`. Where
+	 * an imported field lays that wrap out as the source's flex or grid row, the
+	 * empty item takes a second gap and narrows the label, so drop it there.
+	 */
+	private static function without_choice_clearfix( string $html ): string {
+		if ( 1 !== preg_match( '/\bclass=(["\'])(?:[^"\']*\s)?' . self::NODE_PATTERN . '(?:-wrap)?(?:\s[^"\']*)?\1/', $html ) ) {
+			return $html;
+		}
+		return preg_replace( '/(<div\b[^>]*\bcontact-form__checkbox-wrap\b[^>]*>.*?)<div class=(["\'])clear-form\2>\s*<\/div>\s*/s', '$1', $html, 1 ) ?? $html;
 	}
 
 	/**

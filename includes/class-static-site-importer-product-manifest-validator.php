@@ -284,6 +284,9 @@ final class Static_Site_Importer_Product_Manifest_Validator {
 						'suffix' => true,
 					)
 				);
+				if ( 0 === ( $affixes['decimals'] ?? null ) ) {
+					$summary['price_presentation']['decimals'] = 0;
+				}
 			}
 			if ( is_array( $product['gallery'] ?? null ) ) {
 				$gallery           = array_intersect_key( $product['gallery'], array_flip( array( 'class_name', 'reset_outer_margin', 'main_aspect_ratio', 'thumbnail_hide_query' ) ) );

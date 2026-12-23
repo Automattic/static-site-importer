@@ -39,7 +39,17 @@
 // carries a link boxless, and the editor gives that paragraph a block box so
 // it can take focus (blocks-engine#8185). So a boxless element is visible
 // when its content renders, measured with a range over that content.
+//
+// A block with no visible output of its own is edited through a settings form
+// drawn in the canvas: WordPress's Placeholder component holding its form
+// controls (BaseControl). A Jetpack hidden field shows "Name" and "Value" inputs
+// that way, always, not only when selected, and the front end prints only
+// `<input type="hidden">`. The labels and help text of those controls are the
+// editor's, not the page's, so they are not sampled. Both components must be
+// there: a placeholder's own text (a block that failed to load, say) and a form
+// control outside a placeholder are still sampled.
 export function sampleCanvas(root) {
+  const blockSettings = (e) => !!e.closest('.components-placeholder .components-base-control');
   const visible = (e) => {
     if (e.getBoundingClientRect().width > 0) return true;
     if (getComputedStyle(e).display !== 'contents') return false;
@@ -78,7 +88,7 @@ export function sampleCanvas(root) {
     }
   };
   return [...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
-    .filter(visible)
+    .filter((e) => visible(e) && !blockSettings(e))
     .map((e) => {
       const sample = { text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily };
       const drawn = ['IMG', 'SVG'].includes(sample.tag) ? artwork(e) : null;
