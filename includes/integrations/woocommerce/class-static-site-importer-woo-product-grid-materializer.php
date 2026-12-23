@@ -427,6 +427,13 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			if ( $linked && array_key_exists( 'isLink', $replacement['attrs'] ?? array() ) ) {
 				$replacement['attrs']['isLink'] = false;
 			}
+			if ( 'woocommerce/product-image' === $replacement['blockName'] && ! isset( $replacement['attrs']['aspectRatio'] ) ) {
+				$ratio = self::shared_image_ratio( array_column( array_column( $items, (string) ( $slot['id'] ?? '' ) ), 'markup' ) );
+				if ( '' !== $ratio ) {
+					$replacement['attrs']['aspectRatio'] = $ratio;
+					$replacement['attrs']['scale']       = 'contain';
+				}
+			}
 			$node = $replacement;
 			return true;
 		}
@@ -460,6 +467,50 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 		}
 		$node['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ] = $marker;
 		return true;
+	}
+
+	/**
+	 * The one ratio every captured card image was drawn at, or ''.
+	 *
+	 * A store that pads each card image to one canvas needs no crop in its CSS:
+	 * the images stand at their natural height and still line up. WooCommerce
+	 * draws the product's own image instead, often the unpadded rendition from
+	 * the product page, so the shared shape has to be stated on the block. One
+	 * card proves nothing about its siblings, and an image the source sized or
+	 * cropped itself already carries its own box.
+	 *
+	 * @param array<int,mixed> $markups Captured image markup per product.
+	 * @return string CSS ratio such as `4/3`.
+	 */
+	private static function shared_image_ratio( array $markups ): string {
+		$width  = 0;
+		$height = 0;
+		foreach ( $markups as $markup ) {
+			$image = self::single_block( (string) $markup );
+			$attrs = $image['attrs'] ?? array();
+			$size  = $attrs['metadata']['blocksEngineIntrinsicSize'] ?? array();
+			$tags  = new WP_HTML_Tag_Processor( $image['innerHTML'] ?? '' );
+			if ( 'core/image' !== ( $image['blockName'] ?? '' ) || isset( $attrs['aspectRatio'] ) || isset( $attrs['scale'] ) || isset( $attrs['height'] )
+				|| ! is_int( $size['width'] ?? null ) || ! is_int( $size['height'] ?? null ) || $size['width'] < 1 || $size['height'] < 1
+				|| ! $tags->next_tag( 'img' ) || ! preg_match( '/(?:^|;)\s*height\s*:\s*auto\s*(?:;|$)/i', (string) $tags->get_attribute( 'style' ) ) ) {
+				return '';
+			}
+			$width  = $width ? $width : $size['width'];
+			$height = $height ? $height : $size['height'];
+			// A rendition's pixel rounding is not another shape.
+			if ( abs( $size['width'] * $height / ( $size['height'] * $width ) - 1 ) > 0.01 ) {
+				return '';
+			}
+		}
+		if ( count( $markups ) < 2 ) {
+			return '';
+		}
+		$divisor = $width;
+		$rest    = $height;
+		while ( $rest ) {
+			list( $divisor, $rest ) = array( $rest, $divisor % $rest );
+		}
+		return ( $width / $divisor ) . '/' . ( $height / $divisor );
 	}
 
 	/**
