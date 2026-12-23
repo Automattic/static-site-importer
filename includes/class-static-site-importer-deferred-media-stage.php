@@ -76,7 +76,7 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 		if ( ! is_string( $root ) || '' === $root ) {
 			return array();
 		}
-		$ref                = 'ssi-media-' . hash( 'sha256', $root );
+		$ref                = self::reference( $root );
 		$journal            = get_option( $ref, array() );
 		$journal            = is_array( $journal ) ? $journal : array();
 		$journal['root']    = $root;
@@ -84,6 +84,74 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 		$journal['entries'] = $journal['entries'] ?? array();
 		update_option( $ref, $journal, false );
 		return self::receipt( $ref, $journal, self::queue( $root ) );
+	}
+
+	/**
+	 * Import the one queued file a page's featured image names by source URL.
+	 *
+	 * The attachment carries its queue identity, so a later media run reuses it.
+	 *
+	 * @param array<mixed>                            $state Materialization state; journals a created attachment.
+	 * @param array<string,array<string,mixed>>|null $queue The import's queue, read on first use.
+	 * @param-out array<string,array<string,mixed>> $queue
+	 * @return array{id:int,reason:string} An attachment ID, or 0 with the reason there is none.
+	 */
+	public static function featured_attachment( array &$state, string $source_url, string $alt, ?array &$queue ): array {
+		$root   = $state['args']['source_metadata']['deferred_media']['root'] ?? '';
+		$root   = is_string( $root ) ? $root : '';
+		$queue  = $queue ?? ( '' === $root ? array() : self::queue( $root ) );
+		$result = array(
+			'id'     => 0,
+			'reason' => 'source_not_queued',
+		);
+		foreach ( $queue as $path => $entry ) {
+			if ( self::source_url( $entry ) !== $source_url ) {
+				continue;
+			}
+			$result = self::import_entry( $root, $path, $entry, self::reference( $root ), $state );
+			if ( $result['id'] ) {
+				// Posts can share one file; the first alt text describes it.
+				if ( '' !== trim( $alt ) && '' === (string) get_post_meta( $result['id'], '_wp_attachment_image_alt', true ) ) {
+					update_post_meta( $result['id'], '_wp_attachment_image_alt', wp_slash( $alt ) );
+				}
+				break;
+			}
+		}
+		return $result;
+	}
+
+	/** The media stage reference for one capture root. */
+	private static function reference( string $root ): string {
+		return 'ssi-media-' . hash( 'sha256', $root );
+	}
+
+	/**
+	 * Import (or reuse) the attachment for one queue entry.
+	 *
+	 * @param array<string,mixed> $entry Queue entry.
+	 * @param array<mixed>        $state Receives a created attachment.
+	 * @return array{id:int,reason:string}
+	 */
+	private static function import_entry( string $capture, string $path, array $entry, string $ref, array &$state ): array {
+		$root   = realpath( $capture . '/website' );
+		$file   = realpath( $capture . '/website/' . $path );
+		$id     = 0;
+		$reason = '';
+		if ( 'done' !== ( $entry['status'] ?? '' ) ) {
+			$reason = 'source_' . ( is_string( $entry['status'] ?? null ) ? $entry['status'] : 'pending' );
+		} elseif ( false === $file || false === $root || ! str_starts_with( $file, $root . DIRECTORY_SEPARATOR ) || ! is_readable( $file ) ) {
+			$reason = 'file_missing';
+		} else {
+			$error = null;
+			$id    = Static_Site_Importer_Media_Library_Materializer::deferred_attachment( $file, $path, $ref . ':' . $path, $state, $error );
+			if ( ! $id ) {
+				$reason = $error ? (string) $error->get_error_code() : 'attachment_not_supported';
+			}
+		}
+		return array(
+			'id'     => $id,
+			'reason' => $reason,
+		);
 	}
 
 	/**
@@ -118,7 +186,6 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 			$journal = get_option( $ref );
 			$queue   = self::queue( $journal['root'] );
 			$batch   = max( 1, min( self::MAX_BATCH, (int) ( $input['batch'] ?? 50 ) ) );
-			$root    = realpath( $journal['root'] . '/website' );
 			$done    = array();
 			$bound   = array();
 			foreach ( $queue as $path => $entry ) {
@@ -128,26 +195,14 @@ final class Static_Site_Importer_Deferred_Media_Stage {
 				if ( count( $done ) === $batch ) {
 					break;
 				}
-				$file   = realpath( $journal['root'] . '/website/' . $path );
-				$id     = 0;
-				$reason = '';
-				if ( 'done' !== ( $entry['status'] ?? '' ) ) {
-					$reason = 'source_' . ( is_string( $entry['status'] ?? null ) ? $entry['status'] : 'pending' );
-				} elseif ( false === $file || false === $root || ! str_starts_with( $file, $root . DIRECTORY_SEPARATOR ) || ! is_readable( $file ) ) {
-					$reason = 'file_missing';
-				} else {
-					$state = array();
-					$error = null;
-					$id    = Static_Site_Importer_Media_Library_Materializer::deferred_attachment( $file, $path, $ref . ':' . $path, $state, $error );
-					if ( ! $id ) {
-						$reason = $error ? $error->get_error_code() : 'attachment_not_supported';
-					}
-				}
+				$state         = array();
+				$imported      = self::import_entry( $journal['root'], $path, $entry, $ref, $state );
+				$id            = $imported['id'];
 				$source_url    = self::source_url( $entry );
 				$url           = $id ? (string) wp_get_attachment_url( $id ) : $source_url;
 				$done[ $path ] = array(
 					'attachment_id' => $id,
-					'reason'        => $reason,
+					'reason'        => $imported['reason'],
 					'url'           => $url,
 				);
 				if ( $id ) {
