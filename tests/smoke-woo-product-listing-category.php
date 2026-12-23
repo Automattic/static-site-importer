@@ -196,20 +196,20 @@ $listing_of = static fn( string $name, string $slug, array $products ): array =>
 	'bindings'    => array( array() ),
 );
 $terms_of   = static function ( array $listings ): array {
-	$GLOBALS['ssi_category_terms']       = array( 80 => new WP_Term( 80, 'Supplies', 'supplies' ) );
+	$GLOBALS['ssi_category_terms']       = array( 60 => new WP_Term( 60, 'Supplies', 'supplies' ) );
 	$GLOBALS['ssi_category_memberships'] = array(
-		11 => array( 80 ),
-		12 => array( 80 ),
+		11 => array( 60 ),
+		12 => array( 60 ),
 	);
 	return array_column( Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) )['product_listings'], 'term_id' );
 };
 $wide       = $listing_of( 'Supplies', 'supplies', array( 'first-item', 'second-item' ) );
 $narrow     = $listing_of( 'Gloves', 'gloves', array( 'first-item' ) );
-$assert( array( 80, 81 ) === $terms_of( array( $wide, $narrow ) ), 'A narrower listing does not adopt the wider listing\'s category.' );
-$assert( has_term( 81, 'product_cat', 11 ) && ! has_term( 81, 'product_cat', 12 ), 'The narrower category holds only its own products.' );
-$assert( array( 81, 80 ) === $terms_of( array( $narrow, $wide ) ), 'The narrower listing is recognized before the wider one is mapped.' );
+$assert( array( 60, 61 ) === $terms_of( array( $wide, $narrow ) ), 'A narrower listing does not adopt the wider listing\'s category.' );
+$assert( has_term( 61, 'product_cat', 11 ) && ! has_term( 61, 'product_cat', 12 ), 'The narrower category holds only its own products.' );
+$assert( array( 61, 60 ) === $terms_of( array( $narrow, $wide ) ), 'The narrower listing is recognized before the wider one is mapped.' );
 $assert(
-	array( 80, 80 ) === $terms_of( array( $listing_of( 'Supplies', 'supplies', array( 'first-item' ) ), $listing_of( 'Supplies page two', 'supplies-2', array( 'second-item' ) ) ) ),
+	array( 60, 60 ) === $terms_of( array( $listing_of( 'Supplies', 'supplies', array( 'first-item' ) ), $listing_of( 'Supplies page two', 'supplies-2', array( 'second-item' ) ) ) ),
 	'A further page of a paginated listing shares its category.'
 );
 list( $GLOBALS['ssi_category_terms'], $GLOBALS['ssi_category_memberships'] ) = $initial;
