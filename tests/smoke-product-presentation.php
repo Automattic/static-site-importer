@@ -264,6 +264,36 @@ foreach ( $frame_cases as $label => $entity ) {
 		throw new RuntimeException( $label . ': open frame grammar.' );
 	}
 }
+// A frame that declares neither width nor background fits its three sized
+// controls and shows the page, not Woo's white box and 100% track.
+$fitted = $frame_cases['quantity stepper'];
+$fitted['controls'][2]['styles'] = array( 'width' => 'calc(.25rem * 8)' );
+$fitted['controls'][1]['styles'] = $fitted['controls'][3]['styles'] = array( 'width' => 'calc(.25rem * 9)', 'min_width' => 'calc(.25rem * 11)', 'min_height' => 'calc(.25rem * 11)' );
+$fitted['presentation_graph']['control_rows'][0]['styles'] = array( 'border' => '1px solid #333' );
+foreach ( array( 1 => 9, 2 => 8, 3 => 9 ) as $index => $steps ) {
+	$fitted['presentation_graph']['control_rows'][0]['members'][ $index - 1 ]['styles'] = array( 'width' => 'calc(.25rem * ' . $steps . ')' );
+}
+$fitted_rules = Static_Site_Importer_Product_Presentation::capture( $fitted );
+foreach ( array(
+	'quantity-frame'  => array( 'width:fit-content', 'background-color:transparent' ),
+	'quantity'        => array( 'width:calc(.25rem * 8)', 'min-width:0' ),
+	'quantity-button' => array( 'min-height:calc(.25rem * 11)', 'min-width:2.75rem' ),
+) as $slot => $declarations ) {
+	foreach ( $declarations as $declaration ) {
+		if ( ! str_contains( $fitted_rules['rules'][ $slot ] ?? '', $declaration . ' !important;' ) ) {
+			throw new RuntimeException( 'Fitted stepper: ' . $slot . ' is missing ' . $declaration . ': ' . wp_json_encode( $fitted_rules['rules'] ) );
+		}
+	}
+}
+if ( $fitted_rules !== Static_Site_Importer_Product_Presentation::validate_overlay( $fitted_rules ) ) {
+	throw new RuntimeException( 'Fitted stepper receipt rejected.' );
+}
+$fitted['presentation_graph']['control_rows'][0]['styles']['background'] = '#fafafa';
+unset( $fitted['presentation_graph']['control_rows'][0]['members'][1]['styles'] );
+$frame = Static_Site_Importer_Product_Presentation::capture( $fitted )['rules']['quantity-frame'];
+if ( str_contains( $frame, 'fit-content' ) || str_contains( $frame, 'transparent' ) || ! str_contains( $frame, 'background:#fafafa' ) ) {
+	throw new RuntimeException( 'A painted frame keeps its background, and one with an unsized control its track: ' . $frame );
+}
 // SSI #3883: a stepper frame and a gallery wrapper in one capture must keep
 // the capture's slot order through validation (the order feeds the class hash).
 $stepper_gallery            = $frame_cases['quantity stepper'];
