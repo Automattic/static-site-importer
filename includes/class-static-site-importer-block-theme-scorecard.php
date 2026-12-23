@@ -860,13 +860,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	private static function design_tokens( array $json, array $context, array ...$block_groups ): array {
 		$preset_values = 0;
 		$literals      = array();
+		$derived       = self::preset_derived_colors( $json );
 		foreach ( $block_groups as $group ) {
 			foreach ( $group as $parsed ) {
 				foreach ( self::flatten( $parsed ) as $block ) {
 					$attrs          = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 					$preset_values += count( array_intersect_key( $attrs, array_flip( array( 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily' ) ) ) );
 					if ( isset( $attrs['style'] ) ) {
-						self::style_values( $attrs['style'], 'style', $preset_values, $literals );
+						self::style_values( $attrs['style'], 'style', $derived, $preset_values, $literals );
 					}
 				}
 			}
@@ -937,18 +938,38 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/**
+	 * The `settings.custom.color` properties whose value is computed from a
+	 * palette preset (a tint or shade). A block reading one follows its palette
+	 * color when the owner changes it, as a preset reference does.
+	 *
+	 * @param array<string,mixed> $json Parsed theme.json.
+	 * @return array<string,true> CSS custom property names.
+	 */
+	private static function preset_derived_colors( array $json ): array {
+		$derived = array();
+		$custom  = $json['settings']['custom']['color'] ?? array();
+		foreach ( is_array( $custom ) ? $custom : array() as $slug => $value ) {
+			if ( is_string( $value ) && str_contains( $value, 'var(--wp--preset--color--' ) ) {
+				$derived[ '--wp--custom--color--' . $slug ] = true;
+			}
+		}
+		return $derived;
+	}
+
+	/**
 	 * Count a block style object's color, border color and font values as
 	 * preset references or literals.
 	 *
 	 * @param mixed               $value    Style value.
 	 * @param string              $path     Dotted path from `style`.
+	 * @param array<string,true>  $derived  Custom color properties derived from a preset.
 	 * @param int                 $presets  Preset reference count.
 	 * @param array<string,int>   $literals Literal value counts.
 	 */
-	private static function style_values( $value, string $path, int &$presets, array &$literals ): void {
+	private static function style_values( $value, string $path, array $derived, int &$presets, array &$literals ): void {
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $child ) {
-				self::style_values( $child, $path . '.' . $key, $presets, $literals );
+				self::style_values( $child, $path . '.' . $key, $derived, $presets, $literals );
 			}
 			return;
 		}
@@ -958,7 +979,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		if ( in_array( strtolower( trim( $value ) ), array( 'inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent' ), true ) ) {
 			return;
 		}
-		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) ) {
+		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) || ( preg_match( '/^var\((--wp--custom--color--[\w-]+)\)$/', trim( $value ), $custom ) && isset( $derived[ $custom[1] ] ) ) ) {
 			++$presets;
 		} else {
 			$literals[ $value ] = ( $literals[ $value ] ?? 0 ) + 1;
