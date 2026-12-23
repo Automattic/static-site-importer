@@ -56,6 +56,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'iframe_embeds',
 		'image_selection',
 		'inline_svg_images',
+		'intrinsic_featured_image',
 		'listing_fields',
 		'listing_overlay',
 		'listing_query',
