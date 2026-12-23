@@ -1,5 +1,5 @@
 // The loop's Studio, from Node: every import-loop site is a Studio site, run
-// through studio.sh (the pinned wp-studio release, with Studio's config and
+// through studio.sh (the pinned Studio nightly, with Studio's config and
 // site registry in one directory every loop process shares).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ export const STUDIO_WP = `${STUDIO} wp`;
 
 // The Studio CLI studio.sh runs, exported to every child process: a copy of
 // these tools without its own install (triage's gate-tools, a Cook gate) then
-// runs the same release. `cli` is one recorded by the step that pinned it.
+// runs the same build. `cli` is one recorded by the step that pinned it.
 const pinned = path.join(path.dirname(STUDIO), '..', '..', '.studio-cli', 'node_modules', 'wp-studio', 'dist', 'cli', 'main.mjs');
 export function useStudio(cli = '') {
   if (process.env.IMPORT_LOOP_STUDIO) return process.env.IMPORT_LOOP_STUDIO;
@@ -21,6 +21,15 @@ export function useStudio(cli = '') {
   return resolved;
 }
 useStudio();
+
+// The command that gives a Cook agent the Studio build in `install` (the
+// directory above its node_modules) at $TMPDIR/studio-cli, from the gate's
+// tools; the current nightly when the install does not record its archive.
+export function studioInstallCommand(install) {
+  let archive;
+  try { archive = JSON.parse(fs.readFileSync(path.join(install, 'node_modules', 'wp-studio', 'package.json'), 'utf8')).archive; } catch {}
+  return `bash "$IMPORT_LOOP_TOOLS/lab/import-loop/studio-install.sh" "$TMPDIR/studio-cli"${archive ? ` ${archive}` : ''}`;
+}
 
 // The WordPress version every loop site runs (studio.sh passes it to
 // `site create --wp`): IMPORT_LOOP_WP_VERSION, or loop.json's `wp_version`

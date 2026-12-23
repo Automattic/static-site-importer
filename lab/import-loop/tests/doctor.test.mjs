@@ -23,7 +23,7 @@ const cases = [
   {
     name: 'reports the studio.sh remedy when its Studio CLI is absent',
     studio: (dir) => join(dir, 'absent.mjs'),
-    line: /^missing studio: found none; required >=2\.4\.0; fix: run tools\.sh, or npm install --prefix \S+\/\.studio-cli wp-studio@latest, or set IMPORT_LOOP_STUDIO$/m,
+    line: /^missing studio: found none; required >=2\.4\.0; fix: run tools\.sh, or bash \S+\/studio-install\.sh \S+\/\.studio-cli, or set IMPORT_LOOP_STUDIO$/m,
   },
 ];
 

@@ -381,10 +381,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/**
 	 * Serve a store view without its own captured document (a product, the
-	 * cart, checkout or account page) in a captured product's document context:
-	 * its root classes, stylesheets and scripts. The theme scopes the source
+	 * cart, checkout or account page) in an imported document's context: its
+	 * root classes, stylesheets and scripts. The theme scopes the source
 	 * design, chrome included, to captured documents; store views share the
-	 * product design. The lowest-ID captured product is the representative.
+	 * product design. A product uses the imported page its source route names.
+	 * Any other view uses the lowest-ID captured product or, when no product
+	 * carries a captured document, a page some product's source route names.
 	 *
 	 * @param mixed $id Default document ID.
 	 */
@@ -392,28 +394,94 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ! is_int( $id ) || $id <= 0 || get_queried_object_id() !== $id || '' !== (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) ) {
 			return $id;
 		}
+		$is_product  = is_singular( 'product' );
 		$store_pages = function_exists( 'wc_get_page_id' ) ? array( wc_get_page_id( 'cart' ), wc_get_page_id( 'checkout' ), wc_get_page_id( 'myaccount' ) ) : array();
-		if ( ! is_singular( 'product' ) && ! in_array( $id, $store_pages, true ) ) {
+		if ( ! $is_product && ! in_array( $id, $store_pages, true ) ) {
 			return $id;
 		}
-		// The theme asks once per document-scoped hook; resolve once per request.
-		static $representative = null;
-		if ( null === $representative ) {
-			$captured       = get_posts(
+		// The theme asks once per document-scoped hook; resolve each view once per request.
+		static $resolved = array();
+		if ( ! isset( $resolved[ $id ] ) ) {
+			$document = $is_product ? self::source_page_id( array( $id ) ) : 0;
+			if ( 0 === $document ) {
+				$document = self::product_ids_with( '_blocks_engine_reconciliation_identity', 1 )[0] ?? 0;
+			}
+			if ( 0 === $document ) {
+				// Bounded: this runs while serving the view, whatever the catalog size.
+				$document = self::source_page_id( self::product_ids_with( '_static_site_importer_source_route', 100 ) );
+			}
+			$resolved[ $id ] = 0 === $document ? $id : $document;
+		}
+		return $resolved[ $id ];
+	}
+
+	/**
+	 * Published products carrying a meta key, lowest ID first.
+	 *
+	 * @return array<int,int>
+	 */
+	private static function product_ids_with( string $meta_key, int $limit ): array {
+		return array_map(
+			'intval',
+			get_posts(
 				array(
 					'post_type'      => 'product',
 					'post_status'    => 'publish',
-					'posts_per_page' => 1,
+					'posts_per_page' => $limit,
 					'orderby'        => 'ID',
 					'order'          => 'ASC',
 					'fields'         => 'ids',
-					'meta_key'       => '_blocks_engine_reconciliation_identity', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Imported document identity lookup.
+					'meta_key'       => $meta_key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Imported document identity lookup.
 					'meta_compare'   => 'EXISTS',
 				)
-			);
-			$representative = empty( $captured ) ? 0 : (int) $captured[0];
+			)
+		);
+	}
+
+	/**
+	 * The first published imported page that these products' source routes name,
+	 * or 0. A product records the public route (`/catalog/widget`); a page
+	 * records its source file (`catalog/widget/index.html`, `catalog/widget.html`).
+	 *
+	 * @param array<int,int> $product_ids Product IDs.
+	 */
+	private static function source_page_id( array $product_ids ): int {
+		update_meta_cache( 'post', $product_ids );
+		$sources = array();
+		foreach ( $product_ids as $product_id ) {
+			$route = trim( (string) get_post_meta( $product_id, '_static_site_importer_source_route', true ), '/' );
+			if ( '' === $route ) {
+				continue;
+			}
+			foreach ( array_unique( array( $route, rawurldecode( $route ) ) ) as $path ) {
+				array_push( $sources, $path, $path . '/index.html', $path . '/index.htm', $path . '.html', $path . '.htm' );
+			}
 		}
-		return 0 === $representative ? $id : $representative;
+		if ( array() === $sources ) {
+			return 0;
+		}
+		$pages = get_posts(
+			array(
+				'post_type'      => 'page',
+				'post_status'    => 'publish',
+				'posts_per_page' => 1,
+				'orderby'        => 'ID',
+				'order'          => 'ASC',
+				'fields'         => 'ids',
+				'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Imported document identity lookup.
+					array(
+						'key'     => '_static_site_importer_source_route',
+						'value'   => $sources,
+						'compare' => 'IN',
+					),
+					array(
+						'key'     => '_blocks_engine_reconciliation_identity',
+						'compare' => 'EXISTS',
+					),
+				),
+			)
+		);
+		return (int) ( $pages[0] ?? 0 );
 	}
 
 	/**

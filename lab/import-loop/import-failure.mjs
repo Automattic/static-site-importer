@@ -362,11 +362,10 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   lib.stageGateTools(path.join(here, '..', '..'), gateTools);
   const studioCli = useStudio();
   const studioInstall = studioCli ? studioCli.replace(/\/node_modules\/wp-studio\/dist\/cli\/main\.mjs$/, '') : null;
-  const studioVersion = (() => { try { return JSON.parse(fs.readFileSync(path.join(studioInstall, 'node_modules', 'wp-studio', 'package.json'), 'utf8')).version; } catch { return 'latest'; } })();
   const { repro, inputs } = importFailedGate({ work, item, repo, base: bases[item.repo], frozen, gateTools, studioInstall });
   const design = decision.type === 'design' ? { round: decision.round, reason: decision.reason } : null;
   const promptFile = path.join(work, `${signature}.prompt.md`);
-  fs.writeFileSync(promptFile, importFailedPrompt({ item, failure, frozen, comments: notes.filter((note) => note.body), design, designRounds, designChoices: designChoices(repos, item.repo), refuted, base: bases[item.repo], untrustedData: lib.untrustedData, studioVersion }));
+  fs.writeFileSync(promptFile, importFailedPrompt({ item, failure, frozen, comments: notes.filter((note) => note.body), design, designRounds, designChoices: designChoices(repos, item.repo), refuted, base: bases[item.repo], untrustedData: lib.untrustedData, studioInstall }));
   if (design) comment(`${lib.DESIGN_NOTICE}\n${lib.designScope({ site: failure.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${design.round} of ${Math.max(design.round, designRounds)} on ${failure.url}: ${design.reason}. The next Cook decides this import failure's scope on this site from their reports and acts on it.`);
   if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: the frozen inputs still fail to import with it; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
   // The agent reads the same inputs as provider evidence; a directory is one archive.

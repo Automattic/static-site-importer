@@ -3,8 +3,8 @@
 # loop step reaches it through this script (`studio.sh wp --path=<site> …`,
 # `studio.sh site create …`), never through a global `studio`.
 #
-# The binary is the wp-studio release tools.sh installed into <checkout>/.studio-cli
-# (by hand: `npm install --prefix .studio-cli wp-studio@latest`), or
+# The binary is the Studio nightly tools.sh installed into <checkout>/.studio-cli
+# (by hand: `bash lab/import-loop/studio-install.sh .studio-cli`), or
 # IMPORT_LOOP_STUDIO: an executable, or a Studio CLI entry (`…/main.mjs`) run with node.
 #
 # Studio keeps its config and site registry under $HOME/.studio. Loop steps and
@@ -51,7 +51,7 @@ if [ "${1:-}" = site ] && [ "${2:-}" = create ]; then
   if [ "$pinned" = 1 ]; then version=$(wp_version); set -- "$@" --wp "$version"; fi
 fi
 bin=${IMPORT_LOOP_STUDIO:-$here/../../.studio-cli/node_modules/wp-studio/dist/cli/main.mjs}
-[ -e "$bin" ] || { echo "studio_missing: no Studio CLI at $bin; run tools.sh, or npm install --prefix $(cd "$here/../.." && pwd)/.studio-cli wp-studio@latest, or set IMPORT_LOOP_STUDIO" >&2; exit 127; }
+[ -e "$bin" ] || { echo "studio_missing: no Studio CLI at $bin; run tools.sh, or bash $here/studio-install.sh $(cd "$here/../.." && pwd)/.studio-cli, or set IMPORT_LOOP_STUDIO" >&2; exit 127; }
 home=${IMPORT_LOOP_STUDIO_HOME:-$(node -p 'require("os").userInfo().homedir')/.import-loop-studio}
 mkdir -p "$home"
 # Studio (including its PHP server and WP-CLI) never needs GitHub auth.
