@@ -121,6 +121,7 @@
     { "path": "tests/smoke-form-readable-substitution.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-input-default-values.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-radio-choice-control-presentation.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-checkbox-group-field.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-consent-checkbox-presentation.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-icon-post-content.php", "environment": "standalone-php" },
     { "path": "tests/smoke-fieldset-radio-legend-wrapper.php", "environment": "standalone-php" },
