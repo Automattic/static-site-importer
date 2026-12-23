@@ -18,6 +18,9 @@ Request-bundle intake reads the queue from the capture root:
   is imported. Entries without a well-formed HTTP(S) source URL, or whose URL
   contains whitespace or HTML delimiters, are skipped with a WordPress debug
   notice.
+- A box-tree sidecar bound to a document whose references changed is rebound
+  to the new bytes, so Blocks Engine still accepts its layout evidence. A
+  sidecar that did not match the captured document stays unmatched.
 - A page whose plan names its featured image by source URL
   (`metadata.featured_image` with `source_url` and `alt`, and no
   `asset_token`) gets that one file imported now and set as its post

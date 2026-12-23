@@ -8,6 +8,7 @@
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 
+require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 
@@ -336,6 +337,7 @@ final class Static_Site_Importer_Request_Bundle {
 		}
 		$files           = array();
 		$paths           = array();
+		$rewrites        = array();
 		$total_bytes     = 0;
 		$media_bytes     = 0;
 		$report_bytes    = 0;
@@ -442,10 +444,14 @@ final class Static_Site_Importer_Request_Bundle {
 					),
 				);
 				if ( $deferred && preg_match( '/\.html?$/i', $relative ) ) {
+					$content = Static_Site_Importer_Deferred_Media_Stage::source_references( (string) file_get_contents( $absolute ), $deferred ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded document only; never media bytes.
+
 					$files[ array_key_last( $files ) ] = array(
 						'path'    => $relative,
-						'content' => Static_Site_Importer_Deferred_Media_Stage::source_references( (string) file_get_contents( $absolute ), $deferred ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded document only; never media bytes.
+						'content' => $content,
 					);
+					// Sidecars name documents by artifact path, under `website/`.
+					$rewrites[ str_starts_with( $relative, 'website/' ) ? $relative : 'website/' . $relative ] = array( $digest, hash( 'sha256', $content ) );
 				}
 				if ( $report ) {
 					$report_bytes += $bytes;
@@ -468,7 +474,7 @@ final class Static_Site_Importer_Request_Bundle {
 			return self::report_total_error( $report_bytes, $limits['max_report_total_bytes'] );
 		}
 		usort( $files, static fn( array $left, array $right ): int => strcmp( $left['path'], $right['path'] ) );
-		return array(
+		$bundle = array(
 			'files'           => $files,
 			'compiler_limits' => array(
 				'max_files'              => count( $files ) - $media_files + count( $generated_files ),
@@ -496,6 +502,9 @@ final class Static_Site_Importer_Request_Bundle {
 				}
 			},
 		);
+		// Capture box-tree evidence follows the documents whose media links changed.
+		$bundle['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $files, $rewrites, $bundle['payload_reader'] );
+		return $bundle;
 	}
 
 	/**
