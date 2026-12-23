@@ -269,3 +269,38 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
     own_unmeasured: ownUnmeasured, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }
+
+// The `check-scope` entry that decides a finding alone: its own check on its
+// own cells. A route-less count depends on which routes were opened, and
+// authoring parity compares a new post with the other pages of the scope, so
+// both take every selected route.
+export function ownFindingScope(finding, scope) {
+  const check = measurementOf(finding);
+  const routed = scope.cells.filter((cell) => routeOf(cell) != null);
+  const every = check === 'authoring_parity' || scope.finding_cells.some((cell) => routeOf(cell) == null);
+  return { cells: every ? routed : routed.filter((cell) => inScope(scope.finding_cells, cell)), check, signature: finding.signature };
+}
+
+// The verdict of a candidate whose own finding can no longer be proved fixed,
+// or null while it can. `measured` holds only the finding's own check, or is
+// null when the reduced page failed before any. The rest was not measured: its
+// lists are empty and `skipped` names what they leave out. `selection` is the
+// whole scope, `scope` the part of it that was measured.
+export function stoppedVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, selection = null) {
+  const state = measured ?? { routes: [], visual: [], findings: [], coverage: [] };
+  if (acceptanceConfirmation(before, state, signature, scope, repro).provable) return null;
+  const { own, viewGone, measurement } = ownProof(before, state, signature, scope, repro);
+  const siteCount = (evaluation) => occurrences(findingFor(evaluation, signature));
+  const siteOwn = { before: siteCount(siteBase), after: measured ? siteCount(inherited) : null };
+  const compared = compareImports(scopedEvaluation({ ...before, findings: [] }, scope.cells), { ...state, findings: [] });
+  const checks = [...new Set([...(siteBase.coverage || []).filter(({ status }) => status === 'measured').map(({ check }) => check), ...siteBase.findings.map(measurementOf)])];
+  const ran = measured && (measurement ?? measurementOf(findingFor(siteBase, signature)));
+  return { pass: false, skipped: { reason: 'own_finding_not_proved', checks: checks.filter((check) => check !== ran).sort(),
+    cells: selection && selection.cells.filter((cell) => routeOf(cell) != null).length - scope.cells.length },
+    own: measured ? own : { ...own, after: null }, own_proved: false, own_repro: repro, own_view_gone: viewGone,
+    own_unmeasured: !measured || viewGone || gapsIn(state, scope.finding_cells, measurement).length > 0,
+    own_site: { ...siteOwn, delta: measured ? siteOwn.after - siteOwn.before : null },
+    blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
+    unconfirmed: { blockers: [], visual: [] }, unmeasured_on_base: [], noise: [], confirmation_unmeasured: [],
+    acceptance_scope: { ...scope, measured_cells: state.visual.filter((cell) => cell.verified).length } };
+}

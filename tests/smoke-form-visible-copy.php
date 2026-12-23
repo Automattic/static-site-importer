@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $cases = array(
 	'label-description' => array( '<div class="field"><label for="em"><span>Email</span><span class="description required">(required)</span></label><p class="description">Email</p><input id="em" type="email" aria-required="true"></div>', array( 'Email', '(required)', 'Email', 'INPUT' ) ),
 	'legend-description' => array( '<div class="field"><label for="n">Name</label><input id="n" type="text"></div><fieldset class="form-item phone"><legend id="ph-w"><div class="title"><span>Phone</span><span class="description required">(required)</span></div><p class="description">Phone</p></legend><div class="field"><label class="caption" for="ph"><div class="caption-text"></div></label><input id="ph" type="text" name="fullPhone" autocomplete="tel-national" aria-labelledby="ph-w" aria-required="true"></div></fieldset>', array( 'Name', 'INPUT', 'Phone', '(required)', 'Phone', 'INPUT' ) ),
+	'description-after-field' => array( '<div class="field"><label for="needs">Needs</label><div class="box"><textarea id="needs" aria-describedby="needs-note"></textarea></div><div id="needs-note"><div class="note"><p><em>(describe your project)</em></p></div></div></div>', array( 'Needs', 'INPUT', '(describe your project)' ) ),
 );
 foreach ( $cases as $name => [ $field, $expected ] ) {
 	$html      = '<form>' . $field . '<button type="submit">Send</button></form>';
