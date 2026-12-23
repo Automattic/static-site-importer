@@ -659,7 +659,20 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( '' === (string) $product->get_price() || ! is_array( $affixes ) || ! is_string( $affixes['prefix'] ?? null ) || ! is_string( $affixes['suffix'] ?? null ) ) {
 			return $html;
 		}
+		if ( 0 === ( $affixes['decimals'] ?? null ) ) {
+			$html = self::trim_zero_decimals( $html );
+		}
 		return esc_html( $affixes['prefix'] ) . $html . esc_html( $affixes['suffix'] );
+	}
+
+	/** Drop the store's zero decimals from whole amounts ("$150.00"), as the source shows them; "$12.50" keeps its own. */
+	private static function trim_zero_decimals( string $html ): string {
+		$decimals  = function_exists( 'wc_get_price_decimals' ) ? (int) wc_get_price_decimals() : 2;
+		$separator = function_exists( 'wc_get_price_decimal_separator' ) ? (string) wc_get_price_decimal_separator() : '.';
+		if ( $decimals < 1 || '' === $separator ) {
+			return $html;
+		}
+		return (string) preg_replace( '/(?<=\d)' . preg_quote( $separator, '/' ) . '0{' . $decimals . '}(?!\d)(?![^<>]*>)/', '', $html );
 	}
 
 	/** Layer provider styles and size image links in imported cards. */
