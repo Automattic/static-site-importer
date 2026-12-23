@@ -72,6 +72,14 @@ $loose = $findings_for( '<div id="search"></div><div id="back"></div><div id="ol
 </script>' );
 $assert( array() === $loose, 'strings-hashes-and-comments-are-not-selections', (string) json_encode( $loose ) );
 
+// Catches: a `#id` in an attribute value counts, or dropping it also drops the ids outside it, in the same or a later selector.
+$attribute = $findings_for( '<div id="top"></div><div id="list"></div><div id="tabs"></div><div id="menu"></div><div id="grid"></div><script>document.querySelectorAll(\'a[href="#top"]\');document.querySelector(\'a[title="[1] #top"]\');$("#list[data-on] a[href=\'#top\']");$(\'[data-on="1"]#tabs [data-b="2"]\');document.querySelector(`${small?"#menu":"#nav"}`);document.querySelector(\'a[href="#top\'+n+\'"]\');document.querySelector("#grid");document.querySelector(\'a[rel="x"]\');</script>' );
+$assert( array( '#list', '#tabs', '#menu', '#grid' ) === $selectors( $attribute ), 'attribute-values-are-not-selections', (string) json_encode( $selectors( $attribute ) ) );
+
+// Catches: cutting a line at `//` hides a real selection after a URL. The cost is the documented limit: a trailing comment (#nav) is read too.
+$one_line = $findings_for( '<div id="grid"></div><div id="nav"></div><script>function esc(s){return s.replace(/[&<>"\']/g,"")}var u="//example.com/a.jpg";document.getElementById("grid").innerHTML=esc(u); // document.querySelector("#nav")</script>' );
+$assert( array( '#grid', '#nav' ) === $selectors( $one_line ), 'slashes-in-a-line-do-not-hide-a-selection', (string) json_encode( $selectors( $one_line ) ) );
+
 // Catches: an id matched by prefix, or single-quoted, backtick, jQuery or querySelectorAll selections missed.
 $quoting = $findings_for( '<nav id="nav"></nav><div id="nav-toggle"></div><ul id="list"></ul><p id="note"></p><span id="badge"></span><script>document.getElementById(`nav-toggle`).hidden=false;document.querySelector(\'main #list > li\');$("#note").text("x");document.querySelectorAll("#badge, .other");</script>' );
 $assert( array( '#nav-toggle', '#list', '#note', '#badge' ) === $selectors( $quoting ), 'each-selection-form-names-exactly-its-id', (string) json_encode( $selectors( $quoting ) ) );

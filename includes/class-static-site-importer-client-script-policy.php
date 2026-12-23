@@ -747,16 +747,18 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	/**
-	 * Ids a script selects: `getElementById()` arguments and `#id` parts of `querySelector()`, `querySelectorAll()`, `$()` and `jQuery()` selectors, outside comments.
+	 * Ids a script selects: `getElementById()` arguments and `#id` parts of `querySelector()`, `querySelectorAll()`, `$()` and `jQuery()` selectors, outside block comments, whole-line comments and quoted attribute values.
 	 *
 	 * @return array<int,string>
 	 */
 	private static function selected_ids( string $script ): array {
-		// Only comments that open a line: `//` inside a minified line may be part of a URL.
+		// Only comments that open a line: telling a later `//` from a URL in a string takes a JavaScript parser.
 		$script = (string) preg_replace( array( '#/\*.*?\*/#s', '#^\s*//.*$#m' ), '', $script );
 		preg_match_all( '/getElementById\(\s*([\'"`])([\w-]+)\1/', $script, $by_id );
 		preg_match_all( '/(?:querySelector(?:All)?|(?<![\w$])\$|jQuery)\(\s*([\'"`])((?:(?!\1).)*)\1/', $script, $selectors );
-		preg_match_all( '/#([\w-]+)/', implode( ' ', $selectors[2] ), $in_selectors );
+		// `a[href="#top"]` selects the link, not #top. The quote may stay open: `'a[href="#' + id`.
+		$selectors = (array) preg_replace( '/=(["\']).*?(?:\1|$)/', '', $selectors[2] );
+		preg_match_all( '/#([\w-]+)/', implode( ' ', $selectors ), $in_selectors );
 		return array_merge( $by_id[2], $in_selectors[1] );
 	}
 
