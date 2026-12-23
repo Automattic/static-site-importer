@@ -1790,6 +1790,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				}
 			}
 		}
+		// Copy the source shows after the field keeps its own paragraph there,
+		// so the provider must not print the same words again under the control.
+		$active = array_values( array_filter( $indices, static fn( int $index ): bool => ! isset( $state->suppressed_controls[ $index ] ) ) );
+		$help   = 1 === count( $active ) ? ( $state->field_blocks[ $active[0] ]['attrs']['helpText'] ?? null ) : null;
+		if ( is_string( $help ) && '' !== $help && in_array( $help, self::paragraphs_after_control( $block, $active[0] ), true ) ) {
+			unset( $state->field_blocks[ $active[0] ]['attrs']['helpText'] );
+		}
 		foreach ( $block['innerBlocks'] ?? array() as $slot => $child ) {
 			// A sibling option label belongs to the control in this wrapper,
 			// even when another group reuses its authored id.
@@ -1863,6 +1870,30 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$consumed[ $slot ] = true;
 		}
 		return $consumed;
+	}
+
+	/**
+	 * Text of the readable paragraphs that follow a control inside a block.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 * @param int                 $index Control index.
+	 * @param bool                $seen  Whether the control was already passed.
+	 * @return array<int,string>
+	 */
+	private static function paragraphs_after_control( array $block, int $index, bool &$seen = false ): array {
+		if ( ( $block['form_control_index'] ?? null ) === $index ) {
+			$seen = true;
+			return array();
+		}
+		if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) ) {
+			$text = html_entity_decode( wp_strip_all_tags( $block['innerHTML'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			return $seen ? array( trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) ) : array();
+		}
+		$paragraphs = array();
+		foreach ( $block['innerBlocks'] ?? array() as $child ) {
+			array_push( $paragraphs, ...self::paragraphs_after_control( $child, $index, $seen ) );
+		}
+		return $paragraphs;
 	}
 
 	/**
