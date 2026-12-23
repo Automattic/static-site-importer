@@ -996,12 +996,13 @@ final class Static_Site_Importer_Quality_Gates {
 				$resolution['evidence']                        = $evidence;
 			}
 			if ( $resolved_by_provider && in_array( $receipt['role'] ?? '', array( 'form', 'order_lookup' ), true ) ) {
-				// The row stays for audit; it now says what the import did.
+				// The row stays for audit; it now says what the import did. The block may
+				// still need setup before visitors can use it, so it does not say it works.
 				$diagnostic['severity']         = 'info';
 				$diagnostic['loss_class']       = Static_Site_Importer_Diagnostic_Loss_Classes::NATIVE_CONVERSION;
 				$diagnostic['diagnostic_class'] = Static_Site_Importer_Diagnostic_Loss_Classes::NATIVE_CONVERSION;
 				$diagnostic['repair_bucket']    = Static_Site_Importer_Diagnostic_Loss_Classes::NATIVE_CONVERSION;
-				$diagnostic['message']          = 'Converted to a working WordPress form block that handles submissions on the site, in place of the source form and its own submit script.';
+				$diagnostic['message']          = 'The provider replaced the source form with a WordPress block.';
 			}
 			$diagnostics[ $index ] = $diagnostic;
 			if ( $resolved_by_provider ) {
