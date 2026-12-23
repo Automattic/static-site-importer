@@ -14,6 +14,10 @@
 // notes (`cook`, the default, with the pass's triage.json; `cook_import_failed`
 // with `import_failed`'s triage_path).
 //
+// A `cook` step note names its site and pass, so an ordinary Cook's reroute or
+// check-wrong counts for that site (lib.mjs `cookHistory`). An import failure's
+// ordinary Cook is not offered those choices, so its note names neither.
+//
 // Usage: cook-note.mjs --instance <workflow instance> --triage <triage.json> [--step <cook step id>]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -33,8 +37,9 @@ export const cookSummary = (form) => String(form?.summary || form?.incomplete_re
 const kindOf = (url) => (/\/pull\/\d+/.test(url) ? 'pr' : 'issue');
 
 // cooks: [{ cook, task_url }]. Returns what each Cook got: posted, noted
-// (already on the task), or skipped (with its reason).
-export function postCookNotes(cooks, { gh = defaultGh, homeboy = defaultHomeboy, allowlist = trustedAccounts() } = {}) {
+// (already on the task), or skipped (with its reason). `scope`: the site and
+// pass the notes name (lib.mjs `loopCookNote`).
+export function postCookNotes(cooks, { gh = defaultGh, homeboy = defaultHomeboy, allowlist = trustedAccounts(), scope = null } = {}) {
   const comments = new Map();
   const taskComments = (url) => {
     if (!comments.has(url)) comments.set(url, JSON.parse(gh(kindOf(url), 'view', url, '--json', 'comments')).comments || []);
@@ -46,7 +51,7 @@ export function postCookNotes(cooks, { gh = defaultGh, homeboy = defaultHomeboy,
     if (outcome?.kind === 'infrastructure') return { cook, task_url: url, result: 'skipped', reason: `infrastructure: ${outcome.error_code}` };
     if (!endedWithoutPullRequest(outcome)) return { cook, task_url: url, result: 'skipped', reason: outcome?.kind ?? 'unsettled' };
     if (taskComments(url).some((comment) => trustedComment(comment, allowlist) && cookNoteOf(comment.body, cook))) return { cook, task_url: url, result: 'noted' };
-    const body = loopCookNote(cook, cookSummary(homeboy('agent-task', 'review', cook)?.review_form));
+    const body = loopCookNote(cook, cookSummary(homeboy('agent-task', 'review', cook)?.review_form), scope);
     gh(kindOf(url), 'comment', url, '--body', body);
     taskComments(url).push({ body, author: { login: allowlist[0] } });
     return { cook, task_url: url, result: 'posted' };
@@ -62,9 +67,10 @@ if (isEntry(import.meta.url)) {
   const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
   const run = defaultHomeboy('runs', 'show', args.instance, '--format', 'json');
   if (!run) { console.error(`[cook-note] cannot read run ${args.instance}`); process.exit(1); }
-  const results = postCookNotes(passCooks(run, triage, args.step || 'cook'));
+  const step = args.step || 'cook';
+  const results = postCookNotes(passCooks(run, triage, step), { scope: step === 'cook' ? { site: triage.url, instance: args.instance } : null });
   for (const r of results) console.error(`[cook-note] ${r.cook ?? '?'} on ${r.task_url ?? '?'}: ${r.result}${r.reason ? ` (${r.reason})` : ''}`);
-  const text = `${JSON.stringify({ step: args.step || 'cook', posted: results.filter((r) => r.result === 'posted').length, cooks: results })}\n`;
+  const text = `${JSON.stringify({ step, posted: results.filter((r) => r.result === 'posted').length, cooks: results })}\n`;
   if (process.env.HOMEBOY_STEP_OUTPUT) fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT, text);
   else process.stdout.write(text);
 }

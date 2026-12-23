@@ -824,11 +824,14 @@ $GLOBALS['product'] = new class {
 	public function get_id() { return 43; }
 };
 ob_start();
-foreach ( $GLOBALS['ssi_filters']['woocommerce_before_add_to_cart_quantity'] ?? array() as $callback ) {
-	$callback();
+foreach ( array( 'before', 'after' ) as $side ) {
+	foreach ( $GLOBALS['ssi_filters'][ 'woocommerce_' . $side . '_add_to_cart_quantity' ] ?? array() as $callback ) {
+		$callback();
+	}
+	echo 'before' === $side ? '[native quantity]' : '';
 }
 $caption = ob_get_clean();
-if ( 'Add to Cart' !== apply_filters( 'woocommerce_product_single_add_to_cart_text', 'Add to cart', $GLOBALS['product'] ) || '<span class="ssi-purchase-quantity-label" aria-hidden="true">Quantity</span>' !== $caption ) {
+if ( 'Add to Cart' !== apply_filters( 'woocommerce_product_single_add_to_cart_text', 'Add to cart', $GLOBALS['product'] ) || '<div class="ssi-purchase-quantity"><span class="ssi-purchase-quantity-label" aria-hidden="true">Quantity</span>[native quantity]</div>' !== $caption ) {
 	throw new RuntimeException( 'Native purchase form lost the source quantity caption or button wording: ' . $caption );
 }
 $overlay = Static_Site_Importer_Product_Presentation::capture( $purchase );

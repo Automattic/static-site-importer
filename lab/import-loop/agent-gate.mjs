@@ -42,7 +42,7 @@ export function agentGateText(minutes) {
     local: ' A local run creates its Studio site fresh and can differ from the pass, for example by serving a route the pass\'s import answers with 404, so a regression only your local run shows is evidence to report, not a reason to declare the task incomplete.',
   };
   return {
-    run: `Do not run the acceptance gate, or a whole re-import, yourself: it repeats work that took this pass about ${minutes} minutes, and takes longer beside other Cooks, so your session would be stopped before it ends and your change might not be published. Cook runs it after you finish. Check your change with your regression test, the tests nearest your change, the reduced page when there is one, and the captured routes the cells below name.`,
+    run: `Do not run the acceptance gate, or a whole re-import, yourself: it repeats work that took this pass about ${minutes} minutes, and takes longer beside other Cooks, so your session would be stopped before it ends and your change might not be published. Cook runs it after you finish. Check your change with your regression test, the tests nearest your change, the reduced page when there is one, and the captured routes the cells below name (with the compile-routes.sh command, when this prompt gives one).`,
     use: `when you use one. The base findings ${evidence}`,
     done: 'and your regression test and the tests nearest your change pass. Not having run the acceptance gate is not a reason to declare the task incomplete.',
     local: '',

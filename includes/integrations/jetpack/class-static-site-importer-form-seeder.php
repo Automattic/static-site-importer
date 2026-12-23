@@ -396,8 +396,20 @@ class Static_Site_Importer_Form_Seeder {
 		if ( '' === $slot_hook ) {
 			$root = self::without_id_only_root( $root, $state->form['layout_graph'] ?? null );
 		}
-		$form_attrs              = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
-		$form_attrs['className'] = $state->scope;
+		$choice_labels = array();
+		$bare_labels   = array();
+		foreach ( $state->field_blocks as $control_index => $field_block ) {
+			$choice_label = 'jetpack/field-checkbox' === $field_block['name'] ? Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $state->form, $control_index ) : null;
+			if ( 'label' === ( $choice_label['tag'] ?? null ) && Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+				$choice_labels[ $control_index ] = true;
+				if ( Static_Site_Importer_Form_Readable_Substitution::is_bare_choice_label( $state->form, $control_index, $choice_label ) ) {
+					$bare_labels[ $control_index ] = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'field-' . $control_index );
+				}
+			}
+		}
+		list( $root, $bare_labels ) = Static_Site_Importer_Form_Readable_Substitution::without_bare_choice_labels( $root, $bare_labels );
+		$form_attrs                 = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
+		$form_attrs['className']    = $state->scope;
 		// Jetpack otherwise constructs a legacy Submit button for a buttonless form.
 		$has_submit = false;
 		foreach ( $state->field_blocks as $field ) {
@@ -434,8 +446,9 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/field-checkbox' === $field_block['name'] && isset( $state->presentation_descriptors[ $control_index ] ) ) {
 				// A wrapping source `<label>` is the checkbox's field box: the
 				// producer's shell paints it, the provider choice wrap only arranges it.
-				$choice_label = Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $state->form, $control_index );
-				if ( 'label' === ( $choice_label['tag'] ?? null ) && Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+				if ( isset( $bare_labels[ $control_index ] ) ) {
+					$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_bare_choice_label( $state->presentation_descriptors[ $control_index ], $state->scope, $control_index );
+				} elseif ( isset( $choice_labels[ $control_index ] ) ) {
 					$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_choice_box_label( $state->presentation_descriptors[ $control_index ] );
 					$field_box_labels[ $control_index ]                = true;
 				}

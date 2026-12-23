@@ -13,6 +13,7 @@ if ( ! class_exists( 'Static_Site_Importer_Entity_Materializer_Registry' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
 }
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Native wrappers own topology; the provider owns only field semantics. */
@@ -196,6 +197,90 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$destinations[] = $destination;
 		}
 		$descriptor['destinations'] = $destinations;
+		return $descriptor;
+	}
+
+	/** The label facts a checkbox field states itself once its label's own group is gone. */
+	private const BARE_CHOICE_LABEL_FACTS = array( 'display', 'box_sizing', 'margin', 'margin_top', 'margin_right', 'margin_bottom', 'margin_left' );
+
+	/**
+	 * Whether a checkbox's wrapping `<label>` states nothing its field cannot:
+	 * no class of its own, no paint, padding or size, and nothing that
+	 * changes at another width or state. Its group would only add a level to
+	 * the editor's tree ({@see self::without_bare_choice_labels()}).
+	 *
+	 * @param array<string,mixed> $form  Form entity.
+	 * @param int                 $index Control index.
+	 * @param array<string,mixed> $label Topology node of the wrapping label.
+	 */
+	public static function is_bare_choice_label( array $form, int $index, array $label ): bool {
+		$graph = $form['presentation_graph'] ?? array();
+		if ( array() !== array_filter( Static_Site_Importer_Form_Presentation::class_tokens( $label ), static fn( string $token ): bool => ! self::is_engine_class( $token ) ) || isset( self::choice_proxies( $graph )[ $index ] ) ) {
+			return false;
+		}
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( ( $variant['index'] ?? null ) === $index && in_array( $variant['role'] ?? null, array( 'label', 'control_container' ), true ) ) {
+				return false;
+			}
+		}
+		foreach ( $graph['controls'] ?? array() as $control ) {
+			if ( ( $control['index'] ?? null ) === $index ) {
+				$styles = $control['label']['styles'] ?? array();
+				return in_array( $styles['display'] ?? 'inline', array( 'block', 'inline-block' ), true )
+					&& array() === array_diff_key( $styles, array_flip( array( ...self::BARE_CHOICE_LABEL_FACTS, ...self::LABEL_TEXT_FACTS ) ) );
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Replace each bare choice label's group with the checkbox field it holds.
+	 *
+	 * @param array<string,mixed> $block   Substituted readable block.
+	 * @param array<int,string>   $classes Field class of each bare choice label, by control index.
+	 * @return array{0:array<string,mixed>,1:array<int,true>} The block, and the controls whose group went.
+	 */
+	public static function without_bare_choice_labels( array $block, array $classes ): array {
+		$removed = array();
+		foreach ( $block['innerBlocks'] ?? array() as $key => $child ) {
+			list( $child, $below ) = self::without_bare_choice_labels( $child, $classes );
+			$removed              += $below;
+			$field                 = $child['innerBlocks'][0] ?? array();
+			$tokens                = explode( ' ', (string) ( $field['attrs']['className'] ?? '' ) );
+			$index                 = array_key_first( array_intersect( $classes, $tokens ) );
+			if ( null !== $index && 'core/group' === ( $child['blockName'] ?? '' ) && 1 === count( $child['innerBlocks'] )
+				&& array( 'className' ) === array_keys( $child['attrs'] ?? array() )
+				&& array() === array_filter( explode( ' ', (string) $child['attrs']['className'] ), static fn( string $token ): bool => ! self::is_engine_class( $token ) ) ) {
+				$child             = $field;
+				$removed[ $index ] = true;
+			}
+			$block['innerBlocks'][ $key ] = $child;
+		}
+		return array( $block, $removed );
+	}
+
+	/** Whether the producer added this class: a compiled selector's, or the marker of a plain `<label>`. */
+	private static function is_engine_class( string $token ): bool {
+		return str_starts_with( $token, BoxTree::RULE_MATCH_CLASS_PREFIX ) || str_starts_with( $token, 'blocks-engine-source-label-' );
+	}
+
+	/**
+	 * The choice wrap in place of its bare label's group: the wrap takes the
+	 * label's box, and the field around it draws none, so the wrap sits in the
+	 * source parent as the label did. The editor's field block draws none either.
+	 *
+	 * @param array<string,mixed> $descriptor Field presentation descriptor.
+	 * @return array<string,mixed>
+	 */
+	public static function with_bare_choice_label( array $descriptor, string $scope, int $index ): array {
+		$descriptor['destinations'][] = array(
+			'part'       => 'bare_choice_field',
+			'role'       => 'label',
+			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'field-' . $index ) . '-wrap',
+			'properties' => array(),
+			'resets'     => array( 'display' => 'contents' ),
+			'editor'     => array( 'drop' => true ),
+		);
 		return $descriptor;
 	}
 
