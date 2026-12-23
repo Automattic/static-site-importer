@@ -433,6 +433,21 @@ $layout = parse_blocks( $markup )[0] ?? array();
 $outer  = $layout['innerBlocks'][0] ?? array();
 // The source layout keeps its place among its siblings, so sibling combinators still reach it.
 $assert( 'shop-layout' === ( $layout['attrs']['className'] ?? '' ) && 1 === count( $layout['innerBlocks'] ?? array() ) && 'woocommerce/product-collection' === ( $outer['blockName'] ?? '' ) && true === ( $outer['attrs']['query']['inherit'] ?? null ), 'region-holds-an-archive-collection-around-its-children', (string) json_encode( $layout['attrs'] ?? null ) );
+// A region laid out as a flex row keeps its columns: the collection box takes
+// the plan's transparent transport class. Without one it keeps its plain box.
+$assert( ! isset( $outer['attrs']['className'] ) && str_starts_with( (string) ( $outer['innerContent'][0] ?? '' ), '<div class="wp-block-woocommerce-product-collection">' ), 'collection-without-transport-keeps-its-plain-box', (string) json_encode( $outer['innerContent'][0] ?? null ) );
+$transported = $adopted['entities'][ $list_id ]['manifest']['product_listings'][0];
+$transported['grid']['collection_layout'] = array(
+	'wrapper_display' => 'contents',
+	'wrapper_classes' => \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingQueryPresentation::COLLECTION_WRAPPERS,
+);
+foreach ( array(
+	'page'    => Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $transported, array( 'status' => 'mapped' ) ),
+	'archive' => Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $transported ),
+) as $kind => $transported_markup ) {
+	$box = parse_blocks( $transported_markup )[0]['innerBlocks'][0] ?? array();
+	$assert( 'woocommerce/product-collection' === ( $box['blockName'] ?? '' ) && 'blocks-engine-collection-transport' === ( $box['attrs']['className'] ?? '' ) && '<div class="wp-block-woocommerce-product-collection blocks-engine-collection-transport">' === trim( (string) ( $box['innerContent'][0] ?? '' ) ), $kind . '-collection-box-is-transparent', (string) json_encode( $box['attrs']['className'] ?? null ) );
+}
 $aside        = $outer['innerBlocks'][0] ?? array();
 $filters      = $aside['innerBlocks'] ?? array();
 $filter_names = array_column( $filters, 'blockName' );
