@@ -440,10 +440,21 @@ hand-written.
 | Linked PR already refuted at the same head and measured bases (and, in the tools lane, the same tools commit) | `wait`; neither triage nor confirm remeasures it |
 | Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
 | Linked PR not refuted | `confirm_existing` |
-| Issue already scheduled or pass Cook budget spent | `wait` |
+| Issue already scheduled | `wait` |
+| Another unmeasured finding with the same recorded error has a Cook this pass or an open fix | `wait` (`shared_with` names its issue) |
+| Pass Cook budget spent | `wait` |
 | Unmeasured blocker | `tools_cook` with the same-import tools gate |
 | A tools fix reopened the site's design decision, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
 | Otherwise | `cook`; a refuted PR is reworked on its own branch |
+
+Unmeasured findings that recorded the same error share one Cook
+(`recordedError` in `decide.mjs`: the evidence text, or its `error`, of every
+occurrence, compared exactly). The Cook works the first finding's issue. Its
+prompt lists every affected check with its issue and cells, its `cook_items`
+entry lists the others under `shared`, and its tools gate gets one `--signature`
+per finding: one evaluation and one corpus replay, which pass only when every
+check is measured or structurally inapplicable. Findings with different errors,
+or whose evidence names no error, keep their own Cooks.
 
 Tools repairs and product Cooks run in the same pass; tools repairs take the
 pass's Cooks first. A product finding waits (`measurement_pending`) only when

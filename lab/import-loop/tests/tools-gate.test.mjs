@@ -243,6 +243,28 @@ test('tools gate: confirm reuses a passing verdict for the same tools files only
   assert.equal((await toolsGate({ ...at, candidate: same('head') })).reused, undefined);
 });
 
+// SSI#4115: findings with one recorded error share a Cook, whose gate checks them all.
+test('tools gate: a shared Cook passes only when every target is measured, in one evaluation', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, replay, calls, toolsGate } = await gateFixture(t);
+  const gapOf = (signature, check) => ({ check, signature, measured: false, occurrences: [{ route: '/', width: null }] });
+  const one = gapOf('one', 'x'), two = gapOf('two', 'y'), measured = [one, two].map((f) => ({ ...f, measured: true }));
+  const at = { base: tree('base', 'base', measured), corpus, transformer, findings: passFindings([one, two, { ...wrong, signature: 'full' }]), capture, replay, signature: ['one', 'two'] };
+  const partial = await toolsGate({ ...at, candidate: tree('partial', 'partial', [measured[0], two]) });
+  assert.deepEqual([partial.pass, partial.site.reason, calls()], [false, 'y: target has no complete measurement', ['partial']]);
+  const candidate = tree('candidate', 'candidate', measured);
+  const passed = await toolsGate({ ...at, candidate });
+  assert.deepEqual([passed.pass, passed.site.targets.map((target) => [target.signature, target.pass])], [true, [['one', true], ['two', true]]]);
+  assert.deepEqual(calls(), ['candidate', 'base', 'candidate'], 'one evaluation of the pass and one corpus replay');
+  // Confirm judges each finding on its own and reuses the shared verdict.
+  for (const [signature, check] of [['one', 'x'], ['two', 'y']]) {
+    const alone = await toolsGate({ ...at, candidate, signature });
+    assert.deepEqual([alone.pass, alone.reused, alone.site.check], [true, true, check]);
+  }
+  assert.equal((await toolsGate({ ...at, candidate })).reused, true);
+  assert.deepEqual(calls(), []);
+  await assert.rejects(toolsGate({ ...at, candidate, signature: ['one', 'full'] }), /only unmeasured findings can share a tools gate/);
+});
+
 // Cooks of one pass share an evaluation of the unchanged base only when they
 // need the same work: a scoped result answers for its own check and cells, and
 // a full one for measured targets.

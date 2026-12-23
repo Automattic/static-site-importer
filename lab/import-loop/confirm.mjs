@@ -53,7 +53,8 @@ const log = (...parts) => console.error('[confirm]', ...parts);
 // when the shared acceptance comparison passes for each finding.
 process.env.PREDICATE_CAPTURE = triage.reimport.capture;
 const verdicts = new Map();
-const cooked = new Set((triage.cook_items || []).map((cook) => cook.issue_url));
+// A shared Cook works every issue it lists; its own confirm judges its pull request on all of them.
+const cooked = new Set((triage.cook_items || []).flatMap((cook) => [cook.issue_url, ...(cook.shared || []).map((other) => other.issue_url)]));
 const allowlist = trustedAccounts();
 const skippedHeads = readJson(path.join(path.dirname(args.triage), 'skipped-heads.json')) || {};
 const linked = new Map(triage.tracked.map((item) => [item, linkedPullRequests(item.issue_url, allowlist)]));
