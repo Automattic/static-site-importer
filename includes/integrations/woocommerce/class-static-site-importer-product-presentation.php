@@ -76,6 +76,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$stepper     = self::quantity_stepper( $entity );
 		$buttons     = $stepper ? array_column( $stepper['members'], 'index' ) : array();
 		$action      = self::purchase_action( $entity );
+		$pinned      = null === $action ? self::pinned_submits( $entity ) : array();
 
 		$purchase_wording = array();
 		foreach ( $entity['controls'] ?? array() as $index => $control ) {
@@ -101,6 +102,16 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 			$styles  = $control['styles'] ?? self::block_styles( $control['presentation']['style'] ?? array() );
 			$caption = array();
+			// The source's own wording for the quantity caption and the button. A
+			// pinned copy still names the action.
+			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
+			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
+			if ( '' !== $text && self::validate_wording( array( $role => array( 'label' => $text ) ) ) ) {
+				$purchase_wording[ $role ] = array( 'label' => $text );
+			}
+			if ( 'submit' === $role && in_array( $index, $pinned, true ) ) {
+				continue;
+			}
 			foreach ( $entity['presentation_graph']['controls'] ?? array() as $row ) {
 				if ( ( $row['index'] ?? null ) === $index ) {
 					$styles  = isset( $row['control']['styles'] ) ? self::resolve_urls( $row['control']['styles'], $row['control']['provenance'] ?? array() ) : $styles;
@@ -129,12 +140,6 @@ final class Static_Site_Importer_Product_Presentation {
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
 			$declarations      = self::declarations( $styles );
-			// The source's own wording for the quantity caption and the button.
-			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
-			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
-			if ( '' !== $text && self::validate_wording( array( $role => array( 'label' => $text ) ) ) ) {
-				$purchase_wording[ $role ] = array( 'label' => $text );
-			}
 			// Each variation may have its own captured design; do not flatten
 			// several source selects onto the last control's presentation.
 			$slot = 'variation' === $role ? $role . ':' . count( array_filter( array_keys( $rules ), static fn( $key ) => str_starts_with( $key, 'variation:' ) ) ) : $role;
@@ -228,6 +233,32 @@ final class Static_Site_Importer_Product_Presentation {
 	private static function purchase_action( array $entity ): ?int {
 		$marked = array_keys( array_filter( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array(), static fn( $control ): bool => is_array( $control ) && true === ( $control['purchase_action'] ?? null ) ) );
 		return 1 === count( $marked ) && is_int( $marked[0] ) ? $marked[0] : null;
+	}
+
+	/**
+	 * Submits pinned to the viewport beside one that stays in the form's flow.
+	 *
+	 * A phone layout often repeats the purchase button in a fixed bar. The
+	 * native form has one button, in the flow, so the copy must not style it.
+	 *
+	 * @return list<int> Control indexes.
+	 */
+	private static function pinned_submits( array $entity ): array {
+		$pinned = array();
+		$flow   = false;
+		$styles = array_column( $entity['presentation_graph']['controls'] ?? array(), 'control', 'index' );
+		foreach ( $entity['controls'] ?? array() as $index => $control ) {
+			$type = strtolower( (string) ( $control['type'] ?? '' ) );
+			if ( 'submit' !== $type && ! ( 'button' === strtolower( (string) ( $control['tag'] ?? '' ) ) && '' === $type ) && 'button' !== strtolower( (string) ( $control['role'] ?? '' ) ) ) {
+				continue;
+			}
+			if ( 'fixed' === ( $styles[ $index ]['styles']['position'] ?? $control['styles']['position'] ?? '' ) ) {
+				$pinned[] = $index;
+			} else {
+				$flow = true;
+			}
+		}
+		return $flow ? $pinned : array();
 	}
 
 	/**
