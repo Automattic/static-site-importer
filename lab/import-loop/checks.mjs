@@ -80,6 +80,13 @@ const scorecardMeasure = (measured, threshold) => {
 const NO_CORE_INPUT_TYPES = new Set(['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range', 'file']);
 const keptInput = (b, slug) => slug === 'authored-input' && NO_CORE_INPUT_TYPES.has(String(b.inputType || '').toLowerCase());
 
+// Core has no block that pages through slides, so a carousel a visitor can page
+// is advisory. One that shows every slide at once, or that nothing moves, is a
+// row of content core blocks hold: it still blocks, as does one whose paging
+// the editor walk did not record.
+const CAROUSEL = 'authored-carousel';
+const keptCarousel = (b, slug) => slug === CAROUSEL && b.carousel?.operable === true && b.carousel.slides > b.carousel.visible;
+
 // The parts of Blocks Engine's in-page collection filter
 // (CollectionFilterBlockGenerator): core has no block that filters or searches
 // the items already on a page, so a filter and its parts are advisory too. A
@@ -102,10 +109,15 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   const blocking = new Map();
   const kept = new Map();
   const filter = new Map();
+  let carousels = 0;
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
       const type = String(b.inputType).toLowerCase();
       kept.set(type, (kept.get(type) || 0) + 1);
+      continue;
+    }
+    if (keptCarousel(b, slug)) {
+      carousels++;
       continue;
     }
     if (keptFilter(b, slug, blocks)) {
@@ -117,6 +129,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   }
   for (const [subject, count] of blocking) findings.push({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length } });
   if (kept.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'authored-input', evidence: { count: [...kept.values()].reduce((n, c) => n + c, 0), of: blocks.length, types: Object.fromEntries(kept) } });
+  if (carousels) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: CAROUSEL, evidence: { count: carousels, of: blocks.length } });
   if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
 }

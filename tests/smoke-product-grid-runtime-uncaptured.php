@@ -285,6 +285,44 @@ foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$single = Static_Site_Importer_Product_Field_Blocks::field( parse_blocks( $image )[0], 'image' );
 	$assert( 'woocommerce/product-image-gallery' === $single['blockName'], 'single-product gallery mapping unchanged' );
 }
+// Card images padded to one canvas keep that shape when WooCommerce draws the
+// product's own, differently shaped image. Images of different shapes, a single
+// card, and an image with its own height state no shared shape.
+foreach ( array(
+	'one canvas'           => array( array( array( 500, 500 ), array( 500, 500 ), array( 300, 300 ) ), 'auto', '1/1' ),
+	'one landscape canvas' => array( array( array( 800, 600 ), array( 400, 300 ), array( 301, 226 ) ), 'auto', '4/3' ),
+	'mixed shapes'         => array( array( array( 500, 500 ), array( 600, 500 ) ), 'auto', null ),
+	'single card'          => array( array( array( 500, 500 ) ), 'auto', null ),
+	'authored height'      => array( array( array( 500, 500 ), array( 500, 500 ) ), '200px', null ),
+) as $case => list( $sizes, $css_height, $expected_ratio ) ) {
+	$captured = array();
+	foreach ( $sizes as $position => list( $image_width, $image_height ) ) {
+		$captured[] = '<!-- wp:image {"width":"100%","metadata":{"blocksEngineIntrinsicSize":{"width":' . $image_width . ',"height":' . $image_height . '}}} --><figure class="wp-block-image"><img src="/card-' . $position . '.jpg" style="width:100%;height:' . $css_height . '"></figure><!-- /wp:image -->';
+	}
+	$canvas_card = '<!-- wp:group --><article>' . $captured[0] . '<!-- wp:heading {"level":3} --><h3>Alpha</h3><!-- /wp:heading --></article><!-- /wp:group -->';
+	$canvas_grid = array(
+		'source_path'   => 'index.html',
+		'selector'      => '.cards',
+		'bindings'      => array( array( 'search_block_markup' => '<!-- wp:group --><div class="cards">' . $canvas_card . '</div><!-- /wp:group -->' ) ),
+		'items'         => array_map(
+			static fn( string $slug, string $markup ): array => array(
+				'product' => $slug,
+				'slots'   => array( 'image' => array( 'markup' => $markup ) ),
+			),
+			array_slice( array( 'alpha', 'beta', 'gamma' ), 0, count( $captured ) ),
+			$captured
+		),
+		'item_template' => array(
+			'block_markup' => $canvas_card,
+			'slots'        => array(
+				array( 'id' => 'image', 'role' => 'image', 'path' => array( 0 ) ),
+				array( 'id' => 'name', 'role' => 'name', 'path' => array( 1 ) ),
+			),
+		),
+	);
+	$canvas_attrs = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $canvas_grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs'] ?? array();
+	$assert( true === ( $canvas_attrs['isDescendentOfQueryLoop'] ?? null ) && ( $canvas_attrs['aspectRatio'] ?? null ) === $expected_ratio && ( $canvas_attrs['scale'] ?? null ) === ( null === $expected_ratio ? null : 'contain' ), 'card image shape, ' . $case );
+}
 // A card whose root already links to the product keeps one anchor: its loop
 // image must not render a second, nested link.
 $linked_card = '<!-- wp:group {"tagName":"a"} --><a class="item" href="/products/alpha/"><!-- wp:group --><div class="img"><!-- wp:image --><figure><img src="/a.jpg"></figure><!-- /wp:image --></div><!-- /wp:group --><!-- wp:heading {"level":3} --><h3>Alpha</h3><!-- /wp:heading --></a><!-- /wp:group -->';

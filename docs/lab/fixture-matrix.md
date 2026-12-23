@@ -122,6 +122,11 @@ node tools/run-fig-fixture-e2e.mjs \
   --run
 ```
 
+Without `--run`, the tool transforms the fixtures and writes the replayable
+recipe (`artifacts.matrix_recipe`) but imports nothing. The run passes when the
+transforms and the plan succeed, and `import_matrix.execution_status` is
+`not_requested`. A plan that errors or misses a fixture still fails.
+
 The summary keeps the two architecture links separate. Blocks Engine transform
 metrics are under `transform` and `metrics.transform_*`; SSI import/materialization
 metrics are under `import_matrix` and `metrics.import_matrix_*`. Use these fields

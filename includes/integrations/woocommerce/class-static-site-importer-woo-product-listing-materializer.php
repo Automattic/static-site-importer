@@ -523,7 +523,15 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$attrs['query']['taxQuery']                       = $term_id > 0 ? array( 'product_cat' => array( $term_id ) ) : array();
 			$attrs['query']['staticSiteImporterListingQuery'] = true;
 		}
-		$opening = '<div class="wp-block-woocommerce-product-collection">';
+		// The source has no box between the region and its children. When the plan
+		// styles a transparent collection box, take it here too, so a region laid
+		// out as a flex row or grid still lays out its own columns.
+		$transport = $grid['collection_layout']['wrapper_classes']['collection'] ?? '';
+		$transport = is_string( $transport ) ? $transport : '';
+		if ( '' !== $transport ) {
+			$attrs['className'] = $transport;
+		}
+		$opening = '<div class="' . esc_attr( trim( 'wp-block-woocommerce-product-collection ' . $transport ) ) . '">';
 		$content = $listing['innerContent'];
 		$closing = end( $content );
 		// The collection sits inside the region, around its children, so the

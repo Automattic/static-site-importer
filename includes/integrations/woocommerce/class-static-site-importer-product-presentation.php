@@ -671,13 +671,40 @@ final class Static_Site_Importer_Product_Presentation {
 			$fact     = self::purchase_row_fact( $graph, $indexes );
 			if ( 'stacked' === ( $fact['flow'] ?? null ) ) {
 				// Block flow gives each control its own line; the button keeps its captured width.
-				$styles['layout:purchase-row']    = array_merge( $full, array( 'display' => 'block' ) );
-				$styles['layout:simple-row']      = $styles['layout:purchase-row'];
+				$styles['layout:purchase-row'] = array_merge( $full, array( 'display' => 'block' ) );
+				$styles['layout:simple-row']   = $styles['layout:purchase-row'];
+				// The source's wrappers are gone, so each control takes the space they put around it.
 				$styles['layout:quantity-box']    = array(
 					'display' => 'flex',
-					'margin'  => '0',
+					'margin'  => self::stacked_margin( $fact['items'][ $indexes['quantity'] ] ),
 				);
-				$styles['layout:purchase-button'] = array( 'margin' => '0' );
+				$styles['layout:purchase-button'] = array( 'margin' => self::stacked_margin( $fact['items'][ $indexes['submit'] ] ) );
+				$slots                            = array(
+					'layout:quantity-box'    => $indexes['quantity'],
+					'layout:purchase-button' => $indexes['submit'],
+				);
+				foreach ( $slots as $slot => $member ) {
+					$patches = array();
+					foreach ( $graph['variants'] ?? array() as $variant ) {
+						$query = self::media_query( $variant['condition'] ?? null );
+						if ( '' === $query || 'control_row_item' !== ( $variant['role'] ?? '' ) || ( $variant['index'] ?? null ) !== $fact['index'] || ( $variant['member_index'] ?? null ) !== $member || ! is_array( $variant['style_patch'] ?? null ) ) {
+							continue;
+						}
+						$patch = array_intersect_key( $variant['style_patch'], array_flip( array( 'margin_top', 'margin_bottom' ) ) );
+						if ( $patch ) {
+							$patches[ $query ] = array_merge( $patches[ $query ] ?? array(), $patch );
+						}
+					}
+					foreach ( $patches as $query => $patch ) {
+						$styles[ $slot . '@' . $query ] = array_filter(
+							array(
+								'margin-top'    => isset( $patch['margin_top'] ) ? self::block_margin( $patch['margin_top'] ) : '',
+								'margin-bottom' => isset( $patch['margin_bottom'] ) ? self::block_margin( $patch['margin_bottom'] ) : '',
+							),
+							static fn( string $value ): bool => '' !== $value
+						);
+					}
+				}
 				return array_map( array( self::class, 'layout_declarations' ), $styles );
 			}
 			if ( $fact ) {
@@ -713,6 +740,19 @@ final class Static_Site_Importer_Product_Presentation {
 			$styles['layout:purchase-button'] = array_merge( $full, array( 'margin' => '0' ) );
 		}
 		return array_map( array( self::class, 'layout_declarations' ), $styles );
+	}
+
+	/** The block space a stacked control's source wrappers put around it. */
+	private static function stacked_margin( array $item ): string {
+		$top    = self::block_margin( $item['margin_top'] ?? '0' );
+		$bottom = self::block_margin( $item['margin_bottom'] ?? '0' );
+		return '0' === $top && '0' === $bottom ? '0' : $top . ' 0 ' . $bottom;
+	}
+
+	/** A captured block margin in pixels; anything else, including a negative one, is no space. */
+	private static function block_margin( mixed $value ): string {
+		$length = self::absolute_length( $value );
+		return '' === $length || 0.0 === (float) $length ? '0' : $length;
 	}
 
 	/**
@@ -800,7 +840,9 @@ final class Static_Site_Importer_Product_Presentation {
 			$track   = 'grid-template-columns' === $property && is_string( $value ) && ( 'auto minmax(0,1fr)' === $value || preg_match( '/^(?:minmax\\(0,1fr\\) minmax\\(0,(?:0|\\d+(?:\\.\\d+)?px)\\)|(?:0|\\d+(?:\\.\\d+)?px) minmax\\(0,1fr\\))$/D', $value ) );
 			$track   = $track || ( 'grid-template-columns' === $property && is_string( $value ) && preg_match( '/^minmax\\((?:0|\\d+(?:\\.\\d+)?px),(?:\\d+(?:\\.\\d+)?|\\.\\d+)fr\\) minmax\\((?:0|\\d+(?:\\.\\d+)?px),(?:\\d+(?:\\.\\d+)?|\\.\\d+)fr\\)$/D', $value ) && ! preg_match( '/,0(?:\\.0+)?fr\\)/', $value ) );
 			$gap     = 'column-gap' === $property && '' !== self::length( $value );
-			if ( $track || $gap || in_array( $value, $allowed[ $property ] ?? array(), true ) ) {
+			$margin  = 'margin' === $property && is_string( $value ) && preg_match( '/^(\\S+) 0 (\\S+)$/D', $value, $sides ) && '' !== self::absolute_length( $sides[1] ) && '' !== self::absolute_length( $sides[2] );
+			$margin  = $margin || ( in_array( $property, array( 'margin-top', 'margin-bottom' ), true ) && '' !== self::absolute_length( $value ) );
+			if ( $track || $gap || $margin || in_array( $value, $allowed[ $property ] ?? array(), true ) ) {
 				$css .= $property . ':' . $value . ' !important;';
 			}
 		}
@@ -1180,7 +1222,7 @@ final class Static_Site_Importer_Product_Presentation {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
 			$is_conditional            = '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|submit|submit-layer)$/D', $base_slot );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
-			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row' ), true ) ) || '' === self::media_query(
+			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
 					'kind'  => 'media',
 					'query' => $media,

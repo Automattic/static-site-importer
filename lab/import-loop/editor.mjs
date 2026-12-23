@@ -1,6 +1,7 @@
 // What an editor gets: every imported page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
-// className and anchor (and an authored-input's control `inputType`), and
+// className and anchor (and an authored-input's control `inputType` and an
+// authored-carousel's paging facts), and
 // whether the editor validated it, plus the wrapper tags and attribute names a
 // generated block keeps (see shape.mjs). An invalid
 // block shows "This block contains unexpected or invalid content" and cannot
@@ -168,6 +169,21 @@ export async function selectImage(page, image) {
   await image.scrollIntoViewIfNeeded();
   const point = await image.evaluate(uncoveredPoint);
   await image.click(point ? { position: point } : {});
+}
+
+// The image blocks to probe: visible, not inert, and in no transparent layer.
+// Playwright's visible ignores opacity: an image in a transparent layer (a
+// stacked slideshow's inactive slide, as the source shows it) is unseen, and
+// the opaque layer above it takes the click. Each block is held by its client
+// ID, not its place in the list: a replacement can leave an earlier image with
+// no width (a source margin wider than the new picture), and every later place
+// in a list of visible images would then name another block, or none.
+export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
+  const ids = await visible(frame.locator('[data-type="core/image"]:not([inert])')).evaluateAll((list) => list.flatMap((figure, index) => {
+    for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
+    return [{ index, id: figure.dataset.block }];
+  }));
+  return ids.slice(0, limit).map(({ index, id }) => ({ index, image: frame.locator(`[data-block="${id}"]`) }));
 }
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
@@ -398,7 +414,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           const { className, anchor, type } = b.attributes || {};
           // An authored-input's control type decides whether core could hold it (checks.mjs).
           const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          // Whether a carousel pages decides whether core blocks could hold its slides (checks.mjs).
+          const { slideCount, itemsPerView, presentation, showArrows, showDots, swipe, autoplayInterval, thumbnails } = b.attributes || {};
+          const carousel = /\/authored-carousel(-[0-9a-f]{64})?$/.test(b.name) ? { carousel: { slides: slideCount, visible: presentation === 'slideshow' ? 1 : itemsPerView, operable: showArrows === true || showDots === true || swipe === true || autoplayInterval > 0 || thumbnails?.length > 0 } } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, ...carousel, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
@@ -499,17 +518,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // onto an unrelated image, and its Replace timeout was scored against
         // the fix without naming any image at all. Each probe reports its own
         // image by src or anchor, so a failure points at the defect.
-        // Playwright's visible ignores opacity: an image in a transparent
-        // layer (a stacked slideshow's inactive slide, as the source shows
-        // it) is unseen, and the opaque layer above it takes the click.
         if (blocks.some((b) => b.name === 'core/image')) {
-          const images = visible(frame.locator('[data-type="core/image"]:not([inert])'));
-          const seen = await images.evaluateAll((list) => list.flatMap((figure, index) => {
-            for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
-            return [index];
-          }));
-          for (const index of seen.slice(0, SAVED_IMAGE_PROBES)) {
-            const image = images.nth(index);
+          for (const { index, image } of await probedImages(frame)) {
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', async () => {
               await selectImage(page, image);

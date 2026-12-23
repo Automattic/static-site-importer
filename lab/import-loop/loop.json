@@ -164,7 +164,7 @@
     {
       "id": "cook_import_failed",
       "needs": ["import_failed"],
-      "timeout": "8h",
+      "timeout": "16h",
       "when": {
         "step": "import_failed",
         "output": "/cook_count",
@@ -366,7 +366,7 @@
       "needs": [
         "triage"
       ],
-      "timeout": "8h",
+      "timeout": "16h",
       "when": {
         "step": "triage",
         "output": "/cook_count",
