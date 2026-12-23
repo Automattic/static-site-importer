@@ -10,6 +10,10 @@ export const STUDIO = new URL('./studio.sh', import.meta.url).pathname;
 // WP-CLI against a loop site: `studio wp --path=<site>` (wordpress.mjs adds the path).
 export const STUDIO_WP = `${STUDIO} wp`;
 
+// The directory every loop process of this account shares, whatever its HOME
+// (studio.sh): from the password database, not $HOME, as gates have private ones.
+export const studioHome = () => process.env.IMPORT_LOOP_STUDIO_HOME || path.join(os.userInfo().homedir, '.import-loop-studio');
+
 // The Studio CLI studio.sh runs, exported to every child process: a copy of
 // these tools without its own install (triage's gate-tools, a Cook gate) then
 // runs the same build. `cli` is one recorded by the step that pinned it.
@@ -139,7 +143,7 @@ export function listSites() {
 // Studio's server error logs for a site (php -S request lines, `[5xx]` among
 // them), found through the shared registry; [] when none.
 export function siteErrorLogs(site) {
-  const home = path.join(process.env.IMPORT_LOOP_STUDIO_HOME || path.join(os.userInfo().homedir, '.import-loop-studio'), '.studio');
+  const home = path.join(studioHome(), '.studio');
   let id;
   try { id = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).sites?.find((s) => path.resolve(s.path) === path.resolve(site))?.id; } catch { return []; }
   const logs = path.join(home, 'daemon', 'logs');
