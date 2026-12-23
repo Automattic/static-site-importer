@@ -643,7 +643,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					// The provider's editor sets the button block's line-height.
 					'line-height' => 'inherit',
 				);
-			} elseif ( 'submit_link' === $part ) {
+			} elseif ( in_array( $part, array( 'submit_link', 'submit_element' ), true ) ) {
 				$descriptor['destinations'][ $index ]['properties'] = array_values( array_diff( $destination['properties'], array( 'grid_column', 'grid_row', 'grid_area' ), self::SUBMIT_OFFSET_FACTS ) );
 				// The editor repeats the wrapper classes on its RichText link.
 				// Keep the button paint above the wrapper's box neutralization.
