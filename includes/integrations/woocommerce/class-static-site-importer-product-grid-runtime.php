@@ -63,6 +63,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
@@ -693,6 +695,58 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			wp_add_inline_script( $handle, self::gallery_height_script() );
 			wp_enqueue_script( $handle );
 		}
+	}
+
+	/**
+	 * Keep one live cart or checkout on a page that saves one per captured
+	 * device document. WooCommerce declares both blocks single-use and mounts
+	 * only the first on the page, so where the stylesheet hides that document
+	 * the visitor sees the other copy's loading skeleton for good.
+	 *
+	 * @param mixed $content Rendered block.
+	 * @param mixed $block   Parsed block.
+	 */
+	public static function render_device_view( mixed $content, mixed $block ): mixed {
+		static $rendered = array();
+		$name            = is_array( $block ) ? (string) ( $block['blockName'] ?? '' ) : '';
+		if ( ! is_string( $content ) || ! in_array( $name, array( 'woocommerce/cart', 'woocommerce/checkout' ), true ) ) {
+			return $content;
+		}
+		$rendered[ $name ] = ( $rendered[ $name ] ?? 0 ) + 1;
+		if ( 2 === $rendered[ $name ] ) {
+			// Runs before the provider script picks the element it mounts.
+			$view = substr( $name, strlen( 'woocommerce/' ) );
+			wp_add_inline_script( 'wc-' . $view . '-block-frontend', self::device_view_script( '.wp-block-woocommerce-' . $view ), 'before' );
+		}
+		return $content;
+	}
+
+	/** Leave one live view, and move it to whichever document is displayed. */
+	public static function device_view_script( string $selector ): string {
+		return '(' . <<<'JS'
+function (selector) {
+	const views = Array.from(document.querySelectorAll(selector));
+	if (views.length < 2) return;
+	const displayed = element => element.getClientRects().length > 0;
+	const live = views.find(displayed) || views[0];
+	const slots = views.map(view => {
+		const slot = document.createElement('div');
+		slot.setAttribute('data-ssi-device-view', '');
+		view.replaceWith(slot);
+		return slot;
+	});
+	slots[views.indexOf(live)].append(live);
+
+	// The provider keeps its state on this element, so a move loses nothing.
+	function place() {
+		if (displayed(live.parentElement)) return;
+		const slot = slots.find(displayed);
+		if (slot) slot.append(live);
+	}
+	window.addEventListener('resize', place);
+}
+JS
+			. ')(' . wp_json_encode( $selector ) . ');';
 	}
 
 	/** Only pass frame height to an in-flow photo authored to fill it. */
