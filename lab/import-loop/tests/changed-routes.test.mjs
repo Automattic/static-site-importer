@@ -141,7 +141,7 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
 // checks, and `bash` (the trunk re-import) and `node` (the predicate) logged.
 // The stand-in checks serve the site as the real ones do (whileServed), in the
 // gate and in the process that measures the pass's site.
-async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false' }) {
+async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
@@ -178,7 +178,7 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
     '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', own, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
     // The stand-in predicate exits with its transformer's name.
-    ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`] : []),
+    ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`, ...(zip ? ['--ssi-zip', zip] : [])] : []),
   ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
   const run = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
@@ -496,6 +496,20 @@ test('route-local asset changes stay local', async (t) => {
     assert.deepEqual(scope.changed_routes, ['/about/'], overlay);
     assert.deepEqual(scope.sampled_routes, [], overlay);
   }
+});
+
+test('a repro installs the importer from a gate input that has no .zip name', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-zip-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, 'input'), wp = path.join(dir, 'wp'), log = path.join(dir, 'wp.log');
+  fs.writeFileSync(input, 'release');
+  // As WP-CLI: a path that does not end in .zip is read as a plugin slug.
+  fs.writeFileSync(wp, `#!/bin/sh\nshift\nif [ "$2" = install ]; then case "$3" in *.zip) echo "install $(cat "$3")" >> ${log};; *) exit 1;; esac; else echo "$2 $3" >> ${log}; fi\n`, { mode: 0o755 });
+  const contact = { route: '/contact/', width: 390 };
+  const page = (failures) => evaluation([cell('/', 390), cell('/contact/', 390, failures)], { routes: ['/', '/contact/'] });
+  const { result, run } = await runAccept(t, { before: page([textFailure]), measurements: { after: page([]) }, cells: [contact], repro: [0, 1], wpCli: wp, zip: input });
+  assert.equal(result.pass, true, run.stderr);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['install release', 'deactivate static-site-importer', 'delete static-site-importer']);
 });
 
 test('the Cook gate command streams phase lines and progress while the gate waits', async (t) => {

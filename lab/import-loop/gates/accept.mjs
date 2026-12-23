@@ -102,7 +102,10 @@ if (args.repro) {
   const wp = wordpressRunner(args['candidate-site'], args['wp-cli']);
   // Keep SSI out of the measured import. Form predicates need its materializer
   // loaded, so install it just for this paired reduced-page check.
-  const zip = args['ssi-zip'];
+  // Homeboy hands a gate its input as a file named `input`, and WP-CLI only
+  // installs a local file whose name ends in .zip.
+  const zip = args['ssi-zip'] && path.resolve(args.out, 'static-site-importer.zip');
+  if (zip) fs.copyFileSync(args['ssi-zip'], zip);
   if (zip) wp('plugin', 'install', zip, '--activate');
   try {
     repro = { before: predicateExit(predicate, args['base-transformer'], document, env), after: predicateExit(predicate, args['candidate-transformer'], document, env) };
