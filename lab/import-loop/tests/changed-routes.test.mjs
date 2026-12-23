@@ -166,6 +166,7 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
   }
   fs.mkdirSync(args.out, { recursive: true });
   fs.writeFileSync(join(args.out, 'findings.json'), JSON.stringify(measurements[phase]));
+  if (Array.isArray(scope)) fs.writeFileSync(join(args.out, 'scope.json'), JSON.stringify(scope));
   return { measuredResult: measurements[phase], result: measurements[phase] };
 }, { required: serve === 'required' });`);
   const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
@@ -183,7 +184,9 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
   run.status = await new Promise((resolve) => child.on('close', resolve));
   assert.ok(fs.existsSync(path.join(out, 'acceptance.json')), run.stderr);
-  return { run, calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
+  const scopeFile = path.join(out, 'confirm-before', 'scope.json');
+  const trunkCells = fs.existsSync(scopeFile) ? JSON.parse(fs.readFileSync(scopeFile, 'utf8')).flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) : null;
+  return { run, trunkCells, calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
 }
 
 // A pass's own site: its server, and the Studio that starts and stops it.
@@ -212,8 +215,10 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
   const contact = { route: '/contact/', width: 390 };
   const state = (failing = {}) => evaluation(['/', '/contact/'].map((route) => cell(route, 390, failing[route])), { routes: ['/', '/contact/'] });
   const red = state({ '/contact/': [textFailure] });
+  // The difference is still there on the candidate retry, and trunk shows it too.
+  const flaky = { '/': [pixelFailure] };
   const input = (pass, extra) => ({ cells: [contact], wpCli: pass.wpCli, before: { ...red, host: os.hostname(), site: pass.site, wp_url: pass.url, ...extra },
-    measurements: { after: state({ '/': [pixelFailure] }), 'confirm-before': red, 'confirm-after': state() } });
+    measurements: { after: state(flaky), 'confirm-before': state({ ...flaky, '/contact/': [textFailure] }), 'confirm-after': state(flaky) } });
   const trunkLine = (run) => run.stdout.split('\n').filter((line) => line.includes('phase=confirmation_trunk ')).map((line) => line.replace(/seconds=\d+$/, 'seconds=N'));
   for (const { label, site = {}, extra, gone, reason, studio = [] } of [
     { label: 'a serving site is left running' },
@@ -226,7 +231,7 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
     const pass = await passSite(t, site);
     if (gone) fs.rmSync(pass.site, { recursive: true });
     const { run, calls, result } = await runAccept(t, input(pass, extra));
-    assert.deepEqual(calls, ['after', ...(reason ? ['reimport'] : []), 'confirm-before', 'confirm-after'], run.stderr);
+    assert.deepEqual(calls, ['after', 'confirm-after', ...(reason ? ['reimport'] : []), 'confirm-before'], run.stderr);
     assert.equal(result.pass, true);
     assert.deepEqual(trunkLine(run), [`import-loop-gate phase=confirmation_trunk trunk=${reason ? `import reason=${reason}` : 'pass_site'} seconds=N`]);
     // The pass's site stays as it was: its files, and running or not.
@@ -260,17 +265,17 @@ test('acceptance confirms other differences only while its own finding can still
     const measured = evaluation(visual, { routes: ['/', '/contact/'], coverage: [{ check: 'editor', status: 'measured' }] });
     return { ...measured, findings: [...measured.findings, controls(side ? 4 : 2)] };
   };
-  const paired = ['confirm-before', 'confirm-after'];
-  const confirmed = ['after', 'reimport', ...paired];
+  const cleared = ['after', 'confirm-after'];
+  const confirmed = [...cleared, 'reimport', 'confirm-before'];
   const red = ['desktop'], both = ['desktop', 'mobile'], drops = ['/', '/contact/'];
   const clean = { 'confirm-before': state({ red }), 'confirm-after': state() };
   for (const { label, before = state({ red }), after, pair = clean, repro, calls, pass, regressed = [], visual = [], dropped = [], skipped = false, reason = '' } of [
     { label: 'own finding still in a measured cell', after: state({ red, side: true }), calls: ['after'], pass: false, skipped: true },
-    { label: 'own finding cleared, differences do not reproduce', after: state({ side: true }), calls: confirmed, pass: true },
+    { label: 'own finding cleared, differences do not reproduce', after: state({ side: true }), calls: cleared, pass: true },
     { label: 'own finding cleared, differences reproduce', after: state({ side: true }), pair: { ...clean, 'confirm-after': state({ side: true }) }, calls: confirmed, pass: false, regressed: ['controls'], visual: ['/@390'] },
-    { label: 'own finding in a cell with a measurement gap', after: state({ red, gap: true }), calls: confirmed, pass: true },
+    { label: 'own finding in a cell with a measurement gap', after: state({ red, gap: true }), calls: cleared, pass: true },
     { label: 'failed repro', after: state({ side: true }), repro: [0, 2], calls: ['after', 'predicate', 'predicate'], pass: false, skipped: true },
-    { label: 'green repro with the finding still on the import', after: state({ red, side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate', 'reimport', ...paired], pass: true },
+    { label: 'green repro with the finding still on the import', after: state({ red, side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate', 'confirm-after'], pass: true },
     { label: 'own finding cleared, the only visual difference a dropped view', before: state({ red: both, views: both }), after: state(), calls: ['after'], pass: true, dropped: drops },
     { label: 'own finding still there beside a dropped view', before: state({ red: both, views: both }), after: state({ red, side: true }), calls: ['after'], pass: false, dropped: drops, skipped: true },
     { label: 'own finding only in a dropped view, despite a green repro', before: state({ red: ['mobile'], views: both }), after: state({ side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate'], pass: false, dropped: drops, skipped: true, reason: 'dropped the reference view that showed the finding' },
@@ -289,6 +294,54 @@ test('acceptance confirms other differences only while its own finding can still
     const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n');
     assert.ok(feedback.includes(reason), feedback);
     assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /clears the defect but restyles/);
+  });
+});
+
+test('acceptance measures trunk again only for flags the candidate retry leaves open', async (t) => {
+  const contact = { route: '/contact/', width: 390 };
+  const title = ['title "a" !== "b"'], pixels = [pixelFailure], red = [textFailure], gap = 'gap';
+  const controls = (counts) => ({ signature: 'controls', check: 'editor_block_controls', measurement: 'editor', severity: 'blocker',
+    occurrences: Object.entries(counts).map(([route, count]) => ({ ...(route === 'site' ? { route: null, width: null } : { route, source_route: route, width: 1440 }), evidence: { count } })) });
+  // Each cell's failures, or a gap; `editor` counts block controls per route.
+  const state = ({ editor, ...failing } = {}) => {
+    const visual = [...WIDTHS.map((width) => ['/', width]), ['/contact/', 390]].map(([route, width]) => {
+      const now = failing[`${route}@${width}`];
+      return now === gap ? { ...cell(route, width), scores: [], verified: false } : cell(route, width, now);
+    });
+    const measured = evaluation(visual, { routes: ['/', '/contact/'], widths: WIDTHS, coverage: [{ check: 'editor', status: 'measured' }] });
+    return editor ? { ...measured, findings: [...measured.findings, controls(editor)] } : measured;
+  };
+  const own390 = { '/contact/@390': red };
+  // `trunk`: the retry's cells on trunk, null when it is not run. `compared`:
+  // the trunk measurement each cleared visual flag was compared with. A changed
+  // cell raises two flags: its visual cell, and its blocker or check.
+  for (const { label, before = own390, after, retry = {}, trunkRetry, trunk = null, line, pass, compared = {}, regressed = [], visual = [], unmeasured = [], unconfirmed = [], ownCount = 1 } of [
+    { label: 'cleared', after: { '/@390': pixels }, line: 'confirmed_cells=1 trunk_cells=0 flags_cleared=2 flags_failed=0 flags_open=0 trunk_skipped=all_cleared', pass: true, compared: { '/@390': 'first' } },
+    { label: 'settled as failed', after: { '/@390': gap }, retry: { '/@390': gap }, line: 'confirmed_cells=1 trunk_cells=0 flags_cleared=0 flags_failed=2 flags_open=0 trunk_skipped=candidate_unmeasured', pass: false, unmeasured: ['/@390'] },
+    { label: 'open, and trunk does not show it', after: { '/@390': pixels }, retry: { '/@390': pixels }, trunkRetry: own390, trunk: ['/@390'], line: 'confirmed_cells=1 trunk_cells=1 flags_cleared=0 flags_failed=0 flags_open=2', pass: false, visual: ['/@390'] },
+    { label: 'open, and trunk shows it too', after: { '/@390': pixels }, retry: { '/@390': pixels }, trunkRetry: { '/@390': pixels }, trunk: ['/@390'], pass: true, compared: { '/@390': 'retry' } },
+    { label: 'open, and trunk cannot be measured', after: { '/@390': pixels }, retry: { '/@390': pixels }, trunkRetry: { '/@390': gap }, trunk: ['/@390'], pass: false, unmeasured: ['/@390'] },
+    { label: 'cleared and open', after: { '/@390': title, '/@768': pixels, '/@1440': gap }, retry: { '/@768': pixels }, trunkRetry: { '/@768': pixels }, trunk: ['/@768'], line: 'confirmed_cells=3 trunk_cells=1 flags_cleared=4 flags_failed=0 flags_open=2', pass: true, compared: { '/@390': 'first', '/@768': 'retry', '/@1440': 'first' } },
+    { label: 'cleared, failed and open', after: { '/@390': title, '/@768': pixels, '/@1440': gap }, retry: { '/@768': pixels, '/@1440': gap }, line: 'confirmed_cells=3 trunk_cells=0 flags_cleared=2 flags_failed=2 flags_open=2 trunk_skipped=candidate_unmeasured', pass: false, compared: { '/@390': 'first' }, unmeasured: ['/@1440'], unconfirmed: ['/@768'] },
+    { label: 'an own cell trunk did not measure, proved by its retry', before: { '/@1440': red, '/contact/@390': gap }, after: {}, trunkRetry: own390, trunk: ['/contact/@390'], pass: true, compared: { '/contact/@390': 'retry' }, ownCount: 2 },
+    { label: 'an own cell trunk cannot measure either time', before: { '/@1440': red, '/contact/@390': gap }, after: {}, trunkRetry: { '/contact/@390': gap }, trunk: ['/contact/@390'], pass: false, unmeasured: ['/contact/@390'] },
+    { label: 'a route-less count from other routes does not hide a regression', before: { ...own390, editor: { '/': 1, site: 1 } }, after: { editor: { '/': 2, site: 1 } }, retry: { editor: { '/': 2 } }, trunkRetry: { editor: { '/': 1 } }, trunk: ['/@1440'], pass: false, regressed: ['controls'] },
+    { label: 'a route-less editor regression needs trunk on the same routes', before: { ...own390, editor: { site: 2 } }, after: { editor: { site: 3 } }, retry: { editor: { site: 2 } }, trunkRetry: { editor: { site: 1 } }, trunk: ['/@*', '/contact/@*'], pass: false, regressed: ['controls'] },
+  ]) await t.test(label, async (t) => {
+    const cells = [contact, ...(before['/@1440'] ? [{ route: '/', width: 1440 }] : [])];
+    const { run, calls, trunkCells, result } = await runAccept(t, { before: state(before), cells, measurements: { after: state(after), 'confirm-after': state(retry), 'confirm-before': state(trunkRetry) } });
+    assert.deepEqual([calls, trunkCells], [['after', 'confirm-after', ...(trunk ? ['reimport', 'confirm-before'] : [])], trunk]);
+    if (line) assert.ok(run.stdout.includes(`import-loop-gate phase=confirmation_candidate ${line}\n`), run.stdout);
+    assert.equal(result.pass, pass);
+    assert.equal(result.own.before, ownCount);
+    assert.deepEqual(Object.fromEntries(result.noise.filter((flag) => flag.cell).map((flag) => [`${flag.cell.route}@${flag.cell.width}`, flag.trunk])), compared);
+    assert.ok([...result.noise, ...result.confirmation_unmeasured].every((flag) => flag.first && flag.paired && flag.trunk));
+    assert.deepEqual([result.visual_regressions, result.visual_unmeasured, result.unconfirmed.visual], [visual, unmeasured, unconfirmed]);
+    assert.equal(result.unconfirmed.blockers.length, unconfirmed.length);
+    if (regressed.length || !visual.length) assert.deepEqual(result.blockers.regressed.map((f) => f.signature), regressed);
+    if (pass) return;
+    const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, collateralResult(run).report).join('\n');
+    assert.match(feedback, regressed.length || visual.length ? /but restyles/ : /could not measure every flagged cell[\s\S]*not known regressions/);
   });
 });
 
