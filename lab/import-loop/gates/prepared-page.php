@@ -54,10 +54,22 @@ function import_loop_payloads( string $dir ): PayloadReader {
 			$relative = 'payloads/' . hash( 'sha256', $reference['id'] ) . '.bin';
 			$file     = $this->directory . '/' . $relative;
 			$bytes    = is_file( $file ) ? file_get_contents( $file ) : false;
+			if ( false === $bytes && isset( $this->left_out()[ $relative ] ) ) {
+				// Not an exception: the engine reads an image it cannot open as one
+				// without colours, and the page would compile to another result.
+				fwrite( STDERR, sprintf( "Retained payload left out of the evidence because of its size: %s (%s)\n", $relative, $this->left_out()[ $relative ] ) );
+				exit( 1 );
+			}
 			if ( false === $bytes || strlen( $bytes ) !== $reference['bytes'] || hash( 'sha256', $bytes ) !== $reference['sha256'] ) {
 				throw new RuntimeException( 'Missing or corrupt retained payload: ' . $relative );
 			}
 			return $bytes;
+		}
+
+		/** Source path by payload file, for the media triage left out (leaveOutMedia). */
+		private function left_out(): array {
+			$list = $this->directory . '/payloads/left-out.json';
+			return is_file( $list ) ? json_decode( (string) file_get_contents( $list ), true, 512, JSON_THROW_ON_ERROR ) : array();
 		}
 	};
 }

@@ -219,7 +219,7 @@ It compiles each route's retained page plan in its own PHP process (`COMPILE_ROU
 
 The first output line says whether the shared plan was reused. A reused plan does not show a change to the shared preparation, and the command cannot tell that a candidate makes one: pass `--prepare` to redo that stage and learn whether its result changed. Site-wide composition and materialization are not covered: composition needs every page of the site, so its result for a few routes would differ from the import's.
 
-Triage gives each Blocks Engine Cook with recorded routes the retained import as provider evidence `retained-replay`, and the prompt gives the command with the finding's pages. When the import kept no replay, or its archive passes Homeboy's evidence limit, the prompt leaves the command out.
+Triage gives each Blocks Engine Cook with recorded routes the retained import as provider evidence `retained-replay`, and the prompt gives the command with the finding's pages. When the archive passes Homeboy's evidence limit, triage leaves out the largest media payloads (images, video, audio, fonts, PDF; never text), only as many as needed. Compiling a page does not normally read them; one that does fails and names the payload that was left out because of its size. When the import kept no replay, or the archive is still too large, the prompt leaves the command out.
 
 ## 9. Open a pull request
 

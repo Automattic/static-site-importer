@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { isEntry } from './entry.mjs';
 
 const sha = /^[a-f0-9]{64}$/;
@@ -75,6 +76,45 @@ export function stageReplayRun(source, dest, target) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.cpSync(from, to, { recursive: true });
   }
+}
+
+// Opaque media by its captured name. Anything else, all text included, is kept.
+const media = /\.(?:avif|bmp|gif|ico|jpe?g|png|tiff?|webp|m4v|mov|mp4|ogv|webm|m4a|mp3|ogg|wav|eot|otf|ttf|woff2?|pdf)$/i;
+
+/**
+ * Remove the largest media payloads from a staged run until its archive is
+ * about `excess` bytes smaller, and name them in payloads/left-out.json for
+ * gates/prepared-page.php. Returns how many files it removed.
+ */
+export function leaveOutMedia(run, excess) {
+  const shards = path.join(run, 'artifact-files');
+  // Equal payloads are one copy in the archive: only removing them all saves anything.
+  const contents = new Map();
+  for (const name of fs.existsSync(shards) ? fs.readdirSync(shards) : []) {
+    const { file } = JSON.parse(fs.readFileSync(path.join(shards, name), 'utf8'));
+    const reference = file.payload_reference ?? file.payload?.reference;
+    if (!reference) continue;
+    const relative = `payloads/${createHash('sha256').update(reference.id).digest('hex')}.bin`;
+    if (!fs.existsSync(path.join(run, relative))) continue;
+    if (!contents.has(reference.sha256)) contents.set(reference.sha256, { bytes: reference.bytes, files: new Map(), opaque: true });
+    const content = contents.get(reference.sha256);
+    content.files.set(relative, file.path);
+    content.opaque &&= media.test(file.path);
+  }
+  const list = path.join(run, 'payloads/left-out.json');
+  const leftOut = fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, 'utf8')) : {};
+  let removed = 0;
+  for (const { files } of [...contents.values()].filter(({ opaque }) => opaque).sort((a, b) => b.bytes - a.bytes)) {
+    if (excess <= 0) break;
+    excess -= gzipSync(fs.readFileSync(path.join(run, files.keys().next().value))).length;
+    for (const [relative, source] of files) {
+      fs.rmSync(path.join(run, relative));
+      leftOut[relative] = source;
+      removed++;
+    }
+  }
+  if (removed) fs.writeFileSync(list, JSON.stringify(leftOut));
+  return removed;
 }
 
 if (isEntry(import.meta.url)) {
