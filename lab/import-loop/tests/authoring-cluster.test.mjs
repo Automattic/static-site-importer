@@ -174,3 +174,42 @@ test('the probe compares with every sibling of the cluster, not the first listed
     assert.equal(authoringParityPasses(recorded), true);
   } finally { await browser.close(); }
 });
+
+// Recorded at 1440 (loop signature e28d1c2fcc9b): service pages set their own
+// text in columns of their own, above one line repeated over a contact form.
+test('the column of a section repeated on several pages is not their page layout', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const text = (left, width, words) => `<p style="margin:0 0 0 ${left}px;width:${width}px">${`${words} `.repeat(30)}</p>`;
+    const pages = {
+      ...Object.fromEntries([[300, 700], [100, 500], [600, 560]].map(([left, width], i) => [`/service-${i}`, text(left, width, `Service ${i}`) + text(271, 392, 'Write to us')])),
+      '/privacy': text(270, 900, 'Privacy'), '/cookies': text(270, 900, 'Cookies'), '/probe': text(270, 900, 'New'), '/form': text(271, 392, 'Write to us'),
+    };
+    const run = async paths => {
+      let recorded;
+      await page.unrouteAll();
+      await page.route('http://parity.test/**', route => {
+        const request = route.request();
+        if (request.method() === 'POST') {
+          const { operation, evidence } = JSON.parse(request.postData());
+          if (operation === 'record') recorded = evidence;
+          const values = { list: { posts: paths.map((path, id) => ({ id, type: 'page', url: `http://parity.test${path}`, title: path })), terms: [] }, create: { url: 'http://parity.test/probe', title: 'Probe' } };
+          return route.fulfill({ json: values[operation] ?? true });
+        }
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><body style="margin:0"><main>${pages[new URL(request.url()).pathname] ?? ''}</main>` });
+      });
+      await page.goto('http://parity.test/endpoint');
+      await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
+      return recorded[0];
+    };
+    const services = ['/service-0', '/service-1', '/service-2'];
+    const row = await run([...services, '/privacy', '/cookies']);
+    assert.deepEqual([row.pass, row.matched, row.majority], [true, 2, 2]);
+    assert.deepEqual(row.siblings[0].landmarks.contentColumns, [[300, 700]]);
+    assert.ok(!JSON.stringify(row).includes('Write to us'), 'page text stays out of the evidence');
+    assert.equal(authoringParityPasses([row]), true);
+    assert.equal((await run(services)).pass, false, 'a new page that matches no page still fails');
+    assert.deepEqual((await run(['/service-0', '/form'])).siblings[1].landmarks.contentColumns, [[271, 392]], 'a page with only the repeated section keeps its column');
+  } finally { await browser.close(); }
+});
