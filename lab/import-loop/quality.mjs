@@ -86,14 +86,19 @@ export function repeatedStructures(blocks, min = 3) {
 
 // Colors and font settings on blocks: a preset slug or `var:preset|` reference
 // follows the theme when Global Styles change; a literal value does not. A
-// CSS-wide keyword such as `inherit` is not a design value either way.
+// CSS-wide keyword such as `inherit` is not a design value either way. A custom
+// color follows the theme only when `theme` (its theme.json) computes it from a
+// palette preset; one with a fixed value, or none, is a literal.
 // calibrate.mjs measures developer themes with it; an import's share is
 // measured once, by the plugin scorecard's design_tokens check, against
 // QUALITY.literal_share.
 const PRESET_ATTRIBUTES = new Set(['textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily']);
 const KEYWORDS = new Set(['inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent']);
 const TOKEN_PATH = /^style\.(?:.*\.)?(?:color\.[a-zA-Z]+|border\.color|typography\.font(?:Size|Family))$/;
-export function styleTokens(markup) {
+export function styleTokens(markup, theme = {}) {
+  const derived = new Set(Object.entries(theme.settings?.custom?.color || {})
+    .filter(([, value]) => typeof value === 'string' && value.includes('var(--wp--preset--color--'))
+    .map(([slug]) => `var(--wp--custom--color--${slug})`));
   let presets = 0;
   const literals = new Map();
   for (const [, json] of markup.matchAll(/<!-- wp:[a-z0-9/-]+ (\{[^]*?\}) \/?-->/g)) {
@@ -104,7 +109,7 @@ export function styleTokens(markup) {
       if (value && typeof value === 'object') { for (const [key, child] of Object.entries(value)) walk(child, `${path}.${key}`); return; }
       if (typeof value !== 'string' || !TOKEN_PATH.test(path)) return;
       if (KEYWORDS.has(value.trim().toLowerCase())) return;
-      if (/^var:preset\||var\(--wp--preset--/.test(value)) presets++;
+      if (/^var:preset\||var\(--wp--preset--/.test(value) || derived.has(value.trim())) presets++;
       else literals.set(value, (literals.get(value) || 0) + 1);
     };
     walk(attributes.style, 'style');
