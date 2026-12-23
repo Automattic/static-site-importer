@@ -194,9 +194,41 @@ const BLOCK_CONTROL_PROBES = 3;
 const ENTITY_BLOCK = /^core\/(template-part|block|navigation)$/;
 
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
-async function loadFront(page, url) {
+
+// The post ids a served WordPress document names as its own: the body class of
+// a page (`page-id-N`) or any other single post (`postid-N`; not a page's
+// `parent-pageid-N`), and the shortlink (`?p=N`). An archive, or a theme that
+// calls neither body_class() nor wp_head(), names none.
+const servedIds = () => [
+  ...[...document.body?.classList ?? []].map((name) => name.match(/^(?:page-id|postid)-(\d+)$/)?.[1]),
+  ...[...document.querySelectorAll('link[rel~="shortlink"][href]')].map((link) => new URL(link.href, document.baseURI).searchParams.get('p')),
+].filter(Boolean).map(Number);
+
+// Whether two URLs spell one address: scheme, port, letter case, percent
+// encoding and extra slashes aside. Every query argument asked for must
+// survive, since plain permalinks name the page there (`/?page_id=7`).
+function sameAddress(requested, served) {
+  const [from, to] = [requested, served].map((url) => new URL(url));
+  const path = ({ pathname }) => {
+    let text = pathname;
+    try { text = decodeURIComponent(pathname); } catch { /* A malformed escape is compared as written. */ }
+    return text.normalize('NFC').toLowerCase().replace(/\/+/g, '/').replace(/\/$/, '');
+  };
+  return from.hostname === to.hostname && path(from) === path(to) && [...from.searchParams].every(([name, value]) => to.searchParams.get(name) === value);
+}
+
+// Opens a URL that must answer. With the `id` of the page the URL belongs to,
+// the document served must also be that page: a redirect rule or an empty
+// checkout answers 200 with another document, where a probe edit can never
+// show, so a check on it measures nothing.
+export async function loadFront(page, url, id) {
   const response = await page.goto(url, { waitUntil: 'load', timeout: 120_000 }).catch((error) => { throw unobserved(error.message); });
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
+  if (id == null) return;
+  const ids = await page.evaluate(servedIds).catch((error) => { throw unobserved(error.message); });
+  const served = page.url();
+  if (ids.length ? ids.includes(Number(id)) : sameAddress(url, served)) return;
+  throw unobserved(`Page ${id} is not what its URL serves: requested ${url}, served ${served}${ids.length ? ` (post ${[...new Set(ids)].join(', ')})` : ''}`);
 }
 
 // Fills and submits the login form in one task. wp-login.php focuses and
@@ -471,7 +503,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // The front page shares the editor's budget: on a loaded runner the
           // default 30s locator wait timed out on a page that renders, and
           // reported a working canvas as a blocker (pass 8 of one site's chain).
-          await loadFront(front, url);
+          await loadFront(front, url, ID);
           const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
           const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
           const missing = canvasParityMismatches(a, b);
@@ -508,7 +540,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           await saveEdit(page);
           const front = await browser.newPage();
           try {
-            await loadFront(front, url);
+            await loadFront(front, url, ID);
             // textContent is the saved text as written; innerText applies CSS such as text-transform.
             if (!(await front.locator('body').textContent()).includes(marker)) throw new Error('Saved text absent from frontend');
           } finally { await front.close(); }
@@ -542,7 +574,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const replaced = await image.locator('img').first().getAttribute('src');
               const front = await browser.newPage();
               try {
-                await loadFront(front, url);
+                await loadFront(front, url, ID);
                 const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
                 if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
               } finally { await front.close(); }
@@ -609,7 +641,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           await saveEdit(page);
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
           try {
-            await loadFront(front, url);
+            await loadFront(front, url, ID);
             const failing = await front.evaluate((picked) => picked.map((p) => {
               const rgb = (c) => { const m = c.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/); return m ? `rgb(${m.slice(1, 4).map((v) => Math.round(v * 255)).join(', ')})` : c.replace(/rgba\((\d+), (\d+), (\d+), 1\)/, 'rgb($1, $2, $3)'); };
               // Find the block by the color it was given, as written or as a
