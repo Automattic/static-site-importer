@@ -328,7 +328,9 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
     // An intermittent finding's acceptance is an ordinary gate: since Homeboy
     // 0.561 (#20917) every ordinary gate must pass on the candidate and is not
     // run on the base, which is what `verify-require-pass` used to ask for.
-    repro: requirePass ? [] : [repro ?? acceptance], verify: requirePass ? [acceptance] : [],
+    // Without one, Homeboy infers the repository's whole test suite. Its own CI
+    // decides that before merge, and `verify` names what a Cook runs instead.
+    repro: requirePass ? [] : [repro ?? acceptance], verify: [...(requirePass ? [acceptance] : []), ...(tools ? [] : repo.verify ?? [])],
   });
 }
 
