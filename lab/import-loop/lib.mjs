@@ -267,14 +267,21 @@ export const printedVerdict = (stdout) => {
   }
   return null;
 };
-// A refuted head is a near miss when only its acceptance refuted it (no failing
-// cell, CI job, conflict or corpus regression) and its own finding improved on
-// the whole re-import: returns that own count, else null.
-export const nearMiss = (refuted) => {
+// The own count of a head that only its acceptance refuted (no failing cell, CI
+// job, conflict or corpus regression), else null.
+const refusedOwn = (refuted) => {
   if (!refuted?.collateral || refuted.cells?.length || refuted.ci || refuted.conflicting || refuted.corpus) return null;
-  const own = printedVerdict(refuted.collateral[0])?.own;
-  return own && own.after < own.before ? own : null;
+  return printedVerdict(refuted.collateral[0])?.own ?? null;
 };
+// Such a head is a near miss when its own finding improved on the re-import:
+// returns that own count, else null.
+export const nearMiss = (refuted) => {
+  const own = refusedOwn(refuted);
+  return own && own.after != null && own.after < own.before ? own : null;
+};
+// Its acceptance stopped at the reduced page, before counting the finding on
+// the import: whether it improved is unknown.
+export const ownNotCounted = (refuted) => refusedOwn(refuted)?.after === null;
 export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-scope (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
 // A pass cancelled after triage posted its design notice never runs that
@@ -757,9 +764,12 @@ export function refusalFeedback(pr, report) {
     : verdict?.own_repro ? 'the reduced page does not go from failing to passing'
       : `the finding's own cells count ${verdict?.own?.before} occurrences before and ${verdict?.own?.after} after`;
   const regressed = (verdict?.blockers_regressed?.length ?? 0) - (verdict?.warnings?.length ?? 0) + (verdict?.visual_regressions?.length ?? 0);
+  const rest = verdict?.skipped
+    ? 'The check stopped there. What `skipped` names was not measured, so nothing is known about it: it is neither cleared nor unchanged:'
+    : 'Differences listed under `unconfirmed` were seen once and not confirmed, so they are not known regressions:';
   return [
     verdict?.own_proved === false
-      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and fix the finding first. Differences listed under \`unconfirmed\` were seen once and not confirmed, so they are not known regressions:`
+      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and fix the finding first. ${rest}`
       : verdict?.confirmation_unmeasured && !regressed ? `${head} clears the defect where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
       : `${head} clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),

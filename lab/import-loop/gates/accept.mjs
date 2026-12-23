@@ -10,7 +10,7 @@ import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { compareScope, routeOf } from '../changed-routes.mjs';
 import { checkImport, WIDTHS } from '../checks.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, stoppedVerdict, trunkConfirmation } from '../acceptance.mjs';
 import { deleteSite, siteErrorLogs } from '../studio.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
@@ -29,21 +29,90 @@ function phase(line) {
     try { fs.writeSync(3, `${line}\n`); } catch (error) { if (error.code !== 'EBADF') throw error; }
   }
 }
-let decision, checks;
-const after = await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'after'), inherit: before,
-  'check-scope': ({ digests, routes, templateReport, routeForUrl }) => {
-    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE));
-    checks = [{ cells: decision.cells.filter((cell) => routeOf(cell) != null) }];
-    const { cells: selected, ...scope } = decision;
-    phase(`import-loop-gate phase=acceptance_scope acceptance_scope=${JSON.stringify({ ...scope, selected_cells: selected.length })}`);
-    return checks;
-  },
-});
 const baseSite = args['base-site'];
 const baseSource = path.join(args.out, 'base-source');
 linkCapture(args['base-capture'] || args.capture, path.join(baseSource, captureName(args.url)));
 const baseInputs = (out, scope) => ({ ...common, source: baseSource, 'client-package': null, out: path.join(args.out, out), 'check-scope': scope });
 const measureBase = async (out, scope, site = baseSite, url = args['base-url']) => (await checkImport({ ...baseInputs(out, scope), site, 'wp-url': url })).measuredResult;
+// Measures the candidate, selecting the scope once the import's digests are read.
+let decision, checks;
+const measureCandidate = (out, select) => checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, out), inherit: before,
+  'check-scope': ({ digests, routes, templateReport, routeForUrl }) => {
+    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE));
+    return [select(decision)];
+  },
+});
+function finish(result) {
+  const serverLogs = siteErrorLogs(args['candidate-site']);
+  if (serverLogs.length) fs.writeFileSync(path.join(args.out, 'server-errors.log'), serverLogs.flatMap((log) => fs.readFileSync(log, 'utf8').split('\n')).filter((line) => /\[5\d\d\]|PHP (Fatal|Parse|Warning)/.test(line)).join('\n'));
+  fs.writeFileSync(path.join(args.out, 'acceptance.json'), JSON.stringify(result, null, 2));
+  const count = (f) => `${f.signature}:${f.after}`;
+  console.log(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
+  process.exitCode = result.pass ? 0 : 1;
+}
+async function stop(result) {
+  const { reason, checks: skipped, cells: unmeasured } = result.skipped;
+  phase(`import-loop-gate phase=acceptance_stopped reason=${reason} skipped=${skipped.join(',')}${unmeasured == null ? '' : ` skipped_cells=${unmeasured}`}`);
+  finish(result);
+  await new Promise((resolve) => process.stdout.write('', resolve));
+  process.exit();
+}
+
+// The candidate's own finding is decided before anything else is measured: a
+// candidate that does not fix it is refused whatever the rest shows. A reduced
+// page decides alone; else the finding's own check runs on its own cells.
+let repro = null;
+if (args.repro) {
+  const { subject, check, cell, target, captureContext } = JSON.parse(fs.readFileSync(args.repro, 'utf8'));
+  if (!/^[a-z0-9_]+$/.test(check)) throw new Error('accept_invalid_predicate');
+  const predicate = new URL(`../predicates/${check}.mjs`, import.meta.url).pathname;
+  const document = path.join(path.dirname(args.repro), 'source.html');
+  const env = predicateEnv(subject, cell, args['candidate-site']);
+  delete env.PREDICATE_CAPTURE;
+  if (captureContext) env.PREDICATE_CAPTURE = path.resolve(args.capture);
+  if (target) env.PREDICATE_TARGET = JSON.stringify(target);
+  const wp = wordpressRunner(args['candidate-site'], args['wp-cli']);
+  // Keep SSI out of the measured import, which is read after this. Form
+  // predicates need its materializer loaded, so install it just for this
+  // paired reduced-page check.
+  // Homeboy hands a gate its input as a file named `input`, and WP-CLI only
+  // installs a local file whose name ends in .zip.
+  const zip = args['ssi-zip'] && path.resolve(args.out, 'static-site-importer.zip');
+  if (zip) fs.copyFileSync(args['ssi-zip'], zip);
+  if (zip) wp('plugin', 'install', zip, '--activate');
+  try {
+    repro = { before: predicateExit(predicate, args['base-transformer'], document, env), after: predicateExit(predicate, args['candidate-transformer'], document, env) };
+  } finally {
+    if (zip) {
+      wp('plugin', 'deactivate', 'static-site-importer');
+      wp('plugin', 'delete', 'static-site-importer');
+    }
+  }
+}
+const ownSkipped = repro ? null : !finding ? 'finding_not_in_base' : finding.measured === false ? 'finding_unmeasured_in_base' : null;
+if (repro) {
+  phase(`import-loop-gate phase=acceptance_own_finding proof=reduced_page before=${repro.before} after=${repro.after}`);
+  const refused = stoppedVerdict(before, null, null, args.signature, { finding_cells: cells, cells: [] }, repro);
+  if (refused) await stop(refused);
+} else if (ownSkipped) phase(`import-loop-gate phase=acceptance_own_finding skipped=${ownSkipped} scope=full`);
+else {
+  const started = Date.now();
+  let own;
+  const { measuredResult, result } = await measureCandidate('own', (scope) => { own = ownFindingScope(finding, scope); return own; });
+  phase(`import-loop-gate phase=acceptance_own_finding check=${own.check} cells=${own.cells.length} seconds=${Math.round((Date.now() - started) / 1000)}`);
+  const refusal = (base) => stoppedVerdict(base, measuredResult, result, args.signature, { ...decision, cells: own.cells }, null, before, decision);
+  let refused = refusal(before);
+  // The pass measured its base on another host: only this host's base may refuse.
+  if (refused && baseSite) refused = refusal(await measureBase('own-before', [own]));
+  if (refused) await stop(refused);
+}
+const after = await measureCandidate('after', (scope) => {
+  const { cells: selected, ...rest } = scope;
+  const selection = { cells: selected.filter((cell) => routeOf(cell) != null) };
+  checks = [selection];
+  phase(`import-loop-gate phase=acceptance_scope acceptance_scope=${JSON.stringify({ ...rest, selected_cells: selected.length })}`);
+  return selection;
+});
 // Why the pass's own trunk site cannot be measured here, or null.
 const passSiteRefusal = () => (before.host !== os.hostname() ? 'other_host'
   : !before.site || !before.wp_url || !fs.existsSync(path.join(before.site, 'wp-config.php')) ? 'site_missing'
@@ -89,33 +158,6 @@ async function confirmTrunk(out, scope) {
   return result;
 }
 const base = baseSite ? await measureBase('before', checks) : before;
-let repro = null;
-if (args.repro) {
-  const { subject, check, cell, target, captureContext } = JSON.parse(fs.readFileSync(args.repro, 'utf8'));
-  if (!/^[a-z0-9_]+$/.test(check)) throw new Error('accept_invalid_predicate');
-  const predicate = new URL(`../predicates/${check}.mjs`, import.meta.url).pathname;
-  const document = path.join(path.dirname(args.repro), 'source.html');
-  const env = predicateEnv(subject, cell, args['candidate-site']);
-  delete env.PREDICATE_CAPTURE;
-  if (captureContext) env.PREDICATE_CAPTURE = path.resolve(args.capture);
-  if (target) env.PREDICATE_TARGET = JSON.stringify(target);
-  const wp = wordpressRunner(args['candidate-site'], args['wp-cli']);
-  // Keep SSI out of the measured import. Form predicates need its materializer
-  // loaded, so install it just for this paired reduced-page check.
-  // Homeboy hands a gate its input as a file named `input`, and WP-CLI only
-  // installs a local file whose name ends in .zip.
-  const zip = args['ssi-zip'] && path.resolve(args.out, 'static-site-importer.zip');
-  if (zip) fs.copyFileSync(args['ssi-zip'], zip);
-  if (zip) wp('plugin', 'install', zip, '--activate');
-  try {
-    repro = { before: predicateExit(predicate, args['base-transformer'], document, env), after: predicateExit(predicate, args['candidate-transformer'], document, env) };
-  } finally {
-    if (zip) {
-      wp('plugin', 'deactivate', 'static-site-importer');
-      wp('plugin', 'delete', 'static-site-importer');
-    }
-  }
-}
 const flags = acceptanceConfirmation(base, after.measuredResult, args.signature, decision, repro);
 let pair = null;
 if (flags.cells.length && !flags.provable) phase('import-loop-gate phase=acceptance_confirmation skipped=own_finding_not_proved');
@@ -129,9 +171,4 @@ else if (flags.cells.length) {
   pair = { ...flags, before: trunk.skipped ? null : await confirmTrunk('confirm-before', [{ cells: routed(trunk.cells) }]), after: candidate };
 }
 const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
-const serverLogs = siteErrorLogs(args['candidate-site']);
-if (serverLogs.length) fs.writeFileSync(path.join(args.out, 'server-errors.log'), serverLogs.flatMap((log) => fs.readFileSync(log, 'utf8').split('\n')).filter((line) => /\[5\d\d\]|PHP (Fatal|Parse|Warning)/.test(line)).join('\n'));
-fs.writeFileSync(path.join(args.out, 'acceptance.json'), JSON.stringify(result, null, 2));
-const count = (f) => `${f.signature}:${f.after}`;
-console.log(JSON.stringify({ pass: result.pass, own: result.own, own_proved: result.own_proved, own_repro: repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
-process.exitCode = result.pass ? 0 : 1;
+finish(result);

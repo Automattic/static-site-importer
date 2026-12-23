@@ -12,7 +12,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
-import { collateralResult, findingSignature, refusalFeedback } from '../lib.mjs';
+import { exceptionDisposition } from '../decide.mjs';
+import { collateralResult, findingSignature, nearMiss, ownNotCounted, refusalFeedback } from '../lib.mjs';
 import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
@@ -141,7 +142,8 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
 // checks, and `bash` (the trunk re-import) and `node` (the predicate) logged.
 // The stand-in checks serve the site as the real ones do (whileServed), in the
 // gate and in the process that measures the pass's site.
-async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip }) {
+// The finding's own check (`own`) sees what `after` does unless it is given.
+async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip, signature = own, baseSite }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
@@ -154,11 +156,11 @@ async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false
 import { basename, dirname, join } from 'node:path';
 import { whileServed } from ${JSON.stringify(new URL('../studio.mjs', import.meta.url).href)};
 export const WIDTHS = [390];
-const measurements = ${JSON.stringify(measurements)};
+const measurements = ${JSON.stringify({ own: measurements.after, ...measurements })};
 export const checkImport = (args, { serve = true } = {}) => whileServed(args, async () => {
   const phase = basename(args.out), scope = args['check-scope'], turns = join(dirname(args.site), 'turns.log');
   fs.appendFileSync(${JSON.stringify(log)}, phase + '\\n');
-  if (typeof scope === 'function') scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
+  const selected = typeof scope !== 'function' ? scope : scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
   if (fs.existsSync(turns)) {
     fs.appendFileSync(turns, 'start ' + process.pid + '\\n');
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -166,7 +168,7 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
   }
   fs.mkdirSync(args.out, { recursive: true });
   fs.writeFileSync(join(args.out, 'findings.json'), JSON.stringify(measurements[phase]));
-  if (Array.isArray(scope)) fs.writeFileSync(join(args.out, 'scope.json'), JSON.stringify(scope));
+  fs.writeFileSync(join(args.out, 'scope.json'), JSON.stringify(selected));
   return { measuredResult: measurements[phase], result: measurements[phase] };
 }, { required: serve === 'required' });`);
   const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
@@ -175,8 +177,9 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
   const out = path.join(dir, 'out');
   const child = spawn(process.execPath, [new URL('../gates/accept.mjs', import.meta.url).pathname,
     '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', '{}')), '--url', 'https://example.com/',
-    '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', own, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
+    '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', signature, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
+    ...(baseSite ? ['--base-site', path.join(dir, 'other-base'), '--base-url', 'http://other-base.test/'] : []),
     // The stand-in predicate exits with its transformer's name.
     ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`, ...(zip ? ['--ssi-zip', zip] : [])] : []),
   ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
@@ -184,9 +187,9 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
   run.status = await new Promise((resolve) => child.on('close', resolve));
   assert.ok(fs.existsSync(path.join(out, 'acceptance.json')), run.stderr);
-  const scopeFile = path.join(out, 'confirm-before', 'scope.json');
-  const trunkCells = fs.existsSync(scopeFile) ? JSON.parse(fs.readFileSync(scopeFile, 'utf8')).flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) : null;
-  return { run, trunkCells, calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
+  const scopeOf = (name) => { const at = path.join(out, name, 'scope.json'); return fs.existsSync(at) ? JSON.parse(fs.readFileSync(at, 'utf8')) : null; };
+  const trunkCells = scopeOf('confirm-before')?.flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) ?? null;
+  return { run, trunkCells, ownScope: scopeOf('own'), calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
 }
 
 // A pass's own site: its server, and the Studio that starts and stops it.
@@ -231,7 +234,7 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
     const pass = await passSite(t, site);
     if (gone) fs.rmSync(pass.site, { recursive: true });
     const { run, calls, result } = await runAccept(t, input(pass, extra));
-    assert.deepEqual(calls, ['after', 'confirm-after', ...(reason ? ['reimport'] : []), 'confirm-before'], run.stderr);
+    assert.deepEqual(calls, ['own', 'after', 'confirm-after', ...(reason ? ['reimport'] : []), 'confirm-before'], run.stderr);
     assert.equal(result.pass, true);
     assert.deepEqual(trunkLine(run), [`import-loop-gate phase=confirmation_trunk trunk=${reason ? `import reason=${reason}` : 'pass_site'} seconds=N`]);
     // The pass's site stays as it was: its files, and running or not.
@@ -253,6 +256,84 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
   });
 });
 
+test('acceptance decides the candidate\'s own finding first and stops when it is not fixed', async (t) => {
+  const home = { route: '/', width: 1440 }, contact = { route: '/contact/', width: 390 }, site = { route: null, width: null };
+  const finding = (check, measurement, at, count = 1) => ({ signature: 'own', check, measurement, severity: 'blocker', occurrences: [at].flat().map((o) => ({ ...o, source_route: o.route, evidence: { count } })) });
+  const gap = (measurement, at) => ({ ...finding(measurement, measurement, at), signature: 'gap', measured: false });
+  const others = [{ signature: 'weight', check: 'page_weight', severity: 'blocker', occurrences: [{ route: '/' }] }];
+  const coverage = ['import_report', 'visual_parity', 'editor', 'theme_checks', 'authoring_parity', 'page_weight'].map((check) => ({ check, status: 'measured' }));
+  const state = (findings, failing = {}) => {
+    const measured = evaluation([cell('/', 390, failing['/']), cell('/contact/', 390)], { routes: ['/', '/contact/'], coverage });
+    return { ...measured, findings: [...measured.findings, ...findings] };
+  };
+  // The own check alone: nothing else was measured.
+  const alone = (findings, visual = []) => ({ ...state(findings), visual, coverage: [] });
+  const everywhere = ['/@390', '/contact/@390'], full = ['own', 'after'];
+  // Every family's check runs alone. `scope`: the cells it opens.
+  for (const { label, check, measurement = check, at, scope, visual } of [
+    { label: 'visual', check: 'visual_parity', at: contact, scope: ['/contact/@390'], visual: [cell('/contact/', 390)] },
+    { label: 'capture source', check: 'capture_source_unready', measurement: 'visual_parity', at: contact, scope: ['/contact/@390'], visual: [cell('/contact/', 390)] },
+    { label: 'capture', check: 'capture_route_gated', at: { route: '/contact/', width: null }, scope: ['/contact/@*', '/contact/@390'] },
+    { label: 'editor', check: 'editor_block_controls', measurement: 'editor', at: home, scope: ['/@1440'] },
+    { label: 'site-wide editor', check: 'editor_invalid_block', measurement: 'editor', at: site, scope: everywhere },
+    { label: 'theme', check: 'theme_css_weight', measurement: 'theme_checks', at: { route: '/', width: null }, scope: ['/@*', '/@390'] },
+    { label: 'performance', check: 'page_weight', at: { route: '/contact/', width: null }, scope: ['/contact/@*', '/contact/@390'] },
+    { label: 'site-wide performance', check: 'import_wall', at: site, scope: everywhere },
+    { label: 'site-wide import report', check: 'theme_scorecard_template_economy', measurement: 'import_report', at: site, scope: everywhere },
+    { label: 'authoring, which compares pages', check: 'authoring_parity', at: { route: '/contact/', width: null }, scope: [...everywhere, '/contact/@*'] },
+  ]) await t.test(`${label}: not fixed, fixed`, async (t) => {
+    const before = state([finding(check, measurement, at, 3), ...others]);
+    const input = { before, cells: [at], signature: 'own' };
+    const refused = await runAccept(t, { ...input, measurements: { own: alone([finding(check, measurement, at, 2)], visual) } });
+    assert.deepEqual([refused.calls, refused.run.status, refused.result.own, refused.result.own_proved], [['own'], 1, { before: 3, after: 2 }, false], refused.run.stderr);
+    assert.deepEqual(refused.ownScope.map(({ cells: opened, ...entry }) => ({ ...entry, cells: opened.map((c) => `${c.route}@${c.width ?? '*'}`).sort() })), [{ check: measurement, signature: 'own', cells: [...scope].sort() }]);
+    const skipped = [...new Set([...coverage.map((c) => c.check), 'page_weight'])].filter((name) => name !== measurement).sort();
+    assert.equal(refused.result.skipped.reason, 'own_finding_not_proved');
+    assert.deepEqual(refused.result.skipped.checks, skipped);
+    assert.ok(refused.run.stdout.includes(`import-loop-gate phase=acceptance_stopped reason=own_finding_not_proved skipped=${skipped.join(',')} `), refused.run.stdout);
+    // What was not measured is not reported as cleared or unchanged.
+    assert.deepEqual(refused.result.blockers, { removed: [], regressed: [], unchanged: [], newly_measured: [] });
+    const { exit, report } = collateralResult(refused.run);
+    assert.equal(exit, 1);
+    assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n'), /count 3 occurrences before and 2 after[\s\S]*neither cleared nor unchanged/);
+    assert.deepEqual(nearMiss({ cells: [], collateral: report }), { before: 3, after: 2 });
+
+    const fixed = await runAccept(t, { ...input, measurements: { own: alone([], visual), after: state(others) } });
+    assert.deepEqual([fixed.calls, fixed.result.pass, 'skipped' in fixed.result], [full, true, false], fixed.run.stderr);
+  });
+
+  const editor = finding('editor_block_controls', 'editor', home);
+  const before = state([editor, ...others]);
+  await t.test('fixed, with a regression elsewhere', async (t) => {
+    const worse = state(others, { '/': [pixelFailure] });
+    const { calls, result } = await runAccept(t, { before, cells: [home], signature: 'own', measurements: { own: alone([]), after: worse, 'confirm-after': worse, 'confirm-before': state(others) } });
+    assert.deepEqual([calls, result.pass, result.own_proved, result.visual_regressions], [[...full, 'confirm-after', 'reimport', 'confirm-before'], false, true, ['/@390']]);
+  });
+  await t.test('unmeasured in its own cells', async (t) => {
+    const { calls, result } = await runAccept(t, { before, cells: [home], signature: 'own', measurements: { own: alone([gap('editor', home)]), after: state(others) } });
+    assert.deepEqual([calls, result.pass], [full, true]);
+  });
+  for (const [label, base] of [['not in the base', state(others)], ['unmeasured in the base', state([{ ...editor, measured: false }, ...others])]]) await t.test(`${label}: the whole scope`, async (t) => {
+    const { calls, run } = await runAccept(t, { before: base, cells: [home], signature: 'own', measurements: { after: state(others), 'confirm-after': state(others), 'confirm-before': base } });
+    assert.equal(calls[0], 'after');
+    assert.match(run.stdout, /phase=acceptance_own_finding skipped=finding_\w+ scope=full/);
+  });
+  await t.test('a base from another host refuses only on this host\'s count', async (t) => {
+    const { calls, result } = await runAccept(t, { before, cells: [home], signature: 'own', baseSite: true, measurements: { own: alone([editor]), 'own-before': alone([finding('editor_block_controls', 'editor', home, 4)]) } });
+    assert.deepEqual([calls, result.own], [['own', 'own-before'], { before: 4, after: 1 }]);
+  });
+  await t.test('a failed reduced page', async (t) => {
+    const { calls, result, run } = await runAccept(t, { before, cells: [home], signature: 'own', repro: [0, 0], measurements: {} });
+    assert.deepEqual([calls, result.own, result.own_repro, result.own_unmeasured], [['predicate', 'predicate'], { before: 1, after: null }, { before: 0, after: 0 }, true]);
+    assert.ok(result.skipped.checks.includes('editor'));
+    const refuted = { pr: 'pr', cells: [], collateral: collateralResult(run).report };
+    assert.deepEqual([nearMiss(refuted), ownNotCounted(refuted)], [null, true]);
+    // It may have improved its finding, so an exception does not close it.
+    const [{ keep, close }] = exceptionDisposition([{ excepted: true, refuted, near: nearMiss(refuted), not_counted: ownNotCounted(refuted) }]);
+    assert.deepEqual([keep, close], [false, false]);
+  });
+});
+
 test('acceptance confirms other differences only while its own finding can still be proved', async (t) => {
   const contact = { route: '/contact/', width: 390 };
   const controls = (count) => ({ signature: 'controls', check: 'editor_block_controls', measurement: 'editor', severity: 'blocker', occurrences: [{ route: '/', source_route: '/', width: 390, evidence: { count } }] });
@@ -265,20 +346,20 @@ test('acceptance confirms other differences only while its own finding can still
     const measured = evaluation(visual, { routes: ['/', '/contact/'], coverage: [{ check: 'editor', status: 'measured' }] });
     return { ...measured, findings: [...measured.findings, controls(side ? 4 : 2)] };
   };
-  const cleared = ['after', 'confirm-after'];
+  const cleared = ['own', 'after', 'confirm-after'];
   const confirmed = [...cleared, 'reimport', 'confirm-before'];
   const red = ['desktop'], both = ['desktop', 'mobile'], drops = ['/', '/contact/'];
   const clean = { 'confirm-before': state({ red }), 'confirm-after': state() };
-  for (const { label, before = state({ red }), after, pair = clean, repro, calls, pass, regressed = [], visual = [], dropped = [], skipped = false, reason = '' } of [
-    { label: 'own finding still in a measured cell', after: state({ red, side: true }), calls: ['after'], pass: false, skipped: true },
+  for (const { label, before = state({ red }), after, pair = clean, repro, calls, pass, regressed = [], visual = [], dropped = [], skipped = false, stopped = false, reason = '' } of [
+    { label: 'own finding still in a measured cell', after: state({ red, side: true }), calls: ['own'], pass: false, stopped: true },
     { label: 'own finding cleared, differences do not reproduce', after: state({ side: true }), calls: cleared, pass: true },
     { label: 'own finding cleared, differences reproduce', after: state({ side: true }), pair: { ...clean, 'confirm-after': state({ side: true }) }, calls: confirmed, pass: false, regressed: ['controls'], visual: ['/@390'] },
     { label: 'own finding in a cell with a measurement gap', after: state({ red, gap: true }), calls: cleared, pass: true },
-    { label: 'failed repro', after: state({ side: true }), repro: [0, 2], calls: ['after', 'predicate', 'predicate'], pass: false, skipped: true },
-    { label: 'green repro with the finding still on the import', after: state({ red, side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate', 'confirm-after'], pass: true },
-    { label: 'own finding cleared, the only visual difference a dropped view', before: state({ red: both, views: both }), after: state(), calls: ['after'], pass: true, dropped: drops },
-    { label: 'own finding still there beside a dropped view', before: state({ red: both, views: both }), after: state({ red, side: true }), calls: ['after'], pass: false, dropped: drops, skipped: true },
-    { label: 'own finding only in a dropped view, despite a green repro', before: state({ red: ['mobile'], views: both }), after: state({ side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate'], pass: false, dropped: drops, skipped: true, reason: 'dropped the reference view that showed the finding' },
+    { label: 'failed repro', after: state({ side: true }), repro: [0, 2], calls: ['predicate', 'predicate'], pass: false, stopped: true },
+    { label: 'green repro with the finding still on the import', after: state({ red, side: true }), repro: [0, 1], calls: ['predicate', 'predicate', 'after', 'confirm-after'], pass: true },
+    { label: 'own finding cleared, the only visual difference a dropped view', before: state({ red: both, views: both }), after: state(), calls: ['own', 'after'], pass: true, dropped: drops },
+    { label: 'own finding still there beside a dropped view', before: state({ red: both, views: both }), after: state({ red, side: true }), calls: ['own'], pass: false, dropped: ['/contact/'], stopped: true },
+    { label: 'own finding only in a dropped view, despite a green repro', before: state({ red: ['mobile'], views: both }), after: state({ side: true }), repro: [0, 1], calls: ['predicate', 'predicate', 'after'], pass: false, dropped: drops, skipped: true, reason: 'dropped the reference view that showed the finding' },
   ]) await t.test(label, async (t) => {
     const outcome = await runAccept(t, { before, measurements: { after, ...pair }, cells: [contact], repro });
     const { run, result } = outcome;
@@ -293,7 +374,8 @@ test('acceptance confirms other differences only while its own finding can still
     if (pass) return;
     const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n');
     assert.ok(feedback.includes(reason), feedback);
-    assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /clears the defect but restyles/);
+    if (stopped) assert.match(feedback, /does not prove its fix[\s\S]*neither cleared nor unchanged/);
+    else assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /clears the defect but restyles/);
   });
 });
 
@@ -330,7 +412,7 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
   ]) await t.test(label, async (t) => {
     const cells = [contact, ...(before['/@1440'] ? [{ route: '/', width: 1440 }] : [])];
     const { run, calls, trunkCells, result } = await runAccept(t, { before: state(before), cells, measurements: { after: state(after), 'confirm-after': state(retry), 'confirm-before': state(trunkRetry) } });
-    assert.deepEqual([calls, trunkCells], [['after', 'confirm-after', ...(trunk ? ['reimport', 'confirm-before'] : [])], trunk]);
+    assert.deepEqual([calls, trunkCells], [['own', 'after', 'confirm-after', ...(trunk ? ['reimport', 'confirm-before'] : [])], trunk]);
     if (line) assert.ok(run.stdout.includes(`import-loop-gate phase=confirmation_candidate ${line}\n`), run.stdout);
     assert.equal(result.pass, pass);
     assert.equal(result.own.before, ownCount);

@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
 import { corpusRefutation } from './corpus-check.mjs';
@@ -542,7 +542,7 @@ if (!dryRun) {
     gh('pr', 'close', pr, '--comment', `Closing this import-loop Cook draft: ${reason}. The issue keeps every attempt; the branch stays.\n\n${disclosure}`);
     closed_drafts.push(pr);
   }
-  for (const { item, keep, close } of exceptionDisposition(tracked.map((item) => ({ ...item, near: nearMiss(item.refuted) })))) {
+  for (const { item, keep, close } of exceptionDisposition(tracked.map((item) => ({ ...item, near: nearMiss(item.refuted), not_counted: ownNotCounted(item.refuted) })))) {
     const record = tracked.find((entry) => entry.signature === item.signature);
     if (keep) {
       record.near_miss = item.refuted.pr;

@@ -219,8 +219,10 @@ export function draftClosures(contexts, drafts, now, hours) {
   return [...closes.values()];
 }
 
+// A near miss stays open with a note. A head whose finding was never counted on
+// the import (`not_counted`) may be one, so it is not closed either.
 export function exceptionDisposition(tracked) {
   const active = new Set(tracked.filter((item) => !item.excepted).map((item) => item.open_pr));
   return tracked.filter((item) => item.excepted && item.refuted && !active.has(item.refuted.pr))
-    .map((item) => ({ item, keep: Boolean(item.near), close: !item.near }));
+    .map((item) => ({ item, keep: Boolean(item.near), close: !item.near && !item.not_counted }));
 }
