@@ -65,6 +65,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['accepted exception', { history: { accepted: true }, pr, refuted: {} }, { type: 'except', reason: 'accepted by design round' }],
     ['failed rounds exhaust design budget', { history: { failed: 2, designs: 2 } }, { type: 'except', reason: '2 design rounds failed' }],
     ['linked healthy head before dispatch', { pr }, { type: 'confirm_existing', pr: pr.url }],
+    ['unmeasured finding waits on the repair of its recorded error', { sharedRepair: 'https://github.com/x/y/issues/9', budgetSpent: true }, { type: 'wait', shared_with: 'https://github.com/x/y/issues/9', deferred: undefined }, { measured: false }],
     ['duplicate issue waits', { alreadyScheduled: true }, { type: 'wait', reason: 'issue already scheduled' }],
     ['dispatch budget defers design too', { budgetSpent: true, stopped }, { type: 'wait', deferred: true }],
     ['no change needs design below the cap', { stopped }, { type: 'design', round: 1 }],

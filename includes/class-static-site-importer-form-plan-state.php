@@ -158,7 +158,7 @@ final class Static_Site_Importer_Form_Plan_State {
 			'type'          => $source['type'],
 			'name'          => $source['name'],
 			'label'         => $source['label'],
-			'message'       => self::handoff_message( $source, $capability ),
+			'message'       => self::handoff_message( $source, $capability, substr( (string) ( $this->controls[ $index ]['accept'] ?? '' ), 0, 200 ) ),
 		);
 	}
 
@@ -194,9 +194,10 @@ final class Static_Site_Importer_Form_Plan_State {
 	 *
 	 * @param array{tag:string,type:string,name:string,label:string} $source     Bounded source identity.
 	 * @param string                                                 $capability The capability that cannot be carried.
+	 * @param string                                                 $accept     File types the source upload is limited to.
 	 * @return string
 	 */
-	private static function handoff_message( array $source, string $capability ): string {
+	private static function handoff_message( array $source, string $capability, string $accept ): string {
 		$named = '' !== $source['name'] ? 'name "' . $source['name'] . '"' : ( '' !== $source['label'] ? 'label "' . $source['label'] . '"' : $source['type'] . ' control' );
 		$kind  = '' !== $source['type'] ? $source['type'] : $source['tag'];
 		if ( str_starts_with( $capability, 'control_type:' ) ) {
@@ -208,6 +209,9 @@ final class Static_Site_Importer_Form_Plan_State {
 		);
 		if ( 'conditional_visibility' === $capability ) {
 			return 'The source ' . $kind . ' control (' . $named . ') is required but hidden until a script reveals it, which the provider cannot represent; it was left out so the form can still be submitted. Add it by hand or accept the loss.';
+		}
+		if ( 'file_type_restriction' === $capability ) {
+			return 'The source ' . $kind . ' control (' . $named . ') needs a file upload limited to ' . $accept . ', which the provider cannot represent; add it by hand or accept the loss.';
 		}
 		$caption = $captions[ $capability ] ?? str_replace( '_', ' ', $capability );
 		return 'The source ' . $kind . ' control (' . $named . ') needs ' . $caption . ', which the provider cannot represent; add it by hand or accept the loss.';
