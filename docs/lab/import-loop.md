@@ -1500,8 +1500,8 @@ front-end comparison sees a page only at rest. For each route whose
 opens the imported page once, at the width the component was captured at, and
 clicks each state's control once, the resting state's last. The control is
 found by its captured label, not by class name or block. A tab passes when
-text only its panel has is visible and most of the text the previous panel
-showed is hidden. Evidence lists each failing tab's `label`, `width`, the
+text its panel has and the previous one lacks appears, and most of the text
+only the previous panel has is hidden. Evidence lists each failing tab's `label`, `width`, the
 nearest `wp-block-*` element that holds it (`block`; for a missing control,
 the one that holds the tab set's other controls) and a `reason`:
 `trigger_missing`, `does_not_switch` or `click_failed`. A page that is not

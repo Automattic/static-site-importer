@@ -29,7 +29,7 @@ export function capturedTabs(report) {
   }).filter(({ tabs, unresolved }) => tabs.length || unresolved.length);
 }
 
-// In a blank page: each state's label and the texts only its panel has. A
+// In a blank page: each state's label and its panel's texts. A
 // label is the one recorded with the state, else the text of the state's tab
 // in the captured tablist (`tab-<index>`, or the trigger that led to it).
 function readStates({ component, document: html }) {
@@ -54,13 +54,8 @@ function readStates({ component, document: html }) {
     }
     return { id, label: nameOf(tab) || state.evidence?.trigger?.label || '', texts: [...new Set(texts)].filter((t) => t.length > 2) };
   });
-  return states.map(({ id, label, texts }) => {
-    const own = texts.filter((t) => !states.some((other) => other.id !== id && other.texts.some((o) => o.includes(t))));
-    // Short words turn up inside other text by chance.
-    const long = own.filter((t) => t.length > 7);
-    return { id, label, texts: (long.length ? long : own).slice(0, 40) };
-    // A set's resting state has no trigger and no panel of its own.
-  }).filter(({ id, label, texts }) => label || texts.length || id !== 'initial');
+  // A set's resting state has no trigger and no panel of its own.
+  return states.filter(({ id, label, texts }) => label || texts.length || id !== 'initial');
 }
 
 // In the imported page: mark the control for each label with
@@ -146,14 +141,21 @@ function countVisible({ states }) {
   return states.map((texts) => texts.map((t) => text.split(t).length - 1));
 }
 
-const some = (counts) => counts.some((n) => n > 0);
+// The texts one panel has and another does not. Panels are compared in pairs,
+// because an "all" tab repeats the text of every other one.
+function onlyIn(texts, others) {
+  const own = texts.filter((t) => !others.some((other) => other.includes(t)));
+  // Short words turn up inside other text by chance.
+  const long = own.filter((t) => t.length > 7);
+  return (long.length ? long : own).slice(0, 40);
+}
 
 // Click every state's control once, the resting state's last, and compare the
-// visible text before and after: the state's own text must be visible, and
-// most of the text the previous state showed must be gone.
+// visible text before and after with the last state that did open: text only
+// the new panel has must appear, and most of the visible text only the old
+// panel has must go.
 async function switchTabs(page, component, states, initial) {
   const labels = states.map(({ label }) => label);
-  const count = () => page.evaluate(countVisible, { states: states.map(({ texts }) => texts) });
   const failures = [], unjudged = [];
   let previous = Math.max(0, states.findIndex(({ id }) => id === initial));
   const order = states.map((_, i) => i).filter((i) => i !== previous);
@@ -164,21 +166,25 @@ async function switchTabs(page, component, states, initial) {
     // Marked again before each click: a tab set may re-render its controls.
     const { found, block } = (await page.evaluate(markTriggers, { labels, component }))[i];
     if (!found) { failures.push({ label, reason: 'trigger_missing', block }); continue; }
+    // Every other tab failed, so this one is still open.
+    if (i === previous) continue;
+    const arriving = onlyIn(texts, states[previous].texts), old = onlyIn(states[previous].texts, texts);
+    const count = () => page.evaluate(countVisible, { states: [arriving, old] });
     const before = await count();
-    const leaving = before[previous].flatMap((n, t) => (n ? [t] : []));
+    const leaving = before[1].flatMap((n, t) => (n ? [t] : []));
     let error = null;
     try { await page.locator(`[data-loop-tab="${component}-${i}"]`).click({ timeout: 5_000 }); } catch (cause) { error = cause.message.split('\n')[0]; }
     let shows, hides;
     for (const deadline = Date.now() + SETTLE_MS; ;) {
       const after = await count();
-      shows = !texts.length || some(after[i]);
-      hides = leaving.filter((t) => after[previous][t] < before[previous][t]).length * 2 >= leaving.length;
+      shows = !arriving.length || after[0].some((n, t) => n > before[0][t]);
+      hides = leaving.filter((t) => after[1][t] < before[1][t]).length * 2 >= leaving.length;
       if (error || (shows && hides) || Date.now() > deadline) break;
       await page.waitForTimeout(100);
     }
     if (error || !shows || !hides) failures.push({ label, reason: error ? 'click_failed' : 'does_not_switch', block, panel_shown: shows, previous_panel_hidden: hides, ...(error ? { error } : {}) });
-    else if (!texts.length && !leaving.length) unjudged.push({ state: states[i].id, label, reason: 'no_panel_text' });
-    previous = i;
+    else if (!arriving.length && !leaving.length) unjudged.push({ state: states[i].id, label, reason: 'no_panel_text' });
+    if (!error && shows && hides) previous = i;
   }
   return { failures, unjudged };
 }

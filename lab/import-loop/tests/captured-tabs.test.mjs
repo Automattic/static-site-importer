@@ -6,21 +6,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { checkImport } from '../checks.mjs';
 
-const TABS = [['Press', 'Quarterly results announced'], ['Events', 'Annual meeting in Oslo'], ['Awards', 'Best carrier of the year']];
+const TABS = [['Press', ['Quarterly results announced']], ['Events', ['Annual meeting in Oslo']], ['Awards', ['Best carrier of the year']]];
+// An "all" tab repeats every other panel, so no text is only in one of them.
+TABS.push(['Latest', TABS.flatMap(([, texts]) => texts)]);
+const panel = (texts) => texts.map((text) => `<p>${text}</p>`).join('');
 const footer = '<footer>Annual meeting in Oslo</footer>';
-const source = `<!doctype html><main><div id="tabs" role="tablist">${TABS.map(([label], i) => `<button role="tab" id="t${i}" aria-controls="p${i}">${label}</button>`).join('')}</div>${TABS.map(([, text], i) => `<div role="tabpanel" id="p${i}"${i ? ' hidden' : ''}><p>${text}</p></div>`).join('')}</main>${footer}`;
+const source = `<!doctype html><main><div id="tabs" role="tablist">${TABS.map(([label], i) => `<button role="tab" id="t${i}" aria-controls="p${i}">${label}</button>`).join('')}</div>${TABS.map(([, texts], i) => `<div role="tabpanel" id="p${i}"${i ? ' hidden' : ''}>${panel(texts)}</div>`).join('')}</main>${footer}`;
 
 // An imported page: `labels` have a control; `script` makes them work. No
 // roles or source ids, so only labels and text can find the tabs.
 const imported = ({ labels = TABS.map(([label]) => label), works = true, stacked = false }) => `<!doctype html><body><nav><a href="/events/">Events</a></nav><div class="wp-block-group"><div class="wp-block-acme-switcher is-layout-flow">
 <div>${labels.map((label) => `<button>${label}</button>`).join('')}</div>
-${TABS.map(([label, text], i) => `<section data-for="${label}"${i && !stacked ? ' style="display:none"' : ''}><p>${text}</p></section>`).join('')}</div></div>${footer}
+${TABS.map(([label, texts], i) => `<section data-for="${label}"${i && !stacked ? ' style="display:none"' : ''}>${panel(texts)}</section>`).join('')}</div></div>${footer}
 ${works ? `<script>document.querySelectorAll('button').forEach((b) => b.onclick = () => setTimeout(() => document.querySelectorAll('section').forEach((s) => s.style.display = s.dataset.for === b.textContent ? '' : 'none'), 200));</script>` : ''}`;
 
 const component = {
   selector: '#tabs', kind: 'tabs', initial: 'tab-0', status: 'captured', viewport: { width: 768, height: 900 },
-  states: TABS.map(([, text], i) => ({ id: `tab-${i}`, html: `<div role="tabpanel" id="p${i}"><p>${text}</p></div>` })),
-  transitions: [1, 2].map((i) => ({ from: `tab-${i - 1}`, to: `tab-${i}`, trigger: { selector: `#t${i}`, action: 'click' } })),
+  states: TABS.map(([, texts], i) => ({ id: `tab-${i}`, html: `<div role="tabpanel" id="p${i}">${panel(texts)}</div>` })),
+  transitions: [1, 2, 3].map((i) => ({ from: `tab-${i - 1}`, to: `tab-${i}`, trigger: { selector: `#t${i}`, action: 'click' } })),
 };
 
 test('captured tabs are clicked on the imported page', { timeout: 120_000 }, async (t) => {
@@ -34,7 +37,7 @@ test('captured tabs are clicked on the imported page', { timeout: 120_000 }, asy
     '/working/': imported({}),
     '/dead/': imported({ works: false }),
     '/stacked/': imported({ works: false, stacked: true }),
-    '/missing/': imported({ labels: ['Press', 'Awards'] }),
+    '/missing/': imported({ labels: ['Press', 'Awards', 'Latest'] }),
   };
   const loads = [];
   const server = http.createServer((request, response) => {
@@ -66,8 +69,8 @@ test('captured tabs are clicked on the imported page', { timeout: 120_000 }, asy
   const block = '.wp-block-acme-switcher';
   const seen = Object.fromEntries(finding.occurrences.map(({ route, evidence }) => [route, evidence.tabs.map((tab) => [tab.label, tab.reason, tab.block, tab.width])]));
   assert.deepEqual(seen, {
-    '/dead/': [['Events', 'does_not_switch', block, 768], ['Awards', 'does_not_switch', block, 768]],
-    '/stacked/': ['Events', 'Awards', 'Press'].map((label) => [label, 'does_not_switch', block, 768]),
+    '/dead/': [['Events', 'does_not_switch', block, 768], ['Awards', 'does_not_switch', block, 768], ['Latest', 'does_not_switch', block, 768]],
+    '/stacked/': ['Events', 'Awards', 'Latest'].map((label) => [label, 'does_not_switch', block, 768]),
     '/missing/': [['Events', 'trigger_missing', block, 768]],
   });
   // A page that is not served is unmeasured, for the tools lane.
