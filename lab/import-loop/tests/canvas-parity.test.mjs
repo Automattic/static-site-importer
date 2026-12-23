@@ -138,7 +138,7 @@ test('an editor paragraph published as a label matches the front-end label', () 
 
 test('labels are sampled with headings, paragraphs and figure images', () => {
   const nodes = [];
-  const root = { querySelectorAll: (selector) => { nodes.push(selector); return [{ tagName: 'LABEL', textContent: ' Format ', getBoundingClientRect: () => ({ width: 282 }) }]; } };
+  const root = { querySelectorAll: (selector) => { nodes.push(selector); return [{ tagName: 'LABEL', textContent: ' Format ', getBoundingClientRect: () => ({ width: 282 }), closest: () => null }]; } };
   globalThis.getComputedStyle = () => ({ color: 'rgb(25, 43, 43)', fontFamily: 'Arial' });
   try {
     assert.deepEqual(sampleCanvas(root), [{ text: 'Format', tag: 'LABEL', color: 'rgb(25, 43, 43)', font: 'Arial' }]);
@@ -169,6 +169,36 @@ test('a label caption split across siblings in the editor matches the front-end 
     assert.deepEqual(extra.map((e) => e.text), ['Email']);
     const pair = await sample('<div><label>First</label><label>Last</label></div>');
     assert.deepEqual(pair.map((e) => e.text), ['First', 'Last']);
+  } finally {
+    await browser.close();
+  }
+});
+
+// A Jetpack hidden field has nothing to show a visitor, so its editor always
+// draws a settings form in the canvas: a Placeholder holding BaseControls. Their
+// labels and help text are editor UI. A visible field's label, a control outside
+// a placeholder and a placeholder's own message are still reported.
+test('the settings form a block draws in a placeholder is editor UI, not page text', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main>${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const control = (label, help) => `<div class="components-base-control"><div class="components-base-control__field"><label class="components-base-control__label" for="c">${label}</label><input id="c" type="text"></div><p class="components-base-control__help">${help}</p></div>`;
+    const placeholder = (content) => `<div data-type="jetpack/field-hidden"><div class="components-placeholder"><div class="components-placeholder__label">Hidden field</div><div class="components-placeholder__fieldset">${content}</div></div></div>`;
+    const field = '<div data-type="jetpack/field-email"><div class="wp-block-jetpack-label"><label>Email</label></div><input type="email"></div>';
+    const editor = await sample(placeholder(control('Key', 'Shown to editors only.')) + field);
+    const texts = (samples) => samples.map((e) => e.text);
+    assert.deepEqual(texts(editor), ['Email']);
+    assert.deepEqual(canvasParityMismatches(editor, await sample('<input type="hidden" name="source"><label for="e">Email</label><input id="e" type="email">')), []);
+
+    const unlabelled = await sample('<input type="hidden" name="source"><p>Contact</p><input type="email">');
+    assert.deepEqual(texts(canvasParityMismatches(editor, unlabelled)), ['Email']);
+    assert.deepEqual(texts(canvasParityMismatches(await sample(control('Topic', 'Pick one.')), unlabelled)), ['Topic', 'Pick one.']);
+    assert.deepEqual(texts(canvasParityMismatches(await sample(placeholder('<p>This block could not load.</p>')), unlabelled)), ['This block could not load.']);
   } finally {
     await browser.close();
   }

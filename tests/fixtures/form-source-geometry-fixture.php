@@ -292,6 +292,14 @@ namespace {
 				. '<textarea class="field area full" name="message" placeholder="Message"></textarea>'
 				. '<input class="send" type="submit" value="Send"></form>',
 		),
+		// The form grid ends in an empty item that holds only a hidden input. It
+		// has no height, but it still takes a row, and a row gap, of the grid.
+		'grid_empty_item'  => array(
+			'*,::before,::after{box-sizing:border-box}input,button{margin:0}'
+				. 'form{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field{width:100%;height:40px}.send{grid-column:1/-1;justify-self:center;height:40px}',
+			'<form><input class="field" name="first" placeholder="First"><input class="field" name="email" type="email" placeholder="Email">'
+				. '<button class="send" type="submit">Send</button><div><div></div><input type="hidden" name="token" value=""></div></form>',
+		),
 		// The form is a wrapping flex row whose submit is a direct item. Jetpack
 		// gives every form button a full-row basis on phones: a submit with no
 		// authored width keeps its caption width there, and so does a fixed one.

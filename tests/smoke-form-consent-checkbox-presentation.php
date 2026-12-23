@@ -73,6 +73,7 @@ $rendered = isset( $blocks[0] ) ? ssi_role_box_render_form( $blocks[0] ) : '';
 
 $front_input  = $rule( $front, $prefix . 'input.' . $control );
 $editor_input = $rule( $editor, $editor_pre . '.' . $control . ' > input.jetpack-field-option__checkbox' );
+$native       = "<div class='grunion-field-checkbox-wrap grunion-field-wrap'><div class='contact-form__checkbox-wrap'><input type='checkbox' class='checkbox'/><label class='grunion-field-label checkbox'>Yes</label><div class='clear-form'></div></div></div>";
 $checks       = array(
 	'producer manifest validates'                => array() === ( $valid['errors'] ?? array() ),
 	'overlay is admitted'                        => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $row['provider_layout_overlay_css'] ?? null ),
@@ -86,6 +87,9 @@ $checks       = array(
 	'provider field draws no container fill'     => ! str_contains( $front, $prefix . $field . '{' ) && ! str_contains( $editor, $editor_pre . $field ),
 	'shell-painted label box is no receipt loss' => array() === array_filter( $row['computed_layout_receipt']['losses'] ?? array(), static fn( array $loss ): bool => 'control_container_unsupported' === ( $loss['reason_code'] ?? null ) ),
 	'label text keeps its typography'            => $carries( $rule( $front, $prefix . $label . ' > label' ), array( 'color:#ffffff80', 'font-size:8px', 'line-height:1.55' ) ),
+	// An empty clearing item would take a second 9px gap in the flex row.
+	'choice row holds only its box and text'     => 1 === preg_match( '/<div class="contact-form__checkbox-wrap [^>]*>\s*<input\b[^>]*>\s*<label\b[^>]*>[^<]*(?:<span\b[^>]*>[^<]*<\/span>)?\s*<\/label>\s*<\/div>/', $rendered ),
+	'a field that was not imported is untouched' => str_contains( Static_Site_Importer_Provider_Form_Runtime_V1::project_wrapper_classes( $native ), "<div class='clear-form'></div>" ),
 	'rendered choice wrap carries the label hook' => str_contains( $rendered, '<div class="contact-form__checkbox-wrap ' . substr( $label, 1 ) . '"' ),
 );
 if ( is_array( $proxy ) ) {

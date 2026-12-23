@@ -247,7 +247,6 @@ $assert( false === ( $enforced['result']['import_report_summary']['fail_import']
 $worker_calls = 0;
 $use_policy(
 	array(
-		'compile_fanout_pages' => 4,
 		'compile_workers'      => 3,
 		'compile_shard_pages'  => 1,
 		'compile_fanout'       => static function ( string $import_id, array $shards ) use ( &$worker_calls ) {
@@ -318,10 +317,69 @@ try {
 }
 $assert( ! empty( $slow['response']['success'] ) && 3 === count( $slow['response']['result']['pages'] ?? array() ) && ! str_contains( (string) wp_json_encode( $slow ), 'compile_worker_stalled' ), 'slow: a silent worker that finishes keeps its page' );
 
+// One queue: the free worker takes every other page while a slow page compiles. The
+// slow child publishes its receipt only once all the other receipts exist.
+$queue_policy  = array(
+	'compile_workers'                => 2,
+	'compile_shard_pages'            => 1,
+	'compile_batches_per_invocation' => 1000,
+	'compile_fanout'                 => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
+);
+$queue_request = $input();
+for ( $page = 0; $page < 21; ++$page ) {
+	$queue_request['source']['files'][] = array( 'path' => 'website/page-' . $page . '.html', 'content' => $document( 'Page ' . $page, '<p>Page.</p>' ) );
+}
+$queue_request['source']['files'][] = array( 'path' => 'website/slow.html', 'content' => $document( 'Slow', str_repeat( '<p>Slow page.</p>', 200 ) ) );
+$queue_command = static function ( array $command, string $import_id, array $page_ids ): array {
+	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
+	if ( is_wp_error( $published ) || array( 'website/slow.html' ) !== $page_ids ) {
+		return array( PHP_BINARY, '-r', 'exit(0);' );
+	}
+	$receipt = $GLOBALS['test_root'] . '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' . $import_id . '/receipts/' . hash( 'sha256', 'website/slow.html' ) . '.json';
+	rename( $receipt, $receipt . '.compiling' );
+	return array( PHP_BINARY, '-r', '$end = microtime(true) + 15; while (count(glob(dirname($argv[1]) . "/*.json")) < (int) $argv[2]) { if (microtime(true) > $end) { fwrite(STDERR, "Error: other pages waited for the slow page"); exit(1); } usleep(20000); } rename($argv[1] . ".compiling", $argv[1]);', $receipt, (string) $GLOBALS['queue_others'] );
+};
+$GLOBALS['queue_others'] = count( array_filter( $queue_request['source']['files'], static fn ( array $file ): bool => str_ends_with( $file['path'], '.html' ) ) ) - 1;
+$use_policy( $queue_policy );
+add_filter( 'static_site_importer_cli_compile_worker_command', $queue_command );
+try {
+	$queued = $drive( $queue_request );
+} finally {
+	remove_filter( 'static_site_importer_cli_compile_worker_command', $queue_command );
+}
+$assert( ! empty( $queued['success'] ) && $GLOBALS['queue_others'] + 1 === count( $queued['result']['pages'] ?? array() ), 'queue: every other page compiles while the slow page is still compiling: ' . ( $queued['error']['message'] ?? '' ) );
+
+// The invocation deadline ends that queue: the step yields with the pages its
+// workers finished, and later steps never start a published page again.
+$yield_starts  = array();
+$yield_command = static function ( array $command, string $import_id, array $page_ids ) use ( &$yield_starts ): array {
+	$yield_starts[] = $page_ids[0];
+	Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
+	return array( PHP_BINARY, '-r', 'usleep(600000);' );
+};
+$yield_request         = $input();
+$yield_request['slug'] = 'invocation-deadline-fixture';
+foreach ( array( 'one', 'two', 'three', 'four', 'five' ) as $name ) {
+	$yield_request['source']['files'][] = array( 'path' => 'website/' . $name . '.html', 'content' => $document( $name, '<p>Page.</p>' ) );
+}
+$use_policy( array_merge( $queue_policy, array( 'max_invocation_seconds' => 0.3 ) ) );
+add_filter( 'static_site_importer_cli_compile_worker_command', $yield_command );
+try {
+	$yielded = Static_Site_Importer_Canonical_Import_Service::import( $yield_request );
+	for ( $step = 0; $step < 5 && 0 === ( $yielded['artifact_run']['progress']['receipt_count'] ?? 0 ); ++$step ) {
+		$yielded = Static_Site_Importer_Canonical_Import_Service::import( $yield_request );
+	}
+	$first_starts = count( $yield_starts );
+	$resumed      = $drive( $yield_request );
+} finally {
+	remove_filter( 'static_site_importer_cli_compile_worker_command', $yield_command );
+}
+$assert( ! empty( $yielded['continuation'] ) && 'deadline_exhausted' === ( $yielded['continuation_reason'] ?? '' ) && 0 < $first_starts && $first_starts < 8 && $first_starts === ( $yielded['artifact_run']['progress']['receipt_count'] ?? 0 ), 'invocation deadline: a queue holding every page still yields between pages' );
+$assert( ! empty( $resumed['success'] ) && 8 === count( $yield_starts ) && 8 === count( array_unique( $yield_starts ) ), 'invocation deadline: resuming compiles only the pages no step published: ' . implode( ' ', $yield_starts ) );
+
 // A stalled multi-page shard retains receipts published before the stall.
 $use_policy( array(
 	'compile_shard_pages' => 2,
-	'compile_fanout_pages' => 4,
 	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
 	'import_deadline_seconds' => 52,
@@ -347,7 +405,6 @@ $assert( ! empty( $partial['success'] ) && 3 === count( $partial['result']['page
 // and the child must survive polling long enough to publish its receipt.
 $use_policy( array(
 	'compile_shard_pages'     => 2,
-	'compile_fanout_pages'    => 4,
 	'compile_workers'         => 3,
 	'import_deadline_seconds' => 60,
 	'compile_fanout'          => static function ( string $import_id, array $shards, ?int $workers, array $bounds ) {

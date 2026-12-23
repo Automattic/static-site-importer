@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { checkRight, checkWrong, gh, predicateEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { checkRight, checkWrong, gh, predicateEnv, relatedLines, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
@@ -277,6 +277,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       `<details><summary>predicates/${finding.check}.mjs</summary>`, '',
       '```js', fs.readFileSync(predicate, 'utf8').trim(), '```', '</details>',
       '',
+      ...relatedLines(finding.related),
       `Loop signature: \`${finding.signature}\``,
       '',
       '---',
@@ -306,6 +307,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       '',
       finding.measured === false ? 'Repair the measurement in `lab/import-loop/`. The tools gate checks the same served import and compares measurements on the frozen corpus.' : `This finding has no reduced page. A fix must clear the finding on its recorded cells after re-importing the capture, with no regressions in the acceptance scope. The import loop's acceptance gate measures exactly that (\`static-site-importer\` \`lab/import-loop/gates/accept.mjs\`, at \`${git(here, 'rev-parse', '--short', 'HEAD')}\`).`,
       '',
+      ...relatedLines(finding.related),
       `Loop signature: \`${finding.signature}\``,
       '',
       '---',
