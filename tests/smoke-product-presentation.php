@@ -198,6 +198,38 @@ $stacked = Static_Site_Importer_Product_Presentation::capture( array(
 if ( ! str_contains( $stacked['rules']['layout:purchase-row'] ?? '', 'display:block !important;' ) || str_contains( $stacked['rules']['layout:purchase-row'], 'grid-template-columns' ) || 'display:flex !important;margin:0 !important;' !== ( $stacked['rules']['layout:quantity-box'] ?? '' ) || 'margin:0 !important;' !== ( $stacked['rules']['layout:purchase-button'] ?? '' ) || $stacked !== Static_Site_Importer_Product_Presentation::validate_overlay( $stacked ) ) {
 	throw new RuntimeException( 'Stacked purchase controls must keep their own lines: ' . wp_json_encode( $stacked['rules'] ?? null ) );
 }
+// The space the source's wrappers put around stacked controls stays with the native controls.
+$stacked_entity = static fn( array $quantity, array $button, array $variants = array() ): array => array(
+	'controls'           => array(
+		array( 'tag' => 'input', 'type' => 'text', 'name' => 'Quantity', 'styles' => array( 'width' => '44px' ) ),
+		array( 'tag' => 'button', 'type' => 'submit', 'styles' => array( 'width' => '100%' ) ),
+	),
+	'presentation_graph' => array(
+		'schema'       => 'generic/computed-form-presentation/v3',
+		'control_rows' => array( array( 'index' => 0, 'source_selector' => 'form', 'provenance' => array(), 'styles' => array(), 'flow' => 'stacked', 'members' => array( array( 'index' => 0, 'styles' => $quantity ), array( 'index' => 1, 'styles' => $button ) ) ) ),
+		'variants'     => array_map( static fn( array $variant ): array => array( 'index' => 0, 'role' => 'control_row_item', 'member_index' => $variant[0], 'condition' => array( 'kind' => 'media', 'query' => $variant[1] ), 'style_patch' => $variant[2] ), $variants ),
+	),
+);
+$spaced = Static_Site_Importer_Product_Presentation::capture( $stacked_entity( array( 'margin_bottom' => '10px' ), array( 'margin_top' => '10px', 'margin_bottom' => '30px' ), array( array( 1, '(max-width:767.98px)', array( 'margin_bottom' => '20px' ) ), array( 1, '(min-width:768px)', array( 'flex_grow' => '1' ) ) ) ) );
+$spaced_rules = array(
+	'layout:quantity-box'                         => 'display:flex !important;margin:0 0 10px !important;',
+	'layout:purchase-button'                      => 'margin:10px 0 30px !important;',
+	'layout:purchase-button@(max-width:767.98px)' => 'margin-bottom:20px !important;',
+);
+if ( array_intersect_key( $spaced['rules'], $spaced_rules ) !== $spaced_rules || isset( $spaced['rules']['layout:purchase-button@(min-width:768px)'] ) || ! str_contains( $spaced['css'], '@media (max-width:767.98px){.' . $spaced['className'] ) || $spaced !== Static_Site_Importer_Product_Presentation::validate_overlay( $spaced ) ) {
+	throw new RuntimeException( 'Stacked purchase controls must keep the space around them: ' . wp_json_encode( $spaced['rules'] ?? null ) );
+}
+foreach ( array( '-4px', '5%', 'auto', '4px;color:red' ) as $unsafe ) {
+	$unspaced = Static_Site_Importer_Product_Presentation::capture( $stacked_entity( array( 'margin_bottom' => $unsafe ), array() ) );
+	if ( 'display:flex !important;margin:0 !important;' !== ( $unspaced['rules']['layout:quantity-box'] ?? '' ) ) {
+		throw new RuntimeException( 'Only pixel space may reach a stacked control: ' . $unsafe );
+	}
+}
+$forged = $spaced;
+$forged['rules']['layout:purchase-button'] = 'margin:10px 0 30vh !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $forged ) ) {
+	throw new RuntimeException( 'A receipt with an uncaptured margin was accepted.' );
+}
 // Acceptance: native stepper and portrait gallery frame, independent of source classes.
 $frame_cases = array(
 	'quantity stepper' => array(
