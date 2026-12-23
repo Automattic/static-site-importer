@@ -4,6 +4,11 @@ import { acceptanceCells, evidenceArchive, routeDocument, stageGateTools } from 
 import { wordpressVersion } from './studio.mjs';
 import { completedRun } from './performance.mjs';
 import { stageReplayRun } from './performance-replay.mjs';
+import { routePages } from './compile-routes.mjs';
+import { routeOf } from './changed-routes.mjs';
+
+// Homeboy's limit on one evidence file (evidenceArchive in lib.mjs).
+const EVIDENCE_LIMIT_BYTES = 64 * 10 ** 6;
 
 export function quote(text) { return `'${String(text).replace(/'/g, "'\\''")}'`; }
 
@@ -70,6 +75,26 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       if (page) fs.copyFileSync(page, path.join(path.dirname(cell), 'source.html'));
     }
     return fs.existsSync(dir) ? dir : null;
+  }
+
+  // The pass's own import, for gates/compile-routes.sh: one archive for every
+  // Blocks Engine Cook, or null when the import kept no replay or it is too large.
+  let retained;
+  function retainedReplay() {
+    if (retained !== undefined) return retained;
+    retained = null;
+    const checkpoint = result.site && completedRun(result.site);
+    if (!checkpoint) return retained;
+    const dir = path.resolve(args.work, 'retained-replay');
+    fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      stageReplayRun(checkpoint.dir, path.join(dir, 'run'), { mode: 'compose' });
+      routePages(path.join(dir, 'run'), []);
+      const size = fs.statSync(evidenceFile(dir, 'retained-replay')).size;
+      if (size > EVIDENCE_LIMIT_BYTES) throw new Error(`its archive is ${Math.ceil(size / 2 ** 20)} MB`);
+      retained = dir;
+    } catch (error) { console.error(`retained import not handed to Cooks: ${error.message}`); }
+    return retained;
   }
 
   function performanceGate(item, repo, target) {
@@ -202,7 +227,10 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     // CLI install is over the evidence limit: the agent installs the same
     // release (the prompt names it).
     const pixels = checked ? pixelEvidence(item) : null;
-    const evidence = [...inputs.filter(({ id }) => id !== 'studio-cli'), ...(pixels ? [{ id: 'pixel-evidence', source: pixels }] : [])]
+    const replay = checked && repo.candidate.slot === 'transformer' ? retainedReplay() : null;
+    // Page ids go into a command in the prompt: leave out what could end it.
+    const pages = replay ? [...new Set(routePages(path.join(replay, 'run'), item.cells.map(routeOf).filter(Boolean)))].filter((page) => page && !/[`\p{Cc}]/u.test(page)) : [];
+    const evidence = [...inputs.filter(({ id }) => id !== 'studio-cli'), ...(pixels ? [{ id: 'pixel-evidence', source: pixels }] : []), ...(pages.length ? [{ id: 'retained-replay', source: replay }] : [])]
       .map(({ id, source }) => ({ id, source: evidenceFile(source, ['pixel-evidence', 'reduced-repro'].includes(id) ? `${id}-${item.signature}` : id) }));
     return {
       // The gate is scoped acceptance alone. The repository's own suite is
@@ -217,6 +245,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       gate_inputs: inputs.map((input) => JSON.stringify(input)),
       provider_evidence: evidence.map((input) => JSON.stringify(input)),
       pixel_evidence: evidence.some((e) => e.id === 'pixel-evidence'),
+      ...(pages.length ? { compile_routes: `SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" bash "$IMPORT_LOOP_TOOLS/lab/import-loop/gates/compile-routes.sh" "$IMPORT_LOOP_REPLAY/run" ${quote(repo.candidate.paths[0])} "$TMPDIR/compiled-routes" ${pages.map(quote).join(' ')}` } : {}),
     };
   }
   return { stageTools, acceptanceGate, performanceGate };

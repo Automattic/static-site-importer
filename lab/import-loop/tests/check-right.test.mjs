@@ -183,6 +183,39 @@ esac
     assert.equal(item.verify_require_pass, undefined);
     assert.equal(cook['verify-require-pass'], undefined);
   });
+  await t.test('a Blocks Engine prompt gives the command that compiles the finding\'s routes', () => {
+    const imported = path.join(root, 'site');
+    const run = path.join(imported, 'wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-test');
+    for (const dir of ['page-plans', 'receipts']) fs.mkdirSync(path.join(run, dir), { recursive: true });
+    for (const name of ['workspace.json', 'artifact.json', 'shared-plan.json']) fs.writeFileSync(path.join(run, name), '{}');
+    fs.writeFileSync(path.join(run, 'run.json'), JSON.stringify({ payload: { refs: { pages: { 'website/index.html': {}, 'website/about/index.html': {} } } } }));
+    fs.writeFileSync(path.join(run, 'final-response.json'), JSON.stringify({ kind: 'final', payload: { response: { artifact_run: { state: 'completed', progress: { page_count: 2 }, phase_timings: { compile_pages_seconds: 9 } } } } }));
+    fs.writeFileSync(scoreboard, '');
+    fs.mkdirSync(path.join(capture, 'website/about'), { recursive: true });
+    fs.writeFileSync(path.join(capture, 'website/about/index.html'), '<h1>About</h1>');
+    const gh = path.join(root, 'gh');
+    const answers = fs.readFileSync(gh, 'utf8');
+    for (const [owner_repo, given] of [['blocks-engine', true], [TOOLS_LANE.repo, false]]) {
+      // The finding's issue is in the repository that owns it.
+      fs.writeFileSync(gh, answers.replaceAll('Automattic/static-site-importer', `Automattic/${owner_repo}`).replaceAll('"name":"static-site-importer"', `"name":"${owner_repo}"`));
+      fs.writeFileSync(findings, JSON.stringify({ url: site, site: imported, findings: [{
+        signature, stage: 'materialization', check: 'visual_parity', subject: 'layout',
+        owner_repo, severity: 'blocker', measured: true, occurrences: [{ route: '/about/', width: 1440, evidence: {} }],
+      }] }));
+      const triaged = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+        '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+        '--corpus', corpus, '--scoreboard', scoreboard, '--iteration', '2', '--work', work], {
+        encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+      });
+      assert.equal(triaged.status, 0, triaged.stderr || triaged.error?.message);
+      const { cook_items: [item] } = JSON.parse(triaged.stdout);
+      assert.ok(item, triaged.stdout + triaged.stderr);
+      const prompt = fs.readFileSync(item.prompt.slice(1), 'utf8');
+      assert.equal(/gates\/compile-routes\.sh.*'php-transformer'.*'website\/about\/index\.html'/.test(prompt), given, owner_repo);
+      assert.equal(item.provider_evidence.some((entry) => JSON.parse(entry).id === 'retained-replay'), given, owner_repo);
+    }
+    fs.writeFileSync(gh, answers);
+  });
   await t.test('a client Cook runs its declared checks, not the inferred suite', () => {
     fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
       signature, stage: 'capture', check: 'capture_routes', subject: 'routes',

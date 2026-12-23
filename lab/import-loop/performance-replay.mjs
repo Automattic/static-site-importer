@@ -45,8 +45,9 @@ export function replayVerdict(target, base, candidate, unchanged = false) {
 // Upstream currently prepares an artifact unconditionally. Replace only its
 // input setup and pass the retained payload reader into the existing benchmark
 // call. Keep timing, compilation and hashing in the same pinned driver for
-// BOTH arms; fail closed if upstream changes the adapter points.
-export function preparedBenchmark(source) {
+// BOTH arms; fail closed if upstream changes the adapter points. `after` is PHP
+// to run once the driver has printed its measurements (gates/compile-routes.sh).
+export function preparedBenchmark(source, after = '') {
   const begin = source.indexOf('$transformerRoot = ');
   const end = source.indexOf('$profiler = null;');
   const call = '$compiler->compilePreparedPages($shared, array_values($pages))';
@@ -56,7 +57,7 @@ require getenv('IMPORT_LOOP_PREPARED_PAGE');
 $compiler = new \\Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler();
 [$shared, $pages, $reader] = import_loop_prepared_page($argv[1], $argv[2]);
 
-` + source.slice(end).replace(call, `${call.slice(0, -1)}, $reader)`);
+` + source.slice(end).replace(call, `${call.slice(0, -1)}, $reader)`) + after;
 }
 
 export function stageReplayRun(source, dest, target) {
@@ -79,7 +80,7 @@ export function stageReplayRun(source, dest, target) {
 if (isEntry(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (command === 'benchmark') fs.writeFileSync(args[1], preparedBenchmark(fs.readFileSync(args[0], 'utf8')));
+  if (command === 'benchmark') fs.writeFileSync(args[1], preparedBenchmark(fs.readFileSync(args[0], 'utf8'), args[2]));
   else if (command === 'compare') {
     const verdict = replayVerdict(...args.map(read), process.env.IMPORT_LOOP_UNCHANGED === '1');
     console.log(JSON.stringify(verdict));
