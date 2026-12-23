@@ -60,7 +60,7 @@ compile() {
   local status=0
   IMPORT_LOOP_ROUTE_OUT="$out/${pages[$1]}" "${php[@]}" -d memory_limit=2G "$scratch/bench.php" "$plan" "${pages[$1]}" \
     > "$scratch/$1.stdout" 2> "$scratch/$1.stderr" & php_pid=$!
-  trap 'kill "$php_pid" 2> /dev/null; exit 143' TERM
+  trap 'kill "$php_pid" 2> /dev/null; wait "$php_pid" 2> /dev/null; exit 143' TERM
   wait "$php_pid" || status=$?
   echo "$status" > "$scratch/$1.status"
 }
