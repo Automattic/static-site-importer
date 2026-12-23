@@ -54,6 +54,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_attribute_label', array( self::class, 'variation_label' ), 10, 3 );
 		add_filter( 'woocommerce_product_single_add_to_cart_text', array( self::class, 'submit_text' ), 10, 2 );
 		add_action( 'woocommerce_before_add_to_cart_quantity', array( self::class, 'quantity_caption' ) );
+		add_action( 'woocommerce_after_add_to_cart_quantity', array( self::class, 'close_quantity_caption' ) );
 		add_action( 'woocommerce_before_variations_form', array( self::class, 'open_variation_form' ) );
 		add_action( 'woocommerce_after_variations_form', array( self::class, 'close_variation_form' ) );
 		add_filter( 'blocks_engine_document_id', array( self::class, 'archive_document_id' ), 20 );
@@ -220,15 +221,28 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	}
 
 	/**
-	 * Restore the source's visible quantity caption above the native quantity
-	 * control. Woo already names the input for assistive technology, so the
-	 * caption is presentational and hidden from it.
+	 * Restore the source's visible quantity caption before the native quantity
+	 * control, in one box the captured presentation can lay out as a row. Without
+	 * a captured row the box draws nothing and the caption stays above. Woo
+	 * already names the input for assistive technology, so the caption is
+	 * presentational and hidden from it.
 	 */
 	public static function quantity_caption(): void {
 		global $product;
 		$label = self::purchase_wording( $product, 'quantity' )['label'] ?? '';
 		if ( '' !== $label ) {
-			echo '<span class="ssi-purchase-quantity-label" aria-hidden="true">' . esc_html( $label ) . '</span>';
+			self::$in_quantity_caption = true;
+			echo '<div class="ssi-purchase-quantity"><span class="ssi-purchase-quantity-label" aria-hidden="true">' . esc_html( $label ) . '</span>';
+		}
+	}
+
+	/** True while the box around the caption and the native quantity is open. */
+	private static bool $in_quantity_caption = false;
+
+	public static function close_quantity_caption(): void {
+		if ( self::$in_quantity_caption ) {
+			self::$in_quantity_caption = false;
+			echo '</div>';
 		}
 	}
 
@@ -845,7 +859,7 @@ JS;
 
 	/** Size native product links relative to the imported image box. */
 	public static function layout_css(): string {
-		return '.ssi-purchase-quantity-label{display:block;}'
+		return '.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }
