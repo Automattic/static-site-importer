@@ -1742,6 +1742,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$map          = self::presentation_property_map();
 		$declarations = array();
 		foreach ( $styles as $key => $value ) {
+			if ( 'background_image' === $key ) {
+				$value = self::inline_svg_image( $value );
+			}
 			if ( ! isset( $map[ $key ] ) || ! ( self::safe_presentation_value( $value ) || ( 'background_image' === $key && self::safe_glyph_image( $value ) ) ) ) {
 				$losses[] = self::presentation_loss( 'unsafe_presentation_value', $index, $role );
 				continue;
@@ -2025,6 +2028,24 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return false;
 		}
 		return ! class_exists( '\\Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\Support\\SourceDom' ) || \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom::isSafeInlineSvgMarkup( $markup );
+	}
+
+	/**
+	 * An authored inline SVG background, such as a select's arrow, in the one
+	 * encoding safe_glyph_image() admits. Sources write the same document as
+	 * base64, percent-encoded or plain text. Any other value is returned as is.
+	 */
+	private static function inline_svg_image( mixed $value ): mixed {
+		if ( ! is_string( $value ) || ! preg_match( '/^url\(\s*(["\']?)data:image\/svg\+xml((?:;[a-z0-9=_-]+)*),(.*)\1\s*\)$/Dis', trim( $value ), $matches ) ) {
+			return $value;
+		}
+		$markup = preg_match( '/;base64$/i', $matches[2] ) ? base64_decode( rawurldecode( $matches[3] ), true ) : rawurldecode( $matches[3] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes an authored image, which safe_glyph_image() then validates.
+		if ( ! is_string( $markup ) ) {
+			return $value;
+		}
+		$markup = preg_replace( '/^<svg\b([^>]*?)\sxmlns=(["\'])http:\/\/www\.w3\.org\/2000\/svg\2/', '<svg xmlns="http://www.w3.org/2000/svg"$1', trim( $markup ) ) ?? $markup;
+		$image  = self::glyph_image( $markup );
+		return self::safe_glyph_image( $image ) ? $image : $value;
 	}
 
 	/** The SVG glyph image a choice proxy's checkmark compiles to, for a validated standalone document. */
