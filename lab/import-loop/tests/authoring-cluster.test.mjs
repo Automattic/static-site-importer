@@ -129,6 +129,7 @@ test('a page that opens with a heading shows a title, whatever the heading says'
     const copy = '<p>Body copy.</p>';
     assert.deepEqual(await title(`<h1>Stored name</h1>${copy}<h2>Later</h2>`), [1, undefined], 'its stored title');
     assert.deepEqual(await title(`<nav><a href="/">Home</a></nav><h2>Other words</h2>${copy}<h2>Later</h2>`), [1, true], 'other words');
+    assert.deepEqual(await title(`<p style="position:absolute;left:-1440px"><a href="#c">Skip to content</a></p><h2>Other words</h2>${copy}`), [1, true], 'an off-screen skip link is not visible text');
     assert.deepEqual(await title(copy), [0, undefined], 'no heading');
     assert.deepEqual(await title(`${copy}<h2>Other words</h2>`), [0, undefined], 'a heading below body text');
     assert.deepEqual(await title(`<h3>Card</h3>${copy}`), [0, undefined], 'a lower-level heading');
