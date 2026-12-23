@@ -958,6 +958,8 @@ final class Static_Site_Importer_Form_Field_Markup {
 			);
 		} elseif ( isset( $presentation['label_parts'] ) && is_array( $presentation['label_parts'] ) ) {
 			$block['label'] = array( 'parts' => $presentation['label_parts'] );
+		} elseif ( isset( $presentation['label_image'] ) && is_string( $presentation['label_image'] ) ) {
+			$block['label'] = array( 'image' => $presentation['label_image'] );
 		}
 		// The source button can own inline icons on either side of the label
 		// inside its control box; the authored gap between them already
@@ -1125,7 +1127,29 @@ final class Static_Site_Importer_Form_Field_Markup {
 				'text'    => substr( trim( (string) $part['text'] ), 0, 200 ),
 			);
 		}
-		return count( $parts ) > 1 ? array( 'parts' => $parts ) : null;
+		if ( count( $parts ) > 1 ) {
+			return array( 'parts' => $parts );
+		}
+		$image = self::caption_image_markup( $control['image'] ?? null );
+		return '' !== $image ? array( 'image' => $image ) : null;
+	}
+
+	/**
+	 * The picture a source button shows as its caption, as the inline image
+	 * core/button's own rich text saves. Only the source and the alternative
+	 * text (the button's name) are kept; a script or unknown URL is refused.
+	 *
+	 * @param mixed $markup The producer's `<img>` markup for the control.
+	 */
+	private static function caption_image_markup( mixed $markup ): string {
+		if ( ! is_string( $markup ) || strlen( $markup ) > 12288 || 1 !== preg_match( '/^<img src="([^"<>]+)" alt="([^"<>]+)">$/D', $markup, $image ) ) {
+			return '';
+		}
+		$src = html_entity_decode( $image[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		if ( 1 === preg_match( '/[\x00-\x20]/', $src ) || ( 1 === preg_match( '/^[a-z][a-z0-9+.-]*:/i', $src ) && 1 !== preg_match( '~^(?:https?://|data:image/(?:png|jpe?g|gif|webp|avif);base64,)~i', $src ) ) ) {
+			return '';
+		}
+		return $markup;
 	}
 
 	/**
@@ -1408,6 +1432,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$markup .= is_array( $part ) && is_scalar( $part['text'] ?? null ) ? self::rich_text_markup( (string) $part['text'], $part ) : '';
 			}
 			return '' !== $markup ? $markup : self::rich_text_markup( $text );
+		}
+		if ( isset( $label['image'] ) && is_string( $label['image'] ) ) {
+			return $label['image'];
 		}
 		$markup = htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 		if ( null === $label ) {

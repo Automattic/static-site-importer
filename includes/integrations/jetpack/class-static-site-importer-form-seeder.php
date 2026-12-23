@@ -872,6 +872,10 @@ class Static_Site_Importer_Form_Seeder {
 		if ( ! isset( $state->submit_presentation['label_classes'] ) && ! isset( $state->submit_presentation['label_parts'] ) && isset( $label['parts'] ) ) {
 			$state->submit_presentation['label_parts'] = $label['parts'];
 		}
+		unset( $state->submit_presentation['label_image'] );
+		if ( isset( $label['image'] ) ) {
+			$state->submit_presentation['label_image'] = $label['image'];
+		}
 		// The provider emits every submit as a `<button>`; a retagged control
 		// carries the marker the projected stylesheet excludes with its tag.
 		$state->submit_presentation['source_tag']        = strtolower( trim( (string) ( $control['tag'] ?? '' ) ) );
