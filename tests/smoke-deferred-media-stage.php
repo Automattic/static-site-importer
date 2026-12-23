@@ -74,14 +74,60 @@ try {
 	remove_filter( 'static_site_importer_cli_request_bundle_limits', $limit_filter );
 	$assert( ! is_wp_error( $bundle ), 'Deferred files must not exhaust intake limits.' );
 	$assert( array( 'index.html' ) === array_column( $bundle['files'], 'path' ), 'Deferred media must never enter compilation or theme copying.' );
-	$plan = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( array( 'path' => 'index.html', 'content' => $bundle['files'][0]['content'] ) ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+	// Each page hands off one featured image by its source URL: a queued file, a
+	// queued file that arrives after the import, a failed entry and an unqueued URL.
+	$featured = array(
+		'b'       => 'https://source.example/b.png',
+		'c'       => 'https://source.example/c.png',
+		'missing' => 'https://source.example/missing.png',
+		'remote'  => 'https://cdn.example/photo.jpg?w=1&h=2',
+	);
+	$alt      = 'A "quoted" <lead> photo';
+	$files    = array( array( 'path' => 'index.html', 'content' => $bundle['files'][0]['content'] ) );
+	foreach ( $featured as $name => $url ) {
+		$files[] = array( 'path' => 'lead-' . $name . '.html', 'content' => '<html><head><title>Lead ' . $name . '</title></head><body><main><h1>Lead ' . $name . '</h1><p>Body ' . $name . '.</p></main></body></html>' );
+	}
+	$plan      = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => $files ) )->toArray()['source_reports']['wordpress_site_plan'];
+	$late_file = $root . '/website/deferred-media/c/image.png';
+	rename( $late_file, $late_file . '.late' );
+	$before = (int) wp_count_posts( 'attachment' )->inherit;
 	$args = array( 'slug' => $slug, 'name' => 'Deferred capture', 'activate' => false, 'source_metadata' => array( 'deferred_media' => array( 'root' => $root ) ) );
 	$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
 	$assert( 'prepared' === $prepared['status'], 'Content preparation succeeds.' );
+	// The pinned Blocks Engine plan validator does not admit the source URL form
+	// yet, so it joins the prepared projection after validation.
+	foreach ( $prepared['base_resolved']['pages'] as &$page ) {
+		$name = preg_replace( '/^lead-|\.html$/', '', basename( $page['source_path'] ) );
+		if ( isset( $featured[ $name ] ) ) {
+			$page['metadata']['featured_image'] = array( 'source_url' => $featured[ $name ], 'alt' => $alt );
+		}
+	}
+	unset( $page );
+	$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
 	$receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 	$assert( 'completed' === $receipt['status'], 'Content import succeeds.' );
 	$assert( 4 === $receipt['media']['pending'], 'Import receipt counts deferred entries.' );
-	$imported_post_id = $receipt['wordpress'][0]['id'];
+	$post_ids         = array();
+	foreach ( $receipt['wordpress'] as $post ) {
+		$post_ids[ basename( $post['source_path'], '.html' ) ] = $post['id'];
+	}
+	$imported_post_id = $post_ids['index'];
+	$lead_image       = static function ( string $name ) use ( $post_ids ): array {
+		$block = parse_blocks( (string) get_post_field( 'post_content', $post_ids[ 'lead-' . $name ] ) )[0];
+		$tags  = new WP_HTML_Tag_Processor( $block['innerHTML'] );
+		return 'core/image' === $block['blockName'] && $tags->next_tag( 'IMG' ) ? array( $tags->get_attribute( 'src' ), $tags->get_attribute( 'alt' ), $block['attrs']['id'] ?? 0 ) : array();
+	};
+	$thumbnail_id = (int) get_post_thumbnail_id( $post_ids['lead-b'] );
+	$assert( $thumbnail_id > 0 && $alt === get_post_meta( $thumbnail_id, '_wp_attachment_image_alt', true ), 'A queued featured image becomes the post thumbnail with its alt text.' );
+	$assert( array() === $lead_image( 'b' ), 'An imported featured image adds no content block.' );
+	foreach ( array( 'c' => 'file_missing', 'missing' => 'source_failed', 'remote' => 'source_not_queued' ) as $name => $reason ) {
+		$assert( 0 === (int) get_post_thumbnail_id( $post_ids[ 'lead-' . $name ] ), 'An unavailable featured image sets no thumbnail: ' . $name );
+		$assert( array( $featured[ $name ], $alt, 0 ) === $lead_image( $name ), 'An unavailable featured image leads the content from its source URL: ' . $name );
+		$assert( str_contains( (string) get_post_field( 'post_content', $post_ids[ 'lead-' . $name ] ), 'Body ' . $name ), 'The fallback keeps the post content: ' . $name );
+		$findings = array_filter( $receipt['completed']['media_library_findings'], static fn( array $row ): bool => 'lead-' . $name . '.html' === basename( $row['source_path'] ) );
+		$assert( array( $reason ) === array_column( $findings, 'reason' ), 'The receipt reports the fallback once, with its reason: ' . $name );
+	}
+	rename( $late_file . '.late', $late_file );
 	$original         = (string) get_post_field( 'post_content', $imported_post_id );
 	$assert( str_contains( $original, 'https://source.example/a.png' ), 'Before the media stage, content shows the source image.' );
 	$fixture  = '<img class="rewrite-fixture" src="https://source.example/a.png" alt=" data-note=plain" srcset="https://source.example/a.png 1x, https://source.example/a.png?other=1 2x">';
@@ -101,7 +147,6 @@ try {
 	file_put_contents( $root . '/website/deferred-media/invalid-0/image.png', $png ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Local smoke-test fixture.
 
 	$ref = $receipt['media']['ref'];
-	$before = (int) wp_count_posts( 'attachment' )->inherit;
 	$first = Static_Site_Importer_Deferred_Media_Stage::run( array( 'ref' => $ref, 'batch' => 1 ) );
 	$assert( 3 === $first['pending'], 'A bounded first batch can stop safely.' );
 	// Simulate interruption after attachment and post writes but before journal publication.
@@ -132,6 +177,10 @@ try {
 		}
 	}
 	$assert( str_contains( $content, 'https://source.example/missing.png' ), 'A failed entry keeps its source URL.' );
+	$entries = get_option( $ref )['entries'];
+	$assert( $thumbnail_id === $entries['deferred-media/b/image.png']['attachment_id'], 'The media stage reuses the featured image attachment.' );
+	$late = $entries['deferred-media/c/image.png'];
+	$assert( array( $late['url'], $alt, $late['attachment_id'] ) === $lead_image( 'c' ), 'The media stage binds a fallback image once its file arrives.' );
 	echo "Deferred media stage smoke passed.\n";
 } finally {
 	if ( isset( $ref ) ) {

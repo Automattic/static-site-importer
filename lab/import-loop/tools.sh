@@ -10,10 +10,11 @@
 # looked up in the pinned commit, so a running chain, whose own tools.sh is an
 # older pin, follows the loop when a commit moves it.
 #
-# Every loop site is a Studio site: the latest wp-studio release is installed
-# once per version under <runs>/loops/studio-<version> and linked as the pin's
-# .studio-cli, which studio.sh runs. IMPORT_LOOP_STUDIO (a Studio CLI the
-# caller supplies) skips the install.
+# Every loop site is a Studio site: the current Studio nightly CLI is
+# installed (studio-install.sh) once per build under
+# <runs>/loops/studio-nightly-<build> and linked as the pin's .studio-cli, which
+# studio.sh runs. IMPORT_LOOP_STUDIO (a Studio CLI the caller supplies) skips the
+# install.
 set -euo pipefail
 # shellcheck source=lab/import-loop/git-network.sh
 . "$(dirname "$0")/git-network.sh"
@@ -53,27 +54,35 @@ own="$pinned/$loop/tools.sh"
 if [ -z "${IMPORT_LOOP_TOOLS_PINNED:-}" ] && ! cmp -s "$0" "$own"; then
   IMPORT_LOOP_TOOLS_PINNED=1 exec bash "$own" "$repo" "$commit" "$runs"
 fi
-# The pin's Studio CLI: the newest wp-studio release when the pin is made, kept
-# for the pin's life. Shared per version, installed as dependencies are.
-# Triage hands the install to Cook as a gate input, which must hold only regular
-# files and directories: --no-bin-links leaves out node_modules/.bin symlinks
-# (studio.sh runs main.mjs directly). The -nb directory name keeps an earlier
-# install that has them from being reused.
-if [ -z "${IMPORT_LOOP_STUDIO:-}" ] && [ ! -e "$pinned/.studio-cli/node_modules/wp-studio/dist/cli/main.mjs" ]; then
-  version=$(npm view wp-studio version)
-  studio="$runs/loops/studio-$version-nb"
-  if [ ! -e "$studio/node_modules/wp-studio/dist/cli/main.mjs" ]; then
-    staged="$studio.tmp.$$"
-    npm install --silent --no-audit --no-fund --no-bin-links --prefix "$staged" "wp-studio@$version" || { rm -rf "$staged"; exit 1; }
-    rename "$staged" "$studio" || rm -rf "$staged"
+# The pin's Studio CLI: the current Studio nightly when the pin is made, kept for
+# the pin's life. Shared per build, installed as dependencies are. A nightly that
+# cannot be installed fails the pin; the next pass tries again.
+if [ -z "${IMPORT_LOOP_STUDIO:-}" ]; then
+  if [ ! -e "$pinned/.studio-cli/node_modules/wp-studio/dist/cli/main.mjs" ]; then
+    archive=$(bash "$pinned/$loop/studio-install.sh" --latest)
+    build=${archive##*-}
+    studio="$runs/loops/studio-nightly-${build%.tgz}"
+    if [ ! -e "$studio/node_modules/wp-studio/dist/cli/main.mjs" ]; then
+      staged="$studio.tmp.$$"
+      bash "$pinned/$loop/studio-install.sh" "$staged" "$archive" || { rm -rf "$staged"; exit 1; }
+      rename "$staged" "$studio" || rm -rf "$staged"
+    fi
+    ln -sfn "$studio" "$pinned/.studio-cli"
   fi
-  ln -sfn "$studio" "$pinned/.studio-cli"
+  # In use, like the pin below: an install ages from its last pass.
+  touch "$pinned/.studio-cli/"
 fi
 # A pass outlives no workflow's 36h deadline, so a pin no pass has used for two
 # days serves no chain: remove it.
 touch "$pinned"
 find "$runs/loops" -mindepth 1 -maxdepth 1 -type d -name '[0-9a-f]*' ! -name 'deps-*' ! -name '*.tmp.*' -mtime +2 -print | while read -r stale; do
   git -C "$repo" worktree remove --force "$stale" 2> /dev/null || rm -rf "$stale"
+done
+# A nightly appears daily: remove the installs no remaining pin links to, by the
+# same age. A running Cook may still be copying a recent one.
+find "$runs/loops" -mindepth 1 -maxdepth 1 -type d -name 'studio-*' -mtime +2 -print | while read -r stale; do
+  for link in "$runs/loops"/*/.studio-cli; do [ "$link" -ef "$stale" ] && continue 2; done
+  rm -rf "$stale"
 done
 # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
 jq -n --arg dir "$pinned/$loop" --arg commit "$commit" '{dir:$dir, commit:$commit}' |
