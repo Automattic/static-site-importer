@@ -114,3 +114,46 @@ test('the probe compares with every sibling of the cluster, not the first listed
     assert.equal(authoringParityPasses(recorded), true);
   } finally { await browser.close(); }
 });
+
+// A page's visible title is often worded differently from its stored one
+// ("Contact me" on the page named "How to contact us?"). BE#8961.
+test('a page that opens with a heading shows a title, whatever the heading says', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const title = async body => {
+      await page.setContent(`<body style="margin:0"><header><h2>Site name</h2></header><main>${body}</main><footer><h2>Visit</h2></footer></body>`);
+      const { title, openingHeading } = await page.evaluate(authoringLandmarks, 'Stored name');
+      return [title, openingHeading];
+    };
+    const copy = '<p>Body copy.</p>';
+    assert.deepEqual(await title(`<h1>Stored name</h1>${copy}<h2>Later</h2>`), [1, undefined], 'its stored title');
+    assert.deepEqual(await title(`<nav><a href="/">Home</a></nav><h2>Other words</h2>${copy}<h2>Later</h2>`), [1, true], 'other words');
+    assert.deepEqual(await title(`<p style="position:absolute;left:-1440px"><a href="#c">Skip to content</a></p><h2>Other words</h2>${copy}`), [1, true], 'an off-screen skip link is not visible text');
+    assert.deepEqual(await title(copy), [0, undefined], 'no heading');
+    assert.deepEqual(await title(`${copy}<h2>Other words</h2>`), [0, undefined], 'a heading below body text');
+    assert.deepEqual(await title(`<h3>Card</h3>${copy}`), [0, undefined], 'a lower-level heading');
+    assert.deepEqual(await title(`<h2 style="display:none">Hidden</h2>${copy}`), [0, undefined], 'a hidden heading');
+    assert.deepEqual(await title(`<div style="display:flex"><div><h2>One</h2>${copy}</div><div><h2>Two</h2>${copy}</div></div>`), [0, undefined], 'the first of a row of cards');
+    assert.deepEqual(await title(`<h2><a href="/entry">Entry</a></h2>${copy}`), [0, undefined], 'a listed entry');
+  } finally { await browser.close(); }
+});
+
+// Recorded at 1440: a page whose copy sits in one full column and two boxes,
+// one page carrying only the full column, one carrying only a box.
+const full = [267, 800];
+const boxed = [283, 406];
+const side = (title, ...contentColumns) => ({ ...none, title, contentLeft: contentColumns[0][0], contentWidth: contentColumns[0][1], contentColumns });
+
+test('support is counted per column, so a page with several columns does not add them up', () => {
+  const siblings = [side(1, full, boxed, [751, 406]), side(1, full), side(1, boxed)].map(landmarks => ({ landmarks }));
+  assert.deepEqual(compareAuthoringCluster(siblings, side(1, full)), { index: 0, majority: 2, matched: 2, pass: true, differences: [] });
+  assert.equal(compareAuthoringCluster([...siblings, { landmarks: side(1, boxed) }], side(1, full)).pass, false, 'the box outvotes the full column');
+  assert.deepEqual(compareAuthoringCluster([...siblings, { landmarks: side(1, boxed) }], side(1, full)).differences, ['contentLeft', 'contentWidth'], 'a failure names what differs');
+});
+
+test('a new page without a title fails among pages that show one, and one with a title fails among pages that do not', () => {
+  const cluster = title => [side(title, full), side(title, full), side(1 - title, full)].map(landmarks => ({ landmarks }));
+  assert.deepEqual(compareAuthoringCluster(cluster(1), side(0, full)).differences, ['title']);
+  assert.deepEqual(compareAuthoringCluster(cluster(0), side(1, full)).differences, ['title']);
+});

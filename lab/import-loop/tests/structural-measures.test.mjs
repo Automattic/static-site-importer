@@ -69,7 +69,9 @@ test('the thresholds are unchanged: shallow or group-light routes do not fail', 
 
 // authoring_parity title landmark (SSI#3703, f32b40b4c78b): WordPress stored
 // "Terms & Conditions" as "Terms-Conditions" while the heading reads
-// "Terms &amp; Conditions"; the heading is still the post title.
+// "Terms &amp; Conditions"; the heading is still the post title. Extra words do
+// not match the stored title; such a heading only counts as the page's title
+// when it opens the page (BE#8961), which `openingHeading` records.
 test('authoring_parity counts a heading as the title when its words match the stored title', async (t) => {
   const { authoringParityExpression } = await import('../../../lib/authoring-parity.mjs');
   let browser;
@@ -78,9 +80,10 @@ test('authoring_parity counts a heading as the title when its words match the st
     const cases = [
       ['Terms-Conditions', 'Terms &amp;amp; Conditions', 1],
       ['Terms-Conditions', 'Terms &amp; Conditions', 1],
-      ['About', 'About Elijah Louis', 0],
+      ['About', 'About Elijah Louis', 0, '<p>Copy above.</p>'],
+      ['About', 'About Elijah Louis', 1, '', true],
     ];
-    for (const [title, heading, expected] of cases) {
+    for (const [title, heading, expected, above = '', opening] of cases) {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       let recorded;
       await page.route('http://parity.test/**', async (route) => {
@@ -92,11 +95,12 @@ test('authoring_parity counts a heading as the title when its words match the st
           return route.fulfill({ json: values[operation] ?? true });
         }
         const probe = request.url().endsWith('/probe');
-        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><main><h1>${probe ? 'Authoring parity probe' : heading}</h1><div class="entry-content"><p>Body</p></div></main>` });
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta name="ssi-authoring-template" content="theme//page"><main>${probe ? '' : above}<h1>${probe ? 'Authoring parity probe' : heading}</h1><div class="entry-content"><p>Body</p></div></main>` });
       });
       await page.goto('http://parity.test/endpoint');
       await page.evaluate(authoringParityExpression('http://parity.test/endpoint'));
       assert.equal(recorded[0].landmarks.imported.title, expected, `${title} / ${heading}`);
+      assert.equal(recorded[0].landmarks.imported.openingHeading, opening, `${title} / ${heading}`);
       assert.equal(recorded[0].differences.includes('title'), expected !== 1, `${title} / ${heading}`);
       await page.close();
     }
