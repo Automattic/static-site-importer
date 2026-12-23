@@ -112,6 +112,13 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 | `blocks-engine` | Conversion: the php-transformer's blocks, theme projection, editability and the WordPress site plan. |
 | `static-site-importer` | WordPress materialization: intake, pages, theme files, navigation, media, providers and the import report. |
 
+A repository's `verify` entry lists the ordinary gates of its product Cooks.
+Without one, Homeboy infers the repository's whole test suite. Data Liberation's
+starts a browser in many tests, and on a loaded runner some of them fail on trunk
+too, so its Cooks type-check the build and run the test files the change touches.
+Its CI runs the whole suite on the pull request, and nothing merges before that
+is green.
+
 A repository's `contracts` entry names a script under `lab/import-loop/` for
 the checks its CI runs that the repository's verify does not. Every Cook gate on
 that repository runs it from the candidate's root before acceptance, and a
