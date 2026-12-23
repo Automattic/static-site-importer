@@ -183,7 +183,7 @@ node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/
 
 Evaluation and acceptance fetch each route at its imported WordPress permalink, including native archives. Route digests cover normalized HTML and referenced same-origin assets. Shared asset bytes and inline global styles instead contribute to the site digest; a change there selects one captured route per template group at the evaluation widths, rather than marking every linking route changed. Missing legacy digests and capture-client changes also trigger template sampling.
 
-The gate uses the same `check-scope` path as the bisect probe. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
+The gate uses the same `check-scope` path as the bisect probe and the tools gate. Each entry names `cells` and, optionally, a `check` (a finding's `measurement`, or its `check`) and a `signature`; a probe runs only when an entry selects a check it measures. Acceptance names cells only, so every check runs on them; the bisect probe and the tools gate name the check. The import report's route mapping is read for every scope, because the other probes need it. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
 
 First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. On the same host, Cook materializes a fresh base only when that confirmation is needed. A regression has to reproduce in the pair to count. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
 
@@ -1152,15 +1152,23 @@ No gate measures again what another gate already measured
 files, transformer, importer release, captures, WordPress version), so a Cook's
 candidate and its published head match although their commits differ:
 
-- The unchanged Cook base is evaluated once per pass. The repro runs Homeboy
-  makes before dispatch share that evaluation, and skip the corpus: a base has
-  no change for it to check.
+- The unchanged Cook base is evaluated once per pass and scope (below). The
+  repro runs Homeboy makes before dispatch share an evaluation when they need
+  the same work, and skip the corpus: a base has no change for it to check.
 - A passing verdict is kept in the pass's evaluation directory (`tools-gate/`).
   Confirm returns it for a head with the same tools files and inputs, and
   measures any other head.
 - The base tools' evaluations of a corpus site are kept in
   `<corpus>/.tools-base/`, shared by Cook gates, confirm and `corpus-pr.mjs`,
   and removed after a week.
+
+The site evaluation of an unmeasured target runs only what its verdict reads:
+the target's check, on the cells where the pass could not measure that check
+(`toolsSiteScope`, passed to `checkImport` as `check-scope`). A finding with no
+route is site-wide, so its check runs on the whole site. A measured target gets
+the full evaluation, because every other finding must stay the same, and the
+corpus replay always runs every check. The scope is part of the cache keys, so
+a scoped result never stands in for a full one or for another target's scope.
 
 Evaluations of one pass take turns on its lock. Their one-hour limit starts when
 an evaluation gets the lock, not while it waits.

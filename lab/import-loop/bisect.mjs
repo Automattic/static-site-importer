@@ -9,7 +9,7 @@ import { gitNetwork } from './git-network.mjs';
 import { useWordPress } from './studio.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
-import { occurrences } from './progress.mjs';
+import { measurementOf, occurrences } from './progress.mjs';
 import { bisectSearch, bisectDecision } from './bisect-search.mjs';
 
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -69,7 +69,7 @@ async function run() {
     signatures = regressed.map(({ signature }) => {
       const finding = current.findings.find((f) => f.signature === signature);
       const cells = finding.occurrences.map(({ route, source_route, width }) => ({ route, source_route, width }));
-      return { signature, cells, before: occurrences(before.findings.find((f) => f.signature === signature), cells), after: occurrences(finding, cells) };
+      return { signature, check: measurementOf(finding), cells, before: occurrences(before.findings.find((f) => f.signature === signature), cells), after: occurrences(finding, cells) };
     });
     const engineClone = path.resolve(args[engine]);
     // Workers use separate trees, imports and servers; never exceed the same
