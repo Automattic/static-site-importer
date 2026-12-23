@@ -169,4 +169,105 @@ foreach ( array( 'unique', 'declared', 'ambiguous', 'unseeded', 'missing_anchor'
 	};
 	check( $reason === ( $resolution['reason'] ?? '' ), $scenario . ': existing reason contract' );
 }
+// SSI #4227: a stepper's caption renders in its own style, beside the native
+// quantity when the source gives them one row, and above it otherwise. The
+// real compiler supplies each region's form facts.
+$stepper = static fn( string $classes = 'step' ): string => '<div class="' . $classes . '"><button>−</button><span>1</span><button>+</button></div>';
+$text    = 'color:rgb(110,100,90) !important;font-size:.875rem !important;';
+$stacked = 'display:flex !important;margin:8px 0 24px !important;';
+$above   = array( 'quantity-caption' => $text, 'layout:quantity-row' => null, 'layout:quantity-box' => 'display:flex !important;margin:0 !important;' );
+$cases   = array(
+	'flex row'            => array(
+		'<div class="row"><span class="cap">Quantity</span>' . $stepper() . '</div>',
+		'.row{display:flex;align-items:center;gap:.75rem}',
+		array( 'quantity-caption' => $text, 'layout:quantity-row' => 'display:flex !important;width:100% !important;align-items:center !important;gap:0.75rem !important;margin:0 !important;' ),
+	),
+	'scaled gap, spaced'  => array(
+		'<div class="row"><span class="cap">Quantity</span>' . $stepper() . '</div>',
+		'.row{display:flex;align-items:flex-end;justify-content:space-between;gap:calc(.25rem * 3);margin:8px 0 24px}',
+		array( 'layout:quantity-row' => 'display:flex !important;width:100% !important;align-items:flex-end !important;justify-content:space-between !important;gap:0.75rem !important;margin:8px 0 24px !important;', 'layout:quantity-box' => 'display:flex !important;margin:0 !important;' ),
+	),
+	'inline flex row'     => array(
+		'<div class="row"><span class="cap">Quantity</span>' . $stepper() . '</div>',
+		'.row{display:inline-flex;justify-content:center;gap:8px}',
+		array( 'layout:quantity-row' => 'display:flex !important;width:fit-content !important;justify-content:center !important;gap:8px !important;' ),
+	),
+	'grid row'            => array(
+		'<div class="row"><span class="cap">Quantity</span>' . $stepper() . '</div>',
+		'.row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}',
+		array( 'layout:quantity-row' => 'display:grid !important;width:100% !important;grid-template-columns:auto minmax(0,1fr) !important;gap:4px 12px !important;margin:0 !important;' ),
+	),
+	'text line'           => array(
+		'<div><span class="cap">Quantity</span> ' . $stepper( 'step line' ) . '</div>',
+		'.line{display:inline-flex}',
+		array( 'quantity-caption' => $text, 'layout:quantity-row' => 'display:flex !important;width:100% !important;align-items:baseline !important;gap:0.25em !important;margin:0 !important;' ),
+	),
+	'row from a width'    => array(
+		'<div class="row"><p class="cap">Quantity</p>' . $stepper() . '</div>',
+		'.row{gap:10px}@media (min-width:768px){.row{display:flex;align-items:center}.cap{font-size:1rem}}',
+		array(
+			'layout:quantity-row'                      => 'display:block !important;width:100% !important;gap:10px !important;margin:0 !important;',
+			'layout:quantity-row@(min-width:768px)'    => 'display:flex !important;width:100% !important;align-items:center !important;',
+			'quantity-caption@(min-width:768px)'       => 'font-size:1rem !important;',
+		),
+	),
+	'row until a width'   => array(
+		'<div class="row"><span class="cap">Quantity</span>' . $stepper() . '</div>',
+		'.row{display:flex;gap:10px}@media (max-width:600px){.row{flex-direction:column;gap:4px}}',
+		array(
+			'layout:quantity-row'                   => 'display:flex !important;width:100% !important;gap:10px !important;margin:0 !important;',
+			'layout:quantity-row@(max-width:600px)' => 'flex-direction:column !important;gap:4px !important;',
+		),
+	),
+	'beside the button'   => array(
+		'<div class="buyrow"><div class="row"><span class="cap">Quantity</span>' . $stepper( 'step wide' ) . '</div><button type="button">Add to Cart</button></div>',
+		'.buyrow{display:flex;gap:16px}.row{display:flex;gap:10px}.wide{width:109px}',
+		array( 'layout:quantity-row' => 'display:flex !important;width:100% !important;gap:10px !important;', 'layout:simple-row' => 'width:100% !important;min-width:0 !important;box-sizing:border-box !important;display:grid !important;grid-template-columns:auto minmax(0,1fr) !important;column-gap:16px !important;' ),
+	),
+	'caption above'       => array( '<div><p class="cap">Quantity</p>' . $stepper() . '</div>', '', $above ),
+	'above, in a row'     => array(
+		'<div class="buyrow"><div><p class="cap">Quantity</p>' . $stepper( 'step wide' ) . '</div><button type="button">Add to Cart</button></div>',
+		'.buyrow{display:flex;gap:16px}.wide{width:109px}',
+		array( 'quantity-caption' => $text, 'layout:quantity-row' => null, 'layout:quantity-caption' => 'grid-column:1/-1 !important;', 'layout:simple-row' => 'width:100% !important;min-width:0 !important;box-sizing:border-box !important;display:grid !important;grid-template-columns:109px minmax(0,1fr) !important;column-gap:16px !important;' ),
+	),
+	'column with spacing' => array(
+		'<div class="row"><span class="cap">Quantity</span>' . $stepper() . '</div>',
+		'.row{display:flex;flex-direction:column;gap:10px;margin:8px 0 24px}',
+		array( 'layout:quantity-box' => $stacked ) + $above,
+	),
+	'no caption'          => array( $stepper(), '', array( 'quantity-caption' => null ) + $above ),
+);
+foreach ( $cases as $case => list( $purchase, $css, $expected ) ) {
+	$button = str_contains( $purchase, 'Add to Cart' ) ? '' : '<button type="button">Add to Cart</button>';
+	$page   = '<!doctype html><html><head><title>Moth</title><style>p{margin:0}.cap{font-size:.875rem;color:rgb(110,100,90);padding:4px}.step{display:flex;border:1px solid #ccc}' . $css . '</style>'
+		. '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Moth","offers":{"@type":"Offer","price":"20","priceCurrency":"USD"}}</script></head>'
+		. '<body><main><div><h1>Moth</h1><p class="price">$20.00</p>' . $purchase . $button . '</div></main></body></html>';
+	$plan   = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $page ) ) )->toArray();
+	$forms  = array();
+	$find   = static function ( array $node ) use ( &$find, &$forms ): void {
+		if ( isset( $node['controls'], $node['presentation_graph'] ) ) {
+			$forms[] = $node;
+		}
+		array_map( $find, array_filter( $node, 'is_array' ) );
+	};
+	$find( $plan );
+	check( array() !== $forms, $case . ': the compiler reports the purchase region' );
+	$record = Static_Site_Importer_Entity_Materializer_Registry::block_bindings(
+		array(
+			'entities' => array(
+				'catalog' => array(
+					'adapter'  => Static_Site_Importer_Woo_Product_Seeder::adapter(),
+					'manifest' => array( 'products' => array( array( 'slug' => 'moth', 'bindings' => array( array( 'source_path' => 'index.html', 'search_block_markup' => $region, 'occurrence' => 1, 'role' => 'commerce_add_to_cart_form', 'product_form_fallback' => array_intersect_key( $forms[0], array_flip( array( 'controls', 'presentation_graph' ) ) ) ) ) ) ) ),
+				),
+			),
+		),
+		array( 'catalog' => array( 'products' => array( array( 'slug' => 'moth', 'id' => 42, 'status' => 'created' ) ) ) )
+	)[0];
+	$overlay = $record['product_presentation'];
+	foreach ( $expected as $slot => $declarations ) {
+		check( $declarations === ( $overlay['rules'][ $slot ] ?? null ), $case . ': ' . $slot . ' expected ' . var_export( $declarations, true ) . ', got ' . var_export( $overlay['rules'][ $slot ] ?? null, true ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- CLI assertion.
+	}
+	check( $overlay === Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ), $case . ': receipt round trip' );
+	check( str_contains( $record['replacement_block_markup'], 'wp:woocommerce/add-to-cart-form' ) && str_contains( $record['replacement_block_markup'], '"quantitySelectorStyle":"stepper"' ), $case . ': the quantity stays a native stepper block' );
+}
 echo "Formless purchase reconciliation passed.\n";

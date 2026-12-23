@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { cookHistory, designScope, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
+import { cookHistory, cookNoteOf, designScope, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
 import { stoppedCook } from '../triage-history.mjs';
 import { isGuidance } from '../supervise.mjs';
 
@@ -49,7 +49,7 @@ if (op === 'comment') {
 process.exit(1);
 `;
 
-function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_refused' } } = {}) {
+function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_refused' }, url } = {}) {
   const bin = path.join(root, 'bin');
   const dir = path.join(root, 'fake');
   fs.mkdirSync(bin);
@@ -71,7 +71,7 @@ function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_
     [cook(3)]: path.join(fixtures, 'review-accept.json'),
   }));
   const triage = path.join(root, 'triage.json');
-  fs.writeFileSync(triage, JSON.stringify({ cook_items: [
+  fs.writeFileSync(triage, JSON.stringify({ url, cook_items: [
     { signature: 'a', issue_url: toolsIssue, task_url: toolsIssue },
     { signature: 'b', issue_url: ownerIssue, task_url: ownerIssue },
     { signature: 'c', issue_url: ownerIssue, task_url: ownerIssue },
@@ -131,6 +131,22 @@ test('--step selects the Cook step whose Cooks get notes', () => {
       assert.deepEqual(out.cooks.map((c) => c.result), posted ? ['posted', 'posted', 'skipped', reworkReason ? 'skipped' : 'posted'] : [], name);
       assert.equal(out.cooks.at(-1)?.reason, reworkReason, name);
       if (posted) assert.deepEqual(posts(), [`issue ${toolsIssue}`, `issue ${ownerIssue}`, ...(reworkReason ? [] : [`pr ${reworkPr}`])], name);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('a cook step note names the site and pass its decision counts for; an import failure\'s does not', () => {
+  for (const [step, named] of [['cook', true], ['cook_import_failed', false]]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cook-note-'));
+    try {
+      const { run, comments } = stage(root, { runStep: step, argStep: step, url: site });
+      run();
+      const [{ body }] = comments()[toolsIssue];
+      assert.equal(body.split('\n')[0], `<!-- import-loop:cook-note ${cook(0)}${named ? ` ${JSON.stringify({ site, instance })}` : ''} -->`, step);
+      // Every reader still finds it by its Cook id, and a rerun posts nothing.
+      assert.equal(cookNoteOf(body, cook(0)), true);
+      assert.equal(isGuidance(body), false);
+      assert.equal(run().posted, 0);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
 });

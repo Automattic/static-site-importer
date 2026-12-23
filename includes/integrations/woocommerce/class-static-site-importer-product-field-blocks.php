@@ -6,6 +6,7 @@
  */
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
+require_once __DIR__ . '/class-static-site-importer-product-grid-runtime.php';
 
 final class Static_Site_Importer_Product_Field_Blocks {
 	/** Carry only presentation supports to a replacement block. */
@@ -36,7 +37,11 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				$own  = array( 'level' => (int) ( $node['attrs']['level'] ?? 2 ) );
 				break;
 			case 'price':
-				$name = 'woocommerce/product-price';
+				$name   = 'woocommerce/product-price';
+				$marked = $loop ? null : self::marked_price( $node );
+				if ( null !== $marked ) {
+					return $marked;
+				}
 				// WooCommerce saves no markup in either context; without one it
 				// expects an `is-loading` wrapper and rejects the dynamic block.
 				$own = ( $loop ? array( 'isDescendentOfQueryLoop' => true ) : array( 'isDescendentOfSingleProductTemplate' => true ) ) + self::inline_price_class( $node );
@@ -85,6 +90,59 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		$own     = preg_split( '/\s+/', (string) ( $node['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
 		$classes = array_values( array_unique( array_merge( false === $own ? array() : $own, $inline ) ) );
 		return array( 'className' => implode( ' ', $classes ) );
+	}
+
+	/**
+	 * Keep a price's own type when the source styles it inside a styled paragraph.
+	 *
+	 * The engine addresses such an inline element by its rich-text marker. On
+	 * one shared wrapper the paragraph's type would compete with the price's,
+	 * so the paragraph stays a box around the live price, and the price block
+	 * carries the marker for the runtime to print.
+	 *
+	 * @param array $node Parsed price block.
+	 * @return array|null The paragraph's box holding the live price, or null when the price is not marked.
+	 */
+	private static function marked_price( array $node ): ?array {
+		$attrs = $node['attrs'] ?? array();
+		$price = self::inline_price_class( array( 'attrs' => array() ) + $node );
+		// A group cannot save a paragraph's own text settings.
+		if ( 'core/paragraph' !== $node['blockName'] || ! $price || isset( $attrs['align'] ) || isset( $attrs['dropCap'] ) || isset( $attrs['style']['typography']['textAlign'] ) ) {
+			return null;
+		}
+		$tags = new WP_HTML_Tag_Processor( trim( (string) $node['innerHTML'] ) );
+		$tags->next_tag();
+		$style = $tags->get_attribute( 'style' );
+		$box   = new WP_HTML_Tag_Processor( is_string( $style ) ? '<div class="wp-block-group" style=""></div>' : '<div class="wp-block-group"></div>' );
+		$box->next_tag();
+		foreach ( $tags->class_list() as $class ) {
+			if ( 'wp-block-paragraph' !== $class ) {
+				$box->add_class( $class );
+			}
+		}
+		if ( is_string( $style ) ) {
+			$box->set_attribute( 'style', $style );
+		}
+		$tags->next_tag();
+		if ( ! preg_match( '/--blocks-engine-richtext-marker:\s*(' . Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_PATTERN . ')\s*(?:;|$)/', (string) $tags->get_attribute( 'style' ), $marker ) ) {
+			return null;
+		}
+		$open = substr( $box->get_updated_html(), 0, -strlen( '</div>' ) );
+		return array(
+			'blockName'    => 'core/group',
+			'attrs'        => self::presentation_attrs( $attrs, array() ),
+			'innerBlocks'  => array(
+				self::dynamic_block(
+					'woocommerce/product-price',
+					array(
+						'isDescendentOfSingleProductTemplate' => true,
+						'metadata' => array( Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_KEY => $marker[1] ),
+					) + $price
+				),
+			),
+			'innerHTML'    => $open . '</div>',
+			'innerContent' => array( $open, null, '</div>' ),
+		);
 	}
 
 	/** Move only the grid or flex child settings, leaving container styles in place. */

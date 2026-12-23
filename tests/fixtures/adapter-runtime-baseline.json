@@ -1,6 +1,7 @@
 {
   "hooks": [
     ["static_site_importer_purge_lifecycle_compile_checkpoints", ["Static_Site_Importer_Lifecycle_Compile_Checkpoint", "purge_expired"], 10, 1],
+    ["render_block_woocommerce/cart", ["Static_Site_Importer_Woo_Cart_Materializer", "release_empty_message_margins"], 10, 2],
     ["static_site_importer_purge_direct_artifact_imports", ["Static_Site_Importer_Direct_Artifact_Import", "purge_expired"], 10, 1],
     ["blocks_engine_figma_transformer_zstd_decoder", "closure", 10, 1],
     ["wp_enqueue_scripts", ["Static_Site_Importer_Commerce_Presentation", "enqueue"], 20, 1],
@@ -20,6 +21,7 @@
     ["woocommerce_attribute_label", ["Static_Site_Importer_Product_Grid_Runtime", "variation_label"], 10, 3],
     ["woocommerce_product_single_add_to_cart_text", ["Static_Site_Importer_Product_Grid_Runtime", "submit_text"], 10, 2],
     ["woocommerce_before_add_to_cart_quantity", ["Static_Site_Importer_Product_Grid_Runtime", "quantity_caption"], 10, 1],
+    ["woocommerce_after_add_to_cart_quantity", ["Static_Site_Importer_Product_Grid_Runtime", "close_quantity_caption"], 10, 1],
     ["woocommerce_before_variations_form", ["Static_Site_Importer_Product_Grid_Runtime", "open_variation_form"], 10, 1],
     ["woocommerce_after_variations_form", ["Static_Site_Importer_Product_Grid_Runtime", "close_variation_form"], 10, 1],
     ["blocks_engine_document_id", ["Static_Site_Importer_Product_Grid_Runtime", "archive_document_id"], 20, 1],

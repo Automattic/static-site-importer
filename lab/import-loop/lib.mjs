@@ -209,7 +209,12 @@ export const LOOP_COOK_NOTE = '<!-- import-loop:cook-note ';
 export const isCookNote = (body = '') => body.startsWith(LOOP_COOK_NOTE) || body.startsWith(COOK_NOTE);
 export const cookKey = (body = '') => body.slice((body.startsWith(LOOP_COOK_NOTE) ? LOOP_COOK_NOTE : COOK_NOTE).length).split(' ')[0];
 export const cookNoteOf = (body, cook) => isCookNote(body) && cookKey(body) === cook;
-export const loopCookNote = (cook, summary) => `${LOOP_COOK_NOTE}${cook} -->\n${summary}`;
+// `scope`: `{ site, instance }`, the site and pass the Cook worked, so an
+// ordinary Cook's decision counts for that site only (cookHistory). Homeboy's
+// notes and the loop's older ones carry none and decide only through a design
+// round's scope.
+export const loopCookNote = (cook, summary, scope = null) => `${LOOP_COOK_NOTE}${cook}${scope?.site ? ` ${JSON.stringify(canonicalScope(scope))}` : ''} -->\n${summary}`;
+const noteScope = (body) => { const scope = body.match(/^<!-- import-loop:cook-note \S+ (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
 export const REROUTE_NOTICE = '<!-- import-loop:rerouted -->';
 export const rerouteScope = (scope) => `<!-- import-loop:reroute-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const scopeOf = (body = '') => {
@@ -298,7 +303,7 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
 // tracks the finding there when that issue is open, trusted and in a
 // loop-owned repository (triage-issues.mjs `reroute`).
 //
-// `Decision: check-wrong` is a design round finding the import's output
+// `Decision: check-wrong` is a product Cook finding the import's output
 // correct and the check wrong: it reroutes to the tools lane like
 // `Decision: reroute static-site-importer/lab/import-loop`, so triage files or
 // tracks a tools issue linking the original and Cooks the check fix there. A
@@ -477,10 +482,16 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // notice on this site are ignored and the issue stays reopened. A decision whose
 // pass cannot be resolved, or with no `contains`, is ignored the same way. A fix
 // note without a merge commit is not pending.
+//
+// An ordinary Cook's reroute or check-wrong counts the same way, for the site
+// and pass its note names (loopCookNote), and is no failed Cook: it delivered an
+// answer. It is marked `ordinary` so decide.mjs can send one it cannot follow to
+// a design round, which then replaces it. Its accept decides nothing.
+// `reroutedFrom` lists the issues this site's finding was moved here from.
 export const cookHistory = (comments, site, contains = null) => {
   const canonical = canonicalSiteUrl(site);
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
-  const scopes = [];
+  const scopes = [], reroutedFrom = [];
   let pending = [];
   const stale = (instance) => pending.length > 0 && pending.some((commit) => !instance || !contains || contains(instance, commit) !== true);
   // A decision from a pass with every pending fix consumes them.
@@ -491,6 +502,15 @@ export const cookHistory = (comments, site, contains = null) => {
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
       const ownScope = sameSite(scope?.site, canonical);
       if (ownScope && designs && !decides(scope.instance)) continue;
+      const noted = scope ? null : noteScope(body);
+      const ownNote = !noted || sameSite(noted.site, canonical);
+      const answer = noted && !checkRight(body) ? rerouteOf(body) : null;
+      if (answer) {
+        // The issue's rework note already counted a rework's Cook.
+        if (via) failed = Math.max(0, failed - 1);
+        if (ownNote && decides(noted.instance)) rerouted = { ...answer, note: body, ordinary: true };
+        continue;
+      }
       if (!via && (!designs || !scope || ownScope)) failed++;
       if (designs && ownScope) {
         reopened = false;
@@ -500,7 +520,7 @@ export const cookHistory = (comments, site, contains = null) => {
       }
       // A tools-lane Cook (no design round) that found the check right hands
       // the finding back to its owner lane (decide.mjs resolves the target).
-      else if (!scope && checkRight(body)) rerouted = { ...rerouteOf(body), note: body };
+      else if (!scope && ownNote && checkRight(body)) rerouted = { ...rerouteOf(body), note: body };
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
@@ -511,10 +531,14 @@ export const cookHistory = (comments, site, contains = null) => {
       const ownScope = sameSite(scope?.site, canonical);
       if (!scope || (ownScope && unrunDesign(comments, index, canonical))) continue;
       scopes.push(scope);
-      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; }
+      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; if (rerouted?.ordinary) rerouted = null; }
     }
     else if (body.startsWith(CAP_NOTICE)) { if (sameSite(capSite(body), canonical) && decides(instanceOf(body))) { accepted = true; reopened = false; } }
-    else if (!body.startsWith(REROUTE_NOTICE) && !body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
+    else if (body.startsWith(REROUTE_NOTICE)) {
+      const moved = scopeOf(body.slice(REROUTE_NOTICE.length).trimStart());
+      if (moved?.from && sameSite(moved.site, canonical)) reroutedFrom.push(moved.from);
+    }
+    else if (!body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
       const target = rerouteOf(body);
@@ -522,7 +546,7 @@ export const cookHistory = (comments, site, contains = null) => {
       if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = { ...target, note: body };
     }
   }
-  return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reopened ? { reopened } : {}) };
+  return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
 };
 
 export const predicateEnv = (subject, cell, site) => ({

@@ -21,7 +21,7 @@ import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { agentGateText, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
-import { issueEffects, evidenceText, designChoices, toolsChoices } from './triage-issues.mjs';
+import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
@@ -173,7 +173,7 @@ const untracked = [];
 const decisions = [];
 const regressionNotes = new Map();
 
-// A tools-lane item on a finding the pass measured: a design round rerouted it
+// A tools-lane item on a finding the pass measured: a Cook rerouted it
 // because the check measures it wrongly (the tools gate's measured-target mode).
 const measuredTarget = (item) => result.findings.some((f) => f.signature === item.signature && f.measured !== false);
 
@@ -227,7 +227,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       `This is design round ${item.design} of ${Math.max(item.design, DESIGN_ROUNDS)} (${action.reason}). The earlier Cook reports are in the filtered comments below. Read those before changing anything, then decide what this finding needs and act on it:`,
       ...designChoices(repos, item.repo),
       '',
-    ] : []),
+    ] : tools ? [] : [...cookChoices(repos, item.repo), '']),
     ...(item.intermittent ? [
       'This finding is intermittent. This pass found it, but the last Cook\'s acceptance gate captured the site again on the unchanged base and did not, so a fresh capture is not a reliable reproduction. Find the condition that makes it appear (timing, throttling, ordering, an empty or late response) from the evidence and filtered comments below, and reproduce that condition deterministically in your regression test: it must fail on the base every time and pass with your fix. The acceptance gate still runs on your change as a must-pass gate, so nothing else may regress.',
       '',
@@ -303,6 +303,13 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
         : 'It merges your worktree onto trunk `' + trunk + '` (a conflict fails it), re-imports the capture through the Static Site Importer release with that transformer, serves it,') + ' and compares it with this pass\'s evaluation of trunk. Cook runs it from your worktree root with the capture, the route pages, the importer zip, and the loop tools as gate inputs (`IMPORT_LOOP_*`), so it is the gate\'s verdict, not a local run, that decides.',
       '- Put every clone, re-import and scratch file under `$TMPDIR`, which is yours for this attempt and removed when it ends. `/tmp` is shared with every other Cook on the runner.',
       '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. ' + agentGate.run + ' Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `npm install --prefix "$TMPDIR/studio-cli" wp-studio@' + studioVersion + '` and set the variable to `$TMPDIR/studio-cli`), ' + agentGate.use,
+      ...(gate.compile_routes ? [
+        '- To see what your change does to this finding\'s captured pages, use this command instead of writing a compile harness. It needs no WordPress site. Set `IMPORT_LOOP_REPLAY` to the extracted `retained-replay` evidence (this pass\'s own import), and `IMPORT_LOOP_TOOLS` and `IMPORT_LOOP_SSI_ZIP` as above, then run it from your worktree root:',
+        '',
+        `      ${gate.compile_routes}`,
+        '',
+        '  It compiles each page with your transformer exactly as the import does, and writes `trunk/`, `candidate/` and `changes.diff` (block markup, stylesheets, diagnostics) per page. `trunk/` is what this pass\'s import compiled at `' + trunk + '`, so commits your branch has beyond that also show. Pass fewer pages for a quicker answer, or add any other page or route of the site. Its first line says whether the shared preparation was reused: add `--prepare` when you change that stage. It does not cover site-wide composition or materialization.',
+      ] : []),
       ...(gate.pixel_evidence ? ['- Provider evidence `pixel-evidence` shows each cell of this finding as the pass measured it: one directory per `<route>@<width>`, with the route\'s exported `source.html` (the page the import was given) and, per profile and state, `source.png` (the frozen reference the import is compared against), `liberated.png` (the import) and `diff.png` (their difference). Extract it like any directory input and look at the regions the cells below name before deciding on a cause.'] : []),
       '- Declare the review form complete when your change fixes the root cause, ' + agentGate.done + ' Run those tests, not the whole repository suite: CI runs it on the pull request and the loop sends any failure back to the next Cook, and every Cook on the runner shares its CPU. Acceptance is the gate\'s verdict: Cook runs it with the pass\'s exact inputs, and confirm re-measures the head before anything merges.' + agentGate.local,
       '- The finding must improve in its recorded cells on a whole candidate re-import: fewer occurrences, or as many with less excess past their limits. That is the gate\'s measure of progress, and a change that meets it is done even when occurrences remain. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.',
@@ -331,7 +338,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
   // Homeboy checks gates on the Cook base, not on the refuted PR head.
   // Both the tools gate and non-intermittent acceptance must fail on base
   // and pass on the candidate, even when reworking a PR.
-  const { acceptance, repro, pixel_evidence, ...cook } = gate;
+  const { acceptance, repro, pixel_evidence, compile_routes, ...cook } = gate;
   cook_items.push({ ...request, gate_env: [], ...cook,
     // An intermittent finding's acceptance is an ordinary gate: since Homeboy
     // 0.561 (#20917) every ordinary gate must pass on the candidate and is not

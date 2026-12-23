@@ -46,6 +46,9 @@ add_filter(
 	0
 );
 
+// An imported empty cart message keeps the source's spacing.
+add_filter( 'render_block_woocommerce/cart', array( Static_Site_Importer_Woo_Cart_Materializer::class, 'release_empty_message_margins' ), 10, 2 );
+
 add_filter(
 	'static_site_importer_entity_capabilities',
 	static function ( array $capabilities ): array {
