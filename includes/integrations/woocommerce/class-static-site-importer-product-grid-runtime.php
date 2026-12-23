@@ -27,6 +27,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Block metadata key on the archive template naming its source page's reconciliation identity. */
 	public const ARCHIVE_DOCUMENT_KEY = 'staticSiteImporterArchiveDocument';
 
+	/** Block metadata key naming the rich-text marker of the source text a live block replaces. */
+	public const TEXT_MARKER_KEY = 'staticSiteImporterTextMarker';
+
+	/** An engine rich-text marker, as a regular expression without delimiters. */
+	public const TEXT_MARKER_PATTERN = 'blocks-engine-richtext-[a-f0-9]+-[0-9]+';
+
 	/** Metadata on a native cart opener. */
 	public const CART_LINK_KEY = 'staticSiteImporterCartLink';
 
@@ -436,7 +442,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * @param array<string,mixed> $block Parsed block.
 	 */
 	public static function render_slot( string $content, array $block ): string {
-		$content = self::render_cart_link( $content, $block );
+		$content = self::render_text_marker( self::render_cart_link( $content, $block ), $block );
 		$slot    = $block['attrs']['metadata'][ self::SLOT_KEY ] ?? null;
 		if ( ! is_array( $slot ) ) {
 			return $content;
@@ -479,6 +485,20 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $content;
+	}
+
+	/** Print the source text's marker on the live block, where the imported stylesheet addresses it. */
+	private static function render_text_marker( string $content, array $block ): string {
+		$marker = $block['attrs']['metadata'][ self::TEXT_MARKER_KEY ] ?? null;
+		if ( ! is_string( $marker ) || ! preg_match( '/^' . self::TEXT_MARKER_PATTERN . '$/D', $marker ) ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( ! $tags->next_tag() ) {
+			return $content;
+		}
+		$tags->set_attribute( 'data-blocks-engine-richtext-marker', $marker );
+		return $tags->get_updated_html();
 	}
 
 	/**

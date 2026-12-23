@@ -343,6 +343,22 @@ $linked_item = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer:
 $linked_img  = $linked_item['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $assert( str_starts_with( (string) ( $linked_item['innerContent'][0] ?? '' ), '<a class="item"' ), 'linked card keeps its source anchor' );
 $assert( 'woocommerce/product-image' === ( $linked_img['blockName'] ?? '' ) && false === ( $linked_img['attrs']['isLink'] ?? null ), 'loop image inside a linked card does not link again' );
+// A price styled inside a styled paragraph keeps its own type: the paragraph stays its box, and the live block prints the engine marker the stylesheet addresses.
+$marker       = 'blocks-engine-richtext-0a1b2c3d4e5f-0';
+$marked_price = '<!-- wp:paragraph {"className":"cost large-type","style":{"spacing":{"margin":{"top":"0"}}}} --><p class="cost large-type" style="margin-top:0"><mark class="now" style="font-weight:700;--blocks-engine-richtext-marker:' . $marker . '">$36.00</mark></p><!-- /wp:paragraph -->';
+$marked_bound = Static_Site_Importer_Product_Field_Blocks::bind_document( $marked_price, array( 'price' => '36.00' ) );
+$marked_block = parse_blocks( $marked_bound )[0];
+$live_price   = $marked_block['innerBlocks'][0] ?? array();
+$assert( 'core/group' === $marked_block['blockName'] && 'cost large-type' === $marked_block['attrs']['className'] && str_contains( $marked_block['innerHTML'], '<div class="wp-block-group cost large-type" style="margin-top:0"></div>' ), 'The paragraph stays the price box: ' . $marked_bound );
+$assert( 'woocommerce/product-price' === ( $live_price['blockName'] ?? '' ) && 'now' === ( $live_price['attrs']['className'] ?? '' ) && true === ( $live_price['attrs']['isDescendentOfSingleProductTemplate'] ?? false ), 'The live price holds only the inline element classes: ' . $marked_bound );
+$assert( $marked_bound === Static_Site_Importer_Product_Field_Blocks::bind_document( $marked_bound, array( 'price' => '36.00' ) ), 'A boxed price binding is idempotent' );
+$printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div class="now wp-block-woocommerce-product-price">$36.00</div>', $live_price );
+$assert( str_contains( $printed, 'data-blocks-engine-richtext-marker="' . $marker . '"' ), 'The live price prints the marker: ' . $printed );
+$live_price['attrs']['metadata']['staticSiteImporterTextMarker'] = 'x" onclick="y';
+$assert( ! str_contains( Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div>$36.00</div>', $live_price ), 'data-' ), 'Only an engine marker is printed' );
+$aligned = Static_Site_Importer_Product_Field_Blocks::bind_document( str_replace( '{"className"', '{"align":"center","className"', $marked_price ), array( 'price' => '36.00' ) );
+$assert( 'woocommerce/product-price' === parse_blocks( $aligned )[0]['blockName'], 'Paragraph-only text settings stay on the price block' );
+
 // A locale-formatted card price (euro sign first, decimal comma) lives in a styled
 // inline element inside an unstyled carrier paragraph. The live price keeps
 // that element's typography; a non-price number in the card stays literal.
