@@ -50,6 +50,9 @@ MU observer supplies actual template identity and is also removed. Collection
 errors are unverified blockers, never passes. Landmark counts cover title,
 date, author, terms, complementary/sidebar regions, related queries and comments;
 content left and width must both be measured and differ by at most four pixels.
+A page's title is an `h1` or `h2` spelling its stored title or, when there is
+none, one that is the page's first visible text (`openingHeading`), whatever it
+says.
 Sidebar regions are counted within the main layout; related queries in global
 headers/footers do not count. Missing evidence produces
 `authoring_parity_evidence_missing`; invalid or failing evidence produces
