@@ -1494,6 +1494,22 @@ src, occurrence count, and each copy's visible widths and block path. Copies
 visible at the same widths are repeated structure, not duplication. A route
 that also has a `source_device_documents` finding carries its signature.
 
+`tabs_do_not_switch` (`captured-tabs.mjs`, a blocker owned by
+`blocks-engine`) clicks the tabs the capture recorded, because every other
+front-end comparison sees a page only at rest. For each route whose
+`interaction-states.json` lists a `tabs` component with two or more states, it
+opens the imported page once, at the width the component was captured at, and
+clicks each state's control once, the resting state's last. The control is
+found by its captured label, not by class name or block. A tab passes when
+text its panel has and the previous one lacks appears, and most of the text
+only the previous panel has is hidden. Evidence lists each failing tab's `label`, `width`, the
+nearest `wp-block-*` element that holds it (`block`; for a missing control,
+the one that holds the tab set's other controls) and a `reason`:
+`trigger_missing`, `does_not_switch` or `click_failed`. A page that is not
+served, unreadable evidence, a tab with no label, or panels with no text to
+tell them apart is `measured: false`. A capture whose receipt lists no
+`interaction-states.json` is not checked.
+
 Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
 what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site
 Title, Tagline, each imported page's title, slug and content, and every
