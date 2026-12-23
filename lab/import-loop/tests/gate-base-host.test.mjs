@@ -25,7 +25,7 @@ function stubTools(root, log) {
   return path.join(root, 'tools');
 }
 
-function runGate(host) {
+function runGate(host, { advance, change = true, published = true, status = 0 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-base-host-'));
   try {
     const log = path.join(root, 'calls.log');
@@ -36,9 +36,14 @@ function runGate(host) {
     fs.writeFileSync(path.join(candidate, 'includes', 'x.php'), '1');
     git('add', '-A'); git('commit', '-qm', 'trunk');
     const trunk = git('rev-parse', 'HEAD').trim();
+    if (advance) {
+      fs.writeFileSync(path.join(candidate, 'includes', 'y.php'), 'later trunk\n');
+      git('add', '-A'); git('commit', '-qm', 'advance');
+      git('update-ref', 'refs/remotes/origin/main', published ? 'HEAD' : trunk);
+    }
     // Keep the candidate unstaged, but change its size so the copied Git index
     // detects the edit even if the filesystem gives both writes the same timestamp.
-    fs.writeFileSync(path.join(candidate, 'includes', 'x.php'), 'candidate\n');
+    if (change) fs.writeFileSync(path.join(candidate, 'includes', 'x.php'), 'candidate\n');
     const work = path.join(root, 'work');
     for (const dir of ['gate-tools', 'capture', 'studio-cli', 'engine']) fs.mkdirSync(path.join(work, dir), { recursive: true });
     const findings = path.join(root, 'findings.json');
@@ -46,11 +51,11 @@ function runGate(host) {
     const zip = path.join(root, 'ssi.zip');
     fs.writeFileSync(zip, '');
     const { acceptanceGate } = cookGateEffects({ here: path.join(repo, 'lab/import-loop'), args: { work, findings }, bases: { [item.repo]: trunk }, reimport: { capture: path.join(work, 'capture'), ssi_zip: zip, wordpress: '6.8' }, result: { url: 'https://example.com/' }, studioInstall: path.join(work, 'studio-cli'), trunkTransformer: path.join(work, 'engine') });
-    acceptanceGate(item, { candidate: { slot: 'importer', paths: ['includes'] } });
+    acceptanceGate(item, { branch: 'main', candidate: { slot: 'importer', paths: ['includes'] } });
     const env = { ...process.env, IMPORT_LOOP_TOOLS: stubTools(root, log), IMPORT_LOOP_STUDIO_CLI: path.join(work, 'studio-cli'), IMPORT_LOOP_CAPTURE: path.join(work, 'capture'), IMPORT_LOOP_SSI_ZIP: zip, IMPORT_LOOP_BASE: findings, IMPORT_LOOP_TRANSFORMER: path.join(work, 'engine') };
     const run = spawnSync('bash', [path.join(work, `${item.signature}.accept.sh`)], { cwd: candidate, env, encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-    return fs.readFileSync(log, 'utf8').trim().split('\n');
+    assert.equal(run.status, status, run.stdout + run.stderr);
+    return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -64,4 +69,10 @@ test('acceptance gate re-measures trunk beside the candidate only on another hos
   assert.equal(here.filter((call) => call.startsWith('reimport')).length, 1, here.join('\n'));
   assert.doesNotMatch(here.at(-1), /--base-site/);
   assert.match(here.at(-1), /--prepare-base-transformer \S+\/engine\/php-transformer --prepare-base-site \S+\/base-site /, 'the same-host gate can prepare trunk lazily for confirmation');
+});
+
+test('acceptance gate measures nothing for a branch that advanced past trunk and carries no fix', () => {
+  assert.deepEqual(runGate(os.hostname(), { advance: true, change: false, status: 1 }), []);
+  assert.match(runGate(os.hostname(), { advance: true }).at(-1), /^accept /, 'a change on the advanced branch is measured');
+  assert.match(runGate(os.hostname(), { advance: true, change: false, published: false }).at(-1), /^accept /, 'a PR head is measured');
 });
