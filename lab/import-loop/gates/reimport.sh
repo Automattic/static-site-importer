@@ -6,6 +6,8 @@
 # A site left in maintenance mode (<site>/.maintenance, or a home URL answering
 # 503 with Retry-After) is refused: exit 1 with the receipt tail and a final
 # `site_not_serving: <reason>` line on stderr.
+# The served site has WordPress development mode off (development-mode-off.sh);
+# one that cannot be switched is refused as `development_mode_not_switched`.
 #
 # Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
 # Env: SSI_ZIP (Static Site Importer release zip),
@@ -94,6 +96,9 @@ if [ "$imported" = 0 ]; then
   if ! { studio wp --path="$site" plugin deactivate static-site-importer --quiet &&
     studio wp --path="$site" plugin delete static-site-importer --quiet; } >&2; then stop; exit 1; fi
 fi
+# Every site the loop checks comes through here: from now on it serves pages as
+# a visitor's site does. The import itself ran in the mode Studio set.
+bash "$here/../development-mode-off.sh" "$site" || { stop; exit 1; }
 studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
 url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
 url=${url%/}
