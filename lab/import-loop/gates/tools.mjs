@@ -11,6 +11,7 @@ import { baseEvaluations, cacheKey, fileDigest, readCached, treeDigest, writeCac
 import { gh, linkCapture, mergedHead } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
+import { logSourceObservations } from '../source-observations.mjs';
 import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP, wordpressVersion } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
@@ -219,6 +220,7 @@ export function evaluate(repo, inputs, env, { lock, clientEntry, saved, serve, s
   const run = spawnSync(command[0], command.slice(1), { env, encoding: 'utf8', ...(lock ? {} : { timeout: seconds * 1000 }), maxBuffer: 64 << 20 });
   if (lock && [124, 137].includes(run.status)) throw new Error(`evaluation exceeded ${seconds} seconds`);
   if (run.status !== 0) throw new Error(run.error?.message || String(run.stderr || run.stdout).trim().slice(-1500));
+  logSourceObservations(run.stderr);
   const result = json(path.join(inputs.out, 'findings.json'));
   if (!Array.isArray(result.findings)) throw new Error('checkImport did not return findings');
   return result;

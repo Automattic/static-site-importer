@@ -300,3 +300,25 @@ test('accept links the capture into its source instead of copying it', (t) => {
   assert.ok(fs.lstatSync(linked).isSymbolicLink());
   assert.equal(fs.realpathSync(linked), fs.realpathSync(path.dirname(capture)));
 });
+
+test('scoring a pass expires the shared source observations no compare used', (t) => {
+  const runs = tempRuns(t, 'retain-observations-');
+  stubStudio(t, runs);
+  const shared = path.join(process.env.IMPORT_LOOP_STUDIO_HOME, 'source-observations');
+  const entry = (name, stored, used) => { const file = write(path.join(shared, name)); fs.utimesSync(file, new Date(Date.now() - used * 86400e3), new Date(Date.now() - stored * 86400e3)); };
+  entry('reused.json', 30, 1);
+  entry('stored.json', 1, 1);
+  entry('unused.json', 30, 5);
+  entry('.unused.interrupted.tmp', 5, 5);
+  const score = (days) => {
+    const run = spawnSync(process.execPath, [new URL('../score.mjs', import.meta.url).pathname, '--runs', runs, '--slug', 'wix', '--iteration', '1', '--instance', 'observations', '--max-age-days', days], { encoding: 'utf8', env: { ...process.env, PATH: `${runs}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(runs, 'step.json') } });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stderr;
+  };
+  write(path.join(runs, 'homeboy'), '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(path.join(runs, 'homeboy'), 0o755);
+  assert.doesNotMatch(score('7'), /source observations expired/);
+  assert.equal(fs.readdirSync(shared).length, 4);
+  assert.match(score('4'), /2 source observations expired/);
+  assert.deepEqual(fs.readdirSync(shared).sort(), ['reused.json', 'stored.json']);
+});

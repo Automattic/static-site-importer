@@ -328,6 +328,8 @@ Each pass:
    removed entry is deleted from Studio first. When Studio cannot be listed,
    entries holding a site are kept. Pruning does not count as use: it leaves
    modification times as they were, and writes nothing where it already ran.
+   The shared [source observations](#shared-source-observations) no compare used
+   for `runs_max_age_days` are removed too.
 
    `<runs>/corpus-pr/` changes on every [corpus check](#corpus-no-regression-checks), so its
    children expire one at a time:
@@ -652,6 +654,17 @@ The capture step canonicalizes the source URL before capture and passes that URL
 Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the Studio nightly CLI `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, a link to `loops/studio-nightly-<build>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
 
 `tools.sh` resolves the current nightly once per pin and installs each build once, with `lab/import-loop/studio-install.sh <dir> [<archive URL>]`; run that yourself to install one by hand. If the nightly cannot be resolved, downloaded or extracted, the pin fails; it never falls back to a release. An install that no pin links to and no pass has used for the age at which stale pins are removed is deleted.
+
+#### Shared source observations
+
+Compare renders every frozen reference cell twice: the capture's own page (the source) and the import (the candidate). The source is the same in every comparison of one capture, so the loop passes the client `--source-observations <dir>` and it renders each source once. All comparisons of loop captures share one directory on the machine: pass evaluation, candidate gates, trunk confirmation (`gates/accept.mjs`), the tools gate and the corpus, for a whole capture or selected cells (`bisect-compare.mjs`).
+
+- The directory is `source-observations/` in the shared home above (`IMPORT_LOOP_STUDIO_HOME`), so gates under a private HOME find it. Deleting it is safe: the next compare renders and stores again.
+- Only the source is shared. The candidate is rendered in every comparison.
+- The client decides what may be reused: its key covers its own code, the browser, the host, the website's bytes and the cell, a damaged entry is rendered again, and entries are renamed into place, so parallel gates can share the directory. The key does not cover the loop: if you change how `candidate-routes.mjs` or `bisect-compare.mjs` makes the client render the *source*, delete the directory.
+- The loop asks each installed client once per process (`compare --help`) and leaves the option out when the help does not name it. The version does not tell: v0.57.0 lacks the option.
+- The client's line `[compare] source observations: N reused, N rendered, N stored` is in `compare.log` and in the step's log.
+- Scoring removes entries unused for `runs_max_age_days`. Last use is the later of the file's access and modification times. On a filesystem mounted `noatime`, an entry expires that long after it was stored.
 
 #### The pinned WordPress version
 
