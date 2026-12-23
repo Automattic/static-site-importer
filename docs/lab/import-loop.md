@@ -310,8 +310,8 @@ Each pass:
 3. **triages** each blocker into a GitHub issue on its owning repository;
 4. **cooks** a fix for each issue, accepted only if the change proves itself without
    regressions in the measured scope;
-5. **confirms** each fix PR by re-measuring its exact head merged onto what
-   the pass measured: a Blocks Engine head as the transformer, a Static Site
+5. **confirms** each fix PR by re-measuring the own change of its exact head on
+   what the pass measured ([own change](#the-candidates-own-change)): a Blocks Engine head as the transformer, a Static Site
    Importer head as the importer, and a Data Liberation Agent head as the
    capture client, which re-exports the pass's frozen capture and compares with
    itself (`gates/client-candidate.sh`), and
@@ -365,7 +365,7 @@ choice and writes the existing `triage.json` contract.
 triage runs from. Triage stages a copy of those tools for the Cook gates and
 confirm (`gate-tools`), and that copy is not a git checkout, so confirm reads
 the pinned tools commit from `tools_base` (`git -C <tools_base> rev-parse
-HEAD`) and merges each tools head onto it. The staged copy stays the code
+HEAD`) and puts each tools head's own change on it. The staged copy stays the code
 confirm runs.
 
 A Cook on a structural editability finding (`block_nesting_deep`,
@@ -597,6 +597,27 @@ pass; it does not recreate missing historical GitHub state or build gates.
 It starts the next pass until no blocker is left with an issue to work on,
 the blockers are unchanged for 3 passes, or 60 passes have run.
 
+#### The candidate's own change
+
+A pass measures trunk at one commit, and its Cooks and open pull requests often
+contain newer trunk commits. Every gate and head check therefore puts only the
+candidate's own change on the measured commit (`gates/merge-onto.sh`), so nobody
+is charged with regressions trunk gained in between. The own change is the
+difference from the newest trunk commit the candidate contains, also when it
+merged trunk in. A candidate with no trunk commit newer than the measured one is
+merged as it is.
+
+- When the own change does not apply to the measured commit alone, the whole
+  candidate is merged, newer trunk commits included. So is a commit that is
+  already on trunk. The log says so in one `merge-onto:` line with the number of
+  newer trunk commits: read regressions from such a run with those in mind.
+- A conflict in that whole merge fails the candidate and names the files.
+- The trunk branch is `branch` in `repos.json`. Its tip is read from `origin`
+  each time, because a stale `origin/<branch>` would count newer trunk commits
+  as the candidate's own. If `origin` cannot be read, the local ref is used and
+  the log says so; without either, the check stops with an error and gives no
+  verdict on the head.
+
 ### The `cook_note` step: `cook-note.mjs`
 
 The loop keeps its own decision record. Homeboy no longer posts a note when a
@@ -775,7 +796,8 @@ then:
      awaiting release Cooks nothing.
    - It queues one Cook item in the issue's repository with a repro gate
      (`<pass>-import-failure/<signature>.repro.sh`). From Cook's worktree root
-     the gate merges the worktree onto the commit the failing import ran for
+     the gate puts the worktree's [own change](#the-candidates-own-change) on
+     the commit the failing import ran for
      that repository (the transformer commit for Blocks Engine, the release's
      commit for the importer, `measuredBases`) with `gates/merge-onto.sh`, lays
      the candidate over the frozen inputs as confirm does (the candidate
@@ -798,7 +820,7 @@ then:
 
 The `cook_import_failed` step Cooks each item like the `cook` step. Then
 `confirm_import_failed` runs `confirm.mjs` on that `triage.json`: each linked
-fix is merged onto the same commit and re-imported on the frozen inputs
+fix's own change is put on the same commit and re-imported on the frozen inputs
 (`importAtHead` in `lib.mjs`), confirmed when it imports and serves, and landed
 through the normal path (the corpus status and `homeboy agent-task ship`). The
 supervisor keeps waiting on the issue until the landed fix closes it.
@@ -856,7 +878,7 @@ homeboy runs show <instance>
 ### The `confirm` step: `confirm.mjs`
 
 Confirm runs from triage's staged `gate-tools` copy. A tools-lane head that
-triage did not already check at that head is merged onto the commit of
+triage did not already check at that head has its own change put on the commit of
 `triage.json` `tools_base`; a `triage.json` without `tools_base` leaves the head
 unconfirmed instead of refuting it. `confirm.json` `progress` is triage's
 `progress`, copied from the pass's evaluation (`--before`, the previous
@@ -1357,7 +1379,7 @@ replay that finds baselines counted with another PHP build, or with no
 instruction count, has them recorded again the same way and replays those sites
 once more. A regressed site is replayed a second time, and so is the head's own
 base (`recheckRegressions`): trunk's transformer, with the importer sources an
-importer head was merged onto. A cell counts only when both head replays
+importer head's own change was put on. A cell counts only when both head replays
 fail it and the base's replay does not; a regressed instruction count only when
 the head's second count is worse than the base's by more than the noise floor. A cell both head replays and the base's
 replay report is pre-existing on trunk; one the head's second replay drops is

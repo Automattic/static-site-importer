@@ -670,21 +670,28 @@ export function treeAt(commit, dir, { clone, paths }) {
   return dir;
 }
 
-// A pull request is judged as it would ship: its head merged onto the base the
-// pass measured (`at.base`: Blocks Engine's trunk for the transformer, the
-// importer release's commit for the importer), against that measurement
-// (`base_findings`). A stale branch's own merge base can predate the release
+// A pull request is judged by its own change (its difference from the newest
+// trunk commit it contains, gates/merge-onto.sh) on the base the pass measured
+// (`at.base`: Blocks Engine's trunk for the transformer, the importer release's
+// commit for the importer), against that measurement (`base_findings`). A stale branch's own merge base can predate the release
 // and fail to import at all, which says nothing about the fix. `mergedHead`
 // writes the repository's `candidate.paths` of the merge once per head under
 // `work`/heads (gates/merge-onto.sh); a conflict is an import_failed reason.
+// `-own-on-` names that rule: a tree an older rule wrote is never reused.
 const heads = new Map();
-export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
+const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
+export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-own-on-${base.slice(0, 8)}`;
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = headDir(item, pr, { base, work });
   if (!heads.has(dir) && !fs.existsSync(dir)) {
     gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
-    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8' });
-    if (merge.status) heads.set(dir, Object.assign(new Error(merge.stderr.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`), { import_failed: true }));
+    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: repos[item.repo].branch } });
+    // The log says when a whole merge includes newer trunk commits.
+    if (merge.stderr) process.stderr.write(merge.stderr);
+    const reason = merge.stderr?.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`;
+    // Only a conflict (exit 3) says something about the head.
+    if (merge.status === 3) heads.set(dir, Object.assign(new Error(reason), { import_failed: true }));
+    else if (merge.status !== 0) throw new Error(reason);
   }
   return dir;
 }
