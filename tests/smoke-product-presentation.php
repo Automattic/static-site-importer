@@ -755,6 +755,35 @@ $bad['purchase_wording']['submit']['label'] = '<b>Buy</b>';
 if ( $overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) || null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
 	throw new RuntimeException( 'Purchase wording receipt did not round trip exactly.' );
 }
+// The source's button icon is drawn beside Woo's plain-text caption: a mask that
+// follows the text color for a currentColor icon, an image for any other paint.
+$icon_entity = static fn( string $markup, string $side = 'before', int $parts = 1 ): array => array(
+	'controls'           => array( array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart' ) ),
+	'presentation_graph' => array(
+		'controls'     => array( array( 'index' => 0, 'control' => array( 'styles' => array( 'color' => '#222', 'display' => 'inline-flex', 'gap' => 'calc(.25rem * 2)', 'justify_content' => 'center' ) ) ) ),
+		'visual_parts' => array_fill( 0, $parts, array( 'index' => 0, 'kind' => 'inline_svg', 'label_side' => $side, 'markup' => $markup, 'intrinsic_size' => array( 'width' => 24, 'height' => 24 ), 'source_css' => array( 'state' => 'known', 'styles' => array( 'width' => 'calc(.25rem * 4)' ) ) ) ),
+	),
+);
+$bag     = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18"></path></svg>';
+$overlay = Static_Site_Importer_Product_Presentation::capture( $icon_entity( $bag ) );
+$icon    = $overlay['rules']['submit-before'] ?? '';
+if ( $overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) || ! str_contains( $icon, 'width:1rem !important;height:24px !important;background:currentColor !important;' ) || ! str_contains( $icon, 'mask:url(data:image/svg+xml,' . rawurlencode( '<svg xmlns="http://www.w3.org/2000/svg" viewBox' ) ) || ! str_contains( $overlay['rules']['submit-row'] ?? '', 'justify-content:center !important;gap:0.5rem !important;' ) ) {
+	throw new RuntimeException( 'Purchase button icon was not drawn: ' . wp_json_encode( $overlay ) );
+}
+$painted = Static_Site_Importer_Product_Presentation::capture( $icon_entity( str_replace( 'currentColor', '#c00', $bag ), 'after' ) );
+if ( $painted !== Static_Site_Importer_Product_Presentation::validate_overlay( $painted ) || str_contains( $painted['rules']['submit-after'] ?? 'mask', 'mask' ) || isset( $painted['rules']['submit-before'] ) ) {
+	throw new RuntimeException( 'A painted purchase icon must keep its own colors after the caption.' );
+}
+if ( isset( Static_Site_Importer_Product_Presentation::capture( $icon_entity( $bag, 'before', 2 ) )['rules']['submit-row'] ) || isset( Static_Site_Importer_Product_Presentation::capture( $icon_entity( '<b>x</b>' ) )['rules']['submit-row'] ) ) {
+	throw new RuntimeException( 'Only one inline SVG can be drawn as the purchase icon.' );
+}
+foreach ( array( str_replace( '%3Csvg', 'https://x.test/a.svg', $icon ), $icon . 'color:red !important;', str_replace( 'flex:none', 'position:fixed', $icon ) ) as $forged ) {
+	$bad                           = $overlay;
+	$bad['rules']['submit-before'] = $forged;
+	if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+		throw new RuntimeException( 'A forged purchase icon rule was accepted.' );
+	}
+}
 // A sliding-door link button paints its cap on the control and its body on the
 // caption carrier. One native Woo button draws both: the carrier as a ::before
 // layer inset by the control's padding, sprite paths resolved against the
