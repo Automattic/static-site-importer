@@ -671,8 +671,8 @@ final class Static_Site_Importer_Product_Presentation {
 			$fact     = self::purchase_row_fact( $graph, $indexes );
 			if ( 'stacked' === ( $fact['flow'] ?? null ) ) {
 				// Block flow gives each control its own line; the button keeps its captured width.
-				$styles['layout:purchase-row']    = array_merge( $full, array( 'display' => 'block' ) );
-				$styles['layout:simple-row']      = $styles['layout:purchase-row'];
+				$styles['layout:purchase-row'] = array_merge( $full, array( 'display' => 'block' ) );
+				$styles['layout:simple-row']   = $styles['layout:purchase-row'];
 				// The source's wrappers are gone, so each control takes the space they put around it.
 				$styles['layout:quantity-box']    = array(
 					'display' => 'flex',
