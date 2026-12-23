@@ -15,7 +15,7 @@ import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
 import { measurementPending } from './acceptance.mjs';
-import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
+import { decide, destination, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
@@ -24,7 +24,7 @@ import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
-import { promptComments } from './prompt-comments.mjs';
+import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
 import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, rankTargets, routeCensus, targetPrompt, worstRoute } from './wrapper-census.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -182,7 +182,7 @@ function boundedTarget(item) {
   return replayTarget(item.check, item.cells?.[0]?.evidence);
 }
 
-function queueCook({ item, finding, pr, comments, health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, checkable }, action) {
+function queueCook({ item, finding, pr, comments, shared = [], health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, checkable }, action) {
   const tools = action.type === 'tools_cook';
   if (action.intermittent && !boundedTarget(item)) item.intermittent = true;
   const repo = repos[item.repo];
@@ -193,6 +193,8 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   const target = tools ? null : boundedTarget(item);
   const requirePass = !target && action.gate === 'verify-require-pass';
   const request = { signature: item.signature, repo: item.repo, lane: item.lane || 'product', placement: tools ? 'local' : args['cook-placement'] || 'auto', issue_url: item.issue_url, task_url: action.task || item.issue_url, prompt: `@${prompt}` };
+  // The other findings this Cook repairs: confirm leaves their issues to it.
+  if (shared.length) request.shared = item.shared = shared.map(({ item: other }) => ({ signature: other.signature, check: other.check, issue_url: other.issue_url }));
   if (replay) { cook_items.push(request); return; }
   // A structural editability Cook gets a target: the most repeated
   // single-child wrapper pairs on the finding's worst route, with every pair
@@ -233,13 +235,19 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
     `Read the issue body (without comments). ${item.site ? 'It documents the recorded occurrences; there is no reduced page.' : 'It holds the reduced page and a predicate that exits 0 while the defect reproduces.'}`,
     untrustedData(`${item.check} on ${item.subject}`),
     '',
+    ...(shared.length ? [
+      `This Cook repairs ${shared.length + 1} unmeasured findings: their checks recorded the same error, so look for one cause in the loop tools. Read each issue body (without comments). The affected checks, with their issues and cells:`,
+      untrustedData([item, ...shared.map((other) => other.item)].map((affected) => `${affected.check} on ${affected.subject} (${affected.signature}), ${affected.issue_url}\n${affected.cells.map((cell) => `  ${cell.route || 'site-wide'}${cell.width ? ` at ${cell.width}px` : ''}: ${hostPathsAsText(evidenceText(cell.evidence)).slice(0, 600)}`).join('\n')}`).join('\n')),
+      `Put these lines in your final summary, so the pull request is linked to every issue: ${[...new Set([item, ...shared.map((other) => other.item)].map((affected) => `\`Closes ${affected.issue_url}\``))].join(', ')}.`,
+      '',
+    ] : []),
     ...(structural ? [
       ...targetPrompt(census, ranked, untrustedData),
       'Earlier attempts and loop records on this issue, one line each, and guidance from allowlisted accounts and repository organization members or owners:',
       ...attemptLines(attempts, comments),
     ] : [
       'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
-      ...promptComments(comments),
+      ...promptComments([...comments, ...shared.flatMap((other) => other.comments)]),
     ]),
     ...(refuted.length && !trunkConflict ? [
       '',
@@ -280,6 +288,7 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
     ] : tools ? [
       `- Change only the loop tools (${TOOLS_PATHS.map((dir) => `\`${dir}/\``).join(', ')}) in static-site-importer. Fix the check so it can measure; do not suppress the finding. A genuinely inapplicable check must record the structural reason in coverage.`,
       '- The tools repro gate rechecks the existing served pass (no re-import) and compares base and candidate checks on each frozen corpus import.',
+      ...(shared.length ? [`- Every affected check is measured or structurally inapplicable: ${[item, ...item.shared].map(({ check, signature }) => `\`${check}\` (\`${signature}\`)`).join(', ')}. The gate checks all of them in one evaluation and fails while any is still unmeasured.`] : []),
       ...(item.tools_check && !item.tools_check.verdict.pass ? [untrustedData(JSON.stringify(item.tools_check.verdict))] : []),
     ] : target ? [
       '- The bounded performance gate runs the measured base and your merged candidate against the same retained checkpoints. It checks output parity and the frozen timing or memory target. No capture or whole-site re-import runs here; confirm still checks the full import.',
@@ -492,14 +501,26 @@ if (!replay) {
 const scheduled = new Set();
 // Tools repairs take the pass's Cooks first: they are few, and each lets later
 // passes measure more. Then the findings with the most failing cells.
-for (const context of contexts.toSorted((a, b) => (b.item.lane === 'tools') - (a.item.lane === 'tools') || (b.item.cells?.length || 0) - (a.item.cells?.length || 0))) {
+const ordered = contexts.toSorted((a, b) => (b.item.lane === 'tools') - (a.item.lane === 'tools') || (b.item.cells?.length || 0) - (a.item.cells?.length || 0));
+// Every linked head is judged before any decision: a finding's action can
+// depend on another finding's open fix (below).
+for (const context of ordered) await measureHead(context);
+// Unmeasured findings with the same recorded error have one cause in the
+// tools: the first one's Cook repairs them all, and none is cooked while one
+// of them has an open fix.
+const sharing = (context) => {
+  const error = recordedError(context.finding);
+  return error === null ? [] : ordered.filter((other) => other !== context && other.item.status === 'tracked' && !other.item.awaiting_release && recordedError(other.finding) === error);
+};
+for (const context of ordered) {
   const { item, facts, finding } = context;
-  await measureHead(context);
-  const action = decide(finding, { ...facts, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
+  const shared = sharing(context);
+  const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts).type === 'confirm_existing');
+  const action = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
   decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
   if (facts.measurementPending && item.lane !== 'tools') item.measurement_pending = true;
   const count = cook_items.length;
-  actionEffects[action.type](context, action);
+  actionEffects[action.type]({ ...context, shared }, action);
   if (cook_items.length > count) scheduled.add(item.issue_url);
 }
 

@@ -1,6 +1,15 @@
 // All routing policy lives here. The effects shell resolves the destination
 // first so it can prepare acceptance cells and measure the right PRs.
 export const toolsFinding = (finding) => finding.measured === false;
+// What an unmeasured finding's check recorded instead of a measurement: the
+// distinct errors of its occurrences, as one key. Findings with the same key
+// share one Cook. Null for a measured finding, or when an occurrence's evidence
+// names no error (a structural gap): that finding shares with no other.
+export const recordedError = (finding) => {
+  if (!toolsFinding(finding)) return null;
+  const errors = (finding.occurrences || []).map(({ evidence }) => (typeof evidence === 'string' ? evidence : evidence?.error));
+  return errors.length && errors.every((error) => typeof error === 'string' && error.trim()) ? JSON.stringify([...new Set(errors)].sort()) : null;
+};
 // The loop's own tools: a finding they cannot measure, or one a design round
 // or guidance rerouted to them (`Decision: reroute static-site-importer/lab/import-loop`),
 // cooks in the tools lane.
@@ -94,6 +103,9 @@ const table = {
     [(finding, f) => !toolsLane(finding, f) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
     [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
     [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
+    // Another unmeasured finding with the same recorded error already has the
+    // repair: a Cook scheduled this pass, or an open fix confirm judges.
+    [(_, f) => f.sharedRepair, (_, f) => wait(`same recorded error as ${f.sharedRepair}`, { shared_with: f.sharedRepair })],
     [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
     // The tools gate measures a candidate against the frozen corpus and fails
     // without one: a pass launched without LOOP_CORPUS leaves the item uncooked.

@@ -26,7 +26,8 @@ const quoting = (number, state) => hit(number, state, `> ${LOOP_DISCLOSURE}`);
 const loop = (number, state) => hit(number, state, '## Finding', LOOP_DISCLOSURE);
 const scoped = (number, state, on = site) => hit(number, state, rerouteScope({ site: on, from: url(1) }));
 
-test('triage reopens only the loop\'s own closed record for a signature', async (t) => {
+// A pass's inputs and a fake `gh`: `triage` runs one dry-run pass on them.
+function triagePass(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-closed-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const clone = (repo) => path.join(root, 'clones', repos[repo].github.split('/')[1]);
@@ -48,13 +49,9 @@ test('triage reopens only the loop\'s own closed record for a signature', async 
   fs.writeFileSync(path.join(root, plugin), '<?php\n/**\n * Version: 1.2.3\n */\n');
   const zip = path.join(root, 'release.zip');
   execFileSync('zip', ['-q', zip, plugin], { cwd: root });
-  const findings = path.join(root, 'findings.json');
-  fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
-    signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
-    owner_repo: importer, severity: 'blocker', measured: true, occurrences: [{ evidence: {} }],
-  }] }));
   const hitsFile = path.join(root, 'hits.json');
   const mergeFile = path.join(root, 'merge');
+  const pullsFile = path.join(root, 'pulls.json');
   const fix = `https://github.com/${repos[importer].github}/pull/90`;
   fs.writeFileSync(path.join(root, 'gh'), `#!/bin/sh
 case "$1 $2" in
@@ -62,14 +59,39 @@ case "$1 $2" in
   'api repos/'*) echo ${release} ;;
   'search issues') cat '${hitsFile}' ;;
   'issue view') echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
-  'pr view') echo '{"url":"${fix}","state":"MERGED","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}' ;;
-  'pr list') echo '[]' ;;
+  'pr view') echo '{"comments":[],"url":"${fix}","state":"MERGED","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}' ;;
+  'pr list') cat '${pullsFile}' ;;
   *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
 
+  let runs = 0;
+  const triage = (findings, { hits = [], merge = released, pulls = [], options = [] } = {}) => {
+    const work = path.join(root, `work-${runs++}`);
+    const findingsFile = path.join(root, 'findings.json');
+    fs.writeFileSync(findingsFile, JSON.stringify({ url: site, findings }));
+    fs.writeFileSync(hitsFile, JSON.stringify(hits));
+    fs.writeFileSync(mergeFile, merge);
+    fs.writeFileSync(pullsFile, JSON.stringify(pulls));
+    fs.mkdirSync(path.join(work, `engine-${release}`, 'php-transformer'), { recursive: true });
+    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findingsFile,
+      '--source', root, '--blocks-engine', clone('blocks-engine'), '--trunk', release, '--ssi-zip', zip, '--iteration', '1', '--work', work, ...options], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+    });
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+    return { work, ...JSON.parse(run.stdout) };
+  };
+  return { root, released, unreleased, triage };
+}
+
+test('triage reopens only the loop\'s own closed record for a signature', async (t) => {
+  const { released, unreleased, triage } = triagePass(t);
+  const finding = {
+    signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
+    owner_repo: importer, severity: 'blocker', measured: true, occurrences: [{ evidence: {} }],
+  };
   const planned = `planned:${repos[importer].github}/${signature}`;
-  for (const [index, [name, hits, merge, record, issue, related = []]] of [
+  for (const [name, hits, merge, record, issue, related = []] of [
     ['no issue files', [], released, 'file', planned],
     ['a closed loop-filed issue reopens', [loop(2, 'closed')], released, 'reopen', url(2)],
     ['a closed loop-filed issue is found behind a hand-written one', [hand(3, 'closed'), loop(2, 'closed')], released, 'reopen', url(2)],
@@ -78,17 +100,8 @@ esac
     ['closed hand-written issues are linked from a new record', [hand(3, 'closed'), quoting(5, 'closed'), scoped(6, 'closed', 'https://b.test/')], released, 'file', planned, [url(3), url(5)]],
     ['a closed loop-filed issue awaits its release', [loop(2, 'closed')], unreleased, 'awaiting_release', url(2)],
     ['a closed hand-written issue awaits its release', [hand(3, 'closed')], unreleased, 'awaiting_release', url(3)],
-  ].entries()) await t.test(name, () => {
-    fs.writeFileSync(hitsFile, JSON.stringify(hits));
-    fs.writeFileSync(mergeFile, merge);
-    const work = path.join(root, `work-${index}`);
-    fs.mkdirSync(path.join(work, `engine-${release}`, 'php-transformer'), { recursive: true });
-    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
-      '--source', root, '--blocks-engine', clone('blocks-engine'), '--trunk', release, '--ssi-zip', zip, '--iteration', '1', '--work', work], {
-      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
-    });
-    assert.equal(run.status, 0, run.stderr || run.error?.message);
-    const [decision] = JSON.parse(run.stdout).decisions;
+  ]) await t.test(name, () => {
+    const { work, decisions: [decision] } = triage([finding], { hits, merge });
     assert.deepEqual([decision.record, decision.issue_url], [record, issue]);
     const filed = path.join(work, signature, 'issue.md');
     assert.equal(fs.existsSync(filed), record === 'file');
@@ -96,5 +109,53 @@ esac
     const body = fs.readFileSync(filed, 'utf8');
     assert.deepEqual(body.match(/https:\/\/github\.com\/\S+\/issues\/\d+/g) ?? [], related);
     assert.ok(body.split('\n').includes(LOOP_DISCLOSURE), 'the next pass recognises the new record');
+  });
+});
+
+// SSI#4115: one cause left two checks unmeasured with the same error, and each
+// finding got its own Cook on the same function.
+test('unmeasured findings that recorded the same error share one Cook', async (t) => {
+  const { root, triage } = triagePass(t);
+  const corpus = path.join(root, 'corpus');
+  fs.mkdirSync(corpus);
+  const unsaved = 'Editor did not save the probe edit';
+  const gap = (id, check, ...evidence) => ({
+    signature: id.repeat(12), stage: 'editability', check, subject: check, owner_repo: importer, severity: 'blocker', measured: false,
+    occurrences: evidence.map((value) => ({ route: null, width: 1440, evidence: value })),
+  });
+  const controls = gap('a', 'editor_block_controls', unsaved);
+  const image = gap('b', 'editor_saved_image', { image: 'img:/a.svg', error: unsaved });
+  const [A, B, C] = ['a', 'b', 'c'].map((id) => id.repeat(12));
+  const issue = (id, number) => ({ ...loop(number, 'open'), body: `Loop signature: \`${id.repeat(12)}\`\n${LOOP_DISCLOSURE}` });
+  const refused = { url: `https://github.com/${repos[importer].github}/pull/91`, number: 91, headRefName: 'fix/issue-7-editor', headRefOid: 'e'.repeat(40), isDraft: false,
+    mergeable: 'MERGEABLE', statusCheckRollup: [], closingIssuesReferences: [{ number: 7 }], author: { login: 'loop-bot' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' } };
+  // Each Cook as the signatures its gate checks.
+  for (const [name, findings, cooks, options = {}] of [
+    ['the same error, as text and in an object', [controls, image], [[A, B]]],
+    ['three findings with the same error', [controls, image, gap('c', 'editor_saved_text', unsaved)], [[A, B, C]]],
+    ['a shared Cook spends one of the pass\'s Cooks', [controls, image, gap('c', 'theme_checks', 'Timeout')], [[A, B], [C]], { options: ['--max-cooks', '2'] }],
+    ['different errors stay separate', [controls, gap('b', 'editor_saved_image', { image: 'img:/a.svg', error: 'Timeout' })], [[A], [B]]],
+    ['a finding with a further error stays separate', [gap('a', 'editor_block_controls', unsaved, 'Timeout'), image], [[A], [B]]],
+    ['evidence without an error stays separate', [gap('a', 'page_weight', { imported: 'not served' }), gap('b', 'visual_parity', { imported: 'not served' })], [[A], [B]]],
+    ['a measured finding with the same text is not a tools repair', [controls, { ...image, measured: true, owner_repo: 'data-liberation-agent' }], [[A]], { tools: true }],
+    ['findings on one issue still get one Cook', [controls, gap('b', 'editor_saved_image', 'Timeout')], [[A]], { hits: [{ ...issue('a', 7), body: `${issue('a', 7).body}\n${issue('b', 7).body}` }] }],
+    ['a refused fix is reworked for every finding', [controls, image], [[A, B]], { hits: [issue('a', 7), issue('b', 8)], pulls: [refused], task: refused.url }],
+    ['without a corpus nothing cooks', [controls, image], [], { corpus: false }],
+  ]) await t.test(name, () => {
+    const { tools, task, corpus: configured = true, options: flags = [], ...inputs } = options;
+    const { cook_items } = triage(findings, { ...inputs, options: [...flags, ...(configured ? ['--corpus', corpus] : [])] });
+    const items = cook_items.filter((item) => !tools || item.lane === 'tools');
+    assert.deepEqual(items.map(({ repro }) => [...repro[0].matchAll(/--signature (\S+)/g)].map((m) => m[1])), cooks);
+    if (task) assert.equal(items[0].task_url, task);
+    for (const [n, signatures] of cooks.entries()) {
+      const prompt = fs.readFileSync(items[n].prompt.slice(1), 'utf8');
+      const acceptance = prompt.slice(prompt.indexOf('Done looks like:'));
+      for (const { signature: id, check } of findings) {
+        const affected = signatures.length > 1 && signatures.includes(id);
+        assert.equal(prompt.includes(`${check} on ${check} (${id})`), affected, `${check} in the prompt`);
+        assert.equal(acceptance.includes(`\`${check}\` (\`${id}\`)`), affected, `${check} in the acceptance`);
+      }
+      assert.deepEqual((items[n].shared || []).map((other) => other.signature), signatures.slice(1));
+    }
   });
 });
