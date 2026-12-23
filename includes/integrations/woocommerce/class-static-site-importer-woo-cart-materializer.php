@@ -155,7 +155,55 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 	}
 
 	public static function binding_block_markup( array $entity, array $result ): string {
-		return self::commerce_view_block_markup( self::SPEC, $entity, $result );
+		$markup = self::commerce_view_block_markup( self::SPEC, $entity, $result );
+		$empty  = '' === $markup ? '' : self::captured_empty_message( $entity );
+		return '' === $empty ? $markup : self::cart_with_empty_message( $empty );
+	}
+
+	/**
+	 * The source blocks a cart page captured empty shows in place of its lines,
+	 * or an empty string for any other cart view.
+	 *
+	 * The producer binds two kinds of cart view. A filled one holds totals and
+	 * a checkout control; an empty one is the text saying the cart is empty. So
+	 * an anchor made only of text blocks is that message, while anything else
+	 * is provider state and is not repeated.
+	 */
+	private static function captured_empty_message( array $entity ): string {
+		$markup = trim( (string) ( $entity['bindings'][0]['search_block_markup'] ?? '' ) );
+		if ( 1 !== count( $entity['bindings'] ?? array() ) || ! preg_match_all( '/<!--\s+wp:([a-z0-9\/-]+)/', $markup, $blocks ) ) {
+			return '';
+		}
+		$text = trim( html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', (string) preg_replace( '/<!--.*?-->/s', '', $markup ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		return array() === array_diff( $blocks[1], array( 'group', 'heading', 'paragraph' ) )
+			&& '' !== $text
+			&& ! preg_match( '/\d/', $text )
+			&& ! preg_match( '/<(?:a|button|form|input|select|textarea|script|iframe)\b/i', $markup ) ? $markup : '';
+	}
+
+	/**
+	 * WooCommerce's current default cart with the source's own message in its
+	 * Empty Cart block. A bare cart block is expanded at render time with an
+	 * Empty Cart block that has nothing in it, so the message has to be saved.
+	 */
+	private static function cart_with_empty_message( string $message ): string {
+		$block   = static fn( string $name, string $inner = '' ): string => '<!-- wp:woocommerce/' . $name . ' --><div class="wp-block-woocommerce-' . $name . '">' . $inner . '</div><!-- /wp:woocommerce/' . $name . ' -->';
+		$summary = '';
+		foreach ( array( 'heading', 'coupon-form', 'subtotal', 'fee', 'discount', 'shipping', 'taxes' ) as $row ) {
+			$summary .= $block( 'cart-order-summary-' . $row . '-block' );
+		}
+		$filled = $block( 'cart-items-block', $block( 'cart-line-items-block' ) )
+			. $block(
+				'cart-totals-block',
+				$block( 'cart-order-summary-block', $summary )
+					. $block( 'cart-express-payment-block' )
+					. $block( 'proceed-to-checkout-block' )
+					. $block( 'cart-accepted-payment-methods-block' )
+			);
+		return '<!-- wp:woocommerce/cart --><div class="wp-block-woocommerce-cart alignwide is-loading">'
+			. $block( 'filled-cart-block', $filled )
+			. $block( 'empty-cart-block', $message )
+			. '</div><!-- /wp:woocommerce/cart -->';
 	}
 
 	/**

@@ -139,6 +139,37 @@ $assert(
 );
 $assert( 'rolled_back' === ( Static_Site_Importer_Woo_Cart_Materializer::rollback( $mapped )['status'] ?? '' ), 'cart-rollback-has-nothing-to-restore' );
 
+// --- 3a. A cart page captured empty keeps the source's message in the Empty Cart block.
+// WooCommerce expands a bare cart block with an Empty Cart block that holds
+// nothing, so without this the page loses the sentence the source showed.
+$message         = '<!-- wp:paragraph {"className":"lead"} --><p class="lead">Your cart is empty.</p><!-- /wp:paragraph -->';
+$markup_for      = static function ( string $anchor_markup ) use ( $cart, $mapped ): string {
+	$view = $cart;
+	$view['bindings'][0]['search_block_markup'] = $anchor_markup;
+	return Static_Site_Importer_Woo_Cart_Materializer::binding_block_markup( $view, $mapped['carts'][0] ?? array() );
+};
+$empty_markup    = $markup_for( $message );
+$empty_block     = '<!-- wp:woocommerce/empty-cart-block --><div class="wp-block-woocommerce-empty-cart-block">' . $message . '</div><!-- /wp:woocommerce/empty-cart-block -->';
+$assert( str_starts_with( $empty_markup, '<!-- wp:woocommerce/cart -->' ) && str_contains( $empty_markup, $empty_block ), 'captured-empty-message-fills-the-empty-cart-block', $empty_markup );
+foreach ( array( 'filled-cart-block', 'cart-items-block', 'cart-line-items-block', 'cart-totals-block', 'cart-order-summary-block', 'cart-order-summary-subtotal-block', 'cart-order-summary-shipping-block', 'proceed-to-checkout-block' ) as $inner_block ) {
+	$assert( 1 === substr_count( $empty_markup, '<!-- wp:woocommerce/' . $inner_block . ' -->' ) && 1 === substr_count( $empty_markup, '<!-- /wp:woocommerce/' . $inner_block . ' -->' ), 'captured-empty-cart-stays-a-working-cart-' . $inner_block );
+}
+$grouped = '<!-- wp:group --><div class="wp-block-group"><!-- wp:heading --><h2 class="wp-block-heading">Your basket is empty</h2><!-- /wp:heading -->' . $message . '</div><!-- /wp:group -->';
+$assert( str_contains( $markup_for( $grouped ), $grouped ), 'captured-empty-message-keeps-its-heading-and-group' );
+$bare_cart = '<!-- wp:woocommerce/cart --><div class="wp-block-woocommerce-cart alignwide is-loading"></div><!-- /wp:woocommerce/cart -->';
+foreach (
+	array(
+		'line-items-and-totals' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Total $24.00</p><!-- /wp:paragraph --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/checkout">Checkout</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->',
+		'amount'                => '<!-- wp:paragraph --><p>Total $24.00</p><!-- /wp:paragraph -->',
+		'link'                  => '<!-- wp:paragraph --><p><a href="/checkout">Checkout</a></p><!-- /wp:paragraph -->',
+		'script-owned-shell'    => $anchor,
+		'no-text'               => '<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->',
+	) as $case => $anchor_markup
+) {
+	$assert( $bare_cart === $markup_for( $anchor_markup ), 'only-a-text-message-is-kept-' . $case, $markup_for( $anchor_markup ) );
+}
+$assert( '' === Static_Site_Importer_Woo_Cart_Materializer::binding_block_markup( $cart, array( 'status' => 'skipped' ) ), 'declined-cart-emits-nothing' );
+
 // --- 3b. A cart drawer in shared site chrome becomes the mini-cart, not a second cart page.
 // Reduced from a Shopify header: the hidden `<cart-drawer>` holds an item list, an
 // estimated total and a checkout button, and the producer moved it into the shared
