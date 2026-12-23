@@ -134,7 +134,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.equal(path.dirname(kept), replayDir);
   // While it replayed, the run claimed every tree it used, so a pass scored
   // meanwhile could not expire one (retain.mjs); its claims end with it.
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-on-${trunk.slice(0, 8)}`]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-own-on-${trunk.slice(0, 8)}`]);
   assert.deepEqual(fs.readdirSync(path.join(runs, 'corpus-pr', '.claims')), []);
   const [install, ...compares] = calls();
   assert.match(install, /^install /);

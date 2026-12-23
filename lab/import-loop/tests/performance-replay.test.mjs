@@ -74,9 +74,9 @@ test('the generated Cook gate carries the retained plan and measures the merged 
   write(gateDir, 'gates/performance-replay.sh', `set -eu\ntest -f "$2/${pageName}"\nprintf '%s:%s' "$IMPORT_LOOP_UNCHANGED" "$(<"$4/fixture")"\n`);
   const git = (...argv) => execFileSync('git', ['-C', candidate, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...argv], { encoding: 'utf8' }).trim();
   write(candidate, 'php-transformer/fixture', 'base');
-  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'base');
+  git('init', '-q', '-b', 'trunk'); git('remote', 'add', 'origin', candidate); git('add', '.'); git('commit', '-qm', 'base');
   const { performanceGate } = cookGateEffects({ args: { work }, bases: { 'blocks-engine': git('rev-parse', 'HEAD') }, reimport: { ssi_zip: zip }, result: { site }, trunkTransformer: engine });
-  const gate = performanceGate({ signature: 'slow', repo: 'blocks-engine' }, { candidate: { slot: 'transformer', paths: ['php-transformer'] } }, target);
+  const gate = performanceGate({ signature: 'slow', repo: 'blocks-engine' }, { branch: 'trunk', candidate: { slot: 'transformer', paths: ['php-transformer'] } }, target);
   const inputs = gate.gate_inputs.map(JSON.parse);
   assert.deepEqual(inputs.map(({ id }) => id), ['performance-gate', 'import-loop-tools', 'retained-replay', 'ssi-zip', 'transformer']);
   const env = { ...process.env, ...Object.fromEntries(inputs.map(({ env, source }) => [env, source])) };

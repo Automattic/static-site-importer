@@ -10,7 +10,7 @@
 //   reuses them, so every Cook on that issue is gated on the inputs that
 //   failed, not on whatever the latest pass captured or released.
 // - importFailedGate writes the repro gate: from Cook's worktree root it
-//   merges the worktree onto the commit the failing import measured for the
+//   puts the worktree's own change (gates/merge-onto.sh) on the commit the failing import measured for the
 //   owner repository (the transformer commit for Blocks Engine, the importer
 //   release's commit for Static Site Importer), lays that candidate over the
 //   frozen inputs as confirm does (the candidate `php-transformer` in the
@@ -103,11 +103,11 @@ export function importFailedGate({ work, item, repo, base, frozen, gateTools, st
     'cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli" && chmod -R u+w "$scratch/studio-cli" || exit 1',
     'export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"',
     `trap '[ -d "$site" ] && bash "$tools/studio.sh" site delete --path "$site" --no-files >/dev/null 2>&1; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT`,
-    // The candidate as it would ship: the worktree, committed or not, through a private index.
+    // The candidate: the worktree, committed or not, through a private index.
     'index="$scratch/index"; cp "$(git rev-parse --git-path index)" "$index"; GIT_INDEX_FILE="$index" git add -A || exit 1',
     'parents=(-p HEAD); while read -r merged; do parents+=(-p "$merged"); done < <(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null)',
     'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
-    `bash "$tools/gates/merge-onto.sh" . ${quote(base)} "$candidate" "$scratch/merged" ${quoted} || exit 1`,
+    `IMPORT_LOOP_TRUNK_BRANCH=${quote(repo.branch)} bash "$tools/gates/merge-onto.sh" . ${quote(base)} "$candidate" "$scratch/merged" ${quoted} || exit 1`,
     `if ! ${slot === 'importer' ? reimport('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', true) : reimport(`"$scratch/merged/${paths[0]}"`, false)} > "$scratch/reimport.out" 2> "$scratch/reimport.log"; then`,
     '  tail -c 4000 "$scratch/reimport.log"; echo "import-loop-gate: the frozen inputs still fail to import"; exit 1',
     'fi',
@@ -148,7 +148,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
     '',
     'Done looks like:',
     '- The root cause is fixed in the owning code path, not special-cased for this site.',
-    `- The frozen failing inputs import and the site serves with your change. The repro gate checks exactly that and Cook runs it before your change can be published: it merges your worktree onto \`${base}\`, the commit the failing import ran for this repository (a conflict fails it), lays ${item.repo === 'blocks-engine' ? 'its `php-transformer` into the frozen Static Site Importer release in place of the transformer' : 'its sources over the frozen Static Site Importer release (`SSI_SOURCE`), on the frozen Blocks Engine transformer'}, and re-imports the frozen capture with \`lab/import-loop/gates/reimport.sh\`. It fails on your base, which still has the defect.`,
+    `- The frozen failing inputs import and the site serves with your change. The repro gate checks exactly that and Cook runs it before your change can be published: it puts your own change (your difference from the newest trunk commit your branch contains) on \`${base}\`, the commit the failing import ran for this repository, and merges your whole branch only when that does not apply alone (a conflict there fails it), lays ${item.repo === 'blocks-engine' ? 'its `php-transformer` into the frozen Static Site Importer release in place of the transformer' : 'its sources over the frozen Static Site Importer release (`SSI_SOURCE`), on the frozen Blocks Engine transformer'}, and re-imports the frozen capture with \`lab/import-loop/gates/reimport.sh\`. It fails on your base, which still has the defect.`,
     `- Run it yourself before you finish. Its inputs are the declared provider evidence under the same ids; a directory input arrives as a \`.tgz\` archive: extract it into a scratch directory under \`$TMPDIR\` and use that directory. From your worktree root, set \`IMPORT_LOOP_GATE\` (import-failed-gate), \`IMPORT_LOOP_TOOLS\` (import-loop-tools), \`IMPORT_LOOP_CAPTURE\` (capture), \`IMPORT_LOOP_SSI_ZIP\` (ssi-zip), \`IMPORT_LOOP_TRANSFORMER\` (transformer) and \`IMPORT_LOOP_STUDIO_CLI\` (install it with \`${studioInstallCommand(studioInstall)}\` and set the variable to \`$TMPDIR/studio-cli\`), and run \`bash "$IMPORT_LOOP_GATE"\`. Cook's run of it decides.`,
     `- Frozen inputs: capture \`${frozen.inputs.capture.id?.slice(0, 12) ?? '?'}\` (client ${frozen.inputs.capture.client ?? '?'}), Static Site Importer ${frozen.inputs.importer.id ?? '?'}, Blocks Engine \`${frozen.inputs.transformer.id?.slice(0, 12) ?? '?'}\`.`,
     '- One focused regression test that fails before the fix and passes after, through the public interface.',

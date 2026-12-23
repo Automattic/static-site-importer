@@ -127,7 +127,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         'if [ -z "${IMPORT_LOOP_STUDIO:-}" ]; then cp -R "${IMPORT_LOOP_STUDIO_CLI:?}" "$scratch/studio-cli"; chmod -R u+w "$scratch/studio-cli"; export IMPORT_LOOP_STUDIO="$scratch/studio-cli/node_modules/wp-studio/dist/cli/main.mjs"; fi',
       ] : []),
       ...candidateTree,
-      `IMPORT_LOOP_MERGED_TREE_FILE="$scratch/merged-tree" bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')}`,
+      `IMPORT_LOOP_TRUNK_BRANCH=${quote(repo.branch)} IMPORT_LOOP_MERGED_TREE_FILE="$scratch/merged-tree" bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')}`,
       `if git diff --quiet ${quote(bases[item.repo])} "$(<"$scratch/merged-tree")" -- ${repo.candidate.paths.map(quote).join(' ')}; then export IMPORT_LOOP_UNCHANGED=1; else export IMPORT_LOOP_UNCHANGED=0; fi`,
       'base="$IMPORT_LOOP_TRANSFORMER/php-transformer"',
       `${importer ? 'SSI_CANDIDATE="$scratch/merged" ' : ''}SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/performance-replay.sh" "$IMPORT_LOOP_REPLAY/target.json" "$IMPORT_LOOP_REPLAY/run" "$base" ${importer ? '"$base"' : `"$scratch/merged/${repo.candidate.paths[0]}"`}`,
@@ -185,8 +185,9 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       checked
         ? `# Acceptance for ${item.issue_url}: prove the ${item.check} fix with no regressions in scope.`
         : `# ${item.issue_url}: the predicates do not run ${item.repo} code; the next pass's import checks this fix.`,
-      // The candidate as it would ship: Cook's worktree (committed or not, via a
-      // private index) merged onto the pass's trunk, against that trunk's
+      // The candidate's own change: Cook's worktree (committed or not, via a
+      // private index) without trunk commits newer than the pass's trunk, on
+      // that trunk (gates/merge-onto.sh), against that trunk's
       // evaluation (IMPORT_LOOP_BASE), measured once by the pass.
       ...(checked ? [
         ...candidateTree,
@@ -200,7 +201,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // the repro check of an advanced base skips the same re-import and checks.
         // A PR head is not on the branch and is still measured.
         ...(repo.branch ? [`if [ "\${#parents[@]}" -eq 2 ] && git diff --quiet HEAD "$candidate" && git merge-base --is-ancestor HEAD ${quote(`refs/remotes/origin/${repo.branch}`)} 2>/dev/null; then echo "import-loop-gate: the candidate is ${repo.branch} at $(git rev-parse --short=8 HEAD) with no change of its own, so there is no fix to accept; not measured: this pass found the finding on ${bases[item.repo].slice(0, 8)}"; phase no_candidate_change; exit 1; fi`] : []),
-        `bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')} || exit 1; phase merge_onto_base`,
+        `IMPORT_LOOP_TRUNK_BRANCH=${quote(repo.branch)} bash "$tools/gates/merge-onto.sh" . ${quote(bases[item.repo])} "$candidate" "$scratch/merged" ${repo.candidate.paths.map(quote).join(' ')} || exit 1; phase merge_onto_base`,
         client
           ? `url=$(SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gate-env.mjs" "$scratch" bash "$tools/gates/client-candidate.sh" "$scratch/merged" ${quote(result.url)} "$IMPORT_LOOP_CAPTURE" "$scratch/capture" "$IMPORT_LOOP_TRANSFORMER/php-transformer" "$site") || exit 1; url=$(tail -n1 <<<"$url"); phase capture_reimport`
           : importer
