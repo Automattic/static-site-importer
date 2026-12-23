@@ -119,6 +119,10 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( 'submit' === $role && ! $layers ) {
 				$layers = self::icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $index, $styles );
 			}
+			// Woo's floor for the number gives way to the source's width.
+			if ( 'quantity' === $role && self::stepper_fits_members( $stepper ) ) {
+				$styles['min_width'] ??= '0';
+			}
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
 			$declarations      = self::declarations( $styles );
@@ -140,6 +144,8 @@ final class Static_Site_Importer_Product_Presentation {
 		$frame_width = $stepper && isset( $purchase['quantity'] ) ? self::absolute_length( $stepper['styles']['width'] ?? '' ) : '';
 		if ( '' !== $frame_width ) {
 			$purchase['quantity']['width'] = $frame_width;
+		} elseif ( isset( $purchase['quantity'] ) && self::stepper_fits_members( $stepper ) ) {
+			unset( $purchase['quantity']['width'] );
 		}
 		$layout  = self::purchase_layout( $purchase, $entity['presentation_graph'] ?? array(), $indexes );
 		$frames  = $stepper ? self::stepper_rules( $entity, $stepper ) : array();
@@ -496,7 +502,15 @@ final class Static_Site_Importer_Product_Presentation {
 	 * @return array<string,string> Slot => declarations.
 	 */
 	private static function stepper_rules( array $entity, array $stepper ): array {
-		$rules = array( 'quantity-frame' => self::frame_declarations( $stepper['styles'] ) );
+		$frame = $stepper['styles'];
+		// Woo paints its own frame white; a source frame without a background shows the page.
+		if ( ! array_filter( array_keys( $frame ), static fn( $property ): bool => str_starts_with( (string) $property, 'background' ) ) ) {
+			$frame['background_color'] = 'transparent';
+		}
+		if ( self::stepper_fits_members( $stepper ) ) {
+			$frame['width'] = 'fit-content';
+		}
+		$rules = array( 'quantity-frame' => self::frame_declarations( $frame ) );
 		foreach ( $entity['presentation_graph']['variants'] ?? array() as $variant ) {
 			$query = self::media_query( $variant['condition'] ?? null );
 			if ( 'control_row' !== ( $variant['role'] ?? '' ) || ( $variant['index'] ?? null ) !== ( $stepper['index'] ?? null ) || '' === $query || ! is_array( $variant['style_patch'] ?? null ) ) {
@@ -526,6 +540,19 @@ final class Static_Site_Importer_Product_Presentation {
 		return $rules;
 	}
 
+	/** A frame that declares no width, around three controls that each declare theirs, is as wide as they are. */
+	private static function stepper_fits_members( array $stepper ): bool {
+		if ( ! $stepper || isset( $stepper['styles']['width'] ) ) {
+			return false;
+		}
+		foreach ( $stepper['members'] as $member ) {
+			if ( '' === self::scaled_length( $member['styles']['width'] ?? '' ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/**
 	 * Flank box on Woo's stepper buttons. The source buttons replace Woo's, so
 	 * Woo's sizing floor gives way to the source's min-width (else none). Glyph
@@ -536,7 +563,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$button = array();
 		foreach ( $styles as $property => $value ) {
 			$property = str_replace( '-', '_', (string) $property );
-			if ( in_array( $property, array( 'width', 'height', 'line_height', 'letter_spacing', 'text_transform', 'box_sizing' ), true ) || str_starts_with( $property, 'font_' ) || str_starts_with( $property, 'padding' ) || str_starts_with( $property, 'background' ) || str_starts_with( $property, 'border' ) ) {
+			if ( in_array( $property, array( 'width', 'height', 'min_height', 'line_height', 'letter_spacing', 'text_transform', 'box_sizing' ), true ) || str_starts_with( $property, 'font_' ) || str_starts_with( $property, 'padding' ) || str_starts_with( $property, 'background' ) || str_starts_with( $property, 'border' ) ) {
 				$button[ $property ] = $value;
 			}
 		}
@@ -544,7 +571,8 @@ final class Static_Site_Importer_Product_Presentation {
 		if ( '' === $css ) {
 			return '';
 		}
-		$min  = self::length( $styles['min_width'] ?? $styles['min-width'] ?? '0' );
+		$min  = $styles['min_width'] ?? $styles['min-width'] ?? '0';
+		$min  = '' !== self::length( $min ) ? $min : self::scaled_length( $min );
 		$css .= 'min-width:' . ( '' === $min ? '0' : $min ) . ' !important;';
 		return $css;
 	}
