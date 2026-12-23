@@ -85,7 +85,7 @@ async function corpusSite(capture, site, url) {
   }
   const time = siteImportTime(site);
   if (time) performance.import_wall_ms.push(time.wall_ms);
-  if (time?.page_compile) performance.page_compile_ms.push(time.page_compile.heaviest.ms);
+  if (time?.page_compile) performance.page_compile_ms.push(time.page_compile.heaviest.value);
   if (time?.peak_memory_bytes) performance.peak_memory_bytes.push(time.peak_memory_bytes);
   console.log(`${site}: import ${time ? `${time.wall_ms} ms over ${time.pages} pages` : 'unmeasured'}`);
 }

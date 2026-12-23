@@ -27,7 +27,8 @@ export const QUALITY = {
   // The hosted deadline is one hour; Lab Studio PHP runs slower per core, so 50 minutes is conservative.
   import_wall_ms: 50 * 60_000,
   // The product target for one page's compile, below the hosted importer's 60 s
-  // per-request budget. The corpus CPU-ms-per-page ratchet (#3969) keeps every
+  // per-request budget. Compared with the page's CPU time when the run records
+  // it, so a busy host does not fail it (#4197). The corpus CPU-ms-per-page ratchet (#3969) keeps every
   // gain; this limit keeps compile-speed fixes flowing until the target is met.
   page_compile_ms: 10_000,
   // A hosted import process past 1 GiB runs out of memory.
