@@ -492,7 +492,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			$tags  = new WP_HTML_Tag_Processor( $image['innerHTML'] ?? '' );
 			if ( 'core/image' !== ( $image['blockName'] ?? '' ) || isset( $attrs['aspectRatio'] ) || isset( $attrs['scale'] ) || isset( $attrs['height'] )
 				|| ! is_int( $size['width'] ?? null ) || ! is_int( $size['height'] ?? null ) || $size['width'] < 1 || $size['height'] < 1
-				|| ! $tags->next_tag( 'img' ) || ! preg_match( '/(?:^|;)\s*height\s*:\s*auto\s*(?:;|$)/i', (string) $tags->get_attribute( 'style' ) ) ) {
+				|| ! $tags->next_tag( array( 'tag_name' => 'img' ) ) || ! preg_match( '/(?:^|;)\s*height\s*:\s*auto\s*(?:;|$)/i', (string) $tags->get_attribute( 'style' ) ) ) {
 				return '';
 			}
 			$width  = $width ? $width : $size['width'];
