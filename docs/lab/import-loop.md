@@ -1259,6 +1259,12 @@ WordPress version than the pass's (a rebaseline). A site that cannot
 be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
+A site listed there because the recording's own setup failed (the capture client
+or its browser could not be installed, or the run died before reporting the site)
+is recorded again on the next run; one listed for any other reason is not.
+Sites without a baseline are not replayed, and a `success` or `failure` status names them:
+`no regression on 1 of 4 corpus sites; not measured: bizcasual, bolt-lumen, sdnunca`
+(`+N more` when the names do not fit GitHub's 140 characters).
 A head replay that still meets a baseline on another version gets an `error`
 status naming the rebaseline, never a regression. A head
 replay that finds baselines counted with another PHP build, or with no
