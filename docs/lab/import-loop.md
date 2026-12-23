@@ -193,7 +193,7 @@ Evaluation and acceptance fetch each route at its imported WordPress permalink, 
 
 The gate uses the same `check-scope` path as the bisect probe and the tools gate. Each entry names `cells` and, optionally, a `check` (a finding's `measurement`, or its `check`) and a `signature`; a probe runs only when an entry selects a check it measures. Acceptance names cells only, so every check runs on them; the bisect probe and the tools gate name the check. The import report's route mapping is read for every scope, because the other probes need it. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
 
-First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. On the same host, Cook materializes a fresh base only when that confirmation is needed. A regression has to reproduce in the pair to count. The pair runs only while the finding itself can still be proved: when the reduced repro fails, occurrences remain in own cells the pair would not retry, or the view that showed the finding was dropped (below), the gate refuses the candidate without it. Differences the first comparison saw are then listed under `unconfirmed` (`blockers`, `visual`), not as regressions. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
+First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. The trunk side is measured on the site the pass already imported and evaluated (`site` in the base findings), under the lock the [tools gate](#tools-self-repair) holds for the same site: a stopped site is started and stopped again, and it is never deleted and gets no plugin. Trunk is imported again, to `--prepare-base-site`, only when that site belongs to another host (`other_host`), is gone (`site_missing`) or does not serve (`site_not_serving`), or the machine has no `flock` (`flock_missing`). An `import-loop-gate phase=confirmation_trunk` line says which trunk was measured (`trunk=pass_site`, or `trunk=import` with its `reason`) and its seconds, including the wait for the lock. A regression has to reproduce in the pair to count. The pair runs only while the finding itself can still be proved: when the reduced repro fails, occurrences remain in own cells the pair would not retry, or the view that showed the finding was dropped (below), the gate refuses the candidate without it. Differences the first comparison saw are then listed under `unconfirmed` (`blockers`, `visual`), not as regressions. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
 
 A candidate's capture client can freeze fewer reference views (device document × width) than the base capture holds. Acceptance compares the views both hold and lists the others as `visual_dropped`; they are neither regressions nor a reason to retry. A view is dropped only when the candidate's cell is verified, its reference does not declare that profile and state there (`declared_views` in the evaluation's `visual` cells), and that reference still declares the profile on that route at another width (`declared_elsewhere`), whether or not acceptance measured that width. A profile the reference declares at no other width, and a declared view without a score, stay regressions. The finding under repair is `own_unmeasured` (with `own_view_gone`), never fixed, when only a dropped view showed it or its evidence does not say which view did. Evaluations retained from before `declared_views` still work as a base, where only the scores are read; as the later import, their missing scores stay regressions.
 
@@ -800,7 +800,7 @@ Inputs:
 | `cook_model` | required | Model route Cook uses (see `homeboy agent-task providers`). |
 | `cook_placement` | `auto` | As `homeboy agent-task cook --placement`. |
 | `cook_priority` | `high` | Cook priority. |
-| `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and can re-import the base too, so it needs about twice the site's import time plus measurement. At 5400, a site with a 57-minute re-import under Cook load timed out as `gate_environment_unavailable`. |
+| `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and re-imports the base too when it cannot confirm on the pass's site, so it needs about twice the site's import time plus measurement. At 5400, a site with a 57-minute re-import under Cook load timed out as `gate_environment_unavailable`. |
 | `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
 
 Each Cook step may run for 16 hours. The step's limit covers every Cook of the pass, and a busy machine measures their gates mostly one after another: at 8 hours, a 21-route site's pass cancelled three Cooks whose candidates were finished and still being measured.
@@ -1222,7 +1222,8 @@ the full evaluation, because every other finding must stay the same, and the
 corpus replay always runs every check. The scope is part of the cache keys, so
 a scoped result never stands in for a full one or for another target's scope.
 
-Evaluations of one pass take turns on its lock. Their one-hour limit starts when
+Evaluations of one pass, including acceptance confirmations on its site, take
+turns on its lock. Their one-hour limit starts when
 an evaluation gets the lock, not while it waits.
 
 The gates also
@@ -1492,6 +1493,22 @@ whose copies show at disjoint widths. Evidence lists each duplicate's text or
 src, occurrence count, and each copy's visible widths and block path. Copies
 visible at the same widths are repeated structure, not duplication. A route
 that also has a `source_device_documents` finding carries its signature.
+
+`tabs_do_not_switch` (`captured-tabs.mjs`, a blocker owned by
+`blocks-engine`) clicks the tabs the capture recorded, because every other
+front-end comparison sees a page only at rest. For each route whose
+`interaction-states.json` lists a `tabs` component with two or more states, it
+opens the imported page once, at the width the component was captured at, and
+clicks each state's control once, the resting state's last. The control is
+found by its captured label, not by class name or block. A tab passes when
+text its panel has and the previous one lacks appears, and most of the text
+only the previous panel has is hidden. Evidence lists each failing tab's `label`, `width`, the
+nearest `wp-block-*` element that holds it (`block`; for a missing control,
+the one that holds the tab set's other controls) and a `reason`:
+`trigger_missing`, `does_not_switch` or `click_failed`. A page that is not
+served, unreadable evidence, a tab with no label, or panels with no text to
+tell them apart is `measured: false`. A capture whose receipt lists no
+`interaction-states.json` is not checked.
 
 Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
 what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site

@@ -75,6 +75,40 @@ export async function restartBrokenSite(url, site, wpCli) {
   return startSite(site, wpCli).status === 0;
 }
 
+const answers = async (url) => {
+  try { return await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }); } catch { return null; }
+};
+
+// The import's server does not outlive a runner restart, and a caller of
+// checkImport other than evaluate.mjs (a gate measuring a finished pass) does
+// not start it. Every check that reads the site over HTTP would then record a
+// measurement gap. Start a Studio site that does not answer at its URL, or
+// whose server lost its files (restartBrokenSite), and stop it again once
+// measured; any other running server is left as is.
+// evaluate.mjs starts and stops the site itself and passes { serve: false }:
+// a second start would only wait out a URL that does not answer.
+async function serveSite({ site, 'wp-url': url, 'wp-cli': wpCli }) {
+  if (!fs.existsSync(path.join(site, 'wp-config.php'))) return false;
+  if (await answers(url)) {
+    if (!await restartBrokenSite(url, site, wpCli)) return false;
+  } else if (startSite(site, wpCli).status !== 0) return false;
+  for (let tries = 0; tries < 30 && !(await answers(url)); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
+  return true;
+}
+
+// Run `measure` while the site is served. `required` throws site_not_serving,
+// before measuring, when the site still gives no answer or a server error.
+export async function whileServed(args, measure, { required = false } = {}) {
+  const started = await serveSite(args);
+  try {
+    if (required) {
+      const status = (await answers(args['wp-url']))?.status;
+      if (!status || status >= 500) throw new Error(`site_not_serving: ${args['wp-url']} ${status ? `answers ${status}` : 'does not answer'}`);
+    }
+    return await measure();
+  } finally { if (started) stopSite(args.site, args['wp-cli']); }
+}
+
 // Drop a site from Studio and remove its files. Studio's own removal moves the
 // files to the trash, which would keep every pass's site on disk.
 export function deleteSite(site) {

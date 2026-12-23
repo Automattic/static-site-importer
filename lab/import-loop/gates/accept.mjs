@@ -2,7 +2,8 @@
 // Compare a disposable candidate with the pass's evaluation. On another host
 // re-measure the base in the same scope: pixel scores are host-dependent.
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { args, linkCapture, predicateEnv, predicateExit } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
@@ -12,6 +13,7 @@ import { checkImport, WIDTHS } from '../checks.mjs';
 import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
 import { deleteSite, siteErrorLogs } from '../studio.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
+import { evaluatePass } from './tools.mjs';
 
 for (const key of ['base-findings', 'candidate-url', 'candidate-site', 'capture', 'url', 'signature', 'wp-cli', 'out']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
 const source = path.join(args.out, 'source');
@@ -37,10 +39,55 @@ const after = await checkImport({ ...common, site: args['candidate-site'], 'wp-u
     return checks;
   },
 });
-let baseSite = args['base-site'], baseUrl = args['base-url'];
+const baseSite = args['base-site'];
 const baseSource = path.join(args.out, 'base-source');
 linkCapture(args['base-capture'] || args.capture, path.join(baseSource, captureName(args.url)));
-const measureBase = async (out, scope) => (await checkImport({ ...common, source: baseSource, site: baseSite, 'wp-url': baseUrl, 'client-package': null, out: path.join(args.out, out), 'check-scope': scope })).measuredResult;
+const baseInputs = (out, scope) => ({ ...common, source: baseSource, 'client-package': null, out: path.join(args.out, out), 'check-scope': scope });
+const measureBase = async (out, scope, site = baseSite, url = args['base-url']) => (await checkImport({ ...baseInputs(out, scope), site, 'wp-url': url })).measuredResult;
+// Why the pass's own trunk site cannot be measured here, or null.
+const passSiteRefusal = () => (before.host !== os.hostname() ? 'other_host'
+  : !before.site || !before.wp_url || !fs.existsSync(path.join(before.site, 'wp-config.php')) ? 'site_missing'
+    : spawnSync('flock', ['--version']).error ? 'flock_missing' : null);
+async function importTrunk(out, scope, reason) {
+  if (!args['prepare-base-site'] || !args['prepare-base-transformer']) throw new Error(`accept_confirmation_requires_base: supply --base-site and --base-url (pass site: ${reason})`);
+  const site = path.resolve(args['prepare-base-site']);
+  try {
+    const gate = new URL('./reimport.sh', import.meta.url).pathname;
+    const url = execFileSync('bash', [gate, args['prepare-base-transformer'], args['base-capture'] || args.capture, site], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: privateGateEnv(path.dirname(site), { ...process.env, SSI_SOURCE: '' }),
+    }).trim().split('\n').at(-1);
+    return await measureBase(out, scope, site, url);
+  } finally {
+    if (fs.existsSync(site)) deleteSite(site);
+  }
+}
+// The trunk side of a confirmation: the base site the gate was given, else the
+// site the pass imported and evaluated, else a new import of the same trunk.
+// The pass's site is only measured: never deleted, no plugin installed on it.
+async function confirmTrunk(out, scope) {
+  const started = Date.now();
+  const measured = (trunk) => phase(`import-loop-gate phase=confirmation_trunk trunk=${trunk} seconds=${Math.round((Date.now() - started) / 1000)}`);
+  if (baseSite) {
+    const result = await measureBase(out, scope);
+    measured('import reason=base_site_given');
+    return result;
+  }
+  let reason = passSiteRefusal();
+  if (!reason) {
+    phase('import-loop-gate phase=confirmation_trunk_turn trunk=pass_site');
+    try {
+      const result = evaluatePass(new URL('../../..', import.meta.url).pathname, before, baseInputs(out, scope), process.env, { serve: 'required' });
+      measured('pass_site');
+      return result;
+    } catch (error) {
+      if (!/Error: site_not_serving: /.test(error.message)) throw error;
+      reason = 'site_not_serving';
+    }
+  }
+  const result = await importTrunk(out, scope, reason);
+  measured(`import reason=${reason}`);
+  return result;
+}
 const base = baseSite ? await measureBase('before', checks) : before;
 let repro = null;
 if (args.repro) {
@@ -71,21 +118,8 @@ let pair = null;
 if (flags.cells.length && !flags.provable) phase('import-loop-gate phase=acceptance_confirmation skipped=own_finding_not_proved');
 else if (flags.cells.length) {
   phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${flags.cells.filter((cell) => routeOf(cell) != null).length}`);
-  const disposable = !baseSite && args['prepare-base-site'];
-  try {
-    if (disposable && args['prepare-base-transformer']) {
-      baseSite = path.resolve(disposable);
-      const gate = new URL('./reimport.sh', import.meta.url).pathname;
-      baseUrl = execFileSync('bash', [gate, args['prepare-base-transformer'], args['base-capture'] || args.capture, baseSite], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: privateGateEnv(path.dirname(baseSite), { ...process.env, SSI_SOURCE: '' }),
-      }).trim().split('\n').at(-1);
-    }
-    if (!baseSite || !baseUrl) throw new Error('accept_confirmation_requires_base: supply --base-site and --base-url');
-    const retry = [{ cells: flags.cells.filter((cell) => routeOf(cell) != null) }];
-    pair = { ...flags, before: await measureBase('confirm-before', retry), after: (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult };
-  } finally {
-    if (disposable && baseSite && fs.existsSync(baseSite)) deleteSite(baseSite);
-  }
+  const retry = [{ cells: flags.cells.filter((cell) => routeOf(cell) != null) }];
+  pair = { ...flags, before: await confirmTrunk('confirm-before', retry), after: (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult };
 }
 const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
 const serverLogs = siteErrorLogs(args['candidate-site']);

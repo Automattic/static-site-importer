@@ -208,9 +208,10 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
             : `url=$(${reimportLine(`"$scratch/merged/${repo.candidate.paths[0]}"`, '"$site"')}) || exit 1; url=$(tail -n1 <<<"$url"); phase reimport`,
         // Pixel scores compare only on one host (#3788): on another host than
         // the pass's evaluation, trunk is re-imported and measured here too.
-        `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase base_reimport; fi`,
-        // On the same host, materialize a writable trunk only if the first
-        // comparison flags something. Never edit the pass's retained site.
+        `base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase "base_reimport reason=other_host"; fi`,
+        // On the same host, a comparison that flags something is confirmed on the
+        // pass's own trunk site, taking turns with other gates; trunk is imported
+        // to --prepare-base-site only when that site is missing or does not serve.
         `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE" "\${base[@]}" --prepare-base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --prepare-base-site "$base_site" --base-capture "$IMPORT_LOOP_CAPTURE"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',

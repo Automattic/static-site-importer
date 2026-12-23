@@ -20,11 +20,12 @@ import { captureDir } from './capture-dir.mjs';
 import { readCaptureHtml } from './capture-includes.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
+import { capturedTabsFindings } from './captured-tabs.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
-import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
+import { whileServed } from './studio.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -546,32 +547,12 @@ function readPrevious(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
 }
 
-const answers = async (url) => {
-  try { await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }); return true; } catch { return false; }
-};
-
-// The import's server does not outlive a runner restart, and a caller of
-// checkImport other than evaluate.mjs (the tools gate re-evaluating a served
-// pass) does not start it. Every check that reads the site over HTTP would
-// then record a measurement gap. Start a Studio site that does not answer at
-// its URL, or whose server lost its files (restartBrokenSite), and stop it again
-// once measured; any other running server is left as is.
-// evaluate.mjs starts and stops the site itself and passes { serve: false }:
-// a second start would only wait out a URL that does not answer.
-async function serveSite(args) {
-  if (!fs.existsSync(path.join(args.site, 'wp-config.php'))) return false;
-  if (await answers(args['wp-url'])) {
-    if (!await restartBrokenSite(args['wp-url'], args.site, args['wp-cli'])) return false;
-  } else if (startSite(args.site, args['wp-cli']).status !== 0) return false;
-  for (let tries = 0; tries < 30 && !(await answers(args['wp-url'])); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
-  return true;
-}
-
+// `serve`: start a site that does not answer (whileServed); 'required' also
+// refuses to measure one that still serves nothing; false leaves that to the caller.
 export async function checkImport(args, { serve = true, clientEntry, freezeReference = false } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   const url = canonicalSiteUrl(args.url);
   if (!url) throw new Error('evaluate_argument_invalid: --url');
-  const started = serve && await serveSite(args);
   const getClient = (pkg) => {
     if (!clientEntry) {
       const prefix = fs.mkdtempSync(path.join(path.resolve(args.out), 'capture-client-'));
@@ -579,7 +560,8 @@ export async function checkImport(args, { serve = true, clientEntry, freezeRefer
     }
     return clientEntry;
   };
-  try { return await measureImport({ ...args, url }, getClient, freezeReference); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+  const measure = () => measureImport({ ...args, url }, getClient, freezeReference);
+  return serve ? whileServed(args, measure, { required: serve === 'required' }) : measure();
 }
 
 async function measureImport(args, getClient, freezeReference) {
@@ -745,9 +727,10 @@ async function measureImport(args, getClient, freezeReference) {
   // Read by a scope resolver and by later evaluations of the whole result;
   // a scope of named checks has neither.
   const servedDigests = runs() ? await routeDigests(args['wp-url'], routes, importedRoutes) : null;
+  const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
+  const routeForUrl = (url) => byUrl.get(sourceKey(url));
   if (resolveScope) {
-    const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
-    scope = await resolveScope({ digests: servedDigests, routes, templateReport, routeForUrl: (url) => byUrl.get(sourceKey(url)) });
+    scope = await resolveScope({ digests: servedDigests, routes, templateReport, routeForUrl });
     routes = allRoutes.filter((route) => scopedCell(route, route));
     const entries = deferred;
     deferred = null;
@@ -793,7 +776,7 @@ async function measureImport(args, getClient, freezeReference) {
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow')) installChromium();
+  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -934,7 +917,15 @@ async function measureImport(args, getClient, freezeReference) {
     if (finding) report(finding);
     purchase = flow;
   }, { browser: true });
-  timings.purchase_flow = Date.now() - mark;
+  timings.purchase_flow = Date.now() - mark; mark = Date.now();
+  // Captured tabs (captured-tabs.mjs): compare sees each page only at rest,
+  // so the tabs the capture recorded are clicked here.
+  await runCheck({ stage: 'materialization', check: 'tabs_do_not_switch', subject: 'captured_tabs' }, 'captured_tabs', async (report, cover) => {
+    const tabs = await capturedTabsFindings({ wpUrl: args['wp-url'], captureRoot, receipt, routes, routeForUrl, importedRoutes });
+    for (const finding of tabs.findings) report(finding);
+    if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured' });
+  }, { browser: true });
+  timings.captured_tabs = Date.now() - mark;
   for (const retry of retries) await retry();
 
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
