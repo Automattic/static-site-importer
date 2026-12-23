@@ -720,16 +720,18 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * Header and footer landmark blocks (`tagName` header/footer) a page
 	 * carries outside sectioning content and `main`. A header that holds the
 	 * page title and no site navigation or identity introduces the page (a
-	 * hero), so it is content, not the site shell. A landmark whose text
+	 * hero), so it is content, not the site shell. So is a header after the
+	 * page title that heads a later section. A landmark whose text
 	 * matches one the capture saw unrendered at rest is skipped with its
 	 * subtree and recorded in `$skipped`.
 	 *
 	 * @param array<int,array<string,mixed>>     $blocks     Parsed blocks.
 	 * @param array<string,array<string,true>>   $unrendered Unrendered landmark fingerprints by area.
 	 * @param array<string,true>                 $skipped    Areas of skipped landmarks.
+	 * @param bool                               $titled     Whether a level-1 heading precedes the blocks.
 	 * @return list<string>
 	 */
-	private static function shell_landmarks( array $blocks, array $unrendered = array(), array &$skipped = array() ): array {
+	private static function shell_landmarks( array $blocks, array $unrendered = array(), array &$skipped = array(), bool $titled = false ): array {
 		$areas = array();
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
@@ -740,31 +742,50 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				$skipped[ $tag ] = true;
 				continue;
 			}
-			if ( 'footer' === $tag || ( 'header' === $tag && ! self::introduces_page( $block['innerBlocks'] ?? array() ) ) ) {
+			if ( 'footer' === $tag || ( 'header' === $tag && ! self::introduces_content( $block['innerBlocks'] ?? array(), $titled ) ) ) {
 				$areas[ $tag ] = true;
 			}
 			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main', 'nav' ), true ) ) {
-				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array(), $unrendered, $skipped ), true );
+				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array(), $unrendered, $skipped, $titled ), true );
 			}
+			$titled = $titled || self::holds_heading( array( $block ), true );
 		}
 		return array_keys( $areas );
 	}
 
 	/**
-	 * Whether a header's blocks hold the page title (a level-1 heading) and
-	 * no site navigation or identity block.
+	 * Whether a header introduces page content: it holds the page title (a
+	 * level-1 heading) or, after that title, the heading of a later section,
+	 * and no site navigation or identity block. A site header comes before the
+	 * page title, so a later one that links to the site root still counts as
+	 * a leftover copy.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks Parsed header inner blocks.
+	 * @param bool                           $titled Whether the page title precedes the header.
 	 */
-	private static function introduces_page( array $blocks ): bool {
-		$title = false;
+	private static function introduces_content( array $blocks, bool $titled ): bool {
 		foreach ( self::flatten( $blocks ) as $block ) {
 			if ( in_array( $block['blockName'], array( 'core/navigation', 'core/page-list', 'core/home-link', 'core/site-logo', 'core/site-title' ), true ) || 'nav' === ( $block['attrs']['tagName'] ?? '' ) ) {
 				return false;
 			}
-			$title = $title || ( 'core/heading' === $block['blockName'] && 1 === ( $block['attrs']['level'] ?? 2 ) );
 		}
-		return $title;
+		return self::holds_heading( $blocks, true )
+			|| ( $titled && self::holds_heading( $blocks ) && ! preg_match( '~\shref=["\'](?:https?://[^/"\']+)?/?["\']~i', self::block_html( $blocks ) ) );
+	}
+
+	/**
+	 * Whether the blocks hold a heading, or a level-1 heading when `$title`.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @param bool                           $title  Look for a page title only.
+	 */
+	private static function holds_heading( array $blocks, bool $title = false ): bool {
+		foreach ( self::flatten( $blocks ) as $block ) {
+			if ( 'core/heading' === $block['blockName'] && ( ! $title || 1 === ( $block['attrs']['level'] ?? 2 ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Text fingerprint of parsed blocks as they save, matching the capture's. */

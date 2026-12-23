@@ -6,15 +6,16 @@ require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-$result      = ( new ArtifactCompiler() )->compile( array(
-	'entrypoint' => 'index.html',
-	'files'      => array( 'index.html' => file_get_contents( __DIR__ . '/fixtures/native-select-form.html' ) ),
-) )->toArray();
-$plan        = $result['source_reports']['wordpress_site_plan'];
-$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
-$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
-$row         = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
-$overlay     = $row['provider_layout_overlay_css']['css'];
+$fixture = (string) file_get_contents( __DIR__ . '/fixtures/native-select-form.html' );
+$seed    = static function ( string $html ): array {
+	$result      = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
+	$plan        = $result['source_reports']['wordpress_site_plan'];
+	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+	$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+	return array( $validated, Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0] );
+};
+list( $validated, $row ) = $seed( $fixture );
+$overlay                 = $row['provider_layout_overlay_css']['css'];
 $checks      = array(
 	'fixture maps' => 'mapped' === $row['status'] && empty( $validated['errors'] ),
 	'overlay restores native appearance' => (bool) preg_match( '/\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+ select\{[^}]*appearance:auto!important/', $overlay ),
@@ -22,6 +23,23 @@ $checks      = array(
 	'one scoped provider chevron reset' => 1 === preg_match_all( '/\.(ssi-form-[a-z][a-z0-9-]*--[0-9]+)\.\1 \.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+ \.jetpack-field-dropdown__icon\{display:none\}/', $overlay ),
 	'overlay validates' => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $row['provider_layout_overlay_css'] ),
 );
+// A select that hides its native arrow and paints its own keeps it, however
+// the source encodes the SVG. An SVG that can run script is never painted.
+$arrow = '<svg xmlns="http://www.w3.org/2000/svg" height="6" width="10"><path fill="rgba(0,0,0,.24)" d="M0 0h10L5 6z"/></svg>';
+$cases = array(
+	'base64 arrow'  => array( 'url(data:image/svg+xml;base64,' . base64_encode( $arrow ) . ')', true ),
+	'encoded arrow' => array( 'url("data:image/svg+xml;charset=utf-8,' . rawurlencode( $arrow ) . '")', true ),
+	'plain arrow'   => array( "url('data:image/svg+xml," . str_replace( '#', '%23', $arrow ) . "')", true ),
+	'script arrow'  => array( 'url(data:image/svg+xml;base64,' . base64_encode( str_replace( '<path', '<script>alert(1)</script><path', $arrow ) ) . ')', false ),
+);
+foreach ( $cases as $name => list( $image, $painted ) ) {
+	$styled  = str_replace( 'appearance:auto;', 'appearance:none; background-image:' . $image . '; background-repeat:no-repeat;', $fixture );
+	$styled  = $seed( $styled )[1]['provider_layout_overlay_css'];
+	$matched = str_contains( $styled['css'], 'background-image:url("data:image/svg+xml,' . rawurlencode( $arrow ) . '")!important' );
+
+	$checks[ $name . ( $painted ? ' is painted' : ' is left out' ) ] = $painted ? $matched : ! str_contains( $styled['css'], 'url(' );
+	$checks[ $name . ' overlay validates' ] = null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $styled );
+}
 if ( in_array( '--json', $argv, true ) ) {
 	echo json_encode( array( 'overlay' => $overlay, 'markup' => $row['block_markup'] ) );
 	exit;

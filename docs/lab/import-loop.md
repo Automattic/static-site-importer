@@ -112,6 +112,13 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 | `blocks-engine` | Conversion: the php-transformer's blocks, theme projection, editability and the WordPress site plan. |
 | `static-site-importer` | WordPress materialization: intake, pages, theme files, navigation, media, providers and the import report. |
 
+A repository's `verify` entry lists the ordinary gates of its product Cooks.
+Without one, Homeboy infers the repository's whole test suite. Data Liberation's
+starts a browser in many tests, and on a loaded runner some of them fail on trunk
+too, so its Cooks type-check the build and run the test files the change touches.
+Its CI runs the whole suite on the pull request, and nothing merges before that
+is green.
+
 A repository's `contracts` entry names a script under `lab/import-loop/` for
 the checks its CI runs that the repository's verify does not. Every Cook gate on
 that repository runs it from the candidate's root before acceptance, and a
@@ -1261,6 +1268,12 @@ WordPress version than the pass's (a rebaseline). A site that cannot
 be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
+A site listed there because the recording's own setup failed (the capture client
+or its browser could not be installed, or the run died before reporting the site)
+is recorded again on the next run; one listed for any other reason is not.
+Sites without a baseline are not replayed, and a `success` or `failure` status names them:
+`no regression on 1 of 4 corpus sites; not measured: bizcasual, bolt-lumen, sdnunca`
+(`+N more` when the names do not fit GitHub's 140 characters).
 A head replay that still meets a baseline on another version gets an `error`
 status naming the rebaseline, never a regression. A head
 replay that finds baselines counted with another PHP build, or with no
@@ -1414,8 +1427,9 @@ Quality checks hold the import to what developer-built block themes do
 (`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
 content block and a nesting depth of 10, and at most 10% of the site's block
 style values may be literal rather than theme presets (CSS-wide keywords such
-as `inherit` count as neither; the scorecard's `design_tokens` check measures
-an import's share). Each threshold sits just past the maximum
+as `inherit` count as neither, and a `settings.custom.color` tint counts as a
+preset only when theme.json computes it from a palette color; the scorecard's
+`design_tokens` check measures an import's share). Each threshold sits just past the maximum
 `calibrate.mjs` measures across Twenty Twenty-Five, Twenty Twenty-Four, Ollie
 and Frost; rerun it with more themes or `--site <imported WordPress>` to see an
 import against them. Each route may load up to the larger of 90 KB or its

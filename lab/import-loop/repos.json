@@ -42,6 +42,9 @@
         "."
       ]
     },
+    "verify": [
+      "npx tsc -p tsconfig.build.json --noEmit && git diff --name-only --diff-filter=d __HOMEBOY_COOK_BASE_SHA__ -- '*.test.ts' | xargs -r npx vitest run --passWithNoTests"
+    ],
     "stage": "capture"
   }
 }

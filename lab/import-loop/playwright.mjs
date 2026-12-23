@@ -33,12 +33,17 @@ export function installClient(pkg, prefix, env = process.env) {
   if (env.HOME) installEnv.npm_config_cache ??= path.join(env.HOME, '.npm');
   // Use npm's normal package resolution and integrity verification for the
   // exact receipt spec, and keep debug logs outside the disposable HOME.
-  const run = spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', pkg], {
+  const install = () => spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', pkg], {
     env: installEnv, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 16 << 20,
   });
+  // One failed download would leave the whole site unmeasured; try again once.
+  const runs = [install()];
+  if (runs[0].status !== 0) runs.push(install());
+  const run = runs.at(-1);
   fs.rmSync(installEnv.HOME, { recursive: true, force: true });
-  fs.writeFileSync(log, `${run.stdout || ''}\n${run.stderr || ''}`);
-  if (run.status !== 0) throw new Error(`capture_client_install_failed: ${pkg} (${log}): ${run.error?.message || (run.stderr || run.stdout || `exit ${run.status}`).trim().slice(-500)}`);
+  fs.writeFileSync(log, runs.map((r) => `${r.stdout || ''}\n${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`).join('\n--- retry ---\n'));
+  // The cause comes first: a commit status keeps only 140 characters.
+  if (run.status !== 0) throw new Error(`capture_client_install_failed: ${run.error?.message || (run.stderr || run.stdout || `exit ${run.status}`).trim().slice(-500)}: ${pkg} (${log})`);
   const entry = path.join(prefix, 'node_modules', '.bin', executable);
   if (!fs.existsSync(entry)) throw new Error(`capture_client_missing_entry: ${entry} (${log})`);
   return entry;

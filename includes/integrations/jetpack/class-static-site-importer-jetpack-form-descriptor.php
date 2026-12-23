@@ -140,8 +140,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * @param array<int,string> $row_carried_label_margins Label margin properties the rebuilt source row already supplies.
 	 * @param string            $caption_display           How a wrapping source label's text sits beside its control: `inline`, `inline-block` or `block`.
 	 * @param string            $source_tag                Tag of the source control: a link that submits has no browser button look to restore.
+	 * @param string            $link_margin_block         Block margins of the rendered submit link: negative where the source link's padding added no height.
 	 */
-	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline', string $source_tag = '' ): array {
+	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline', string $source_tag = '', string $link_margin_block = '0' ): array {
 		$control_class      = isset( $roles['control'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) : '';
 		$label_class        = isset( $roles['label'] ) || isset( $roles['required_marker'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' ) : '';
 		$phone_destinations = array();
@@ -329,13 +330,15 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					// the block axis only: an authored inline margin (a newsletter
 					// row's `margin-left: 10px` between the email field and its
 					// submit) is the row's own spacing, which nothing else carries.
+					// An inline source link's vertical padding added no height to its
+					// line; the margin then takes that padding back out of the row.
 					$destinations[] = array(
 						'part'       => 'submit_link_margin_reset',
 						'role'       => 'control',
 						'selector'   => '.' . $scope . ' .' . $control_class . ' > .wp-block-button__link',
 						'properties' => array(),
 						'resets'     => array(
-							'margin-block' => '0',
+							'margin-block' => $link_margin_block,
 						),
 						'priority'   => 'important',
 					);
