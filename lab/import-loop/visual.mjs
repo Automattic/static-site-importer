@@ -53,6 +53,19 @@ function unfrozenProfiles(reference, diagnostics, pending, route, width, url) {
     return { profile, capture_reason: why?.reason ?? null };
   });
 }
+// The views (profile and state) the reference declares at one route and width:
+// its scope cells and its entries. A scope cell names only a source URL, whose
+// path is not the route when the source lives under a subdirectory, so its
+// entries map it. Null when the reference does not say: a declaration names no
+// profile or state, or compare scored a view that is not declared.
+function declaredViews(reference, scores, route, width, url) {
+  const entries = (reference?.entries || []).filter(e => e?.route);
+  const routes = new Map(entries.filter(e => e.sourceUrl).map(e => [e.sourceUrl, e.route]));
+  const scoped = (reference?.scope?.cells || []).filter(c => c?.sourceUrl).map(c => ({ ...c, route: routes.get(c.sourceUrl) ?? c.sourceUrl }));
+  const views = [...entries, ...scoped].filter(c => c.viewport === width && frozenKey(c.route, url) === frozenKey(route, url)).map(({ profile, state }) => ({ profile, state }));
+  if (!views.length || views.some(v => !v.profile || !v.state) || scores.some(s => !views.some(v => v.profile === s.profile && v.state === s.state))) return null;
+  return [...new Map(views.map(v => [`${v.profile}/${v.state}`, v])).values()];
+}
 export function visualCells(capture, routes, parity, url) {
   // A capture without a frozen reference (deferred and never frozen) measured
   // no cell: each stays a blocker cell marked reference_missing.
@@ -75,6 +88,8 @@ export function visualCells(capture, routes, parity, url) {
     // capture held the page but froze no observation of it) gives compare
     // nothing to score: the cell records that structural reason.
     if (frozen && !scores.length && !pending.length && !frozen.has(`${frozenKey(route, url)}@${width}`)) cell.reference_unscoped = true;
+    const declared = declaredViews(reference, scores, route, width, url);
+    if (declared) cell.declared_views = declared;
     const unfrozen = unfrozenProfiles(reference, diagnostics, pending, route, width, url);
     if (unfrozen.length) cell.unfrozen_profiles = unfrozen;
     if (sampled && !sampled.has(route) && !scores.length && !pending.length) unsampled.push(cell);

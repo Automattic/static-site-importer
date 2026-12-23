@@ -187,6 +187,8 @@ The gate uses the same `check-scope` path as the bisect probe and the tools gate
 
 First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. On the same host, Cook materializes a fresh base only when that confirmation is needed. A regression has to reproduce in the pair to count. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
 
+A candidate's capture client can freeze fewer reference views (device document × width) than the base capture holds. Acceptance compares the views both hold and lists the others as `visual_dropped`; they are neither regressions nor a reason to retry. A view is dropped only when the candidate's cell is verified, its reference does not declare that profile and state there (`declared_views` in the evaluation's `visual` cells), and the profile is still scored on that route at another width. A profile gone from the route, and a declared view without a score, stay regressions. The finding under repair is `own_unmeasured`, never fixed, when only a dropped view showed it or its evidence does not say which view did. Evaluations retained from before `declared_views` still work as a base, where only the scores are read; as the later import, their missing scores stay regressions.
+
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
 ### Bounded performance replays

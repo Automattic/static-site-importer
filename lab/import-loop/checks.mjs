@@ -10,7 +10,7 @@ import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
 import { authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
-import { compareImports, excess, measurementOf, parityFailureClass, progressSummary } from './progress.mjs';
+import { compareImports, excess, measurementOf, parityClassReports, progressSummary } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
 import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
@@ -200,52 +200,16 @@ const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
-// Pixel-level failures measure where the copy's pixels drift from the source,
-// not which element is wrong: one upstream defect shifts everything below it
-// and fails every region and text run it pushes. A cell's pixel-level classes
-// are one finding, keyed by the first diverging region (the earliest y where
-// source and copy differ), with each class's failures kept as evidence
-// (a page whose early shift moves every later region, #3607).
-// Element-identifying classes stay separate.
-const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
-const divergenceY = (failure) => {
-  const text = String(failure);
-  const region = text.match(/^pixel region \d+,(\d+)/);
-  if (region) return Number(region[1]);
-  const height = text.match(/^page height (\d+)px !== source (\d+)px/);
-  if (height) return Math.min(Number(height[1]), Number(height[2]));
-  const runs = [...text.matchAll(/(?:source|copy) \(-?\d+(?:\.\d+)?,(-?\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]));
-  return runs.length ? Math.min(...runs) : Infinity;
-};
-const divergenceReport = (classes) => {
-  const failures = classes.flatMap((c) => c.failures);
-  const first = classes.flatMap((c) => c.failures.map((failure) => ({ y: divergenceY(failure), subject: c.subject, failure })))
-    .reduce((best, f) => (f.y < best.y ? f : best));
-  const key = first.subject.startsWith('pixel_region:') ? first.subject.slice('pixel_region:'.length) : first.subject;
-  return {
-    owner_repo: classes[0].owner_repo, subject: `first_divergence:${key}`,
-    evidence: { count: failures.length, failures, first_divergence: { ...first, y: Number.isFinite(first.y) ? first.y : null }, regions: Object.fromEntries(classes.map((c) => [c.subject, c.failures])) },
-  };
-};
-
 // One per-class report per cell: deduplicated failure strings are the count,
 // so a fix that clears some instances moves the finding before the class is
 // fully gone. A cell with failures but no measured state keeps its classes; a
 // cell that failed without any failure string (pending or missing evidence)
 // stays one unverified finding.
 export const parityCellReports = (cell) => {
-  const classes = new Map();
-  for (const score of cell.scores) {
-    for (const failure of score.failures || []) {
-      const cls = parityFailureClass(failure);
-      const entry = classes.get(cls.subject) || { ...cls, failures: [] };
-      if (!entry.failures.includes(failure)) entry.failures.push(failure);
-      classes.set(cls.subject, entry);
-    }
-  }
+  const reports = parityClassReports(cell.scores);
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
-  if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
+  if (!reports.length && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
   // Compare visits the permalink where only that serves the page
   // (candidate-routes.mjs). A remaining 404 (including an intermittent
   // response on a loaded server) proves no parity and does not prove a page
@@ -277,22 +241,17 @@ export const parityCellReports = (cell) => {
     evidence: { route: cell.route, profiles: [...new Set((cell.pending || []).filter((p) => SOURCE_UNREADY.test(String(p.reason || ''))).map((p) => p.profile ?? null))], reasons: unreadyReasons },
   } : null;
   const source = [unfrozen, unobserved, unready].filter(Boolean);
-  if (!classes.size && source.length) return source;
+  if (!reports.length && source.length) return source;
   // A cell the frozen reference never froze (the capture held the route but
   // its reference scope has no cell for it at this width) is a measurement:
   // compare had no source observation to score the import against. That is
   // the capture's finding, owned by the compare client and counted under
   // visual_parity's measurement (a blog whose reference lists posts it never
   // froze, #3536).
-  if (!classes.size && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
+  if (!reports.length && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
     return [{ stage: 'capture', check: 'capture_reference_unscoped', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'reference_unscoped', evidence: { route: cell.route, width: cell.width } }];
   }
-  if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
-  const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
-  const reports = [...classes.values()].flatMap((c) => {
-    if (!PIXEL_LEVEL.test(c.subject)) return [{ owner_repo: c.owner_repo, subject: c.subject, evidence: { count: c.failures.length, failures: c.failures } }];
-    return c === pixel[0] ? [divergenceReport(pixel)] : [];
-  });
+  if (!reports.length && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
   // A cell where one profile scored (with failures) and another is still
   // pending keeps its classes. A pending profile whose source side compare
   // could not prove carries that structural reason; only pending evidence

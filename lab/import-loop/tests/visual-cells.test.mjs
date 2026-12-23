@@ -34,3 +34,21 @@ test('visual parity accounts for every width named by a grouped compare diagnost
   assert.deepEqual(partial.scores, [score]);
   assert.deepEqual(parityCellReports(partial).map(report => report.subject), ['title', 'source_unready']);
 });
+
+test('a cell records the views its reference declares, and nothing when the reference does not say', (t) => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'visual-cells-'));
+  t.after(() => fs.rmSync(capture, { recursive: true, force: true }));
+  // A source served under a subdirectory: scope cells name its URL, entries its route.
+  const url = 'https://example.test/shop';
+  const view = (profile, viewport, make) => ({ profile, viewport, state: 'baseline', ...make });
+  const declared = (reference, scored) => {
+    fs.writeFileSync(path.join(capture, 'fidelity-reference.json'), JSON.stringify(reference));
+    return visualCells(capture, ['/about/'], { scores: scored.map((s) => ({ route: '/about/', failures: [], pass: true, ...s })) }, url).cells.map((cell) => cell.declared_views?.map((v) => v.profile) ?? null);
+  };
+  const sourceUrl = `${url}/about`;
+  const entry = (profile, viewport) => view(profile, viewport, { route: '/about/', sourceUrl });
+  const reference = { scope: { cells: [view('desktop', 390, { sourceUrl }), view('mobile', 390, { sourceUrl }), view('desktop', 1440, { sourceUrl })] }, entries: [entry('desktop', 390), entry('desktop', 1440)] };
+  assert.deepEqual(declared(reference, [view('desktop', 390), view('desktop', 1440)]), [['desktop', 'mobile'], null, ['desktop']]);
+  assert.deepEqual(declared(reference, [view('tablet', 390)])[0], null, 'a scored view the reference does not declare');
+  assert.deepEqual(declared({ entries: [{ route: '/about/', viewport: 390 }] }, [view('desktop', 390)])[0], null, 'a reference naming no profile');
+});

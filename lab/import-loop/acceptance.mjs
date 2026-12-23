@@ -1,5 +1,5 @@
 import { routeOf } from './changed-routes.mjs';
-import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings } from './progress.mjs';
+import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
@@ -14,7 +14,8 @@ export const measurementPending = (finding, gaps) => finding.measured !== false 
 
 function scopedEvaluation(evaluation, cells) {
   const findings = evaluation.findings.map((finding) => ({ ...finding, occurrences: finding.occurrences.filter((o) => inScope(cells, o)) }));
-  return { ...evaluation, findings: findings.filter((finding) => finding.occurrences.length), visual: evaluation.visual.filter((cell) =>
+  // A dropped view needs its profile scored at another width, in scope or not.
+  return { ...evaluation, profile_cells: evaluation.profile_cells ?? evaluation.visual, findings: findings.filter((finding) => finding.occurrences.length), visual: evaluation.visual.filter((cell) =>
     cells.some((selected) => routeOf(selected) === cell.route && selected.width === cell.width)) };
 }
 
@@ -90,7 +91,10 @@ export function acceptanceConfirmation(before, after, signature, scope) {
 
 function confirm(result, firstBase, firstAfter, pair) {
   const noise = [], unmeasured = [], regressed = [], warnings = [], visualRegressions = [], visualUnmeasured = [];
-  const { before, after } = pair;
+  const { before } = pair;
+  // The retry measures only the flagged cells; the first pass shows which
+  // profiles the candidate's reference still holds at the other widths.
+  const after = { ...pair.after, profile_cells: [...firstAfter.visual, ...pair.after.visual] };
   // A failed check is not a zero count. Do not clear a flag using evidence
   // from a route or measurement that the retry could not observe.
   const findingEvidence = (state, flag) => {
@@ -158,13 +162,21 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
     ...(initial?.occurrences || []).filter((o) => !retried(o)), ...(retry?.occurrences || []).filter(retried),
   ] }, scope.finding_cells);
   const own = { before: proofCount(ownBefore, pair && findingFor(pair.before, signature)), after: proofCount(ownAfter, pair && findingFor(pair.after, signature)) };
-  const ownUnmeasured = scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
+  const cellsUnmeasured = scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
     || gaps.some((gap) => measurementOf(gap) === ownMeasurement && gap.occurrences.some((o) => inScope([cell], o) && !retried(o))))
     || (['editor', 'theme_checks', 'authoring_parity'].includes(ownMeasurement)
       && !measured.coverage.some(({ check, status }) => check === ownMeasurement && status === 'measured')
       && !confirmation?.noise.some((flag) => flag.kind === 'measurement' && flag.measurement === ownMeasurement && flag.cells.some((cell) => routeOf(cell) == null)));
-  const proof = repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0;
+  // The finding is not fixed where the view it came from is gone: unmeasured,
+  // unless another of its cells still shows it (viewLoss).
+  const ownLosses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => {
+    const now = visualFor(measured, o);
+    return viewLoss(ownBefore, o, visualFor(before, o), now?.verified || !pair ? now : visualFor(pair.after, o));
+  });
+  const ownViewGone = ownLosses.includes('unknown') || (ownLosses.length > 0 && ownLosses.every((loss) => loss === 'lost'));
+  const ownUnmeasured = cellsUnmeasured || ownViewGone;
+  const proof = !ownViewGone && (repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0);
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
   const siteOwn = { before: occurrences(siteBase.findings.find((finding) => finding.signature === signature)), after: occurrences(inherited.findings.find((finding) => finding.signature === signature)) };
