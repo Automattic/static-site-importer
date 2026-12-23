@@ -13,7 +13,7 @@ import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { collateralResult, findingSignature, refusalFeedback } from '../lib.mjs';
-import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
@@ -372,6 +372,47 @@ test('a gap the base has too does not fail a fix to another check or cell', () =
   assert.deepEqual(acceptanceVerdict(state({ findings: [fixed, cellGap], blind: true }), both, both, 'weight', scope).unmeasured_on_base, ['visual_parity:/contact/@1440', 'editor:/contact/@1440']);
 });
 
+test('measuring the cells an unready-source finding reports is its proof, without the base measuring them', () => {
+  const at = [{ route: '/', width: 1440 }];
+  const scope = { cells: [...at, { route: '/about/', width: 1440 }], finding_cells: at };
+  const unready = { signature: 'unready', check: 'capture_source_unready', measurement: 'visual_parity', severity: 'blocker', occurrences: [{ ...at[0], evidence: { profiles: ['desktop'] } }] };
+  const blind = (route) => ({ ...cell(route, 1440), verified: false, scores: [], pending: [{ state: 'baseline', profile: 'desktop', viewport: 1440, reason: 'Error: Source evidence unready: fonts pending' }] });
+  const state = (home, about = cell('/about/', 1440), findings = []) => {
+    const parity = evaluation([home, about]);
+    return { ...parity, findings: [...parity.findings, ...findings] };
+  };
+  const before = state(blind('/'), undefined, [unready]), measured = state(cell('/', 1440)), still = state(blind('/'), undefined, [unready]);
+  const run = (first, pair) => {
+    const flags = acceptanceConfirmation(before, first, 'unready', scope);
+    return { flags, verdict: acceptanceVerdict(before, first, first, 'unready', scope, null, before, pair ? { ...flags, ...pair } : null) };
+  };
+  const fixed = run(measured);
+  assert.deepEqual([fixed.flags.cells, fixed.verdict.pass, fixed.verdict.own], [[], true, { before: 1, after: 0 }]);
+  // A copy that differs there is a difference nobody could see before.
+  assert.equal(run(state(cell('/', 1440, [textFailure]))).verdict.pass, true);
+  // A view the base did score there getting worse is still a regression.
+  const half = { ...blind('/'), scores: [{ state: 'baseline', profile: 'mobile', viewport: 1440, pass: true, failures: [] }] };
+  const both = (failures) => ({ ...cell('/', 1440), scores: [...cell('/', 1440).scores, { ...half.scores[0], pass: !failures.length, failures }] });
+  for (const [failures, pass] of [[[], true], [[textFailure], false]]) {
+    const from = state(half, undefined, [unready]), to = state(both(failures));
+    const flags = acceptanceConfirmation(from, to, 'unready', scope);
+    assert.equal(acceptanceVerdict(from, to, to, 'unready', scope, null, from, flags.cells.length ? { ...flags, before: from, after: to } : null).pass, pass);
+  }
+  // The candidate missing the cell once is retried, and trunk is not needed.
+  const flaky = run(still);
+  assert.deepEqual([flaky.flags.cells, flaky.verdict.pass], [at, false]);
+  assert.equal(trunkConfirmation(before, scope, flaky.flags, measured).skipped, 'all_cleared');
+  assert.equal(run(still, { before: null, after: measured }).verdict.pass, true);
+  assert.equal(run(still, { before: null, after: still }).verdict.pass, false);
+  // Another cell getting worse still fails, and so does a gap in one.
+  const worse = state(cell('/', 1440), cell('/about/', 1440, [textFailure]));
+  assert.equal(run(worse, { before, after: worse }).verdict.pass, false);
+  assert.equal(run(state(cell('/', 1440), blind('/about/'))).verdict.pass, false);
+  // A finding about the copy is not proved by a cell the base never verified.
+  const text = { ...unready, check: 'visual_parity' };
+  assert.equal(acceptanceVerdict(state(blind('/'), undefined, [text]), measured, measured, 'unready', scope, null, before, { ...acceptanceConfirmation(state(blind('/'), undefined, [text]), measured, 'unready', scope), before: state(blind('/')), after: measured }).pass, false);
+});
+
 test('a reference view the candidate no longer declares is dropped, not regressed, and proves nothing', () => {
   // Nine views (three device documents at three widths) become seven: no phone
   // shows its document at 1440px, no tablet its own at 390px.
@@ -422,7 +463,7 @@ test('a reference view the candidate no longer declares is dropped, not regresse
     { label: 'own finding only in a dropped view, despite a green repro', before: state(nine, { 'mobile@1440': [textFailure] }), after: state(seven), signature: own, finding: at(1440), repro: { before: 0, after: 1 }, pass: false, proved: false, unmeasured: true },
     { label: 'own divergence named by a dropped view', before: state(nine, { 'mobile@1440': [region(100, 'core/image')], 'desktop@1440': [region(300, 'core/group')] }), after: state(seven, { 'desktop@1440': [region(300, 'core/group')] }), signature: divergence('core/image'), finding: at(1440), pass: false, proved: false, unmeasured: true },
     { label: 'own finding whose view the evidence does not name', before: state(nine, {}, { findings: [{ ...weight, check: 'visual_parity', occurrences: at(1440) }] }), after: state(seven), finding: at(1440), pass: false, proved: false, unmeasured: true },
-    { label: 'own unready view, dropped rather than scored', before: state(nine, {}, { pending: ['mobile@1440'], findings: [unready(['mobile'])] }), after: state(seven), signature: 'unready', finding: at(1440), pass: false, dropped: ['/@390 tablet'], proved: false, unmeasured: true, retries: ['/@1440'] },
+    { label: 'own unready view, dropped rather than scored', before: state(nine, {}, { pending: ['mobile@1440'], findings: [unready(['mobile'])] }), after: state(seven), signature: 'unready', finding: at(1440), pass: false, dropped: ['/@390 tablet'], proved: false, unmeasured: true },
     { label: 'own finding fixed in a view both hold', before: state(nine, { 'mobile@1440': [textFailure], 'desktop@1440': [textFailure] }), after: state(seven), signature: own, finding: at(1440), pass: true },
     { label: 'own finding fixed at a width that keeps the view', before: state(nine, { 'mobile@1440': [textFailure], 'mobile@390': [textFailure] }), after: state(seven), signature: own, finding: [...at(390), ...at(1440)], pass: true },
   ]) {
