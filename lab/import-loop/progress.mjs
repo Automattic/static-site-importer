@@ -207,6 +207,21 @@ export function viewLoss(finding, o, was, now) {
   return from.some(scored) ? null : 'lost';
 }
 
+// Cells whose source some view of the earlier import could not show
+// (capture_source_unready) and the later one verified, with no view scored in
+// both getting worse. A parity defect first seen there comes from a view nobody
+// could compare before: newly measured, not a regression.
+function revealedCells(before, after) {
+  const unready = new Set(before.findings.filter((f) => f.check === 'capture_source_unready').flatMap((f) => f.occurrences.map((o) => `${o.source_route ?? o.route}@${o.width}`)));
+  const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
+  return new Set((before.visual || []).filter((v) => !v.verified).map((v) => [`${v.route}@${v.width}`, v]).filter(([key, v]) => {
+    const next = current.get(key);
+    return unready.has(key) && next?.verified && v.scores.every((score) => {
+      const n = next.scores.find((s) => sameView(s, score));
+      return n && !visualScoreRegressed(score, n);
+    });
+  }).map(([key]) => key));
+}
 export function compareImports(before, after, signature, cells) {
   const blockers = { removed: [], regressed: [], unchanged: [], newly_measured: [] };
   const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
@@ -218,7 +233,10 @@ export function compareImports(before, after, signature, cells) {
     .map((cell) => ({ cell, views: droppedViews(cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
   const a = new Map(withoutViews(before.findings, dropped).filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const b = new Map(after.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
-  const wasMeasured = measuredIn(before), nowMeasured = measuredIn(after);
+  const revealed = revealedCells(before, after);
+  const measuredBefore = measuredIn(before), nowMeasured = measuredIn(after);
+  const wasMeasured = (finding, o) => measuredBefore(finding, o) && !(finding.check === 'visual_parity' && finding.measured !== false
+    && revealed.has(`${o.source_route ?? o.route}@${o.width}`) && !a.get(finding.signature)?.occurrences.some((was) => was.width === o.width && (was.source_route ?? was.route) === (o.source_route ?? o.route)));
   for (const key of new Set([...a.keys(), ...b.keys()])) {
     const seenBefore = inMeasured(a.get(key), nowMeasured), seenAfter = inMeasured(b.get(key), wasMeasured);
     const was = occurrences(seenBefore), now = occurrences(seenAfter);

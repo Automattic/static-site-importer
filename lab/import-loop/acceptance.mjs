@@ -42,8 +42,12 @@ function baseGaps(before, signature, scope) {
     measurement: (measurement, cell) => !mine(measurement, cell) && gapsIn(before, [cell], measurement).length > 0,
   };
 }
+// Whether a cell is one this finding reports as having no source evidence. The
+// base cannot verify it from the same capture, however often it is measured
+// again: the candidate verifying it is the fix, not a gap in the comparison.
+const reportsGap = (finding, cell) => finding?.check === 'capture_source_unready' && finding.occurrences.some((o) => o.width != null && keyOf(asCell(o)) === keyOf(cell));
 function findingDelta(before, after, signature, cells) {
-  const restrict = (state) => scopedEvaluation({ ...state, findings: state.findings.filter((f) => f.signature === signature || f.measured === false || f.check === 'capture_reference_drift') }, cells);
+  const restrict = (state) => scopedEvaluation({ ...state, findings: state.findings.filter((f) => f.signature === signature || f.measured === false || ['capture_reference_drift', 'capture_source_unready'].includes(f.check)) }, cells);
   return compareImports(restrict(before), restrict(after)).blockers.regressed.find((f) => f.signature === signature);
 }
 
@@ -102,7 +106,9 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
     const first = visualPair(base, after, cell);
     const key = keyOf(cell);
     if (shared.visual(cell)) return [];
-    if ((!first.before?.verified && before.routes.includes(cell.route)) || !first.after?.verified || result.visual_unmeasured.includes(key)) return [{ cell, first, kind: 'visual_unmeasured' }];
+    const ownGap = !first.before?.verified && reportsGap(findingFor(before, signature), cell);
+    if (ownGap && first.after?.verified && !result.visual_unmeasured.includes(key)) return [];
+    if ((!first.before?.verified && before.routes.includes(cell.route)) || !first.after?.verified || result.visual_unmeasured.includes(key)) return [{ cell, first, kind: 'visual_unmeasured', ...(ownGap ? { own_gap: true } : {}) }];
     if (result.visual_regressions.includes(key)) return [{ cell, first, kind: 'visual_regression' }];
     return [];
   });
@@ -159,7 +165,8 @@ function judgeAgainst(trunk, state, candidate) {
   return (flag) => {
     if (flag.cell) {
       const paired = visualPair(state, candidate, flag.cell), key = keyOf(flag.cell);
-      const outcome = visualGap(paired) || compared.visual_unmeasured.includes(key) ? 'unmeasured' : compared.visual_regressions.includes(key) ? 'regressed' : 'noise';
+      const measuredGap = flag.own_gap && !paired.before?.verified && paired.after?.verified && !driftedIn(state, flag.cell) && !driftedIn(candidate, flag.cell);
+      const outcome = measuredGap ? 'noise' : visualGap(paired) || compared.visual_unmeasured.includes(key) ? 'unmeasured' : compared.visual_regressions.includes(key) ? 'regressed' : 'noise';
       return { trunk, outcome, paired, observed: [] };
     }
     const paired = { before: flagEvidence(state, flag), after: flagEvidence(candidate, flag) };
