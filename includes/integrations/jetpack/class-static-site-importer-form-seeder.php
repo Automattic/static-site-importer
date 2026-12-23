@@ -619,7 +619,7 @@ class Static_Site_Importer_Form_Seeder {
 		if ( 1 !== preg_match( '/^\s*<div(?: id="[^"]*")? class="wp-block-group"(?: id="[^"]*")?>\s*<\/div>\s*$/', implode( '', array_filter( $root['innerContent'], 'is_string' ) ) ) ) {
 			return $root;
 		}
-		$classes = preg_split( '/\s+/', (string) ( $inner['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		$classes = array_filter( explode( ' ', (string) ( $inner['attrs']['className'] ?? '' ) ) );
 		$form    = array();
 		$boxes   = array();
 		foreach ( is_array( $graph['nodes'] ?? null ) ? $graph['nodes'] : array() as $node ) {
@@ -672,8 +672,14 @@ class Static_Site_Importer_Form_Seeder {
 	 */
 	private static function layout_node_facts( array $node, array $graph ): array {
 		$presentation = is_array( $node['presentation'] ?? null ) ? $node['presentation'] : array();
-		$sets         = array( 'layout' => array( $node['layout'] ?? array() ), 'presentation' => array( $presentation['styles'] ?? array() ) );
-		$sources      = array( 'layout' => $node['provenance'] ?? array(), 'presentation' => $presentation['provenance'] ?? array() );
+		$sets         = array(
+			'layout'       => array( $node['layout'] ?? array() ),
+			'presentation' => array( $presentation['styles'] ?? array() ),
+		);
+		$sources      = array(
+			'layout'       => $node['provenance'] ?? array(),
+			'presentation' => $presentation['provenance'] ?? array(),
+		);
 		foreach ( $graph['variants'] ?? array() as $variant ) {
 			if ( ( $variant['node'] ?? null ) === $node['id'] ) {
 				$sets['layout'][]  = $variant['layout_patch'] ?? array();
@@ -690,8 +696,8 @@ class Static_Site_Importer_Form_Seeder {
 				$displays[] = (string) $set['display'];
 			}
 		}
-		$names     = static fn ( array $list ): array => array_values( array_unique( array_merge( array(), ...array_map( 'array_keys', $list ) ) ) );
-		$selectors = static fn ( array $list ): array => array_values( array_filter( array_column( $list, 'selector' ), 'is_string' ) );
+		$names     = static fn ( array $facts ): array => array_map( 'strval', array_values( array_unique( array_merge( array(), ...array_map( 'array_keys', $facts ) ) ) ) );
+		$selectors = static fn ( array $provenance ): array => array_values( array_filter( array_column( $provenance, 'selector' ), 'is_string' ) );
 		return array(
 			'layout'                 => $names( $sets['layout'] ),
 			'presentation'           => $names( $sets['presentation'] ),
