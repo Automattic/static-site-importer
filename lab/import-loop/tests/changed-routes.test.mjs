@@ -3,7 +3,7 @@
 // the base import and once as each candidate, on different ports with fresh
 // nonces and cache-busting tokens on every request.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -12,7 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
-import { findingSignature } from '../lib.mjs';
+import { collateralResult, findingSignature, refusalFeedback } from '../lib.mjs';
 import { acceptanceConfirmation, acceptanceVerdict } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
@@ -87,9 +87,7 @@ test('Cook acceptance scopes shared changes and accepts local proof without a si
   const measuredCell = (route, source, width) => scope.cells.some((c) => c.route === source && (width == null || c.width === width));
   for (const { label, defects, missing, repro, countUnchanged, pass } of [
     { label: 'own cells pass while another route keeps the same finding and count', defects: {}, countUnchanged: true, pass: true },
-    { label: 'own cells still red', defects: { ...about, '/contact/@390': [textFailure] }, pass: false },
     { label: 'reducer proves a fix masked on the import', defects: { ...about, '/contact/@390': [textFailure] }, repro: { before: 0, after: 1 }, pass: true },
-    { label: 'broken reducer is not green', defects: about, repro: { before: 0, after: 2 }, pass: false },
     { label: 'own cell unmeasured despite green repro', defects: about, missing: '/contact/', repro: { before: 0, after: 1 }, pass: false },
     { label: 'sample regresses', defects: { ...about, '/@768': [pixelFailure] }, pass: false },
     { label: 'changed route regresses', defects: { ...about, '/about/@768': [pixelFailure] }, pass: false },
@@ -137,6 +135,84 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
     assert.ok(verdict.noise.every((flag) => flag.first && flag.paired), label);
     assert.equal(verdict.pass, pass, label);
   }
+});
+
+// Runs gates/accept.mjs with recorded measurements in place of the browser
+// checks, and `bash` (the trunk re-import) and `node` (the predicate) logged.
+function runAccept(t, { before, measurements, cells, repro }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
+  const log = file('calls.log', '');
+  file('bin/bash', `#!/bin/sh\necho reimport >> ${log}\necho http://base.test/\n`, 0o755);
+  file('bin/node', `#!/bin/sh\necho predicate >> ${log}\nexit "$(basename "$2")"\n`, 0o755);
+  const checks = `import { appendFileSync } from 'node:fs';
+import { basename } from 'node:path';
+export const WIDTHS = [390];
+const measurements = ${JSON.stringify(measurements)};
+export async function checkImport({ out, 'check-scope': scope }) {
+  const phase = basename(out);
+  appendFileSync(${JSON.stringify(log)}, phase + '\\n');
+  if (typeof scope === 'function') scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
+  return { measuredResult: measurements[phase], result: measurements[phase] };
+}`;
+  const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
+registerHooks({ resolve: (specifier, context, next) => (specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')
+  ? { url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(checks)}`)}, shortCircuit: true } : next(specifier, context)) });`);
+  const out = path.join(dir, 'out');
+  const run = spawnSync(process.execPath, ['--import', stub, new URL('../gates/accept.mjs', import.meta.url).pathname,
+    '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', '{}')), '--url', 'https://example.com/',
+    '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', own, '--cells', JSON.stringify(cells), '--wp-cli', 'false', '--out', out,
+    '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
+    // The stand-in predicate exits with its transformer's name.
+    ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`] : []),
+  ], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
+  assert.ok(fs.existsSync(path.join(out, 'acceptance.json')), run.stderr);
+  return { run, calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
+}
+
+test('acceptance confirms other differences only while its own finding can still be proved', async (t) => {
+  const contact = { route: '/contact/', width: 390 };
+  const controls = (count) => ({ signature: 'controls', check: 'editor_block_controls', measurement: 'editor', severity: 'blocker', occurrences: [{ route: '/', source_route: '/', width: 390, evidence: { count } }] });
+  // `red`: the views showing the own finding. `views`: those declared at 390px;
+  // the reference declares both profiles at another width.
+  const state = ({ red = [], gap = false, side = false, views = ['desktop'] } = {}) => {
+    const at390 = (route, failing) => ({ ...cell(route, 390), declared_views: views.map((profile) => ({ profile, state: 'baseline' })), declared_elsewhere: ['desktop', 'mobile'],
+      scores: views.map((profile) => ({ ...cell(route, 390, failing(profile)).scores[0], profile })) });
+    const visual = [at390('/', (profile) => (side && profile === 'desktop' ? [pixelFailure] : [])), { ...at390('/contact/', (profile) => (red.includes(profile) ? [textFailure] : [])), verified: !gap }];
+    const measured = evaluation(visual, { routes: ['/', '/contact/'], coverage: [{ check: 'editor', status: 'measured' }] });
+    return { ...measured, findings: [...measured.findings, controls(side ? 4 : 2)] };
+  };
+  const paired = ['confirm-before', 'confirm-after'];
+  const confirmed = ['after', 'reimport', ...paired];
+  const red = ['desktop'], both = ['desktop', 'mobile'], drops = ['/', '/contact/'];
+  const clean = { 'confirm-before': state({ red }), 'confirm-after': state() };
+  for (const { label, before = state({ red }), after, pair = clean, repro, calls, pass, regressed = [], visual = [], dropped = [], skipped = false, reason = '' } of [
+    { label: 'own finding still in a measured cell', after: state({ red, side: true }), calls: ['after'], pass: false, skipped: true },
+    { label: 'own finding cleared, differences do not reproduce', after: state({ side: true }), calls: confirmed, pass: true },
+    { label: 'own finding cleared, differences reproduce', after: state({ side: true }), pair: { ...clean, 'confirm-after': state({ side: true }) }, calls: confirmed, pass: false, regressed: ['controls'], visual: ['/@390'] },
+    { label: 'own finding in a cell with a measurement gap', after: state({ red, gap: true }), calls: confirmed, pass: true },
+    { label: 'failed repro', after: state({ side: true }), repro: [0, 2], calls: ['after', 'predicate', 'predicate'], pass: false, skipped: true },
+    { label: 'green repro with the finding still on the import', after: state({ red, side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate', 'reimport', ...paired], pass: true },
+    { label: 'own finding cleared, the only visual difference a dropped view', before: state({ red: both, views: both }), after: state(), calls: ['after'], pass: true, dropped: drops },
+    { label: 'own finding still there beside a dropped view', before: state({ red: both, views: both }), after: state({ red, side: true }), calls: ['after'], pass: false, dropped: drops, skipped: true },
+    { label: 'own finding only in a dropped view, despite a green repro', before: state({ red: ['mobile'], views: both }), after: state({ side: true }), repro: [0, 1], calls: ['after', 'predicate', 'predicate'], pass: false, dropped: drops, skipped: true, reason: 'dropped the reference view that showed the finding' },
+  ]) await t.test(label, (t) => {
+    const outcome = runAccept(t, { before, measurements: { after, ...pair }, cells: [contact], repro });
+    const { run, result } = outcome;
+    assert.deepEqual(outcome.calls, calls);
+    assert.equal(result.pass, pass);
+    const regressions = result.blockers.regressed.filter((f) => f.signature === 'controls').map((f) => f.signature);
+    assert.deepEqual([regressions, result.visual_regressions, result.visual_dropped.map((v) => v.route)], [regressed, visual, dropped]);
+    assert.deepEqual([result.unconfirmed.blockers.map((f) => f.signature).includes('controls'), result.unconfirmed.visual], skipped ? [true, ['/@390']] : [false, []]);
+    // Triage reads a refusal, and tells the next Cook what was confirmed.
+    const { exit, report } = collateralResult(run);
+    assert.equal(exit, pass ? 0 : 1);
+    if (pass) return;
+    const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n');
+    assert.ok(feedback.includes(reason), feedback);
+    assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /clears the defect but restyles/);
+  });
 });
 
 test('a gap the base has too does not fail a fix to another check or cell', () => {
