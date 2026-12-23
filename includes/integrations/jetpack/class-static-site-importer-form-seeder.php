@@ -393,6 +393,9 @@ class Static_Site_Importer_Form_Seeder {
 			$slot_hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $slot['id'] );
 			$root      = Static_Site_Importer_Form_Readable_Substitution::with_control_slot_hook( $root, $slot_hook );
 		}
+		if ( '' === $slot_hook ) {
+			$root = self::without_id_only_root( $root, $state->form['layout_graph'] ?? null );
+		}
 		$form_attrs              = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
 		$form_attrs['className'] = $state->scope;
 		// Jetpack otherwise constructs a legacy Submit button for a buttonless form.
@@ -590,6 +593,112 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		$root['innerHTML'] = implode( '', array_filter( $root['innerContent'], 'is_string' ) );
 		return $root;
+	}
+
+	/**
+	 * The form's one inner group in place of a form group that states nothing
+	 * but the form's id, which the inner group takes: the group would only add
+	 * a level to the editor's tree. The provider gives either group the full
+	 * row, so the inner group keeps its box when it has no size, margin or
+	 * item placement of its own, at any width. A rule that names the id keeps
+	 * the form group, since it could reach the inner group through it.
+	 *
+	 * @param array<string,mixed> $root  Form group ({@see self::form_root_as_group()}).
+	 * @param mixed               $graph Producer layout graph.
+	 * @return array<string,mixed>
+	 */
+	private static function without_id_only_root( array $root, mixed $graph ): array {
+		$inner  = $root['innerBlocks'][0] ?? array();
+		$anchor = $root['attrs']['anchor'] ?? '';
+		if ( ! is_string( $anchor ) || array() !== array_diff_key( $root['attrs'], array( 'anchor' => true ) )
+			|| 1 !== count( $root['innerBlocks'] ) || 'core/group' !== ( $inner['blockName'] ?? '' )
+			|| isset( $inner['attrs']['anchor'] ) || isset( $inner['attrs']['tagName'] ) || isset( $inner['attrs']['style'] ) || ! is_string( $inner['innerContent'][0] ?? null ) ) {
+			return $root;
+		}
+		// The group's markup is its wrapper and nothing else.
+		if ( 1 !== preg_match( '/^\s*<div(?: id="[^"]*")? class="wp-block-group"(?: id="[^"]*")?>\s*<\/div>\s*$/', implode( '', array_filter( $root['innerContent'], 'is_string' ) ) ) ) {
+			return $root;
+		}
+		$classes = preg_split( '/\s+/', (string) ( $inner['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		$form    = array();
+		$boxes   = array();
+		foreach ( is_array( $graph['nodes'] ?? null ) ? $graph['nodes'] : array() as $node ) {
+			$source = $node['source']['classes'] ?? array();
+			if ( 'form' === ( $node['id'] ?? null ) ) {
+				$form[] = $node;
+			} elseif ( 'form' === ( $node['parent'] ?? null ) && array() !== $source && array() === array_diff( $source, $classes ) ) {
+				$boxes[] = $node;
+			}
+		}
+		if ( 1 !== count( $form ) || 1 !== count( $boxes ) ) {
+			return $root;
+		}
+		$form_facts = self::layout_node_facts( $form[0], $graph );
+		$box_facts  = self::layout_node_facts( $boxes[0], $graph );
+		foreach ( array_merge( $form_facts['selectors'], $box_facts['selectors'] ) as $selector ) {
+			if ( '' !== $anchor && str_contains( $selector, $anchor ) ) {
+				return $root;
+			}
+		}
+		// A gap changes nothing on a block box; a rule for every element reaches the inner group itself.
+		if ( array() !== array_diff( $form_facts['layout'], array( 'gap', 'row_gap', 'column_gap' ) ) || array() !== array_diff( $form_facts['presentation_selectors'], array( '*' ) ) ) {
+			return $root;
+		}
+		$own_box = '/^(?:margin|padding|border|width$|height$|(?:min|max)_|flex(?:_(?:grow|shrink|basis))?$|(?:align|justify)_self$|order$|position$|inset|top$|right$|bottom$|left$|float$|clear$|grid_(?:column|row|area)(?:$|_(?:start|end)$))/';
+		if ( array() !== preg_grep( $own_box, array_merge( $box_facts['layout'], $box_facts['presentation'] ) )
+			|| array() !== array_diff( $box_facts['displays'], array( 'block', 'flex', 'grid' ) ) ) {
+			return $root;
+		}
+		if ( '' !== $anchor ) {
+			$tags = new WP_HTML_Tag_Processor( $inner['innerContent'][0] );
+			if ( ! $tags->next_tag() || 'DIV' !== $tags->get_tag() || null !== $tags->get_attribute( 'id' ) ) {
+				return $root;
+			}
+			$tags->set_attribute( 'id', $anchor );
+			$inner['innerContent'][0] = $tags->get_updated_html();
+			$inner['innerHTML']       = implode( '', array_filter( $inner['innerContent'], 'is_string' ) );
+			$inner['attrs']['anchor'] = $anchor;
+		}
+		return $inner;
+	}
+
+	/**
+	 * What a layout node states at any width: its fact names, the displays
+	 * among them, and the selectors they come from.
+	 *
+	 * @param array<string,mixed> $node  Layout node.
+	 * @param array<string,mixed> $graph Producer layout graph.
+	 * @return array{layout:list<string>,presentation:list<string>,displays:list<string>,selectors:list<string>,presentation_selectors:list<string>}
+	 */
+	private static function layout_node_facts( array $node, array $graph ): array {
+		$presentation = is_array( $node['presentation'] ?? null ) ? $node['presentation'] : array();
+		$sets         = array( 'layout' => array( $node['layout'] ?? array() ), 'presentation' => array( $presentation['styles'] ?? array() ) );
+		$sources      = array( 'layout' => $node['provenance'] ?? array(), 'presentation' => $presentation['provenance'] ?? array() );
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $node['id'] ) {
+				$sets['layout'][]  = $variant['layout_patch'] ?? array();
+				$sources['layout'] = array_merge( $sources['layout'], $variant['provenance'] ?? array() );
+			}
+		}
+		foreach ( $presentation['variants'] ?? array() as $variant ) {
+			$sets['presentation'][]  = $variant['styles'] ?? array();
+			$sources['presentation'] = array_merge( $sources['presentation'], $variant['provenance'] ?? array() );
+		}
+		$displays = array();
+		foreach ( array_merge( $sets['layout'], $sets['presentation'] ) as $set ) {
+			if ( isset( $set['display'] ) ) {
+				$displays[] = (string) $set['display'];
+			}
+		}
+		$names     = static fn ( array $list ): array => array_values( array_unique( array_merge( array(), ...array_map( 'array_keys', $list ) ) ) );
+		$selectors = static fn ( array $list ): array => array_values( array_filter( array_column( $list, 'selector' ), 'is_string' ) );
+		return array(
+			'layout'                 => $names( $sets['layout'] ),
+			'presentation'           => $names( $sets['presentation'] ),
+			'displays'               => $displays,
+			'selectors'              => array_merge( $selectors( $sources['layout'] ), $selectors( $sources['presentation'] ) ),
+			'presentation_selectors' => $selectors( $sources['presentation'] ),
+		);
 	}
 
 	/** Normalize the producer form and release the controls the provider will map. */
