@@ -198,6 +198,27 @@ $stacked = Static_Site_Importer_Product_Presentation::capture( array(
 if ( ! str_contains( $stacked['rules']['layout:purchase-row'] ?? '', 'display:block !important;' ) || str_contains( $stacked['rules']['layout:purchase-row'], 'grid-template-columns' ) || 'display:flex !important;margin:0 !important;' !== ( $stacked['rules']['layout:quantity-box'] ?? '' ) || 'margin:0 !important;' !== ( $stacked['rules']['layout:purchase-button'] ?? '' ) || $stacked !== Static_Site_Importer_Product_Presentation::validate_overlay( $stacked ) ) {
 	throw new RuntimeException( 'Stacked purchase controls must keep their own lines: ' . wp_json_encode( $stacked['rules'] ?? null ) );
 }
+// A phone bar's fixed copy of the purchase button names the action but does not style the in-flow button.
+$submit         = static fn( string $text ): array => array( 'tag' => 'button', 'type' => 'submit', 'text' => $text );
+$pinned_capture = static fn( array $positions ): array => Static_Site_Importer_Product_Presentation::capture( array(
+	'controls'           => array( $submit( 'Buy' ), $submit( 'Buy now' ) ),
+	'presentation_graph' => array(
+		'controls' => array(
+			array( 'index' => 0, 'control' => array( 'styles' => array( 'border' => '1px solid #123456', 'color' => '#ffffff' ) + $positions[0] ) ),
+			array( 'index' => 1, 'control' => array( 'styles' => array( 'border' => '3px solid #abcdef', 'color' => '#000000' ) + $positions[1] ) ),
+		),
+	),
+) );
+foreach ( array(
+	'fixed copy'  => array( array( array(), array( 'position' => 'fixed' ) ), '1px solid #123456' ),
+	'only fixed'  => array( array( array( 'position' => 'fixed' ), array( 'position' => 'fixed' ) ), '3px solid #abcdef' ),
+	'both inline' => array( array( array(), array() ), '3px solid #abcdef' ),
+) as $case => list( $positions, $border ) ) {
+	$pinned = $pinned_capture( $positions );
+	if ( ! str_contains( $pinned['rules']['submit'] ?? '', 'border:' . $border ) || 'Buy now' !== ( $pinned['purchase_wording']['submit']['label'] ?? '' ) ) {
+		throw new RuntimeException( 'Purchase button style source, ' . $case . ': ' . wp_json_encode( $pinned ) );
+	}
+}
 // The space the source's wrappers put around stacked controls stays with the native controls.
 $stacked_entity = static fn( array $quantity, array $button, array $variants = array() ): array => array(
 	'controls'           => array(
