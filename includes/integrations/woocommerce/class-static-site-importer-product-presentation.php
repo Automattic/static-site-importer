@@ -15,6 +15,9 @@ final class Static_Site_Importer_Product_Presentation {
 		'submit'          => '.single_add_to_cart_button',
 		'submit-host'     => '.single_add_to_cart_button',
 		'submit-layer'    => '.single_add_to_cart_button::before',
+		'submit-row'      => '.single_add_to_cart_button',
+		'submit-before'   => '.single_add_to_cart_button::before',
+		'submit-after'    => '.single_add_to_cart_button::after',
 		'gallery'         => '.woocommerce-product-gallery',
 		'viewport'        => '.flex-viewport',
 		'image'           => '.woocommerce-product-gallery__image img',
@@ -112,6 +115,9 @@ final class Static_Site_Importer_Product_Presentation {
 						'submit-layer' => $paint,
 					);
 				}
+			}
+			if ( 'submit' === $role && ! $layers ) {
+				$layers = self::icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $index, $styles );
 			}
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
@@ -343,6 +349,85 @@ final class Static_Site_Importer_Product_Presentation {
 	/** Only paint changes under a condition; the base rule owns the layer box. */
 	private static function layer_paint( array $styles ): string {
 		return self::declarations( array_intersect_key( $styles, array_flip( array( 'background', 'background_color', 'background_image', 'background_position', 'background_repeat', 'background_size', 'border_radius' ) ) ) );
+	}
+
+	/**
+	 * Draw the one icon the source shows beside the button's caption. Woo prints
+	 * the caption as text, so the icon is a generated box in a flex row. An icon
+	 * painted only in `currentColor` is a mask, which keeps following the
+	 * button's text color; any other icon is an image with its own colors.
+	 *
+	 * @param array<mixed>         $parts  Presentation graph visual parts.
+	 * @param array<string,string> $button Captured button styles.
+	 * @return array<string,string> Slot => declarations.
+	 */
+	private static function icon_rules( array $parts, int $index, array $button ): array {
+		$parts = array_values( array_filter( $parts, static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $index ) );
+		if ( 1 !== count( $parts ) || 'inline_svg' !== ( $parts[0]['kind'] ?? '' ) || ! is_string( $parts[0]['markup'] ?? null ) ) {
+			return array();
+		}
+		$part   = $parts[0];
+		$markup = trim( $part['markup'] );
+		if ( ! preg_match( '/^<svg\b[^>]*>/i', $markup, $root ) ) {
+			return array();
+		}
+		$styles = is_array( $part['source_css']['styles'] ?? null ) ? $part['source_css']['styles'] : array();
+		$box    = array();
+		foreach ( array( 'width', 'height' ) as $side ) {
+			$size         = self::scaled_length( $styles[ $side ] ?? '' );
+			$intrinsic    = $part['intrinsic_size'][ $side ] ?? null;
+			$box[ $side ] = '' !== $size ? $size : ( is_numeric( $intrinsic ) && $intrinsic > 0 ? (float) $intrinsic . 'px' : '' );
+			if ( '' === $box[ $side ] ) {
+				return array();
+			}
+		}
+		if ( ! preg_match( '/\sxmlns\s*=/i', $root[0] ) ) {
+			$markup = '<svg xmlns="http://www.w3.org/2000/svg"' . substr( $markup, 4 );
+		}
+		preg_match_all( '/\b(?:fill|stroke|stop-color|flood-color)\s*[=:]\s*["\']?\s*([^"\';>]+)/i', $markup, $paints );
+		$paints = array_diff( array_unique( array_map( static fn( string $paint ): string => strtolower( trim( $paint ) ), $paints[1] ) ), array( 'none', 'transparent' ) );
+		$icon   = self::icon_declarations( array( 'currentcolor' ) === array_values( $paints ), $box['width'], $box['height'], rawurlencode( $markup ) );
+		$gap    = self::scaled_length( $button['column_gap'] ?? $button['gap'] ?? '' );
+		$flex   = in_array( $button['display'] ?? '', array( 'flex', 'inline-flex' ), true );
+		$row    = self::icon_row_declarations( $flex ? ( '' !== $gap ? $gap : '0' ) : '.25em', $flex ? (string) ( $button['justify_content'] ?? 'flex-start' ) : 'center' );
+		return '' === $icon ? array() : array(
+			'submit-row' => $row,
+			( 'after' === ( $part['label_side'] ?? '' ) ? 'submit-after' : 'submit-before' ) => $icon,
+		);
+	}
+
+	/** A captured length, with a framework's `calc(<length> * <number>)` scale step worked out. */
+	private static function scaled_length( mixed $value ): string {
+		if ( ! is_string( $value ) || ! preg_match( '/^(?:(\d*\.?\d+)(px|rem|em)|calc\(\s*(\d*\.?\d+)(px|rem|em)\s*\*\s*(\d*\.?\d+)\s*\)|0)$/D', trim( $value ), $match ) ) {
+			return '';
+		}
+		return isset( $match[3] ) ? round( (float) $match[3] * (float) $match[5], 4 ) . $match[4] : ( isset( $match[1] ) ? (float) $match[1] . $match[2] : '0' );
+	}
+
+	/** The icon's box and paint, as one canonical declaration list. */
+	private static function icon_declarations( bool $mask, string $width, string $height, string $image ): string {
+		if ( strlen( $image ) > 32768 || ! preg_match( '/^%3Csvg[A-Za-z0-9._~%-]+$/D', $image ) ) {
+			return '';
+		}
+		$paint = 'url(data:image/svg+xml,' . $image . ') center/contain no-repeat !important;';
+		return 'content:"" !important;display:block !important;flex:none !important;width:' . $width . ' !important;height:' . $height . ' !important;'
+			. ( $mask ? 'background:currentColor !important;-webkit-mask:' . $paint . 'mask:' . $paint : 'background:' . $paint );
+	}
+
+	/** The button lays its icon and caption out in a row. */
+	private static function icon_row_declarations( string $gap, string $justify ): string {
+		$justify = in_array( $justify, array( 'flex-start', 'start', 'center', 'flex-end', 'end', 'space-between', 'space-around', 'space-evenly' ), true ) ? $justify : 'center';
+		return 'display:inline-flex !important;align-items:center !important;justify-content:' . $justify . ' !important;gap:' . $gap . ' !important;';
+	}
+
+	/** Rebuild an icon slot from its own values; null when it is not one this class wrote. */
+	private static function validated_icon( string $slot, string $css ): ?string {
+		if ( 'submit-row' === $slot ) {
+			$valid = preg_match( '/justify-content:([a-z-]+) !important;gap:(0|\d*\.?\d+(?:px|rem|em)) !important;$/D', $css, $row ) ? self::icon_row_declarations( $row[2], $row[1] ) : '';
+		} else {
+			$valid = preg_match( '/;width:(0|\d*\.?\d+(?:px|rem|em)) !important;height:(0|\d*\.?\d+(?:px|rem|em)) !important;background:(currentColor)?.*?url\(data:image\/svg\+xml,([^)]+)\)/', $css, $icon ) ? self::icon_declarations( '' !== $icon[3], $icon[1], $icon[2], $icon[4] ) : '';
+		}
+		return '' !== $valid && $valid === $css ? $css : null;
 	}
 
 	/** The button stacks its caption layer behind its own text. */
@@ -1071,6 +1156,14 @@ final class Static_Site_Importer_Product_Presentation {
 				)
 			) ) ) {
 				return null;
+			}
+			if ( in_array( $slot, array( 'submit-row', 'submit-before', 'submit-after' ), true ) ) {
+				$icon = is_string( $css ) ? self::validated_icon( $slot, $css ) : null;
+				if ( null === $icon ) {
+					return null;
+				}
+				$frames[ $slot ] = $icon;
+				continue;
 			}
 			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
 			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
