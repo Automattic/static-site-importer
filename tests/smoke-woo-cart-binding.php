@@ -170,6 +170,40 @@ foreach (
 }
 $assert( '' === Static_Site_Importer_Woo_Cart_Materializer::binding_block_markup( $cart, array( 'status' => 'skipped' ) ), 'declined-cart-emits-nothing' );
 
+// --- 3a-2. The message's margins collapse with the page around it, as in the source.
+// WooCommerce makes the cart a size container, which keeps them inside.
+$inline_styles = array();
+function wp_style_is( string $handle, string $status = 'enqueued' ): bool {
+	return isset( $GLOBALS['inline_styles'][ $handle ] ) && 'enqueued' === $status;
+}
+function wp_register_style( string $handle ): bool {
+	return '' !== $handle;
+}
+function wp_enqueue_style( string $handle ): void {
+	$GLOBALS['inline_styles'][ $handle ] = '';
+}
+function wp_add_inline_style( string $handle, string $css ): bool {
+	$GLOBALS['inline_styles'][ $handle ] .= $css;
+	return true;
+}
+$block           = static fn( string $name, array $inner = array() ): array => array(
+	'blockName'   => $name,
+	'innerBlocks' => $inner,
+);
+$styles_for_cart = static function ( array $empty ) use ( $block, $assert ): string {
+	$GLOBALS['inline_styles'] = array();
+	$parsed                   = $block( 'woocommerce/cart', array( $block( 'woocommerce/filled-cart-block' ), $block( 'woocommerce/empty-cart-block', $empty ) ) );
+	foreach ( array( 1, 2 ) as $render ) {
+		$assert( '<div></div>' === Static_Site_Importer_Woo_Cart_Materializer::release_empty_message_margins( '<div></div>', $parsed ), 'cart-markup-is-unchanged-' . $render );
+	}
+	return implode( '', $GLOBALS['inline_styles'] );
+};
+$released        = $styles_for_cart( array( $block( 'core/group', array( $block( 'core/heading' ), $block( 'core/paragraph' ) ) ) ) );
+$assert( 1 === substr_count( $released, 'container-type:normal' ), 'empty-message-releases-the-size-container-once', $released );
+$assert( str_contains( $released, ':not(.is-loading)' ) && str_contains( $released, ':not(:has(>.wp-block-woocommerce-filled-cart-block))' ), 'filled-and-loading-carts-keep-the-size-container', $released );
+$assert( '' === $styles_for_cart( array() ), 'cart-without-a-message-keeps-provider-styles' );
+$assert( '' === $styles_for_cart( array( $block( 'core/heading' ), $block( 'woocommerce/product-new' ) ) ), 'woocommerce-own-empty-cart-keeps-provider-styles' );
+
 // --- 3b. A cart drawer in shared site chrome becomes the mini-cart, not a second cart page.
 // Reduced from a Shopify header: the hidden `<cart-drawer>` holds an item list, an
 // estimated total and a checkout button, and the producer moved it into the shared
