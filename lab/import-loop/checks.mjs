@@ -786,7 +786,8 @@ async function measureImport(args, getClient, freezeReference) {
   // A cell whose frozen reference drifted from the exported page compares the
   // import with a page it was not given: its pixel scores measure the capture,
   // which this drift finding owns, not the materializer.
-  const drift = referenceDrift(capture, args.url);
+  const measured = visualCells(capture, routes, parity, args.url);
+  const drift = referenceDrift(capture, args.url).filter(({ route }) => !measured.gated.includes(route));
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
   const unexported = !wholeVisual ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, captureCoverage);
@@ -798,8 +799,8 @@ async function measureImport(args, getClient, freezeReference) {
   // captures). An unsampled route has no reference, so its cells are never
   // measured: each is a blocker, never inferred from the sampled ones. A
   // sampled route without scores fails too.
-  const measured = visualCells(capture, routes, parity, args.url);
   const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
+  if (wholeVisual) for (const route of measured.gated) report({ stage: 'capture', check: 'capture_route_gated', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'members_only', severity: 'advisory', evidence: { route, reason: 'The source shows only its login here, so the page was imported as an owner note and not compared' }, route });
   for (const { route, width } of measured.unsampled) {
     if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
   }
