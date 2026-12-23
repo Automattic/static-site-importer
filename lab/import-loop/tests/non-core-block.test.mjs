@@ -52,3 +52,16 @@ test('a collection filter and the parts inside it are advisory; a part outside o
   const blocker = stray.find((f) => f.check === 'non_core_block');
   assert.deepEqual([blocker.subject, blocker.evidence.count], ['collection-filter-choice', 1]);
 });
+
+test('a carousel a visitor can page is advisory; one that cannot page still blocks', () => {
+  const carousel = (facts) => ({ name: 'ssi-site/authored-carousel', valid: true, depth: 1, parent: -1, ...(facts ? { carousel: facts } : {}) });
+  const paged = [carousel({ slides: 10, visible: 1, operable: true }), carousel({ slides: 11, visible: 3, operable: true })];
+  const found = nonCoreBlockFindings(paged);
+  assert.deepEqual(found.map((f) => [f.check, f.subject, f.evidence.count, severityOf(f.check)]), [['non_core_block_no_core_equivalent', 'authored-carousel', 2, 'advisory']]);
+
+  const inert = { 'one slide': { slides: 1, visible: 1, operable: true }, 'every slide shown': { slides: 3, visible: 4, operable: true }, 'nothing moves it': { slides: 5, visible: 1, operable: false }, 'not recorded': undefined };
+  for (const [name, facts] of Object.entries(inert)) {
+    const blocker = nonCoreBlockFindings([...paged, carousel(facts)]).find((f) => f.check === 'non_core_block');
+    assert.deepEqual([blocker?.subject, blocker?.evidence.count, severityOf(blocker?.check)], ['authored-carousel', 1, 'blocker'], name);
+  }
+});

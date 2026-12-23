@@ -1,6 +1,7 @@
 // What an editor gets: every imported page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
-// className and anchor (and an authored-input's control `inputType`), and
+// className and anchor (and an authored-input's control `inputType` and an
+// authored-carousel's paging facts), and
 // whether the editor validated it, plus the wrapper tags and attribute names a
 // generated block keeps (see shape.mjs). An invalid
 // block shows "This block contains unexpected or invalid content" and cannot
@@ -398,7 +399,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           const { className, anchor, type } = b.attributes || {};
           // An authored-input's control type decides whether core could hold it (checks.mjs).
           const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          // Whether a carousel pages decides whether core blocks could hold its slides (checks.mjs).
+          const { slideCount, itemsPerView, presentation, showArrows, showDots, swipe, autoplayInterval, thumbnails } = b.attributes || {};
+          const carousel = /\/authored-carousel(-[0-9a-f]{64})?$/.test(b.name) ? { carousel: { slides: slideCount, visible: presentation === 'slideshow' ? 1 : itemsPerView, operable: showArrows === true || showDots === true || swipe === true || autoplayInterval > 0 || thumbnails?.length > 0 } } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, ...carousel, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
