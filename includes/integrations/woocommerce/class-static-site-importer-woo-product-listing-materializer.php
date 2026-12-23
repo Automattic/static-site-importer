@@ -153,6 +153,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 * different parents, the listing's own holds the most of its products.
 	 * A listing named after neither (a page-title name, a de-duplicated `-1`
 	 * slug) shows the one most specific category holding all its products.
+	 * WooCommerce's default category is never that one: it holds whatever has
+	 * no category, not what the source listed together.
 	 *
 	 * @param array<string,mixed> $category    Listing category name and slug.
 	 * @param array<int,int>      $product_ids Products on the listing.
@@ -161,22 +163,23 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( empty( $product_ids ) ) {
 			return null;
 		}
-		$terms  = get_terms(
+		$terms   = get_terms(
 			array(
 				'taxonomy'   => 'product_cat',
 				'object_ids' => $product_ids,
 				'hide_empty' => false,
 			)
 		);
-		$best   = null;
-		$share  = 0;
-		$common = array();
+		$default = (int) get_option( 'default_product_cat', 0 );
+		$best    = null;
+		$share   = 0;
+		$common  = array();
 		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
 			$held = 0;
 			foreach ( $product_ids as $id ) {
 				$held += has_term( (int) $term->term_id, 'product_cat', $id ) ? 1 : 0;
 			}
-			if ( count( $product_ids ) === $held ) {
+			if ( count( $product_ids ) === $held && $default !== (int) $term->term_id ) {
 				$common[ (int) $term->term_id ] = $term;
 			}
 			$names = array( $term->name, sanitize_title( $term->name ) );
