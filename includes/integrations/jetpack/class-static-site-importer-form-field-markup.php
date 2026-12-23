@@ -435,6 +435,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$label = isset( $control['label'] ) && is_scalar( $control['label'] ) ? trim( (string) $control['label'] ) : '';
 		if ( '' === $label && in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
 			$label = Static_Site_Importer_Form_Fallback_Contract::control_text( $control );
+			// A select has no caption of its own, so this text is a name the source never renders.
+			if ( 'select' === $lookup ) {
+				$control['label_visible'] = false;
+			}
 		}
 		$description = self::control_description( $control );
 		if ( '' !== $description && strlen( $label ) > strlen( $description ) && str_ends_with( $label, $description ) ) {
