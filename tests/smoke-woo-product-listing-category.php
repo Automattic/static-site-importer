@@ -200,4 +200,33 @@ $assert( 70 === $rows[2]['term_id'] && ! $rows[2]['term_created'], 'Reuses exist
 $rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
 $assert( 'rolled_back' === $rolled['status'] && array( 70 ) === array_keys( $GLOBALS['ssi_category_terms'] ), 'Rollback deletes only created terms.' );
 $assert( $before[11] === $GLOBALS['ssi_category_memberships'][11] && array() === $GLOBALS['ssi_category_memberships'][12], 'Rollback removes new assignments and preserves prior memberships.' );
+
+// A narrower listing whose products all sit in a wider listing's category gets
+// its own category; a further page of the wider listing keeps sharing it.
+$listing_of = static fn( string $name, string $slug, array $products ): array => array(
+	'source_path' => '/' . $slug . '.html',
+	'category'    => array(
+		'name' => $name,
+		'slug' => $slug,
+	),
+	'grid'        => array( 'items' => array_map( static fn( string $product ): array => array( 'product' => $product ), $products ) ) + $grid,
+	'bindings'    => array( array() ),
+);
+$terms_of   = static function ( array $listings ): array {
+	$GLOBALS['ssi_category_terms']       = array( 80 => new WP_Term( 80, 'Supplies', 'supplies' ) );
+	$GLOBALS['ssi_category_memberships'] = array(
+		11 => array( 80 ),
+		12 => array( 80 ),
+	);
+	return array_column( Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => $listings ) )['product_listings'], 'term_id' );
+};
+$wide       = $listing_of( 'Supplies', 'supplies', array( 'first-item', 'second-item' ) );
+$narrow     = $listing_of( 'Gloves', 'gloves', array( 'first-item' ) );
+$assert( array( 80, 81 ) === $terms_of( array( $wide, $narrow ) ), 'A narrower listing does not adopt the wider listing\'s category.' );
+$assert( has_term( 81, 'product_cat', 11 ) && ! has_term( 81, 'product_cat', 12 ), 'The narrower category holds only its own products.' );
+$assert( array( 81, 80 ) === $terms_of( array( $narrow, $wide ) ), 'The narrower listing is recognized before the wider one is mapped.' );
+$assert(
+	array( 80, 80 ) === $terms_of( array( $listing_of( 'Supplies', 'supplies', array( 'first-item' ) ), $listing_of( 'Supplies page two', 'supplies-2', array( 'second-item' ) ) ) ),
+	'A further page of a paginated listing shares its category.'
+);
 echo "Woo product listing category smoke passed.\n";

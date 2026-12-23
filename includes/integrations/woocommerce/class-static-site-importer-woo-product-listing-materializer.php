@@ -117,7 +117,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 				static fn( string $value ): bool => '' !== $value
 			);
 			if ( $available && 'woocommerce_listing_card_unexpressible' !== $reason && ! empty( $listing['category']['name'] ) && ! empty( $listing['category']['slug'] ) ) {
-				$row = array_merge( $row, self::materialize_category( $listing ) );
+				$row = array_merge( $row, self::materialize_category( $listing, $listings ) );
 				if ( isset( $row['error'] ) ) {
 					$status           = 'error';
 					$row['status']    = $status;
@@ -154,10 +154,11 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 * A listing named after neither (a page-title name, a de-duplicated `-1`
 	 * slug) shows the one most specific category holding all its products.
 	 *
-	 * @param array<string,mixed> $category    Listing category name and slug.
-	 * @param array<int,int>      $product_ids Products on the listing.
+	 * @param array<string,mixed>            $category    Listing category name and slug.
+	 * @param array<int,int>                 $product_ids Products on the listing.
+	 * @param array<int,array<string,mixed>> $listings    Every listing in the manifest.
 	 */
-	private static function seeded_category( array $category, array $product_ids ): ?WP_Term {
+	private static function seeded_category( array $category, array $product_ids, array $listings ): ?WP_Term {
 		if ( empty( $product_ids ) ) {
 			return null;
 		}
@@ -179,8 +180,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			if ( count( $product_ids ) === $held ) {
 				$common[ (int) $term->term_id ] = $term;
 			}
-			$names = array( $term->name, sanitize_title( $term->name ) );
-			if ( ( in_array( (string) $category['name'], $names, true ) || in_array( (string) $category['slug'], $names, true ) ) && $held > $share ) {
+			if ( self::names_term( $category, $term ) && $held > $share ) {
 				$best  = $term;
 				$share = $held;
 			}
@@ -192,7 +192,41 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		// categories form a chain; its one leaf is the listing's category.
 		$parents = array_map( static fn( WP_Term $term ): int => (int) $term->parent, $common );
 		$leaves  = array_diff_key( $common, array_flip( $parents ) );
-		return 1 === count( $leaves ) ? reset( $leaves ) : null;
+		$leaf    = 1 === count( $leaves ) ? reset( $leaves ) : null;
+		return $leaf instanceof WP_Term && ! self::belongs_to_wider_listing( $leaf, $product_ids, $listings ) ? $leaf : null;
+	}
+
+	/**
+	 * Whether a listing is named after the term, by name or slug.
+	 *
+	 * @param array<string,mixed> $category Listing category name and slug.
+	 */
+	private static function names_term( array $category, WP_Term $term ): bool {
+		$names = array( $term->name, sanitize_title( $term->name ) );
+		return in_array( (string) ( $category['name'] ?? '' ), $names, true ) || in_array( (string) ( $category['slug'] ?? '' ), $names, true );
+	}
+
+	/**
+	 * Whether the term is the category of a listing that shows all these
+	 * products and more. The narrower listing is then a selection from it, and
+	 * querying the term would fill its page with the wider listing's products.
+	 * Further pages of one paginated listing show other products, so they
+	 * still share its category.
+	 *
+	 * @param array<int,int>                 $product_ids Products on the narrower listing.
+	 * @param array<int,array<string,mixed>> $listings    Every listing in the manifest.
+	 */
+	private static function belongs_to_wider_listing( WP_Term $term, array $product_ids, array $listings ): bool {
+		foreach ( $listings as $listing ) {
+			if ( ! is_array( $listing['grid'] ?? null ) || ! is_array( $listing['category'] ?? null ) || ! self::names_term( $listing['category'], $term ) ) {
+				continue;
+			}
+			$shown = array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) );
+			if ( count( $shown ) > count( $product_ids ) && array() === array_diff( $product_ids, $shown ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Check seeder provenance without loading importer code into the generated runtime. */
@@ -203,14 +237,15 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	/**
 	 * Ensure the listing category and append grid membership, retaining a rollback receipt.
 	 *
-	 * @param array<string,mixed> $listing Prepared listing.
+	 * @param array<string,mixed>            $listing  Prepared listing.
+	 * @param array<int,array<string,mixed>> $listings Every listing in the manifest.
 	 * @return array<string,mixed> Category receipt, including any partial assignments on error.
 	 */
-	private static function materialize_category( array $listing ): array {
+	private static function materialize_category( array $listing, array $listings ): array {
 		$category = $listing['category'];
 		$ids      = is_array( $listing['grid'] ?? null ) ? Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) : array();
 		$ids      = array_filter( $ids, static fn( int $id ): bool => self::owns_product( $id ), ARRAY_FILTER_USE_KEY );
-		$term     = self::seeded_category( $category, array_keys( $ids ) );
+		$term     = self::seeded_category( $category, array_keys( $ids ), $listings );
 		if ( ! $term instanceof WP_Term ) {
 			$term = get_term_by( 'slug', (string) $category['slug'], 'product_cat' );
 		}
