@@ -19,6 +19,7 @@ import { decide, destination, toolsFinding, headPlan, draftClosures, exceptionDi
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
+import { agentGateText, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
@@ -185,6 +186,9 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
   const tools = action.type === 'tools_cook';
   if (action.intermittent && !boundedTarget(item)) item.intermittent = true;
   const repo = repos[item.repo];
+  const agentGate = agentGateText(gateMinutes({
+    pass: path.resolve(args.work).replace(/-triage$/, ''), timings: result.timings_ms, slot: repo?.candidate?.slot, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE,
+  }));
   const prompt = path.join(args.work, `${item.signature}.prompt.md`);
   const target = tools ? null : boundedTarget(item);
   const requirePass = !target && action.gate === 'verify-require-pass';
@@ -289,9 +293,9 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
         ? 'It merges your worktree onto `' + bases[item.repo] + '`, the commit of the Static Site Importer release this pass imported through (a conflict fails it), lays its `' + repo.candidate.paths.join('`, `') + '` over that release, re-imports the capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`), serves it,'
         : 'It merges your worktree onto trunk `' + trunk + '` (a conflict fails it), re-imports the capture through the Static Site Importer release with that transformer, serves it,') + ' and compares it with this pass\'s evaluation of trunk. Cook runs it from your worktree root with the capture, the route pages, the importer zip, and the loop tools as gate inputs (`IMPORT_LOOP_*`), so it is the gate\'s verdict, not a local run, that decides.',
       '- Put every clone, re-import and scratch file under `$TMPDIR`, which is yours for this attempt and removed when it ends. `/tmp` is shared with every other Cook on the runner.',
-      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. Run the scoped acceptance check yourself on your change before you finish: it takes a few minutes, and when Cook\'s run of it fails, the fix waits for a whole new attempt. Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `npm install --prefix "$TMPDIR/studio-cli" wp-studio@' + studioVersion + '` and set the variable to `$TMPDIR/studio-cli`), set `IMPORT_LOOP_OUT` to a scratch directory to keep its findings, and run `bash "$IMPORT_LOOP_GATE"`. It prints `{"pass":…,"own":{"before":…,"after":…}}`. The base findings and `$IMPORT_LOOP_OUT/after` show each occurrence\'s evidence, which reproduce a finding without a reduced page. Cook runs the same gate before publication, and its verdict decides.',
+      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. ' + agentGate.run + ' Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `npm install --prefix "$TMPDIR/studio-cli" wp-studio@' + studioVersion + '` and set the variable to `$TMPDIR/studio-cli`), ' + agentGate.use,
       ...(gate.pixel_evidence ? ['- Provider evidence `pixel-evidence` shows each cell of this finding as the pass measured it: one directory per `<route>@<width>`, with the route\'s exported `source.html` (the page the import was given) and, per profile and state, `source.png` (the frozen reference the import is compared against), `liberated.png` (the import) and `diff.png` (their difference). Extract it like any directory input and look at the regions the cells below name before deciding on a cause.'] : []),
-      '- Declare the review form complete when your change fixes the root cause, your regression test and the tests nearest your change pass, and your own run of the gate prints `"pass":true`; when it does not, read `$IMPORT_LOOP_OUT/after`, fix, and run it again. Run those tests, not the whole repository suite: CI runs it on the pull request and the loop sends any failure back to the next Cook, and every Cook on the runner shares its CPU. Acceptance is the gate\'s verdict: Cook runs it with the pass\'s exact inputs, and confirm re-measures the head before anything merges. A local run creates its Studio site fresh and can differ from the pass, for example by serving a route the pass\'s import answers with 404, so a regression only your local run shows is evidence to report, not a reason to declare the task incomplete.',
+      '- Declare the review form complete when your change fixes the root cause, ' + agentGate.done + ' Run those tests, not the whole repository suite: CI runs it on the pull request and the loop sends any failure back to the next Cook, and every Cook on the runner shares its CPU. Acceptance is the gate\'s verdict: Cook runs it with the pass\'s exact inputs, and confirm re-measures the head before anything merges.' + agentGate.local,
       '- The finding must improve in its recorded cells on a whole candidate re-import: fewer occurrences, or as many with less excess past their limits. That is the gate\'s measure of progress, and a change that meets it is done even when occurrences remain. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.',
       '- No other blocker may appear or grow anywhere on the site, and visual parity must not regress on any route or width.',
       ...(item.site ? [] : ['- The site-wide import plans shared template parts and route styles together, which the reduced page alone does not show: reason about the whole import, not only the reduced page.']),
@@ -323,7 +327,9 @@ function queueCook({ item, finding, pr, comments, health = { failed: [] }, refut
     // An intermittent finding's acceptance is an ordinary gate: since Homeboy
     // 0.561 (#20917) every ordinary gate must pass on the candidate and is not
     // run on the base, which is what `verify-require-pass` used to ask for.
-    repro: requirePass ? [] : [repro ?? acceptance], verify: requirePass ? [acceptance] : [],
+    // Without one, Homeboy infers the repository's whole test suite. Its own CI
+    // decides that before merge, and `verify` names what a Cook runs instead.
+    repro: requirePass ? [] : [repro ?? acceptance], verify: [...(requirePass ? [acceptance] : []), ...(tools ? [] : repo.verify ?? [])],
   });
 }
 

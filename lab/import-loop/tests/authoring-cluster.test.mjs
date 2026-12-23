@@ -36,6 +36,18 @@ test('a tie for the most support passes on either layout', () => {
   assert.equal(compareAuthoringCluster(pair, { ...none, contentLeft: 340, contentWidth: 668 }).pass, true);
 });
 
+// Recorded at 1440 from 15 posts sharing one template: each sets its body text
+// at 280 / 880 above two related-post cards, except one without body text.
+test('siblings that match each other only through different columns are not one layout', () => {
+  const body = [280, 880], cards = [[966.65625, 413.34375], [60, 413.328125]];
+  const post = columns => ({ landmarks: { ...none, title: 1, contentLeft: columns[0][0], contentWidth: columns[0][1], contentColumns: columns } });
+  const posts = [post([body]), post([body, cards[0]]), post([body, cards[1]]), post(cards)];
+  assert.deepEqual(compareAuthoringCluster(posts, post([body]).landmarks), { index: 0, majority: 3, matched: 3, pass: true, differences: [] });
+  assert.equal(compareAuthoringCluster(posts, { ...post([body]).landmarks, title: 0 }).pass, false, 'a missing title fails');
+  assert.equal(compareAuthoringCluster(posts, post([[0, 1440]]).landmarks).pass, false, 'a full-width post fails');
+  assert.equal(compareAuthoringCluster(posts, post([cards[0]]).landmarks).pass, false, 'a post in the width of a card fails');
+});
+
 test('recorded evidence revalidates against every listed sibling', () => {
   const row = (siblings, pass) => ({ cluster: 'page × t//page', sibling: 'http://site.test/0', sibling_template: 't//page', probe_template: 't//authored-page', landmarks: { imported: outlier, new_post: probe }, siblings, pass });
   assert.equal(authoringParityPasses([row(cluster, true)]), true);
@@ -51,6 +63,54 @@ test('templates of one content kind fail as occurrences of one finding', () => {
   ];
   assert.deepEqual(authoringParityFindings(rows, 'http://site.test').map(({ subject, route }) => [subject, route]),
     [['taxonomy:post_tag', '/tag/audit/'], ['taxonomy:post_tag', '/tag/camera/'], ['page', '/contact/']]);
+});
+
+// Recorded at 1440 from an import whose pages use six templates (loop
+// signature e28d1c2fcc9b): two text pages share a column, listing pages show
+// one line in their hero, product pages have no body text, and the pages of
+// the ordinary template each have a layout of their own.
+const at = (left, width, title = 1) => ({ ...none, title, contentLeft: left, contentWidth: width, contentColumns: [[left, width]] });
+const pageRows = (newPost, clusters) => Object.entries(clusters).map(([template, layouts]) => {
+  const siblings = layouts.map((landmarks, i) => ({ sibling: `http://site.test/${template}-${i}/`, landmarks }));
+  const { index, majority, matched, pass, differences } = compareAuthoringCluster(siblings, newPost);
+  return { cluster: `page × t//${template}`, sibling: siblings[index].sibling, sibling_template: `t//${template}`, probe_template: 't//authored-page',
+    landmarks: { imported: siblings[index].landmarks, new_post: newPost }, ...(siblings.length > 1 ? { siblings, matched, majority } : {}), pass, differences };
+});
+const templates = {
+  'page-shared-text': [at(200, 1040), at(200, 1040)], 'page-shared-news': Array(8).fill(at(290, 1090)), 'page-shared-product': Array(10).fill(at(60, 198.6, 0)),
+  'page-careers': [at(60, 1320, 0)], page: [at(225, 990), at(336, 768, 0), { ...none, title: 1, contentLeft: null, contentWidth: null }],
+};
+const failing = rows => authoringParityFindings(rows, 'http://site.test').map(({ route }) => route);
+
+test('a new page that matches one shared page layout need not match pages with a template of their own', () => {
+  const rows = pageRows(at(200, 1040), templates);
+  assert.deepEqual(failing(rows), []);
+  assert.equal(authoringParityPasses(rows), true);
+});
+
+test('a new page that matches no shared page layout fails every cluster', () => {
+  for (const wrong of [at(220, 1000), at(0, 1440), at(200, 1040, 0)]) {
+    const rows = pageRows(wrong, templates);
+    assert.equal(failing(rows).length, 5);
+    assert.equal(authoringParityPasses(rows), false);
+  }
+  assert.equal(failing(pageRows(at(60, 1320, 0), templates)).length, 4, 'one page of its own is not a shared layout');
+});
+
+test('a new page is always compared with a layout the ordinary template shares', () => {
+  const rows = pageRows(at(200, 1040), { ...templates, page: [at(140, 1160), at(140, 1160)] });
+  assert.deepEqual(failing(rows), ['/page-0/']);
+  assert.equal(authoringParityPasses(rows), false);
+});
+
+test('a match excuses only rows of the same content kind and new-page template, and only when its landmarks prove it', () => {
+  const rows = pageRows(at(200, 1040), templates);
+  const [text, news] = rows;
+  assert.equal(failing([text, { ...news, cluster: 'event × t//event-news' }]).length, 1);
+  assert.equal(failing([text, { ...news, probe_template: 't//page-other' }]).length, 1);
+  assert.equal(failing([text, { ...news, cluster: 'taxonomy:category × t//category-news' }]).length, 1);
+  const forged = { ...news, pass: true, matched: 8 };
+  assert.equal(authoringParityPasses([forged, rows[2]]), false);
 });
 
 test('an inline paragraph is not measured as the content column', async () => {

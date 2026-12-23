@@ -98,7 +98,8 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 `findings.json` has `schema: "import-loop/findings/v1"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `non_core_block_no_core_equivalent`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_design_scale`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `non_core_block_no_core_equivalent`, `source_fixed_viewport`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_design_scale`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `source_fixed_viewport` covers a source that declares a fixed-width viewport (`width=1100`), which a phone lays out at that width and scales down. The import keeps core's `width=device-width` viewport and its receipt names the loss (`viewport_metadata_not_core_default`). On those routes, phone cells narrower than the declared width are compared with the source's viewport applied to the import, so `visual_parity` still reports every other difference. The advisory records `served_layout_width` and `served_scroll_width`, measured with the viewport visitors really get: a scroll width above the layout width means the page scrolls sideways on a phone. A page whose loss the receipt does not name, or that does not serve core's viewport, is compared as served.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen). Route-bearing cells include `source_route`, the capture route, even when `route` is a different WordPress permalink. Triage uses `source_route` to find capture documents (falling back to `route` for older results). If a document is missing, triage marks that finding untracked with an unresolved-route reason and continues.
 
 ## 4. Find the owning repository
@@ -110,6 +111,13 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 | `data-liberation-agent` | Capture: which routes, documents, assets, interaction states and evidence exist. |
 | `blocks-engine` | Conversion: the php-transformer's blocks, theme projection, editability and the WordPress site plan. |
 | `static-site-importer` | WordPress materialization: intake, pages, theme files, navigation, media, providers and the import report. |
+
+A repository's `verify` entry lists the ordinary gates of its product Cooks.
+Without one, Homeboy infers the repository's whole test suite. Data Liberation's
+starts a browser in many tests, and on a loaded runner some of them fail on trunk
+too, so its Cooks type-check the build and run the test files the change touches.
+Its CI runs the whole suite on the pull request, and nothing merges before that
+is green.
 
 A repository's `contracts` entry names a script under `lab/import-loop/` for
 the checks its CI runs that the repository's verify does not. Every Cook gate on
@@ -185,7 +193,9 @@ Evaluation and acceptance fetch each route at its imported WordPress permalink, 
 
 The gate uses the same `check-scope` path as the bisect probe and the tools gate. Each entry names `cells` and, optionally, a `check` (a finding's `measurement`, or its `check`) and a `signature`; a probe runs only when an entry selects a check it measures. Acceptance names cells only, so every check runs on them; the bisect probe and the tools gate name the check. The import report's route mapping is read for every scope, because the other probes need it. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
 
-First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. On the same host, Cook materializes a fresh base only when that confirmation is needed. A regression has to reproduce in the pair to count. The pair runs only while the finding itself can still be proved: when the reduced repro fails, or occurrences remain in own cells the pair would not retry, the gate refuses the candidate without it. Differences the first comparison saw are then listed under `unconfirmed` (`blockers`, `visual`), not as regressions. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
+First-pass regressions and measurement gaps trigger one paired `check-scope` run on just the affected routes and widths. On the same host, Cook materializes a fresh base only when that confirmation is needed. A regression has to reproduce in the pair to count. The pair runs only while the finding itself can still be proved: when the reduced repro fails, occurrences remain in own cells the pair would not retry, or the view that showed the finding was dropped (below), the gate refuses the candidate without it. Differences the first comparison saw are then listed under `unconfirmed` (`blockers`, `visual`), not as regressions. The verdict records disappearing flags under `noise` with both observations; unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-before` and `confirm-after`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
+
+A candidate's capture client can freeze fewer reference views (device document × width) than the base capture holds. Acceptance compares the views both hold and lists the others as `visual_dropped`; they are neither regressions nor a reason to retry. A view is dropped only when the candidate's cell is verified, its reference does not declare that profile and state there (`declared_views` in the evaluation's `visual` cells), and that reference still declares the profile on that route at another width (`declared_elsewhere`), whether or not acceptance measured that width. A profile the reference declares at no other width, and a declared view without a score, stay regressions. The finding under repair is `own_unmeasured` (with `own_view_gone`), never fixed, when only a dropped view showed it or its evidence does not say which view did. Evaluations retained from before `declared_views` still work as a base, where only the scores are read; as the later import, their missing scores stay regressions.
 
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
@@ -1258,6 +1268,12 @@ WordPress version than the pass's (a rebaseline). A site that cannot
 be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
+A site listed there because the recording's own setup failed (the capture client
+or its browser could not be installed, or the run died before reporting the site)
+is recorded again on the next run; one listed for any other reason is not.
+Sites without a baseline are not replayed, and a `success` or `failure` status names them:
+`no regression on 1 of 4 corpus sites; not measured: bizcasual, bolt-lumen, sdnunca`
+(`+N more` when the names do not fit GitHub's 140 characters).
 A head replay that still meets a baseline on another version gets an `error`
 status naming the rebaseline, never a regression. A head
 replay that finds baselines counted with another PHP build, or with no
@@ -1411,8 +1427,9 @@ Quality checks hold the import to what developer-built block themes do
 (`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
 content block and a nesting depth of 10, and at most 10% of the site's block
 style values may be literal rather than theme presets (CSS-wide keywords such
-as `inherit` count as neither; the scorecard's `design_tokens` check measures
-an import's share). Each threshold sits just past the maximum
+as `inherit` count as neither, and a `settings.custom.color` tint counts as a
+preset only when theme.json computes it from a palette color; the scorecard's
+`design_tokens` check measures an import's share). Each threshold sits just past the maximum
 `calibrate.mjs` measures across Twenty Twenty-Five, Twenty Twenty-Four, Ollie
 and Frost; rerun it with more themes or `--site <imported WordPress>` to see an
 import against them. Each route may load up to the larger of 90 KB or its

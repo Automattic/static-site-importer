@@ -729,9 +729,12 @@ export const collateralResult = (run) => ({ exit: run.status === 1 && printedVer
 export function refusalFeedback(pr, report) {
   const verdict = printedVerdict(report[0]);
   const head = `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`)`;
+  const unproved = verdict?.own_view_gone ? 'the candidate capture dropped the reference view that showed the finding, so its absence proves nothing'
+    : verdict?.own_repro ? 'the reduced page does not go from failing to passing'
+      : `the finding's own cells count ${verdict?.own?.before} occurrences before and ${verdict?.own?.after} after`;
   return [
     verdict?.own_proved === false
-      ? `${head} does not prove its fix: ${verdict.own_repro ? 'the reduced page does not go from failing to passing' : `the finding's own cells count ${verdict.own?.before} occurrences before and ${verdict.own?.after} after`}. Continue on its branch and fix the finding first. Differences listed under \`unconfirmed\` were seen once and not confirmed, so they are not known regressions:`
+      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and fix the finding first. Differences listed under \`unconfirmed\` were seen once and not confirmed, so they are not known regressions:`
       : `${head} clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
   ];

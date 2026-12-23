@@ -10,7 +10,7 @@ import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
 import { authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
-import { compareImports, excess, measurementOf, parityFailureClass, progressSummary } from './progress.mjs';
+import { compareImports, excess, measurementOf, parityClassReports, progressSummary } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
 import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
@@ -23,13 +23,13 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
-import { servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
+import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent', 'source_fixed_viewport']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -200,52 +200,16 @@ const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
-// Pixel-level failures measure where the copy's pixels drift from the source,
-// not which element is wrong: one upstream defect shifts everything below it
-// and fails every region and text run it pushes. A cell's pixel-level classes
-// are one finding, keyed by the first diverging region (the earliest y where
-// source and copy differ), with each class's failures kept as evidence
-// (a page whose early shift moves every later region, #3607).
-// Element-identifying classes stay separate.
-const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
-const divergenceY = (failure) => {
-  const text = String(failure);
-  const region = text.match(/^pixel region \d+,(\d+)/);
-  if (region) return Number(region[1]);
-  const height = text.match(/^page height (\d+)px !== source (\d+)px/);
-  if (height) return Math.min(Number(height[1]), Number(height[2]));
-  const runs = [...text.matchAll(/(?:source|copy) \(-?\d+(?:\.\d+)?,(-?\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]));
-  return runs.length ? Math.min(...runs) : Infinity;
-};
-const divergenceReport = (classes) => {
-  const failures = classes.flatMap((c) => c.failures);
-  const first = classes.flatMap((c) => c.failures.map((failure) => ({ y: divergenceY(failure), subject: c.subject, failure })))
-    .reduce((best, f) => (f.y < best.y ? f : best));
-  const key = first.subject.startsWith('pixel_region:') ? first.subject.slice('pixel_region:'.length) : first.subject;
-  return {
-    owner_repo: classes[0].owner_repo, subject: `first_divergence:${key}`,
-    evidence: { count: failures.length, failures, first_divergence: { ...first, y: Number.isFinite(first.y) ? first.y : null }, regions: Object.fromEntries(classes.map((c) => [c.subject, c.failures])) },
-  };
-};
-
 // One per-class report per cell: deduplicated failure strings are the count,
 // so a fix that clears some instances moves the finding before the class is
 // fully gone. A cell with failures but no measured state keeps its classes; a
 // cell that failed without any failure string (pending or missing evidence)
 // stays one unverified finding.
 export const parityCellReports = (cell) => {
-  const classes = new Map();
-  for (const score of cell.scores) {
-    for (const failure of score.failures || []) {
-      const cls = parityFailureClass(failure);
-      const entry = classes.get(cls.subject) || { ...cls, failures: [] };
-      if (!entry.failures.includes(failure)) entry.failures.push(failure);
-      classes.set(cls.subject, entry);
-    }
-  }
+  const reports = parityClassReports(cell.scores);
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
-  if (!classes.size && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
+  if (!reports.length && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
   // Compare visits the permalink where only that serves the page
   // (candidate-routes.mjs). A remaining 404 (including an intermittent
   // response on a loaded server) proves no parity and does not prove a page
@@ -277,22 +241,17 @@ export const parityCellReports = (cell) => {
     evidence: { route: cell.route, profiles: [...new Set((cell.pending || []).filter((p) => SOURCE_UNREADY.test(String(p.reason || ''))).map((p) => p.profile ?? null))], reasons: unreadyReasons },
   } : null;
   const source = [unfrozen, unobserved, unready].filter(Boolean);
-  if (!classes.size && source.length) return source;
+  if (!reports.length && source.length) return source;
   // A cell the frozen reference never froze (the capture held the route but
   // its reference scope has no cell for it at this width) is a measurement:
   // compare had no source observation to score the import against. That is
   // the capture's finding, owned by the compare client and counted under
   // visual_parity's measurement (a blog whose reference lists posts it never
   // froze, #3536).
-  if (!classes.size && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
+  if (!reports.length && cell.reference_unscoped && !cell.scores.length && !(cell.pending || []).length) {
     return [{ stage: 'capture', check: 'capture_reference_unscoped', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'reference_unscoped', evidence: { route: cell.route, width: cell.width } }];
   }
-  if (!classes.size && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
-  const pixel = [...classes.values()].filter((c) => PIXEL_LEVEL.test(c.subject));
-  const reports = [...classes.values()].flatMap((c) => {
-    if (!PIXEL_LEVEL.test(c.subject)) return [{ owner_repo: c.owner_repo, subject: c.subject, evidence: { count: c.failures.length, failures: c.failures } }];
-    return c === pixel[0] ? [divergenceReport(pixel)] : [];
-  });
+  if (!reports.length && (!cell.verified || cell.scores.some((s) => !s.pass))) return [{ measured: false, subject: 'no_score', evidence: cell }];
   // A cell where one profile scored (with failures) and another is still
   // pending keeps its classes. A pending profile whose source side compare
   // could not prove carries that structural reason; only pending evidence
@@ -722,6 +681,7 @@ async function measureImport(args, getClient, freezeReference) {
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
   let sourceRoutes = new Map();
+  let viewports = new Map();
   // Block slugs the import report names as raw HTML: the editor check leaves
   // them to that finding, whether or not the scope reports it.
   const rawSlugs = new Set();
@@ -737,6 +697,7 @@ async function measureImport(args, getClient, freezeReference) {
     // supply a snapshot of the materialized posts. Both evaluation and
     // acceptance use this mapping to fetch the actual imported routes.
     sourceRoutes = importedSourceRoutes([], {}, receipt);
+    viewports = fixedViewports(receipt, path.join(captureRoot, 'website'));
     // Owner-facing metadata (site-metadata.mjs): Site Title and Tagline, each
     // captured route's page title and slug, and Media Library ownership of
     // page images, read from the WordPress the import wrote.
@@ -802,9 +763,14 @@ async function measureImport(args, getClient, freezeReference) {
   // compare visits. The map stays in the findings: the capture route's 404 is
   // recorded even though the page is measured.
   const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], routes, importedRoutes) : {};
-  if (Object.keys(compareRoutes).length) {
+  const servedLayouts = path.resolve(args.out, 'served-layouts.json');
+  fs.rmSync(servedLayouts, { force: true });
+  if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size)) {
     const routesFile = path.resolve(args.out, 'compare-routes.json');
-    fs.writeFileSync(routesFile, JSON.stringify(compareRoutes));
+    fs.writeFileSync(routesFile, JSON.stringify({
+      routes: compareRoutes, source: args.url, record: servedLayouts,
+      viewports: Object.fromEntries([...viewports].map(([route, viewport]) => [new URL(route, args['wp-url']).href, viewport])),
+    }));
     compareCommand = withCandidateRoutes(compareCommand, routesFile);
   }
   timings.setup = Date.now() - mark; mark = Date.now();
@@ -847,6 +813,18 @@ async function measureImport(args, getClient, freezeReference) {
   for (const cell of visual) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;
     for (const partial of parityCellReports(cell)) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width });
+  }
+  // Phone cells compared with the source's fixed-width viewport
+  // (candidate-routes.mjs): the viewport itself is one advisory, with the
+  // layout visitors are served. Everything else at that width was still scored.
+  const layouts = fs.existsSync(servedLayouts) ? JSON.parse(fs.readFileSync(servedLayouts, 'utf8')) : [];
+  for (const cell of visual) {
+    const layout = layouts.find(({ asked, width }) => width === cell.width && asked === new URL(cell.route, args['wp-url']).href);
+    if (layout) report({
+      stage: 'materialization', check: 'source_fixed_viewport', measurement: 'visual_parity', owner_repo: 'static-site-importer', subject: 'fixed_viewport',
+      evidence: { source_viewport: viewports.get(cell.route).content, served_layout_width: layout.layout_width, served_scroll_width: layout.scroll_width },
+      route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width,
+    });
   }
   // Performance (performance.mjs): each route's page weight against its
   // captured source page, and the import against the hosted importer's budgets.

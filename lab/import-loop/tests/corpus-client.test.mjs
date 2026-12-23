@@ -7,6 +7,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
+import { installClient } from '../playwright.mjs';
 
 const loop = path.resolve(import.meta.dirname, '..');
 const pkg = 'https://github.com/Automattic/data-liberation-agent/releases/download/v1.0.0/data-liberation-1.0.0.tgz';
@@ -182,3 +183,21 @@ for (const { name, deferred } of [
     if (deferred) assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), { status: 'complete' });
   });
 }
+
+test('a client install that fails once is retried, and a repeated failure names its cause first', t => {
+  const { root, env, script } = fixture(t);
+  const tries = path.join(root, 'tries');
+  const install = (failures) => {
+    fs.rmSync(tries, { force: true });
+    script('npm', `echo try >> '${tries}'
+if [ "$(wc -l < '${tries}')" -le ${failures} ]; then echo "npm error network attempt $(wc -l < '${tries}' | tr -d ' ')" >&2; exit 1; fi
+mkdir -p "$3/node_modules/.bin"; touch "$3/node_modules/.bin/data-liberation"`);
+    const { PATH } = process.env;
+    process.env.PATH = env.PATH;
+    try { return installClient(pkg, path.join(root, `client-${failures}`), env); } finally { process.env.PATH = PATH; }
+  };
+  assert.ok(fs.existsSync(install(1)));
+  assert.match(fs.readFileSync(path.join(root, 'client-1', 'install.log'), 'utf8'), /network attempt 1/);
+  assert.throws(() => install(2), /^Error: capture_client_install_failed: npm error network attempt 2: https:/);
+  assert.equal(fs.readFileSync(tries, 'utf8'), 'try\ntry\n');
+});

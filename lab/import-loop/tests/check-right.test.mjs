@@ -183,6 +183,22 @@ esac
     assert.equal(item.verify_require_pass, undefined);
     assert.equal(cook['verify-require-pass'], undefined);
   });
+  await t.test('a client Cook runs its declared checks, not the inferred suite', () => {
+    fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
+      signature, stage: 'capture', check: 'capture_routes', subject: 'routes',
+      owner_repo: client.owner_repo, severity: 'blocker', measured: true, occurrences: [{ evidence: {} }],
+    }] }));
+    fs.writeFileSync(scoreboard, '');
+    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+      '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+      '--corpus', corpus, '--scoreboard', scoreboard, '--iteration', '2', '--work', work], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+    });
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+    const { cook_items: [item] } = JSON.parse(run.stdout);
+    assert.equal(item.repro.length, 1);
+    assert.deepEqual(item.verify, repos[client.owner_repo].verify);
+  });
   await t.test('repository suites use ordinary verify in both Cook steps', () => {
     for (const id of ['cook', 'cook_import_failed']) {
       const { cook: step } = workflow.steps.find((step) => step.id === id);

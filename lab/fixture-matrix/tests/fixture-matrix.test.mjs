@@ -9766,6 +9766,81 @@ test('solved-candidate gate hard-fails regressions while preserving acceptance e
   assert.equal(result.gutenberg_incompatibility_registry.fixture_decisions.find((decision) => decision.fixture_id === 'solved-site').acceptance_status, 'solved_regression');
 });
 
+test('solved-candidate gate names the acceptance inputs that demoted a fixture', () => {
+  const identities = [...'123456'].map((digit) => digit.repeat(64));
+  const uncovered = {
+    ...completeEditorPresentation,
+    expected_identity_count: 6,
+    expected_identities: identities,
+    observed_identity_count: 0,
+    observed_identities: [],
+    missing_identities: identities,
+    coverage_complete: false,
+  };
+  const coverageGap = {
+    input: 'editor_presentation.stylesheet_coverage',
+    observed: 0,
+    expected: 6,
+    missing_identity_count: 6,
+    missing_identities: identities.slice(0, 5),
+  };
+  const drifted = { ...completeEditorPresentation, matched_rendering: { ...completeEditorPresentation.matched_rendering, major_geometry_drift: true } };
+  const unsaved = { ...completeEditorInteraction, save: { ...completeEditorInteraction.save, status: 'failed' } };
+  const cases = [
+    { name: 'complete evidence still passes', overrides: {}, failedInputs: null },
+    { name: 'gate not requested leaves the fixture passing', overrides: { editor_presentation: uncovered }, gate: false, failedInputs: null },
+    { name: 'stylesheet coverage gap', overrides: { editor_presentation: uncovered }, failedInputs: [coverageGap] },
+    { name: 'active target coverage gap', corpus: 'websites', category: 'promotion_candidate_failed', overrides: { editor_presentation: uncovered }, failedInputs: [coverageGap] },
+    { name: 'editor geometry drift', overrides: { editor_presentation: drifted }, failedInputs: [{ input: 'editor_presentation.matched_rendering.major_geometry_drift', observed: true, expected: false }] },
+    { name: 'missing presentation evidence', overrides: { editor_presentation: null }, failedInputs: [{ input: 'editor_presentation', observed: null, expected: completeEditorPresentation.schema }] },
+    { name: 'failed editor save', overrides: { editor_interaction: unsaved }, failedInputs: [{ input: 'editor_interaction.save.status', observed: 'failed', expected: 'saved' }] },
+    { name: 'incomplete block validation', overrides: { editor_validation: { ...completeEditorValidation, results_complete: false } }, failedInputs: [{ input: 'editor_validation.results_complete', observed: false, expected: true }] },
+    { name: 'missing editor canvas', overrides: { artifact_refs: [] }, failedInputs: [{ input: 'editor_canvas_status', observed: 'not_captured', expected: 'visible' }] },
+  ];
+
+  for (const { name, overrides, failedInputs, corpus = 'solved', category = 'solved_regression', gate = true } of cases) {
+    const root = mkdtempSync(path.join(tmpdir(), 'ssi-gate-inputs-'));
+    try {
+      const directory = path.join(root, corpus, 'site');
+      mkdirSync(path.join(root, 'websites'), { recursive: true });
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(path.join(directory, 'index.html'), '<h1>Site</h1>');
+      writeFileSync(path.join(directory, 'fixture.json'), JSON.stringify({ fixture_class: 'marketing/static' }));
+      const { summary, fixtures, findings } = normalizeFixtureMatrixResult({
+        fixture_root: root,
+        requireSolvedCandidate: gate,
+        results: [{
+          fixture_id: 'site',
+          status: 'passed',
+          artifact_refs: [{ artifact_id: 'editor-open-screenshot', kind: 'screenshot', path: 'files/browser/editor-open/site/screenshot.png' }],
+          editor_presentation: completeEditorPresentation,
+          editor_interaction: completeEditorInteraction,
+          visual_parity_artifacts: { comparison: { mismatch_ratio: 0 } },
+          block_composition: { block_total: 8, native_block_count: 8, core_html_block_count: 0 },
+          editor_validation: completeEditorValidation,
+          ...overrides,
+        }],
+      });
+
+      assert.deepEqual(findings, [], name);
+      assert.equal(fixtures[0].raw_status, 'passed', name);
+      assert.equal(fixtures[0].status, failedInputs ? 'failed' : 'passed', name);
+      assert.equal(summary.solved_candidate_gate.failed_fixture_count, failedInputs ? 1 : 0, name);
+      assert.equal(summary.gate_failure_reasons.length, failedInputs ? 1 : 0, name);
+      if (!failedInputs) continue;
+
+      const [reason] = summary.gate_failure_reasons;
+      assert.equal(reason.category, category, name);
+      assert.deepEqual(reason.failed_inputs, failedInputs, name);
+      assert.deepEqual([reason.raw_status, reason.status], ['passed', 'failed'], name);
+      const [{ input, observed, expected }] = failedInputs;
+      assert.ok(reason.reason.includes(`${input} observed ${JSON.stringify(observed)}, expected ${JSON.stringify(expected)}`), `${name}: ${reason.reason}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('solved-candidate registry rejects counts-only editor validation and contradictory presentation summaries', () => {
   const base = {
     fixture_id: 'cv',
