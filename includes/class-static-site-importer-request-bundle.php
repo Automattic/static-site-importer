@@ -659,14 +659,14 @@ final class Static_Site_Importer_Request_Bundle {
 	/**
 	 * The capture-root-relative report paths a capture receipt declares.
 	 *
-	 * Returns null when the directory is not a capture or its receipt declares
+	 * Returns null when the source is not a capture or its receipt declares
 	 * no `reports`; otherwise the safe-relative paths, normalized by the same
 	 * rules as a caller's `metadata.reports`.
 	 *
+	 * @param array<string,mixed>|null $receipt Capture receipt of a directory or ZIP.
 	 * @return array<int,string>|null
 	 */
-	private static function capture_receipt_reports( string $directory ): ?array {
-		$receipt = static_site_importer_cli_capture_receipt( $directory );
+	public static function capture_receipt_reports( ?array $receipt ): ?array {
 		if ( ! is_array( $receipt['reports'] ?? null ) ) {
 			return null;
 		}
@@ -728,7 +728,7 @@ final class Static_Site_Importer_Request_Bundle {
 			}
 			// A raw capture directory names its evidence sidecars in the receipt;
 			// a caller-declared `metadata.reports` always wins over it.
-			$capture_reports = ! isset( $metadata['reports'] ) ? self::capture_receipt_reports( $capture_root ) : null;
+			$capture_reports = ! isset( $metadata['reports'] ) ? self::capture_receipt_reports( static_site_importer_cli_capture_receipt( $capture_root ) ) : null;
 			if ( null !== $capture_reports ) {
 				$metadata['reports'] = $capture_reports;
 				$report_root         = $capture_root;

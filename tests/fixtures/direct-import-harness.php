@@ -110,6 +110,7 @@ class Static_Site_Importer_Theme_Generator {
 		$stored     = $GLOBALS['test_root'] . '/import-report-' . count( $GLOBALS['ssi_harness_imports'] ) . '.json';
 		file_put_contents( $stored, wp_json_encode( $report->to_array() ) );
 		$GLOBALS['ssi_harness_imports'][] = array(
+			'artifact'    => $artifact,
 			'plan'        => $plan,
 			'args'        => $args,
 			'report_path' => $stored,
