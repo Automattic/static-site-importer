@@ -261,7 +261,9 @@ function ssi_role_box_render_block( array $block ): string {
 		}
 		$slug  = 'core/buttons' === $block['name'] ? 'buttons' : 'group';
 		$class = trim( 'wp-block-' . $slug . ' ' . (string) ( $block['attrs']['className'] ?? '' ) . ' ' . ssi_role_box_layout_classes( $slug, (array) ( $block['attrs']['layout'] ?? array() ), 'buttons' === $slug ? 'flex' : 'flow' ) );
-		return '<div class="' . ssi_role_box_esc( $class ) . '">' . $inner . '</div>';
+		// Blocks Engine's runtime attributes put a source `hidden` back on the group.
+		$hidden = isset( $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['hidden'] ) ? ' hidden' : '';
+		return '<div class="' . ssi_role_box_esc( $class ) . '"' . $hidden . '>' . $inner . '</div>';
 	}
 	// Blocks Engine's generated layout shell saves its authored wrapper
 	// chain (LayoutShellBlockGenerator savedContent()) around its children.

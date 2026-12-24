@@ -807,6 +807,79 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	}
 
 	/**
+	 * Lay each painted control frame out in the editor, where the provider's
+	 * field keeps its caption inside the frame.
+	 *
+	 * The front end moves the frame around the rendered control. The editor
+	 * cannot move a block, so the frame becomes a grid with the caption in its
+	 * first row and the control with its decoration in its second. The frame
+	 * itself paints nothing: its `::before` fills the second row and takes the
+	 * frame's paint (Form_Readable_Substitution::with_control_frame_destinations()).
+	 *
+	 * @param array<string,mixed>                                                             $overlay Compiled overlay.
+	 * @param string                                                                          $scope   Provider form scope.
+	 * @param array<int,array{hook:string,control:string,before:int,after:int,height:string}> $frames  Editor frames.
+	 * @return array<string,mixed>
+	 */
+	public static function with_control_frames( array $overlay, string $scope, array $frames ): array {
+		$css = self::artifact( $overlay, 'editor_css' );
+		if ( array() === $frames || '' === $css ) {
+			return $overlay;
+		}
+		$rules = array_slice( explode( "\n", rtrim( $css, "\n" ) ), 1 );
+		foreach ( $frames as $frame ) {
+			$rules = array_merge( $rules, self::control_frame_rules( $scope, $frame['hook'], $frame['control'], $frame['before'], $frame['after'], $frame['height'] ) );
+		}
+		$framed = '/* Static Site Importer ' . self::SURFACES[ self::SURFACE_EDITOR ]['css']['label'] . ': ' . substr( hash( 'sha256', implode( "\n", $rules ) ), 0, 12 ) . " */\n" . implode( "\n", $rules ) . "\n";
+		if ( strlen( $framed ) + strlen( self::artifact( $overlay, 'editor_context_css' ) ) > self::overlay_byte_limit( $framed ) ) {
+			// Without its layout the frame keeps its own source paint, around the caption too.
+			return $overlay;
+		}
+		return self::overlay(
+			array(
+				'css'                => self::artifact( $overlay, 'css' ),
+				'editor_css'         => $framed,
+				'context_css'        => self::artifact( $overlay, 'context_css' ),
+				'editor_context_css' => self::artifact( $overlay, 'editor_context_css' ),
+			)
+		);
+	}
+
+	/**
+	 * The editor rules of one painted control frame.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function control_frame_rules( string $scope, string $hook, string $control, int $before, int $after, string $height ): array {
+		$frame   = self::SURFACES[ self::SURFACE_EDITOR ]['prefix'] . '.' . $scope . '.' . $scope . ' .' . $hook;
+		$columns = str_repeat( 'auto ', $before ) . 'minmax(0,1fr)' . str_repeat( ' auto', $after );
+		$row     = '' === $height ? 'auto' : 'minmax(' . $height . ',auto)';
+		return array(
+			$frame . '{display:grid!important;grid-template-columns:' . $columns . '!important;grid-template-rows:auto ' . $row . '!important;row-gap:0!important;height:auto!important;min-height:0!important;position:relative!important;isolation:isolate!important;border-color:transparent!important;background:none!important}',
+			$frame . '::before{content:"";position:absolute;inset:0;grid-row:2;z-index:-1;box-sizing:border-box;pointer-events:none}',
+			$frame . ' > *{grid-row:2}',
+			// Every block between the frame and the control spans both rows, so
+			// the caption and the control inside the field reach the frame's rows.
+			$frame . ' :has(.' . $control . '){display:grid!important;grid-row:1 / 3!important;grid-template-rows:subgrid!important;grid-template-columns:minmax(0,1fr)!important;row-gap:0!important;align-self:stretch!important}',
+			$frame . ' > :has(.' . $control . '){grid-column:' . ( $before + 1 ) . '!important}',
+			$frame . ' .' . $control . '{grid-row:2;align-self:center}',
+		);
+	}
+
+	/** Whether a rule is one `control_frame_rules()` writes. */
+	private static function safe_control_frame_rule( string $rule ): bool {
+		$hook = '(?<hook>' . self::NODE . '-destination-frame)';
+		if ( 1 !== preg_match( '/^' . preg_quote( self::SURFACES[ self::SURFACE_EDITOR ]['prefix'], '/' ) . '\.(?<scope>' . self::SCOPE . ')\.\k<scope> \.' . $hook . '(?=[ :{])/', $rule, $frame ) ) {
+			return false;
+		}
+		preg_match( '/^[^{]* (?:> )?(?::has\()?\.(' . self::NODE . '(?:-destination-[a-z]+)?)\)?\{/', substr( $rule, strlen( $frame[0] ) ), $control );
+		preg_match( '/grid-template-columns:((?:auto ){0,8})minmax\(0,1fr\)((?: auto){0,8})!important;grid-template-rows:auto (?:auto|minmax\(([0-9.]{1,9}(?:px|rem|em)),auto\))!/', $rule, $tracks );
+		preg_match( '/\{grid-column:([1-9])!important\}$/D', $rule, $column );
+		$before = isset( $column[1] ) ? (int) $column[1] - 1 : substr_count( $tracks[1] ?? '', 'auto' );
+		return in_array( $rule, self::control_frame_rules( $frame['scope'], $frame['hook'], $control[1] ?? '', $before, substr_count( $tracks[2] ?? '', 'auto' ), $tracks[3] ?? '' ), true );
+	}
+
+	/**
 	 * Assemble compiled artifacts into the canonical overlay with its integrity fields.
 	 *
 	 * @param array<string,string> $artifacts Artifact key (`css`, `editor_css`, `context_css`, `editor_context_css`) => compiled CSS.
@@ -1215,6 +1288,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( null !== $body ) {
 			return self::safe_editor_compiled_rule( $body );
 		}
+		if ( self::safe_control_frame_rule( $rule ) ) {
+			return true;
+		}
 		$prefix = self::SURFACES[ self::SURFACE_EDITOR ]['prefix'];
 		if ( ! preg_match( '/^([^{}]+)\{([^{}]+)\}$/D', $rule, $matches ) ) {
 			return false;
@@ -1267,6 +1343,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		}
 		$unguarded_selector = preg_replace( '/:not\(:has\(\.' . self::NODE . '(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
 		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])', ':not([style*="letter-spacing"])', ':not([style*="text-transform"])', ':not([style*="radius"])', self::TEXT_COLOR_GUARD ), '', $unguarded_selector );
+		// A painted control frame draws on the row of its own `::before` in the editor.
+		$unguarded_selector = preg_replace( '/(-destination-frame)::before$/D', '$1', $unguarded_selector );
 		if ( ! preg_match( '/^' . $scope_selector . '$/D', $unguarded_selector ) && ! $native_safe ) {
 			return false;
 		}
@@ -1346,7 +1424,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( preg_match( '/ > input\.[a-z][a-z0-9_-]{0,79}:checked$/D', $selector ) ) {
 			return self::safe_selector( substr( $selector, 0, -strlen( ':checked' ) ), $scope );
 		}
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '::placeholder$/D', $selector ) ) {
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?:::placeholder|-destination-frame::before)$/D', $selector ) ) {
 			return true;
 		}
 		// A label node hook inside the field row the front-end runtime rebuilds.
