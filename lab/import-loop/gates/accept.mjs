@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { args, linkCapture, predicateEnv, predicateExit } from '../lib.mjs';
+import { args, linkCapture, predicateExit, reproEnv } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { compareScope, routeOf } from '../changed-routes.mjs';
@@ -78,14 +78,12 @@ async function stop(result, sides = []) {
 // page decides alone; else the finding's own check runs on its own cells.
 let repro = null;
 if (args.repro) {
-  const { subject, check, cell, target, captureContext } = JSON.parse(fs.readFileSync(args.repro, 'utf8'));
+  const saved = JSON.parse(fs.readFileSync(args.repro, 'utf8'));
+  const { check } = saved;
   if (!/^[a-z0-9_]+$/.test(check)) throw new Error('accept_invalid_predicate');
   const predicate = new URL(`../predicates/${check}.mjs`, import.meta.url).pathname;
   const document = path.join(path.dirname(args.repro), 'source.html');
-  const env = predicateEnv(subject, cell, args['candidate-site']);
-  delete env.PREDICATE_CAPTURE;
-  if (captureContext) env.PREDICATE_CAPTURE = path.resolve(args.capture);
-  if (target) env.PREDICATE_TARGET = JSON.stringify(target);
+  const env = reproEnv(saved, args['candidate-site'], args.capture);
   const wp = wordpressRunner(args['candidate-site'], args['wp-cli']);
   // Keep SSI out of the measured import, which is read after this. Form
   // predicates need its materializer loaded, so install it just for this

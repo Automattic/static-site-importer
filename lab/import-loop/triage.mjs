@@ -452,7 +452,7 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
   if (!replay && item.status === 'tracked') {
     const body = recordIssue?.body ?? (entry.tracks_existing && recordIssue ? gh('issue', 'view', recordIssue.url, '--json', 'body', '--jq', '.body') : undefined);
-    item.repro = acceptanceRepro(owned, body, entry.reduced);
+    item.repro = await acceptanceRepro(owned, body, entry.reduced);
     item.site = !item.repro;
     item.cells = owned.occurrences;
   }
