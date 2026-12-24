@@ -249,6 +249,7 @@
           "tests/smoke-shared-part-form.php",
           "tests/smoke-form-control-box-shell.php",
           "tests/smoke-form-id-only-root.php",
+          "tests/smoke-form-steps.php",
           "tests/smoke-form-flex-control-shell.php",
           "tests/smoke-form-control-box-frame-paint.php",
           "tests/smoke-form-bare-choice-label.php",

@@ -24,15 +24,16 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * Collapse each field's inactive provider error. Jetpack renders it as a
 	 * zero-height flex item, which still takes a gap slot in a flex field box.
 	 *
-	 * @param array<string,mixed> $overlay Compiled provider overlay.
-	 * @param string              $scope   Provider form scope.
+	 * @param array<string,mixed> $overlay  Compiled provider overlay.
+	 * @param string              $scope    Provider form scope.
+	 * @param bool                $is_steps Whether the form pages through provider steps.
 	 * @return array<string,mixed>
 	 */
-	public static function collapse_inactive_field_errors( array $overlay, string $scope ): array {
+	public static function collapse_inactive_field_errors( array $overlay, string $scope, bool $is_steps = false ): array {
 		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . '$/D', $scope ) ) {
 			return $overlay;
 		}
-		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope ) );
+		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope, $is_steps ) );
 		$overlay['css']     = $overlay['overlay']['css'];
 		return $overlay;
 	}
@@ -44,9 +45,14 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * no default bottom margin. Authored node weights and margins still win
 	 * by specificity. Source labels with their own classes stay with the
 	 * source cascade, whose class rules already follow the provider stylesheet.
+	 * A step button the provider hides stays hidden over its authored display.
 	 */
-	private static function provider_base_rules( string $scope ): array {
-		return array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
+	private static function provider_base_rules( string $scope, bool $is_steps ): array {
+		$rules = array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
+		if ( $is_steps ) {
+			$rules[] = '.' . $scope . ' .wp-block-jetpack-form-step-navigation .wp-block-button.is-hidden{display:none}';
+		}
+		return $rules;
 	}
 
 	public static function provider_layout_target_map( array $form, string $scope, array $presentation_descriptors ): array {
