@@ -48,7 +48,7 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * A step button the provider hides stays hidden over its authored display.
 	 */
 	private static function provider_base_rules( string $scope, bool $is_steps ): array {
-		$rules = array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
+		$rules = array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert-layer}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
 		if ( $is_steps ) {
 			$rules[] = '.' . $scope . ' .wp-block-jetpack-form-step-navigation .wp-block-button.is-hidden{display:none}';
 		}

@@ -1315,7 +1315,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( self::safe_context_fallback_rule( $rule ) ) {
 			return true;
 		}
-		if ( preg_match( '/^(\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? \.' . self::NODE . ')::placeholder\{color:revert;opacity:revert\}$/D', $rule ) ) {
+		if ( preg_match( '/^(\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? \.' . self::NODE . ')::placeholder\{color:revert-layer;opacity:revert-layer\}$/D', $rule ) ) {
 			return true;
 		}
 		// Admit only the scoped label-weight reset, not arbitrary label styling.
@@ -2066,8 +2066,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 
 	private static function safe_presentation_resets( mixed $resets ): bool {
 		if ( array(
-			'color'   => 'revert',
-			'opacity' => 'revert',
+			'color'   => 'revert-layer',
+			'opacity' => 'revert-layer',
 		) === $resets ) {
 			return true;
 		}
