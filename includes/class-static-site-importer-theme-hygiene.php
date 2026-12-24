@@ -43,6 +43,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 	 */
 	public const BOOTSTRAP_FEATURES = array(
 		'accordion_icons',
+		'alternate_language_links',
 		'block_whitespace',
 		'breadcrumb_labels',
 		'button_variations',
