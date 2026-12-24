@@ -227,6 +227,22 @@ import-loop-gate unmeasured left_out=3
 
 `side` is `candidate` (first run), `candidate_retry`, `trunk` (the first trunk measurement) or `trunk_retry`; `*` in a cell stands for no particular route or width. Gaps with the same side, measurement and reason share a line; a page's URL in a reason is cut to its origin, so one error on many pages is one reason. The list is capped, and `left_out` counts the gaps no line names. After a failed reduced page nothing was measured, so there are no such lines.
 
+Then `import-loop-gate worse` lines say what got worse: one per blocker, then one per view (profile and state) of each cell the verdict lists as regressed or `unconfirmed`:
+
+```
+import-loop-gate worse kind=blocker status=regressed compared=trunk_retry,candidate_retry signature=a1b2c3d4e5f6 check=editor_block_controls subject="core/group" count=2->4 cells=/about/@1440
+import-loop-gate worse kind=visual status=regressed compared=trunk_retry,candidate_retry cell=/about/@768 profile=desktop state=baseline tiles=4->12 classes=text_content:0->1 new_failures=2 first=["text 90 chars !== source 120","pixel region 0,100 1440x200 (12 tiles) in core/group"]
+import-loop-gate worse kind=visual status=regressed compared=trunk_retry,candidate_retry cell=/about/@390 profile=mobile state=baseline view=lost
+import-loop-gate worse kind=visual left_out=3
+```
+
+- `status` is `regressed`, `unconfirmed`, or `warning` for a blocker that fails in as many places and only runs further past its limit. A warning does not refuse the candidate, so an accepted one can print it too.
+- `compared` names the two measurements that decided it, by the sides above.
+- `count` is the blocker's occurrences before and after, `excess` how far they run past their limit when only that moved, and `cells` the routes and widths that contributed.
+- `tiles` is the area of the view's pixel regions, `classes` the failure classes whose count rose, and `first` the first of the `new_failures` trunk does not have, those of a class that got worse first. `view=lost` means the candidate has no score for the view, `view=unmeasured` that its whole cell was not verified.
+
+Each kind has at most 12 lines, and its `left_out` counts the rest. Lists and long texts within a line are cut too. The lines come from the comparison that made the verdict and do not change it.
+
 The Cook gate deletes its working files when it ends, so this log is what remains of its measurements. A head that triage or confirm checks keeps `acceptance.json` and each measurement's `findings.json` in its `<head>-checks-<signature>` directory, under the [retention](#automating-the-loop-with-homeboy) rules.
 
 ### Bounded performance replays

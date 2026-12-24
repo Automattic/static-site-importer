@@ -1,5 +1,5 @@
 import { routeOf } from './changed-routes.mjs';
-import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings, viewLoss } from './progress.mjs';
+import { compareImports, excess, measurementOf, occurrences, overlaps, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
@@ -351,10 +351,12 @@ const GAP_LINES = 12, GAP_CELLS = 6, GAP_REASON = 240;
 // many pages is one reason. An asset's URL says what failed, and stays.
 const withoutPages = (text) => text.replace(/(https?:\/\/[^\s"'<>/]+\/)([^\s"'<>]*)/g, (url, origin, page) =>
   (/\.(?!html?$|php$)[a-z]\w*$/i.test(page.split(/[?#]/)[0]) ? url : `${origin}…`));
-const oneLine = (text) => {
-  const line = withoutPages(text.replace(/\u001b\[[0-9;]*m/g, '')).replace(/\s+/g, ' ').trim();
-  return line.length > GAP_REASON ? `${line.slice(0, GAP_REASON)}…` : line;
+const plain = (text) => String(text ?? '').replace(/\u001b\[[0-9;]*m/g, '');
+const clip = (text, limit) => {
+  const line = plain(text).replace(/\s+/g, ' ').trim();
+  return line.length > limit ? `${line.slice(0, limit)}…` : line;
 };
+const oneLine = (text) => clip(withoutPages(plain(text)), GAP_REASON);
 // The gate log's account of what acceptance could not measure. `sides`: each
 // measurement as { side, state, cells }, the deciding ones first. Equal reasons
 // share a line; `left_out` counts the gaps no line names.
@@ -374,4 +376,57 @@ export function unmeasuredLines(sides, result, ownCheck = null) {
     return named.length ? [`import-loop-gate unmeasured side=${side} measurement=${measurement} cells=${named.join(',')} reason=${JSON.stringify(reason)}`] : [];
   });
   return leftOut ? [...lines, `import-loop-gate unmeasured left_out=${leftOut}`] : lines;
+}
+
+const WORSE_LINES = 12, WORSE_ITEMS = 6, WORSE_ITEM = 100, WORSE_FAILURES = 3, WORSE_TEXT = 200, WORSE_LINE = 1200;
+// The first items as one field, and how many it leaves out.
+const listed = (name, items) => (items.length ? ` ${name}=${items.slice(0, WORSE_ITEMS).map((item) => clip(item, WORSE_ITEM)).join(',')}${items.length > WORSE_ITEMS ? ` ${name}_left_out=${items.length - WORSE_ITEMS}` : ''}` : '');
+// The cells in which a regressed blocker rose. A route-less occurrence is in
+// scope of every cell (inScope), so it counts only for the route-less one.
+function risenCells({ before, after }, signature, cells) {
+  const routed = (state) => ({ ...state, findings: state.findings.map((f) => (f.signature === signature ? { ...f, occurrences: f.occurrences.filter((o) => routeOf(o) != null) } : f)) });
+  return cells.filter((cell) => (routeOf(cell) == null ? findingDelta(before, after, signature, [cell]) : findingDelta(routed(before), routed(after), signature, [cell])));
+}
+// The gate log's account of what got worse: one line per regressed blocker and
+// per regressed view that the verdict (`result`) lists, read from the two states
+// that decided it: the retries of the confirmation (`pair`, its flags) where
+// they ran, else the first measurements. `sides` is as in unmeasuredLines.
+export function regressionLines(sides, result, pair = null) {
+  const sideOf = (...names) => names.map((name) => sides.find(({ side }) => side === name)).find(Boolean);
+  const compared = (trunk, candidate) => trunk && candidate && { before: trunk.side === 'trunk' ? scopedEvaluation(trunk.state, trunk.cells) : trunk.state, after: candidate.state, names: `${trunk.side},${candidate.side}` };
+  const first = compared(sideOf('trunk'), sideOf('candidate'));
+  const last = compared(sideOf('trunk_retry', 'trunk'), sideOf('candidate_retry', 'candidate'));
+  if (!first) return [];
+  // The comparison an entry's counts come from. A count that depends on the
+  // opened routes keeps its first one when the retry cannot settle it.
+  const decidedBy = ({ signature, before, after }) => {
+    const finding = findingFor(last.after, signature);
+    const flag = pair && finding && flagsOf(pair).filter((f) => (f.signature ? f.signature === signature : f.kind === 'measurement' && f.measurement === measurementOf(finding)))
+      .find(({ cells }) => { const delta = findingDelta(last.before, last.after, signature, cells); return delta?.before === before && delta.after === after; });
+    return flag ? { states: last, finding, cells: flag.cells } : { states: first, finding: findingFor(first.after, signature) ?? finding };
+  };
+  const blockerLine = (entry, status) => {
+    const { states, finding, cells } = decidedBy(entry);
+    const found = uniqueCells((finding?.occurrences ?? []).filter((o) => !cells || inScope(cells, o)).map(asCell));
+    const { signature, before, after, excess: past } = entry;
+    return `status=${status} compared=${states.names} signature=${signature} check=${finding?.check} subject=${JSON.stringify(clip(finding?.subject, WORSE_TEXT))} count=${before}->${after}${before === after && past ? ` excess=${past.before}->${past.after}` : ''}${
+      listed('cells', risenCells(states, signature, found).map((cell) => `${routeOf(cell) ?? '*'}@${cell.width ?? '*'}`))}`;
+  };
+  const viewLines = (key, status) => {
+    const [was, now] = [last.before, last.after].map((state) => state.visual.find((cell) => keyOf(cell) === key));
+    const line = (view, change) => `status=${status} compared=${last.names} cell=${key} profile=${view.profile} state=${view.state} ${change}`;
+    if (!now?.verified) return [line({ profile: '*', state: '*' }, 'view=unmeasured')];
+    return regressedViews(was, now).map((view) => (view.lost ? line(view, 'view=lost')
+      : line(view, `tiles=${view.tiles.before}->${view.tiles.after}${listed('classes', view.classes.map((c) => `${clip(c.class, WORSE_ITEM - 20)}:${c.before}->${c.after}`))} new_failures=${view.failures.length}${
+        view.failures.length ? ` first=${JSON.stringify(view.failures.slice(0, WORSE_FAILURES).map((failure) => clip(failure, WORSE_TEXT)))}` : ''}`)));
+  };
+  const warned = (entry) => result.warnings.some(({ signature }) => signature === entry.signature);
+  const bounded = (kind, lines) => [...lines.slice(0, WORSE_LINES).map((line) => clip(`import-loop-gate worse kind=${kind} ${line}`, WORSE_LINE)),
+    ...(lines.length > WORSE_LINES ? [`import-loop-gate worse kind=${kind} left_out=${lines.length - WORSE_LINES}`] : [])];
+  const { regressed } = result.blockers;
+  return [
+    ...bounded('blocker', [...regressed.filter((entry) => !warned(entry)).map((entry) => blockerLine(entry, 'regressed')),
+      ...result.unconfirmed.blockers.map((entry) => blockerLine(entry, 'unconfirmed')), ...regressed.filter(warned).map((entry) => blockerLine(entry, 'warning'))]),
+    ...bounded('visual', [...result.visual_regressions.flatMap((key) => viewLines(key, 'regressed')), ...result.unconfirmed.visual.flatMap((key) => viewLines(key, 'unconfirmed'))]),
+  ];
 }
