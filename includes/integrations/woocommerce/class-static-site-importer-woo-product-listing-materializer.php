@@ -745,10 +745,12 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public catalog ordering.
 		$order = isset( $_GET['orderby'] ) && is_string( $_GET['orderby'] ) ? sanitize_text_field( wp_unslash( $_GET['orderby'] ) ) : '';
-		if ( ! in_array( $order, array( 'menu_order', 'popularity', 'date', 'price', 'price-desc', 'title-asc', 'title-desc' ), true ) || ! function_exists( 'WC' ) ) {
+		if ( ! in_array( $order, self::SORT_ORDERS, true ) || ! function_exists( 'WC' ) ) {
 			return $query;
 		}
-		$catalog = WC()->query->get_catalog_ordering_args( $order );
+		// WooCommerce splits "price-desc" only when it reads the request itself.
+		$parts   = explode( '-', $order );
+		$catalog = WC()->query->get_catalog_ordering_args( $parts[0], $parts[1] ?? '' );
 		return array_merge( $query, $catalog );
 	}
 

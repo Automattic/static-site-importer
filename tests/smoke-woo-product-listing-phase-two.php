@@ -351,10 +351,11 @@ class WP_Block {
 function WC(): object { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid
 	return (object) array(
 		'query' => new class() {
-			public function get_catalog_ordering_args( string $order ): array {
+			// Like WooCommerce, a given field is used as is: only the request's own value is split.
+			public function get_catalog_ordering_args( string $orderby = '', string $order = '' ): array {
 				return array(
-					'orderby' => 'price-desc' === $order ? 'price' : $order,
-					'order'   => 'price-desc' === $order ? 'DESC' : 'ASC',
+					'orderby' => $orderby,
+					'order'   => 'DESC' === strtoupper( $order ) ? 'DESC' : 'ASC',
 				);
 			}
 		},
@@ -370,6 +371,11 @@ $source_query            = array(
 $_GET['orderby']         = 'price-desc'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public request fixture.
 $ordered                 = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
 $assert( 'price' === $ordered['orderby'] && 'DESC' === $ordered['order'] && $source_query['post__in'] === $ordered['post__in'] && $source_query['tax_query'] === $ordered['tax_query'], 'Chosen catalog ordering changes order, not category or membership.' );
+foreach ( array( 'title-asc' => array( 'title', 'ASC' ), 'title-desc' => array( 'title', 'DESC' ), 'price' => array( 'price', 'ASC' ), 'rating' => array( 'rating', 'ASC' ) ) as $choice => $expected ) {
+	$_GET['orderby'] = $choice;
+	$ordered         = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
+	$assert( array( $ordered['orderby'], $ordered['order'] ) === $expected, $choice . ' reaches WooCommerce as a field and a direction.' );
+}
 unset( $_GET['orderby'] );
 $assert( Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block ) === $source_query, 'Hand-picked default keeps source order.' );
 $block->context['query'] = array( 'isProductCollectionBlock' => true );
