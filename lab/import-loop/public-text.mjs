@@ -308,14 +308,22 @@ let declared = null;
 // `names` are the ones its import uses (imported-names.mjs); without them only
 // the host names it. A step that works on public demos alone declares `site: null`.
 export function declareSite({ site, runs, names = [] }) {
-  declared = named(site) ? { site: named(site), names, secret: siteSecret(runs) } : {};
+  declared = { url: canonicalSiteUrl(site), runs, ...(named(site) ? { site: named(site), names, secret: siteSecret(runs) } : {}) };
 }
+// What the running step declared: `url` is null when it works on no one site.
+export const declaredSite = () => declared ?? { url: null, runs: null };
 // The id the declared site is posted under, null for a demo or another site.
 export const publicId = (url = declared?.site) => (declared?.site && canonicalSiteUrl(url) === declared.site ? siteId(url, declared.secret) : null);
 export const publicText = (text) => (declared?.site ? redact(text, declared) : String(text));
 export const publicDiffNames = (diff) => (declared?.site ? namesInDiff(diff, declared) : []);
 // What a Cook is told about naming the site: nothing for a public demo.
 export const namingRule = () => (publicId() ? [`- The imported site is private. Do not name it in code, tests, fixtures, comments, commits, branch names, or the pull request's title and body: not its URL, its host, its title or any word that stands for them, in any spelling. The import builds the theme slug from the site's title, so generated class names, block names and file names (\`<theme slug>-…\`, \`ssi-<theme slug>\`) carry its name too: replace them with invented ones in tests. Write \`${publicId()}\` where the site must be named, and use an invented host such as \`example-bakery.test\` in tests. The loop refuses a change whose added lines name the site in any of these forms.`] : []);
+// What a Cook is told about the page's content, for every site; the second line
+// for a site that is no public demo.
+export const contentRule = () => [
+  '- Tests and fixtures use invented content with the same structure as the page. Never copy text or images from it, also not from the reduced page.',
+  ...(publicId() ? ['- What you publish (code, comments, commits, the pull request\'s title and body, and so your review form) describes the defect by its structure and measurements. It never quotes the page: no HTML, text, route, asset URL or failure string from it. Only the `Decision:` line of a Cook that changes nothing is posted; the rest of that summary stays with the loop, so give the full evidence there.'] : []),
+];
 
 // --- GitHub writes ------------------------------------------------------------
 

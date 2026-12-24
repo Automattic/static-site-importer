@@ -171,9 +171,11 @@ A check with no predicate yet cannot be reduced automatically; write the predica
 
 File one issue in the owning repository. Include the reduced page, the exact predicate command that reproduces it (and the commit it was checked against), the finding's routes and widths, and the line `Loop signature: \`<signature>\`` so later passes find the issue instead of filing a duplicate. Before filing, search for an open or closed issue that already carries the signature; reopen a closed one only when it is the same bug, and otherwise link it as related.
 
+That is the issue for a public demo (`sites.json`). For any other site, post only what you computed: stage, check, cell counts, widths, sizes, measured numbers against their limits, the loop signature and the site id. Keep the page, routes, asset URLs and quoted failures out of it. The loop does this itself and keeps the rest in the [finding's record](#the-findings-record).
+
 ## 7. Fix with a failing test
 
-In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using the reduced page as a real fixture (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). In SSI, declare the test in `test-manifest.json` unless a pattern entry already covers its directory (as `lab/import-loop/tests/*.test.mjs` does). Then make the smallest fix that turns it green.
+In the owning repository, add a test that fails on the bug and passes on the fix through the public interface, using a fixture with the reduced page's structure and invented content (see [test philosophy](../../CONTRIBUTING.md#test-philosophy)). Never copy text or images from the page. In SSI, declare the test in `test-manifest.json` unless a pattern entry already covers its directory (as `lab/import-loop/tests/*.test.mjs` does). Then make the smallest fix that turns it green.
 
 ## 8. Confirm the fix in scope
 
@@ -363,7 +365,7 @@ Each pass:
    findings, compare logs, prompts and logs stay. Any top-level entry of
    `<runs>` untouched for `runs_max_age_days` (default 7, or
    `LOOP_RUNS_MAX_AGE_DAYS`) is removed, except `loops/`, `corpus/`,
-   `clones/`, `captures/` (each site's captures expire by their last use), `corpus-pr/` (below), scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
+   `clones/`, `captures/` (each site's captures expire by their last use), `findings/` (each [record](#the-findings-record) expires once its issues are closed), `corpus-pr/` (below), scoreboards, status pages, import ledgers (`<site>-imports.jsonl`) and entries holding a site Studio
    reports running (`studio site list`); every Studio site registered under a
    removed entry is deleted from Studio first. When Studio cannot be listed,
    entries holding a site are kept. Pruning does not count as use: it leaves
@@ -667,7 +669,9 @@ request, on the Cook's task (the issue, or the pull request a rework worked):
 The summary is `.data.review_form.summary` from `homeboy agent-task review
 <cook_id>` (its `incomplete_reason` when it has none), so a Cook's
 `Decision: accept`, `reroute`, `check-wrong` and `check-right` lines land on
-the issue verbatim, but for the [site's name](#naming-the-site-in-public). The step reads the Cook ids from `homeboy runs show
+the issue. For a public demo the whole summary is posted; for any other site
+only the decision and its target, and the full summary stays in the
+[finding's record](#the-findings-record). The step reads the Cook ids from `homeboy runs show
 <instance>` and their tasks from `triage.json` `cook_items`, and skips a Cook
 that published a pull request or was superseded by an active Cook. Before
 posting it looks for a trusted note already keyed by that Cook id, the loop's
@@ -949,7 +953,7 @@ A name is compared without case, accents or separators, so `.example-bakery-x1`,
 
 Scope markers, notices and Cook notes match the site by its id, and by its URL
 in text posted earlier. Files in the runs directory keep the real URL, except
-that the evidence table of a pass's `issue.md` already carries the id;
+that the texts in a [finding's record](#the-findings-record) carry the id;
 `<file>.public` beside an issue body is the text that was sent.
 
 Cook prompts give the id and say not to name the site in code, tests, comments,
@@ -960,6 +964,42 @@ added lines or new file paths name the site in any of these forms (a name made
 only of ordinary words is no ground to refuse), and lists each `file:line` in a
 comment that the next pass's triage reads to rework the head. A diff it cannot
 read leaves the head unconfirmed.
+
+### The finding's record
+
+`<runs>/findings/<site id>/<signature>.json` (`import-loop/finding-record/v1`)
+is what the loop knows about one tracked finding. Every site has the same
+record, and `finding-record.mjs` is its only writer and reader:
+
+| Field | Holds |
+|---|---|
+| `finding` | the finding as last measured: every route, width and its evidence |
+| `issues` | every issue the finding was filed, tracked or rerouted on |
+| `tracked`, `issue_text` | the issue it is on now, and the id of that issue's full text |
+| `texts` | full texts by id: issue bodies with the reduced page and repro, reroutes, Cook summaries |
+
+What is posted comes from it. A public demo's text is posted whole. For any
+other site the loop posts only facts it computed (`findingFacts`: stage, check,
+cells per width, measured numbers and limits), the signature and the site id,
+and of a Cook's summary the decision and its target. The warnings on a confirmed
+pull request name each blocker by its check, without its subject. A target the loop does not
+know is left out. Such a text ends with
+`<!-- import-loop:kept <site id>/<signature> <text id> -->`.
+
+Whatever reads an issue or comment back (the saved reduced page and its repro,
+the Cook history, the comments in prompts) first replaces a marked text with
+the kept one (`keptText`). A text without a marker, or whose record is gone, is
+read as posted, so issues filed before records existed work as before. A public
+demo's pass always reads texts as posted.
+
+Each Cook gets its finding's record as the provider evidence `finding`, and one
+`finding-<signature>` for each further finding it repairs. Prompts say that
+tests use invented content with the page's structure, never its text or images,
+and for a site that is no public demo that nothing the Cook publishes may quote
+the page. The loop does not check a Cook's pull request for page content.
+
+Scoring removes a record when it was not written for `runs_max_age_days` and
+every issue in `issues` is closed. An issue it cannot read counts as open.
 
 ### The `confirm` step: `confirm.mjs`
 

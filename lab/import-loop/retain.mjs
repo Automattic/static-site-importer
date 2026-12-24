@@ -36,6 +36,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { RECORDS, expireRecords } from './finding-record.mjs';
 import { SITE_SECRET } from './public-text.mjs';
 import { sourceObservationsDir } from './source-observations.mjs';
 import { deleteSite, listSites, stopSite } from './studio.mjs';
@@ -133,10 +134,11 @@ export function retain(runs, slug, keep) {
 // Roots the loop keeps across passes: the loop checkouts, the corpus and the
 // repository clones. The age backstop never removes them.
 // `captures` expires per site instead: by its kept capture's last use.
-// `corpus-pr` expires per child instead (expireCorpusWork).
+// `corpus-pr` expires per child instead (expireCorpusWork), and `findings` per
+// record once its issues are closed (finding-record.mjs expireRecords).
 export const CORPUS_WORK = 'corpus-pr';
 // The secret behind the sites' public ids stays: a new one would rename every site.
-export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK, SITE_SECRET]);
+export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK, RECORDS, SITE_SECRET]);
 const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 // Replay output is failure evidence to read soon after its run, and one run can
@@ -334,7 +336,7 @@ export function expireSourceObservations(days = maxAgeDays(), dir = sourceObserv
   }).length;
 }
 
-export function sweep(runs, staleDays = 2, ageDays = maxAgeDays()) {
+export function sweep(runs, staleDays = 2, ageDays = maxAgeDays(), gh = undefined) {
   const cutoff = Date.now() - staleDays * 86400e3;
   const stale = fs.readdirSync(runs).filter((name) => name.endsWith('-scoreboard.jsonl')).flatMap((name) => {
     const board = path.join(runs, name);
@@ -343,5 +345,5 @@ export function sweep(runs, staleDays = 2, ageDays = maxAgeDays()) {
     const last = fs.readFileSync(board, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).at(-1);
     return [{ slug, removed: retain(runs, slug, last?.iteration ?? 0) }];
   });
-  return { stale, expired: [...expire(runs, ageDays), ...expireCorpusWork(runs, ageDays)] };
+  return { stale, expired: [...expire(runs, ageDays), ...expireCorpusWork(runs, ageDays), ...expireRecords(runs, ageDays, gh)] };
 }

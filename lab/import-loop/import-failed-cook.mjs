@@ -31,7 +31,7 @@ import { decide } from './decide.mjs';
 import { studioInstallCommand, wordpressVersion } from './studio.mjs';
 import { quote } from './triage-gate.mjs';
 import { promptComments } from './prompt-comments.mjs';
-import { namingRule, publicId } from './public-text.mjs';
+import { contentRule, namingRule, publicId } from './public-text.mjs';
 
 export const frozenRoot = (runs, slug) => path.join(path.resolve(runs), `${slug.replace(/-s\d+$/, '')}-import-failed`);
 export const frozenDir = (runs, slug, signature) => path.join(frozenRoot(runs, slug), signature);
@@ -140,7 +140,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
       ...designChoices,
       '',
     ] : []),
-    `The import of ${publicId(failure.url) ?? failure.url} fails deterministically: the same error on identical inputs, ${failure.attempts} times. Read the issue body (without comments): it has the inputs, the bisect against the last pass that imported, and the owner.`,
+    `The import of ${publicId(failure.url) ?? failure.url} fails deterministically: the same error on identical inputs, ${failure.attempts} times. Read the finding's record, provider evidence \`finding\` (JSON): \`jq -r '.texts[.issue_text].body'\` prints its issue's full text, which has the inputs, the bisect against the last pass that imported, and the owner.`,
     untrustedData(String(failure.error || failure.subject).trim().slice(-4000)),
     '',
     'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
@@ -154,6 +154,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
     `- Frozen inputs: capture \`${frozen.inputs.capture.id?.slice(0, 12) ?? '?'}\` (client ${frozen.inputs.capture.client ?? '?'}), Static Site Importer ${frozen.inputs.importer.id ?? '?'}, Blocks Engine \`${frozen.inputs.transformer.id?.slice(0, 12) ?? '?'}\`.`,
     '- One focused regression test that fails before the fix and passes after, through the public interface.',
     ...namingRule(),
+    ...contentRule(),
   ].join('\n');
 }
 
