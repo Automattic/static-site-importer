@@ -186,7 +186,7 @@ final class Static_Site_Importer_Redirects_Manifest {
 	/** The served route a document's own-site canonical link names, or null. */
 	private static function canonical_key( string $html, string $path, string $origin ): ?string {
 		$tags = new WP_HTML_Tag_Processor( $html );
-		while ( $tags->next_tag( 'LINK' ) ) {
+		while ( $tags->next_tag( array( 'tag_name' => 'LINK' ) ) ) {
 			$rel  = $tags->get_attribute( 'rel' );
 			$href = $tags->get_attribute( 'href' );
 			if ( ! is_string( $rel ) || ! is_string( $href ) || ! in_array( 'canonical', (array) preg_split( '/\s+/', strtolower( trim( $rel ) ) ), true ) ) {

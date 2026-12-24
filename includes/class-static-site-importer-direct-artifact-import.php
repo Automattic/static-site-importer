@@ -143,9 +143,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
 		}
 		// A second address of a product's page redirects to the product.
-		$product_twins        = Static_Site_Importer_Redirects_Manifest::product_twins( $artifact, $payload_reader );
-		$artifact             = $product_twins['artifact'];
-		$redirects['aliases'] = array_merge( $redirects['aliases'], $product_twins['aliases'] );
+		$product_twins                = Static_Site_Importer_Redirects_Manifest::product_twins( $artifact, $payload_reader );
+		$artifact                     = $product_twins['artifact'];
+		$redirects['aliases']         = array_merge( $redirects['aliases'], $product_twins['aliases'] );
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
 		$args['product_categories']   = $content_index['product_categories'];
 		$args['store_pages']          = $content_index['store_pages'];
