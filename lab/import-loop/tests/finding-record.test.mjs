@@ -8,9 +8,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { warningsNote } from '../corpus-check.mjs';
 import { publicDecision, reasonFacts } from '../finding-record.mjs';
 import { issueBody } from '../import-failure.mjs';
 import { LOOP_DISCLOSURE } from '../lib.mjs';
+import { declareSite } from '../public-text.mjs';
 import { sweep } from '../retain.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -201,6 +203,17 @@ test('an import failure\'s facts leave out the quoted errors', () => {
   const facts = issueBody({ ...at, facts: true });
   assert.ok(!facts.includes(ASSET));
   assert.match(facts, /\| capture \| `a` \| `b` \| failed \| yes \|/);
+});
+
+test('a confirmed head\'s warnings name a private site\'s blockers by check, a demo\'s by subject too', (t) => {
+  const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'record-warnings-'));
+  t.after(() => { declareSite({ site: null }); fs.rmSync(runs, { recursive: true, force: true }); });
+  const note = (site) => {
+    declareSite({ site, runs });
+    return warningsNote('a'.repeat(40), site, [{ signature, after: 2, excess: { before: 5, after: 9 } }], [{ signature, check: 'marquee_kept', subject: SUBJECT }]).split('\n').at(-1);
+  };
+  assert.equal(note(PRIVATE), `- marquee_kept \`${signature}\`: 2 occurrences, 5 -> 9 past the limit`);
+  assert.equal(note(DEMO), `- marquee_kept (${SUBJECT}) \`${signature}\`: 2 occurrences, 5 -> 9 past the limit`);
 });
 
 test('a posted decision holds the decision and a target the loop knows', () => {

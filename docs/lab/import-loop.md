@@ -981,7 +981,8 @@ record, and `finding-record.mjs` is its only writer and reader:
 What is posted comes from it. A public demo's text is posted whole. For any
 other site the loop posts only facts it computed (`findingFacts`: stage, check,
 cells per width, measured numbers and limits), the signature and the site id,
-and of a Cook's summary the decision and its target. A target the loop does not
+and of a Cook's summary the decision and its target. The warnings on a confirmed
+pull request name each blocker by its check, without its subject. A target the loop does not
 know is left out. Such a text ends with
 `<!-- import-loop:kept <site id>/<signature> <text id> -->`.
 

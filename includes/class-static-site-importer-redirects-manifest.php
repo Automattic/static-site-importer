@@ -109,6 +109,163 @@ final class Static_Site_Importer_Redirects_Manifest {
 	}
 
 	/**
+	 * Make a second address of a product's page an alias of the first.
+	 *
+	 * A store can serve one product at `/catalog/<product>` and again below a
+	 * category. Each copy names the first as its canonical address, so only
+	 * that document is the product's page; a second page would hold a stale
+	 * copy of the product's name, price and description. The canonical is the
+	 * source's claim, not proof: a document whose own text, images, links or
+	 * form fields differ stays a page.
+	 *
+	 * Run after the product catalog has been declared on the artifact.
+	 *
+	 * @param array<string,mixed> $artifact       Website artifact.
+	 * @param object|null         $payload_reader Opaque payload reference reader.
+	 * @return array{artifact:array<string,mixed>,aliases:array<int,array{from:string,to:string}>}
+	 */
+	public static function product_twins( array $artifact, ?object $payload_reader = null ): array {
+		$result   = array(
+			'artifact' => $artifact,
+			'aliases'  => array(),
+		);
+		$products = array();
+		foreach ( is_array( $artifact['metadata']['runtime_declarations'] ?? null ) ? $artifact['metadata']['runtime_declarations'] : array() as $declaration ) {
+			if ( ! is_array( $declaration ) || 'entity_collection' !== ( $declaration['kind'] ?? null ) || 'products' !== ( $declaration['type'] ?? null ) ) {
+				continue;
+			}
+			foreach ( is_array( $declaration['payload']['entities'] ?? null ) ? $declaration['payload']['entities'] : array() as $product ) {
+				if ( is_array( $product ) && is_string( $product['source_route'] ?? null ) && '' !== trim( $product['source_route'], '/' ) ) {
+					$products[ self::served_route_key( $product['source_route'] ) ] = true;
+				}
+			}
+		}
+		if ( array() === $products ) {
+			return $result;
+		}
+		$files     = is_array( $artifact['files'] ?? null ) ? $artifact['files'] : array();
+		$origin    = self::url_host( is_string( $artifact['provenance']['source_url'] ?? null ) ? $artifact['provenance']['source_url'] : '' );
+		$documents = array();
+		foreach ( $files as $index => $file ) {
+			$path = is_array( $file ) && is_string( $file['path'] ?? null ) ? $file['path'] : '';
+			if ( preg_match( '/\.html?$/i', $path ) ) {
+				$documents[ self::served_route_key( $path ) ] = $index;
+			}
+		}
+		$targets = array_intersect_key( $documents, $products );
+		$content = array();
+		foreach ( array() === $targets ? array() : $documents as $key => $index ) {
+			$path = $files[ $index ]['path'];
+			// Explicit producer routes are authoritative, and a product's own page is never a copy.
+			if ( isset( $products[ $key ] ) || ! empty( $files[ $index ]['metadata']['route_path'] ) || ( $artifact['entrypoint'] ?? null ) === $path ) {
+				continue;
+			}
+			$html      = Static_Site_Importer_Content_Policy::file_bytes( $files[ $index ], $payload_reader );
+			$canonical = is_string( $html ) ? self::canonical_key( $html, $path, $origin ) : null;
+			if ( ! is_string( $html ) || null === $canonical || ! isset( $targets[ $canonical ] ) ) {
+				continue;
+			}
+			$target = $files[ $targets[ $canonical ] ];
+			if ( ! array_key_exists( $canonical, $content ) ) {
+				$original              = Static_Site_Importer_Content_Policy::file_bytes( $target, $payload_reader );
+				$content[ $canonical ] = is_string( $original ) ? self::content_digest( $original ) : null;
+			}
+			if ( self::content_digest( $html ) !== $content[ $canonical ] ) {
+				continue;
+			}
+			$result['aliases'][] = array(
+				'from' => (string) preg_replace( '#/index\.html?$#i', '', Static_Site_Importer_Source_Route::public_source_route( $path ) ),
+				'to'   => Static_Site_Importer_Source_Route::public_source_route( $target['path'] ),
+			);
+			unset( $files[ $index ] );
+		}
+		$result['artifact']['files'] = array_values( $files );
+		return $result;
+	}
+
+	/** The served route a document's own-site canonical link names, or null. */
+	private static function canonical_key( string $html, string $path, string $origin ): ?string {
+		$tags = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( array( 'tag_name' => 'LINK' ) ) ) {
+			$rel  = $tags->get_attribute( 'rel' );
+			$href = $tags->get_attribute( 'href' );
+			if ( ! is_string( $rel ) || ! is_string( $href ) || ! in_array( 'canonical', (array) preg_split( '/\s+/', strtolower( trim( $rel ) ) ), true ) ) {
+				continue;
+			}
+			$href = trim( $href );
+			$host = self::url_host( $href );
+			if ( '' !== $host ) {
+				if ( $host !== $origin ) {
+					return null;
+				}
+				$href = (string) preg_replace( '~^(?:https?:)?//[^/?#]*~i', '', $href );
+				$href = '' === $href ? '/' : $href;
+			}
+			// A query names another rendition, not this document.
+			if ( '' === $href || str_contains( $href, '?' ) || str_contains( $href, ':' ) ) {
+				return null;
+			}
+			$href = (string) preg_replace( '/#.*$/', '', $href );
+			if ( ! str_starts_with( $href, '/' ) ) {
+				$href = dirname( '/' . Static_Site_Importer_Source_Route::public_source_route( $path ) ) . '/' . $href;
+			}
+			return self::served_route_key( $href );
+		}
+		return null;
+	}
+
+	/** Lower-case host and port of an absolute or protocol-relative URL, or ''. */
+	private static function url_host( string $url ): string {
+		return preg_match( '~^(?:https?:)?//([^/?#@]+)~i', $url, $match ) ? strtolower( $match[1] ) : '';
+	}
+
+	/**
+	 * What a document holds: its title, text, elements, and the attributes that
+	 * carry content. Two captures of one page can differ in animation state
+	 * (classes, inline styles and the capture's own `data-` attributes) and in the token a
+	 * server writes into a hidden field per request. Scripts and styles are
+	 * not content.
+	 */
+	private static function content_digest( string $html ): string {
+		$tags   = new WP_HTML_Tag_Processor( $html );
+		$digest = hash_init( 'sha256' );
+		$text   = '';
+		while ( $tags->next_token() ) {
+			$name = (string) $tags->get_token_name();
+			if ( '#text' === $name ) {
+				$text .= $tags->get_modifiable_text();
+				continue;
+			}
+			if ( '#tag' !== $tags->get_token_type() || in_array( $name, array( 'SCRIPT', 'STYLE', 'LINK', 'META' ), true ) ) {
+				continue;
+			}
+			$parts = array( trim( (string) preg_replace( '/\s+/u', ' ', $text ) ), ( $tags->is_tag_closer() ? '/' : '' ) . $name );
+			$text  = '';
+			if ( ! $tags->is_tag_closer() ) {
+				if ( in_array( $name, array( 'TITLE', 'TEXTAREA', 'NOSCRIPT', 'IFRAME' ), true ) ) {
+					$parts[] = $tags->get_modifiable_text();
+				}
+				$hidden = 'INPUT' === $name && 'hidden' === strtolower( (string) $tags->get_attribute( 'type' ) );
+				$names  = (array) $tags->get_attribute_names_with_prefix( '' );
+				sort( $names );
+				foreach ( $names as $attribute ) {
+					if ( in_array( $attribute, array( 'class', 'style', 'nonce' ), true ) || str_starts_with( $attribute, 'data-blocks-engine-' ) ) {
+						continue;
+					}
+					$value = $tags->get_attribute( $attribute );
+					if ( $hidden && 'value' === $attribute && is_string( $value ) && preg_match( '~^(?=.*[0-9])(?=.*[a-zA-Z])[a-zA-Z0-9_+/=.-]{32,}$~D', $value ) ) {
+						$value = 'token';
+					}
+					$parts[] = $attribute . '=' . ( is_string( $value ) ? $value : '' );
+				}
+			}
+			hash_update( $digest, (string) wp_json_encode( $parts, JSON_INVALID_UTF8_SUBSTITUTE ) );
+		}
+		hash_update( $digest, trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) );
+		return hash_final( $digest );
+	}
+
+	/**
 	 * A directory and its document URL can both have been served. Require the
 	 * receipt to identify both addresses and the exact retained file.
 	 *
