@@ -1038,6 +1038,9 @@ $plus         = $link_capture['rules']['quantity-plus'] ?? '';
 if ( ! str_contains( $minus, 'border-right-style:none' ) || str_contains( $minus, 'border-left' ) || ! str_contains( $plus, 'border-left-style:none' ) || str_contains( $plus, 'border-right' ) || str_contains( $link_capture['rules']['quantity-button'] ?? 'border', 'border' ) ) {
 	throw new RuntimeException( 'Joined step buttons must keep their own borders: ' . wp_json_encode( $link_capture['rules'] ) );
 }
+if ( ! str_contains( $link_capture['rules']['quantity-frame'] ?? '', 'border:0 !important;' ) ) {
+	throw new RuntimeException( 'Joined step buttons draw the outline, so the native frame must not.' );
+}
 if ( ! str_contains( $link_capture['css'], ' .wc-block-components-quantity-selector__button--minus{' . $minus . '}' ) || $link_capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $link_capture ) ) {
 	throw new RuntimeException( 'Joined step button receipt rejected.' );
 }

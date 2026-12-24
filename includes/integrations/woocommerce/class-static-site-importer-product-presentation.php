@@ -695,6 +695,11 @@ final class Static_Site_Importer_Product_Presentation {
 		// Joined buttons each drop the border the field already draws, so one
 		// button's sides must not reach the other.
 		$own_borders = $borders['quantity-minus'] !== $borders['quantity-plus'];
+		// Such cells draw the whole outline: Woo's frame must not add a second one.
+		if ( $own_borders && ! array_filter( array_keys( $frame ), static fn( $property ): bool => str_starts_with( (string) $property, 'border' ) ) ) {
+			$frame['border']         = '0';
+			$rules['quantity-frame'] = self::frame_declarations( $frame );
+		}
 		$buttons     = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
