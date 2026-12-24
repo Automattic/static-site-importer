@@ -990,6 +990,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			return self::parsed_block( $field );
 		}
+		// A step form's panel is never one field's box, whatever it holds.
+		if ( isset( $block['form_step_role'] ) ) {
+			return self::group_field( $block, $state );
+		}
 		$member = self::radio_member_slot( $block, $state );
 		if ( null !== $member ) {
 			return self::substitute( $member, $state, $parent_name );

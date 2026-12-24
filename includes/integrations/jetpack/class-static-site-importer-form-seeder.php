@@ -40,6 +40,7 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Plan_State' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Form_Readable_Substitution' ) ) {
 	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-readable-substitution.php';
 }
+require_once __DIR__ . '/class-static-site-importer-form-step-projection.php';
 require_once __DIR__ . '/class-static-site-importer-jetpack-donations.php';
 
 /**
@@ -378,6 +379,8 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 
+		Static_Site_Importer_Form_Step_Projection::prepare( $state, $available );
+
 		return self::readable_plan( $state, $available );
 	}
 
@@ -389,7 +392,9 @@ class Static_Site_Importer_Form_Seeder {
 		// The source form's classes live on that group, so the provider block
 		// carries only the layout scope.
 		$root      = self::form_root_as_group( Static_Site_Importer_Form_Readable_Substitution::substitute( $state->form['readable_blocks'][0], $state ) );
-		$slot      = Static_Site_Importer_Form_Readable_Substitution::control_slot( $state->form );
+		$root      = Static_Site_Importer_Form_Step_Projection::project( $root, $state );
+		$is_steps  = array() !== $state->step_form_attributes;
+		$slot      = $is_steps ? null : Static_Site_Importer_Form_Readable_Substitution::control_slot( $state->form );
 		$slot_hook = '';
 		if ( null !== $slot && 1 === count( $root['innerBlocks'] ) ) {
 			$slot_hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $slot['id'] );
@@ -411,9 +416,11 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		list( $root, $bare_labels ) = Static_Site_Importer_Form_Readable_Substitution::without_bare_choice_labels( $root, $bare_labels );
 		$form_attrs                 = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
+		$form_attrs                 = array_merge( $form_attrs, $state->step_form_attributes );
 		$form_attrs['className']    = $state->scope;
 		// Jetpack otherwise constructs a legacy Submit button for a buttonless form.
-		$has_submit = false;
+		// A step form always submits from the provider's own navigation.
+		$has_submit = $is_steps;
 		foreach ( $state->field_blocks as $field ) {
 			$has_submit = $has_submit || ( 'core/button' === $field['name'] && 'submit' === ( $field['attrs']['type'] ?? '' ) );
 		}
@@ -520,12 +527,13 @@ class Static_Site_Importer_Form_Seeder {
 			// Core's editor does not run the server-side source-class transfer hook,
 			// so only the front end leaves class-owned submit colours to the live source rules.
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], $presentation_form['presentation_graph'], Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
-			$state->scope
+			$state->scope,
+			$is_steps
 		);
 		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_control_frames( $overlay['overlay'], $state->scope, Static_Site_Importer_Form_Readable_Substitution::editor_control_frames( $state->presentation_descriptors, $state->scope, $state->control_frames ) );
 		$receipt            = array();
-		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'operations', $overlay['operations'] );
-		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'losses', array_merge( $overlay['losses'], $state->control_attribute_losses ) );
+		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'operations', array_merge( Static_Site_Importer_Form_Step_Projection::operations( $state ), $overlay['operations'] ) );
+		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'losses', array_merge( $overlay['losses'], $state->control_attribute_losses, $state->step_losses ) );
 		// Accepted omissions still belong in the persisted form receipt. Never
 		// mistake an omitted control for a successfully submitted provider field.
 		foreach ( $state->field_contract as $contract ) {
