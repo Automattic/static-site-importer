@@ -10,7 +10,6 @@ import path from 'node:path';
 import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { regressedSignatures, reportRegression } from './bisect-report.mjs';
-import { corpusRefutation } from './corpus-check.mjs';
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { studioInstallCommand, useStudio, useWordPress } from './studio.mjs';
@@ -24,6 +23,8 @@ import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
+import { declareSite, namingRule } from './public-text.mjs';
+import { corpusRefutation, namesRefutation } from './corpus-check.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
 import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, rankTargets, routeCensus, targetPrompt, worstRoute } from './wrapper-census.mjs';
 
@@ -71,6 +72,8 @@ if (!replay && !fs.existsSync(reimport.ssi_zip)) gh('release', 'download', '-R',
 const compareClient = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
 const bases = replay?.bases ?? measuredBases(trunk, reimport, repos, compareClient);
 const runsRoot = path.resolve(process.env.LOOP_RUNS_DIR || path.dirname(args.scoreboard || args['replay-triage']?.replace(/-p\d+-triage\/triage\.json$/, '-scoreboard.jsonl') || args.work));
+// Every GitHub write names the site as this allows (public-text.mjs).
+declareSite({ site: result.url, runs: runsRoot });
 const cloneRoot = replay ? runsRoot : path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
 const clones = replay ? {} : { 'blocks-engine': args['blocks-engine'], 'static-site-importer': repoClone(repos['static-site-importer'].github, cloneRoot), [compareClient.owner_repo]: repoClone(repos[compareClient.owner_repo].github, cloneRoot) };
 // Reduction, predicates and non-engine candidates all use the same frozen
@@ -181,7 +184,7 @@ function boundedTarget(item) {
   return replayTarget(item.check, item.cells?.[0]?.evidence);
 }
 
-function queueCook({ item, finding, pr, comments, shared = [], health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, checkable }, action) {
+function queueCook({ item, finding, pr, comments, shared = [], health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, namesSite, checkable }, action) {
   const tools = action.type === 'tools_cook';
   if (action.intermittent && !boundedTarget(item)) item.intermittent = true;
   const repo = repos[item.repo];
@@ -272,6 +275,11 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`) makes other imports worse: replaying the frozen capture corpus with it (\`lab/import-loop/corpus.mjs\` in static-site-importer) regresses these site cells against trunk, as recorded on the pull request. Continue on its branch and keep the fix from changing those sites' output:`,
       untrustedData(corpusRegressed.map((r) => `${r.site}: ${r.cells.join(', ')}`).join('\n')),
     ] : []),
+    ...(namesSite ? [
+      '',
+      `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`) names the imported site in the added lines below. Continue on its branch, take the name out of them and keep the fix:`,
+      untrustedData(namesSite.join('\n')),
+    ] : []),
     ...(collateral?.exit === 1 ? [
       '',
       ...refusalFeedback(pr, collateral.report),
@@ -320,6 +328,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       `- The acceptance gate rebuilds only the materializer, so it cannot run this repository's code: the acceptance gate records that and exits zero. The next pass imports the site through the released importer and measures this fix there. Done is the focused regression test below and the tests nearest your change; declare the task complete when they pass. CI runs the repository's suite on the pull request.`,
     ]),
     '- One focused regression test that fails before the fix and passes after, through the public interface.',
+    ...namingRule(),
     `- ${agentSessionText}`,
   ].join('\n'));
   // Cook resolves the issue itself: it reworks the one open linked PR on
@@ -485,12 +494,13 @@ async function measureHead(context) {
   const trunkConflict = refuted.find((c) => /head conflicts with/.test(c.reason || ''));
   const conflicting = health.mergeable === 'CONFLICTING' || Boolean(trunkConflict);
   const corpusRegressed = corpusRefutation(prComments(pr.url), pr.headRefOid);
+  const namesSite = namesRefutation(prComments(pr.url), pr.headRefOid);
   const toolFailure = item.tools_check && !item.tools_check.verdict.pass;
-  if (toolFailure || refuted.length || collateral?.exit === 1 || health.failed.length || conflicting || corpusRegressed) {
-    item.refuted = { pr: pr.url, head: pr.headRefOid, cells: refuted, ...(toolFailure ? { tools: item.tools_check.verdict } : {}), ...(collateral?.exit === 1 ? { collateral: collateral.report } : {}), ...(health.failed.length ? { ci: health.failed } : {}), ...(conflicting ? { conflicting } : {}), ...(corpusRegressed ? { corpus: corpusRegressed } : {}) };
+  if (toolFailure || refuted.length || collateral?.exit === 1 || health.failed.length || conflicting || corpusRegressed || namesSite) {
+    item.refuted = { pr: pr.url, head: pr.headRefOid, cells: refuted, ...(toolFailure ? { tools: item.tools_check.verdict } : {}), ...(collateral?.exit === 1 ? { collateral: collateral.report } : {}), ...(health.failed.length ? { ci: health.failed } : {}), ...(conflicting ? { conflicting } : {}), ...(corpusRegressed ? { corpus: corpusRegressed } : {}), ...(namesSite ? { names: namesSite } : {}) };
   }
   facts.refuted = item.refuted;
-  Object.assign(context, { health, refuted, collateral, trunkConflict, conflicting, corpusRegressed });
+  Object.assign(context, { health, refuted, collateral, trunkConflict, conflicting, corpusRegressed, namesSite });
 }
 
 const plans = blockers.map(prepare);
@@ -567,6 +577,7 @@ if (idle) log(`idle: nothing to Cook, judge or land; the chain stops until a tra
 const output = {
   iteration: Number(args.iteration),
   site: result.site,
+  runs: runsRoot,
   reimport,
   routes: result.routes,
   findings_path: path.resolve(args.findings),

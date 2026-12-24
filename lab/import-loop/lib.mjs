@@ -10,22 +10,16 @@ import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
+import { canonicalSiteUrl, publicId } from './public-text.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { mostLeft } from './performance-replay.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
-// Source-site identity, not the WordPress path or a comparison route. Keep the
-// path and query; URL normalizes the scheme, host, port and empty HTTP path.
-export function canonicalSiteUrl(value) {
-  if (typeof value !== 'string') return null;
-  try {
-    const url = new URL(value);
-    url.hash = '';
-    return url.href;
-  } catch { return null; }
-}
-const sameSite = (recorded, site) => Boolean(site && canonicalSiteUrl(recorded) === site);
+export { canonicalSiteUrl };
+// Whether text posted earlier names `site` (a canonical URL): by its public id,
+// or by its URL, as markers were posted before ids and still are for demos.
+const sameSite = (recorded, site) => Boolean(site && recorded && (canonicalSiteUrl(recorded) === site || recorded === publicId(site)));
 const canonicalScope = (scope) => ({ ...scope, site: canonicalSiteUrl(scope.site) });
 
 // A check reads the capture as <source>/<captureName(url)> (capture-dir.mjs), as
@@ -222,6 +216,10 @@ const scopeOf = (body = '') => {
   const scope = body.match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1];
   return scope ? JSON.parse(scope) : null;
 };
+// Whether `body` carries the reroute scope of `scope`, its site by id or URL.
+export const carriesScope = (body, { site, from, signature, path: lane }) => [...String(body || '').matchAll(/<!-- import-loop:reroute-scope (\{.*?\}) -->/g)]
+  .map((match) => JSON.parse(match[1]))
+  .some((posted) => sameSite(posted.site, canonicalSiteUrl(site)) && posted.from === from && posted.signature === signature && posted.path === lane);
 // The issue a site tracks a finding on: its own rerouted issue first, else the
 // shared one; open before closed, so a finding that returns reopens its record.
 // A signature names a kind of finding, not one bug, so a closed issue is the
@@ -269,9 +267,9 @@ export const printedVerdict = (stdout) => {
   return null;
 };
 // The own count of a head that only its acceptance refuted (no failing cell, CI
-// job, conflict or corpus regression), else null.
+// job, conflict, corpus regression or site name), else null.
 const refusedOwn = (refuted) => {
-  if (!refuted?.collateral || refuted.cells?.length || refuted.ci || refuted.conflicting || refuted.corpus) return null;
+  if (!refuted?.collateral || refuted.cells?.length || refuted.ci || refuted.conflicting || refuted.corpus || refuted.names) return null;
   return printedVerdict(refuted.collateral[0])?.own ?? null;
 };
 // Such a head is a near miss when its own finding improved on the re-import:
@@ -550,7 +548,7 @@ export const cookHistory = (comments, site, contains = null) => {
       failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
       const target = rerouteOf(body);
-      const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+/gi);
+      const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+|\bsite-[0-9a-f]{12}\b/gi);
       if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = { ...target, note: body };
     }
   }

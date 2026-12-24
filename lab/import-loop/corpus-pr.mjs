@@ -25,6 +25,7 @@ import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, headDir, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
+import { declareSite } from './public-text.mjs';
 import { claimWork, CORPUS_WORK } from './retain.mjs';
 import { useWordPress } from './studio.mjs';
 
@@ -92,6 +93,8 @@ async function main() {
   if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]');
   // Every replay and baseline runs one WordPress version (empty: the loop's pin).
   useWordPress(args['wp-version']);
+  // The corpus holds only sites.json's public demos.
+  declareSite({ site: null });
   const concurrency = Number(args.concurrency || 2);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer');
   const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;

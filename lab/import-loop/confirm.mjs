@@ -22,6 +22,9 @@
 // as soon as that Cook settles, so a fix merges without waiting for the pass's
 // slowest Cook. --uncooked 1 confirms the tracked issues no Cook works this
 // pass, alongside the Cooks. Confirmed drafts are marked ready for review.
+// A pull request on a private site is refused when its added lines name the site,
+// and its title and body are rewritten to the site's id before it lands
+// (public-text.mjs).
 // `merge` is the confirmed PRs still at the checked head; with --merge 1
 // Homeboy lands those with a recorded Cook publication. No human approves:
 // confirmation, green CI and the corpus status are the merge contract.
@@ -30,7 +33,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
-import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
+import { declareSite, publicDiffNames, publicId, publicText } from './public-text.mjs';
+import { corpusCheck, corpusNote, corpusStatus, namesNote } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
 import { unchangedRefutation } from './decide.mjs';
@@ -46,6 +50,7 @@ const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
 // Re-imports run the WordPress version the pass's triage recorded (or --wp-version).
 useWordPress(args['wp-version'] || triage.reimport?.wordpress);
 const runsRoot = path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
+declareSite({ site: triage.url, runs: triage.runs ?? runsRoot });
 const clones = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [
   name, name === 'blocks-engine' ? args['blocks-engine'] : repoClone(repo.github, runsRoot),
 ]));
@@ -142,6 +147,16 @@ for (const [pr, v] of entries) {
   gh('api', `repos/${v.at.pr.github}/statuses/${v.head}`, '-f', `state=${status.state}`, '-f', `context=${CORPUS_CONTEXT}`, '-f', `description=${status.description}`);
   log(pr, 'corpus status', status.state, status.description);
 }
+// A head whose added lines name a private site is refused, whatever it measures.
+if (publicId()) for (const [pr, v] of entries.filter(([, v]) => !v.failing.length && !v.reasons.length)) {
+  let names;
+  try { names = publicDiffNames(gh('pr', 'diff', pr)); } catch (error) { v.reasons.push(`could not read the diff to check it for the site's name: ${String(error.stderr || error.message).trim().split('\n').pop()}`); continue; }
+  if (!names.length) continue;
+  const lines = names.map(({ file, line }) => (line === null ? file : `${file}:${line}`));
+  log(pr, `names the site at ${lines.join(', ')}`);
+  v.failing.push({ names: lines, reason: `added lines name the imported site: ${lines.join(', ')}` });
+  gh('pr', 'comment', pr, '--body', `${namesNote(v.head, lines.slice(0, 50))}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+}
 const refuted = entries.filter(([, v]) => v.failing.length).map(([pr, v]) => ({ pr, head: v.head, cells: v.failing }));
 const unconfirmed = entries.filter(([, v]) => !v.failing.length && v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, reason: [...new Set(v.reasons)].join("; ") }));
 const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, warnings: [...new Set(v.warnings)] }));
@@ -177,11 +192,15 @@ for (const { pr, head } of confirmed) {
   const outcome = { pr, head };
   if (args.merge) landing.push(outcome);
   // Check the live head before changing review state or handing it to Homeboy.
-  const review = JSON.parse(gh('pr', 'view', pr, '--json', 'headRefOid,isDraft'));
+  const review = JSON.parse(gh('pr', 'view', pr, '--json', publicId() ? 'headRefOid,isDraft,title,body' : 'headRefOid,isDraft'));
   if (review.headRefOid !== head) {
     Object.assign(outcome, { state: 'waiting', reason: 'head changed since confirmation' });
     if (!args.merge) log(pr, outcome.reason);
     continue;
+  }
+  // Its title and body become the merge commit's message: gh.mjs sends them with the site's id.
+  if ([review.title, review.body].some((text) => text && publicText(text) !== text)) {
+    gh('api', '-X', 'PATCH', `repos/${github}/pulls/${number}`, '-f', `title=${review.title}`, '-f', `body=${review.body ?? ''}`);
   }
   if (review.isDraft) gh('pr', 'ready', pr);
   merge.push({ github, number, sha: head });

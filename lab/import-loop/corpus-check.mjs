@@ -23,6 +23,7 @@ import { splitFlaky } from './flake.mjs';
 
 const KNOWN_SITES = JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'));
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
+const NAMES_NOTE = '<!-- import-loop:names-site ';
 
 // One replay's verdict: regressed and improved cells per site, anything the
 // replay could not measure, and each site's structure and weight against the
@@ -42,15 +43,23 @@ export function corpusOutcome(replay) {
   };
 }
 
-// The regressions confirm recorded on a pull request for this exact head, or null.
-export function corpusRefutation(comments, head) {
-  for (const { body = '' } of [...comments].reverse()) {
-    if (!body.startsWith(CORPUS_NOTE)) continue;
-    const note = JSON.parse(body.slice(CORPUS_NOTE.length, body.indexOf(' -->')));
-    return note.head === head ? note.regressed : null;
-  }
-  return null;
-}
+// What confirm recorded on a pull request under `marker` for this exact head, or null.
+const refutationNote = (comments, marker, head) => {
+  const body = comments.findLast((comment) => comment.body?.startsWith(marker))?.body;
+  const note = body && JSON.parse(body.slice(marker.length, body.indexOf(' -->')));
+  return note?.head === head ? note : null;
+};
+export const corpusRefutation = (comments, head) => refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
+// The added lines (`file:line`) that name the imported site.
+export const namesRefutation = (comments, head) => refutationNote(comments, NAMES_NOTE, head)?.lines ?? null;
+export const namesNote = (head, lines) => [
+  `${NAMES_NOTE}${JSON.stringify({ head, lines })} -->`,
+  `Import loop refused head \`${head.slice(0, 8)}\`: its diff names the imported site, which is private, at:`,
+  '',
+  ...lines.map((line) => `- \`${line}\``),
+  '',
+  'The next pass reworks this head on its branch.',
+].join('\n');
 
 // GitHub caps status descriptions at 140 characters. Corpus sites without a
 // baseline were not replayed: a verdict names them ahead of its notes, so the

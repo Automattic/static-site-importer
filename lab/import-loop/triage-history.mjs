@@ -138,7 +138,7 @@ export function previousRefutations(pass) {
     // (confirm runs from triage's staged copy of the same commit): it records
     // that commit, and is reused only while it is still the tools base.
     const judged = { bases: prior.bases, ...(item.lane === 'tools' ? { tools: prior.tools_commit ?? null } : {}) };
-    const verdicts = confirmed.filter((v) => v.cells.some((cell) => cell.corpus || cell.signature === item.signature));
+    const verdicts = confirmed.filter((v) => v.cells.some((cell) => cell.corpus || cell.names || cell.signature === item.signature));
     const refs = new Map(verdicts.map((v) => [v.pr, { pr: v.pr, head: v.head, ...judged }]));
     if (item.refuted && !refs.has(item.refuted.pr)) {
       const { pr, head } = item.refuted;
