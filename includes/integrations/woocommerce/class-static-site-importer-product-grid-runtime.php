@@ -376,7 +376,38 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 				$tags->set_attribute( 'style', rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';display:block' );
 			}
 		}
-		return $tags->get_updated_html();
+		return self::pin_purchase_button( $tags->get_updated_html(), (string) ( $block['attrs']['className'] ?? '' ) );
+	}
+
+	/**
+	 * Repeat the native purchase button for a source that pins a copy of it to
+	 * the screen. The copy sits in the same form, so it buys the same product
+	 * with the chosen quantity, and WooCommerce enables or disables both.
+	 */
+	private static function pin_purchase_button( string $html, string $class_name ): string {
+		$classes = preg_split( '/\s+/', $class_name, -1, PREG_SPLIT_NO_EMPTY );
+		if ( ! is_array( $classes ) || ! in_array( 'ssi-pinned-purchase', $classes, true )
+			|| 1 !== preg_match_all( '~<button\b[^>]*\bsingle_add_to_cart_button\b[^>]*>.*?</button>~s', $html, $buttons, PREG_OFFSET_CAPTURE ) ) {
+			return $html;
+		}
+		list( $button, $offset ) = $buttons[0][0];
+
+		$after_scroll = in_array( 'ssi-pinned-after-scroll', $classes, true );
+		$copy         = new WP_HTML_Tag_Processor( $button );
+		$copy->next_tag();
+		$copy->remove_attribute( 'id' );
+		$copy->add_class( 'ssi-pinned-button' );
+		if ( $after_scroll ) {
+			$copy->add_class( 'ssi-pinned-resting' );
+		}
+		return substr_replace( $html, $copy->get_updated_html() . ( $after_scroll ? wp_get_inline_script_tag( self::pinned_button_script() ) : '' ), $offset + strlen( $button ), 0 );
+	}
+
+	/** Show the pinned copy only while the button before it is above the screen. */
+	private static function pinned_button_script(): string {
+		return '(function(){var copy=document.currentScript.previousElementSibling,button=copy.previousElementSibling;'
+			. 'new IntersectionObserver(function(entries){var entry=entries[entries.length-1],box=entry.boundingClientRect;'
+			. 'copy.classList.toggle("ssi-pinned-resting",entry.isIntersecting||!box.height||box.top>0);}).observe(button);})();';
 	}
 
 	/**
@@ -947,7 +978,7 @@ JS;
 
 	/** Size native product links relative to the imported image box. */
 	public static function layout_css(): string {
-		return '.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}'
+		return '.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }
