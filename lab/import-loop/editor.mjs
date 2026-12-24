@@ -13,6 +13,7 @@ import { wordpressRunner } from './wordpress.mjs';
 import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { frontendImagePaths } from './image-paths.mjs';
@@ -195,7 +196,7 @@ const ENTITY_BLOCK = /^core\/(template-part|block|navigation)$/;
 
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
 async function loadFront(page, url) {
-  const response = await page.goto(url, { waitUntil: 'load', timeout: 120_000 }).catch((error) => { throw unobserved(error.message); });
+  const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS }).catch((error) => { throw unobserved(error.message); });
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
 
@@ -372,14 +373,14 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
-    await page.goto(new URL('/wp-login.php', wpUrl).href);
+    await page.goto(new URL('/wp-login.php', wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
     // Logging in lands on the first wp-admin load of a fresh import, which runs
     // one-time admin work that can outlast even an editor-boot budget on a
     // loaded host. Wait only for the redirect to wp-admin to commit, not for
     // that page's load event: the editor checks navigate on their own.
     try {
       await Promise.all([
-        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
+        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: NAVIGATION_TIMEOUT_MS }),
         submitLogin(page, user, pass),
       ]);
     } catch (error) {
