@@ -20,13 +20,14 @@ test('each failing scorecard check in the import report is a theme finding owned
   assert.deepEqual(economy.evidence, { measured: report.block_theme_scorecard.checks.template_economy.measured, pass_threshold: report.block_theme_scorecard.checks.template_economy.pass_threshold, measure: { value: 126, limit: 0 } });
 });
 
-test('a fix that only shrinks a scorecard check\'s excess is incremental progress', () => {
-  // lovable-apex class_naming before and with a fix: opaque classes 76 -> 44, engine classes unchanged, still failing.
-  const at = (opaque) => ({ severity: 'blocker', signature: 'naming', check: 'theme_scorecard_class_naming', occurrences: [{ route: null, width: null, evidence: scorecardFindings({ finding_packets: { packets: [{ type: 'block_theme_scorecard_check', owner: 'static-site-importer', observed: { reason_code: 'block_theme_scorecard_class_naming', measured: { engine_class_tokens: 1135, opaque_class_tokens: opaque } }, expected: { pass_threshold: { engine_class_tokens_max: 0, opaque_class_tokens_max: 0 } } }] } })[0].evidence }] });
+test('a fix that only shrinks a scorecard check\'s excess is incremental progress from a fifth less', () => {
+  const at = (opaque, engine = 1135) => ({ severity: 'blocker', signature: 'naming', check: 'theme_scorecard_class_naming', occurrences: [{ route: null, width: null, evidence: scorecardFindings({ finding_packets: { packets: [{ type: 'block_theme_scorecard_check', owner: 'static-site-importer', observed: { reason_code: 'block_theme_scorecard_class_naming', measured: { engine_class_tokens: engine, opaque_class_tokens: opaque } }, expected: { pass_threshold: { engine_class_tokens_max: 0, opaque_class_tokens_max: 0 } } }] } })[0].evidence }] });
   const visual = [{ route: '/', width: 1280, verified: true, scores: [{ pass: true }] }];
-  const result = compareImports({ findings: [at(76)], visual }, { findings: [at(44)], visual }, 'naming', [{ route: null, width: null }]);
-  assert.deepEqual(result.own, { before: 1, after: 1, excess: { before: 1211, after: 1179 } });
-  assert.equal(result.pass, true);
+  // Opaque classes 76 -> 44 alone are 3% of the check's excess; with fewer engine classes too, over a fifth.
+  for (const [now, after, pass] of [[at(44), 1179, false], [at(44, 900), 944, true]]) {
+    const result = compareImports({ findings: [at(76)], visual }, { findings: [now], visual }, 'naming', [{ route: null, width: null }]);
+    assert.deepEqual([result.own, result.pass], [{ before: 1, after: 1, excess: { before: 1211, after } }, pass]);
+  }
 });
 
 test('scorecard findings are blockers except the provisional, noisy checks', () => {

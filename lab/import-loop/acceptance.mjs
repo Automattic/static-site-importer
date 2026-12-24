@@ -69,10 +69,10 @@ function openedIn(before, after) {
 }
 
 // The candidate's own proof, from the first comparison and what a retry
-// recovered: its finding improved (progress.mjs `ownChange`), with or without
-// occurrences left. While some are left, the base counts only what the
-// candidate could still show: not a view its reference dropped, nor a
-// route-less occurrence on routes it did not open.
+// recovered: its finding improved (progress.mjs `ownChange`): cleared, at least
+// a fifth fewer occurrences, or as many with at least a fifth less excess. While
+// some are left, the base counts only what the candidate could still show: not a
+// view its reference dropped, nor a route-less occurrence on routes it did not open.
 // `gaps`: the measurement gaps a retry replaces; `pair`: its two imports. The
 // retry only replaces counts in cells that had a gap, never using the absence
 // of a finding in an incomplete retry. The trunk count is replaced only where

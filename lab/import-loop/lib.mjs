@@ -11,6 +11,7 @@ import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
 import { gitNetwork } from './git-network.mjs';
+import { mostLeft } from './performance-replay.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
@@ -770,6 +771,9 @@ const collaterals = new Map();
 // nothing: without the verdict line it is a failed comparison (2), which leaves
 // the head unconfirmed instead of refuting it and charging the issue a rework.
 export const collateralResult = (run) => ({ exit: run.status === 1 && printedVerdict(run.stdout)?.pass !== false ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
+// A finding's own counts, and how much a fix has to change them (progress.mjs `ownChange`).
+const notEnough = ({ before, after, excess } = {}) => `the finding's own cells count ${before} occurrences before and ${after} after${excess ? `, with an excess past their limits of ${excess.before} before and ${excess.after} after` : ''}. `
+  + `A fix must clear the finding, or leave at least a fifth fewer occurrences${before ? ` (at most ${Math.floor(mostLeft(before))})` : ''}, or as many with at least a fifth less excess past their limits${excess?.before ? ` (at most ${mostLeft(excess.before)})` : ''}`;
 // What a refused head's acceptance tells the next Cook. A head that does not
 // prove its own improvement is told that first; differences accept.mjs did not confirm
 // are never presented as regressions.
@@ -778,7 +782,7 @@ export function refusalFeedback(pr, report) {
   const head = `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`)`;
   const unproved = verdict?.own_view_gone ? 'the candidate capture dropped the reference view that showed the finding, so its absence proves nothing'
     : verdict?.own_repro ? 'the reduced page does not go from failing to passing'
-      : `the finding's own cells count ${verdict?.own?.before} occurrences before and ${verdict?.own?.after} after`;
+      : notEnough(verdict?.own);
   const regressed = (verdict?.blockers_regressed?.length ?? 0) - (verdict?.warnings?.length ?? 0) + (verdict?.visual_regressions?.length ?? 0);
   const rest = verdict?.skipped
     ? 'The check stopped there. What `skipped` names was not measured, so nothing is known about it: it is neither cleared nor unchanged:'

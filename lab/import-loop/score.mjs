@@ -164,7 +164,8 @@ const line = {
   measures: now ? blockerMeasures(evaluated.findings) : null,
   // Blockers this pass found only in cells the previous pass never measured.
   newly_measured: now ? newlyMeasuredOnly(evaluated.progress) : null,
-  // Blockers with fewer occurrences, or less excess, than the previous pass.
+  // Blockers with at least a fifth fewer occurrences, or as many and a fifth
+  // less excess, than the previous pass.
   improved: now ? improvedSignatures(evaluated.progress) : null,
   ...(incomplete.length ? { incomplete } : {}),
   // Also retain retries that recovered without producing a finding.

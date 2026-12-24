@@ -436,9 +436,15 @@ test('a finding that improves passes with occurrences left, and only like for li
     ] };
   };
   const base = { counts: { '/': 5, '/about/': 3 }, side: 1 };
-  for (const { label, before = base, after, retry, trunk = null, finding = scope.finding_cells, repro = null, pass, stopped = false, own: counted } of [
+  for (const { label, before = base, after, retry, trunk = null, finding = scope.finding_cells, repro = null, pass, stopped = false, own: counted, says } of [
     { label: 'improved', after: { counts: { '/': 2, '/about/': 3 }, side: 1 }, pass: true, own: { before: 8, after: 5 } },
     { label: 'as many with less excess', before: { counts: { '/': 1 }, measure: 125 }, after: { counts: { '/': 1 }, measure: 100 }, pass: true, own: { before: 1, after: 1, excess: { before: 35, after: 10 } } },
+    { label: 'a small improvement in occurrences', before: { counts: { '/': 641 } }, after: { counts: { '/': 562 } }, pass: false, stopped: true, says: /641 occurrences before and 562 after\. .*at least a fifth fewer occurrences \(at most 512\)/ },
+    { label: 'exactly a fifth fewer occurrences', before: { counts: { '/': 10 } }, after: { counts: { '/': 8 } }, pass: true },
+    { label: 'a small improvement in excess', before: { counts: { '/': 1 }, measure: 140 }, after: { counts: { '/': 1 }, measure: 131 }, pass: false, stopped: true, says: /50 before and 41 after\. .*at least a fifth less excess past their limits \(at most 40\)/ },
+    { label: 'exactly a fifth less excess', before: { counts: { '/': 1 }, measure: 140 }, after: { counts: { '/': 1 }, measure: 130 }, pass: true },
+    { label: 'a small improvement in the measured cells, with a gap in another', after: { counts: { '/': 7 }, gap: ['/about/'] }, pass: false, stopped: true },
+    { label: 'cleared', before: { counts: { '/': 1 } }, after: {}, pass: true },
     { label: 'as many with more excess', before: { counts: { '/': 1 }, measure: 100 }, after: { counts: { '/': 1 }, measure: 125 }, pass: false, stopped: true },
     { label: 'improved with a confirmed regression', after: { counts: { '/': 2 }, side: 4 }, retry: { counts: { '/': 2 }, side: 4 }, trunk: base, pass: false },
     { label: 'improved, the regression does not reproduce', after: { counts: { '/': 2 }, side: 4 }, retry: { counts: { '/': 2 }, side: 1 }, pass: true },
@@ -461,6 +467,7 @@ test('a finding that improves passes with occurrences left, and only like for li
     const verdict = acceptanceVerdict(was, first, first, 'own', selected, repro, was, pair);
     assert.equal(verdict.pass, pass, label);
     if (counted) assert.deepEqual(verdict.own, counted, label);
+    if (says) assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, [JSON.stringify({ pass: verdict.pass, own: verdict.own, own_proved: verdict.own_proved })]).join('\n'), says, label);
   }
 });
 

@@ -6,11 +6,17 @@ import { isEntry } from './entry.mjs';
 
 const sha = /^[a-f0-9]{64}$/;
 const emptyDigest = createHash('sha256').digest('hex');
+// What may be left of a finding after a fix that does not clear it: at most this
+// share of its occurrences or excess, or of a replayed measurement. A smaller
+// change is within what two runs of the same code differ by.
+export const IMPROVED_RATIO = 0.8;
+// The most of `before` (to three decimals) that still counts as improved.
+export const mostLeft = (before) => Math.floor(Math.round(before * 1000) * IMPROVED_RATIO) / 1000;
 const positive = (n) => Number.isFinite(n) && n > 0;
 
 export function replayTarget(check, evidence) {
   const limit = evidence?.measure?.limit;
-  const ratio = evidence?.replay_ratio ?? 0.8;
+  const ratio = evidence?.replay_ratio ?? IMPROVED_RATIO;
   if (!positive(limit) || !positive(ratio) || ratio >= 1) return null;
   const outputChange = evidence.replay_output_change;
   const criteria = { limit, ratio, ...(outputChange ? { outputChange } : {}) };

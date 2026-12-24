@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { isEntry } from './entry.mjs';
 import { findingSignature } from './lib.mjs';
+import { mostLeft } from './performance-replay.mjs';
 
 // Counts are actual block instances where evidence supplies a count, not
 // merely the number of route/width cells carrying the finding.
@@ -26,13 +27,19 @@ export function excess(finding, cells) {
 export const blockerMeasures = (findings) => Object.fromEntries(findings
   .filter((f) => f.severity === 'blocker' && f.occurrences.some((o) => o.evidence?.measure))
   .map((f) => [f.signature, f.occurrences.map((o) => o.evidence?.measure).filter(Boolean).map((m) => ({ value: m.value, limit: m.limit }))[0]]));
-// Fewer occurrences, or as many and less excess past their limits.
+// Which way a finding moved, by any amount: fewer occurrences, or as many and
+// less excess past their limits, is negative. Any growth is a regression.
 const change = (was, now, wasExcess, nowExcess) => (now !== was ? now - was : Math.sign(nowExcess - wasExcess));
+// Whether a finding's counts ({ before, after, excess }) improved enough to
+// prove a fix: cleared, at least a fifth fewer occurrences (IMPROVED_RATIO), or
+// as many with at least a fifth less excess.
+const improvedEnough = ({ before, after, excess: past = { before: 0, after: 0 } }) => change(before, after, past.before, past.after) < 0
+  && (after === 0 || (after < before ? after <= mostLeft(before) : past.after <= mostLeft(past.before)));
 // A finding's own counts in `cells` on both sides, and whether it improved.
 export function ownChange(was, now, cells) {
-  const own = { before: occurrences(was, cells), after: occurrences(now, cells) };
   const past = { before: excess(was, cells), after: excess(now, cells) };
-  return { own: { ...own, ...(past.before || past.after ? { excess: past } : {}) }, improved: change(own.before, own.after, past.before, past.after) < 0 };
+  const own = { before: occurrences(was, cells), after: occurrences(now, cells), ...(past.before || past.after ? { excess: past } : {}) };
+  return { own, improved: improvedEnough(own) };
 }
 
 // The scorer emits each defect as one failure string whose leading words name
@@ -160,8 +167,9 @@ const inMeasured = (finding, measured, keep = true) => finding && { ...finding, 
 // merged fix whose blocker remains only there still cleared what was measured.
 export const newlyMeasuredOnly = (progress) => (progress?.newly_measured || []).map((f) => f.signature)
   .filter((signature) => ![...(progress.regressed || []), ...(progress.unchanged || []), ...(progress.removed || [])].some((f) => f.signature === signature && f.after > 0));
-// Signatures this pass measured improved, in cells both passes measured.
-export const improvedSignatures = (progress) => (progress?.removed || []).map((f) => f.signature);
+// Signatures this pass measured improved, in cells both passes measured, by the
+// rule acceptance uses: `removed` also lists smaller reductions.
+export const improvedSignatures = (progress) => (progress?.removed || []).filter(improvedEnough).map((f) => f.signature);
 // One line per pass: occurrences removed, regressed and newly measured.
 export const progressSummary = (progress) => {
   const sum = (list, value) => (list || []).reduce((n, f) => n + value(f), 0);
