@@ -246,6 +246,8 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const gaps = allGaps.map((gap) => ({ ...gap, occurrences: gap.occurrences.filter((o) => !onBase(gap, o)) })).filter((gap) => gap.occurrences.length);
   const unmeasured = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified && !shared.visual(asCell(cell)));
   const { own, proved: proof, viewGone: ownViewGone, retried, measurement: ownMeasurement } = ownProof(before, measured, signature, scope, repro, confirmation?.noise, pair);
+  // Occurrences only the first run saw, in cells the retry could not measure.
+  const ownUnsettled = pair ? ownProof(before, measured, signature, scope, repro, confirmation.noise).own.after : 0;
   const recoveredVisual = confirmation?.noise.filter((flag) => flag.kind === 'visual_unmeasured').map((flag) => flag.cell) ?? [];
   const ownUnmeasured = ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
@@ -267,7 +269,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   return { ...reported, unconfirmed, own_proved: proof, pass: proof && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
       && !result.visual_regressions.length && !visualUnmeasured.length && !unconfirmed.blockers.length && !unconfirmed.visual.length,
     own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
-    own_unmeasured: ownUnmeasured, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
+    own_unmeasured: ownUnmeasured, own_unsettled: ownUnsettled, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }
 
@@ -304,6 +306,17 @@ export function stoppedVerdict(before, measured, inherited, signature, scope, re
     blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
     unconfirmed: { blockers: [], visual: [] }, unmeasured_on_base: [], noise: [], confirmation_unmeasured: [],
     acceptance_scope: { ...scope, measured_cells: state.visual.filter((cell) => cell.verified).length } };
+}
+
+// Whether a refusal rests on something measured, so running the gate again would
+// only repeat it: the finding is still there (on the reduced page, which decides
+// alone, else on the import), or trunk's retry in `pair` confirmed a regression.
+// Gaps beside such a reason do not matter; a refusal for gaps alone is not final.
+export function refusalIsFinal(result, pair = null) {
+  if (result.pass) return false;
+  const unfixed = result.own_repro ? result.own_repro.after === 0 : result.own.after > (result.own_unsettled ?? 0);
+  const regressed = result.visual_regressions.length > 0 || result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
+  return unfixed || (Boolean(pair?.before) && regressed);
 }
 
 // The reason a gap recorded, whatever shape its evidence has.
