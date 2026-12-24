@@ -1162,8 +1162,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$nodes    = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
 		$node     = self::painted_ancestor( $state->form, $control, count( self::saved_elements( $block ) ) ) ?? $nodes[ $nodes[ 'control-' . $control ]['parent'] ?? '' ] ?? array();
 		$selector = $node['source']['selector'] ?? null;
-		$frame    = is_string( $selector ) ? self::source_frame_element( $state->form, $selector ) : null;
 		// The readable tree already proved that the frame's one button is the trigger.
+		if ( isset( $node['foreign_content'] ) ) {
+			return array() === array_diff( $node['foreign_content'], array( 'button' ) ) ? $control : null;
+		}
+		$frame = is_string( $selector ) ? self::source_frame_element( $state->form, $selector ) : null;
 		return null === $frame || self::source_element_holds_control_alone( $frame, 'not(ancestor-or-self::button)' ) ? $control : null;
 	}
 
@@ -1982,11 +1985,47 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param int                 $wrappers How many saved wrappers surround the frame.
 	 */
 	private static function source_frame_holds_control_alone( array $form, string $selector, int $wrappers ): bool {
+		$content = self::stated_foreign_content( $form, $selector, $wrappers );
+		if ( null !== $content ) {
+			return array() === $content;
+		}
 		$frame = self::source_frame_element( $form, $selector );
 		while ( $frame instanceof DOMElement && 0 < $wrappers-- ) {
 			$frame = $frame->parentNode;
 		}
 		return $frame instanceof DOMElement && self::source_element_holds_control_alone( $frame );
+	}
+
+	/**
+	 * What the producer states an element some levels above a source frame holds
+	 * besides controls. Form markup is an excerpt, so a field late in a long form
+	 * is known only from this fact.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string              $selector The frame's source selector.
+	 * @param int                 $levels   How many levels above the frame.
+	 * @return array<int,string>|null Null when the producer does not state it.
+	 */
+	private static function stated_foreign_content( array $form, string $selector, int $levels ): ?array {
+		$stated = array();
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( isset( $node['foreign_content'] ) ) {
+				$stated[ $node['source']['selector'] ] = $node['foreign_content'];
+			}
+		}
+		$steps = explode( ' > ', $selector );
+		$steps = array_slice( $steps, 0, count( $steps ) - $levels );
+		$held  = $stated[ implode( ' > ', $steps ) ] ?? null;
+		// The graph leaves out elements without layout. One that holds more than
+		// controls says nothing about the element below it; one that does not, does.
+		while ( null === $held && 1 < count( $steps ) ) {
+			array_pop( $steps );
+			$outer = $stated[ implode( ' > ', $steps ) ] ?? null;
+			if ( null !== $outer ) {
+				return array() === $outer ? $outer : null;
+			}
+		}
+		return $held;
 	}
 
 	/**
