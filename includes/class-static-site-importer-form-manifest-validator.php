@@ -296,6 +296,9 @@ class Static_Site_Importer_Form_Manifest_Validator {
 			if ( array_key_exists( 'in_flow_children', $node ) ) {
 				$clean['in_flow_children'] = $node['in_flow_children'];
 			}
+			if ( array_key_exists( 'foreign_content', $node ) ) {
+				$clean['foreign_content'] = $node['foreign_content'];
+			}
 			if ( is_array( $node['sizing'] ?? null ) ) {
 				$clean['sizing'] = $node['sizing'];
 			}
