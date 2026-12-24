@@ -6,6 +6,16 @@ import fs from 'node:fs';
 // Cook: it would be stopped mid-run, before it can confirm its change.
 export const AGENT_GATE_MAX_MINUTES = 20;
 
+/**
+ * How long a Cook's agent runs before Homeboy stops it, in minutes: three times
+ * the Cook steps' `timeout-ms` (loop.json), Homeboy's limit for an agent that is
+ * still working.
+ */
+export const AGENT_SESSION_MINUTES = 120;
+
+/** The time limit as the Cook prompt states it: the agent has no other way to know it. */
+export const agentSessionText = `Your session lasts at most ${AGENT_SESSION_MINUTES} minutes and is stopped then without a warning, before you can report anything. Run \`date\` first and again as you work. Get the smallest complete fix and its regression test into the worktree early. By ${AGENT_SESSION_MINUTES - 30} minutes stop looking for improvements, run the tests nearest your change, and finish; say in your report what you did not check.`;
+
 const seconds = (file, instance) => {
   try {
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
