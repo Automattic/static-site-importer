@@ -12,6 +12,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'quantity'         => 'input.qty',
 		'quantity-frame'   => 'form.cart .quantity',
 		'quantity-button'  => 'form.cart .quantity .wc-block-components-quantity-selector__button',
+		'quantity-minus'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus',
+		'quantity-plus'    => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus',
 		'quantity-caption' => 'form.cart .ssi-purchase-quantity-label',
 		'submit'           => '.single_add_to_cart_button',
 		'submit-host'      => '.single_add_to_cart_button',
@@ -203,9 +205,11 @@ final class Static_Site_Importer_Product_Presentation {
 			$type    = $quantity['type'] ?? 'text';
 			$pattern = trim( (string) ( $quantity['pattern'] ?? '' ), '^$' );
 			$numeric = 'number' === $type || ( in_array( $type, array( 'tel', 'text' ), true ) && ( 'numeric' === ( $quantity['inputmode'] ?? '' ) || in_array( $pattern, array( '[0-9]*', '[0-9]+', '\\d*', '\\d+' ), true ) ) );
+			// A plain text field that submits the quantity holds a number too.
+			$numeric = $numeric || ( in_array( $type, array( 'tel', 'text' ), true ) && in_array( strtolower( (string) ( $quantity['name'] ?? '' ) ), array( 'quantity', 'qty' ), true ) );
 			// The quantity is an input, or a readout the producer typed as a number:
 			// text between the buttons that the source's script updates.
-			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || 'button' !== ( $before['tag'] ?? '' ) || 'button' !== ( $after['tag'] ?? '' ) ) {
+			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || ! self::is_step_button( $before ) || ! self::is_step_button( $after ) ) {
 				continue;
 			}
 			// A producer-marked cart action settles which control purchases:
@@ -236,6 +240,12 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 		}
 		return array();
+	}
+
+	/** A button element, or a link the producer typed as a button because it leads nowhere. */
+	private static function is_step_button( array $control ): bool {
+		$tag = $control['tag'] ?? '';
+		return 'button' === $tag || ( 'a' === $tag && 'button' === ( $control['type'] ?? '' ) );
 	}
 
 	/**
@@ -664,8 +674,12 @@ final class Static_Site_Importer_Product_Presentation {
 				$rules[ 'quantity-frame@' . $query ] = $declarations;
 			}
 		}
-		$flanks = array();
-		foreach ( array( 0, 2 ) as $position ) {
+		$flanks  = array();
+		$borders = array();
+		foreach ( array(
+			'quantity-minus' => 0,
+			'quantity-plus'  => 2,
+		) as $slot => $position ) {
 			$index  = $stepper['members'][ $position ]['index'];
 			$styles = $entity['controls'][ $index ]['styles'] ?? self::block_styles( $entity['controls'][ $index ]['presentation']['style'] ?? array() );
 			foreach ( $entity['presentation_graph']['controls'] ?? array() as $row ) {
@@ -674,13 +688,23 @@ final class Static_Site_Importer_Product_Presentation {
 					break;
 				}
 			}
-			$flanks += is_array( $styles ) ? $styles : array();
+			$styles           = is_array( $styles ) ? $styles : array();
+			$borders[ $slot ] = self::border_declarations( $styles );
+			$flanks          += $styles;
 		}
-		$buttons = self::button_declarations( $flanks );
+		// Joined buttons each drop the border the field already draws, so one
+		// button's sides must not reach the other.
+		$own_borders = $borders['quantity-minus'] !== $borders['quantity-plus'];
+		$buttons     = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
-		return $rules;
+		return $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
+	}
+
+	/** Only the border of one button. */
+	private static function border_declarations( array $styles ): string {
+		return self::declarations( array_filter( $styles, static fn( $property ): bool => str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) );
 	}
 
 	/** A frame that declares no width, around three controls that each declare theirs, is as wide as they are. */
@@ -1396,7 +1420,7 @@ final class Static_Site_Importer_Product_Presentation {
 				continue;
 			}
 			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
-			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
+			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
 				return null;
 			}
 			$styles = array();
@@ -1425,6 +1449,10 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 			if ( 'quantity-button' === $slot ) {
 				$frames[ $slot ] = self::button_declarations( $styles );
+				continue;
+			}
+			if ( 'quantity-minus' === $slot || 'quantity-plus' === $slot ) {
+				$frames[ $slot ] = self::border_declarations( $styles );
 				continue;
 			}
 			if ( 'submit-host' === $slot ) {
