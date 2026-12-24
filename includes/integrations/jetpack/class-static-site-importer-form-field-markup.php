@@ -94,12 +94,31 @@ final class Static_Site_Importer_Form_Field_Markup {
 		if ( ! is_array( $next ) || ! in_array( strtolower( trim( (string) ( $next['type'] ?? '' ) ) ), array( 'tel', 'phone' ), true ) ) {
 			return false;
 		}
-		// Existing mobile captures expose this relationship only through their visible
-		// provider control label. Retain that shipped contract until its producer emits
-		// a typed replacement; incompatible popup values and ordinary buttons stay native.
+		// A capture without a popup binding exposes this relationship only through the
+		// button's accessible name, which says what it chooses and which field it is
+		// for. Incompatible popup values and ordinary buttons stay native.
 		return ( '' === $popup || in_array( $popup, array( 'true', 'menu', 'listbox', 'tree', 'grid', 'dialog' ), true ) )
-			&& str_contains( strtolower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) ), 'phone' )
-			&& str_contains( strtolower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) ), 'country' );
+			&& self::names_country_choice_for( $button, $next );
+	}
+
+	/**
+	 * Country and calling-code words of a country picker's accessible name, in
+	 * the languages sites are commonly written in. A capture states the name as
+	 * the page wrote it, so a picker in any other language stays a native button.
+	 */
+	private const COUNTRY_CHOICE_WORDS = '/(?<!\p{L})(?:'
+		. 'countr(?:y|ies)|dial(?:l?ing)? code|calling code|pays|indicatif|pa[ií]s(?:es)?|indicativo|paese|prefisso'
+		. '|land(?:es|e|s)?(?:code|kode|kod|nummer|vorwahl)?|länder\p{L}*|maa(?:koodi|tunnus|numero)?|kraj\p{L}*|zem[ěi]|ország\p{L}*|[țţt]ar[ăa]|ülke\p{L}*'
+		. '|χώρας?|стран[аыу]|країн[аиу]|държава|quốc gia|negara'
+		. ')(?!\p{L})|vorwahl|מדינה|دولة|الدولة|देश|ประเทศ|国|國|국가/u';
+
+	/** Whether a button's name says it chooses the country of the phone field that follows it. */
+	private static function names_country_choice_for( array $button, array $field ): bool {
+		$lower = static fn( string $text ): string => function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+		$name  = $lower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) );
+		$label = rtrim( $lower( is_scalar( $field['label'] ?? null ) ? trim( (string) $field['label'] ) : '' ), " \t\n*:" );
+		return ( str_contains( $name, 'phone' ) || ( '' !== $label && str_contains( $name, $label ) ) )
+			&& 1 === preg_match( self::COUNTRY_CHOICE_WORDS, $name );
 	}
 
 	/**

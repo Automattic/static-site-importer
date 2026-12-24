@@ -141,5 +141,11 @@ branch belongs to a phone field, but its source wrappers belong around the
 provider prefix, not around the telephone value. Wrapper reconstruction preserves
 those separate branches and retains provider interactivity attributes.
 
+A source button counts as the country selector when its accessible name names
+both the phone field and a country or calling code. The provider's picker then
+replaces it, and a painted box that held only the button and the number input is
+drawn around the provider control, below the caption. A box that also holds the
+caption, other copy or another control keeps its place.
+
 The generated companion carries this runtime projection, so the imported site
 does not need Static Site Importer to remain installed.
