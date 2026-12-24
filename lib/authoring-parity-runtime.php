@@ -155,12 +155,22 @@ try {
 		case 'create':
 			$sibling = $input['sibling'];
 			$source  = isset( $sibling['taxonomy'] ) ? null : get_post( (int) $sibling['id'] );
-			$id      = ssi_authoring_check(
+			// This endpoint runs logged out; an entry written in the editor has its writer as author.
+			$administrators = get_users(
+				array(
+					'role'   => 'administrator',
+					'number' => 1,
+					'fields' => 'ID',
+				)
+			);
+
+			$id = ssi_authoring_check(
 				wp_insert_post(
 					array(
 						'post_type'      => $source ? $source->post_type : $sibling['type'],
 						'post_status'    => 'publish',
 						'post_title'     => 'Authoring parity probe',
+						'post_author'    => (int) current( $administrators ),
 						'post_content'   => '<!-- wp:paragraph --><p>Probe body.</p><!-- /wp:paragraph -->',
 						'comment_status' => $source ? $source->comment_status : 'closed',
 						'meta_input'     => array( '_ssi_authoring_probe' => 'SSI_AUTHORING_TOKEN' ),
