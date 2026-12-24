@@ -73,6 +73,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'navigation_item_whitespace',
 		'navigation_links',
 		'navigation_opener',
+		'navigation_overlay_submenus',
 		'navigation_reference_items',
 		'navigation_route_state',
 		'navigation_submenus',
