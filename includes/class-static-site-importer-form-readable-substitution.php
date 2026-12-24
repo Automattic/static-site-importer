@@ -1357,6 +1357,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			$parent = $nodes[ $parent ]['parent'] ?? null;
 		}
+		// The box carries the painted frame's border and padding, so a stated size
+		// counts them the way that frame did.
+		$sizing = self::painted_ancestor( $state->form, $index, count( $wrappers ) )['presentation']['styles']['box_sizing'] ?? null;
+		if ( is_string( $sizing ) && array() !== array_intersect_key( $facts, array_flip( array( 'width', 'min_width', 'max_width', 'height', 'min_height', 'max_height' ) ) ) ) {
+			$facts['box_sizing'] = $sizing;
+		}
 		return array(
 			'classes' => array_keys( $classes ),
 			'facts'   => $facts,

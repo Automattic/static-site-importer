@@ -48,6 +48,12 @@ $checks = array(
 $lone = $seed( str_replace( array( '<div data-field-type="CONTACTS_PHONE"><div class="field hasPrefix"><div><div class="box">', 'type="phone"></div></div></div></div>' ), array( '<div class="box">', 'type="phone"></div>' ), $fixture ) );
 $checks['a frame without outer wrappers wraps the control too'] = $framed( $lone ) && ! $source_button( $lone ) && str_contains( $lone['css'], $paint );
 
+$checks['the picker fills a box that states no height'] = 1 === preg_match( '/--prefix-destination-prefix\{[^}]*align-self:stretch!important;height:auto!important/', $form['css'] );
+
+$sized = static fn( string $sizing ): array => $seed( str_replace( '.box{', '.box{width:100%;' . $sizing, $fixture ) );
+$checks['a sized box counts its border as the source frame did'] = 1 === preg_match( '/--box-destination-box\{[^}]*width:100%;box-sizing:border-box/', $sized( 'box-sizing:border-box;' )['css'] );
+$checks['a box without a source sizing rule states none'] = ! str_contains( $sized( '' )['css'], 'width:100%;box-sizing' );
+
 $english = $seed( str_replace( "Téléphone. Sélectionnez l'indicatif du pays", 'Phone. Select a country code', $fixture ) );
 $checks['an English picker name is recognised'] = $framed( $english ) && ! str_contains( $english['markup'], 'Select a country code' );
 
