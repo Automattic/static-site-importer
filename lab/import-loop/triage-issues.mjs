@@ -3,7 +3,8 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { checkRight, checkWrong, gh, predicateEnv, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { publicText } from './public-text.mjs';
+import { carriesScope, checkRight, checkWrong, gh, predicateEnv, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
@@ -72,8 +73,9 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   // Track the finding on an existing issue for this site: a scoped note there,
   // and the reroute notice on the original. Both are posted once.
   function trackOn(finding, issue, target, { name, lane, basis, decision }) {
-    const scope = rerouteScope({ site: result.url, from: issue.url, signature: finding.signature, ...(lane ? { path: lane } : {}) });
-    const known = target.comments.some((comment) => String(comment.body || '').includes(scope));
+    const scoped = { site: result.url, from: issue.url, signature: finding.signature, ...(lane ? { path: lane } : {}) };
+    const scope = rerouteScope(scoped);
+    const known = target.comments.some((comment) => carriesScope(comment.body, scoped));
     if (!known && !dryRun) {
       run('issue', 'comment', target.url, '--body', [
         REROUTE_NOTICE, scope,
@@ -313,9 +315,10 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   // Evidence as a reader needs it: a scored check's failures, else its JSON.
   // Parity class findings carry their failure strings directly; older cells keep
   // them inside scores.
+  // Name the site by its id before a length limit can cut its name in half.
   const occurrenceTable = (finding) => [
     '| route | width | evidence |', '| --- | --- | --- |',
-    ...finding.occurrences.map((o) => `| \`${o.route ?? '-'}\` | ${o.width ?? '-'} | \`${evidenceText(o.evidence).replace(/\|/g, '\\|').slice(0, 600)}\` |`),
+    ...finding.occurrences.map((o) => `| \`${o.route ?? '-'}\` | ${o.width ?? '-'} | \`${publicText(evidenceText(o.evidence)).replace(/\|/g, '\\|').slice(0, 600)}\` |`),
   ];
 
   // A finding without a reduced page carries its recorded occurrences.
@@ -342,7 +345,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   function fileIssue(finding, repo, body, extra = {}) {
     const dir = path.join(args.work, finding.signature);
     fs.mkdirSync(dir, { recursive: true });
-    const title = `${finding.check.replace(/_/g, ' ')}: ${finding.subject}`.slice(0, 120);
+    const title = publicText(`${finding.check.replace(/_/g, ' ')}: ${finding.subject}`).slice(0, 120);
     fs.writeFileSync(path.join(dir, 'issue.md'), body);
     if (dryRun) return { status: 'tracked', issue_url: `planned:${repo.github}/${finding.signature}`, filed: true, ...extra };
     const url = run('issue', 'create', '-R', repo.github, '--title', title, '--body-file', path.join(dir, 'issue.md')).trim();

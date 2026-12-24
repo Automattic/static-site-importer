@@ -49,6 +49,7 @@ import path from 'node:path';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { canonicalSiteUrl, relatedLines } from './lib.mjs';
+import { declareSite } from './public-text.mjs';
 
 export const AXES = ['capture', 'importer', 'transformer'];
 export const IMPORT_FAILED_NOTICE = '<!-- import-loop:import-failed -->';
@@ -192,7 +193,8 @@ export function issueBody({ failure, bisect, good, signature, owner, tools, untr
     '',
     `The import loop's re-import of ${failure.url} failed ${failure.attempts} times with the same error on identical inputs, so it is deterministic. Owner: \`${owner}\` (the code the error names${culprit ? `, or the input the bisect blamed` : ''}).`,
     '',
-    untrustedData(failure.error.trim()),
+    // The kept log tail can start inside a word: drop it, it may be the site's name.
+    untrustedData((failure.error.length < 4000 ? failure.error : failure.error.replace(/^\S+/, '')).trim()),
     '',
     '## Inputs',
     '',
@@ -262,12 +264,15 @@ async function route(args) {
   const { measuredBases } = await import('./bases.mjs');
   const { confirmTriage } = await import('./import-failed-cook.mjs');
   const { useStudio } = await import('./studio.mjs');
+  const { importedNames } = await import('./imported-names.mjs');
   const here = path.dirname(new URL(import.meta.url).pathname);
   const dryRun = process.argv.includes('--dry-run');
   const log = (...parts) => console.error('[import_failed]', ...parts);
   const failure = JSON.parse(fs.readFileSync(args.failure, 'utf8'));
   failure.url = canonicalSiteUrl(failure.url);
   const work = path.dirname(path.resolve(args.failure));
+  const names = importedNames({ capture: failure.inputs.capture.path });
+  declareSite({ site: failure.url, runs: args.runs, names });
   const slug = path.basename(work).replace(/-p\d+-import-failure$/, '');
   const clone = path.resolve(args['blocks-engine']);
   const good = resolveGood(lastImported(ledgerPath(args.runs, slug), failure.inputs), work, lib.gh);
@@ -310,7 +315,7 @@ async function route(args) {
     ? { decision: { type: 'wait', reason: 'awaiting release' }, cook_items: [], item: null, frozen: null }
     : await cookFailure({ args, lib, here, work, failure, signature, owner, issue: { url: issueUrl, number: Number(String(issueUrl).split('/').pop()) || null, state: 'open', repository: { name: repoOf } }, repos, allowlist, bases: known, cloneOf, dryRun, log, slug });
   const triagePath = path.join(work, 'triage.json');
-  fs.writeFileSync(triagePath, `${JSON.stringify(confirmTriage({ item: cook.item, frozen: cook.frozen ?? { url: failure.url, capture: failure.inputs.capture.path, ssi_zip: failure.inputs.importer.path, transformer: path.join(work, 'none'), inputs: failure.inputs }, bases: known, cookItems: cook.cook_items, studio: useStudio() }), null, 2)}\n`);
+  fs.writeFileSync(triagePath, `${JSON.stringify(confirmTriage({ runs: path.resolve(args.runs), names, item: cook.item, frozen: cook.frozen ?? { url: failure.url, capture: failure.inputs.capture.path, ssi_zip: failure.inputs.importer.path, transformer: path.join(work, 'none'), inputs: failure.inputs }, bases: known, cookItems: cook.cook_items, studio: useStudio() }), null, 2)}\n`);
   const record = { at: new Date().toISOString(), url: failure.url, signature, owner_repo: owner, subject: failure.subject, error_signature: failure.error_signature, issue_url: issueUrl, action, ...(pending && !pending.unknown ? { awaiting_release: pending } : {}), inputs: failure.inputs, bisect,
     cook: { decision: cook.decision, frozen: cook.frozen?.dir ?? null, reused: cook.frozen?.reused ?? false, cook_count: cook.cook_items.length } };
   fs.writeFileSync(path.join(work, 'import-failed.json'), `${JSON.stringify(record, null, 2)}\n`);
@@ -327,6 +332,7 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   const { designChoices } = await import('./triage-issues.mjs');
   const { FROZEN_SLOTS, freezeInputs, frozenDir, importFailedGate, importFailedPrompt, planImportFailedCook } = await import('./import-failed-cook.mjs');
   const { useStudio } = await import('./studio.mjs');
+  const { namesRefutation } = await import('./corpus-check.mjs');
   const real = /^https:/.test(issue.url);
   const trusted = (comments) => (comments || []).filter((comment) => lib.trustedComment(comment, allowlist));
   const issueComments = real ? trusted(JSON.parse(lib.gh('issue', 'view', issue.url, '--json', 'comments')).comments) : [];
@@ -347,6 +353,9 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   if (pr && at && !dryRun) {
     const outcome = lib.importAtHead(item, pr, at);
     if (outcome.exit !== 'imported') refuted = { pr: pr.url, head: pr.headRefOid, reason: outcome.reason };
+    // One confirm refused for naming the site (public-text.mjs) is reworked too.
+    const names = refuted ? null : namesRefutation(prComments[0], pr.headRefOid);
+    if (names) refuted = { pr: pr.url, head: pr.headRefOid, names, reason: names.join('\n') };
   }
   const cookCap = Number(args['cook-cap'] || 2);
   const designRounds = Number(args['design-rounds'] || 2);
@@ -367,7 +376,7 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   const promptFile = path.join(work, `${signature}.prompt.md`);
   fs.writeFileSync(promptFile, importFailedPrompt({ item, failure, frozen, comments: notes.filter((note) => note.body), design, designRounds, designChoices: designChoices(repos, item.repo), refuted, base: bases[item.repo], untrustedData: lib.untrustedData, studioInstall }));
   if (design) comment(`${lib.DESIGN_NOTICE}\n${lib.designScope({ site: failure.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${design.round} of ${Math.max(design.round, designRounds)} on ${failure.url}: ${design.reason}. The next Cook decides this import failure's scope on this site from their reports and acts on it.`);
-  if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: the frozen inputs still fail to import with it; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
+  if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: ${refuted.names ? 'its added lines name the site' : 'the frozen inputs still fail to import with it'}; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
   // The agent reads the same inputs as provider evidence; a directory is one archive.
   const evidence = inputs.filter(({ id }) => id !== 'studio-cli').map(({ id, source }) => ({ id, source: fs.statSync(source).isDirectory() ? lib.evidenceArchive(source, path.join(work, 'evidence', `${id}.tgz`)) : source }));
   const cookItem = { signature, repo: item.repo, lane: 'product', placement: args['cook-placement'] || 'auto', issue_url: issue.url, task_url: decision.task || issue.url, prompt: `@${promptFile}`, frozen: frozen.dir,

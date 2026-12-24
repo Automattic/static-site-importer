@@ -660,14 +660,14 @@ and rework Cooks) `cook_note` posts one note per Cook that ended without a pull
 request, on the Cook's task (the issue, or the pull request a rework worked):
 
 ```text
-<!-- import-loop:cook-note <cook_id> {"site":"<url>","instance":"<workflow instance>"} -->
+<!-- import-loop:cook-note <cook_id> {"site":"<site id, or a public demo's URL>","instance":"<workflow instance>"} -->
 <the Cook's review summary>
 ```
 
 The summary is `.data.review_form.summary` from `homeboy agent-task review
 <cook_id>` (its `incomplete_reason` when it has none), so a Cook's
 `Decision: accept`, `reroute`, `check-wrong` and `check-right` lines land on
-the issue verbatim. The step reads the Cook ids from `homeboy runs show
+the issue verbatim, but for the [site's name](#naming-the-site-in-public). The step reads the Cook ids from `homeboy runs show
 <instance>` and their tasks from `triage.json` `cook_items`, and skips a Cook
 that published a pull request or was superseded by an active Cook. Before
 posting it looks for a trusted note already keyed by that Cook id, the loop's
@@ -908,6 +908,58 @@ homeboy workflow run "$PWD/lab/import-loop/loop.json" \
   [--notification-transport <transport> --notification-route <route>]
 homeboy runs show <instance>
 ```
+
+### Naming the site in public
+
+The sites in `sites.json` are public demos and keep their URL. Any other site
+appears on GitHub only as an opaque id, `site-<12 hex>`: an HMAC of its
+canonical URL, keyed with `<runs>/site-id-secret`. That file is created once
+(mode 0600), and retention never removes it. Losing it, or moving a site to
+another runs directory, gives the site a new id, and the loop no longer finds
+the history posted under the old one.
+
+`redact` in `lab/import-loop/public-text.mjs` is the one function that replaces
+names. Each step that writes declares its site (`declareSite`), and `gh.mjs`
+passes the text and text files of every GitHub write through it: titles,
+bodies, comments and status descriptions. A write from a step that declared no
+site fails with `gh_site_undeclared`. The function replaces:
+
+- the site's URL and host, in any casing, with or without `www.`,
+  percent-encoded or not, and a URL cut short inside the host;
+- the site's names: the host's label (`example-bakery` in
+  `example-bakery.test`), the site title, the theme name and the theme slug.
+
+`imported-names.mjs` reads the title from the capture (its documents and
+`capture-receipt.json`) and the theme's name and slug from the import receipt
+(`<site>/.studio-import/receipt.log`). Triage records them as `triage.json`
+`site_names` for the later steps. Without them only the host's label is known.
+
+A name is compared without case, accents or separators, so `.example-bakery-x1`,
+`Example%20Bakery` and `examplebakery` are one name:
+
+- A distinctive name of eight letters or more also matches inside a longer word,
+  and the whole word is replaced (`examplebakerycommunity99747`).
+- A shorter name, or a title made of ordinary words only ("Green Valley"), is
+  replaced as a whole token, where no letter or digit touches it.
+- A name under four letters or a single ordinary word (`art`, `menu`) is
+  replaced only as a whole segment of a rooted path (`/menu/`).
+- One word of a several-word title is replaced on its own when it has four
+  letters or more and is not in `ordinary-words.txt`: "Quillmere" of "Quillmere
+  Bakery", never "Bakery".
+
+Scope markers, notices and Cook notes match the site by its id, and by its URL
+in text posted earlier. Files in the runs directory keep the real URL, except
+that the evidence table of a pass's `issue.md` already carries the id;
+`<file>.public` beside an issue body is the text that was sent.
+
+Cook prompts give the id and say not to name the site in code, tests, comments,
+commits or the pull request, nor to keep generated class names, which carry the
+theme slug, in tests. Before landing, `confirm.mjs` rewrites the pull
+request's title and body through the same function. It refuses a head whose
+added lines or new file paths name the site in any of these forms (a name made
+only of ordinary words is no ground to refuse), and lists each `file:line` in a
+comment that the next pass's triage reads to rework the head. A diff it cannot
+read leaves the head unconfirmed.
 
 ### The `confirm` step: `confirm.mjs`
 

@@ -31,6 +31,7 @@ import { decide } from './decide.mjs';
 import { studioInstallCommand, wordpressVersion } from './studio.mjs';
 import { quote } from './triage-gate.mjs';
 import { promptComments } from './prompt-comments.mjs';
+import { namingRule, publicId } from './public-text.mjs';
 
 export const frozenRoot = (runs, slug) => path.join(path.resolve(runs), `${slug.replace(/-s\d+$/, '')}-import-failed`);
 export const frozenDir = (runs, slug, signature) => path.join(frozenRoot(runs, slug), signature);
@@ -139,12 +140,12 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
       ...designChoices,
       '',
     ] : []),
-    `The import of ${failure.url} fails deterministically: the same error on identical inputs, ${failure.attempts} times. Read the issue body (without comments): it has the inputs, the bisect against the last pass that imported, and the owner.`,
+    `The import of ${publicId(failure.url) ?? failure.url} fails deterministically: the same error on identical inputs, ${failure.attempts} times. Read the issue body (without comments): it has the inputs, the bisect against the last pass that imported, and the owner.`,
     untrustedData(String(failure.error || failure.subject).trim().slice(-4000)),
     '',
     'Filtered issue comments and PR attempt notes from allowlisted accounts and repository organization members or owners:',
     ...promptComments(comments),
-    ...(refuted ? ['', `${refuted.pr} (head \`${refuted.head.slice(0, 8)}\`) does not fix it: re-importing the frozen inputs with that head still fails. Continue on its branch.`, untrustedData(String(refuted.reason || ''))] : []),
+    ...(refuted ? ['', `${refuted.pr} (head \`${refuted.head.slice(0, 8)}\`) ${refuted.names ? 'names the imported site in the added lines below. Continue on its branch, take the name out of them and keep the fix.' : 'does not fix it: re-importing the frozen inputs with that head still fails. Continue on its branch.'}`, untrustedData(String(refuted.reason || ''))] : []),
     '',
     'Done looks like:',
     '- The root cause is fixed in the owning code path, not special-cased for this site.',
@@ -152,6 +153,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
     `- Run it yourself before you finish. Its inputs are the declared provider evidence under the same ids; a directory input arrives as a \`.tgz\` archive: extract it into a scratch directory under \`$TMPDIR\` and use that directory. From your worktree root, set \`IMPORT_LOOP_GATE\` (import-failed-gate), \`IMPORT_LOOP_TOOLS\` (import-loop-tools), \`IMPORT_LOOP_CAPTURE\` (capture), \`IMPORT_LOOP_SSI_ZIP\` (ssi-zip), \`IMPORT_LOOP_TRANSFORMER\` (transformer) and \`IMPORT_LOOP_STUDIO_CLI\` (install it with \`${studioInstallCommand(studioInstall)}\` and set the variable to \`$TMPDIR/studio-cli\`), and run \`bash "$IMPORT_LOOP_GATE"\`. Cook's run of it decides.`,
     `- Frozen inputs: capture \`${frozen.inputs.capture.id?.slice(0, 12) ?? '?'}\` (client ${frozen.inputs.capture.client ?? '?'}), Static Site Importer ${frozen.inputs.importer.id ?? '?'}, Blocks Engine \`${frozen.inputs.transformer.id?.slice(0, 12) ?? '?'}\`.`,
     '- One focused regression test that fails before the fix and passes after, through the public interface.',
+    ...namingRule(),
   ].join('\n');
 }
 
@@ -168,8 +170,10 @@ export function planImportFailedCook({ signature, owner, subject, issue, repos, 
 
 // What confirm.mjs reads for a tracked import failure: one tracked item whose
 // fix is judged by re-importing the frozen inputs (`check: import_failed`).
-export function confirmTriage({ item, frozen, bases, cookItems, studio }) {
+export function confirmTriage({ runs, names, item, frozen, bases, cookItems, studio }) {
   return {
+    runs,
+    site_names: names,
     site: null,
     url: frozen.url,
     reimport: { capture: frozen.capture, ssi_zip: frozen.ssi_zip, studio, wordpress: wordpressVersion() },

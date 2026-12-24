@@ -36,6 +36,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SITE_SECRET } from './public-text.mjs';
 import { sourceObservationsDir } from './source-observations.mjs';
 import { deleteSite, listSites, stopSite } from './studio.mjs';
 
@@ -134,7 +135,8 @@ export function retain(runs, slug, keep) {
 // `captures` expires per site instead: by its kept capture's last use.
 // `corpus-pr` expires per child instead (expireCorpusWork).
 export const CORPUS_WORK = 'corpus-pr';
-export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK]);
+// The secret behind the sites' public ids stays: a new one would rename every site.
+export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK, SITE_SECRET]);
 const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 // Replay output is failure evidence to read soon after its run, and one run can

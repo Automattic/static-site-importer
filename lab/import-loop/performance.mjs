@@ -241,7 +241,7 @@ const pageCompileTimes = (pageMs, pageCpu) => {
 const steps = (list) => (Array.isArray(list) ? list.filter((s) => s && typeof s.step === 'string' && Number.isFinite(Number(s.ms))).map((s) => ({ step: s.step, ms: Math.round(Number(s.ms)), calls: Number(s.calls) || 0, ...(isCpuMs(s.cpu_ms) ? { cpu_ms: s.cpu_ms } : {}) })) : []);
 const slowest = (list, n = 5) => [...list].sort((a, b) => b.ms - a.ms).slice(0, n);
 
-const receiptRun = (log) => String(log).split('\n').reverse().map((line) => { try { return JSON.parse(line); } catch { return null; } })
+export const receiptRun = (log) => String(log).split('\n').reverse().map((line) => { try { return JSON.parse(line); } catch { return null; } })
   .find((entry) => entry?.schema === 'static-site-importer/import-cli-receipt/v1');
 
 // The `wp static-site-importer import` receipt
