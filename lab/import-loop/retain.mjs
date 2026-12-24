@@ -20,7 +20,8 @@
 // `staleDays`: a chain that was cancelled or crashed never scores its last pass.
 // Then an age backstop removes every top-level entry of the runs directory
 // untouched for `maxAgeDays` (old passes, corpus snapshots),
-// except the long-lived roots (PROTECTED), the scoreboards, status pages and import ledgers,
+// except the long-lived roots (PROTECTED), the scoreboards, status pages, import ledgers
+// and chain definitions (run.sh: Homeboy reads one again for every next pass),
 // and any entry holding a site Studio reports running. Before an entry goes,
 // every Studio site registered under it is deleted from Studio, so no stale
 // registration outlives its files.
@@ -139,7 +140,7 @@ export function retain(runs, slug, keep) {
 export const CORPUS_WORK = 'corpus-pr';
 // The secret behind the sites' public ids stays: a new one would rename every site.
 export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK, RECORDS, SITE_SECRET]);
-const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl)$/;
+const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl|loop\.json)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 // Replay output is failure evidence to read soon after its run, and one run can
 // keep 18 GB. A shorter `maxAgeDays` applies to it too.

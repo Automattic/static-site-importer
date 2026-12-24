@@ -905,6 +905,7 @@ Inputs:
 | `loop_dir` | required | `lab/import-loop` directory of the checkout. |
 | `tools_repo` | required | Checkout whose `tools_ref` each pass pins (`tools.sh`). |
 | `tools_ref` | `origin/main` | Commit-ish the loop's scripts are pinned to each pass. |
+| `definition` | `""` | The chain's own definition file, which `run.sh` launches it on and a pass replaces when `loop.json` changes on `tools_ref`. Empty: the pass always takes the ref's tools. |
 | `runs_dir` | required | Where passes, clones and scoreboards are kept. |
 | `runs_max_age_days` | `7` | Age after which an untouched run entry is removed at scoring. |
 | `capture_max_age_days` | `7` | Age after which a pass captures the site again instead of reusing its kept capture. |
@@ -1089,8 +1090,23 @@ such as `--notification-transport` and `--notification-route`, go to
 Each pass first pins the tools at the current commit of `$LOOP_TOOLS_REF`
 (default `origin/main`) in the checkout it was started from (`tools.sh`), so a
 merged change to the loop's scripts reaches every running chain on its next
-pass. Set `LOOP_TOOLS_REF` to a commit to hold a run on fixed tools. A change to
-`loop.json` itself takes effect on the next launch. The capture client is the
+pass. Set `LOOP_TOOLS_REF` to a commit to hold a run on fixed tools.
+
+A pass runs one version of `loop.json` and its tools. `run.sh` starts each chain
+on its own copy, `<runs>/<slug>-loop.json` (a launch with the same slug replaces
+it; retention keeps it), and Homeboy reads that file again for every next pass.
+When `loop.json` on the ref no longer has the content the pass runs, the `tools`
+step pins the newest commit on the ref that still has it, and replaces the copy
+with the ref's, so the next pass runs the new definition with matching tools.
+Homeboy ends a chain whose next definition declares another environment, a
+program or a required input the chain lacks, or its first Homeboy step. Such a
+change, or an unreadable `loop.json`, keeps both the copy and the matching tools
+until a new launch. The step's output reports either case as `definition`
+(`commit`, `next_pass`, `reason`). To resume a chain, use
+`run.sh <site> <slug> --resume-from <instance>`: running the copy directly can
+reuse the resumed pass's older tools with a newer definition.
+
+The capture client is the
 latest release of `compare-client.json`'s repository, resolved each pass; when
 a newer one is released or its arguments change, the next pass captures the
 site again, and evaluate, triage and every gate compare with the client the

@@ -62,7 +62,7 @@ esac
   const requests = () => fs.existsSync(path.join(root, 'requests')) ? fs.readFileSync(path.join(root, 'requests'), 'utf8').trim().split('\n') : [];
   const pin = (commit, extra = {}) => spawnSync('bash', [tools, repo, commit, runs], { encoding: 'utf8', env: { ...env, ...extra } });
   const age = (dir) => { const old = new Date(Date.now() - 5 * 86400e3); fs.utimesSync(dir, old, old); };
-  return { root, loops, commits, env, nightly, requests, pin, age, linked: (commit) => fs.realpathSync(path.join(loops, commit, '.studio-cli')) };
+  return { root, repo, runs, git, loops, commits, env, nightly, requests, pin, age, linked: (commit) => fs.realpathSync(path.join(loops, commit, '.studio-cli')) };
 }
 const succeeded = (run) => { assert.equal(run.status, 0, run.stderr); return JSON.parse(run.stdout); };
 
@@ -163,4 +163,131 @@ test('tools.sh hands a pin to the pinned commit\'s own tools.sh', () => {
     const out = JSON.parse(execFileSync('bash', [tools, repo, 'HEAD', path.join(root, 'runs')], { encoding: 'utf8', env }));
     assert.deepEqual(out, { dir: 'newer', commit: git('rev-parse', 'HEAD') });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// A chain runs its own definition file (run.sh), and Homeboy reads it again for
+// each next pass. Each case merges definitions to the ref one pass at a time;
+// `pass` expects the index of the commit pinned and of the definition the file
+// holds afterwards. Every commit's tools.sh differs from the one the chain
+// calls, so each pin is finished by the pinned commit's own.
+const step = (id, program = 'node') => ({ id, exec: { program, args: [`${id}.mjs`] } });
+const definition = (steps, more = {}) => ({ inputs: { url: { required: true } }, env: { public: ['PATH'] }, steps, ...more });
+const base = definition([step('import'), step('bisect'), step('score')]);
+const without = definition([step('import'), step('score')]);
+const renamed = definition([step('import'), step('rate')]);
+const held = (next, reason) => ({ next_pass: next, reason });
+const adopted = held(true, /newest tools that match it; the next pass runs the new definition/);
+const cases = {
+  'an unchanged definition takes the current tools, whatever its formatting': [
+    { merge: [base, Object.fromEntries(Object.entries(base).reverse())], pinned: 1, next: 0 },
+  ],
+  'a step removed together with its script': [
+    { merge: [base, base, without, without], pinned: 1, next: 2, report: adopted, has: 'bisect.mjs' },
+    { merge: [], pinned: 3, next: 2, lacks: 'bisect.mjs' },
+  ],
+  'two changes in a row, the second while the first is taken up': [
+    { merge: [base, without], pinned: 0, next: 1, report: adopted },
+    { merge: [without, renamed], pinned: 2, next: 3, report: adopted },
+    { merge: [], pinned: 3, next: 3 },
+  ],
+  'two changes within one pass': [
+    { merge: [base, without, renamed], pinned: 0, next: 2, report: adopted },
+    { merge: [], pinned: 2, next: 2 },
+  ],
+  'another environment is held until it is undone': [
+    { merge: [base, { ...without, env: { public: ['PATH', 'NEW'] } }], pinned: 0, next: 0, report: held(false, /another environment.*new launch/) },
+    { merge: [without], pinned: 0, next: 2, report: adopted },
+  ],
+  'a program the chain did not admit': [
+    { merge: [base, definition([step('import', 'python3')])], pinned: 0, next: 0, report: held(false, /program python3/) },
+  ],
+  'a required input the chain was not given': [
+    { merge: [base, { ...base, inputs: { ...base.inputs, token: { required: true } } }], pinned: 0, next: 0, report: held(false, /required input token/) },
+  ],
+  'a pinned commit holds nothing': [
+    { ref: 0, merge: [base, without], pinned: 0, next: 0 },
+    { ref: 1, merge: [], pinned: 1, next: 0 },
+  ],
+};
+
+// A repository on `main` whose merges each hold one definition and its scripts.
+function chain(t) {
+  const f = fixture(t, []);
+  const loop = path.join(f.repo, 'lab/import-loop');
+  const commits = [];
+  f.git('checkout', '-q', '-b', 'main');
+  const merge = (content) => {
+    fs.rmSync(loop, { recursive: true, force: true });
+    fs.mkdirSync(loop, { recursive: true });
+    for (const file of ['tools.sh', 'run.sh', 'git-network.sh', 'studio-install.sh']) fs.copyFileSync(path.join(path.dirname(tools), file), path.join(loop, file));
+    fs.appendFileSync(path.join(loop, 'tools.sh'), `# commit ${commits.length}\n`);
+    for (const { exec } of content.steps) fs.writeFileSync(path.join(loop, exec.args[0]), '');
+    fs.writeFileSync(path.join(loop, 'loop.json'), JSON.stringify(content, null, commits.length % 3));
+    f.git('add', '-A'); f.git('commit', '-qm', `${commits.length}`);
+    commits.push(f.git('rev-parse', 'HEAD'));
+  };
+  return { ...f, commits, merge };
+}
+const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+// The arguments the real loop.json gives its tools step.
+const toolsArgs = (inputs) => read(path.join(path.dirname(tools), 'loop.json')).steps.find((s) => s.id === 'tools').exec.args.slice(1)
+  .map((arg) => arg.replace(/\{\{inputs\.(\w+)\}\}/g, (_, name) => inputs[name]));
+
+for (const [name, passes] of Object.entries(cases)) test(`one version of the definition and its tools: ${name}`, (t) => {
+  const f = chain(t);
+  const file = path.join(f.runs, 'site-loop.json'), output = path.join(f.root, 'output.json');
+  const merged = passes.flatMap((pass) => pass.merge);
+  fs.mkdirSync(f.runs, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(merged[0]));
+  for (const pass of passes) {
+    pass.merge.forEach(f.merge);
+    const args = toolsArgs({ tools_repo: f.repo, tools_ref: 'ref' in pass ? f.commits[pass.ref] : 'origin/main', runs_dir: f.runs, definition: file });
+    const run = () => spawnSync('bash', [tools, ...args], { encoding: 'utf8', env: { ...f.env, HOMEBOY_STEP_OUTPUT: output } });
+    // A pin that fails is retried, so it leaves the pass's own definition.
+    if (!fs.existsSync(path.join(f.loops, f.commits[pass.pinned]))) {
+      const before = fs.readFileSync(file, 'utf8');
+      f.nightly(506, 'resolve');
+      assert.notEqual(run().status, 0);
+      assert.equal(fs.readFileSync(file, 'utf8'), before);
+      f.nightly(506);
+    }
+    const done = run();
+    assert.equal(done.status, 0, done.stderr);
+    const out = read(output);
+    assert.equal(f.commits.indexOf(out.commit), pass.pinned);
+    assert.equal(out.dir, path.join(f.loops, out.commit, 'lab/import-loop'));
+    assert.deepEqual(read(file), merged[pass.next]);
+    assert.ok(fs.lstatSync(file).isFile());
+    if (pass.has) assert.ok(fs.existsSync(path.join(out.dir, pass.has)));
+    if (pass.lacks) assert.ok(!fs.existsSync(path.join(out.dir, pass.lacks)));
+    if (!pass.report) { assert.equal(out.definition, undefined); continue; }
+    assert.equal(out.definition.commit, f.commits.at(-1));
+    assert.equal(out.definition.next_pass, pass.report.next_pass);
+    assert.match(out.definition.reason, pass.report.reason);
+  }
+  assert.deepEqual(fs.readdirSync(f.runs).sort(), ['loops', 'site-loop.json'], 'no partial definition is left');
+});
+
+test('run.sh starts each chain on its own definition file, and a relaunch replaces it', (t) => {
+  const f = chain(t);
+  f.merge(base);
+  fs.mkdirSync(path.join(f.runs, 'clones/blocks-engine/.git'), { recursive: true });
+  const calls = path.join(f.root, 'homeboy-args');
+  fs.writeFileSync(path.join(f.root, 'bin', 'homeboy'), `#!/bin/bash\nprintf '%s\\n' "$@" > ${calls}\n`, { mode: 0o755 });
+  const launch = (slug, ...more) => {
+    execFileSync('bash', [path.join(f.repo, 'lab/import-loop/run.sh'), 'https://example.com/', slug, ...more], { env: { ...f.env, LOOP_RUNS_DIR: f.runs, LOOP_COOK_MODEL: 'm', LOOP_TOOLS_REF: 'origin/main', IMPORT_LOOP_STUDIO: '/usr/bin/studio' }, stdio: 'pipe' });
+    const args = fs.readFileSync(calls, 'utf8').trim().split('\n');
+    assert.deepEqual(args.slice(0, 2), ['workflow', 'run']);
+    assert.ok(args.includes(`definition=${args[2]}`));
+    assert.ok(args.includes(`loop_dir=${path.join(f.loops, f.commits.at(-1), 'lab/import-loop')}`));
+    assert.ok(fs.lstatSync(args[2]).isFile());
+    return { file: args[2], args };
+  };
+  const one = launch('one'), two = launch('two');
+  assert.deepEqual([one.file, two.file], ['one', 'two'].map((slug) => path.join(f.runs, `${slug}-loop.json`)));
+  f.merge(without);
+  const again = launch('one', '--resume-from', 'wf-1');
+  assert.equal(again.file, one.file);
+  assert.deepEqual(again.args.slice(-2), ['--resume-from', 'wf-1']);
+  assert.deepEqual([read(one.file), read(two.file)], [without, base]);
 });
