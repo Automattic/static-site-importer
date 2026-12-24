@@ -12,6 +12,8 @@ import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 const CHECK = 'tabs_do_not_switch';
 const EVIDENCE = 'interaction-states.json';
 const SETTLE_MS = 2_000;
+// Stands for a visible image, video, frame or field in countVisible().
+export const MEDIA = '\u0000media';
 
 // Each captured page's tabs components with two or more states. A component
 // several pages share is a `ref` into `sharedComponents`; one that does not
@@ -115,12 +117,16 @@ function markTriggers({ labels, component }) {
 
 // In the imported page: how often each text is visible. Text counts as hidden
 // when it is not rendered, transparent, clipped away or beside the viewport.
-function countVisible({ states }) {
+// A positioned element is clipped by its containing block, not its parent, and
+// a fixed one that starts outside the viewport cannot be scrolled to.
+export function countVisible({ states }) {
   const shown = new Map();
   const box = (el) => {
     if (!el) return { left: 0, right: innerWidth, top: -Infinity, bottom: Infinity };
     if (shown.has(el)) return shown.get(el);
-    const clip = box(el.parentElement), style = getComputedStyle(el), rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el), rect = el.getBoundingClientRect();
+    const clip = style.position === 'fixed' && !el.offsetParent ? { left: 0, right: innerWidth, top: 0, bottom: innerHeight }
+      : box(style.position === 'fixed' || style.position === 'absolute' ? el.offsetParent : el.parentElement);
     const cuts = (value) => value === 'hidden' || value === 'clip';
     const next = { ...clip };
     if (cuts(style.overflowX)) { next.left = Math.max(clip.left, rect.left); next.right = Math.min(clip.right, rect.right); }
@@ -128,17 +134,19 @@ function countVisible({ states }) {
     shown.set(el, next);
     return next;
   };
+  const shows = (rect, clip) => Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left) >= 1 && Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) >= 1;
+  const rendered = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   let text = '';
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   while (walker.nextNode()) {
     const node = walker.currentNode, el = node.parentElement;
-    if (!node.data.trim() || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+    if (!node.data.trim() || !rendered(el)) continue;
     range.selectNodeContents(node);
-    const rect = range.getBoundingClientRect(), clip = box(el);
-    if (Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left) < 1 || Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) < 1) continue;
+    if (!shows(range.getBoundingClientRect(), box(el))) continue;
     text += node.data.replace(/\s+/g, '').toLowerCase();
   }
+  for (const el of document.querySelectorAll('img,svg,video,iframe,canvas,input')) if (rendered(el) && shows(el.getBoundingClientRect(), box(el))) text += '\u0000media';
   return states.map((texts) => texts.map((t) => text.split(t).length - 1));
 }
 
