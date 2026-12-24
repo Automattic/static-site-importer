@@ -403,11 +403,16 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return substr_replace( $html, $copy->get_updated_html() . ( $after_scroll ? wp_get_inline_script_tag( self::pinned_button_script() ) : '' ), $offset + strlen( $button ), 0 );
 	}
 
-	/** Show the pinned copy only while the button before it is above the screen. */
+	/**
+	 * Show the pinned copy only while the button before it is above the screen.
+	 * The observed area reaches far below the screen, so leaving it always means
+	 * passing the top edge, however fast the visitor scrolls.
+	 */
 	private static function pinned_button_script(): string {
-		return '(function(){var copy=document.currentScript.previousElementSibling,button=copy.previousElementSibling;'
-			. 'new IntersectionObserver(function(entries){var entry=entries[entries.length-1],box=entry.boundingClientRect;'
-			. 'copy.classList.toggle("ssi-pinned-resting",entry.isIntersecting||!box.height||box.top>0);}).observe(button);})();';
+		return '(function(){var copy=document.currentScript.previousElementSibling;'
+			. 'new IntersectionObserver(function(entries){var entry=entries[entries.length-1];'
+			. 'copy.classList.toggle("ssi-pinned-resting",entry.isIntersecting||!entry.boundingClientRect.height);},'
+			. '{rootMargin:"0px 0px 1000000px 0px"}).observe(copy.previousElementSibling);})();';
 	}
 
 	/**
