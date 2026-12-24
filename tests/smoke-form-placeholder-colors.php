@@ -26,6 +26,7 @@ $scope       = Static_Site_Importer_Stylesheet_Materializer::FORM_PLACEHOLDER_SC
 $repeat      = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', '', array(), array(), array( $overlay ), array( '/tmp/placeholder-theme/style.css' => $stylesheet ) );
 $plain       = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', '', array(), array(), array(), array( '/tmp/placeholder-theme/style.css' => $css ) );
 $fallback    = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', 'input,textarea{color:#123456}', array(), array(), array( $overlay ) );
+$layered     = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/tmp/placeholder-theme', 'Placeholder', '@layer base{::placeholder{color:#9ca3af;opacity:.8}}', array(), array(), array( $overlay ) );
 // A second, differently scoped form must not grow any projected selector.
 $second_css  = str_replace( $match[1], 'ssi-form-0123456789ab', $overlay['css'] );
 $second      = array( 'schema' => $overlay['schema'], 'css' => $second_css, 'sha256' => hash( 'sha256', $second_css ), 'bytes' => strlen( $second_css ) );
@@ -40,7 +41,7 @@ $checks      = array(
 	'existing stylesheet path replays too' => str_contains( $existing['/tmp/placeholder-theme/style.css'], 'input' . $scope . '::placeholder' ),
 	'repeated materialization does not duplicate source selectors' => substr_count( $repeat['/tmp/placeholder-theme/style.css'], $scope ) === substr_count( $stylesheet, $scope ),
 	'without forms source remains unchanged' => $plain['/tmp/placeholder-theme/style.css'] === $css,
-	'no authored placeholder keeps fallback' => ! str_contains( $fallback['/tmp/placeholder-theme/style.css'], $scope ) && str_contains( $fallback[ $form_path ] ?? '', '::placeholder{color:revert}' ),
+	'no authored placeholder keeps fallback' => ! str_contains( $fallback['/tmp/placeholder-theme/style.css'], $scope ) && str_contains( $fallback[ $form_path ] ?? '', '::placeholder{color:revert-layer}' ),
 	'style.css carries no form overlay selector' => 0 === preg_match( '/\.ssi-(?:form|node)-[a-f0-9]{12}/', $stylesheet . $existing['/tmp/placeholder-theme/style.css'] . $fallback['/tmp/placeholder-theme/style.css'] ),
 	'form stylesheet carries the frontend overlay' => isset( $writes[ $form_path ] ) && str_contains( $writes[ $form_path ], trim( $overlay['css'] ) ) && $writes[ $form_path ] === $existing[ $form_path ],
 	'editor stylesheet keeps the overlay' => str_contains( $writes['/tmp/placeholder-theme/assets/css/editor-style.css'], trim( $overlay['css'] ) ),
@@ -48,7 +49,7 @@ $checks      = array(
 	'each form scope has its own stylesheet' => $two_forms[ $form_path ] === $writes[ $form_path ] && trim( $two_forms[ $second_path ] ) === trim( $second_css ),
 );
 if ( in_array( '--json', $argv, true ) ) {
-	echo json_encode( array( 'css' => $frontend, 'overlay' => $overlay['css'], 'editor' => $writes['/tmp/placeholder-theme/assets/css/editor-style.css'], 'markup' => $row['block_markup'], 'fallback' => $fallback['/tmp/placeholder-theme/style.css'] . "\n" . ( $fallback[ $form_path ] ?? '' ) ) );
+	echo json_encode( array( 'css' => $frontend, 'overlay' => $overlay['css'], 'editor' => $writes['/tmp/placeholder-theme/assets/css/editor-style.css'], 'markup' => $row['block_markup'], 'layered' => array( $layered['/tmp/placeholder-theme/style.css'] . "\n" . ( $layered[ $form_path ] ?? '' ), $layered['/tmp/placeholder-theme/assets/css/editor-style.css'] ), 'fallback' => $fallback['/tmp/placeholder-theme/style.css'] . "\n" . ( $fallback[ $form_path ] ?? '' ) ) );
 	exit;
 }
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );

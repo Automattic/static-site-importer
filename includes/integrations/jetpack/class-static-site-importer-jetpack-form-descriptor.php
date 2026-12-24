@@ -20,8 +20,8 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	private const LABEL_PAINT_PROPERTIES = array( 'opacity', 'visibility' );
 
 	private const EDITOR_PLACEHOLDER_RESETS = array(
-		'color'   => 'revert',
-		'opacity' => 'revert',
+		'color'   => 'revert-layer',
+		'opacity' => 'revert-layer',
 	);
 
 	/**

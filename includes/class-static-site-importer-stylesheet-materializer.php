@@ -171,8 +171,9 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	/**
 	 * Keep authored placeholder rules above provider chrome and fallback resets.
 	 *
-	 * `revert` is still useful for controls without authored placeholder styles,
-	 * but it rolls back the whole author origin, not just the provider's `inherit`.
+	 * The provider reset is `revert-layer`: it drops the provider's unlayered
+	 * `inherit` and lands on the source's layered rule, or on the browser default
+	 * when there is none. An unlayered source rule would be dropped with it.
 	 * Add scoped alternatives to the source rules instead of capturing a colour:
 	 * variables, state, conditions and subsequent source edits remain live.
 	 * The scope is attached to the subject so source ancestor selectors still work.
