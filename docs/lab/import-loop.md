@@ -1600,6 +1600,25 @@ served, unreadable evidence, a tab with no label, or panels with no text to
 tell them apart is `measured: false`. A capture whose receipt lists no
 `interaction-states.json` is not checked.
 
+`popup_does_not_open` (`captured-popups.mjs`, a blocker owned by
+`blocks-engine`) clicks each control that opened a popup or menu in the
+source, at 390 pixels as an emulated phone (user agent, touch) and at 1440 as
+a desktop. The expected controls and their panels come from the dialog
+attributes in the captured HTML, so a popup the import lost is still expected.
+The captured page, rendered at the same width, decides which controls count.
+A popup opens when text (or, for a panel without text, media) its captured
+panel holds becomes visible; it is then closed with Escape, or the page is
+reloaded. A failure is retried once on a fresh page. The two subjects are
+`popup_opens_nothing` and `popup_opens_invisibly` (a dialog opened, or the
+control says it is expanded, but none of the panel shows). Evidence lists each
+control's `label`, `block` and `reason`. A control repeated across pages, such
+as a header menu, is tried on three pages per width, so the routes listed are
+a sample; a page gets at most 12 clicks per width. Controls the import does
+not show (`not_shown`) or past the limit (`over_limit`) are listed in the
+check's coverage and are not findings. A page that is not served, a click that
+fails, or a panel with nothing to recognize is `measured: false`. How an open
+popup looks is not judged.
+
 Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
 what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site
 Title, Tagline, each imported page's title, slug and content, and every

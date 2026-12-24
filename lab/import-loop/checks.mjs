@@ -20,6 +20,7 @@ import { captureDir } from './capture-dir.mjs';
 import { readCaptureHtml } from './capture-includes.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
+import { capturedPopupsFindings } from './captured-popups.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
@@ -782,7 +783,7 @@ async function measureImport(args, getClient, freezeReference) {
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch')) installChromium();
+  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -934,7 +935,15 @@ async function measureImport(args, getClient, freezeReference) {
     for (const finding of tabs.findings) report(finding);
     if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured' });
   }, { browser: true });
-  timings.captured_tabs = Date.now() - mark;
+  timings.captured_tabs = Date.now() - mark; mark = Date.now();
+  // Captured popups and menus (captured-popups.mjs), clicked for the same reason.
+  await runCheck({ stage: 'materialization', check: 'popup_does_not_open', subject: 'captured_popups' }, 'captured_popups', async (report, cover) => {
+    const inScope = (route, sourceRoute, width) => scopedCell(route, sourceRoute, width, { check: 'popup_does_not_open' });
+    const popups = await capturedPopupsFindings({ wpUrl: args['wp-url'], captureRoot, routes, importedRoutes, inScope });
+    for (const finding of popups.findings) report(finding);
+    if (popups.measured) cover({ check: 'popup_does_not_open', status: 'measured', ...popups.coverage });
+  }, { browser: true });
+  timings.captured_popups = Date.now() - mark;
   for (const retry of retries) await retry();
 
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
