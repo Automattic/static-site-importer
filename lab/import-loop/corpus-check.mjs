@@ -98,6 +98,17 @@ export const corpusNote = (head, regressed, baseline) => [
   'A fix must leave every corpus site no worse. The next pass reworks this head on its branch.',
 ].join('\n');
 
+// The comment on a confirmed head that ran other over-budget blockers further
+// past their limit. `warnings` are accept.mjs's entries; `findings` name them.
+export const warningsNote = (head, site, warnings, findings = []) => {
+  const lines = new Map(warnings.map(({ signature, after, excess }) => {
+    const finding = findings.find((f) => f.signature === signature);
+    const name = finding ? `${finding.check}${finding.subject && finding.subject !== finding.check ? ` (${finding.subject})` : ''} ` : '';
+    return [signature, `- ${name}\`${signature}\`: ${after} occurrence${after === 1 ? '' : 's'}, ${excess.before} -> ${excess.after} past the limit`];
+  }));
+  return `Import loop confirmed this head \`${head.slice(0, 8)}\` as incremental progress on ${site}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${[...lines.values()].join('\n')}`;
+};
+
 // Cell keys per site, from [{site, cells}].
 const cellsOf = (list, site) => list.find((r) => r.site === site)?.cells || [];
 
