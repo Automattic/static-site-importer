@@ -405,14 +405,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/**
 	 * Show the pinned copy only while the button before it is above the screen.
-	 * The observed area reaches far below the screen, so leaving it always means
-	 * passing the top edge, however fast the visitor scrolls.
+	 * Scrolling is captured, so a page that scrolls inside its own container counts.
 	 */
 	private static function pinned_button_script(): string {
-		return '(function(){var copy=document.currentScript.previousElementSibling;'
-			. 'new IntersectionObserver(function(entries){var entry=entries[entries.length-1];'
-			. 'copy.classList.toggle("ssi-pinned-resting",entry.isIntersecting||!entry.boundingClientRect.height);},'
-			. '{rootMargin:"0px 0px 1000000px 0px"}).observe(copy.previousElementSibling);})();';
+		return '(function(){var copy=document.currentScript.previousElementSibling,button=copy.previousElementSibling;'
+			. 'function update(){var box=button.getBoundingClientRect();copy.classList.toggle("ssi-pinned-resting",!box.height||box.bottom>0);}'
+			. 'document.addEventListener("scroll",update,{capture:true,passive:true});window.addEventListener("resize",update);update();})();';
 	}
 
 	/**

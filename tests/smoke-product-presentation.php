@@ -268,7 +268,7 @@ function wp_get_inline_script_tag( $data ) {
 		$html    = $render( $entity );
 		$capture = Static_Site_Importer_Product_Presentation::capture( $entity );
 		$rule    = $capture['rules']['pinned'] ?? '';
-		if ( ( $is_pinned ? 2 : 1 ) !== substr_count( $html, 'name="add-to-cart" value="42"' ) || 1 !== substr_count( $html, '<form' ) || 1 !== substr_count( $html, 'id="buy"' ) || $after_scroll !== str_contains( $html, 'IntersectionObserver' ) || ( $is_pinned && strpos( $html, 'ssi-pinned-button' ) > strpos( $html, '</form>' ) ) ) {
+		if ( ( $is_pinned ? 2 : 1 ) !== substr_count( $html, 'name="add-to-cart" value="42"' ) || 1 !== substr_count( $html, '<form' ) || 1 !== substr_count( $html, 'id="buy"' ) || $after_scroll !== str_contains( $html, 'ssi-pinned-resting' ) || ( $is_pinned && strpos( $html, 'ssi-pinned-button' ) > strpos( $html, '</form>' ) ) ) {
 			throw new RuntimeException( 'Pinned purchase button, ' . $case . ': ' . $html );
 		}
 		if ( $is_pinned !== str_contains( $rule, 'position:fixed !important;' ) || $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
