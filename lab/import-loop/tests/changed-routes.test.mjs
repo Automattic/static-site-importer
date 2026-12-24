@@ -138,17 +138,25 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
   }
 });
 
+// What a measurement of a site that stopped answering holds.
+const lost = { ...evaluation(['/', '/contact/'].map((route) => ({ ...cell(route, 390), scores: [], verified: false }))), routes: ['/', '/contact/'] };
+
 // Runs gates/accept.mjs with recorded measurements in place of the browser
 // checks, and `bash` (the trunk re-import) and `node` (the predicate) logged.
 // The stand-in checks serve the site as the real ones do (whileServed), in the
 // gate and in the process that measures the pass's site.
 // The finding's own check (`own`) sees what `after` does unless it is given.
-async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip, signature = own, baseSite }) {
+// A list holds a measurement's successive runs; "outage" is one during which
+// the site stops, so it loses every page.
+async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip, signature = own, baseSite, candidate }) {
+  // The imports the gate is given answer; a stopped one is a case of its own.
+  const served = await passSite(t);
+  candidate ??= served;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accept-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
   const log = file('calls.log', '');
-  file('bin/bash', `#!/bin/sh\necho reimport >> ${log}\necho http://base.test/\n`, 0o755);
+  file('bin/bash', `#!/bin/sh\necho reimport >> ${log}\necho ${served.url}\n`, 0o755);
   file('bin/node', `#!/bin/sh\necho predicate >> ${log}\nexit "$(basename "$2")"\n`, 0o755);
   // macOS has no flock: a stand-in that runs the command without the lock.
   if (spawnSync('flock', ['--version']).error) file('bin/flock', '#!/bin/sh\n[ "$1" = --version ] && exit\nshift 2\nexec "$@"\n', 0o755);
@@ -167,29 +175,36 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
     fs.appendFileSync(turns, 'end ' + process.pid + '\\n');
   }
   fs.mkdirSync(args.out, { recursive: true });
-  fs.writeFileSync(join(args.out, 'findings.json'), JSON.stringify(measurements[phase]));
+  const runs = [measurements[phase]].flat(), nth = fs.readFileSync(${JSON.stringify(log)}, 'utf8').split('\\n').filter((line) => line === phase).length;
+  let measured = runs[Math.min(nth, runs.length) - 1];
+  if (measured === 'outage') {
+    await fetch(args['wp-url'] + '/stop');
+    measured = ${JSON.stringify(lost)};
+  }
+  fs.writeFileSync(join(args.out, 'findings.json'), JSON.stringify(measured));
   fs.writeFileSync(join(args.out, 'scope.json'), JSON.stringify(selected));
-  return { measuredResult: measurements[phase], result: measurements[phase] };
-}, { required: serve === 'required' });`);
+  return { measuredResult: measured, result: measured };
+}, serve);`);
   const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
 registerHooks({ resolve: (specifier, context, next) => ((specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')) || (specifier.startsWith('file:') && specifier.endsWith('/lab/import-loop/checks.mjs'))
   ? { url: ${JSON.stringify(`file://${checks}`)}, shortCircuit: true } : next(specifier, context)) });`);
   const out = path.join(dir, 'out');
   const child = spawn(process.execPath, [new URL('../gates/accept.mjs', import.meta.url).pathname,
     '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', '{}')), '--url', 'https://example.com/',
-    '--candidate-url', 'http://candidate.test/', '--candidate-site', path.join(dir, 'site'), '--signature', signature, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
+    '--candidate-url', candidate.url, '--candidate-site', candidate.site, '--signature', signature, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
-    ...(baseSite ? ['--base-site', path.join(dir, 'other-base'), '--base-url', 'http://other-base.test/'] : []),
+    ...(baseSite ? ['--base-site', path.join(dir, 'other-base'), '--base-url', served.url] : []),
     // The stand-in predicate exits with its transformer's name.
     ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`, ...(zip ? ['--ssi-zip', zip] : [])] : []),
   ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
   const run = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
   run.status = await new Promise((resolve) => child.on('close', resolve));
-  assert.ok(fs.existsSync(path.join(out, 'acceptance.json')), run.stderr);
+  const verdict = path.join(out, 'acceptance.json');
+  assert.ok(fs.existsSync(verdict) || /site_not_serving/.test(run.stderr), run.stderr);
   const scopeOf = (name) => { const at = path.join(out, name, 'scope.json'); return fs.existsSync(at) ? JSON.parse(fs.readFileSync(at, 'utf8')) : null; };
   const trunkCells = scopeOf('confirm-before')?.flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) ?? null;
-  return { run, trunkCells, ownScope: scopeOf('own'), calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: JSON.parse(fs.readFileSync(path.join(out, 'acceptance.json'), 'utf8')) };
+  return { run, trunkCells, ownScope: scopeOf('own'), calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null };
 }
 
 // A pass's own site: its server, and the Studio that starts and stops it.
@@ -253,6 +268,28 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
     const [first, second, third, fourth] = fs.readFileSync(turns, 'utf8').trim().split('\n').map((line) => line.split(' '));
     assert.deepEqual([first[0], second, third[0], fourth], ['start', ['end', first[1]], 'start', ['end', third[1]]]);
     assert.deepEqual(pass.studio(), ['site start', 'site stop', 'site start', 'site stop']);
+  });
+});
+
+test('a site that stops answering is not evidence against the candidate', async (t) => {
+  const contact = { route: '/contact/', width: 390 };
+  const state = (failing = {}) => evaluation(['/', '/contact/'].map((route) => cell(route, 390, failing[route])), { routes: ['/', '/contact/'] });
+  const red = state({ '/contact/': [textFailure] }), green = state();
+  // `stopped`: the side whose site ended the gate. `exit`: what triage reads (2: not compared).
+  for (const { label, site, measurements, trunk = false, calls, exit, stopped, restarts = 0 } of [
+    { label: 'dies and comes back', measurements: { own: green, after: ['outage', green] }, calls: ['own', 'after', 'after'], exit: 0, restarts: 1 },
+    { label: 'stays dead', site: { starts: false }, measurements: { own: 'outage' }, calls: ['own'], exit: 2, stopped: 'candidate', restarts: 1 },
+    { label: 'dies again on the repeat', measurements: { own: 'outage' }, calls: ['own', 'own'], exit: 2, stopped: 'candidate', restarts: 2 },
+    { label: 'answers 5xx', site: { status: 503 }, measurements: { own: lost, after: lost, 'confirm-after': lost }, calls: ['own', 'after', 'confirm-after'], exit: 1 },
+    { label: 'trunk stays dead', trunk: true, measurements: { own: green, after: green, before: 'outage' }, calls: ['own', 'after', 'before'], exit: 2, stopped: 'trunk' },
+  ]) await t.test(label, async (t) => {
+    const candidate = await passSite(t, site);
+    const { run, calls: ran, result } = await runAccept(t, { before: red, cells: [contact], candidate, wpCli: candidate.wpCli, baseSite: trunk, measurements });
+    assert.deepEqual([ran, collateralResult(run).exit, result?.pass ?? null], [calls, exit, { 0: true, 1: false }[exit] ?? null], run.stderr);
+    assert.equal(candidate.studio().filter((call) => call === 'site start').length, restarts);
+    // The line Homeboy classifies as an environment failure (gate_environment_error).
+    assert.equal(/^Error: gate transport failed: site_not_serving: /m.test(run.stderr), Boolean(stopped), run.stderr);
+    assert.equal(run.stdout.includes(`phase=acceptance_stopped reason=site_not_serving side=${stopped}\n`), Boolean(stopped), run.stdout);
   });
 });
 
@@ -442,6 +479,8 @@ test('the gate log names what acceptance could not measure, with the recorded re
   for (const { label, cells = at('/'), findings = [], visual = cells.map((c) => cell(c.route, 1440)), held = cells.map((c) => c.route), coverage = covered, flags = [], expected } of [
     { label: 'everything measured', expected: [] },
     { label: 'equal reasons share a line', cells: at('/', '/about/'), findings: [gap('editor', 'block_editor', 'Timeout\n  \u001b[2mwaiting\u001b[22m', at('/', '/about/'))], expected: [line('editor', '/@1440,/about/@1440', 'block_editor: Timeout waiting')] },
+    { label: 'one error on different pages', cells: at('/', '/about/'), findings: ['', 'about/'].map((page) => gap('visual_parity', 'x', `net::ERR_CONNECTION_REFUSED at http://localhost:8881/${page}`, at(`/${page}`))), expected: [line('visual_parity', '/@1440,/about/@1440', 'x: net::ERR_CONNECTION_REFUSED at http://localhost:8881/…')] },
+    { label: 'an asset that failed', findings: [gap('visual_parity', 'x', 'HTTP 404 http://localhost:8881/a/b.woff2?ver=1', at('/'))], expected: [line('visual_parity', '/@1440', 'x: HTTP 404 http://localhost:8881/a/b.woff2?ver=1')] },
     { label: 'a gap outside the measured cells', findings: [gap('editor', 'block_editor', 'Timeout', at('/other/'))], expected: [] },
     { label: 'a site-wide failure', findings: [gap('visual_parity', 'compare', { command: ['x'], cause: 'compare_exit', error: 'compare_exit_2' }, [{ route: null, width: null }])], expected: [line('visual_parity', '*@*', 'compare: compare_exit_2')] },
     { label: 'a page that was not served', findings: [gap('page_weight', 'page_weight', { route: '/', imported: 'not served', source: 'measured' }, [{ route: '/' }])], expected: [line('page_weight', '/@*', 'page_weight: imported=not served source=measured')] },

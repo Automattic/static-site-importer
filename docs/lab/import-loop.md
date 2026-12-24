@@ -202,6 +202,8 @@ When that shows the fix cannot be proved, by the same rule that skips confirmati
 
 A finding whose own check had a measurement gap is not refused there: the gate continues, as it does for a fixed one, with the whole scope. That measurement decides the verdict and includes the own cells again, so a candidate that gets past the first step without a reduced page pays for its own check twice.
 
+Both sides' sites must answer before each measurement. After one that lost pages, acceptance looks again: a site that stopped is started and that measurement is repeated once. If the site still does not answer, or stops again, the gate ends with `import-loop-gate phase=acceptance_stopped reason=site_not_serving side=candidate` (or `trunk`) and no verdict, so triage leaves the head unconfirmed. Its last line, `Error: gate transport failed: site_not_serving: …`, is what Homeboy classifies as an environment failure rather than a candidate failure; `reimport.sh` prints the same marker when Studio reports no URL for a site. A candidate that answers with a server error (5xx) is measured and refused as its own failure; trunk answering 5xx is `site_not_serving`.
+
 First-pass regressions and measurement gaps (flags) trigger a second `check-scope` run of the candidate on just the affected routes and widths. Each flag then falls in one of three groups:
 
 - **Cleared**: the first trunk measurement and the candidate retry are both complete in the flag's cells and show no regression. It is noise and needs no trunk run.
@@ -223,7 +225,7 @@ import-loop-gate unmeasured side=candidate_retry measurement=editor cells=/about
 import-loop-gate unmeasured left_out=3
 ```
 
-`side` is `candidate` (first run), `candidate_retry`, `trunk` (the first trunk measurement) or `trunk_retry`; `*` in a cell stands for no particular route or width. Gaps with the same side, measurement and reason share a line. The list is capped, and `left_out` counts the gaps no line names. After a failed reduced page nothing was measured, so there are no such lines.
+`side` is `candidate` (first run), `candidate_retry`, `trunk` (the first trunk measurement) or `trunk_retry`; `*` in a cell stands for no particular route or width. Gaps with the same side, measurement and reason share a line; a page's URL in a reason is cut to its origin, so one error on many pages is one reason. The list is capped, and `left_out` counts the gaps no line names. After a failed reduced page nothing was measured, so there are no such lines.
 
 The Cook gate deletes its working files when it ends, so this log is what remains of its measurements. A head that triage or confirm checks keeps `acceptance.json` and each measurement's `findings.json` in its `<head>-checks-<signature>` directory, under the [retention](#automating-the-loop-with-homeboy) rules.
 

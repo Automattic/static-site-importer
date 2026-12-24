@@ -102,7 +102,9 @@ bash "$here/../development-mode-off.sh" "$site" || { stop; exit 1; }
 studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
 url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
 url=${url%/}
-[ -n "$url" ] || { tail -c 2000 "$log" >&2; stop; echo "site_not_serving: Studio reports no URL for $site {\"code\":\"site_unreachable\"}" >&2; exit 1; }
+# No URL is Studio's fault, not the import's: name it as Homeboy recognises an
+# environment failure ("gate transport failed").
+[ -n "$url" ] || { tail -c 2000 "$log" >&2; stop; echo "Error: gate transport failed: Studio reports no URL for the site" >&2; echo "site_not_serving: Studio reports no URL for $site {\"code\":\"site_unreachable\"}" >&2; exit 1; }
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance appeared once the site was served"
 headers=$(curl -s -m 60 -o /dev/null -D - "$url/" 2>/dev/null | tr -d '\r' || true)
 if [[ ${headers%%$'\n'*} =~ ^HTTP/[0-9.]+\ 503 ]] && grep -qi '^retry-after:' <<< "$headers"; then

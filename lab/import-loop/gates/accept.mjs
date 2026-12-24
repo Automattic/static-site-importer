@@ -30,14 +30,26 @@ function phase(line) {
     try { fs.writeSync(3, `${line}\n`); } catch (error) { if (error.code !== 'EBADF') throw error; }
   }
 }
+// A site that stopped answering is a fault of the tools or the host. No verdict
+// is printed, so triage does not count it against the head (collateralResult),
+// and Homeboy reads "gate transport failed" as an environment failure.
+process.on('uncaughtException', (error) => {
+  process.exitCode = 1;
+  if (!/^site_not_serving: /.test(error?.message)) { console.error(error); return; }
+  phase(`import-loop-gate phase=acceptance_stopped reason=site_not_serving side=${error.message.includes(args['candidate-url']) ? 'candidate' : 'trunk'}`);
+  console.error(`Error: gate transport failed: ${error.message}`);
+});
 const baseSite = args['base-site'];
 const baseSource = path.join(args.out, 'base-source');
 linkCapture(args['base-capture'] || args.capture, path.join(baseSource, captureName(args.url)));
 const baseInputs = (out, scope) => ({ ...common, source: baseSource, 'client-package': null, out: path.join(args.out, out), 'check-scope': scope });
-const measureBase = async (out, scope, site = baseSite, url = args['base-url']) => (await checkImport({ ...baseInputs(out, scope), site, 'wp-url': url })).measuredResult;
+// Both sides must answer (whileServed). Trunk answering 5xx cannot be compared
+// with; a candidate answering 5xx is measured, and refused, as its own failure.
+const measureBase = async (out, scope, site = baseSite, url = args['base-url']) => (await checkImport({ ...baseInputs(out, scope), site, 'wp-url': url }, { serve: 'required' })).measuredResult;
+const checkCandidate = (out, extra) => checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, out), ...extra }, { serve: 'answering' });
 // Measures the candidate, selecting the scope once the import's digests are read.
 let decision, checks;
-const measureCandidate = (out, select) => checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, out), inherit: before,
+const measureCandidate = (out, select) => checkCandidate(out, { inherit: before,
   'check-scope': ({ digests, routes, templateReport, routeForUrl }) => {
     decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE));
     return [select(decision)];
@@ -174,7 +186,7 @@ else if (flags.cells.length) {
   const routed = (list) => list.filter((cell) => routeOf(cell) != null);
   const retry = [{ cells: routed(flags.cells) }];
   phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${retry[0].cells.length}`);
-  const candidate = (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult;
+  const candidate = (await checkCandidate('confirm-after', { 'check-scope': retry })).measuredResult;
   const trunk = trunkConfirmation(base, decision, flags, candidate);
   phase(`import-loop-gate phase=confirmation_candidate confirmed_cells=${retry[0].cells.length} trunk_cells=${routed(trunk.cells).length} flags_cleared=${trunk.cleared} flags_failed=${trunk.failed} flags_open=${trunk.open}${trunk.skipped ? ` trunk_skipped=${trunk.skipped}` : ''}`);
   sides.unshift({ side: 'candidate_retry', state: candidate, cells: flags.cells });

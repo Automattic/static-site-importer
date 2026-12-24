@@ -109,16 +109,32 @@ async function serveSite({ site, 'wp-url': url, 'wp-cli': wpCli }) {
   return true;
 }
 
-// Run `measure` while the site is served. `required` throws site_not_serving,
-// before measuring, when the site still gives no answer or a server error.
-export async function whileServed(args, measure, { required = false } = {}) {
+// Whether a measurement (checkImport's) has a check or a page it could not measure.
+const lostPages = ({ measuredResult: { findings, visual } }) => findings.some((f) => f.measured === false) || visual.some((cell) => !cell.verified);
+
+// Run `measure` while the site is served. `serve` says what the caller needs:
+// true: start the site if it is down, and measure whatever it serves.
+// 'answering': also throw site_not_serving when it still gives no answer. When a
+// measurement lost pages and the site has stopped, start it and measure once more.
+// 'required': as 'answering', and a server error (5xx) is no answer either.
+// A site found running is left running, also after such a restart.
+export async function whileServed(args, measure, serve = true) {
+  const url = args['wp-url'];
+  const refusal = async () => {
+    const status = (await answers(url))?.status;
+    return !status ? 'does not answer' : serve === 'required' && status >= 500 ? `answers ${status}` : null;
+  };
   const started = await serveSite(args);
   try {
-    if (required) {
-      const status = (await answers(args['wp-url']))?.status;
-      if (!status || status >= 500) throw new Error(`site_not_serving: ${args['wp-url']} ${status ? `answers ${status}` : 'does not answer'}`);
+    if (serve === true) return await measure();
+    for (let repeated = false; ; repeated = true) {
+      const refused = await refusal();
+      if (refused) throw new Error(`site_not_serving: ${url} ${refused}`);
+      const result = await measure();
+      if (!lostPages(result) || (!await serveSite(args) && !await refusal())) return result;
+      if (repeated) throw new Error(`site_not_serving: ${url} stopped again while it was measured`);
+      process.stderr.write(`studio_site_stopped: ${url} stopped while it was measured; measuring again\n`);
     }
-    return await measure();
   } finally { if (started) stopSite(args.site, args['wp-cli']); }
 }
 
