@@ -7,6 +7,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { readCaptureHtml } from './capture-includes.mjs';
 import { routeDocument } from './lib.mjs';
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
 const CHECK = 'tabs_do_not_switch';
 const EVIDENCE = 'interaction-states.json';
@@ -217,7 +218,7 @@ export async function capturedTabsFindings({ wpUrl, captureRoot, receipt, routes
           const document = source ? readCaptureHtml(website, source) : '';
           const width = (component) => component.viewport?.width ?? 1440;
           await page.setViewportSize({ width: width(tabs[0]), height: 900 });
-          const response = await page.goto(new URL(route, wpUrl).href, { waitUntil: 'load' });
+          const response = await page.goto(new URL(route, wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
           if (!response?.ok()) { unmeasured({ error: `HTTP ${response?.status() ?? 'no response'}` }); continue; }
           for (const [index, component] of tabs.entries()) {
             if (page.viewportSize().width !== width(component)) await page.setViewportSize({ width: width(component), height: 900 });
