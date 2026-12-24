@@ -1003,4 +1003,60 @@ $bad['rules']['quantity-button'] .= 'position:fixed !important;';
 if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
 	throw new RuntimeException( 'Stepper button slot accepted an unsupported declaration.' );
 }
+// SSI #4324: minus and plus written as links without an address, joined to a
+// plain text quantity field, become the native stepper. Each button keeps only
+// its own borders, so the three cells share their inner lines.
+$cell       = array( 'width' => '2.75rem', 'min_width' => '2.75rem', 'height' => '2.75rem', 'border' => '1px solid #e1e1e1' );
+$link_steps = array(
+	'entity_kind'        => 'add_to_cart_form',
+	'controls'           => array(
+		array( 'tag' => 'a', 'type' => 'button' ),
+		array( 'tag' => 'input', 'type' => 'text', 'name' => 'Quantity' ),
+		array( 'tag' => 'a', 'type' => 'button' ),
+		array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to cart' ),
+	),
+	'presentation_graph' => array(
+		'schema'       => 'generic/computed-form-presentation/v3',
+		'controls'     => array(
+			array( 'index' => 0, 'control' => array( 'styles' => $cell + array( 'border_right_width' => '0', 'border_right_style' => 'none' ) ) ),
+			array( 'index' => 1, 'control' => array( 'styles' => $cell ) ),
+			array( 'index' => 2, 'control' => array( 'styles' => $cell + array( 'border_left_width' => '0', 'border_left_style' => 'none' ) ) ),
+		),
+		'control_rows' => array( array(
+			'index'   => 0,
+			'styles'  => array( 'display' => 'flex' ),
+			'members' => array_map( static fn( int $index ): array => array( 'index' => $index, 'styles' => array( 'width' => '2.75rem' ) ), array( 0, 1, 2 ) ),
+		) ),
+	),
+);
+if ( ! str_contains( Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( $link_steps, array( 'id' => 42 ) ), '"quantitySelectorStyle":"stepper"' ) ) {
+	throw new RuntimeException( 'Step links beside the quantity did not become the native stepper.' );
+}
+$link_capture = Static_Site_Importer_Product_Presentation::capture( $link_steps );
+$minus        = $link_capture['rules']['quantity-minus'] ?? '';
+$plus         = $link_capture['rules']['quantity-plus'] ?? '';
+if ( ! str_contains( $minus, 'border-right-style:none' ) || str_contains( $minus, 'border-left' ) || ! str_contains( $plus, 'border-left-style:none' ) || str_contains( $plus, 'border-right' ) || str_contains( $link_capture['rules']['quantity-button'] ?? 'border', 'border' ) ) {
+	throw new RuntimeException( 'Joined step buttons must keep their own borders: ' . wp_json_encode( $link_capture['rules'] ) );
+}
+if ( ! str_contains( $link_capture['rules']['quantity-frame'] ?? '', 'border:0 !important;' ) ) {
+	throw new RuntimeException( 'Joined step buttons draw the outline, so the native frame must not.' );
+}
+if ( ! str_contains( $link_capture['css'], ' .wc-block-components-quantity-selector__button--minus{' . $minus . '}' ) || $link_capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $link_capture ) ) {
+	throw new RuntimeException( 'Joined step button receipt rejected.' );
+}
+$bad = $link_capture;
+$bad['rules']['quantity-minus'] .= 'position:fixed !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+	throw new RuntimeException( 'Step button border slot accepted an unsupported declaration.' );
+}
+foreach ( array(
+	'a link that is not typed as a button' => array( 0, array( 'tag' => 'a' ) ),
+	'a text field with another name'       => array( 1, array( 'tag' => 'input', 'type' => 'text', 'name' => 'engraving' ) ),
+) as $case => list( $index, $control ) ) {
+	$other                       = $link_steps;
+	$other['controls'][ $index ] = $control;
+	if ( Static_Site_Importer_Product_Presentation::quantity_stepper( $other ) ) {
+		throw new RuntimeException( 'Not a stepper: ' . $case );
+	}
+}
 echo "Product presentation passed.\n";
