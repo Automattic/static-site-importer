@@ -46,7 +46,7 @@ const returns = (facts) => {
   return left.some((url) => url && ownerIssueRepo(url) === rerouted.repo);
 };
 // An ordinary Cook's decision the route did not follow (a return, an unknown
-// repository, a higher-priority attribution) needs a design round, not a repeat.
+// repository, a measured owner) needs a design round, not a repeat.
 const unfollowed = (route, facts, { rerouted }) => {
   if (!rerouted?.ordinary) return false;
   const moved = route.reroute || route.path || route.issue?.url !== facts.issue?.url;
@@ -58,7 +58,7 @@ const toolsLane = (finding, facts) => toolsFinding(finding) || Boolean(facts.pat
 // capture client changes it: a client Cook re-exports the capture with the
 // candidate (gates/client-candidate.sh). It cooks in its owner, or in the
 // tools lane when the check is wrong, never in a product repository whose
-// issue happens to carry its signature or that a bisect or design names.
+// issue happens to carry its signature or that a design names.
 // Those Cooks can only end without a change or with an unmoved gate.
 export const captureOnly = (finding) => finding.measured !== false && finding.stage === 'capture';
 const captureTarget = (finding, target) => !captureOnly(finding) || target.repo === finding.owner_repo || target.path === TOOLS_LANE.path;
@@ -79,10 +79,9 @@ export function unchangedRefutation(pr, previous, bases, tools) {
 // base in the tools lane, none in the product lane.
 const refutationTools = (finding, facts) => (toolsLane(finding, facts) ? facts.toolsCommit ?? null : undefined);
 
-function needsInformation({ stopped, guidanceAfterStop, measuredOwner, bisect, bases }) {
+function needsInformation({ stopped, guidanceAfterStop, measuredOwner, bases }) {
   if (!['no_change', 'agent_declined'].includes(stopped?.terminal) || guidanceAfterStop) return false;
   if ('measuredOwner' in stopped && (measuredOwner ?? null) !== stopped.measuredOwner) return false;
-  if (bisect && (bisect.repo !== stopped.attribution?.repo || bisect.commit !== stopped.attribution?.commit)) return false;
   return !stopped.bases || !bases || sameBases(stopped.bases, bases);
 }
 
@@ -98,9 +97,8 @@ const table = {
   destination: [
     [toolsFinding, () => ({ ...TOOLS_LANE })],
     [(_, f) => f.repos.includes(f.measuredOwner), (_, f) => ({ repo: f.measuredOwner, measured: true, note: `The route's stylesheet provenance assigns this finding to ${f.measuredOwner}.` })],
-    [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
     // The existing issue owns the default. A site-scoped Cook decision can
-    // redirect that issue only when neither higher-priority attribution exists.
+    // redirect that issue only when there is no measured owner.
     // A tools-lane Cook's `Decision: check-right` returns a tools record to
     // the owner lane for this site (checkRightTarget).
     [(_, f) => checkRightTarget(f), (_, f) => checkRightTarget(f)],

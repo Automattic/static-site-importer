@@ -161,7 +161,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
 // Cook history spends the Cook cap and opens design rounds as for findings.
 export function planImportFailedCook({ signature, owner, subject, issue, repos, history, cookCap = 2, designRounds = 2, pr = null, refuted = null, unreleased = {}, bases = {} }) {
   const finding = { signature, stage: 'import', check: 'import_failed', subject, owner_repo: owner };
-  const facts = { repos: Object.keys(repos), issue, byRepo: {}, measuredOwner: null, bisect: null, bases, history, recordHistory: history, cookCap, designRounds, unreleased, predicateGap: false, measurementPending: false, pr, previous: null, refuted, alreadyScheduled: false, budgetSpent: false, unreproduced: false };
+  const facts = { repos: Object.keys(repos), issue, byRepo: {}, measuredOwner: null, bases, history, recordHistory: history, cookCap, designRounds, unreleased, predicateGap: false, measurementPending: false, pr, previous: null, refuted, alreadyScheduled: false, budgetSpent: false, unreproduced: false };
   const action = decide(finding, facts);
   if (['cook', 'design'].includes(action.type) && !FROZEN_SLOTS.includes(repos[action.repo]?.candidate?.slot)) return { ...action, type: 'wait', reason: `the frozen re-import does not run ${action.repo} code` };
   if (['cook', 'design'].includes(action.type) && !bases[action.repo]) return { ...action, type: 'wait', reason: `no measured ${action.repo} commit to merge a candidate onto` };

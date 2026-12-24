@@ -15,7 +15,7 @@ const client = 'data-liberation-agent';
 const issue = { url: `https://github.com/Automattic/${engine}/issues/1`, repository: { name: engine }, state: 'open' };
 const pr = { url: `https://github.com/Automattic/${engine}/pull/2`, headRefOid: 'a' };
 const bases = { [engine]: 'base', [importer]: 'release' };
-const evidence = { bases, measuredOwner: null, attribution: null };
+const evidence = { bases, measuredOwner: null };
 const stopped = { terminal: 'no_change', ...evidence };
 const facts = { repos: [engine, importer, client], bases, issue, history: { failed: 0, designs: 0 }, cookCap: 2, designRounds: 2 };
 
@@ -49,8 +49,7 @@ test('a product finding waits only for a gap in its own check and cells', () => 
 
 test('triage precedence and what re-arms a Cook', async (t) => {
   for (const [name, patch, expected, finding = {}] of [
-    ['measured owner outranks bisect and design', { measuredOwner: importer, bisect: { repo: client }, history: { rerouted: { repo: client } } }, { type: 'cook', repo: importer }],
-    ['bisect outranks an existing record', { bisect: { repo: client, note: 'culprit' } }, { type: 'cook', repo: client, record: 'reroute', reroute: { repo: client, note: 'culprit', measured: undefined } }],
+    ['measured owner outranks design', { measuredOwner: importer, history: { rerouted: { repo: client } } }, { type: 'cook', repo: importer }],
     ['a matched record in the stronger owner avoids duplicate filing', { measuredOwner: importer, byRepo: { [importer]: { ...issue, repository: { name: importer } } } }, { type: 'cook', repo: importer, record: 'track', reroute: null }],
     ['existing issue owns the default repair', {}, { type: 'cook', repo: engine }],
     ['design redirects the existing record absent stronger evidence', { history: { rerouted: { repo: client } } }, { type: 'cook', repo: client }],
@@ -70,9 +69,6 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['dispatch budget defers design too', { budgetSpent: true, stopped }, { type: 'wait', deferred: true }],
     ['no change needs design below the cap', { stopped }, { type: 'design', round: 1 }],
     ['decline needs design even on a refuted branch', { pr, refuted: {}, stopped: { ...stopped, terminal: 'agent_declined' } }, { type: 'design', gate: 'repro', task: pr.url }],
-    ['same attribution is not new', { bisect: { repo: engine, commit: 'a' }, stopped: { ...stopped, attribution: { repo: engine, commit: 'a' } } }, { type: 'design' }],
-    ['new bisect re-arms even with same owner', { bisect: { repo: engine, commit: 'b' }, stopped }, { type: 'cook' }],
-    ['disappearing bisect is not new attribution', { stopped: { ...stopped, attribution: { repo: engine, commit: 'a' } } }, { type: 'design' }],
     ['new guidance re-arms', { stopped, guidanceAfterStop: true }, { type: 'cook' }],
     ['changed base re-arms', { stopped: { ...stopped, bases: { ...bases, [engine]: 'old' } } }, { type: 'cook' }],
     ['changed provenance re-arms even with same issue', { stopped, measuredOwner: engine }, { type: 'cook' }],
@@ -155,6 +151,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     for (const [name, comments, pulls, expected] of [
       ['accepted, then a linking tools PR, reopens the design decision', accepted, [linking], { type: 'design', reason: 'a tools fix reopened the design decision', round: 2 }],
       ['accepted, then an unrelated tools PR, stays excepted', accepted, [unrelated], { type: 'except', reason: 'accepted by design round' }],
+      ['accepted, then an old regressed-by comment of the loop, stays excepted', [...accepted, at('04', '<!-- import-loop:regressed-by -->\nRegressed.')], [], { type: 'except', reason: 'accepted by design round' }],
       ['failed rounds, then a linking tools PR, reopens the design decision', failed, [linking], { type: 'design', reason: 'a tools fix reopened the design decision', round: 3 }],
       ['failed rounds, then an unrelated tools PR, stays excepted', failed, [unrelated], { type: 'except', reason: '2 design rounds failed' }],
     ]) await t.test(name, () => {
@@ -193,7 +190,6 @@ test('a capture-only finding cooks in its capture owner or the tools lane, never
   for (const [name, patch, expected, finding = capture] of [
     ['a product issue carrying its signature files an owner record', {}, { type: 'cook', repo: client, record: 'file', reroute: null, task: undefined }],
     ['an owner record already tracked is used', { byRepo: { [client]: clientIssue } }, { type: 'cook', repo: client, record: 'track', task: clientIssue.url }],
-    ['a bisect naming a product repository does not move it', { bisect: { repo: engine, commit: 'a', note: 'culprit' } }, { type: 'cook', repo: client, record: 'file' }],
     ['stylesheet provenance does not move it', { measuredOwner: importer }, { type: 'cook', repo: client }],
     ['a design reroute to a product repository is ignored', { history: { rerouted: { repo: importer, note: 'Decision: reroute static-site-importer' } } }, { type: 'cook', repo: client, record: 'file' }],
     ['a decision naming the owner issue moves the record there', { history: { rerouted: { repo: client, issue: named, note: `Decision: reroute Automattic/${client}#1095` } } }, { type: 'cook', repo: client, record: 'reroute', reroute: { repo: client, note: `Decision: reroute Automattic/${client}#1095`, measured: undefined, issue: named } }],

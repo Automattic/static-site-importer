@@ -91,14 +91,13 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   }
   // Issues this pass filed for repository-only reroutes, by target, lane, stage and cause.
   const filedReroutes = new Map();
-  // A measurement, bisect or Cook placed the defect in another
+  // A measurement or Cook placed the defect in another
   // repository on this site: file it there, scoped to this site. A decision
   // naming an open, trusted issue in a loop-owned repository tracks it there
   // instead, and a repository-only decision giving the same cause as one this
   // pass already filed tracks that issue.
   function reroute(finding, issue, { repo: name, note, measured = false, path: lane, issue: named }) {
-    const start = note.search(/Decision:/i);
-    const decision = (measured || start < 0 ? note : note.slice(start)).slice(0, 4000);
+    const decision = (measured ? note : note.slice(note.search(/Decision:/i))).slice(0, 4000);
     // `Decision: check-wrong`: the output is correct and the check mis-measures it.
     // `Decision: check-right`: a tools-lane Cook found the check right, so the output is wrong.
     const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a Cook that found the output correct and the check wrong' : checkRight(decision) ? 'a tools-lane Cook that found the check right on the current tools' : 'an attribution';
