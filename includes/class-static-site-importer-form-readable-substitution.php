@@ -900,21 +900,36 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	public static function with_control_slot_hook( array $root, string $class_name ): array {
-		$slot = $root['innerBlocks'][0];
-		if ( isset( $slot['attrs']['wrappers'][0] ) ) {
-			// A layout shell saves its classes on its wrappers, not as a className.
-			$tag = new WP_HTML_Tag_Processor( (string) $slot['innerContent'][0] );
-			$tag->next_tag();
-			$tag->add_class( $class_name );
-			$slot['innerContent'][0] = $tag->get_updated_html();
-
-			$slot['attrs']['wrappers'][0]['attributes']['class'] = trim( ( $slot['attrs']['wrappers'][0]['attributes']['class'] ?? '' ) . ' ' . $class_name );
-		} else {
-			$slot = self::with_saved_class( $slot, $class_name );
-		}
+		$slot                   = self::with_element_class( $root['innerBlocks'][0], $class_name );
 		$slot['innerHTML']      = implode( '', array_filter( $slot['innerContent'], 'is_string' ) );
 		$root['innerBlocks'][0] = $slot;
 		return $root;
+	}
+
+	/**
+	 * Add one class to an element a block saves: a layout shell saves its
+	 * classes on its wrappers, any other block as its className.
+	 *
+	 * @param array<string,mixed> $block      Readable block.
+	 * @param string              $class_name Class to add.
+	 * @param int                 $wrapper    Which of a layout shell's wrappers takes it, outermost first.
+	 * @return array<string,mixed>
+	 */
+	private static function with_element_class( array $block, string $class_name, int $wrapper = 0 ): array {
+		if ( ! isset( $block['attrs']['wrappers'][ $wrapper ] ) ) {
+			return self::with_saved_class( $block, $class_name );
+		}
+		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
+		for ( $depth = 0; $depth <= $wrapper; ++$depth ) {
+			if ( ! $tag->next_tag() ) {
+				return $block;
+			}
+		}
+		$tag->add_class( $class_name );
+		$block['innerContent'][0] = $tag->get_updated_html();
+
+		$block['attrs']['wrappers'][ $wrapper ]['attributes']['class'] = trim( ( $block['attrs']['wrappers'][ $wrapper ]['attributes']['class'] ?? '' ) . ' ' . $class_name );
+		return $block;
 	}
 
 	/** The control a layout node stands for, when a provider wrapper takes its place. */
@@ -1456,7 +1471,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>|null
 	 */
 	private static function group_field( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
-		if ( self::is_decorated_control_frame( $block, $state ) ) {
+		$painted = self::painted_control_frame( $block, $state );
+		if ( null !== $painted ) {
+			$state->control_frames[ $painted['control'] ] = $painted['frame'];
+
+			$block = self::with_element_class( $block, self::control_frame_hook( $state->scope, $painted['control'] ), $painted['wrapper'] );
+			$block = self::with_control_frame_marker( $block );
+		} elseif ( self::is_decorated_control_frame( $block, $state ) ) {
 			$block = self::with_control_frame_marker( $block );
 		}
 		$children = array();
@@ -1664,7 +1685,16 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			++$decoration;
 		}
-		if ( null === $control || 0 === $decoration || isset( $state->suppressed_controls[ $control ] ) || ! isset( $state->field_blocks[ $control ] )
+		// The painted frame around this control already moves whole.
+		return null !== $control && 0 < $decoration && ! isset( $state->control_frames[ $control ] ) && self::is_frameable_control( $control, $state );
+	}
+
+	/**
+	 * Whether a control's provider field renders one bare input or textarea,
+	 * with its caption outside the control, so a frame can move around it.
+	 */
+	private static function is_frameable_control( int $control, Static_Site_Importer_Form_Plan_State $state ): bool {
+		if ( isset( $state->suppressed_controls[ $control ] ) || ! isset( $state->field_blocks[ $control ] )
 			|| Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control ) ) {
 			return false;
 		}
@@ -1682,6 +1712,238 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
+	 * The painted source frame a block saves around one control, when the
+	 * control sits deeper in it, or beside its captured option list.
+	 *
+	 * The producer states a control's painted frame (`control_containers`).
+	 * The block saving that element is the frame when everything it holds is
+	 * the control, content-free decoration, and the control's hidden captured
+	 * listbox panel. The source decides whether the frame holds copy: the
+	 * producer lifts a control's label out of the readable tree wherever the
+	 * label stood, so a caption inside the frame is visible only there.
+	 *
+	 * @param array<string,mixed>                  $block Readable block.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array{control:int,wrapper:int,frame:array{before:int,after:int,height:string}}|null
+	 */
+	private static function painted_control_frame( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
+		$indices = self::control_indices( $block );
+		if ( 1 !== count( $indices ) || isset( $state->control_frames[ $indices[0] ] ) || ! is_string( $block['innerContent'][0] ?? null ) || ! self::is_frameable_control( $indices[0], $state ) ) {
+			return null;
+		}
+		$control  = $indices[0];
+		$levels   = self::control_frame_levels( $block, $control );
+		$selector = array_column( $state->form['presentation_graph']['control_containers'] ?? array(), 'source_selector', 'index' )[ $control ] ?? null;
+		if ( null === $levels || ! is_string( $selector ) ) {
+			return null;
+		}
+		$nodes = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$node  = $nodes[ $nodes[ 'control-' . $control ]['parent'] ?? '' ] ?? null;
+		$depth = 1;
+		while ( is_array( $node ) && ( $node['source']['selector'] ?? null ) !== $selector ) {
+			$node = $nodes[ $node['parent'] ?? '' ] ?? null;
+			++$depth;
+		}
+		if ( ! is_array( $node ) ) {
+			return null;
+		}
+		$classes  = $node['source']['classes'] ?? array();
+		$elements = self::saved_elements( $block );
+		$wrapper  = null;
+		foreach ( $elements as $key => $element ) {
+			$matches = array() === $classes ? $levels + count( $elements ) - $key === $depth : array() === array_diff( $classes, $element );
+			$wrapper = $matches ? $key : $wrapper;
+		}
+		if ( null === $wrapper || ! self::source_frame_holds_control_alone( $state->form, $selector, $wrapper ) ) {
+			return null;
+		}
+		$children = array_values( array_filter( $block['innerBlocks'], static fn( array $child ): bool => ! self::is_hidden_listbox_panel( $child ) ) );
+		// Decorations take columns beside the control only when they are the
+		// painted element's own children.
+		$position = count( $elements ) - 1 === $wrapper ? (int) key( array_filter( $children, static fn( array $child ): bool => array() !== self::control_indices( $child ) ) ) : 0;
+		$layout   = $node['layout'] ?? array();
+		$height   = (string) ( $layout['min_height'] ?? $layout['height'] ?? '' );
+		return array(
+			'control' => $control,
+			'wrapper' => $wrapper,
+			'frame'   => array(
+				'before' => $position,
+				'after'  => count( $elements ) - 1 === $wrapper ? count( $children ) - 1 - $position : 0,
+				'height' => 1 === preg_match( '/^[0-9]{1,4}(?:\.[0-9]{1,4})?(?:px|rem|em)$/D', $height ) ? $height : '',
+			),
+		);
+	}
+
+	/**
+	 * How many saved elements stand between a block's own and the control it
+	 * holds, or null when the block holds anything beside the control but
+	 * decoration and the control's hidden option list.
+	 *
+	 * @param array<string,mixed> $block   Readable block.
+	 * @param int                 $control The control the block holds.
+	 */
+	private static function control_frame_levels( array $block, int $control ): ?int {
+		if ( isset( $block['form_control_box'] ) || ! self::is_plain_wrapper( $block ) ) {
+			return null;
+		}
+		$levels = null;
+		foreach ( $block['innerBlocks'] ?? array() as $child ) {
+			if ( ( $child['form_control_index'] ?? null ) === $control ) {
+				$levels = 0;
+				continue;
+			}
+			if ( array( $control ) === self::control_indices( $child ) ) {
+				$inner = self::control_frame_levels( $child, $control );
+				if ( null === $inner ) {
+					return null;
+				}
+				$levels = $inner + count( self::saved_elements( $child ) );
+				continue;
+			}
+			if ( ! self::is_hidden_listbox_panel( $child ) && ! self::is_frame_decoration( $child ) ) {
+				return null;
+			}
+		}
+		return $levels;
+	}
+
+	/**
+	 * Whether a block only wraps its children in `div` or `span` elements.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function is_plain_wrapper( array $block ): bool {
+		$wrappers = $block['attrs']['wrappers'] ?? null;
+		if ( str_ends_with( (string) ( $block['blockName'] ?? '' ), '/layout-shell' ) && is_array( $wrappers ) && array() !== $wrappers ) {
+			return array() === array_diff( array_map( static fn( mixed $wrapper ): string => strtolower( (string) ( $wrapper['tagName'] ?? 'div' ) ), $wrappers ), array( 'div', 'span' ) );
+		}
+		return 'core/group' === ( $block['blockName'] ?? '' ) && 'div' === ( $block['attrs']['tagName'] ?? 'div' );
+	}
+
+	/**
+	 * Content-free decoration, alone or in wrappers of its own.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function is_frame_decoration( array $block ): bool {
+		if ( ! self::is_plain_wrapper( $block ) ) {
+			return self::is_content_free_decoration( $block );
+		}
+		return array() === array_filter( $block['innerBlocks'] ?? array(), static fn( array $child ): bool => ! self::is_frame_decoration( $child ) );
+	}
+
+	/**
+	 * The class tokens of each element a wrapper block saves, outermost first.
+	 *
+	 * @param array<string,mixed> $block Readable wrapper block.
+	 * @return array<int,array<int,string>>
+	 */
+	private static function saved_elements( array $block ): array {
+		$wrappers = is_array( $block['attrs']['wrappers'] ?? null ) && array() !== $block['attrs']['wrappers']
+			? array_column( $block['attrs']['wrappers'], 'attributes' )
+			: array( array( 'class' => $block['attrs']['className'] ?? '' ) );
+		return array_map( static fn( mixed $attributes ): array => Static_Site_Importer_Form_Presentation::class_tokens( $attributes ), $wrappers );
+	}
+
+	/**
+	 * Whether a source frame, and the wrappers its block saves around it, hold
+	 * no copy, label or second interaction beside the control and its hidden
+	 * option list.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string              $selector The frame's source selector.
+	 * @param int                 $wrappers How many saved wrappers surround the frame.
+	 */
+	private static function source_frame_holds_control_alone( array $form, string $selector, int $wrappers ): bool {
+		$root = (string) ( $form['selector'] ?? '' );
+		if ( '' === $root || ! str_starts_with( $selector, $root . ' > ' ) || ! is_string( $form['html'] ?? null ) || '' === $form['html'] || ! class_exists( 'DOMDocument' ) ) {
+			return false;
+		}
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$loaded   = $document->loadHTML( '<?xml encoding="utf-8" ?>' . $form['html'] );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$frame = $loaded ? $document->getElementsByTagName( 'body' )->item( 0 )?->firstElementChild : null;
+		foreach ( explode( ' > ', substr( $selector, strlen( $root ) + 3 ) ) as $step ) {
+			if ( ! $frame instanceof DOMElement || 1 !== preg_match( '/^([a-z][a-z0-9-]*):nth-of-type\(([0-9]+)\)$/D', $step, $match ) ) {
+				return false;
+			}
+			$position = (int) $match[2];
+			$found    = null;
+			foreach ( $frame->childNodes as $child ) {
+				if ( $child instanceof DOMElement && strtolower( $child->tagName ) === $match[1] && 0 === --$position ) {
+					$found = $child;
+					break;
+				}
+			}
+			$frame = $found;
+		}
+		while ( $frame instanceof DOMElement && 0 < $wrappers-- ) {
+			$frame = $frame->parentNode;
+		}
+		if ( ! $frame instanceof DOMElement ) {
+			return false;
+		}
+		$outside = 'not(ancestor-or-self::*[@hidden and @data-blocks-engine-capture-listbox-panel])';
+		$content = ( new DOMXPath( $document ) )->query(
+			'.//*[self::label or self::a or self::button or self::select][' . $outside . ']'
+			. '|.//text()[translate(normalize-space(.), "' . "\u{a0}\u{200b}" . '", "") != ""][' . $outside . '][not(ancestor::svg or ancestor::style or ancestor::script or ancestor::textarea)]',
+			$frame
+		);
+		return false !== $content && 0 === $content->length;
+	}
+
+	/** The hook of a control's painted source frame. */
+	private static function control_frame_hook( string $scope, int $index ): string {
+		return Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) . '-destination-frame';
+	}
+
+	/**
+	 * Paint each kept control frame on the frame itself. The container
+	 * destination otherwise paints the field's layout hook, which reaches the
+	 * control inside the frame, and in the editor the caption with it. The
+	 * editor paints the row of the frame that holds the control
+	 * (Form_Presentation_Overlay::with_control_frames()).
+	 *
+	 * @param array<int,array<string,mixed>>                         $descriptors Presentation descriptors by control index.
+	 * @param string                                                 $scope       Provider form scope.
+	 * @param array<int,array{before:int,after:int,height:string}> $frames      Kept frames by control index.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function with_control_frame_destinations( array $descriptors, string $scope, array $frames ): array {
+		foreach ( array_keys( array_intersect_key( $frames, $descriptors ) ) as $index ) {
+			$hook   = self::control_frame_hook( $scope, $index );
+			$editor = array( 'selector' => '{scope} .' . $hook . '::before' );
+
+			$descriptors[ $index ]['destinations'] = self::with_control_box_container( $descriptors[ $index ]['destinations'], $scope, $hook, $editor );
+		}
+		return $descriptors;
+	}
+
+	/**
+	 * The hooks and arrangement the editor lays each kept control frame out by.
+	 *
+	 * @param array<int,array<string,mixed>>                         $descriptors Presentation descriptors by control index.
+	 * @param string                                                 $scope       Provider form scope.
+	 * @param array<int,array{before:int,after:int,height:string}> $frames      Kept frames by control index.
+	 * @return array<int,array{hook:string,control:string,before:int,after:int,height:string}>
+	 */
+	public static function editor_control_frames( array $descriptors, string $scope, array $frames ): array {
+		$rows = array();
+		foreach ( $frames as $index => $frame ) {
+			$control = $descriptors[ $index ]['phone_destinations'][0]['class'] ?? $descriptors[ $index ]['control_class'] ?? '';
+			if ( '' !== $control ) {
+				$rows[] = array(
+					'hook'    => self::control_frame_hook( $scope, $index ),
+					'control' => $control,
+				) + $frame;
+			}
+		}
+		return $rows;
+	}
+
+	/**
 	 * Whether a readable block renders no copy and no interaction: an image
 	 * with neither link nor caption, as a lowered inline icon arrives.
 	 *
@@ -1696,7 +1958,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * Mark a decorated control frame on its saved class list, in both the
+	 * Mark a decorated control frame on its outermost saved element, in both the
 	 * block's className and its opening fragment, so the saved markup stays
 	 * what core/group saves for that className.
 	 *
@@ -1704,7 +1966,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	private static function with_control_frame_marker( array $block ): array {
-		return self::with_saved_class( $block, Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
+		return self::with_element_class( $block, Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
 	}
 
 	/**
@@ -2066,6 +2328,23 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$tag = new WP_HTML_Tag_Processor( $opening );
 		return $tag->next_tag() && null !== $tag->get_attribute( 'data-blocks-engine-capture-listbox-panel' );
+	}
+
+	/**
+	 * Whether a readable block is a captured listbox panel that rests hidden.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function is_hidden_listbox_panel( array $block ): bool {
+		$source = $block['attrs']['metadata']['blocksEngineControlBox'] ?? null;
+		if ( is_array( $source ) && isset( $source['data-blocks-engine-capture-listbox-panel'], $source['hidden'] ) ) {
+			return true;
+		}
+		if ( ! self::is_captured_listbox_panel( $block ) ) {
+			return false;
+		}
+		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
+		return $tag->next_tag() && null !== $tag->get_attribute( 'hidden' );
 	}
 
 	/**

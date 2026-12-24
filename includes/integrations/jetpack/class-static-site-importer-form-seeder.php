@@ -482,6 +482,7 @@ class Static_Site_Importer_Form_Seeder {
 		// label trims the graph. A field the provider wraps in no box keeps the
 		// facts on the control row, as when the box was flat.
 		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_box_destinations( $state->presentation_descriptors, $state->scope, $state->control_box_frames );
+		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_frame_destinations( $state->presentation_descriptors, $state->scope, $state->control_frames );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_control_box_frames( $presentation_form['presentation_graph'], $state->control_box_frames );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_checkbox_layout_rows( Static_Site_Importer_Form_Readable_Substitution::field_box_presentation( $presentation_form['presentation_graph'], $field_box_labels ), array_intersect_key( $checkbox_layouts, $state->field_blocks ) );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $presentation_form['presentation_graph'], $choice_proxies );
@@ -519,7 +520,8 @@ class Static_Site_Importer_Form_Seeder {
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], $presentation_form['presentation_graph'], Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
 			$state->scope
 		);
-		$receipt = array();
+		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_control_frames( $overlay['overlay'], $state->scope, Static_Site_Importer_Form_Readable_Substitution::editor_control_frames( $state->presentation_descriptors, $state->scope, $state->control_frames ) );
+		$receipt            = array();
 		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'operations', $overlay['operations'] );
 		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'losses', array_merge( $overlay['losses'], $state->control_attribute_losses ) );
 		// Accepted omissions still belong in the persisted form receipt. Never
