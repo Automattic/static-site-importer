@@ -244,6 +244,19 @@ const siblingSuffixed = (page, post, slug, desired, snapshot, route) => {
   return route.split('/').filter(Boolean).length > 1 && holder;
 };
 
+// The slug the source's own product catalog declares, by product route. A name
+// with a slash can split the product's URL (`/ribbon-5000/roll` for the slug
+// `ribbon-5000-roll`), so the route's last segment is not always the slug.
+const catalogSlugs = (captureRoot) => {
+  const file = path.join(captureRoot, 'commerce-catalog.json');
+  const slugs = new Map();
+  if (!fs.existsSync(file)) return slugs;
+  for (const { source_url: url, slug } of readJson(file).products || []) {
+    try { if (slug) slugs.set(`${new URL(url).pathname.replace(/\/+$/, '')}/`, String(slug)); } catch { /* not a route */ }
+  }
+  return slugs;
+};
+
 // Each captured route's page against the plan's title and slug. `desired` is
 // the import report's `source_of_truth.desired.pages`; `planPages` the plan's
 // pages (null when the run kept no plan: then only an empty title is checked).
@@ -252,6 +265,7 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
   const plans = new Map((planPages || []).map((p) => [p.source_path, p]));
   const entry = readJson(path.join(captureRoot, 'capture-receipt.json'));
   const entryTitle = documentTitle(entrypointHtml(captureRoot, entry));
+  const productSlugs = catalogSlugs(captureRoot);
   for (const file of capturedFiles(captureRoot)) {
     const page = (desired || []).find((p) => p.source_path === file);
     if (!page || !page.materialized_post_id) continue;
@@ -260,7 +274,8 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
     if (!post) { found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_missing', route, evidence: { source_path: file, post_id: page.materialized_post_id } }); continue; }
     const plan = plans.get(file);
     const front = plan ? plan.entrypoint === true : route === '/';
-    const slug = String(page.slug || plan?.slug || '');
+    // A product serving the route takes its slug from the catalog, not the path.
+    const slug = String((post.post_type === 'product' && productSlugs.get(route)) || page.slug || plan?.slug || '');
     if (!slug) found.push({ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route, evidence: { source_path: file, post_name: post.post_name } });
     else if (decodeSlug(post.post_name) !== decodeSlug(slug) && !siblingSuffixed(page, post, slug, desired, snapshot, route)) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
     const title = normalizeText(post.post_title);
