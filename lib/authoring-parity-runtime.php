@@ -161,6 +161,8 @@ try {
 						'post_type'      => $source ? $source->post_type : $sibling['type'],
 						'post_status'    => 'publish',
 						'post_title'     => 'Authoring parity probe',
+						// This endpoint runs logged out; an entry written in the editor has its writer as author.
+						'post_author'    => (int) current( get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) ) ),
 						'post_content'   => '<!-- wp:paragraph --><p>Probe body.</p><!-- /wp:paragraph -->',
 						'comment_status' => $source ? $source->comment_status : 'closed',
 						'meta_input'     => array( '_ssi_authoring_probe' => 'SSI_AUTHORING_TOKEN' ),
