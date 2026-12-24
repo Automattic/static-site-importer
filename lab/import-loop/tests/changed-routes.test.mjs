@@ -14,7 +14,7 @@ import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mj
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
 import { collateralResult, findingSignature, nearMiss, ownNotCounted, refusalFeedback } from '../lib.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, regressionLines, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
@@ -459,6 +459,7 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
     const worse = run.stdout.split('\n').flatMap((l) => l.match(/^import-loop-gate worse kind=visual status=(\w+) compared=(\S+) cell=(\S+) /)?.slice(1).join(' ') ?? []);
     assert.deepEqual(worse, [...visual.map((key) => `regressed trunk_retry,candidate_retry ${key}`), ...unconfirmed.map((key) => `unconfirmed trunk,candidate_retry ${key}`)]);
     assert.equal(JSON.parse(run.stdout.trim().split('\n').at(-1)).pass, pass, 'the verdict stays the last line');
+    assert.equal(run.stdout.split('\n').includes('homeboy-gate-verdict final'), regressed.length + visual.length > 0);
     assert.equal(result.pass, pass);
     assert.equal(result.own.before, ownCount);
     assert.deepEqual(Object.fromEntries(result.noise.filter((flag) => flag.cell).map((flag) => [`${flag.cell.route}@${flag.cell.width}`, flag.trunk])), compared);
@@ -470,6 +471,38 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
     const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, collateralResult(run).report).join('\n');
     assert.match(feedback, regressed.length || visual.length ? /but restyles/ : /could not measure every flagged cell[\s\S]*not known regressions/);
   });
+});
+
+test('a refusal is final only when it rests on something measured', () => {
+  const at = (route) => ({ route, width: 390 });
+  const scope = { cells: ['/', '/about/', '/contact/'].map(at), finding_cells: [at('/contact/')] };
+  const red = [textFailure], gap = 'gap', redGap = 'red, not verified';
+  const state = (failing = {}) => evaluation(scope.cells.map(({ route }) => {
+    const now = failing[route];
+    return now === gap ? { ...cell(route, 390), scores: [], verified: false } : now === redGap ? { ...cell(route, 390, red), verified: false } : cell(route, 390, now);
+  }));
+  const worse = { '/': [pixelFailure] };
+  // `retry`: the confirmation's [trunk, candidate]; trunk is null when it was not measured again.
+  for (const { label, before = { '/contact/': red }, after = {}, retry, repro = null, stopped = false, own: ownCells = scope.finding_cells, pass = false, final } of [
+    { label: 'pass', pass: true, final: false },
+    { label: 'pass after a retry', after: worse, retry: [null, {}], pass: true, final: false },
+    { label: 'own finding unfixed, stopped early', after: { '/contact/': red }, stopped: true, final: true },
+    { label: 'own finding unfixed, whole scope', after: { '/contact/': red, '/': gap }, final: true },
+    { label: 'own finding unfixed in the retry of a gap', after: { '/contact/': gap }, retry: [null, { '/contact/': red }], final: true },
+    { label: 'own finding seen only where the retry could not measure', after: { '/contact/': redGap }, retry: [null, { '/contact/': gap }], final: false },
+    { label: 'own finding unfixed in one cell, unmeasured in another', before: { '/contact/': red, '/about/': red }, own: [at('/contact/'), at('/about/')], after: { '/contact/': redGap, '/about/': gap }, retry: [null, { '/contact/': gap, '/about/': red }], final: true },
+    { label: 'reduced page still reproduces', repro: { before: 0, after: 0 }, stopped: true, final: true },
+    { label: 'reduced page predicate could not run', repro: { before: 0, after: 2 }, stopped: true, final: false },
+    { label: 'confirmed regression', after: worse, retry: [{}, worse], final: true },
+    { label: 'confirmed regression beside an unmeasured view', after: { ...worse, '/about/': gap }, retry: [{ '/about/': gap }, worse], final: true },
+    { label: 'regression trunk was not measured again for', after: { ...worse, '/about/': gap }, retry: [null, { ...worse, '/about/': gap }], final: false },
+    { label: 'only unmeasured views', after: { '/': gap }, retry: [null, { '/': gap }], final: false },
+  ]) {
+    const [was, now] = [state(before), state(after)], cellScope = { ...scope, finding_cells: ownCells };
+    const pair = retry ? { ...acceptanceConfirmation(was, now, own, cellScope), before: retry[0] && state(retry[0]), after: state(retry[1]) } : null;
+    const verdict = stopped ? stoppedVerdict(was, repro ? null : now, now, own, cellScope, repro) : acceptanceVerdict(was, now, now, own, cellScope, repro, was, pair);
+    assert.deepEqual([verdict.pass, refusalIsFinal(verdict, pair)], [pass, final], label);
+  }
 });
 
 test('the gate log names what acceptance could not measure, with the recorded reason', () => {
