@@ -700,7 +700,7 @@ final class Static_Site_Importer_Product_Presentation {
 			$frame['border']         = '0';
 			$rules['quantity-frame'] = self::frame_declarations( $frame );
 		}
-		$buttons     = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
+		$buttons = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
