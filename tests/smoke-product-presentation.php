@@ -1129,4 +1129,32 @@ foreach ( array(
 		throw new RuntimeException( 'Not a stepper: ' . $case );
 	}
 }
+// The caption keeps its required marker and its padding, and an icon flank that
+// inherits its font gives Woo's glyph the icon's height at the caption's size.
+$marked = $cornerstone;
+$marked['controls'][1] += array( 'label' => 'Quantity', 'required_text' => '*' );
+foreach ( array( 0, 2 ) as $flank ) {
+	$marked['presentation_graph']['controls'][ $flank ]['control']['styles'] = array( 'font' => 'inherit', 'padding' => '7px 0' );
+	$marked['presentation_graph']['visual_parts'][]                          = array( 'index' => $flank, 'kind' => 'inline_svg', 'intrinsic_size' => array( 'width' => 24, 'height' => 24 ), 'source_css' => array( 'state' => 'known', 'styles' => array( 'height' => 'calc((24/16)*1em)' ) ) );
+}
+$marked['presentation_graph']['controls'][1]['label'] = array( 'styles' => array( 'font_size' => '14px', 'padding' => '0', 'padding_bottom' => '8px' ) );
+$capture = Static_Site_Importer_Product_Presentation::capture( $marked );
+if ( 'Quantity *' !== ( $capture['purchase_wording']['quantity']['label'] ?? '' ) ) {
+	throw new RuntimeException( 'Quantity caption lost its required marker: ' . wp_json_encode( $capture['purchase_wording'] ?? null ) );
+}
+if ( ! str_contains( $capture['rules']['quantity-caption'] ?? '', 'padding-bottom:8px !important;' ) ) {
+	throw new RuntimeException( 'Quantity caption lost its padding: ' . ( $capture['rules']['quantity-caption'] ?? '' ) );
+}
+if ( ! str_contains( $capture['rules']['quantity-button'] ?? '', 'font-size:14px !important;line-height:1.5em !important;' ) ) {
+	throw new RuntimeException( 'Stepper glyph lost the source icon height: ' . ( $capture['rules']['quantity-button'] ?? '' ) );
+}
+if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
+	throw new RuntimeException( 'Marked stepper receipt rejected.' );
+}
+// A label may wrap a lone input: its padding surrounds both, not the caption.
+unset( $marked['controls'][0], $marked['controls'][2], $marked['presentation_graph']['control_rows'] );
+$marked['controls'][1]['type'] = 'number';
+if ( str_contains( Static_Site_Importer_Product_Presentation::capture( $marked )['rules']['quantity-caption'] ?? 'padding', 'padding' ) ) {
+	throw new RuntimeException( 'A label around a lone input gave its padding to the caption.' );
+}
 echo "Product presentation passed.\n";

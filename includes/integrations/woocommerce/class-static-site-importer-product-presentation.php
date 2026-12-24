@@ -114,8 +114,11 @@ final class Static_Site_Importer_Product_Presentation {
 			// pinned copy still names the action.
 			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
 			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
-			if ( '' !== $text && self::validate_wording( array( $role => array( 'label' => $text ) ) ) ) {
-				$purchase_wording[ $role ] = array( 'label' => $text );
+			foreach ( 'quantity' === $role ? array( self::marked_caption( $text, $control['required_text'] ?? '' ), $text ) : array( $text ) as $wording ) {
+				if ( '' !== $wording && self::validate_wording( array( $role => array( 'label' => $wording ) ) ) ) {
+					$purchase_wording[ $role ] = array( 'label' => $wording );
+					break;
+				}
 			}
 			if ( 'submit' === $role && in_array( $index, $pinned, true ) ) {
 				continue;
@@ -151,8 +154,8 @@ final class Static_Site_Importer_Product_Presentation {
 			$declarations      = self::declarations( $styles );
 			// The runtime prints the quantity caption; it keeps the source's text style.
 			if ( 'quantity' === $role && '' !== $text && isset( $purchase_wording['quantity'] ) ) {
-				$rules['quantity-caption'] = self::caption_declarations( $label );
-				$conditional               = array_merge( $conditional, self::conditional_rules( $entity['presentation_graph']['variants'] ?? array(), $index, 'quantity-caption', false ) );
+				$rules['quantity-caption'] = self::caption_declarations( $label, (bool) $stepper );
+				$conditional               = array_merge( $conditional, self::conditional_rules( $entity['presentation_graph']['variants'] ?? array(), $index, 'quantity-caption', false, (bool) $stepper ) );
 			}
 			// Each variation may have its own captured design; do not flatten
 			// several source selects onto the last control's presentation.
@@ -185,6 +188,12 @@ final class Static_Site_Importer_Product_Presentation {
 			$overlay['purchase_wording'] = $purchase_wording;
 		}
 		return $overlay;
+	}
+
+	/** The caption followed by the source's required marker, unless it already ends with it. */
+	private static function marked_caption( string $caption, mixed $marker ): string {
+		$marker = is_string( $marker ) && strlen( $marker ) <= 32 ? trim( $marker ) : '';
+		return '' === $caption || '' === $marker || str_ends_with( $caption, $marker ) ? $caption : $caption . ' ' . $marker;
 	}
 
 	/** Recognise a dedicated three-control row by position, never source classes or wording. */
@@ -499,7 +508,7 @@ final class Static_Site_Importer_Product_Presentation {
 	 * @param array<mixed> $variants Presentation graph variants.
 	 * @return array<string,string> Slot@query => declarations.
 	 */
-	private static function conditional_rules( array $variants, int $index, string $slot, bool $layer ): array {
+	private static function conditional_rules( array $variants, int $index, string $slot, bool $layer, bool $caption_box = true ): array {
 		$rules = array();
 		$roles = 'quantity-caption' === $slot ? array( 'label' ) : ( $layer ? array( 'control', 'caption' ) : array( 'control' ) );
 		foreach ( $variants as $variant ) {
@@ -509,7 +518,7 @@ final class Static_Site_Importer_Product_Presentation {
 				continue;
 			}
 			$styles       = self::resolve_urls( $variant['style_patch'], is_array( $variant['provenance'] ?? null ) ? array_values( array_filter( $variant['provenance'], 'is_array' ) ) : array() );
-			$declarations = 'caption' === $role ? self::layer_paint( $styles ) : ( 'label' === $role ? self::caption_declarations( $styles ) : self::declarations( $styles ) );
+			$declarations = 'caption' === $role ? self::layer_paint( $styles ) : ( 'label' === $role ? self::caption_declarations( $styles, $caption_box ) : self::declarations( $styles ) );
 			if ( '' !== $declarations ) {
 				$rules[ ( 'caption' === $role ? 'submit-layer' : $slot ) . '@' . $query ] = $declarations;
 			}
@@ -517,10 +526,15 @@ final class Static_Site_Importer_Product_Presentation {
 		return $rules;
 	}
 
-	/** The quantity caption's text style. A label's own box belongs to the control it may wrap. */
-	private static function caption_declarations( array $styles ): string {
+	/**
+	 * The quantity caption's text style and, above or beside a stepper, its
+	 * padding. A label may wrap a lone input, and its padding then surrounds
+	 * both; it cannot wrap a stepper's three controls.
+	 */
+	private static function caption_declarations( array $styles, bool $box = true ): string {
 		$styles  = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
 		$css     = self::declarations( array_intersect_key( $styles, array_flip( array( 'color', 'font_family', 'font_size', 'font_weight', 'font_style', 'line_height', 'letter_spacing', 'text_transform' ) ) ) );
+		$css    .= $box ? self::declarations( array_filter( $styles, static fn( $key ): bool => str_starts_with( $key, 'padding' ), ARRAY_FILTER_USE_KEY ) ) : '';
 		$opacity = $styles['opacity'] ?? '';
 		return $css . ( is_string( $opacity ) && preg_match( '/^(?:0|1|0?\.\d+|1\.0+)$/D', $opacity ) ? 'opacity:' . $opacity . ' !important;' : '' );
 	}
@@ -637,12 +651,9 @@ final class Static_Site_Importer_Product_Presentation {
 		if ( ! preg_match( '/^<svg\b[^>]*>/i', $markup, $root ) ) {
 			return array();
 		}
-		$styles = is_array( $part['source_css']['styles'] ?? null ) ? $part['source_css']['styles'] : array();
-		$box    = array();
+		$box = array();
 		foreach ( array( 'width', 'height' ) as $side ) {
-			$size         = self::scaled_length( $styles[ $side ] ?? '' );
-			$intrinsic    = $part['intrinsic_size'][ $side ] ?? null;
-			$box[ $side ] = '' !== $size ? $size : ( is_numeric( $intrinsic ) && $intrinsic > 0 ? (float) $intrinsic . 'px' : '' );
+			$box[ $side ] = self::icon_length( $part, $side );
 			if ( '' === $box[ $side ] ) {
 				return array();
 			}
@@ -662,8 +673,14 @@ final class Static_Site_Importer_Product_Presentation {
 		);
 	}
 
-	/** A captured length, with a framework's `calc(<length> * <number>)` scale step worked out. */
+	/**
+	 * A captured length, with a framework's scale step worked out:
+	 * `calc(<length> * <number>)` or `calc((<number>/<number>) * <length>)`.
+	 */
 	private static function scaled_length( mixed $value ): string {
+		if ( is_string( $value ) && preg_match( '#^calc\(\s*\(\s*(\d*\.?\d+)\s*/\s*(\d*\.?\d+)\s*\)\s*\*\s*(\d*\.?\d+)(px|rem|em)\s*\)$#D', trim( $value ), $ratio ) && (float) $ratio[2] > 0 ) {
+			return round( (float) $ratio[1] / (float) $ratio[2] * (float) $ratio[3], 4 ) . $ratio[4];
+		}
 		if ( ! is_string( $value ) || ! preg_match( '/^(?:(\d*\.?\d+)(px|rem|em)|calc\(\s*(\d*\.?\d+)(px|rem|em)\s*\*\s*(\d*\.?\d+)\s*\)|0)$/D', trim( $value ), $match ) ) {
 			return '';
 		}
@@ -807,6 +824,7 @@ final class Static_Site_Importer_Product_Presentation {
 			$frame['border']         = '0';
 			$rules['quantity-frame'] = self::frame_declarations( $frame );
 		}
+		$flanks  = self::glyph_metrics( $entity, $stepper, $flanks );
 		$buttons = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
@@ -817,6 +835,35 @@ final class Static_Site_Importer_Product_Presentation {
 	/** Only the border of one button. */
 	private static function border_declarations( array $styles ): string {
 		return self::declarations( array_filter( $styles, static fn( $property ): bool => str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) );
+	}
+
+	/**
+	 * The text metrics that give Woo's glyph the source glyph's line. A flank
+	 * that inherits its font does so from an element the capture does not
+	 * report; the stepper's caption is the nearest reported size. An icon-only
+	 * flank is as tall as its icon.
+	 */
+	private static function glyph_metrics( array $entity, array $stepper, array $flanks ): array {
+		if ( 'inherit' === ( $flanks['font'] ?? '' ) && ! isset( $flanks['font_size'] ) ) {
+			$labels              = array_column( $entity['presentation_graph']['controls'] ?? array(), 'label', 'index' );
+			$size                = self::scaled_length( $labels[ $stepper['members'][1]['index'] ]['styles']['font_size'] ?? '' );
+			$flanks['font_size'] = '' === $size ? 'inherit' : $size;
+		}
+		$icons = array_values( array_filter( $entity['presentation_graph']['visual_parts'] ?? array(), static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $stepper['members'][0]['index'] ) );
+		if ( 1 === count( $icons ) && 'inline_svg' === ( $icons[0]['kind'] ?? '' ) && ! isset( $flanks['height'] ) ) {
+			$height = self::icon_length( $icons[0], 'height' );
+			if ( '' !== $height ) {
+				$flanks['line_height'] = $height;
+			}
+		}
+		return $flanks;
+	}
+
+	/** One side of an inline icon: its captured length, else its intrinsic size. */
+	private static function icon_length( array $part, string $side ): string {
+		$size      = self::scaled_length( $part['source_css']['styles'][ $side ] ?? '' );
+		$intrinsic = $part['intrinsic_size'][ $side ] ?? null;
+		return '' !== $size ? $size : ( is_numeric( $intrinsic ) && $intrinsic > 0 ? (float) $intrinsic . 'px' : '' );
 	}
 
 	/** A frame that declares no width, around three controls that each declare theirs, is as wide as they are. */
