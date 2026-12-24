@@ -172,6 +172,37 @@ export function canvasParityEvidence(editor, frontend, missing) {
   return JSON.stringify({ missing, editor_count: content(editor).length, frontend_count: content(frontend).length, editor: content(editor), frontend: content(frontend) });
 }
 
+// A WooCommerce Cart block holds two views and shows one. The editor opens on
+// the filled view, drawn with WooCommerce's own sample products; a visitor
+// whose cart is empty, as every probe's is, reads the empty view. Comparing
+// them reports the sample cart as missing and never reads the message the page
+// really shows. So the canvas is sampled in the view the front end shows.
+export const EMPTY_CART_VIEW = 'woocommerce/empty-cart-block';
+
+// Runs in the front-end page: whether its cart shows the empty view.
+export function showsEmptyCart(root) {
+  const shown = (selector) => [...root.querySelectorAll(selector)].some((e) => e.getBoundingClientRect().height > 0);
+  return shown('.wp-block-woocommerce-empty-cart-block') && !shown('.wp-block-woocommerce-filled-cart-block');
+}
+
+// Runs in the editor page: shows `view` in every Cart block that holds it, and
+// returns the views to pass back to restore them. The change is marked as not
+// persistent, so it adds no undo step.
+export function setCartViews({ view, restore }) {
+  const select = window.wp?.data?.select?.('core/block-editor');
+  if (!select?.getBlocksByName) return [];
+  const { updateBlockAttributes, __unstableMarkNextChangeAsNotPersistent: transient } = window.wp.data.dispatch('core/block-editor');
+  const targets = restore ?? select.getBlocksByName('woocommerce/cart')
+    .filter((id) => select.getBlockOrder(id).some((child) => select.getBlockName(child) === view))
+    .map((id) => ({ id, view }));
+  return targets.map(({ id, view: next }) => {
+    const previous = select.getBlockAttributes(id).currentView;
+    transient?.();
+    updateBlockAttributes(id, { currentView: next });
+    return { id, view: previous };
+  });
+}
+
 // Runs in the page: true once every template part in the editor has its
 // blocks. The post editor shows the page's template around the post, and the
 // template's own blocks render at editor-ready while each template part loads
