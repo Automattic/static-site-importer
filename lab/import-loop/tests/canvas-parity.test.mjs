@@ -374,3 +374,27 @@ if (args[0] === 'post' && args[1] === 'list') process.stdout.write('[]');
   assert.notEqual(warm, -1, `no global styles warm-up in ${JSON.stringify(commands)}`);
   assert.ok(commands[warm].includes('--user=admin'), 'the post is created as the probe user, who may assign its theme term');
 });
+
+// A cart link's count badge stays `hidden` until the cart holds something. A
+// visitor reads "Cart" in both places, so the badge's "0" is not its text. Text
+// that is displayed on one side only is still reported.
+test('text in an element that is not displayed is not part of the line', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => { await page.setContent(`<main>${html}</main>`); return page.locator('main').evaluate(sampleCanvas); };
+    const cart = (badge) => `<p><a href="/cart/"><mark>Cart</mark>${badge}</a></p>`;
+    const editor = await sample(cart(''));
+    for (const badge of ['<mark hidden>0</mark>', '<span style="display: none"><b>0</b></span>']) {
+      const frontend = await sample(cart(badge));
+      assert.deepEqual(frontend.map((e) => e.text), ['Cart']);
+      assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+    }
+    assert.equal(canvasParityMismatches(editor, await sample(cart('<mark>0</mark>'))).length, 1);
+    // A boxless paragraph's displayed content still counts.
+    assert.deepEqual((await sample('<p style="display: contents"><a href="/">Back <i hidden>x</i></a></p>')).map((e) => e.text), ['Back']);
+  } finally {
+    await browser.close();
+  }
+});
