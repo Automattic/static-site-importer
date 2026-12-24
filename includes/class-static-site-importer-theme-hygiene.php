@@ -75,6 +75,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'navigation_opener',
 		'navigation_reference_items',
 		'navigation_route_state',
+		'navigation_scroll_controls',
 		'navigation_submenus',
 		'post_title_link_class',
 		'responsive_fragments',
