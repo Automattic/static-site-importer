@@ -293,6 +293,16 @@ const sourceKey = (url) => {
 };
 const diagnosticRoutes = (receipt, ...codes) => (receipt.discoveryDiagnostics || []).filter(({ code }) => codes.includes(code));
 const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
+// Pages composed from a template sibling. The source was never rendered there,
+// so there is nothing to compare the import with.
+const derivedRoutesOf = (receipt) => {
+  const derived = derivedKeys(receipt);
+  return portableRoutes((receipt.routes || []).filter(({ url }) => url && derived.has(sourceKey(url))));
+};
+export const renderedRoutes = (captureRoot) => {
+  const derived = derivedRoutesOf(readReceipt(captureRoot));
+  return captureRoutes(captureRoot).filter((route) => !derived.includes(route));
+};
 const missingRouteCodes = new Set([
   'route_capture_failed', 'route_capture_pending', 'route_capture_skipped_budget', 'route_capture_timeout',
   'route_export_failed', 'route_path_collision', 'route_path_unsafe', 'route_exceeds_total_budget',
@@ -609,9 +619,8 @@ async function measureImport(args, getClient, freezeReference) {
   // site runs the full compare.
   const scopedVisual = (route, width) => wholeSite(...VISUAL) || scope.some((s) => selects(s, VISUAL) && s.cells.some((c) => routeOf(c) === route && c.width != null && c.width === width));
   const receipt = readReceipt(captureRoot);
-  const derived = derivedKeys(receipt);
-  const derivedRoutes = portableRoutes((receipt.routes || []).filter(({ url }) => url && derived.has(sourceKey(url))));
-  const allRoutes = captureRoutes(captureRoot).filter((route) => !derivedRoutes.includes(route));
+  const derivedRoutes = derivedRoutesOf(receipt);
+  const allRoutes = renderedRoutes(captureRoot);
   if (!allRoutes.length) throw new Error('capture_has_no_routes');
   let routes = allRoutes.filter((route) => !scope || scope.some((s) => s.cells.some((c) => routeOf(c) === route || routeOf(c) == null)));
   const findings = new Map();

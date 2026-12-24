@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { captureRoutes } from './checks.mjs';
+import { captureRoutes, renderedRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, installClient } from './playwright.mjs';
 import { logSourceObservations } from './source-observations.mjs';
@@ -240,7 +240,7 @@ export async function replayCorpus(mode, args, evaluate) {
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
       const parity = json(reportPath);
       assertClientBrowser(compared, parity, log);
-      result.cells = visualCells(capture, captureRoutes(capture), parity, known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
+      result.cells = visualCells(capture, renderedRoutes(capture), parity, known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
       if (!result.cells.some(c => c.verified)) throw new Error('no measured cells');
       // Frozen source readiness failures cannot be measured by any candidate.
       // Keep their original reasons in expected.json, rather than masking a
