@@ -167,7 +167,7 @@ const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.leng
 // A corpus regression is recorded on the pull request for that head, where the
 // next triage reads it and reworks the head on its branch.
 for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, f.corpus, f.baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
-for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `Import loop confirmed this head \`${c.head.slice(0, 8)}\` as incremental progress on ${triage.url}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${c.warnings.map((w) => `- \`${w}\``).join('\n')}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `Import loop confirmed this head \`${c.head.slice(0, 8)}\` as incremental progress on ${triage.url}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${c.warnings.map((w) => `- \`${publicId() ? w.signature ?? 'a tracked blocker' : w}\``).join('\n')}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 // `homeboy agent-task ship` returns structured outcomes even when some children
 // did not merge (nonzero exit). Read stdout before treating a command failure as a blocker.
 function homeboy(argv, timeout) {

@@ -3,7 +3,8 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { publicText } from './public-text.mjs';
+import { publicId } from './public-text.mjs';
+import { findingFacts, keep, publicDecision, publish } from './finding-record.mjs';
 import { carriesScope, checkRight, checkWrong, gh, predicateEnv, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
@@ -77,12 +78,13 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const scope = rerouteScope(scoped);
     const known = target.comments.some((comment) => carriesScope(comment.body, scoped));
     if (!known && !dryRun) {
-      run('issue', 'comment', target.url, '--body', [
+      const note = (quoted, body) => [
         REROUTE_NOTICE, scope,
         `The import loop tracks ${issue.url} here for ${result.url}, based on ${basis}:`, '',
-        ...decision.split('\n').map((line) => `> ${line}`), '',
-        siteFindingBody(finding),
-      ].join('\n'));
+        ...quoted.split('\n').map((line) => `> ${line}`), '',
+        body,
+      ].join('\n');
+      run('issue', 'comment', target.url, '--body', publish(finding.signature, note(decision, siteFindingBody(finding)), note(decisionFacts(decision), publicFindingBody(finding)), target.url));
       run('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}${lane ? ` (${lane})` : ''}, tracked at ${target.url}. Other sites keep this issue.\n\n${disclosure}`);
     }
     target.comments.push({ body: scope });
@@ -106,19 +108,19 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const cause = !measured && !named ? rerouteCause(note) : '';
     const key = cause && JSON.stringify([name, lane || null, finding.stage, cause]);
     if (key && filedReroutes.has(key)) return trackOn(finding, issue, filedReroutes.get(key), { name, lane, basis, decision });
-    const body = [
+    const render = (quoted, body) => [
       rerouteScope({ site: result.url, from: issue.url, ...(lane ? { path: lane } : {}) }),
       '## Rerouted',
       '',
       `Rerouted from ${issue.url} for ${result.url} based on ${basis}:`,
       '',
-      ...decision.split('\n').map((line) => `> ${line}`),
+      ...quoted.split('\n').map((line) => `> ${line}`),
       '',
       'The import loop tracks the finding here for that site; other sites keep the original issue.',
       '',
-      siteFindingBody(finding),
+      body,
     ].join('\n');
-    const entry = fileIssue(finding, repos[name], body, { rerouted_from: issue.url });
+    const entry = fileIssue(finding, repos[name], render(decision, siteFindingBody(finding)), { rerouted_from: issue.url }, render(decisionFacts(decision), publicFindingBody(finding)));
     if (entry.status === 'tracked') {
       if (key) filedReroutes.set(key, { url: entry.issue_url, number: entry.number, comments: [] });
       if (!dryRun) run('issue', 'comment', issue.url, '--body', `${REROUTE_NOTICE}\nRerouted for ${result.url}: ${basis} placed the defect in ${repos[name].github}${lane ? ` (${lane})` : ''}, tracked at ${entry.issue_url}. Other sites keep this issue.\n\n${disclosure}`);
@@ -309,30 +311,35 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       '---',
       disclosure,
     ].join('\n');
-    return fileIssue(finding, repo, body, { reduced, body });
+    return fileIssue(finding, repo, body, { reduced, body }, publicFindingBody(finding, `The loop reduced the page from ${reduction.counts_before?.bytes ?? '?'} to ${Buffer.byteLength(html)} bytes and keeps it. A fix must clear \`lab/import-loop/predicates/${finding.check}.mjs\` on that page.`));
   }
 
   // Evidence as a reader needs it: a scored check's failures, else its JSON.
   // Parity class findings carry their failure strings directly; older cells keep
   // them inside scores.
-  // Name the site by its id before a length limit can cut its name in half.
   const occurrenceTable = (finding) => [
     '| route | width | evidence |', '| --- | --- | --- |',
-    ...finding.occurrences.map((o) => `| \`${o.route ?? '-'}\` | ${o.width ?? '-'} | \`${publicText(evidenceText(o.evidence)).replace(/\|/g, '\\|').slice(0, 600)}\` |`),
+    ...finding.occurrences.map((o) => `| \`${o.route ?? '-'}\` | ${o.width ?? '-'} | \`${evidenceText(o.evidence).replace(/\|/g, '\\|').slice(0, 600)}\` |`),
   ];
 
   // A finding without a reduced page carries its recorded occurrences.
-  function siteFindingBody(finding) {
+  const siteFindingBody = (finding) => findingBody(finding, [
+    `${finding.stage}/${finding.check} found ${finding.occurrences.length} cell(s) on an imported site:`,
+    '',
+    untrustedData([`Subject: ${finding.subject}`, '', ...occurrenceTable(finding)].join('\n')),
+  ]);
+  // The same for a site that is no public demo: facts the loop computed.
+  const publicFindingBody = (finding, acceptance) => findingBody(finding, findingFacts(finding), acceptance);
+  const decisionFacts = (decision) => publicDecision(decision) ?? 'The full reason is kept with the finding.';
+  function findingBody(finding, lines, acceptance) {
     return [
       '## Finding',
       '',
-      `${finding.stage}/${finding.check} found ${finding.occurrences.length} cell(s) on an imported site:`,
-      '',
-      untrustedData([`Subject: ${finding.subject}`, '', ...occurrenceTable(finding)].join('\n')),
+      ...lines,
       '',
       '## Acceptance',
       '',
-      finding.measured === false ? 'Repair the measurement in `lab/import-loop/`. The tools gate checks the same served import and compares measurements on the frozen corpus.' : `This finding has no reduced page. A fix must clear the finding on its recorded cells after re-importing the capture, with no regressions in the acceptance scope. The import loop's acceptance gate measures exactly that (\`static-site-importer\` \`lab/import-loop/gates/accept.mjs\`, at \`${git(here, 'rev-parse', '--short', 'HEAD')}\`).`,
+      acceptance ?? (finding.measured === false ? 'Repair the measurement in `lab/import-loop/`. The tools gate checks the same served import and compares measurements on the frozen corpus.' : `This finding has no reduced page. A fix must clear the finding on its recorded cells after re-importing the capture, with no regressions in the acceptance scope. The import loop's acceptance gate measures exactly that (\`static-site-importer\` \`lab/import-loop/gates/accept.mjs\`, at \`${git(here, 'rev-parse', '--short', 'HEAD')}\`).`),
       '',
       ...relatedLines(finding.related),
       `Loop signature: \`${finding.signature}\``,
@@ -342,13 +349,19 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     ].join('\n');
   }
 
-  function fileIssue(finding, repo, body, extra = {}) {
+  // Files `body`, or for a site that is no public demo `facts`; the record keeps
+  // `body` either way.
+  function fileIssue(finding, repo, body, extra = {}, facts = publicFindingBody(finding)) {
     const dir = path.join(args.work, finding.signature);
     fs.mkdirSync(dir, { recursive: true });
-    const title = publicText(`${finding.check.replace(/_/g, ' ')}: ${finding.subject}`).slice(0, 120);
+    const title = `${finding.check.replace(/_/g, ' ')}: ${publicId() ? `finding ${finding.signature} on ${publicId()}` : finding.subject}`.slice(0, 120);
     fs.writeFileSync(path.join(dir, 'issue.md'), body);
-    if (dryRun) return { status: 'tracked', issue_url: `planned:${repo.github}/${finding.signature}`, filed: true, ...extra };
-    const url = run('issue', 'create', '-R', repo.github, '--title', title, '--body-file', path.join(dir, 'issue.md')).trim();
+    const posted = publish(finding.signature, body, facts);
+    const file = path.join(dir, publicId() ? 'issue-facts.md' : 'issue.md');
+    if (publicId()) fs.writeFileSync(file, posted);
+    const url = dryRun ? `planned:${repo.github}/${finding.signature}` : run('issue', 'create', '-R', repo.github, '--title', title, '--body-file', file).trim();
+    keep(finding.signature, { finding, text: body, tracked: url, issue: extra.rerouted_from });
+    if (dryRun) return { status: 'tracked', issue_url: url, filed: true, ...extra };
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
