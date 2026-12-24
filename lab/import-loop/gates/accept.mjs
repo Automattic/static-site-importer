@@ -10,7 +10,8 @@ import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { compareScope, routeOf } from '../changed-routes.mjs';
 import { checkImport, WIDTHS } from '../checks.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, stoppedVerdict, trunkConfirmation } from '../acceptance.mjs';
+import { measurementOf } from '../progress.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { deleteSite, siteErrorLogs } from '../studio.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
@@ -42,18 +43,20 @@ const measureCandidate = (out, select) => checkImport({ ...common, site: args['c
     return [select(decision)];
   },
 });
-function finish(result) {
+// `sides`: what was measured, for the log's account of what could not be.
+function finish(result, sides) {
   const serverLogs = siteErrorLogs(args['candidate-site']);
   if (serverLogs.length) fs.writeFileSync(path.join(args.out, 'server-errors.log'), serverLogs.flatMap((log) => fs.readFileSync(log, 'utf8').split('\n')).filter((line) => /\[5\d\d\]|PHP (Fatal|Parse|Warning)/.test(line)).join('\n'));
   fs.writeFileSync(path.join(args.out, 'acceptance.json'), JSON.stringify(result, null, 2));
+  for (const line of unmeasuredLines(sides, result, finding && measurementOf(finding))) console.log(line);
   const count = (f) => `${f.signature}:${f.after}`;
   console.log(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
   process.exitCode = result.pass ? 0 : 1;
 }
-async function stop(result) {
+async function stop(result, sides = []) {
   const { reason, checks: skipped, cells: unmeasured } = result.skipped;
   phase(`import-loop-gate phase=acceptance_stopped reason=${reason} skipped=${skipped.join(',')}${unmeasured == null ? '' : ` skipped_cells=${unmeasured}`}`);
-  finish(result);
+  finish(result, sides);
   await new Promise((resolve) => process.stdout.write('', resolve));
   process.exit();
 }
@@ -103,8 +106,13 @@ else {
   const refusal = (base) => stoppedVerdict(base, measuredResult, result, args.signature, { ...decision, cells: own.cells }, null, before, decision);
   let refused = refusal(before);
   // The pass measured its base on another host: only this host's base may refuse.
-  if (refused && baseSite) refused = refusal(await measureBase('own-before', [own]));
-  if (refused) await stop(refused);
+  const sides = [{ side: 'candidate', state: measuredResult, cells: own.cells }];
+  if (refused && baseSite) {
+    const trunk = await measureBase('own-before', [own]);
+    sides.push({ side: 'trunk', state: trunk, cells: own.cells });
+    refused = refusal(trunk);
+  }
+  if (refused) await stop(refused, sides);
 }
 const after = await measureCandidate('after', (scope) => {
   const { cells: selected, ...rest } = scope;
@@ -159,6 +167,7 @@ async function confirmTrunk(out, scope) {
 }
 const base = baseSite ? await measureBase('before', checks) : before;
 const flags = acceptanceConfirmation(base, after.measuredResult, args.signature, decision, repro);
+const sides = [{ side: 'candidate', state: after.measuredResult, cells: decision.cells }, { side: 'trunk', state: base, cells: decision.cells }];
 let pair = null;
 if (flags.cells.length && !flags.provable) phase('import-loop-gate phase=acceptance_confirmation skipped=own_finding_not_proved');
 else if (flags.cells.length) {
@@ -168,7 +177,9 @@ else if (flags.cells.length) {
   const candidate = (await checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, 'confirm-after'), 'check-scope': retry })).measuredResult;
   const trunk = trunkConfirmation(base, decision, flags, candidate);
   phase(`import-loop-gate phase=confirmation_candidate confirmed_cells=${retry[0].cells.length} trunk_cells=${routed(trunk.cells).length} flags_cleared=${trunk.cleared} flags_failed=${trunk.failed} flags_open=${trunk.open}${trunk.skipped ? ` trunk_skipped=${trunk.skipped}` : ''}`);
+  sides.unshift({ side: 'candidate_retry', state: candidate, cells: flags.cells });
   pair = { ...flags, before: trunk.skipped ? null : await confirmTrunk('confirm-before', [{ cells: routed(trunk.cells) }]), after: candidate };
+  if (pair.before) sides.splice(1, 0, { side: 'trunk_retry', state: pair.before, cells: trunk.cells });
 }
 const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
-finish(result);
+finish(result, sides);

@@ -216,6 +216,17 @@ A candidate's capture client can freeze fewer reference views (device document Ã
 
 The Cook gate command prints each `import-loop-gate phase=` line as the phase completes, so a gate killed at its budget still shows its completed phases and their seconds.
 
+Before the verdict, `import-loop-gate unmeasured` lines name what acceptance could not measure, including gaps a retry recovered or trunk has too:
+
+```
+import-loop-gate unmeasured side=candidate_retry measurement=editor cells=/about/@1440,/contact/@1440 reason="block_editor: Timeout 10000ms exceeded"
+import-loop-gate unmeasured left_out=3
+```
+
+`side` is `candidate` (first run), `candidate_retry`, `trunk` (the first trunk measurement) or `trunk_retry`; `*` in a cell stands for no particular route or width. Gaps with the same side, measurement and reason share a line. The list is capped, and `left_out` counts the gaps no line names. After a failed reduced page nothing was measured, so there are no such lines.
+
+The Cook gate deletes its working files when it ends, so this log is what remains of its measurements. A head that triage or confirm checks keeps `acceptance.json` and each measurement's `findings.json` in its `<head>-checks-<signature>` directory, under the [retention](#automating-the-loop-with-homeboy) rules.
+
 ### Bounded performance replays
 
 Triage gives performance Cooks a frozen target and a checkpoint bundle from the measured import (`retain_replay: true`). `page_compile` compiles only the heaviest page's prepared plan against retained shared state, using the measured Blocks Engine revision's `compile-page-steps.php` driver. `compose_step` runs `wp static-site-importer recompose` in two disposable Studio sites and compares the named step, not the whole command. Compose-dominant `import_wall` compares composition time with the rest of the recorded import time held fixed. Compose peak memory uses the same replay. Other phase peaks still use the existing acceptance path: a compile-worker or batch peak is not evidence of a single page's peak.
