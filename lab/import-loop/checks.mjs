@@ -868,6 +868,7 @@ async function measureImport(args, getClient, freezeReference) {
     });
     if (inspect && pages.length) cover({ check: 'editor', status: 'measured' });
     else if (inspect && wholeSite('editor', 'block_duplicated_content')) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
+    else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
     if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured' });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates, not_applicable: skipped } of inspect ? pages : []) {
@@ -909,6 +910,7 @@ async function measureImport(args, getClient, freezeReference) {
       if (!reason) throw new Error('No imported layout clusters');
       cover({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else if (compared.length) cover({ check: 'authoring_parity', status: 'measured' });
+    else cover({ check: 'authoring_parity', status: 'unmeasured', reason: 'No imported layout cluster on the selected routes' });
     for (const finding of authoringParityFindings(compared, args['wp-url'])) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
     authoring = rows;
   }, { browser: true });

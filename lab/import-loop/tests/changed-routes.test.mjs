@@ -14,7 +14,7 @@ import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mj
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
 import { collateralResult, findingSignature, nearMiss, ownNotCounted, refusalFeedback } from '../lib.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
@@ -414,6 +414,12 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
     const { run, calls, trunkCells, result } = await runAccept(t, { before: state(before), cells, measurements: { after: state(after), 'confirm-after': state(retry), 'confirm-before': state(trunkRetry) } });
     assert.deepEqual([calls, trunkCells], [['own', 'after', 'confirm-after', ...(trunk ? ['reimport', 'confirm-before'] : [])], trunk]);
     if (line) assert.ok(run.stdout.includes(`import-loop-gate phase=confirmation_candidate ${line}\n`), run.stdout);
+    for (const [side, failing] of Object.entries({ candidate: after, candidate_retry: retry, trunk: before, ...(trunk ? { trunk_retry: trunkRetry } : {}) })) {
+      const lost = Object.keys(failing).filter((key) => failing[key] === gap);
+      const named = run.stdout.split('\n').filter((l) => l.startsWith(`import-loop-gate unmeasured side=${side} `) && !l.endsWith('"No visual cell recorded"')); // the fixture records /contact/ at 390px only
+      assert.deepEqual(named, lost.length ? [`import-loop-gate unmeasured side=${side} measurement=visual_parity cells=${lost.join(',')} reason="no_score"`] : [], side);
+    }
+    assert.equal(JSON.parse(run.stdout.trim().split('\n').at(-1)).pass, pass, 'the verdict stays the last line');
     assert.equal(result.pass, pass);
     assert.equal(result.own.before, ownCount);
     assert.deepEqual(Object.fromEntries(result.noise.filter((flag) => flag.cell).map((flag) => [`${flag.cell.route}@${flag.cell.width}`, flag.trunk])), compared);
@@ -425,6 +431,26 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
     const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, collateralResult(run).report).join('\n');
     assert.match(feedback, regressed.length || visual.length ? /but restyles/ : /could not measure every flagged cell[\s\S]*not known regressions/);
   });
+});
+
+test('the gate log names what acceptance could not measure, with the recorded reason', () => {
+  const at = (...names) => names.map((route) => ({ route, source_route: route, width: 1440 }));
+  const gap = (measurement, subject, evidence, occurrences) => ({ check: measurement, subject, measured: false, occurrences: occurrences.map((o) => ({ ...o, evidence })) });
+  const covered = [{ check: 'editor', status: 'measured' }];
+  const many = Array.from({ length: 9 }, (_, i) => `/p${i}/`);
+  const line = (measurement, names, reason) => `import-loop-gate unmeasured side=candidate_retry measurement=${measurement} cells=${names} reason=${JSON.stringify(reason)}`;
+  for (const { label, cells = at('/'), findings = [], visual = cells.map((c) => cell(c.route, 1440)), held = cells.map((c) => c.route), coverage = covered, flags = [], expected } of [
+    { label: 'everything measured', expected: [] },
+    { label: 'equal reasons share a line', cells: at('/', '/about/'), findings: [gap('editor', 'block_editor', 'Timeout\n  \u001b[2mwaiting\u001b[22m', at('/', '/about/'))], expected: [line('editor', '/@1440,/about/@1440', 'block_editor: Timeout waiting')] },
+    { label: 'a gap outside the measured cells', findings: [gap('editor', 'block_editor', 'Timeout', at('/other/'))], expected: [] },
+    { label: 'a site-wide failure', findings: [gap('visual_parity', 'compare', { command: ['x'], cause: 'compare_exit', error: 'compare_exit_2' }, [{ route: null, width: null }])], expected: [line('visual_parity', '*@*', 'compare: compare_exit_2')] },
+    { label: 'a page that was not served', findings: [gap('page_weight', 'page_weight', { route: '/', imported: 'not served', source: 'measured' }, [{ route: '/' }])], expected: [line('page_weight', '/@*', 'page_weight: imported=not served source=measured')] },
+    { label: 'an unready source', visual: [{ ...cell('/', 1440), verified: false, pending: [{ reason: 'fonts pending' }] }], expected: [line('visual_parity', '/@1440', 'fonts pending')] },
+    { label: 'a route the import lost', held: [], expected: [line('route', '/@*', 'The import does not hold this route')] },
+    { label: 'a check that opened no page', coverage: [{ check: 'editor', status: 'unmeasured', reason: 'No page' }], flags: [{ measurement: 'editor', trunk: 'first', paired: { after: { not_observed: true } } }], expected: [line('editor', '*@*', 'unmeasured: No page')] },
+    { label: 'more cells than a line names', cells: at(...many), findings: [gap('editor', 'x', 'y', at(...many))], expected: [line('editor', many.slice(0, 6).map((r) => `${r}@1440`).join(','), 'x: y'), 'import-loop-gate unmeasured left_out=3'] },
+    { label: 'more reasons than the log lists', findings: many.concat(many).map((_, i) => gap('editor', 'x', `r${i}`, at('/'))), expected: [...Array.from({ length: 12 }, (_, i) => line('editor', '/@1440', `x: r${i}`)), 'import-loop-gate unmeasured left_out=6'] },
+  ]) assert.deepEqual(unmeasuredLines([{ side: 'candidate_retry', state: { routes: held, findings, visual, coverage }, cells }], { confirmation_unmeasured: flags }), expected, label);
 });
 
 test('a gap the base has too does not fail a fix to another check or cell', () => {

@@ -25,6 +25,8 @@ const findingFor = (state, signature) => state.findings.find((finding) => findin
 const gapsIn = (state, cells, measurement) => unmeasuredFindings(state.findings).filter((finding) =>
   measurementOf(finding) === measurement && finding.occurrences.some((o) => inScope(cells, o)));
 const missingRoutes = (state, cells) => cells.some((cell) => routeOf(cell) != null && !state.routes.includes(routeOf(cell)));
+// Whether a check that reports its coverage did not measure this state.
+const unobserved = (state, check) => ['editor', 'theme_checks', 'authoring_parity'].includes(check) && !state.coverage.some((entry) => entry.check === check && entry.status === 'measured');
 const visualFor = (state, cell) => state.visual.find((v) => keyOf(v) === keyOf(cell)) ?? null;
 const visualPair = (before, after, cell) => ({ before: visualFor(before, cell), after: visualFor(after, cell) });
 const visualGap = (pair) => !pair.before?.verified || !pair.after?.verified;
@@ -140,7 +142,7 @@ function flagEvidence(state, flag) {
   const scoped = finding && { ...finding, occurrences: finding.occurrences.filter((o) => inScope(flag.cells, o)) };
   return { gaps: gapsIn(state, flag.cells, flag.measurement), missing_route: missingRoutes(state, flag.cells),
     ...(flag.signature ? { count: occurrences(scoped), excess: excess(scoped) } : {}),
-    not_observed: ['editor', 'theme_checks', 'authoring_parity'].includes(flag.measurement) && !state.coverage.some(({ check, status }) => check === flag.measurement && status === 'measured') };
+    not_observed: unobserved(state, flag.measurement) };
 }
 const incomplete = (evidence) => evidence.gaps.length || evidence.missing_route || evidence.not_observed;
 const parityUnverified = (state, flag) => flag.measurement === 'visual_parity' && flag.cells.some((cell) => !visualFor(state, cell)?.verified);
@@ -215,7 +217,7 @@ function confirm(result, firstBase, firstAfter, pair) {
     const { trunk, outcome, paired, observed } = initial.outcome === 'noise' || !judgeRetry ? initial : judgeRetry(flag);
     const { signature, cells, measurement, ...seen } = flag;
     const entry = flag.cell ? { ...flag, trunk, paired }
-      : signature ? { kind: 'blocker', signature, cells, first: seen, trunk, paired }
+      : signature ? { kind: 'blocker', signature, measurement, cells, first: seen, trunk, paired }
         : { ...flag, first: { before: flagEvidence(firstBase, flag), after: flagEvidence(firstAfter, flag) }, trunk, paired };
     if (outcome === 'noise') noise.push(entry);
     else if (outcome === 'unmeasured') {
@@ -248,8 +250,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const ownUnmeasured = ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
     || gaps.some((gap) => measurementOf(gap) === ownMeasurement && gap.occurrences.some((o) => inScope([cell], o) && !retried(o))))
-    || (['editor', 'theme_checks', 'authoring_parity'].includes(ownMeasurement)
-      && !measured.coverage.some(({ check, status }) => check === ownMeasurement && status === 'measured')
+    || (unobserved(measured, ownMeasurement)
       && !confirmation?.noise.some((flag) => flag.kind === 'measurement' && flag.measurement === ownMeasurement && flag.cells.some((cell) => routeOf(cell) == null)));
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
@@ -303,4 +304,70 @@ export function stoppedVerdict(before, measured, inherited, signature, scope, re
     blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
     unconfirmed: { blockers: [], visual: [] }, unmeasured_on_base: [], noise: [], confirmation_unmeasured: [],
     acceptance_scope: { ...scope, measured_cells: state.visual.filter((cell) => cell.verified).length } };
+}
+
+// The reason a gap recorded, whatever shape its evidence has.
+function gapReason(evidence) {
+  if (evidence == null || typeof evidence !== 'object') return String(evidence ?? '');
+  if (Array.isArray(evidence)) return [...new Set(evidence.map(gapReason).filter(Boolean))].join('; ');
+  const { error, imported_error: imported, reasons, reason, pending, unjudged } = evidence;
+  const recorded = [error, imported, reasons, reason, pending, unjudged].map(gapReason).find(Boolean);
+  if (recorded) return evidence.cause && !recorded.startsWith(evidence.cause) ? `${evidence.cause}: ${recorded}` : recorded;
+  return Object.entries(evidence).filter(([key, value]) => !['route', 'width', 'verified'].includes(key) && ['string', 'number', 'boolean'].includes(typeof value)).map(([key, value]) => `${key}=${value}`).join(' ');
+}
+const withSubject = (subject, evidence) => [subject, gapReason(evidence)].filter(Boolean).join(': ');
+
+// What one measurement could not measure in `cells`: { measurement, cell, reason }.
+// `checks`: the checks whose missing coverage counted against the candidate.
+function gapEntries({ state, cells, checks = [] }) {
+  const entries = [];
+  const add = (measurement, cell, reason) => entries.push({ measurement, cell: `${routeOf(cell) ?? '*'}@${cell.width ?? '*'}`, reason });
+  for (const finding of state.findings) {
+    const drift = finding.check === 'capture_reference_drift';
+    if (finding.measured !== false && !drift) continue;
+    for (const o of finding.occurrences) if (inScope(cells, o)) add(measurementOf(finding), o, withSubject(drift ? `${finding.check} ${finding.subject}` : finding.subject, o.evidence));
+  }
+  const routed = uniqueCells(cells.filter((cell) => routeOf(cell) != null).map(asCell));
+  const absent = new Set(routed.map(routeOf).filter((route) => !state.routes.includes(route)));
+  for (const route of absent) add('route', { route }, 'The import does not hold this route');
+  // A cell a capture finding explains (an unready source) has no unmeasured finding.
+  for (const cell of routed) {
+    if (cell.width == null || absent.has(cell.route) || !state.visual.length) continue;
+    const seen = visualFor(state, cell);
+    if (seen?.verified || entries.some((entry) => entry.measurement === 'visual_parity' && entry.cell === keyOf(cell))) continue;
+    add('visual_parity', cell, !seen ? 'No visual cell recorded' : gapReason(seen.pending)
+      || (seen.reference_missing ? 'reference_missing' : seen.reference_unscoped ? 'reference_unscoped' : 'no_score'));
+  }
+  for (const check of new Set(checks)) {
+    if (!unobserved(state, check) || entries.some((entry) => entry.measurement === check)) continue;
+    const recorded = state.coverage.find((entry) => entry.check === check);
+    add(check, {}, recorded ? withSubject(recorded.status, recorded.reason) : 'The check recorded no coverage');
+  }
+  return entries;
+}
+
+const GAP_LINES = 12, GAP_CELLS = 6, GAP_REASON = 240;
+const oneLine = (text) => {
+  const line = text.replace(/\u001b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').trim();
+  return line.length > GAP_REASON ? `${line.slice(0, GAP_REASON)}…` : line;
+};
+// The gate log's account of what acceptance could not measure. `sides`: each
+// measurement as { side, state, cells }, the deciding ones first. Equal reasons
+// share a line; `left_out` counts the gaps no line names.
+export function unmeasuredLines(sides, result, ownCheck = null) {
+  const unseen = (when, trunk) => result.confirmation_unmeasured.filter((flag) => flag.paired[when]?.not_observed && (!trunk || flag.trunk === trunk)).map((flag) => flag.measurement);
+  const checks = { candidate: [ownCheck], candidate_retry: unseen('after'), trunk: unseen('before', 'first'), trunk_retry: unseen('before', 'retry') };
+  const groups = new Map();
+  for (const { side, state, cells } of sides) for (const { measurement, cell, reason } of gapEntries({ state, cells, checks: checks[side] })) {
+    const key = JSON.stringify([side, measurement, oneLine(reason)]);
+    groups.set(key, (groups.get(key) ?? new Set()).add(cell));
+  }
+  let leftOut = 0;
+  const lines = [...groups].flatMap(([key, found], index) => {
+    const [side, measurement, reason] = JSON.parse(key), cells = [...found];
+    const named = index < GAP_LINES ? cells.slice(0, GAP_CELLS) : [];
+    leftOut += cells.length - named.length;
+    return named.length ? [`import-loop-gate unmeasured side=${side} measurement=${measurement} cells=${named.join(',')} reason=${JSON.stringify(reason)}`] : [];
+  });
+  return leftOut ? [...lines, `import-loop-gate unmeasured left_out=${leftOut}`] : lines;
 }
