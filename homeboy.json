@@ -469,6 +469,7 @@
           "tests/smoke-comment-entities.php",
           "tests/smoke-seeder-plain-text-fields.php",
           "tests/smoke-direct-artifact-recompose.php",
+          "tests/smoke-product-route-twins.php",
           "tests/smoke-source-route-twins.php",
           "tests/smoke-accent-alias-route.php",
           "tests/smoke-json-hash.php"
