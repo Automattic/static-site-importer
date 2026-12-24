@@ -656,7 +656,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 						continue;
 					}
 					if ( $is_plain_tel && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
-						// Their resets (`height:100%`, zero padding and border) would
+						// Their resets (flex layout, zero padding and border) would
 						// land on the input itself and override its captured box.
 						continue;
 					}

@@ -33,7 +33,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * Each part declares its own editor realisation (see
 	 * `editor_surface_table()`). The editor renders the composite as one
 	 * control node, the primary box, so the structural shell, carrier, and
-	 * prefix are front-end-only: their `height:100%` would otherwise collapse
+	 * prefix are front-end-only: their resets would otherwise collapse
 	 * that box.
 	 */
 	private static function phone_presentation_destinations( string $scope, int $index ): array {
@@ -99,7 +99,10 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				'resets'     => array(
 					'display'     => 'flex',
 					'align-items' => 'center',
-					'height'      => '100%',
+					// Fill the shell whether or not it states a height: a percentage
+					// of an auto height resolves to auto and also stops stretching.
+					'align-self'  => 'stretch',
+					'height'      => 'auto',
 					// The trigger states the field's text paint (the shell's), not
 					// a prefix colour the source element's class rule names.
 					'color'       => 'inherit',

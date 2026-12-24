@@ -11,7 +11,7 @@ import { privateGateEnv } from '../gate-env.mjs';
 import { compareScope, routeOf } from '../changed-routes.mjs';
 import { checkImport, WIDTHS } from '../checks.mjs';
 import { measurementOf } from '../progress.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { deleteSite, siteErrorLogs } from '../studio.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
@@ -55,12 +55,16 @@ const measureCandidate = (out, select) => checkCandidate(out, { inherit: before,
     return [select(decision)];
   },
 });
-// `sides`: what was measured, for the log's account of what could not be.
-function finish(result, sides) {
+// `sides`: what was measured, for the log's account of what could not be and of
+// what got worse; `pair`: the confirmation's flags and retries, when it ran.
+function finish(result, sides, pair = null) {
   const serverLogs = siteErrorLogs(args['candidate-site']);
   if (serverLogs.length) fs.writeFileSync(path.join(args.out, 'server-errors.log'), serverLogs.flatMap((log) => fs.readFileSync(log, 'utf8').split('\n')).filter((line) => /\[5\d\d\]|PHP (Fatal|Parse|Warning)/.test(line)).join('\n'));
   fs.writeFileSync(path.join(args.out, 'acceptance.json'), JSON.stringify(result, null, 2));
   for (const line of unmeasuredLines(sides, result, finding && measurementOf(finding))) console.log(line);
+  for (const line of regressionLines(sides, result, pair)) console.log(line);
+  // Homeboy records a failure with this whole line at once instead of running the gate again.
+  if (refusalIsFinal(result, pair)) console.log('homeboy-gate-verdict final');
   const count = (f) => `${f.signature}:${f.after}`;
   console.log(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
   process.exitCode = result.pass ? 0 : 1;
@@ -192,4 +196,4 @@ else if (flags.cells.length) {
   if (pair.before) sides.splice(1, 0, { side: 'trunk_retry', state: pair.before, cells: trunk.cells });
 }
 const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
-finish(result, sides);
+finish(result, sides, pair);

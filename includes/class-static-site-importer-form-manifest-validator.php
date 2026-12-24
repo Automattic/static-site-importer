@@ -168,6 +168,17 @@ class Static_Site_Importer_Form_Manifest_Validator {
 				}
 				$row['layout_graph'] = $graph['graph'];
 			}
+			if ( array_key_exists( 'steps', $form ) ) {
+				$steps = self::normalize_form_steps( $form['steps'], $row['layout_graph'] ?? null );
+				if ( ! isset( $steps['steps'] ) ) {
+					$errors[] = array(
+						'path'    => $path_prefix . '.steps',
+						'message' => $steps['error'] ?? 'Form step normalization did not produce steps.',
+					);
+					continue;
+				}
+				$row['steps'] = $steps['steps'];
+			}
 			if ( array_key_exists( 'source_contract_losses', $form ) ) {
 				// The producer withheld an exhausted source graph and named why. Carry
 				// those names so the materializer reports a partial contract as partial.
@@ -296,6 +307,9 @@ class Static_Site_Importer_Form_Manifest_Validator {
 			if ( array_key_exists( 'in_flow_children', $node ) ) {
 				$clean['in_flow_children'] = $node['in_flow_children'];
 			}
+			if ( array_key_exists( 'foreign_content', $node ) ) {
+				$clean['foreign_content'] = $node['foreign_content'];
+			}
 			if ( is_array( $node['sizing'] ?? null ) ) {
 				$clean['sizing'] = $node['sizing'];
 			}
@@ -312,6 +326,24 @@ class Static_Site_Importer_Form_Manifest_Validator {
 				'diagnostics' => array_slice( $candidate['diagnostics'], 0, 32 ),
 			),
 		);
+	}
+
+	/**
+	 * Admit a producer step track (FormStepTrackDetector::assertValid()), whose
+	 * track, panels and navigation name nodes of the form's own layout graph.
+	 *
+	 * @return array{steps?:array<string,mixed>,error?:string}
+	 */
+	private static function normalize_form_steps( mixed $candidate, ?array $layout_graph ): array {
+		if ( ! is_array( $candidate ) || null === $layout_graph ) {
+			return array( 'error' => 'steps must be a producer step track beside the layout_graph it references.' );
+		}
+		try {
+			\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormStepTrackDetector::assertValid( $candidate, $layout_graph );
+		} catch ( InvalidArgumentException $error ) {
+			return array( 'error' => 'steps violates the producer contract: ' . $error->getMessage() );
+		}
+		return array( 'steps' => $candidate );
 	}
 
 	/**

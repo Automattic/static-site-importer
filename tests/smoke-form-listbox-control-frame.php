@@ -85,11 +85,17 @@ $checks['the saved option list stays hidden'] = 1 === preg_match( '/<!-- wp:core
 $span = $seed( str_replace( array( '<div class="slot">', '</span></span></div></div>' ), array( '', '</span></span></div>' ), $fixture ) );
 $checks['a span frame moves around its control'] = 1 === preg_match( '/<\/label>\s*<span class="pill\b[^>]*><div class="[^"]*\bentry\b/', $span['front'] ) && ! str_contains( $span['front'], $marker );
 
+// A field past the excerpt of the form's markup a fallback carries.
+$late = str_replace( '<div class="field">', '<p>' . str_repeat( 'Tell us about the site. ', 200 ) . '</p><div class="field">', $fixture );
+$long = $seed( $late );
+$checks['a frame late in a long form moves around its control'] = 1 === preg_match( '/<label[^>]*>Country\*<\/label>\s*<div class="slot"><span class="pill\b[^>]*><div class="[^"]*\bentry\b/', $long['front'] ) && ! str_contains( $long['front'], $marker );
+
 // Frames that keep their place.
 $negatives = array(
 	'a second control'     => str_replace( '<span class="trail">', '<input name="region" type="text"><span class="trail">', $fixture ),
 	'visible copy'         => str_replace( '<span class="trail">', '<p>Pick 2</p><span class="trail">', $fixture ),
 	'the caption'          => str_replace( array( '<div class="caption"><label class="caption-text" for="country">Country<span>*</span></label></div>', '<div class="entry">' ), array( '', '<label class="caption-text" for="country">Country</label><div class="entry">' ), $fixture ),
+	'copy late in a long form' => str_replace( '<span class="trail">', '<p>Pick 2</p><span class="trail">', $late ),
 	'a visible option list' => str_replace( '<div hidden ', '<div ', $fixture ),
 );
 foreach ( $negatives as $label => $html ) {

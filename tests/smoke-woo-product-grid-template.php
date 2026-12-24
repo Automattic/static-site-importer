@@ -322,6 +322,39 @@ $assert( 'card-img ssi-item-template-card' === ( $image['attrs']['className'] ??
 $css = Static_Site_Importer_Product_Grid_Runtime::layout_css();
 $assert( str_contains( $css, '.ssi-item-template-card.ssi-item-template-card.wc-block-components-product-image > a{display:block;width:100%;height:100%;}' ), 'image-link-fills-box-only-in-imported-cards' );
 
+// --- 8. WooCommerce prints each product in its own `li`, so a source card that is a
+// list item becomes that item's content: an `li` directly inside an `li` closes it
+// in the browser, and the card then takes WooCommerce's own item width and margin.
+$list_card = static fn( string $name ): string => '<!-- wp:group {"className":"plan blocks-engine-source-li-abc123-0","tagName":"li","style":{"spacing":{"padding":{"top":"4px"}}}} --><li class="wp-block-group plan blocks-engine-source-li-abc123-0" style="padding-top:4px">'
+	. '<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">' . $name . '</h3><!-- /wp:heading -->'
+	. '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Feature</li><!-- /wp:list-item --></ul><!-- /wp:list -->'
+	. '</li><!-- /wp:group -->';
+$list_grid                                       = $grid;
+$list_grid['item_template']['block_markup']      = $list_card( 'Alpha Item' );
+$list_grid['item_template']['slots']             = array(
+	array(
+		'id'   => 'slot-0',
+		'role' => 'name',
+		'path' => array( 0 ),
+	),
+);
+$list_grid['items']                              = array( array( 'product' => 'alpha-item' ), array( 'product' => 'beta-item' ) );
+$list_grid['bindings'][0]['search_block_markup'] = '<!-- wp:group {"className":"plans","tagName":"ul"} --><ul class="wp-block-group plans">' . $list_card( 'Alpha Item' ) . $list_card( 'Beta Item' ) . '</ul><!-- /wp:group -->';
+foreach ( array(
+	'page'    => Static_Site_Importer_Woo_Product_Grid_Materializer::grid_block_markup( $list_grid ),
+	'archive' => Static_Site_Importer_Woo_Product_Grid_Materializer::inherited_grid_block_markup( $list_grid ),
+) as $surface => $list_markup ) {
+	$node = parse_blocks( $list_markup )[0] ?? array();
+	while ( ! empty( $node ) && 'woocommerce/product-template' !== $node['blockName'] ) {
+		$node = $node['innerBlocks'][0] ?? array();
+	}
+	$item = $node['innerBlocks'][0] ?? array();
+	$html = trim( implode( '', array_filter( $item['innerContent'] ?? array(), 'is_string' ) ) );
+	$assert( '<div class="wp-block-group plan blocks-engine-source-li-abc123-0" style="padding-top:4px"></div>' === $html, $surface . '-list-item-card-is-not-a-second-list-item', $html );
+	$assert( ! isset( $item['attrs']['tagName'] ) && 'plan blocks-engine-source-li-abc123-0' === ( $item['attrs']['className'] ?? '' ) && '4px' === ( $item['attrs']['style']['spacing']['padding']['top'] ?? '' ), $surface . '-card-block-matches-its-saved-element', (string) wp_json_encode( $item['attrs'] ?? null ) );
+	$assert( str_contains( $list_markup, '<ul class="wp-block-list"><!-- wp:list-item --><li>Feature</li><!-- /wp:list-item --></ul>' ), $surface . '-card-keeps-its-own-lists', $list_markup );
+}
+
 // The browser regression consumes this real materialized grid and runtime CSS.
 if ( in_array( '--image-browser-fixture', $argv, true ) && empty( $failures ) ) {
 	echo wp_json_encode( array(

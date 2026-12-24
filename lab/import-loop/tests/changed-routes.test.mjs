@@ -14,7 +14,7 @@ import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mj
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
 import { collateralResult, findingSignature, nearMiss, ownNotCounted, refusalFeedback } from '../lib.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
@@ -511,7 +511,10 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
       const named = run.stdout.split('\n').filter((l) => l.startsWith(`import-loop-gate unmeasured side=${side} `) && !l.endsWith('"No visual cell recorded"')); // the fixture records /contact/ at 390px only
       assert.deepEqual(named, lost.length ? [`import-loop-gate unmeasured side=${side} measurement=visual_parity cells=${lost.join(',')} reason="no_score"`] : [], side);
     }
+    const worse = run.stdout.split('\n').flatMap((l) => l.match(/^import-loop-gate worse kind=visual status=(\w+) compared=(\S+) cell=(\S+) /)?.slice(1).join(' ') ?? []);
+    assert.deepEqual(worse, [...visual.map((key) => `regressed trunk_retry,candidate_retry ${key}`), ...unconfirmed.map((key) => `unconfirmed trunk,candidate_retry ${key}`)]);
     assert.equal(JSON.parse(run.stdout.trim().split('\n').at(-1)).pass, pass, 'the verdict stays the last line');
+    assert.equal(run.stdout.split('\n').includes('homeboy-gate-verdict final'), regressed.length + visual.length > 0);
     assert.equal(result.pass, pass);
     assert.equal(result.own.before, ownCount);
     assert.deepEqual(Object.fromEntries(result.noise.filter((flag) => flag.cell).map((flag) => [`${flag.cell.route}@${flag.cell.width}`, flag.trunk])), compared);
@@ -523,6 +526,51 @@ test('acceptance measures trunk again only for flags the candidate retry leaves 
     const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, collateralResult(run).report).join('\n');
     assert.match(feedback, regressed.length || visual.length ? /but restyles/ : /could not measure every flagged cell[\s\S]*not known regressions/);
   });
+});
+
+test('a refusal is final only when it rests on something measured', () => {
+  const at = (route) => ({ route, width: 390 });
+  const scope = { cells: ['/', '/about/', '/contact/'].map(at), finding_cells: [at('/contact/')] };
+  const red = [textFailure], gap = 'gap', redGap = 'red, not verified';
+  const state = (failing = {}) => evaluation(scope.cells.map(({ route }) => {
+    const now = failing[route];
+    return now === gap ? { ...cell(route, 390), scores: [], verified: false } : now === redGap ? { ...cell(route, 390, red), verified: false }
+      : now?.includes('unverified') ? { ...cell(route, 390, now.filter((failure) => failure !== 'unverified')), verified: false } : cell(route, 390, now);
+  }));
+  const worse = { '/': [pixelFailure] };
+  const times = (count) => Array.from({ length: count }, (_, i) => textFailure.replace(/\d+/, 100 + i));
+  const two = { own: [at('/contact/'), at('/about/')], before: { '/contact/': times(5), '/about/': times(5) } };
+  const three = { own: scope.cells, before: { ...two.before, '/': times(1) } };
+  // `retry`: the confirmation's [trunk, candidate]; trunk is null when it was not measured again.
+  for (const { label, before = { '/contact/': red }, after = {}, retry, repro = null, stopped = false, own: ownCells = scope.finding_cells, pass = false, final } of [
+    { label: 'pass', pass: true, final: false },
+    { label: 'pass after a retry', after: worse, retry: [null, {}], pass: true, final: false },
+    { label: 'own finding unfixed, stopped early', after: { '/contact/': red }, stopped: true, final: true },
+    { label: 'own finding unfixed, whole scope', after: { '/contact/': red, '/': gap }, final: true },
+    { label: 'own finding unfixed in the retry of a gap', after: { '/contact/': gap }, retry: [null, { '/contact/': red }], final: true },
+    { label: 'own finding seen only where the retry could not measure', after: { '/contact/': redGap }, retry: [null, { '/contact/': gap }], final: false },
+    { label: 'left in one cell, and clearing the unmeasured one would be enough', before: { '/contact/': red, '/about/': red }, own: [at('/contact/'), at('/about/')], after: { '/contact/': redGap, '/about/': gap }, retry: [null, { '/contact/': gap, '/about/': red }], final: false },
+    { label: 'reduced page still reproduces', repro: { before: 0, after: 0 }, stopped: true, final: true },
+    { label: 'reduced page predicate could not run', repro: { before: 0, after: 2 }, stopped: true, final: false },
+    { label: 'confirmed regression', after: worse, retry: [{}, worse], final: true },
+    { label: 'confirmed regression beside an unmeasured view', after: { ...worse, '/about/': gap }, retry: [{ '/about/': gap }, worse], final: true },
+    { label: 'regression trunk was not measured again for', after: { ...worse, '/about/': gap }, retry: [null, { ...worse, '/about/': gap }], final: false },
+    { label: 'only unmeasured views', after: { '/': gap }, retry: [null, { '/': gap }], final: false },
+    { label: 'improved, some left', before: { '/contact/': times(10) }, after: { '/contact/': times(8) }, pass: true, final: false },
+    { label: 'improved, refused only for a gap', before: { '/contact/': times(10) }, after: { '/contact/': times(8), '/': gap }, retry: [null, { '/': gap }], final: false },
+    { label: 'improved by less than a fifth, stopped early', before: { '/contact/': times(10) }, after: { '/contact/': times(9) }, stopped: true, final: true },
+    { label: 'improved by less than a fifth beside a gap', before: { '/contact/': times(10) }, after: { '/contact/': times(9), '/': gap }, final: true },
+    { label: 'improved beside a confirmed regression', before: { '/contact/': times(10) }, after: { ...worse, '/contact/': times(8) }, retry: [{}, worse], final: true },
+    { label: 'improved beside a regression trunk was not measured again for', before: { '/contact/': times(10) }, after: { ...worse, '/contact/': times(8), '/about/': gap }, retry: [null, { ...worse, '/about/': gap }], final: false },
+    { label: 'improved by less than a fifth once a gap was measured', ...two, after: { '/contact/': times(4), '/about/': gap }, retry: [null, { '/about/': times(5) }], final: true },
+    { label: 'too many left only with what the retry could not measure', ...two, after: { '/contact/': times(4), '/about/': [...times(5), 'unverified'] }, retry: [null, { '/about/': gap }], final: false },
+    { label: 'too many left without what the retry could not measure', ...three, after: { '/contact/': times(4), '/about/': gap, '/': [...times(1), 'unverified'] }, retry: [null, { '/about/': times(5), '/': gap }], final: true },
+  ]) {
+    const [was, now] = [state(before), state(after)], cellScope = { ...scope, finding_cells: ownCells };
+    const pair = retry ? { ...acceptanceConfirmation(was, now, own, cellScope), before: retry[0] && state(retry[0]), after: state(retry[1]) } : null;
+    const verdict = stopped ? stoppedVerdict(was, repro ? null : now, now, own, cellScope, repro) : acceptanceVerdict(was, now, now, own, cellScope, repro, was, pair);
+    assert.deepEqual([verdict.pass, refusalIsFinal(verdict, pair)], [pass, final], label);
+  }
 });
 
 test('the gate log names what acceptance could not measure, with the recorded reason', () => {
@@ -545,6 +593,65 @@ test('the gate log names what acceptance could not measure, with the recorded re
     { label: 'more cells than a line names', cells: at(...many), findings: [gap('editor', 'x', 'y', at(...many))], expected: [line('editor', many.slice(0, 6).map((r) => `${r}@1440`).join(','), 'x: y'), 'import-loop-gate unmeasured left_out=3'] },
     { label: 'more reasons than the log lists', findings: many.concat(many).map((_, i) => gap('editor', 'x', `r${i}`, at('/'))), expected: [...Array.from({ length: 12 }, (_, i) => line('editor', '/@1440', `x: r${i}`)), 'import-loop-gate unmeasured left_out=6'] },
   ]) assert.deepEqual(unmeasuredLines([{ side: 'candidate_retry', state: { routes: held, findings, visual, coverage }, cells }], { confirmation_unmeasured: flags }), expected, label);
+});
+
+test('the gate log says what got worse, from the comparison that decided the verdict', () => {
+  const at390 = (route, views) => ({ ...cell(route, 390), scores: Object.entries(views).map(([profile, failures]) => ({ ...cell(route, 390, failures).scores[0], profile })) });
+  const controls = (counts) => ({ signature: 'controls', check: 'editor_block_controls', subject: 'core/group', measurement: 'editor', severity: 'blocker',
+    occurrences: Object.entries(counts).map(([route, count]) => ({ ...(route === 'site' ? { route: null, width: null } : { route, source_route: route, width: 390 }), evidence: { count } })) });
+  const css = (value) => ({ signature: 'css', check: 'theme_css_weight', subject: 'theme', severity: 'blocker', occurrences: [{ route: '/', width: 390, evidence: { measure: { value, limit: 90 } } }] });
+  const weight = { signature: 'weight', check: 'page_weight', subject: 'page', severity: 'blocker', occurrences: [{ route: '/contact/', width: 390 }] };
+  const left = (count) => ({ ...weight, occurrences: [{ ...weight.occurrences[0], evidence: { count } }] });
+  // Only the findings a case is about: the views' own parity findings are left out.
+  const state = (views, findings = []) => {
+    const visual = Object.entries({ '/': {}, '/about/': {}, '/contact/': {}, ...views }).map(([route, shown]) => (shown === 'gap' ? { ...cell(route, 390), scores: [], verified: false } : at390(route, { desktop: [], ...shown })));
+    return { ...evaluation(visual, { coverage: [{ check: 'editor', status: 'measured' }] }), findings };
+  };
+  const region = (tiles, block = 'core/group') => `pixel region 0,100 1440x200 (${tiles} tiles) in ${block}`;
+  const link = 'nav "a" /b !== /c', moved = 'text 9 chars !== source 8';
+  const retried = 'trunk_retry,candidate_retry', first = 'trunk,candidate';
+  const visual = (at, change, { status = 'regressed', compared = retried } = {}) => `import-loop-gate worse kind=visual status=${status} compared=${compared} cell=${at} ${change}`;
+  const blocker = (what, { status = 'regressed', compared = retried } = {}) => `import-loop-gate worse kind=blocker status=${status} compared=${compared} ${what}`;
+  const grown = 'signature=controls check=editor_block_controls subject="core/group"';
+  const many = Array.from({ length: 14 }, (_, i) => `p${i}`);
+  // `retry` is the confirmation's [trunk, candidate]; without it none ran.
+  for (const { label, before = state({}, [weight]), after, retry, expected } of [
+    { label: 'nothing got worse', after: state(), expected: [] },
+    { label: 'text, as the retries measured it', after: state({ '/': { desktop: [link] } }), retry: [state({ '/': { desktop: [textFailure] } }), state({ '/': { desktop: [moved, link, link] } })],
+      expected: [visual('/@390', `profile=desktop state=baseline tiles=0->0 classes=link:0->2 new_failures=3 first=${JSON.stringify([link, link, moved])}`)] },
+    { label: 'pixels, not a block that only changed its label', after: state({ '/': { desktop: [region(12)] } }), retry: [state({ '/': { desktop: [region(4)], mobile: [region(4)] } }), state({ '/': { desktop: [region(12)], mobile: [region(4, 'page')] } })],
+      expected: [visual('/@390', `profile=desktop state=baseline tiles=4->12 new_failures=1 first=${JSON.stringify([region(12)])}`)] },
+    { label: 'a view and a blocker, while the finding itself improved and some of it is left', before: state({}, [controls({ '/': 1 }), left(10)]), after: state({ '/': { desktop: [link] } }, [controls({ '/': 2 }), left(8)]),
+      retry: [state({ '/': { desktop: [textFailure] } }, [controls({ '/': 1 })]), state({ '/': { desktop: [moved, link] } }, [controls({ '/': 3 })])],
+      expected: [blocker(`${grown} count=1->3 cells=/@390`), visual('/@390', `profile=desktop state=baseline tiles=0->0 classes=link:0->1 new_failures=2 first=${JSON.stringify([link, moved])}`)] },
+    { label: 'a lost view', before: state({ '/': { mobile: [] } }, [weight]), after: state(), retry: [state({ '/': { mobile: [] } }), state()], expected: [visual('/@390', 'profile=mobile state=baseline view=lost')] },
+    { label: 'a blocker, and the routes where it rose', before: state({}, [weight, controls({ '/': 1, '/about/': 2, '/contact/': 1 })]), after: state({}, [controls({ '/': 3, '/about/': 2, '/contact/': 2 })]),
+      retry: [state({}, [controls({ '/': 1, '/contact/': 1 })]), state({}, [controls({ '/': 4, '/contact/': 1 })])], expected: [blocker(`${grown} count=2->5 cells=/@390`)] },
+    { label: 'a route-less blocker', before: state({}, [weight, controls({ '/': 1, site: 1 })]), after: state({}, [controls({ '/': 1, site: 2 })]),
+      retry: [state({}, [controls({ '/': 1, site: 1 })]), state({}, [controls({ '/': 1, site: 2 })])], expected: [blocker(`${grown} count=2->3 cells=*@*`)] },
+    { label: 'a warning', before: state({}, [weight, css(100)]), after: state({}, [css(110)]), retry: [state({}, [css(100)]), state({}, [css(120)])],
+      expected: [blocker('signature=css check=theme_css_weight subject="theme" count=1->1 excess=10->30 cells=/@390', { status: 'warning' })] },
+    { label: 'unconfirmed, since the finding itself is not fixed', after: state({ '/': { desktop: [textFailure] }, '/about/': 'gap' }, [weight, controls({ '/': 2 })]), expected: [
+      blocker(`${grown} count=0->2 cells=/@390`, { status: 'unconfirmed', compared: first }),
+      visual('/@390', `profile=desktop state=baseline tiles=0->0 classes=text_content:0->1 new_failures=1 first=${JSON.stringify([textFailure])}`, { status: 'unconfirmed', compared: first }),
+      visual('/about/@390', 'profile=* state=* view=unmeasured', { status: 'unconfirmed', compared: first })] },
+    { label: 'more views than the log lists', before: state({ '/': Object.fromEntries(many.map((view) => [view, []])) }, [weight]), after: state(), retry: [state({ '/': Object.fromEntries(many.map((view) => [view, []])) }), state()],
+      expected: [...many.slice(0, 12).map((view) => visual('/@390', `profile=${view} state=baseline view=lost`)), 'import-loop-gate worse kind=visual left_out=2'] },
+  ]) {
+    const scope = { cells: ['/', '/about/', '/contact/'].map((route) => ({ route, width: 390 })), finding_cells: [{ route: '/contact/', width: 390 }] };
+    const flags = acceptanceConfirmation(before, after, 'weight', scope);
+    const pair = retry ? { ...flags, before: retry[0], after: retry[1] } : null;
+    const verdict = acceptanceVerdict(before, after, after, 'weight', scope, null, before, pair);
+    const sides = [...(pair ? [{ side: 'candidate_retry', state: pair.after, cells: flags.cells }, { side: 'trunk_retry', state: pair.before, cells: flags.cells }] : []),
+      { side: 'candidate', state: after, cells: scope.cells }, { side: 'trunk', state: before, cells: scope.cells }];
+    assert.deepEqual(regressionLines(sides, verdict, pair), expected, label);
+  }
+  // A long failure is cut, and so is a line.
+  const long = Array.from({ length: 9 }, (_, i) => `${'abcdefghi'[i]} ${'x'.repeat(2000)}`);
+  const before = state({}, [weight]), after = state({ '/': { desktop: long } }, [weight]);
+  const scope = { cells: [{ route: '/', width: 390 }], finding_cells: [{ route: '/contact/', width: 390 }] };
+  const [line] = regressionLines([{ side: 'candidate', state: after, cells: scope.cells }, { side: 'trunk', state: before, cells: scope.cells }], { ...acceptanceVerdict(before, after, after, 'weight', scope), visual_regressions: [], unconfirmed: { blockers: [], visual: ['/@390'] } });
+  assert.ok(line.length < 1300 && /classes_left_out=3 new_failures=9 first=/.test(line), line);
 });
 
 test('a gap the base has too does not fail a fix to another check or cell', () => {

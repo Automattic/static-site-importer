@@ -10,6 +10,8 @@ The existing `static_site_importer_form_receipt_loss_accepted` waiver filter rec
 
 A file upload maps to Jetpack's file field only when the site can accept uploads. That field takes its own fixed file types, so an optional upload the source limits with `accept` is left out and reported by name (`jetpack_file_field_accepts_fixed_types`), and the other fields stay editable. A required upload limited the same way keeps the whole form as source HTML.
 
+A form whose producer declares `steps` (`generic/form-steps/v1`) maps to Jetpack's own form steps: one step per declared panel, with Jetpack's progress indicator and navigation. A completion panel becomes the form's confirmation message. When the fields cannot be divided among the declared steps, or the installed Jetpack has no step blocks, the form keeps its flat mapping and records `provider_form_steps_unrepresentable`. Confirmation or navigation content that plain text cannot carry is recorded as `provider_form_step_content_omitted`.
+
 Submitted choice forms can stay editable while still needing a working way to save answers. Those imports complete successfully with a `form_submission_setup_required` finding; their reports explain the setup needed. Forms without a submit control keep their existing handling.
 
 Run `php tests/smoke-form-mapping-plan.php` for the phase-ordering, waiver, and loss-overflow contract, and the form-materializer smoke/topology and rendered-layout suites for output and presentation coverage. Form test runtime requirements are in [CONTRIBUTING.md](../../CONTRIBUTING.md#form-tests).
@@ -78,7 +80,7 @@ A form with copy beside its controls stays a page group, and the provider form
 replaces only the wrapper around the controls. When that wrapper is an item of
 a flex or grid row, the provider container takes the wrapper's item sizing, and
 the wrapper's own copy inside the provider form is released so a percentage
-applies once. The same rule holds one level down: a growing text control's
+applies once. The same rule holds one level down: a flex item text control's
 percentage width is its share of the source row, so the provider field wrapper
 takes it and the control fills that wrapper.
 
