@@ -291,6 +291,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			'chrome'               => array(),
 			// Base flex growth per control index, which responsive patches inherit.
 			'control_flex_grow'    => array(),
+			'control_flex_item'    => array(),
 			'operations'           => $operations,
 			// Receipt contract: every pass records the context fallback losses once
 			// per context artifact the overlay carries (front end and editor).
@@ -536,20 +537,22 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$grow = self::flex_grow( $styles );
 		if ( 'control' === $role && null === $condition ) {
 			$pass['control_flex_grow'][ $index ] = $grow ?? 0.0;
+			// A capped control stops short of its share, so its wrapper keeps its size.
+			$pass['control_flex_item'][ $index ] = isset( $styles['flex'] ) && in_array( $styles['max_width'] ?? 'none', array( 'none', '100%' ), true );
 		}
 		$grow ??= 'control' === $role ? ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) : 0.0;
-		if ( 'control' === $role && isset( $styles['width'] ) && ( $grow > 0 || ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) > 0 ) ) {
+		if ( 'control' === $role && isset( $styles['width'] ) && ( $grow > 0 || ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) > 0 || ! empty( $pass['control_flex_item'][ $index ] ) ) ) {
 			$destinations = self::with_wrapper_item_width( $destinations, (string) $styles['width'] );
 		}
 		self::compile_presentation_destinations( $destinations, $styles, $index, $role, $condition, $pass['declared']['prefix'], $pass['rules'], $pass['operations'], $pass['losses'], $emit_resets, $grow );
 	}
 
 	/**
-	 * A growing control's percentage width is its share of the source row. The
+	 * A flex item control's percentage width is its share of the source row. The
 	 * provider field wrapper is the row's item, so the wrapper takes that
 	 * width and the control fills the wrapper. Against the wrapper, a small
 	 * share (`flex: 1 1 auto; width: 1%`) would collapse the control to its
-	 * padding. Any other width stays on the control, with an auto wrapper.
+	 * padding, and a full one (`width: 100%`) only the wrapper's own content. Any other width stays on the control, with an auto wrapper.
 	 *
 	 * @param array<int,array<string,mixed>> $destinations Control destinations.
 	 * @param string                         $width        Authored width.
