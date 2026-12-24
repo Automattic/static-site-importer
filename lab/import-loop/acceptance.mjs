@@ -1,5 +1,5 @@
 import { routeOf } from './changed-routes.mjs';
-import { compareImports, excess, measurementOf, occurrences, overlaps, unmeasuredFindings, viewLoss } from './progress.mjs';
+import { comparableFindings, compareImports, excess, measurementOf, occurrences, overlaps, ownChange, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
@@ -53,14 +53,33 @@ function findingDelta(before, after, signature, cells) {
   return compareImports(restrict(before), restrict(after)).blockers.regressed.find((f) => f.signature === signature);
 }
 
+// Checks that open the selected routes: what they report without a route (an
+// invalid template block) depends on which routes those were.
+const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'page_weight'];
+// Whether `after` opened a route that shows a route-less occurrence. One that
+// names its imported routes in its evidence is missing, not fixed, when none
+// of them was selected.
+function openedIn(before, after) {
+  const routes = new Set([...after.routes, ...[...before.findings, ...after.findings].flatMap((f) => f.occurrences)
+    .filter((o) => o.route != null && after.routes.includes(routeOf(o))).map((o) => o.route)]);
+  return (o) => {
+    const shownOn = o.evidence?.routes ?? (o.evidence?.route ? [o.evidence.route] : []);
+    return routeOf(o) != null || !shownOn.length || shownOn.some((route) => routes.has(route));
+  };
+}
+
 // The candidate's own proof, from the first comparison and what a retry
-// recovered. `gaps`: the measurement gaps a retry replaces; `pair`: its two
-// imports. The retry only replaces counts in cells that had a gap, never
-// using the absence of a finding in an incomplete retry. The trunk count is
-// replaced only where trunk was measured again (`trunk: 'retry'`). So before it runs,
-// with every gap it would retry, `provable` says whether it could still prove
-// the fix: occurrences left in any other own cell stay, a view the reference
-// dropped stays gone, and a reduced page (`repro`) replaces the counts.
+// recovered: its finding improved (progress.mjs `ownChange`), with or without
+// occurrences left. While some are left, the base counts only what the
+// candidate could still show: not a view its reference dropped, nor a
+// route-less occurrence on routes it did not open.
+// `gaps`: the measurement gaps a retry replaces; `pair`: its two imports. The
+// retry only replaces counts in cells that had a gap, never using the absence
+// of a finding in an incomplete retry. The trunk count is replaced only where
+// trunk was measured again (`trunk: 'retry'`). So before it runs, with every
+// gap it would retry, `provable` says whether it could still prove an
+// improvement: occurrences left in any other own cell stay, a view the
+// reference dropped stays gone, and a reduced page (`repro`) replaces the counts.
 function ownProof(before, after, signature, scope, repro, gaps = [], pair = null) {
   const ownBefore = findingFor(before, signature);
   const measurement = ownBefore && measurementOf(ownBefore);
@@ -71,25 +90,32 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
   const within = (cells) => (o) => cells.some((cell) => routeOf(o) == null ? routeOf(cell) == null : routeOf(cell) != null && inScope([cell], o));
   const cells = ownCells(gaps);
   const retried = within(cells), retriedOnTrunk = within(ownCells(gaps.filter((flag) => flag.trunk === 'retry')));
-  const proofCount = (initial, retry, replaced) => occurrences({ occurrences: [
-    ...(initial?.occurrences || []).filter((o) => !replaced(o)), ...(retry?.occurrences || []).filter(replaced),
-  ] }, scope.finding_cells);
-  const own = { before: proofCount(ownBefore, pair?.before && findingFor(pair.before, signature), retriedOnTrunk), after: proofCount(findingFor(after, signature), pair && findingFor(pair.after, signature), retried) };
+  const found = (state) => (state && findingFor(state, signature)?.occurrences) || [];
+  const left = { occurrences: [...found(after).filter((o) => !retried(o)), ...found(pair?.after).filter(retried)] };
+  const loss = (finding, state, o) => {
+    const now = visualFor(after, o);
+    return viewLoss(finding, o, visualFor(state, o), now?.verified || !pair ? now : visualFor(pair.after, o));
+  };
+  const countable = (state, against, selected) => {
+    if (!state || !against) return [];
+    if (!occurrences(left, scope.finding_cells)) return found(state).filter(selected);
+    const finding = findingFor({ findings: comparableFindings(state, against) }, signature);
+    const opened = ROUTE_PROBES.includes(measurement) ? openedIn(before, against) : () => true;
+    return (finding?.occurrences || []).filter((o) => selected(o) && opened(o) && !loss(finding, state, o));
+  };
+  const { own, improved } = ownChange({ occurrences: [
+    ...countable(before, after, (o) => !retried(o)),
+    ...countable(before, pair?.after ?? after, (o) => retried(o) && !retriedOnTrunk(o)),
+    ...countable(pair?.before, pair?.after, retriedOnTrunk),
+  ] }, left, scope.finding_cells);
   // The finding is not fixed where the view it came from is gone: unmeasured,
   // unless another of its cells still shows it (viewLoss). A retry only
   // replaces cells the first comparison did not verify, so it cannot undo this.
-  const losses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => {
-    const now = visualFor(after, o);
-    return viewLoss(ownBefore, o, visualFor(before, o), now?.verified || !pair ? now : visualFor(pair.after, o));
-  });
+  const losses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => loss(ownBefore, before, o));
   const viewGone = losses.includes('unknown') || (losses.length > 0 && losses.every((loss) => loss === 'lost'));
-  const proved = !viewGone && (repro ? repro.before === 0 && repro.after === 1 : own.before > 0 && own.after === 0);
+  const proved = !viewGone && (repro ? repro.before === 0 && repro.after === 1 : improved);
   return { own, proved, provable: proved || (!viewGone && !repro && own.after === 0 && cells.length > 0), viewGone, retried, measurement };
 }
-
-// Checks that open the selected routes: what they report without a route (an
-// invalid template block) depends on which routes those were.
-const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'page_weight'];
 
 export function acceptanceConfirmation(before, after, signature, scope, repro = null) {
   const base = scopedEvaluation(before, scope.cells);
@@ -282,7 +308,7 @@ export function ownFindingScope(finding, scope) {
   return { cells: every ? routed : routed.filter((cell) => inScope(scope.finding_cells, cell)), check, signature: finding.signature };
 }
 
-// The verdict of a candidate whose own finding can no longer be proved fixed,
+// The verdict of a candidate whose own finding can no longer be proved improved,
 // or null while it can. `measured` holds only the finding's own check, or is
 // null when the reduced page failed before any. The rest was not measured: its
 // lists are empty and `skipped` names what they leave out. `selection` is the

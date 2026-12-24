@@ -78,7 +78,8 @@ const towardLimit = (before, after) => Boolean(before && after) && Math.abs(afte
 const prRef = (url) => String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/, '$1#$2');
 
 // Merged Cooks whose blocker the next measured pass of the same chain still
-// had, without its measure moving toward its limit: each counts toward the
+// had, neither improved (`improved`: fewer occurrences, or as many with less
+// excess) nor with its measure closer to its limit: each counts toward the
 // issue's Cook cap like a failed Cook. A blocker the next pass found only in
 // cells this pass never measured (`newly_measured`) was not left unimproved.
 // `chains` are scoreboard line lists in pass order; the current pass joins its
@@ -91,7 +92,7 @@ export function unimprovedMerges(chains) {
     const after = lines.slice(index + 1).find((l) => l.blockers);
     if (!after) return [];
     return (line.merged || []).map((pr) => ({ pr, cook: cooks.get(pr) }))
-      .filter(({ cook }) => cook && cook.signature in after.blockers && !after.newly_measured?.includes(cook.signature) && !towardLimit(before?.measures?.[cook.signature], after.measures?.[cook.signature]))
+      .filter(({ cook }) => cook && cook.signature in after.blockers && !after.newly_measured?.includes(cook.signature) && !after.improved?.includes(cook.signature) && !towardLimit(before?.measures?.[cook.signature], after.measures?.[cook.signature]))
       .map(({ pr, cook }) => ({ issue: cook.issue, signature: cook.signature, pr, at: line.at }));
   }));
 }

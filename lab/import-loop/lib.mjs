@@ -771,7 +771,7 @@ const collaterals = new Map();
 // the head unconfirmed instead of refuting it and charging the issue a rework.
 export const collateralResult = (run) => ({ exit: run.status === 1 && printedVerdict(run.stdout)?.pass !== false ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
 // What a refused head's acceptance tells the next Cook. A head that does not
-// prove its own fix is told that first; differences accept.mjs did not confirm
+// prove its own improvement is told that first; differences accept.mjs did not confirm
 // are never presented as regressions.
 export function refusalFeedback(pr, report) {
   const verdict = printedVerdict(report[0]);
@@ -785,9 +785,9 @@ export function refusalFeedback(pr, report) {
     : 'Differences listed under `unconfirmed` were seen once and not confirmed, so they are not known regressions:';
   return [
     verdict?.own_proved === false
-      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and fix the finding first. ${rest}`
-      : verdict?.confirmation_unmeasured && !regressed ? `${head} clears the defect where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
-      : `${head} clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
+      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and improve the finding first. ${rest}`
+      : verdict?.confirmation_unmeasured && !regressed ? `${head} improves the finding where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
+      : `${head} improves the finding but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
   ];
 }

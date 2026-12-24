@@ -14,7 +14,7 @@ import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mj
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
 import { collateralResult, findingSignature, nearMiss, ownNotCounted, refusalFeedback } from '../lib.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
 import { cookGateEffects } from '../triage-gate.mjs';
@@ -293,7 +293,7 @@ test('a site that stops answering is not evidence against the candidate', async 
   });
 });
 
-test('acceptance decides the candidate\'s own finding first and stops when it is not fixed', async (t) => {
+test('acceptance decides the candidate\'s own finding first and stops when it did not improve', async (t) => {
   const home = { route: '/', width: 1440 }, contact = { route: '/contact/', width: 390 }, site = { route: null, width: null };
   const finding = (check, measurement, at, count = 1) => ({ signature: 'own', check, measurement, severity: 'blocker', occurrences: [at].flat().map((o) => ({ ...o, source_route: o.route, evidence: { count } })) });
   const gap = (measurement, at) => ({ ...finding(measurement, measurement, at), signature: 'gap', measured: false });
@@ -318,11 +318,11 @@ test('acceptance decides the candidate\'s own finding first and stops when it is
     { label: 'site-wide performance', check: 'import_wall', at: site, scope: everywhere },
     { label: 'site-wide import report', check: 'theme_scorecard_template_economy', measurement: 'import_report', at: site, scope: everywhere },
     { label: 'authoring, which compares pages', check: 'authoring_parity', at: { route: '/contact/', width: null }, scope: [...everywhere, '/contact/@*'] },
-  ]) await t.test(`${label}: not fixed, fixed`, async (t) => {
+  ]) await t.test(`${label}: unchanged, improved, fixed`, async (t) => {
     const before = state([finding(check, measurement, at, 3), ...others]);
     const input = { before, cells: [at], signature: 'own' };
-    const refused = await runAccept(t, { ...input, measurements: { own: alone([finding(check, measurement, at, 2)], visual) } });
-    assert.deepEqual([refused.calls, refused.run.status, refused.result.own, refused.result.own_proved], [['own'], 1, { before: 3, after: 2 }, false], refused.run.stderr);
+    const refused = await runAccept(t, { ...input, measurements: { own: alone([finding(check, measurement, at, 3)], visual) } });
+    assert.deepEqual([refused.calls, refused.run.status, refused.result.own, refused.result.own_proved], [['own'], 1, { before: 3, after: 3 }, false], refused.run.stderr);
     assert.deepEqual(refused.ownScope.map(({ cells: opened, ...entry }) => ({ ...entry, cells: opened.map((c) => `${c.route}@${c.width ?? '*'}`).sort() })), [{ check: measurement, signature: 'own', cells: [...scope].sort() }]);
     const skipped = [...new Set([...coverage.map((c) => c.check), 'page_weight'])].filter((name) => name !== measurement).sort();
     assert.equal(refused.result.skipped.reason, 'own_finding_not_proved');
@@ -332,8 +332,13 @@ test('acceptance decides the candidate\'s own finding first and stops when it is
     assert.deepEqual(refused.result.blockers, { removed: [], regressed: [], unchanged: [], newly_measured: [] });
     const { exit, report } = collateralResult(refused.run);
     assert.equal(exit, 1);
-    assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n'), /count 3 occurrences before and 2 after[\s\S]*neither cleared nor unchanged/);
-    assert.deepEqual(nearMiss({ cells: [], collateral: report }), { before: 3, after: 2 });
+    assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n'), /count 3 occurrences before and 3 after[\s\S]*neither cleared nor unchanged/);
+    assert.equal(nearMiss({ cells: [], collateral: report }), null);
+
+    // Improved with occurrences left: the whole scope is measured before it passes.
+    const fewer = finding(check, measurement, at, 2);
+    const improved = await runAccept(t, { ...input, measurements: { own: alone([fewer], visual), after: state([fewer, ...others]) } });
+    assert.deepEqual([improved.calls, improved.result.pass, improved.result.own], [full, true, { before: 3, after: 2 }], improved.run.stderr);
 
     const fixed = await runAccept(t, { ...input, measurements: { own: alone([], visual), after: state(others) } });
     assert.deepEqual([fixed.calls, fixed.result.pass, 'skipped' in fixed.result], [full, true, false], fixed.run.stderr);
@@ -356,8 +361,8 @@ test('acceptance decides the candidate\'s own finding first and stops when it is
     assert.match(run.stdout, /phase=acceptance_own_finding skipped=finding_\w+ scope=full/);
   });
   await t.test('a base from another host refuses only on this host\'s count', async (t) => {
-    const { calls, result } = await runAccept(t, { before, cells: [home], signature: 'own', baseSite: true, measurements: { own: alone([editor]), 'own-before': alone([finding('editor_block_controls', 'editor', home, 4)]) } });
-    assert.deepEqual([calls, result.own], [['own', 'own-before'], { before: 4, after: 1 }]);
+    const { calls, result } = await runAccept(t, { before, cells: [home], signature: 'own', baseSite: true, measurements: { own: alone([editor]), 'own-before': alone([editor]) } });
+    assert.deepEqual([calls, result.own], [['own', 'own-before'], { before: 1, after: 1 }]);
   });
   await t.test('a failed reduced page', async (t) => {
     const { calls, result, run } = await runAccept(t, { before, cells: [home], signature: 'own', repro: [0, 0], measurements: {} });
@@ -412,8 +417,51 @@ test('acceptance confirms other differences only while its own finding can still
     const feedback = refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n');
     assert.ok(feedback.includes(reason), feedback);
     if (stopped) assert.match(feedback, /does not prove its fix[\s\S]*neither cleared nor unchanged/);
-    else assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /clears the defect but restyles/);
+    else assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /improves the finding but restyles/);
   });
+});
+
+test('a finding that improves passes with occurrences left, and only like for like', () => {
+  const at = (route) => ({ route, source_route: route, width: 1440 });
+  const scope = { cells: ['/', '/about/'].map(at), finding_cells: ['/', '/about/'].map(at) };
+  // `counts`: the finding per route; `measure`: its excess; `site`: route-less
+  // occurrences, each naming the imported routes that show it.
+  const state = ({ counts = {}, measure, site = [], side = 0, gap = [], opened = ['/', '/about/'] }) => {
+    const finding = (signature, occurrences, extra) => (occurrences.length ? [{ signature, check: 'editor_x', measurement: 'editor', severity: 'blocker', occurrences, ...extra }] : []);
+    return { ...evaluation(opened.map((route) => cell(route, 1440)), { routes: opened, coverage: [{ check: 'editor', status: 'measured' }] }), findings: [
+      ...finding('own', [...Object.entries(counts).map(([route, count]) => ({ ...at(route), evidence: { count, ...(measure ? { measure: { value: measure, limit: 90 } } : {}) } })),
+        ...site.map((shown) => ({ route: null, width: null, evidence: { count: 1, routes: shown } }))]),
+      ...finding('side', side ? [{ ...at('/'), evidence: { count: side } }] : []),
+      ...finding('gap', gap.map(at), { measured: false }),
+    ] };
+  };
+  const base = { counts: { '/': 5, '/about/': 3 }, side: 1 };
+  for (const { label, before = base, after, retry, trunk = null, finding = scope.finding_cells, repro = null, pass, stopped = false, own: counted } of [
+    { label: 'improved', after: { counts: { '/': 2, '/about/': 3 }, side: 1 }, pass: true, own: { before: 8, after: 5 } },
+    { label: 'as many with less excess', before: { counts: { '/': 1 }, measure: 125 }, after: { counts: { '/': 1 }, measure: 100 }, pass: true, own: { before: 1, after: 1, excess: { before: 35, after: 10 } } },
+    { label: 'as many with more excess', before: { counts: { '/': 1 }, measure: 100 }, after: { counts: { '/': 1 }, measure: 125 }, pass: false, stopped: true },
+    { label: 'improved with a confirmed regression', after: { counts: { '/': 2 }, side: 4 }, retry: { counts: { '/': 2 }, side: 4 }, trunk: base, pass: false },
+    { label: 'improved, the regression does not reproduce', after: { counts: { '/': 2 }, side: 4 }, retry: { counts: { '/': 2 }, side: 1 }, pass: true },
+    { label: 'unchanged', after: base, pass: false, stopped: true },
+    { label: 'grown', after: { counts: { '/': 5, '/about/': 4 }, side: 1 }, pass: false, stopped: true },
+    { label: 'unchanged, with a red reduced page', after: { counts: { '/': 2 } }, repro: { before: 0, after: 0 }, pass: false, stopped: true },
+    { label: 'improved with an own cell never measured', after: { counts: { '/': 2 }, gap: ['/about/'] }, retry: { gap: ['/about/'] }, pass: false },
+    { label: 'fewer only because an own cell is unmeasured, and its retry shows as many', after: { counts: { '/': 5 }, gap: ['/about/'] }, retry: { counts: { '/': 5, '/about/': 3 } }, pass: false, own: { before: 8, after: 8 } },
+    { label: 'an own cell measured on the retry, improved', after: { counts: { '/': 5 }, gap: ['/about/'] }, retry: { counts: { '/': 5, '/about/': 1 } }, pass: true, own: { before: 8, after: 6 } },
+    { label: 'grown even if the unmeasured cell were clear', after: { counts: { '/': 9 }, gap: ['/about/'] }, pass: false, stopped: true },
+    { label: 'fewer route-less only on routes the candidate did not open', before: { site: [['/'], ['/contact/']], opened: ['/', '/about/', '/contact/'] }, after: { site: [['/']] }, finding: [{ route: null, width: null }], pass: false, stopped: true, own: { before: 1, after: 1 } },
+    { label: 'fewer route-less on the routes it opened', before: { site: [['/'], ['/about/']] }, after: { site: [['/']] }, finding: [{ route: null, width: null }], pass: true, own: { before: 2, after: 1 } },
+  ]) {
+    const selected = { ...scope, finding_cells: finding };
+    const [was, first] = [before, after].map(state);
+    const flags = acceptanceConfirmation(was, first, 'own', selected, repro);
+    assert.equal(stoppedVerdict(was, first, first, 'own', selected, repro) !== null, stopped, `${label}: stops`);
+    if (!stopped) assert.equal(flags.cells.length > 0, Boolean(retry), `${label}: retried`);
+    const pair = retry ? { ...flags, before: trunk && state(trunk), after: state(retry) } : null;
+    const verdict = acceptanceVerdict(was, first, first, 'own', selected, repro, was, pair);
+    assert.equal(verdict.pass, pass, label);
+    if (counted) assert.deepEqual(verdict.own, counted, label);
+  }
 });
 
 test('acceptance measures trunk again only for flags the candidate retry leaves open', async (t) => {
@@ -611,6 +659,7 @@ test('a reference view the candidate no longer declares is dropped, not regresse
     { label: 'own divergence named by a dropped view', before: state(nine, { 'mobile@1440': [region(100, 'core/image')], 'desktop@1440': [region(300, 'core/group')] }), after: state(seven, { 'desktop@1440': [region(300, 'core/group')] }), signature: divergence('core/image'), finding: at(1440), pass: false, proved: false, unmeasured: true },
     { label: 'own finding whose view the evidence does not name', before: state(nine, {}, { findings: [{ ...weight, check: 'visual_parity', occurrences: at(1440) }] }), after: state(seven), finding: at(1440), pass: false, proved: false, unmeasured: true },
     { label: 'own unready view, dropped rather than scored', before: state(nine, {}, { pending: ['mobile@1440'], findings: [unready(['mobile'])] }), after: state(seven), signature: 'unready', finding: at(1440), pass: false, dropped: ['/@390 tablet'], proved: false, unmeasured: true },
+    { label: 'own finding left in one cell, its only improvement a dropped view', before: state(nine, { 'mobile@1440': [textFailure], 'mobile@390': [textFailure] }), after: state(seven, { 'mobile@390': [textFailure] }), signature: own, finding: [...at(390), ...at(1440)], pass: false, proved: false },
     { label: 'own finding fixed in a view both hold', before: state(nine, { 'mobile@1440': [textFailure], 'desktop@1440': [textFailure] }), after: state(seven), signature: own, finding: at(1440), pass: true },
     { label: 'own finding fixed at a width that keeps the view', before: state(nine, { 'mobile@1440': [textFailure], 'mobile@390': [textFailure] }), after: state(seven), signature: own, finding: [...at(390), ...at(1440)], pass: true },
   ]) {
