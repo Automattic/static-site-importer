@@ -94,6 +94,10 @@ final class Static_Site_Importer_Compilation_Preparation {
 			}
 			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
 		}
+		// A second address of a product's page redirects to the product.
+		$product_twins        = Static_Site_Importer_Redirects_Manifest::product_twins( $artifact, is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null );
+		$artifact             = $product_twins['artifact'];
+		$redirects['aliases'] = array_merge( $redirects['aliases'], $product_twins['aliases'] );
 		// site_title (blogname) intentionally stays restricted to an explicit arg
 		// or a real extracted document title; it never falls back to the host or
 		// generic constant the way the theme name/slug do.
