@@ -208,7 +208,7 @@ function commands(t, { summary = '', title = '', diff = '' } = {}) {
   const work = path.join(root, 'demo-p1-triage');
   fs.mkdirSync(work);
   const triage = path.join(work, 'triage.json');
-  fs.writeFileSync(triage, JSON.stringify({ url: site, site_names: ['Quillmere Ovens'], runs: root, cook_items: [{ task_url: issue }], reimport: { capture: root },
+  fs.writeFileSync(triage, JSON.stringify({ url: site, site_names: ['Quillmere Ovens'], runs: root, cook_items: [{ signature: 'x', issue_url: issue, task_url: issue }], reimport: { capture: root },
     tracked: [{ signature: 'x', issue_url: issue, repo: 'static-site-importer', lane: 'tools', tools_check: { head: sha, verdict: { pass: true } } }] }));
   const output = path.join(root, 'step.json');
   const run = (script, ...argv) => {
@@ -221,7 +221,8 @@ function commands(t, { summary = '', title = '', diff = '' } = {}) {
 test('a Cook note is posted without the site', (t) => {
   const { calls, id: posted } = commands(t, { summary: 'Decision: accept\nWWW.EXAMPLE-BAKERY.TEST/menu shows .quillmere-ovens-x1 twice' }).run('cook-note.mjs', '--instance', 'wf-1');
   const [body] = calls.filter((a) => a[1] === 'comment').map((a) => a.at(-1));
-  assert.equal(body, `<!-- import-loop:cook-note cook-1 {"site":"${posted}","instance":"wf-1"} -->\nDecision: accept\n${posted}/menu shows .${posted}-x1 twice`);
+  assert.ok(body.startsWith(`<!-- import-loop:cook-note cook-1 {"site":"${posted}","instance":"wf-1"} -->\nDecision: accept\n`));
+  assert.doesNotMatch(body, /menu|quillmere|bakery/i);
 });
 
 test('confirm rewrites the pull request before it is ready, and refuses a diff that names the site', (t) => {
