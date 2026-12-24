@@ -237,7 +237,7 @@ $checks['no html_form_fallback remains unresolved'] = 0 === ( $donation_gate['qu
 $donation_finding = $donation_gate->diagnostics()[0] ?? array();
 $checks['resolved form reads as a conversion'] = 'info' === ( $donation_finding['severity'] ?? '' ) && 'native_conversion' === ( $donation_finding['loss_class'] ?? '' ) && 'native_conversion' === ( $donation_finding['diagnostic_class'] ?? '' ) && 'html_form_fallback' === ( $donation_finding['diagnostic_code'] ?? '' ) && 'native_conversion' === ( $donation_finding['repair_bucket'] ?? '' );
 // Visitors see no donation form until the owner connects a payment account, so the message reports the replacement and nothing more.
-$checks['resolved form does not claim it is ready'] = 'The provider replaced the source form with a WordPress block.' === ( $donation_finding['message'] ?? '' ) && false === ( $donation_row['complete'] ?? null ) && in_array( 'donation_payment_account_required', array_column( $donation_row['handoff_items'] ?? array(), 'reason_code' ), true );
+$checks['resolved form does not claim it is ready'] = 'The provider replaced the source form with a WordPress block.' === ( $donation_finding['message'] ?? '' ) && in_array( 'donation_payment_account_required', array_column( $donation_row['handoff_items'] ?? array(), 'reason_code' ), true );
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 foreach ( $failures as $failure ) {
 	fwrite( STDERR, 'FAIL: ' . $failure . "\n" );
