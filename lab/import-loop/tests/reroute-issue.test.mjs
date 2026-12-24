@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { destination } from '../decide.mjs';
-import { cookHistory, rerouteOf, rerouteCause, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE, designScope } from '../lib.mjs';
+import { decide, destination } from '../decide.mjs';
+import { cookHistory, loopCookNote, rerouteOf, rerouteCause, unreleasedFix, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE, designScope } from '../lib.mjs';
 import { issueEffects, rerouteSearchGuidance } from '../triage-issues.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,7 +58,7 @@ test('a design decision naming an issue routes the record there', () => {
 });
 
 // The reroute effect against a fake gh: records every call it makes.
-function effects(issues = {}) {
+function effects(issues = {}, unreleased = undefined) {
   const calls = [];
   let next = 9000;
   const run = (...argv) => {
@@ -71,8 +71,8 @@ function effects(issues = {}) {
     return '';
   };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'reroute-'));
-  const { reroute } = issueEffects({ here, args: { work }, result: { url: site }, repos, dryRun: false, log: () => {}, disclosure: 'AI disclosure: test.', allowlist: ['loop-bot'], run });
-  return { reroute, calls, created: () => calls.filter(([a, b]) => a === 'issue' && b === 'create'), comments: () => calls.filter(([a, b]) => a === 'issue' && b === 'comment') };
+  const { reroute, servedBy } = issueEffects({ here, args: { work }, result: { url: site }, repos, dryRun: false, log: () => {}, disclosure: 'AI disclosure: test.', allowlist: ['loop-bot'], unreleased, run });
+  return { reroute, servedBy, calls, created: () => calls.filter(([a, b]) => a === 'issue' && b === 'create'), comments: () => calls.filter(([a, b]) => a === 'issue' && b === 'comment') };
 }
 const trusted = { state: 'OPEN', author: { login: 'loop-bot' } };
 
@@ -135,4 +135,54 @@ test('the design prompt asks the Cook to name an existing issue with the same ca
   const guidance = rerouteSearchGuidance(repos);
   for (const text of ['search the target repository\'s open issues for the same cause', 'other reroutes filed in this pass', '`owner/repo#N`', 'Automattic/static-site-importer']) assert.ok(guidance.includes(text), text);
   assert.deepEqual(rerouteOf(guidance.match(/`(Decision: reroute [^`]+)`/)[1]), { repo: 'blocks-engine', issue: 'https://github.com/Automattic/blocks-engine/issues/123' });
+});
+
+// SSI#4329: a decision naming an issue that was fixed since filed a new issue
+// in the named repository instead of cooking the finding at its owner again.
+test('a reroute to an issue completed after the decision is served: its owner cooks the finding again', async (t) => {
+  const bakery = 'https://example-bakery.test/';
+  const at = (minute, body) => ({ createdAt: `2026-12-24T15:${minute}:00Z`, body });
+  const cook = (minute, instance, summary) => at(minute, loopCookNote(`${instance}-cook-i1-n0-a1`, summary, { site: bakery, instance }));
+  const byIssue = 'Decision: reroute Automattic/static-site-importer#3680 — it blocks every fix here.';
+  const byRepository = 'Decision: reroute static-site-importer — the importer drops the scripts.';
+  const failed = cook('01', 'wf-a', 'Stopped.');
+  const ordinary = [failed, cook('10', 'wf-b', byIssue)];
+  const round = [failed, cook('02', 'wf-b', 'Stopped.'), at('05', `${DESIGN_NOTICE}\n${designScope({ site: bakery, instance: 'wf-d' })}\nDesign round 1 of 2.`), cook('10', 'wf-d', byIssue)];
+  const toolsRecord = { url: 'https://github.com/Automattic/static-site-importer/issues/3700', number: 3700, repository: { name: 'static-site-importer' }, state: 'open',
+    body: `<!-- import-loop:reroute-scope ${JSON.stringify({ site: bakery, from: engineIssue(6975).url, path: 'lab/import-loop' })} -->` };
+  const checkRight = [cook('10', 'wf-t', 'Decision: check-right reroute Automattic/static-site-importer#3680 — the occurrences are real.')];
+  const fix = { url: 'https://github.com/Automattic/static-site-importer/pull/3681', repository: { name: 'static-site-importer' } };
+  const closed = (stateReason, minute) => ({ ...trusted, state: 'CLOSED', stateReason, closedAt: `2026-12-24T15:${minute}:00Z`, closedByPullRequestsReferences: [fix] });
+  const completed = closed('COMPLETED', '24');
+  const owner = { type: 'cook', repo: 'blocks-engine', record: 'track', reroute: null, task: engineIssue(6975).url };
+  const waits = { type: 'wait', reason: 'awaiting release', repo: 'blocks-engine', record: 'awaiting_release', reroute: null };
+  const moves = { type: 'cook', repo: 'static-site-importer', record: 'reroute' };
+  for (const [name, comments, issue, expected, counted, { released = true, record = engineIssue(6975) } = {}] of [
+    ['completed after the decision: the owner cooks it', ordinary, completed, owner, { failed: 1, designs: 0 }],
+    ['completed after a design round\'s decision: the round is not spent', round, completed, owner, { failed: 0, designs: 0 }],
+    ['a later failed Cook counts from there', [...round, cook('30', 'wf-e', 'Stopped.')], completed, owner, { failed: 1, designs: 0 }],
+    ['completed, not released: waits', ordinary, completed, waits, { failed: 1, designs: 0 }, { released: false }],
+    ['completed, not released, after a design round: waits', round, completed, waits, { failed: 0, designs: 0 }, { released: false }],
+    ['completed after a tools Cook\'s check-right: back to the issue the tools record came from', checkRight, completed, { type: 'cook', repo: 'blocks-engine', record: 'reroute' }, { failed: 1, designs: 0 }, { record: toolsRecord }],
+    ['completed, not released, after check-right: waits', checkRight, completed, { type: 'wait', record: 'awaiting_release' }, { failed: 1, designs: 0 }, { record: toolsRecord, released: false }],
+    ['closed as not planned: moves as before', ordinary, closed('NOT_PLANNED', '24'), moves, { failed: 1, designs: 0 }],
+    ['closed when the decision was written: moves as before', ordinary, closed('COMPLETED', '09'), moves, { failed: 1, designs: 0 }],
+    ['a design round\'s unserved decision still counts', round, closed('NOT_PLANNED', '24'), moves, { failed: 1, designs: 1 }],
+    ['an issue that cannot be read: moves as before', ordinary, null, moves, { failed: 1, designs: 0 }],
+    ['an untrusted issue: moves as before', ordinary, { ...completed, author: { login: 'stranger' } }, moves, { failed: 1, designs: 0 }],
+    ['a repository only: moves as before', [failed, cook('10', 'wf-b', byRepository)], completed, moves, { failed: 1, designs: 0 }],
+  ]) await t.test(name, () => {
+    const bases = { 'static-site-importer': 'release' };
+    const run = () => JSON.stringify({ url: fix.url, state: 'MERGED', mergeCommit: { oid: 'merge' }, mergedAt: completed.closedAt });
+    const fake = effects(issue ? { [named]: issue } : {}, (read) => unreleasedFix(read, bases, bases, { run, contains: () => released }));
+    const history = cookHistory(comments, bakery, null, fake.servedBy);
+    assert.deepEqual({ failed: history.failed, designs: history.designs }, counted);
+    const action = decide({ ...finding('s1'), measured: true, owner_repo: 'blocks-engine' }, { repos: Object.keys(repos), bases, issue: record, history, cookCap: 2, designRounds: 2 });
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected);
+    if (record === toolsRecord && released) assert.equal(action.reroute.issue, engineIssue(6975).url);
+    if (!released) assert.equal(action.awaiting_release.pr, fix.url);
+    // Another finding whose Cook named the same issue does not read it again.
+    cookHistory(comments, bakery, null, fake.servedBy);
+    assert.equal(fake.calls.length, history.rerouted.issue ? 1 : 0);
+  });
 });

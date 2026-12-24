@@ -480,7 +480,8 @@ account (the same allowlist as other decisions) and in a loop-owned
 repository (`repos.json`): it posts a site- and finding-scoped
 `import-loop:rerouted` note there and the reroute notice on the original
 issue, once each, files nothing new, and the Cook works that issue. Otherwise
-it files as for a repository-only reroute. The design prompt asks the Cook to
+it files as for a repository-only reroute, unless the decision is served
+(below). The design prompt asks the Cook to
 search the target repository's open issues for the same cause, including
 issues other reroutes filed in the pass, and to name the match in its decision.
 Repository-only decision reroutes in one pass with the same target repository,
@@ -488,14 +489,34 @@ lane, evidence stage and cause (the decision's first sentence after the
 target, normalized; `rerouteCause`) file one issue; the other findings track
 it the same way. Measured reroutes keep one issue per finding.
 
+A decision that names an issue is served when that issue was closed as
+completed after the decision was written (`completedAfter` in `decide.mjs`):
+what blocked the finding is gone, so triage files nothing and cooks it at its
+owner issue again. Triage reads the named issue once per pass (`servedBy` in
+`triage-issues.mjs`) and `cookHistory` carries the answer as `rerouted.served`:
+
+- While the fix is merged but not in the inputs this pass measured
+  (`unreleasedFix`), the finding waits as `awaiting_release` on its owner issue.
+- Neither the Cook nor the design round that reported the decision counts
+  toward the Cook cap or the design rounds.
+- The next Cook's filtered comments show the decision, followed by a note that
+  the named issue is fixed and by which pull request. The fix is a new fact, so
+  a Cook that stopped with `no_change` is followed by a Cook, not a design round.
+- A served `Decision: check-right reroute <owner/repo#N>` returns the finding
+  to the owner issue in the tools record's scope.
+
+An issue closed as not planned, already closed when the decision was written,
+written by an untrusted account, or that cannot be read serves nothing, and
+neither does a decision naming only a repository: those file as above.
+
 The destination's issue record decides what triage does to the issue itself:
 
 | Destination issue | Record |
 | --- | --- |
-| Rerouted to another repository or a named issue | `reroute`: files it there for this site, or tracks the named issue or the issue this pass filed for the same cause |
+| Rerouted to another repository or a named issue, and not served | `reroute`: files it there for this site, or tracks the named issue or the issue this pass filed for the same cause |
 | None, or only closed hand-written issues whose merged fix the measured base contains (or that have none) | `file`: the new body links those closed issues as related |
 | Open, whoever wrote it | `track` |
-| Closed, a merged closing PR whose merge commit the pass's measured base for that PR's repository doesn't contain | `awaiting_release`: tracked, not reopened and not cooked; named in `triage.json` `awaiting_release`, the scoreboard line and the status page |
+| Closed, a merged closing PR whose merge commit the pass's measured base for that PR's repository doesn't contain; or a served reroute whose fix the bases don't contain | `awaiting_release`: tracked, not reopened and not cooked; named in `triage.json` `awaiting_release`, the scoreboard line and the status page |
 | Closed otherwise, and filed by the loop | `reopen` |
 
 A signature names a kind of finding, not one bug, so only the loop's own
@@ -574,7 +595,8 @@ same decisions, so triage records `idle: { heads: [{ pr, head }] }` in
 pass's `score` (its scoreboard line carries `idle: true`). The supervisor
 resumes it (see below).
 
-A new fact is trusted guidance posted after the stop, a changed
+A new fact is trusted guidance posted after the stop, the
+completion of the issue its reroute named, a changed
 measured owner, or a changed base SHA. A design round must narrow
 the problem, change the approach, reroute it, find the check wrong, or accept
 it; it isn't another

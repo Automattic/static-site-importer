@@ -7,7 +7,7 @@ import { publicId } from './public-text.mjs';
 import { findingFacts, keep, publicDecision, publish } from './finding-record.mjs';
 import { carriesScope, checkRight, checkWrong, gh, predicateEnv, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
-import { TOOLS_LANE } from './decide.mjs';
+import { completedAfter, TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
 
 const exec = promisify(execFile);
@@ -59,17 +59,31 @@ export const toolsChoices = (repos) => [
   `- **check-right**: on the current tools the check measures this finding correctly, so the occurrences are real import output and there is nothing left to change in the loop tools. Change nothing, and say which evidence shows the measurement is right (routes, widths, values). Begin your final summary with \`Decision: check-right\` on its own line, followed by the reason in one sentence: the loop returns the finding to the owner issue it was rerouted from, for this site, and Cooks it there. When the defect belongs to a different open issue, name it instead: \`Decision: check-right reroute <owner/repo#N>\` (or its URL; for example \`Decision: check-right reroute ${Object.values(repos).find((repo) => !/static-site-importer$/.test(repo.github))?.github ?? 'owner/repo'}#123\`), where the issue is in one of ${Object.values(repos).map((repo) => `\`${repo.github}\``).join(', ')}, and the loop tracks the finding there for this site.`,
 ];
 
-export function issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist = [], run = gh }) {
+export function issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist = [], unreleased = () => null, run = gh }) {
   const reducer = path.join(here, '..', 'reduce-finding.mjs');
-  // The issue a reroute decision names, when the loop may track there: open,
-  // written by a trusted account, in the loop-owned repository `name`.
-  function namedIssue(url, name) {
+  // The issue a reroute decision names, read once per pass: null when it cannot
+  // be read, a trusted account did not write it, or it is outside the
+  // loop-owned repositories.
+  const namedIssues = new Map();
+  function namedIssue(url) {
+    if (!namedIssues.has(url)) namedIssues.set(url, readNamed(url));
+    return namedIssues.get(url);
+  }
+  function readNamed(url) {
     const [, owner, repo, , number] = new URL(url).pathname.split('/');
-    if (!repos[name] || repos[name].github.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) return null;
+    if (repos[repo]?.github.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) return null;
     let issue;
-    try { issue = JSON.parse(run('issue', 'view', url, '--json', 'url,number,state,author,comments')); } catch { return null; }
-    if (String(issue.state).toLowerCase() !== 'open' || !trustedAuthor(issue, allowlist)) return null;
-    return { url: issue.url || url, number: issue.number ?? Number(number), comments: issue.comments || [] };
+    try { issue = JSON.parse(run('issue', 'view', url, '--json', 'url,number,state,stateReason,closedAt,author,comments,closedByPullRequestsReferences')); } catch { return null; }
+    if (!trustedAuthor(issue, allowlist)) return null;
+    return { ...issue, url: issue.url || url, number: issue.number ?? Number(number), comments: issue.comments || [] };
+  }
+  // The fact cookHistory asks for each decision naming an issue: how it was
+  // served, with the merged fix this pass's inputs still lack (`unreleased`,
+  // lib.mjs `unreleasedFix`), or null.
+  function servedBy(url, at) {
+    const issue = namedIssue(url);
+    if (!completedAfter(issue, at)) return null;
+    return { url: issue.url, at: issue.closedAt, fixes: (issue.closedByPullRequestsReferences || []).map((ref) => ref.url), unreleased: unreleased(issue) };
   }
   // Track the finding on an existing issue for this site: a scoped note there,
   // and the reroute notice on the original. Both are posted once.
@@ -97,14 +111,15 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
   // repository on this site: file it there, scoped to this site. A decision
   // naming an open, trusted issue in a loop-owned repository tracks it there
   // instead, and a repository-only decision giving the same cause as one this
-  // pass already filed tracks that issue.
+  // pass already filed tracks that issue. A decision whose named issue was
+  // completed since does not get here (decide.mjs).
   function reroute(finding, issue, { repo: name, note, measured = false, path: lane, issue: named }) {
     const decision = (measured ? note : note.slice(note.search(/Decision:/i))).slice(0, 4000);
     // `Decision: check-wrong`: the output is correct and the check mis-measures it.
     // `Decision: check-right`: a tools-lane Cook found the check right, so the output is wrong.
     const basis = measured ? 'the measured stylesheet provenance' : checkWrong(decision) ? 'a Cook that found the output correct and the check wrong' : checkRight(decision) ? 'a tools-lane Cook that found the check right on the current tools' : 'an attribution';
-    const existing = named && namedIssue(named, name);
-    if (existing) return trackOn(finding, issue, existing, { name, lane, basis, decision });
+    const existing = named && namedIssue(named);
+    if (existing && String(existing.state).toLowerCase() === 'open') return trackOn(finding, issue, existing, { name, lane, basis, decision });
     const cause = !measured && !named ? rerouteCause(note) : '';
     const key = cause && JSON.stringify([name, lane || null, finding.stage, cause]);
     if (key && filedReroutes.has(key)) return trackOn(finding, issue, filedReroutes.get(key), { name, lane, basis, decision });
@@ -365,5 +380,5 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  return { reroute, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute };
+  return { reroute, servedBy, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute };
 }
