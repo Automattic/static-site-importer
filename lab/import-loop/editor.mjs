@@ -18,7 +18,7 @@ import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled, showsEmptyCart, setCartViews, EMPTY_CART_VIEW } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -473,8 +473,16 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // default 30s locator wait timed out on a page that renders, and
           // reported a working canvas as a blocker (pass 8 of one site's chain).
           await loadFront(front, url);
-          const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
-          const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
+          const shown = front.locator('main, .wp-site-blocks').first();
+          const b = await shown.evaluate(sampleCanvas, null, { timeout: 120_000 });
+          const cartViews = await shown.evaluate(showsEmptyCart) ? await page.evaluate(setCartViews, { view: EMPTY_CART_VIEW }) : [];
+          let a;
+          try {
+            if (cartViews.length) await frame.locator(`[data-type="${EMPTY_CART_VIEW}"]`).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+            a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
+          } finally {
+            if (cartViews.length) await page.evaluate(setCartViews, { restore: cartViews });
+          }
           const missing = canvasParityMismatches(a, b);
           if (missing.length) throw new Error(canvasParityEvidence(a, b, missing));
         } finally { await front.close(); }
