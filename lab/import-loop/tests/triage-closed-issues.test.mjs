@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LOOP_DISCLOSURE, rerouteScope } from '../lib.mjs';
+import { LOOP_DISCLOSURE, loopCookNote, rerouteScope } from '../lib.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
@@ -58,7 +58,8 @@ case "$1 $2" in
   'api --hostname') echo loop-bot ;;
   'api repos/'*) echo ${release} ;;
   'search issues') cat '${hitsFile}' ;;
-  'issue view') echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
+  'issue view') echo "$3" >> '${root}/views'; if [ -f "${root}/view-$(basename "$3").json" ]; then cat "${root}/view-$(basename "$3").json"; exit; fi
+    echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
   'pr view') echo '{"comments":[],"url":"${fix}","state":"MERGED","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}' ;;
   'pr list') cat '${pullsFile}' ;;
   *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
@@ -158,4 +159,50 @@ test('unmeasured findings that recorded the same error share one Cook', async (t
       assert.deepEqual((items[n].shared || []).map((other) => other.signature), signatures.slice(1));
     }
   });
+});
+
+// SSI#4329: the named issue is fixed, so the finding's owner is cooked again.
+test('triage cooks the owner issue again once the issue its Cook named is fixed', async (t) => {
+  const { root, released, unreleased, triage } = triagePass(t);
+  const engine = 'blocks-engine';
+  const ownerIssue = `https://github.com/${repos[engine].github}/issues/7`;
+  const finding = {
+    signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
+    owner_repo: engine, severity: 'blocker', measured: true, occurrences: [{ evidence: {} }],
+  };
+  const run = 'wf-o-cook-i1-n0-a1';
+  const decision = `Decision: reroute ${repos[importer].github}#8 — it blocks every fix here.`;
+  const view = (number, data) => fs.writeFileSync(path.join(root, `view-${number}.json`), JSON.stringify(data));
+  view(7, { comments: [{ author: { login: 'loop-bot' }, createdAt: '2026-12-24T15:10:00Z', body: loopCookNote(run, decision, { site, instance: 'wf-o' }) }] });
+  const fix = `https://github.com/${repos[importer].github}/pull/90`;
+  const named = (stateReason) => view(8, { url: url(8), number: 8, state: 'CLOSED', stateReason, closedAt: '2026-12-24T15:24:24Z', author: { login: 'loop-bot' }, comments: [],
+    closedByPullRequestsReferences: [{ url: fix, repository: { name: importer } }] });
+  // The Cook that reported the decision changed nothing.
+  const scoreboard = path.join(root, 'bakery-scoreboard.jsonl');
+  fs.writeFileSync(scoreboard, `${JSON.stringify({ iteration: 1, at: '2026-12-24T15:11:00Z', cooks: [{ issue: ownerIssue, signature, run, terminal: 'no_change' }] })}\n`);
+  const pass = (merge) => {
+    fs.rmSync(path.join(root, 'views'), { force: true });
+    return triage([finding], { hits: [{ ...loop(7, 'open'), url: ownerIssue, repository: { name: engine } }], merge, options: ['--iteration', '2', '--scoreboard', scoreboard] });
+  };
+  const filed = (work) => fs.existsSync(path.join(work, signature, 'issue.md'));
+
+  named('COMPLETED');
+  const fixed = pass(released);
+  assert.equal(filed(fixed.work), false);
+  assert.deepEqual(fixed.decisions.map(({ type, record, issue_url }) => [type, record, issue_url]), [['cook', 'track', ownerIssue]]);
+  assert.deepEqual(fixed.cook_items.map((item) => [item.repo, item.task_url]), [[engine, ownerIssue]]);
+  const prompt = fs.readFileSync(fixed.cook_items[0].prompt.slice(1), 'utf8');
+  assert.ok(prompt.includes(decision) && prompt.includes(`${url(8)} is fixed (${fix})`), prompt);
+  assert.ok(prompt.indexOf(decision) < prompt.indexOf(`${url(8)} is fixed`));
+  assert.equal(fs.readFileSync(path.join(root, 'views'), 'utf8').split('\n').filter((viewed) => viewed === url(8)).length, 1);
+
+  const waiting = pass(unreleased);
+  assert.equal(filed(waiting.work), false);
+  assert.deepEqual(waiting.cook_items, []);
+  assert.deepEqual(waiting.decisions.map(({ type, record, issue_url, awaiting_release }) => [type, record, issue_url, awaiting_release.pr]), [['wait', 'awaiting_release', ownerIssue, fix]]);
+
+  named('NOT_PLANNED');
+  const refused = pass(released);
+  assert.equal(filed(refused.work), true);
+  assert.deepEqual(refused.decisions.map(({ record }) => record), ['reroute']);
 });

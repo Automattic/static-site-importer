@@ -7,13 +7,13 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { studioInstallCommand, useStudio, useWordPress } from './studio.mjs';
 import { measurementPending } from './acceptance.mjs';
-import { decide, destination, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
+import { decide, destination, pendingFix, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, improvedSignatures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
@@ -129,7 +129,7 @@ const linkedOf = (url) => {
   return linked.get(url);
 };
 
-const { reroute, reduceAndFile, acceptanceRepro, unresolvedRoute } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist });
+const { reroute, servedBy, reduceAndFile, acceptanceRepro, unresolvedRoute } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist, unreleased: unreleasedOf });
 
 const { stageTools, acceptanceGate, performanceGate } = cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer });
 
@@ -389,6 +389,7 @@ const actionEffects = {
   wait({ item }, action) {
     if (action.deferred) { item.deferred = true; deferred.push(item.issue_url); }
     if (action.uncooked) item.uncooked = action.reason;
+    if (action.awaiting_release) item.awaiting_release = action.awaiting_release;
     log(item.signature, action.reason);
   },
   confirm_existing() {}, // confirm_uncooked consumes the tracked record.
@@ -420,11 +421,15 @@ const archived = new Map([...(replay?.tracked || []), ...(replay?.untracked || [
 // its triage.json records; ancestry is checked in this pass's tools checkout.
 const passTools = passToolsCommit(runsRoot, { instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null, commit: toolsCommit });
 const fixInPass = (instance, commit) => { const base = passTools(instance); return base ? containsCommit(toolsBase, base, commit) : null; };
+const inOrder = (notes) => notes.toSorted((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
 const readHistory = (issue, prs) => {
   const visible = (comments) => replayBefore ? comments.filter((comment) => comment.createdAt < replayBefore) : comments;
   const comments = issue ? visible(commentsOf(issue.url)) : [];
   const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
-  return { issueComments: comments, comments: notes, history: cookHistory(notes, result.url, fixInPass) };
+  // A replay sees only what was completed before the pass it replays.
+  const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; });
+  const served = history.rerouted?.served;
+  return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
@@ -447,7 +452,7 @@ function prepare(finding) {
   const owned = { ...finding, owner_repo: route.repo, related };
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
-      : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? unreleased[route.issue?.url]) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
+      : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? pendingFix(route.issue, facts)) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
   return { finding, facts, owned, route, selected, initial, pullRequestsFor, record };
 }
 
@@ -459,6 +464,9 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
   const prs = pullRequestsFor(recordIssue);
   const pr = prs[0];
   const context = recordIssue === selected.issue ? initial : readHistory(recordIssue, prs);
+  // A served check-right goes back to the owner issue, whose Cook reads of the fix too.
+  const { checkRight, served } = initial.history.rerouted ?? {};
+  if (context !== initial && checkRight && served) context.comments = inOrder([...context.comments, servedNote(served)]);
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.

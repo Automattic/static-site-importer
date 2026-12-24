@@ -166,7 +166,8 @@ export function routeDocument(website, cell = '/') {
 // repository. Triage files
 // the finding in that repository with a reroute scope naming the site, and
 // that site's passes track the finding there from then on (ownIssue); every
-// other site keeps the original issue.
+// other site keeps the original issue. A decision naming an issue that was
+// completed after it is served: the finding stays with its owner (cookHistory).
 // Gate tools: lab/, tools/ and lib/ in the repository layout, plus the packages the
 // import-loop modules reach (through relative imports) and those packages'
 // own dependencies, so a check that adds an import runs on the runner too.
@@ -307,7 +308,9 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
 // the tools lane. A decision can name an existing issue instead
 // (`owner/repo#N`, or the issue's URL): `issue` carries its URL, and triage
 // tracks the finding there when that issue is open, trusted and in a
-// loop-owned repository (triage-issues.mjs `reroute`).
+// loop-owned repository (triage-issues.mjs `reroute`). Once that issue is
+// completed the decision is served, and the finding cooks at its owner again
+// (cookHistory `served`).
 //
 // `Decision: check-wrong` is a product Cook finding the import's output
 // correct and the check wrong: it reroutes to the tools lane like
@@ -460,6 +463,13 @@ export const toolsFixNotes = (issueUrl, pulls) => pulls
 export const toolsFixesSince = (issueUrls, pulls, since) => pulls
   .filter((pr) => Date.parse(pr.mergedAt) > since)
   .flatMap((pr) => issueUrls.filter((issue) => linksPull(pr, issue)).map((issue) => ({ pr: pr.url, issue })));
+// A served reroute as a history note (cookHistory `served`), so the next Cook
+// reads that the issue its predecessor waited for is fixed. It is a new fact
+// after a Cook that stopped (triage-history.mjs `stoppedCook`).
+export const servedNote = ({ url, at, fixes = [] }) => ({
+  author: { login: 'import-loop' }, createdAt: at,
+  body: `<!-- import-loop:reroute-served -->\n${url} is fixed${fixes.length ? ` (${fixes.join(', ')})` : ''}: it was completed after the decision that named it. This finding is cooked at its owner issue again, on inputs that contain the fix.`,
+});
 // The site a cap notice names as excepted (triage's `except` effect).
 const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
 // The workflow instance (pass) that posted a loop notice, so history can resolve
@@ -494,7 +504,13 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // answer. It is marked `ordinary` so decide.mjs can send one it cannot follow to
 // a design round, which then replaces it. Its accept decides nothing.
 // `reroutedFrom` lists the issues this site's finding was moved here from.
-export const cookHistory = (comments, site, contains = null) => {
+//
+// `servedBy(url, at)` answers whether the issue a decision names was completed
+// after the decision was written (triage-issues.mjs), as `{ url, at, fixes,
+// unreleased }` or null. Such a decision carries the answer as `rerouted.served`:
+// decide.mjs keeps the finding with its owner, and neither the Cook nor the
+// design round that reported it counts.
+export const cookHistory = (comments, site, contains = null, servedBy = () => null) => {
   const canonical = canonicalSiteUrl(site);
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [], reroutedFrom = [];
@@ -502,7 +518,11 @@ export const cookHistory = (comments, site, contains = null) => {
   const stale = (instance) => pending.length > 0 && pending.some((commit) => !instance || !contains || contains(instance, commit) !== true);
   // A decision from a pass with every pending fix consumes them.
   const decides = (instance) => { if (stale(instance)) return false; pending = []; return true; };
-  for (const [index, { body = '', via, commit }] of comments.entries()) {
+  const decision = (target, body, at) => {
+    const served = target.issue ? servedBy(target.issue, at) : null;
+    return { ...target, note: body, ...(served ? { served } : {}) };
+  };
+  for (const [index, { body = '', via, commit, createdAt }] of comments.entries()) {
     if (isCookNote(body)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
@@ -514,19 +534,26 @@ export const cookHistory = (comments, site, contains = null) => {
       if (answer) {
         // The issue's rework note already counted a rework's Cook.
         if (via) failed = Math.max(0, failed - 1);
-        if (ownNote && decides(noted.instance)) rerouted = { ...answer, note: body, ordinary: true };
+        if (ownNote && decides(noted.instance)) rerouted = { ...decision(answer, body, createdAt), ordinary: true };
+        continue;
+      }
+      const target = ownScope && (designs || scope.served) ? rerouteOf(body) : null;
+      const decided = target && decision(target, body, createdAt);
+      if (decided?.served) {
+        // The round's one count goes once, however many attempts reported it.
+        if (!scope.served) designs--;
+        scope.served = true; reopened = false; rerouted = decided;
         continue;
       }
       if (!via && (!designs || !scope || ownScope)) failed++;
       if (designs && ownScope) {
         reopened = false;
         if (/Decision:\W*accept/i.test(body)) accepted = true;
-        const target = rerouteOf(body);
-        if (target) rerouted = { ...target, note: body };
+        if (decided) rerouted = decided;
       }
       // A tools-lane Cook (no design round) that found the check right hands
       // the finding back to its owner lane (decide.mjs resolves the target).
-      else if (!scope && ownNote && checkRight(body)) rerouted = { ...rerouteOf(body), note: body };
+      else if (!scope && ownNote && checkRight(body)) rerouted = decision(rerouteOf(body), body, createdAt);
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
@@ -537,7 +564,7 @@ export const cookHistory = (comments, site, contains = null) => {
       const ownScope = sameSite(scope?.site, canonical);
       if (!scope || (ownScope && unrunDesign(comments, index, canonical))) continue;
       scopes.push(scope);
-      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; if (rerouted?.ordinary) rerouted = null; }
+      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; if (rerouted?.ordinary && !rerouted.served) rerouted = null; }
     }
     else if (body.startsWith(CAP_NOTICE)) { if (sameSite(capSite(body), canonical) && decides(instanceOf(body))) { accepted = true; reopened = false; } }
     else if (body.startsWith(REROUTE_NOTICE)) {
@@ -550,7 +577,7 @@ export const cookHistory = (comments, site, contains = null) => {
       // Guidance that names this site and decides a reroute is that decision.
       const target = rerouteOf(body);
       const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+|\bsite-[0-9a-f]{12}\b/gi);
-      if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = { ...target, note: body };
+      if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = decision(target, body, createdAt);
     }
   }
   return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
@@ -632,7 +659,7 @@ export function containsCommit(clone, base, commit) {
 // request, or every merge is contained (the reopen path applies).
 export function unreleasedFix(issue, bases, clones, { run = gh, contains = containsCommit } = {}) {
   if (issue?.state?.toLowerCase() !== 'closed') return null;
-  const { closedByPullRequestsReferences: refs = [] } = JSON.parse(run('issue', 'view', issue.url, '--json', 'closedByPullRequestsReferences'));
+  const { closedByPullRequestsReferences: refs = [] } = issue.closedByPullRequestsReferences ? issue : JSON.parse(run('issue', 'view', issue.url, '--json', 'closedByPullRequestsReferences'));
   for (const ref of refs) {
     const repo = ref.repository?.name;
     if (!bases[repo] || !clones[repo]) continue;
