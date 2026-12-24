@@ -356,8 +356,9 @@ class Static_Site_Importer_Form_Seeder {
 		foreach ( $state->controls as $control_index => $control ) {
 			if ( is_array( $control ) ) {
 				if ( Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
-					// The field-box shell carries the wrapping label's classes.
-					unset( $control['label_class'] );
+					// The field-box shell carries the wrapping label's classes. The
+					// producer's line marker addresses the caption the provider prints.
+					$control['label_class'] = implode( ' ', preg_grep( '/^blocks-engine-form-label-strut-[a-f0-9]{12}$/D', preg_split( '/\s+/', (string) ( $control['label_class'] ?? '' ) ) ) );
 				}
 				// A block marker creates a text boundary in the source. The
 				// provider nests the marker inline, so carry that boundary as
