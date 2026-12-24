@@ -102,12 +102,12 @@ const passRecord = () => ({
   job: { created_at_ms: T0, finished_at_ms: T0 + 1000 },
   steps: {
     tools: step(0), capture: step(10), import: step(100), import_failed: skipped, cook_import_failed: skipped, cook_note_import_failed: skipped, confirm_import_failed: skipped,
-    evaluate: step(200), bisect: step(300), triage: step(300),
+    evaluate: step(200), triage: step(300),
     cook: step(null, { items: [item(0, 400, 300), item(1, 400, 200)] }),
     confirm: step(null, { items: [item(0, 700, 50), item(1, 600, 350)] }),
     confirm_uncooked: step(400), cook_note: step(700), score: step(950),
   },
-  resources: { phases: [phase('tools', 10), phase('capture', 90), phase('import', 100), phase('evaluate', 100), phase('bisect', 5), phase('triage', 100), phase('confirm_uncooked', 60), phase('cook_note', 5), phase('cook', 500, 2), phase('confirm', 400, 2)] },
+  resources: { phases: [phase('tools', 10), phase('capture', 90), phase('import', 100), phase('evaluate', 100), phase('triage', 100), phase('confirm_uncooked', 60), phase('cook_note', 5), phase('cook', 500, 2), phase('confirm', 400, 2)] },
 });
 const pathOf = (timing) => timing.critical_path?.map((s) => [s.item == null ? s.step : `${s.step}#${s.item}`, s.ms]) ?? null;
 

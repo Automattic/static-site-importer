@@ -424,8 +424,8 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     assert.deepEqual(verdict.site, { pass: true, check: 'authoring_parity', measured: true });
     for (const probe of ['authoring', 'compare /@390 /@768 /@1440 /about/@390 /about/@768 /about/@1440', 'editor / /about/', 'theme', 'purchase', 'GET /']) assert.ok(everything.includes(probe), probe);
   });
-  // The scopes of the other callers: bisect names a finding and its check, an
-  // acceptance names cells only.
+  // The scopes of the other caller, acceptance: its own finding's names the
+  // finding and its check, the rest names cells only.
   await t.test('a scope that names a finding runs its check only and counts it as a full evaluation does', () => {
     const whole = full({ authoring: 'fails' }).findings.find((f) => f.check === 'authoring_parity');
     calls();

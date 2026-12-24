@@ -605,7 +605,7 @@ async function measureImport(args, getClient, freezeReference) {
   const matchesCell = (c, route, sourceRoute, width) => routeOf(c) == null || (c.source_route != null ? c.source_route === sourceRoute : (c.route === route || c.route === sourceRoute)) && (c.width == null || width == null || c.width === width);
   const scopedCell = (route, sourceRoute, width, finding) => !scope || scope.some((s) => (!finding || selects(s, [measurementOf(finding)])) && s.cells.some((c) => matchesCell(c, route, sourceRoute, width)));
   // Visual cells are scoped only by an exact route and width: the scoped
-  // compare (bisect-compare.mjs) scores exactly those, so a whole-route
+  // compare (scoped-compare.mjs) scores exactly those, so a whole-route
   // finding (no width) never puts unscored visual cells in scope. The whole
   // site runs the full compare.
   const scopedVisual = (route, width) => wholeSite(...VISUAL) || scope.some((s) => selects(s, VISUAL) && s.cells.some((c) => routeOf(c) === route && c.width != null && c.width === width));
