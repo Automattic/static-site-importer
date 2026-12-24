@@ -347,8 +347,12 @@ function gapEntries({ state, cells, checks = [] }) {
 }
 
 const GAP_LINES = 12, GAP_CELLS = 6, GAP_REASON = 240;
+// The cells name the page, so a page's URL is cut to its origin: one error on
+// many pages is one reason. An asset's URL says what failed, and stays.
+const withoutPages = (text) => text.replace(/(https?:\/\/[^\s"'<>/]+\/)([^\s"'<>]*)/g, (url, origin, page) =>
+  (/\.(?!html?$|php$)[a-z]\w*$/i.test(page.split(/[?#]/)[0]) ? url : `${origin}…`));
 const oneLine = (text) => {
-  const line = text.replace(/\u001b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').trim();
+  const line = withoutPages(text.replace(/\u001b\[[0-9;]*m/g, '')).replace(/\s+/g, ' ').trim();
   return line.length > GAP_REASON ? `${line.slice(0, GAP_REASON)}…` : line;
 };
 // The gate log's account of what acceptance could not measure. `sides`: each

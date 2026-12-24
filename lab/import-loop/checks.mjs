@@ -553,8 +553,7 @@ function readPrevious(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
 }
 
-// `serve`: start a site that does not answer (whileServed); 'required' also
-// refuses to measure one that still serves nothing; false leaves that to the caller.
+// `serve`: how the site is kept served (whileServed); false leaves that to the caller.
 export async function checkImport(args, { serve = true, clientEntry, freezeReference = false } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   const url = canonicalSiteUrl(args.url);
@@ -567,7 +566,7 @@ export async function checkImport(args, { serve = true, clientEntry, freezeRefer
     return clientEntry;
   };
   const measure = () => measureImport({ ...args, url }, getClient, freezeReference);
-  return serve ? whileServed(args, measure, { required: serve === 'required' }) : measure();
+  return serve ? whileServed(args, measure, serve) : measure();
 }
 
 async function measureImport(args, getClient, freezeReference) {
