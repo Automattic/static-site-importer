@@ -563,6 +563,15 @@ export const predicateEnv = (subject, cell, site) => ({
   // The loop's Studio (studio.sh), which finds its sites under any HOME.
   WP_CLI: args['wp-cli'] || process.env.WP_CLI || STUDIO_WP,
 });
+// The environment an acceptance repro (repro.json) is checked in, by triage
+// before it uses a page saved in an issue and by the gate (gates/accept.mjs).
+export function reproEnv({ subject, cell, target, captureContext }, site, capture) {
+  const env = predicateEnv(subject, cell, site);
+  delete env.PREDICATE_CAPTURE;
+  if (captureContext) env.PREDICATE_CAPTURE = path.resolve(capture);
+  if (target) env.PREDICATE_TARGET = JSON.stringify(target);
+  return env;
+}
 
 // A clone of `github` kept beside the passes (`runs`/clones), fetched by the
 // commits each check needs: a repository the loop measures without a caller's

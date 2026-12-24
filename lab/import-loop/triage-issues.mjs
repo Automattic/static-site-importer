@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { checkRight, checkWrong, gh, predicateEnv, relatedLines, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { checkRight, checkWrong, gh, predicateEnv, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
@@ -166,21 +166,34 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     return findingPages.get(key);
   }
   const siteFinding = (finding) => !repos[finding.owner_repo]?.predicate_root || !fs.existsSync(predicatePath(finding.check));
-  function acceptanceRepro(finding, body, reduced) {
+  // The reduced page the acceptance gate decides on, or null: a page read back
+  // from the issue must still reproduce, or no fix could pass the gate.
+  async function acceptanceRepro(finding, issueBody, reduced) {
     if (finding.measured === false || siteFinding(finding)) return null;
-    // Existing loop issues carry the reducer output in a literal Markdown fence.
-    const saved = body?.match(/^## Reduced page [^\n]*\n[\s\S]*?^(`{3,})\n([\s\S]*?)\n\1$/m);
+    // The page is the section's first fence, with or without an info string.
+    const body = issueBody?.replaceAll('\r\n', '\n');
+    const saved = body?.match(/^## Reduced page [^\n]*\n(?:(?!## |```)[^\n]*\n)*(`{3,})[^`\n]*\n([\s\S]*?)\n\1`*[ \t]*$/m);
     if (!reduced && !saved) return null;
     const current = finding.occurrences.find((o) => o.route) || finding.occurrences[0];
     const recipe = saved ? body.slice(saved.index + saved[0].length).split('<details>')[0] : '';
     const assignment = recipe.match(/^PREDICATE_TARGET='(.*)' \\/m)?.[1];
     const target = assignment ? JSON.parse(assignment.replaceAll("'\\''", "'")) : undefined;
-    const captureContext = /^PREDICATE_CAPTURE=/m.test(recipe);
+    const captureContext = /^ *PREDICATE_CAPTURE=/m.test(recipe);
     const dir = path.join(args.work, finding.signature, 'acceptance-repro');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'source.html'), reduced ? fs.readFileSync(reduced) : saved[2]);
+    const page = path.join(dir, 'source.html');
+    fs.writeFileSync(page, reduced ? fs.readFileSync(reduced) : saved[2]);
+    const context = { check: finding.check, subject: finding.subject, cell: current, target, captureContext };
+    if (!reduced) {
+      const exit = await probePage(predicatePath(finding.check), transformer, page, reproEnv(context, result.site, reimport.capture));
+      if (exit !== 0) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        log(finding.signature, `no acceptance repro: the reduced page saved in the issue does not reproduce (predicate exit ${exit})`);
+        return null;
+      }
+    }
     const repro = path.join(dir, 'repro.json');
-    fs.writeFileSync(repro, JSON.stringify({ check: finding.check, subject: finding.subject, cell: current, target, captureContext }));
+    fs.writeFileSync(repro, JSON.stringify(context));
     return repro;
   }
 
