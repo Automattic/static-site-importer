@@ -35,6 +35,9 @@
     "tools_ref": {
       "default": "origin/main"
     },
+    "definition": {
+      "default": ""
+    },
     "runs_max_age_days": {
       "default": "7"
     },
@@ -86,7 +89,8 @@
           "tools.sh",
           "{{inputs.tools_repo}}",
           "{{inputs.tools_ref}}",
-          "{{inputs.runs_dir}}"
+          "{{inputs.runs_dir}}",
+          "{{inputs.definition}}"
         ]
       }
     },

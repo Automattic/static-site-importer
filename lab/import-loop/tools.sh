@@ -5,10 +5,18 @@
 # <runs>/loops/<commit> that nothing changes afterwards, and dependencies are
 # installed once per lockfile. A commit is pinned once for every chain.
 #
-# Usage: tools.sh <checkout> <ref> <runs dir>   (ref: a branch such as origin/main, or a commit)
+# Usage: tools.sh <checkout> <ref> <runs dir> [<definition>]   (ref: a branch such as origin/main, or a commit)
 # Writes {"dir": "<pinned>/<loop dir>", "commit": "<sha>"}. The loop directory is
 # looked up in the pinned commit, so a running chain, whose own tools.sh is an
 # older pin, follows the loop when a commit moves it.
+#
+# <definition> is the chain's own definition file (run.sh). The pass runs what it
+# holds now, and Homeboy reads it again for the next pass. When loop.json on the
+# ref differs, this pass pins the newest commit on the ref that still has its
+# definition, and the file moves to the ref's loop.json for the next pass. A
+# change Homeboy would not admit in a running chain leaves the file as it is.
+# Either way the output adds "definition": {"commit": "<ref's sha>",
+# "next_pass": <whether the next pass runs it>, "reason": "..."}.
 #
 # Every loop site is a Studio site: the current Studio nightly CLI is
 # installed (studio-install.sh) once per build under
@@ -18,10 +26,61 @@
 set -euo pipefail
 # shellcheck source=lab/import-loop/git-network.sh
 . "$(dirname "$0")/git-network.sh"
-repo=$1; ref=$2; runs=$3
+repo=$1; ref=$2; runs=$3; definition=${4:-}
 mkdir -p "$runs/loops"
 git_network -C "$repo" fetch -q origin
 commit=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
+loop_dir() { git -C "$repo" ls-tree -r --name-only "$1" | sed -n 's#/tools\.sh$##p' | while read -r d; do git -C "$repo" cat-file -e "$1:$d/loop.json" 2> /dev/null && echo "$d"; done | head -n1; }
+# A commit's loop.json, and its parsed content in one comparable form.
+loop_json() { git -C "$repo" show "$1:$(loop_dir "$1")/loop.json"; }
+parsed() { loop_json "$1" 2> /dev/null | jq -ceS . 2> /dev/null; }
+# What in definition $2 ends a chain that runs $1 when Homeboy admits its next
+# pass: only a launch admits an environment, a program, a first Homeboy step or
+# a required input. Empty when nothing does.
+refusal() {
+  jq -nr --argjson own "$1" --argjson new "$2" '
+    def programs: [.steps[]?.exec.program // empty | select(startswith("/") | not)];
+    def homeboy: any(.steps[]?; .cook or .homeboy);
+    def required: [.inputs // {} | to_entries[] | select(.value.required and .value.default == null) | .key];
+    (($new | programs) - ($own | programs)) as $programs
+    | (($new | required) - ($own.inputs // {} | keys)) as $required
+    | if $new.env != $own.env then "another environment"
+      elif $programs != [] then "program \($programs | unique | join(", "))"
+      elif ($new | homeboy) and ($own | homeboy | not) then "Homeboy steps"
+      elif $required != [] then "required input \($required | join(", "))"
+      else "" end'
+}
+changed='' adopt=false reason=''
+# A ref that is a commit holds the tools itself.
+if [ -n "$definition" ] && [[ $commit != "$ref"* ]]; then
+  own=$(jq -ceS . "$definition")
+  new=$(parsed "$commit") || new=
+  if [ "$own" != "$new" ]; then
+    changed=$commit
+    if [ -z "$new" ]; then refused='no readable definition'; else refused=$(refusal "$own" "$new"); fi
+    # The newest commit with this definition is the parent of one that changed it.
+    while read -r change; do
+      if [ "$(parsed "$change^")" = "$own" ]; then commit=$(git -C "$repo" rev-parse "$change^"); break; fi
+    done < <(git -C "$repo" log --first-parent --format=%H "$changed" -- ':(top,glob)**/loop.json')
+    if [ "$commit" != "$changed" ]; then reason="loop.json changed on $ref: this pass keeps its definition and the newest tools that match it"
+    else reason="loop.json on $ref differs and no commit there has this pass's definition: this pass uses the ref's tools"; fi
+    if [ -z "$refused" ]; then adopt=true; reason+="; the next pass runs the new definition"
+    else reason+="; the new definition has $refused, which Homeboy does not admit in a running chain, so the next pass keeps this one until a new launch"; fi
+    echo "tools.sh: $reason" >&2
+  fi
+fi
+# Writes the step's output ($1: the pin). The definition file moves last, by
+# rename: a pin that fails is retried, and must still find the pass's own.
+finish() {
+  # Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
+  jq -n --argjson pin "$1" --arg commit "$changed" --argjson next_pass "$adopt" --arg reason "$reason" \
+    '$pin + if $commit == "" then {} else {definition: {commit: $commit, next_pass: $next_pass, reason: $reason}} end' |
+    if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi
+  if [ "$adopt" = true ]; then
+    loop_json "$changed" > "$definition.tmp.$$"
+    mv -f "$definition.tmp.$$" "$definition"
+  fi
+}
 pinned="$runs/loops/$commit"
 # Chains pin concurrently: each builds under its own name and the first to
 # finish renames it into place; the others discard theirs. rename(2) onto a
@@ -45,14 +104,17 @@ if [ ! -d "$pinned" ]; then
   ln -s "$deps/node_modules" "$tmp/node_modules"
   rename "$tmp" "$pinned" && git -C "$repo" worktree repair "$pinned" 2> /dev/null
 fi
-loop=$(git -C "$repo" ls-tree -r --name-only "$commit" | sed -n 's#/tools\.sh$##p' | while read -r d; do git -C "$repo" cat-file -e "$commit:$d/loop.json" 2> /dev/null && echo "$d"; done | head -n1)
+loop=$(loop_dir "$commit")
 [ -n "$loop" ] || { echo "tools.sh: no import loop (tools.sh with loop.json) in $commit" >&2; exit 1; }
 # Callers run an older tools.sh (a chain's previous pin, a cadence's checkout):
 # the pinned commit's own tools.sh finishes the pin, so what a commit adds to
-# its pin (its Studio CLI) is installed by the first caller that pins it.
-own="$pinned/$loop/tools.sh"
-if [ -z "${IMPORT_LOOP_TOOLS_PINNED:-}" ] && ! cmp -s "$0" "$own"; then
-  IMPORT_LOOP_TOOLS_PINNED=1 exec bash "$own" "$repo" "$commit" "$runs"
+# its pin (its Studio CLI) is installed by the first caller that pins it. It gets
+# the chosen commit and no definition, so it cannot choose another.
+own_tools="$pinned/$loop/tools.sh"
+if [ -z "${IMPORT_LOOP_TOOLS_PINNED:-}" ] && ! cmp -s "$0" "$own_tools"; then
+  pin=$(HOMEBOY_STEP_OUTPUT='' IMPORT_LOOP_TOOLS_PINNED=1 bash "$own_tools" "$repo" "$commit" "$runs")
+  finish "$pin"
+  exit
 fi
 # The pin's Studio CLI: the current Studio nightly when the pin is made, kept for
 # the pin's life. Shared per build, installed as dependencies are. A nightly that
@@ -84,6 +146,4 @@ find "$runs/loops" -mindepth 1 -maxdepth 1 -type d -name 'studio-*' -mtime +2 -p
   for link in "$runs/loops"/*/.studio-cli; do [ "$link" -ef "$stale" ] && continue 2; done
   rm -rf "$stale"
 done
-# Not `> /dev/stdout`: that cannot be opened when stdout is a socket.
-jq -n --arg dir "$pinned/$loop" --arg commit "$commit" '{dir:$dir, commit:$commit}' |
-  if [ -n "${HOMEBOY_STEP_OUTPUT:-}" ]; then cat > "$HOMEBOY_STEP_OUTPUT"; else cat; fi
+finish "$(jq -n --arg dir "$pinned/$loop" --arg commit "$commit" '{dir:$dir, commit:$commit}')"

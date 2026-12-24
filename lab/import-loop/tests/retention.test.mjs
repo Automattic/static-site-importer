@@ -99,6 +99,8 @@ test('the sweep age backstop removes stale entries and their Studio sites, never
   const protectedRoots = ['loops', 'corpus', 'clones'].map((root) => write(path.join(runs, root, 'x', 'file')));
   const board = write(path.join(runs, 'old-scoreboard.jsonl'), '{"iteration":1}\n');
   const status = write(path.join(runs, 'old-status.md'));
+  // A chain's definition: Homeboy reads it for a next pass however old it is.
+  const definition = write(path.join(runs, 'old-loop.json'), '{}');
   const live = site(path.join(runs, 'served-p1', 'site'));
   const dead = site(path.join(runs, 'dead-p1', 'site'));
   const deadHead = site(path.join(runs, 'dead-p1-confirm', 'abc', 'heads', 'be-1-site'));
@@ -119,7 +121,7 @@ test('the sweep age backstop removes stale entries and their Studio sites, never
   const { expired } = sweep(runs, 2, 7);
   assert.deepEqual(expired.sort(), ['corpus.pre-v100', 'dead-p1', 'dead-p1-confirm', 'old-p1-triage']);
   assert.deepEqual([stale, snapshot, dead, deadHead].map((p) => fs.existsSync(p)), [false, false, false, false]);
-  assert.deepEqual([fresh, touched, live, board, status, ...protectedRoots].map((p) => fs.existsSync(p)), Array(8).fill(true));
+  assert.deepEqual([fresh, touched, live, board, status, definition, ...protectedRoots].map((p) => fs.existsSync(p)), Array(9).fill(true));
   const deletes = studio.calls().filter((call) => call.startsWith('site delete')).sort();
   assert.deepEqual(deletes, [dead, deadHead, orphan].map((dir) => `site delete --path ${dir} --no-files`).sort());
 });
