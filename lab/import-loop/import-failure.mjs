@@ -264,13 +264,15 @@ async function route(args) {
   const { measuredBases } = await import('./bases.mjs');
   const { confirmTriage } = await import('./import-failed-cook.mjs');
   const { useStudio } = await import('./studio.mjs');
+  const { importedNames } = await import('./imported-names.mjs');
   const here = path.dirname(new URL(import.meta.url).pathname);
   const dryRun = process.argv.includes('--dry-run');
   const log = (...parts) => console.error('[import_failed]', ...parts);
   const failure = JSON.parse(fs.readFileSync(args.failure, 'utf8'));
   failure.url = canonicalSiteUrl(failure.url);
   const work = path.dirname(path.resolve(args.failure));
-  declareSite({ site: failure.url, runs: args.runs });
+  const names = importedNames({ capture: failure.inputs.capture.path });
+  declareSite({ site: failure.url, runs: args.runs, names });
   const slug = path.basename(work).replace(/-p\d+-import-failure$/, '');
   const clone = path.resolve(args['blocks-engine']);
   const good = resolveGood(lastImported(ledgerPath(args.runs, slug), failure.inputs), work, lib.gh);
@@ -313,7 +315,7 @@ async function route(args) {
     ? { decision: { type: 'wait', reason: 'awaiting release' }, cook_items: [], item: null, frozen: null }
     : await cookFailure({ args, lib, here, work, failure, signature, owner, issue: { url: issueUrl, number: Number(String(issueUrl).split('/').pop()) || null, state: 'open', repository: { name: repoOf } }, repos, allowlist, bases: known, cloneOf, dryRun, log, slug });
   const triagePath = path.join(work, 'triage.json');
-  fs.writeFileSync(triagePath, `${JSON.stringify(confirmTriage({ runs: path.resolve(args.runs), item: cook.item, frozen: cook.frozen ?? { url: failure.url, capture: failure.inputs.capture.path, ssi_zip: failure.inputs.importer.path, transformer: path.join(work, 'none'), inputs: failure.inputs }, bases: known, cookItems: cook.cook_items, studio: useStudio() }), null, 2)}\n`);
+  fs.writeFileSync(triagePath, `${JSON.stringify(confirmTriage({ runs: path.resolve(args.runs), names, item: cook.item, frozen: cook.frozen ?? { url: failure.url, capture: failure.inputs.capture.path, ssi_zip: failure.inputs.importer.path, transformer: path.join(work, 'none'), inputs: failure.inputs }, bases: known, cookItems: cook.cook_items, studio: useStudio() }), null, 2)}\n`);
   const record = { at: new Date().toISOString(), url: failure.url, signature, owner_repo: owner, subject: failure.subject, error_signature: failure.error_signature, issue_url: issueUrl, action, ...(pending && !pending.unknown ? { awaiting_release: pending } : {}), inputs: failure.inputs, bisect,
     cook: { decision: cook.decision, frozen: cook.frozen?.dir ?? null, reused: cook.frozen?.reused ?? false, cook_count: cook.cook_items.length } };
   fs.writeFileSync(path.join(work, 'import-failed.json'), `${JSON.stringify(record, null, 2)}\n`);

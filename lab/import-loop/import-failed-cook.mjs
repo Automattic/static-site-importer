@@ -170,9 +170,10 @@ export function planImportFailedCook({ signature, owner, subject, issue, repos, 
 
 // What confirm.mjs reads for a tracked import failure: one tracked item whose
 // fix is judged by re-importing the frozen inputs (`check: import_failed`).
-export function confirmTriage({ runs, item, frozen, bases, cookItems, studio }) {
+export function confirmTriage({ runs, names, item, frozen, bases, cookItems, studio }) {
   return {
     runs,
+    site_names: names,
     site: null,
     url: frozen.url,
     reimport: { capture: frozen.capture, ssi_zip: frozen.ssi_zip, studio, wordpress: wordpressVersion() },

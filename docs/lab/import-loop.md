@@ -926,13 +926,26 @@ site fails with `gh_site_undeclared`. The function replaces:
 
 - the site's URL and host, in any casing, with or without `www.`,
   percent-encoded or not, and a URL cut short inside the host;
-- the host's name label (`example-bakery` in `example-bakery.test`) as a whole
-  token, where no letter or digit touches it. A label under four letters or an
-  ordinary word (`art`, `menu`) is replaced only as a whole segment of a rooted
-  path (`/menu/`).
+- the site's names: the host's label (`example-bakery` in
+  `example-bakery.test`), the site title, the theme name and the theme slug.
 
-It does not recognise the name in another spelling, such as a page title's
-`Example Bakery`.
+`imported-names.mjs` reads the title from the capture (its documents and
+`capture-receipt.json`) and the theme's name and slug from the import receipt
+(`<site>/.studio-import/receipt.log`). Triage records them as `triage.json`
+`site_names` for the later steps. Without them only the host's label is known.
+
+A name is compared without case, accents or separators, so `.example-bakery-x1`,
+`Example%20Bakery` and `examplebakery` are one name:
+
+- A distinctive name of eight letters or more also matches inside a longer word,
+  and the whole word is replaced (`examplebakerycommunity99747`).
+- A shorter name, or a title made of ordinary words only ("Green Valley"), is
+  replaced as a whole token, where no letter or digit touches it.
+- A name under four letters or a single ordinary word (`art`, `menu`) is
+  replaced only as a whole segment of a rooted path (`/menu/`).
+- One word of a several-word title is replaced on its own when it has four
+  letters or more and is not in `ordinary-words.txt`: "Quillmere" of "Quillmere
+  Bakery", never "Bakery".
 
 Scope markers, notices and Cook notes match the site by its id, and by its URL
 in text posted earlier. Files in the runs directory keep the real URL, except
@@ -940,9 +953,11 @@ that the evidence table of a pass's `issue.md` already carries the id;
 `<file>.public` beside an issue body is the text that was sent.
 
 Cook prompts give the id and say not to name the site in code, tests, comments,
-commits or the pull request. Before landing, `confirm.mjs` rewrites the pull
+commits or the pull request, nor to keep generated class names, which carry the
+theme slug, in tests. Before landing, `confirm.mjs` rewrites the pull
 request's title and body through the same function. It refuses a head whose
-added lines or new file paths name the site, and lists each `file:line` in a
+added lines or new file paths name the site in any of these forms (a name made
+only of ordinary words is no ground to refuse), and lists each `file:line` in a
 comment that the next pass's triage reads to rework the head. A diff it cannot
 read leaves the head unconfirmed.
 

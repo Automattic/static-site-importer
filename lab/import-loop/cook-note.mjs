@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
+import { triageNames } from './imported-names.mjs';
 import { declareSite } from './public-text.mjs';
 import { cookNoteOf, gh as defaultGh, loopCookNote, trustedAccounts, trustedComment } from './lib.mjs';
 
@@ -70,7 +71,7 @@ if (isEntry(import.meta.url)) {
   const run = defaultHomeboy('runs', 'show', args.instance, '--format', 'json');
   if (!run) { console.error(`[cook-note] cannot read run ${args.instance}`); process.exit(1); }
   const step = args.step || 'cook';
-  declareSite({ site: triage.url, runs: triage.runs ?? path.dirname(path.dirname(path.resolve(args.triage))) });
+  declareSite({ site: triage.url, runs: triage.runs ?? path.dirname(path.dirname(path.resolve(args.triage))), names: triageNames(triage) });
   const results = postCookNotes(passCooks(run, triage, step), { scope: step === 'cook' ? { site: triage.url, instance: args.instance } : null });
   for (const r of results) console.error(`[cook-note] ${r.cook ?? '?'} on ${r.task_url ?? '?'}: ${r.result}${r.reason ? ` (${r.reason})` : ''}`);
   const text = `${JSON.stringify({ step, posted: results.filter((r) => r.result === 'posted').length, cooks: results })}\n`;

@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cookHistory, CAP_NOTICE, DESIGN_NOTICE, designScope, loopCookNote, ownIssue, REROUTE_NOTICE, rerouteScope, REWORK_NOTE } from '../lib.mjs';
 import { ghRunner } from '../gh.mjs';
+import { importedNames } from '../imported-names.mjs';
+import { importReceiptLog } from '../performance.mjs';
 import { declareSite, namesInDiff, namingRule, publicId, publicText, redact, siteId, siteSecret, SITE_SECRET } from '../public-text.mjs';
 import { issueEffects } from '../triage-issues.mjs';
 
@@ -39,8 +41,10 @@ test('redact names a private site by its id and leaves other text alone', () => 
       ['mail info@example-bakery.test, or //cdn.example-bakery.test:8080/a.png', `mail info@${id}, or //cdn.${id}/a.png`],
       ['`/captures/example-bakery/home` img.example-bakery-logo', `\`/captures/${id}/home\` img.${id}-logo`],
       ['evidence cut at https://example-bak', `evidence cut at ${id}`],
-      same('example-bakeryware, my-examplebakery and the bakery example'),
-      same('https://example.test/ and https://example-bakeryware.test/'),
+      // Without a recorded title the host's name still matches in any spelling, and takes the word around it.
+      ['.example-bakery-xkfsfx ssi-example-bakery "Example Bakery" /examplebakerycommunity99747/', `.${id}-xkfsfx ssi-${id} "${id}" /${id}/`],
+      same('the bakery example, and an example of a bakery'),
+      same('https://example.test/ and https://bakery.test/'),
       same(`already ${id}, https://github.com/${github}/issues/7`),
     ],
     // A short or ordinary label is the site's name only as a path segment.
@@ -64,6 +68,56 @@ test('redact names a private site by its id and leaves other text alone', () => 
   }
 });
 
+test('redact knows the site by its title and theme slug, in any spelling', () => {
+  const X = '<id>';
+  const same = (text) => [text, text];
+  const tables = [
+    { site: 'https://examplebakery.test/', names: ['Example Bakery'], cases: [
+      ['.example-bakery-xkfsfx > .wp-block-ssi-example-bakery', `.${X}-xkfsfx > .wp-block-ssi-${X}`],
+      ['example-bakery-group-attribute example_bakery EXAMPLE  BAKERY', `${X}-group-attribute ${X} ${X}`],
+      ['Example%20Bakery %252Fexample%2520bakery Ex\u00e1mple Bak&eacute;ry ex%C3%A1mple-bakery', `${X} %252F${X} ${X} ${X}`],
+      ['/examplebakerycommunity99747/ and wpExampleBakeryLogo', `/${X}/ and ${X}`],
+      ['the Example oven', `the ${X} oven`],
+      same('the bakery menu, a counterexample, examples'),
+    ] },
+    // A title that shares nothing with the host, with a tagline.
+    { site: 'https://qmb-online.test/', names: ['Café Quillmere', 'Café Quillmere | Fresh Bread', 'cafe-quillmere-fresh-bread'], cases: [
+      ['.cafe-quillmere-fresh-bread-a1b2 .cafe-quillmere-hero', `.${X}-a1b2 .${X}-hero`],
+      ['CAFÉ QUILLMERE, Quillmere and quillmereshop', `${X}, ${X} and ${X}`],
+      same('wp-block-cafe, a café with fresh bread'),
+    ] },
+    // Only ordinary words: the whole title as a token, never one word or a part of a longer one.
+    { site: 'https://qmb-online.test/', names: ['Green Valley'], cases: [
+      ['.green-valley-hero "Green Valley"', `.${X}-hero "${X}"`],
+      same('green or valley, evergreen valleys, greenvalleys'),
+    ] },
+    // Under eight letters: whole tokens only.
+    { site: 'https://acme.test/', names: ['Acme Ltd'], cases: [['acme-logo ACME .acme_x', `${X}-logo ${X} .${X}_x`], same('acmeware pacme')] },
+    // What names no site.
+    { site: 'https://qmb-online.test/', names: ['Home'], cases: [same('/home/ Home')] },
+  ];
+  for (const { site: url, names, cases } of tables) for (const [text, expected] of cases) {
+    const posted = expected.replaceAll(X, siteId(url, secret));
+    assert.equal(redact(text, { site: url, names, secret }), posted);
+    assert.equal(redact(posted, { site: url, names, secret }), posted, 'an id is stable');
+  }
+  // A selector rewritten in a predicate matches the page rewritten with it.
+  const options = { site: 'https://qmb-online.test/', names: ['Café Quillmere'], secret };
+  const [, selector] = redact('const s = ".cafe-quillmere-xk";', options).match(/"\.(.*)"/);
+  assert.ok(redact('<div class="cafe-quillmere-xk">', options).includes(`class="${selector}"`));
+});
+
+test('the names come from the capture and the import receipt', (t) => {
+  const root = tmp(t), capture = path.join(root, 'capture'), imported = path.join(root, 'site');
+  assert.deepEqual(importedNames({ capture, site: imported }), []);
+  fs.mkdirSync(path.join(capture, 'website'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'website', 'index.html'), '<title>Bread | Quillmere</title><meta property="og:site_name" content="Quillmere Bakery">');
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ title: 'Bread | Quillmere', entrypoint: 'website/index.html', websiteRoot: 'website' }));
+  fs.mkdirSync(path.dirname(importReceiptLog(imported)), { recursive: true });
+  fs.writeFileSync(importReceiptLog(imported), `${JSON.stringify({ schema: 'static-site-importer/import-cli-receipt/v1', status: 'completed', response: { success: true, result: { theme_name: 'Bread | Quillmere', theme_slug: 'bread-quillmere-2' } } })}\n`);
+  assert.deepEqual(importedNames({ capture, site: imported }), ['Quillmere Bakery', 'Bread | Quillmere', 'bread-quillmere']);
+});
+
 test('the secret is created once, readable by its owner only', (t) => {
   const runs = tmp(t);
   const first = siteSecret(runs);
@@ -76,6 +130,10 @@ test('a diff names the site by file and line, in added lines only', () => {
   const diff = ['diff --git a/a.php b/a.php', '--- a/a.php', '+++ b/a.php', '@@ -3,3 +3,4 @@', ' keep', '-// example-bakery.test', '+// fixed', '+// from example-bakery.test', ' example-bakery',
     'diff --git a/x b/fixtures/example-bakery.html', 'new file mode 100644', '--- /dev/null', '+++ b/fixtures/example-bakery.html', '@@ -0,0 +1 @@', '+<p>menu</p>', ''].join('\n');
   assert.deepEqual(namesInDiff(diff, { site, secret }), [{ file: 'a.php', line: 5 }, { file: 'fixtures/example-bakery.html', line: null }]);
+  const added = (text, names) => namesInDiff(`--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+${text}\n`, { site: 'https://qmb-online.test/', names, secret }).length;
+  for (const text of ['.cafe-quillmere-xk {}', '// Quillmere', 'quillmereshop99']) assert.equal(added(text, ['Café Quillmere']), 1, text);
+  assert.equal(added('.wp-block-cafe {}', ['Café Quillmere']), 0);
+  assert.equal(added('a green valley', ['Green Valley']), 0, 'ordinary words are no ground to refuse');
   assert.deepEqual(namesInDiff('--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+get("/art/")\n', { site: 'https://art.test/', secret }), [], 'a word is no ground to refuse');
 });
 
@@ -130,6 +188,7 @@ test('every gh write carries the id: issue, reroute, status and pull request tex
   }
   assert.match(fs.readFileSync(path.join(root, finding.signature, 'issue.md'), 'utf8'), NAME, 'the local file keeps the URL');
   assert.match(namingRule().join(), new RegExp(publicId()));
+  assert.match(namingRule().join(), /generated class names.*invented/);
 });
 
 // The real CLIs, with stand-ins for GitHub and Homeboy only.
@@ -149,7 +208,7 @@ function commands(t, { summary = '', title = '', diff = '' } = {}) {
   const work = path.join(root, 'demo-p1-triage');
   fs.mkdirSync(work);
   const triage = path.join(work, 'triage.json');
-  fs.writeFileSync(triage, JSON.stringify({ url: site, runs: root, cook_items: [{ task_url: issue }], reimport: { capture: root },
+  fs.writeFileSync(triage, JSON.stringify({ url: site, site_names: ['Quillmere Ovens'], runs: root, cook_items: [{ task_url: issue }], reimport: { capture: root },
     tracked: [{ signature: 'x', issue_url: issue, repo: 'static-site-importer', lane: 'tools', tools_check: { head: sha, verdict: { pass: true } } }] }));
   const output = path.join(root, 'step.json');
   const run = (script, ...argv) => {
@@ -160,9 +219,9 @@ function commands(t, { summary = '', title = '', diff = '' } = {}) {
 }
 
 test('a Cook note is posted without the site', (t) => {
-  const { calls, id: posted } = commands(t, { summary: 'Decision: accept\nWWW.EXAMPLE-BAKERY.TEST/menu shows example-bakery twice' }).run('cook-note.mjs', '--instance', 'wf-1');
+  const { calls, id: posted } = commands(t, { summary: 'Decision: accept\nWWW.EXAMPLE-BAKERY.TEST/menu shows .quillmere-ovens-x1 twice' }).run('cook-note.mjs', '--instance', 'wf-1');
   const [body] = calls.filter((a) => a[1] === 'comment').map((a) => a.at(-1));
-  assert.equal(body, `<!-- import-loop:cook-note cook-1 {"site":"${posted}","instance":"wf-1"} -->\nDecision: accept\n${posted}/menu shows ${posted} twice`);
+  assert.equal(body, `<!-- import-loop:cook-note cook-1 {"site":"${posted}","instance":"wf-1"} -->\nDecision: accept\n${posted}/menu shows .${posted}-x1 twice`);
 });
 
 test('confirm rewrites the pull request before it is ready, and refuses a diff that names the site', (t) => {

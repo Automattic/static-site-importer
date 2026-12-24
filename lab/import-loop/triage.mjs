@@ -23,6 +23,7 @@ import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
+import { importedNames } from './imported-names.mjs';
 import { declareSite, namingRule } from './public-text.mjs';
 import { corpusRefutation, namesRefutation } from './corpus-check.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
@@ -73,7 +74,8 @@ const compareClient = JSON.parse(fs.readFileSync(path.join(here, 'compare-client
 const bases = replay?.bases ?? measuredBases(trunk, reimport, repos, compareClient);
 const runsRoot = path.resolve(process.env.LOOP_RUNS_DIR || path.dirname(args.scoreboard || args['replay-triage']?.replace(/-p\d+-triage\/triage\.json$/, '-scoreboard.jsonl') || args.work));
 // Every GitHub write names the site as this allows (public-text.mjs).
-declareSite({ site: result.url, runs: runsRoot });
+const siteNames = replay?.site_names ?? importedNames({ capture: reimport.capture, site: result.site });
+declareSite({ site: result.url, runs: runsRoot, names: siteNames });
 const cloneRoot = replay ? runsRoot : path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
 const clones = replay ? {} : { 'blocks-engine': args['blocks-engine'], 'static-site-importer': repoClone(repos['static-site-importer'].github, cloneRoot), [compareClient.owner_repo]: repoClone(repos[compareClient.owner_repo].github, cloneRoot) };
 // Reduction, predicates and non-engine candidates all use the same frozen
@@ -577,6 +579,7 @@ if (idle) log(`idle: nothing to Cook, judge or land; the chain stops until a tra
 const output = {
   iteration: Number(args.iteration),
   site: result.site,
+  site_names: siteNames,
   runs: runsRoot,
   reimport,
   routes: result.routes,

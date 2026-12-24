@@ -35,33 +35,91 @@ const named = (url) => { const site = canonicalSiteUrl(url); return site && new 
 
 export const siteId = (url, secret) => `site-${createHmac('sha256', secret).update(canonicalSiteUrl(url)).digest('hex').slice(0, 12)}`;
 
-// --- The name label -----------------------------------------------------------
+// --- The site's names ---------------------------------------------------------
 
 // Host labels that name a purpose, a registry's second level or a platform.
 const GENERIC = new Set(`www m en app web shop store blog my dev staging preview co com org net gov edu ac
   wixsite squarespace myshopify wordpress wpcomstaging webflow weebly godaddysites blogspot github gitlab netlify vercel pages lovable bolt base44
   replit framer carrd odoo jimdosite strikingly bigcartel tumblr`.split(/\s+/));
-// Ordinary words: those of site pages and code, and those of the loop's own
-// markers and prose, which its readers parse.
-const ORDINARY = new Set(`about accept acceptance agency agent apartment approach architect architecture article artist author automattic bakery beauty
-  block blocker blocks body book books boxes brand business button cafe canvas capture care cell cells check checks choir church class classic clinic coffee
-  color column commerce company compose construction consulting contact content cook corpus creative data decision dental design designer desktop detail
-  digital doctor document editor education element engine error event events evidence exception failure fashion file finding fitness flower flowers food
-  footer form frame from function gallery garden global grid group guidance head header health heading height home homeboy hotel html image images import
-  imported importer index instance interior invalid issue journal kitchen landing layout learning lesson liberation library link links list lodge loop
-  magazine main market markup massage media menu mobile modern music navigation news null number object office online page painting parity partner pass
-  path pattern photo photography photos plugin portfolio post posts poster predicate product production products profile project projects property
-  reduced refuted regressed reproduce reroute rerouted restaurant return review route salon school script section service services signature simple site
-  sites size slider source space sport sports state static status stream string studio style styles subject success summary table tabs template test text
-  theme title tools training transformer travel true trunk value video viewport visual website wedding weight widget width wood world wrapper yoga`.split(/\s+/));
+// Titles that name no site, among them the names the importer falls back to.
+const UNNAMED = new Set('home homepage frontpage welcome index untitled default main site mysite website importedsite generatedwordpresswebsite'.split(' '));
+const ORDINARY = new Set(fs.readFileSync(new URL('./ordinary-words.txt', import.meta.url), 'utf8').replace(/^#.*$/gm, '').split(/\s+/));
+// An ordinary word, also inflected (`bakeries`, `cooking`), or a number.
+const ordinary = (word) => /^\d*$/.test(word) || ORDINARY.has(word)
+  || [[/ies$/, 'y'], [/e?s$/, ''], [/s$/, ''], [/(?:ed|ing|ly)$/, ''], [/(?:ed|ing)$/, 'e']].some(([end, stem]) => end.test(word) && ORDINARY.has(word.replace(end, stem)));
 
+// Letters no Unicode decomposition reduces to a base letter.
+const LIGATURES = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i' };
+// Lower case, without accents.
+const fold = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[ßæœøłđı]/g, (letter) => LIGATURES[letter]);
+const words = (text) => fold(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/g, '')).filter(Boolean);
+const compactOf = (text) => fold(text).replace(/[^\p{L}\p{N}]/gu, '');
 const hostLabels = (host) => (/^[\d.]+$|:|^localhost$/.test(host) ? []
   : host.replace(/\.[^.]*$/, '').split('.').filter((label) => label && !GENERIC.has(label)));
-const segmentOnly = (label) => label.length < 4 || ORDINARY.has(label);
+
+// The names a site goes by, and how each is matched. `names` are those the
+// import itself uses (imported-names.mjs): the site title, first, then the
+// capture's title, the theme name and the theme slug, which the generated class
+// names carry. Without them only the host's label is known.
+//
+// A name is compared without case, accents or separators, so `examplebakery`,
+// `example-bakery`, `Example%20Bakery` and `Éxample Bakery` are one name:
+// - a distinctive name (eight letters or more, and not made of ordinary words
+//   alone unless it is the host's label) matches wherever it is written, also
+//   inside a longer word, and the whole word around it goes with it:
+//   `examplebakerycommunity99747` leaves nothing of the name;
+// - a shorter name, or a title made of ordinary words, only as a whole token: no
+//   letter or digit touches it. `acme-logo.png` loses the name, `acmeware` stays;
+// - a name under four letters or a single ordinary word (`art`, `menu`) only as
+//   a whole segment of a rooted path (`/menu/`): elsewhere it is just that word.
+//
+// One word of a several-word title is a name on its own only when it has four
+// letters or more and is not an ordinary word (ordinary-words.txt): "Quillmere
+// Bakery" is also named by "Quillmere", never by "Bakery". A title that carries
+// a tagline ("Quillmere Bakery | Bread in Oakham") gives the words of the part
+// that is the site title or holds the host's label; only when no part does, of
+// every part.
+//
+// `certain` marks what a check may refuse text for instead of rewriting it: not
+// a name that may be just ordinary words.
+function siteNames(url, names) {
+  const found = new Map();
+  const add = (parts, host = false) => {
+    const pieces = parts.flatMap((part) => part.split(/['’]/)).filter(Boolean), compact = pieces.join('');
+    if (!host && (UNNAMED.has(compact) || GENERIC.has(compact) || /^\d*$/.test(compact))) return;
+    const single = compact.length < 4 || ordinary(compact);
+    const certain = !single && (host || !parts.every((part) => ordinary(part.replace(/['’]/g, ''))));
+    // Chinese, Japanese and Thai write no space between words.
+    const unspaced = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Thai}]/u.test(compact);
+    const rule = unspaced && compact.length > 2 ? 'unspaced' : single ? 'segment' : certain && compact.length >= 8 ? 'inside' : 'token';
+    const known = found.get(compact) ?? { compact, breaks: new Set(), certain: false, rule };
+    pieces.reduce((at, piece) => { if (at) known.breaks.add(at); return at + piece.length; }, 0);
+    if (certain && !known.certain) Object.assign(known, { certain, rule });
+    found.set(compact, known);
+  };
+  const host = bareHost(url), labels = [...new Set([host, domainToUnicode(host) || host])].flatMap(hostLabels);
+  // On a demo's host the labels are the demo's.
+  if (!DEMO_HOSTS.has(host)) for (const label of labels) add(words(label), true);
+  const titles = names.map((name) => ({ name, parts: name.split(/\s+[-–—|·•:]\s+|:\s+|\s+\|\s*/u).filter((part) => compactOf(part)) })).filter(({ parts }) => parts.length);
+  const isSite = (part) => {
+    const compact = compactOf(part);
+    return labels.map(compactOf).some((label) => label.length > 3 && (compact.includes(label) || (compact.length > 3 && label.includes(compact))
+      || words(part).some((word) => word.length > 3 && !ordinary(word) && label.includes(word))));
+  };
+  const parts = titles.flatMap((title) => title.parts);
+  const own = [...(titles[0]?.parts.length === 1 ? titles[0].parts : []), ...parts.filter(isSite)];
+  for (const { name } of titles) add(words(name));
+  for (const part of parts) if (own.includes(part) || !words(part).every(ordinary)) add(words(part));
+  for (const part of own.length ? own : parts) {
+    if (!/\s/.test(part.trim())) continue;
+    for (const word of words(part)) if (word.length > 3 && !ordinary(word.replace(/['’]/g, ''))) add([word]);
+  }
+  return [...found.values()].filter(({ compact }) => compact).sort((x, y) => y.compact.length - x.compact.length);
+}
 
 // --- Matching -----------------------------------------------------------------
 
-const literal = (char) => char.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+const literal = (char) => char.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 // A character as written, percent-encoded (once or more), or as JSON's `\/`.
 const spelledChar = (char) => (/[\x00-\x7f]/.test(char)
   ? `(?:${char === '/' ? '\\\\?\\/' : literal(char)}|%(?:25)*${char.charCodeAt(0).toString(16).padStart(2, '0')})`
@@ -74,22 +132,104 @@ const END = '(?![A-Za-z0-9])';
 const SCHEME = `(?:http(?:s|%73)?${spelled(':')})?${spelled('//')}`;
 
 // Never rewritten by a name label: GitHub references, the loop's markers with
-// their keys and signatures, which its readers parse, and ids already in place.
-const KEPT = ['https?:\\/\\/github\\.com\\/[\\w.-]+\\/[\\w.-]+', '[\\w.-]+\\/[\\w.-]+#\\d+', '<!-- (?:import-loop|homeboy):[\\w-]+',
+// their keys and signatures, which its readers parse, demo URLs and ids already
+// in place.
+const KEPT = [`https?:\\/\\/(?:${[...DEMO_HOSTS].map(literal).join('|')})(?![\\w.-])[^\\s"'<>\`]*`, 'https?:\\/\\/github\\.com\\/[\\w.-]+\\/[\\w.-]+', '[\\w.-]+\\/[\\w.-]+#\\d+', '<!-- (?:import-loop|homeboy):[\\w-]+',
   '"(?:site|from|signature|path|instance|head|regressed|lines|cells)":', 'Loop signature: `[0-9a-f]+`', 'site-[0-9a-f]{12}(?![0-9a-f])'].join('|');
 
-// The name label rule. A bare label is replaced only where it stands as a whole:
-// - as a whole token: no letter or digit touches it. `example-bakery-logo.png`
-//   loses the name; `example-bakeryware` is another word and stays;
-// - a label under four letters or an ordinary word (`art`, `menu`) only as a
-//   whole segment of a rooted path (`/menu/`): elsewhere it is just that word.
-const labelMatch = (label) => new RegExp(`${KEPT}|(${segmentOnly(label)
-  ? `(?<=(?:^|[\\s"'\`(=|])(?:\\/[^\\s"'\`<>/]+)*\\/)${spelled(label)}(?=[/?#"'\`\\s),|]|$)`
-  : `${START}${spelled(label)}${END}`})`, 'gi');
+// Each base letter's accented forms.
+const ACCENTED = {};
+for (const [from, to] of [[0xc0, 0x24f], [0x1e00, 0x1eff]]) for (let code = from; code <= to; code++) {
+  const char = String.fromCharCode(code), base = fold(char);
+  if (/^[a-z]$/.test(base)) (ACCENTED[base] ??= []).push(char);
+}
+// A character percent-encoded (once or more) or as JSON's `\u00e9`.
+const escaped = (char) => `${encodeURIComponent(char).replaceAll('%', '%(?:25)*')}|\\\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`;
+// A letter of a name in any spelling: plain, accented, or its accented forms
+// escaped (those of Latin-1 and Latin Extended-A) or as an HTML entity.
+const letterOf = (letter) => {
+  const accented = ACCENTED[letter] ?? [], common = accented.filter((char) => char < '\u0180');
+  if (/^[0-9]$/.test(letter)) return letter;
+  if (!/^[a-z]$/.test(letter)) return `(?:${letter}\\p{M}?|${escaped(letter)})`;
+  if (!common.length) return `[${letter}${accented.join('')}]\\p{M}?`;
+  return `(?:[${letter}${accented.join('')}]\\p{M}?|(?=[%\\\\])(?:${common.map(escaped).join('|')})|&${letter}(?:acute|grave|circ|uml|tilde|cedil|ring|slash|caron);)`;
+};
+const GAP = '(?:[-_+\\s–—]|%(?:25)*(?:20|2D|5F)|%(?:25)*C2%(?:25)*A0|&nbsp;|\\\\u00a0)';
+// Between two words of a name: also its punctuation, plain or escaped.
+const BREAK = `(?:${GAP}|[&'’|·•:,.]|%(?:25)*(?:26|27)|&(?:amp|apos|rsquo|#0?3[89]|#x27|#8217);|\\\\u(?:002[67]|201[349])){0,4}`;
+const DOUBLE = { ss: 'ßẞ', ae: 'æÆ', oe: 'œŒ' };
+// `gap` is what may stand between two letters of one word.
+function spelledName(name, breaks, gap) {
+  const letters = [...name], before = (n) => (n === 0 ? '' : breaks.has(n) ? BREAK : gap);
+  let out = '';
+  for (let n = 0; n < letters.length; n++) {
+    const ligature = !breaks.has(n + 1) && DOUBLE[letters[n] + letters[n + 1]];
+    out += before(n) + (ligature ? `(?:[${ligature}]|${letterOf(letters[n])}${gap}${letterOf(letters[++n])})` : letterOf(letters[n]));
+  }
+  return out;
+}
+
+const WORD = '[\\p{L}\\p{N}\\p{M}]';
+const WORD_START = `(?:(?<!${WORD})|(?<=%[0-9A-F]{2}|\\\\[nrtbf]|\\\\u[0-9A-F]{4}))`;
+function nameMatch({ compact, breaks, rule }) {
+  const name = spelledName(compact, breaks, '');
+  if (rule === 'unspaced') return name;
+  if (rule === 'segment') return `(?<=(?:^|[\\s"'\`(=|])(?:\\/[^\\s"'\`<>/]+)*\\/)${name}(?=[/?#"'\`\\s),|]|$)`;
+  if (rule === 'token') return `${WORD_START}${name}(?!${WORD})`;
+  // Split at any letter, for a host's label does not say where its words end:
+  // only from a word's start, or the end of one word and the next would do.
+  return `${name}|${WORD_START}${spelledName(compact, breaks, `${GAP}?`)}`;
+}
+
+// Where the whole word around text[from, to) starts and ends. An escape before
+// it (`%2F`, `\n`, `\u003c`) ends in a letter or digit but is no part of it.
+function wholeWord(text, from, to) {
+  const before = text.slice(Math.max(0, from - 200), from);
+  const run = before.match(/[\p{L}\p{N}\p{M}]+$/u)?.[0] ?? '';
+  const mark = before.at(-run.length - 1);
+  const escape = !run ? '' : mark === '%' ? run.match(/^(?:25)*[0-9a-f]{2}/i)?.[0] ?? '' : mark === '\\' ? run.match(/^(?:u[0-9a-f]{4}|[nrtbf])/i)?.[0] ?? '' : '';
+  const after = /[\p{L}\p{N}\p{M}]*/uy;
+  after.lastIndex = to;
+  return [from - run.length + escape.length, to + after.exec(text)[0].length];
+}
+
+function replaceNames(text, { rules, any, match }, id) {
+  if (!match) return text;
+  let out = '', done = 0;
+  // Few lines hold a name: one cheap search finds them, and only they are read
+  // by the full rules.
+  any.lastIndex = 0;
+  for (let hit; (hit = any.exec(text));) {
+    const start = Math.max(done, text.lastIndexOf('\n', hit.index) + 1), last = text.indexOf('\n', any.lastIndex);
+    const stop = last < 0 ? text.length : last;
+    out += text.slice(done, start) + replaceInLines(text.slice(start, stop), rules, match, id);
+    done = any.lastIndex = stop;
+  }
+  return out + text.slice(done);
+}
+function replaceInLines(text, rules, match, id) {
+  let out = '', done = 0;
+  match.lastIndex = 0;
+  for (let found; (found = match.exec(text));) {
+    const n = found.findIndex((group, index) => index > 0 && group !== undefined);
+    if (n < 0) continue;
+    const end = found.index + found[0].length;
+    const [from, to] = rules[n - 1] === 'inside' ? wholeWord(text, found.index, end) : [found.index, end];
+    out += text.slice(done, Math.max(done, from)) + id;
+    done = match.lastIndex = to;
+  }
+  return out + text.slice(done);
+}
+const nameRules = (names) => ({
+  rules: names.map(({ rule }) => rule),
+  any: names.length ? new RegExp(names.map((name) => spelledName(name.compact, name.breaks, name.rule === 'inside' ? `${GAP}?` : '')).join('|'), 'giu') : null,
+  match: names.length ? new RegExp(`${KEPT}|${names.map((name) => `(${nameMatch(name)})`).join('|')}`, 'giu') : null,
+});
 
 const compiled = new Map();
-function patterns(url) {
-  if (compiled.has(url)) return compiled.get(url);
+function patterns(url, names) {
+  const key = JSON.stringify([url, names]);
+  if (compiled.has(key)) return compiled.get(key);
   const host = bareHost(url), hosts = [...new Set([host, domainToUnicode(host) || host])];
   const www = `(?:${spelled('www.')})?`;
   const origin = `${START}(?:${SCHEME})?${www}(?:${hosts.map(spelled).join('|')})${END}(?:(?::|%(?:25)*3a)\\d+)?`;
@@ -98,27 +238,29 @@ function patterns(url) {
   const own = sitePath(url), shared = DEMO_HOSTS.has(host);
   // A URL cut short inside the host (evidence is length-limited).
   const cut = [...host].slice(4, -1).reduceRight((rest, char) => `(?:${spelledChar(char)}${rest})?`, '');
+  const known = siteNames(url, names);
   const result = {
     // On a demo's host only the site's whole URL names it.
     full: own ? new RegExp(`${origin}${spelled(own)}(?![\\w-])${slash}`, 'gi') : shared ? new RegExp(`${origin}(?!\\/?[\\w%~?-])${slash}`, 'gi') : null,
     host: shared ? [] : [new RegExp(`${origin}${slash}`, 'gi'), new RegExp(`${START}${SCHEME}${www}${spelled(host.slice(0, 4))}${cut}(?![\\w.%-])`, 'gi')],
-    labels: shared ? [] : [...new Set(hosts.flatMap(hostLabels))].map((label) => ({ certain: !segmentOnly(label), match: labelMatch(label) })),
+    names: nameRules(known),
+    certain: nameRules(known.filter((name) => name.certain)),
   };
-  compiled.set(url, result);
+  compiled.set(key, result);
   return result;
 }
 
-// `text` with `site` (a URL) named by its id, or unchanged for a public demo.
-// `certain` leaves out labels that may be just a word, for a check that refuses
-// text instead of rewriting it.
-export function redact(text, { site, secret, certain = false }) {
+// `text` with `site` (a URL, also known by `names`) named by its id, or unchanged
+// for a public demo. Every occurrence gets the same id, so a selector rewritten
+// in a predicate still matches the page it was rewritten in. `certain` leaves out
+// names that may be just words, for a check that refuses text instead.
+export function redact(text, { site, names = [], secret, certain = false }) {
   const url = named(site);
   if (!url) return String(text);
-  const id = siteId(url, secret), { full, host, labels } = patterns(url);
+  const id = siteId(url, secret), known = patterns(url, names);
   let out = String(text);
-  for (const pattern of [full, ...host]) if (pattern) out = out.replace(pattern, id);
-  for (const label of labels) if (label.certain || !certain) out = out.replace(label.match, (found, name) => (name === undefined ? found : id));
-  return out;
+  for (const pattern of [known.full, ...known.host]) if (pattern) out = out.replace(pattern, id);
+  return replaceNames(out, certain ? known.certain : known.names, id);
 }
 
 // Where a unified diff's added lines, or the path of a file it adds or renames,
@@ -163,16 +305,17 @@ export function siteSecret(runs) {
 
 let declared = null;
 // The site this process works on and the runs directory that holds the secret.
-// A step that works on public demos alone declares `site: null`.
-export function declareSite({ site, runs }) {
-  declared = named(site) ? { site: named(site), secret: siteSecret(runs) } : {};
+// `names` are the ones its import uses (imported-names.mjs); without them only
+// the host names it. A step that works on public demos alone declares `site: null`.
+export function declareSite({ site, runs, names = [] }) {
+  declared = named(site) ? { site: named(site), names, secret: siteSecret(runs) } : {};
 }
 // The id the declared site is posted under, null for a demo or another site.
 export const publicId = (url = declared?.site) => (declared?.site && canonicalSiteUrl(url) === declared.site ? siteId(url, declared.secret) : null);
 export const publicText = (text) => (declared?.site ? redact(text, declared) : String(text));
 export const publicDiffNames = (diff) => (declared?.site ? namesInDiff(diff, declared) : []);
 // What a Cook is told about naming the site: nothing for a public demo.
-export const namingRule = () => (publicId() ? [`- The imported site is private. Do not name it in code, tests, fixtures, comments, commits, branch names, or the pull request's title and body: not its URL, its host or the name in its host. Write \`${publicId()}\` where the site must be named, and use an invented host such as \`example-bakery.test\` in tests. The loop refuses a change whose added lines name the site.`] : []);
+export const namingRule = () => (publicId() ? [`- The imported site is private. Do not name it in code, tests, fixtures, comments, commits, branch names, or the pull request's title and body: not its URL, its host, its title or any word that stands for them, in any spelling. The import builds the theme slug from the site's title, so generated class names, block names and file names (\`<theme slug>-…\`, \`ssi-<theme slug>\`) carry its name too: replace them with invented ones in tests. Write \`${publicId()}\` where the site must be named, and use an invented host such as \`example-bakery.test\` in tests. The loop refuses a change whose added lines name the site in any of these forms.`] : []);
 
 // --- GitHub writes ------------------------------------------------------------
 

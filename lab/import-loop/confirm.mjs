@@ -33,6 +33,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
+import { triageNames } from './imported-names.mjs';
 import { declareSite, publicDiffNames, publicId, publicText } from './public-text.mjs';
 import { corpusCheck, corpusNote, corpusStatus, namesNote } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
@@ -50,7 +51,7 @@ const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
 // Re-imports run the WordPress version the pass's triage recorded (or --wp-version).
 useWordPress(args['wp-version'] || triage.reimport?.wordpress);
 const runsRoot = path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
-declareSite({ site: triage.url, runs: triage.runs ?? runsRoot });
+declareSite({ site: triage.url, runs: triage.runs ?? runsRoot, names: triageNames(triage) });
 const clones = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [
   name, name === 'blocks-engine' ? args['blocks-engine'] : repoClone(repo.github, runsRoot),
 ]));
