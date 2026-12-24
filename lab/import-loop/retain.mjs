@@ -19,7 +19,7 @@
 // sweep() applies the same to every slug whose scoreboard has not moved for
 // `staleDays`: a chain that was cancelled or crashed never scores its last pass.
 // Then an age backstop removes every top-level entry of the runs directory
-// untouched for `maxAgeDays` (old passes, bisect caches, corpus snapshots),
+// untouched for `maxAgeDays` (old passes, corpus snapshots),
 // except the long-lived roots (PROTECTED), the scoreboards, status pages and import ledgers,
 // and any entry holding a site Studio reports running. Before an entry goes,
 // every Studio site registered under it is deleted from Studio, so no stale

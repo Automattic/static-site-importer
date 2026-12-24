@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { regressedSignatures } from './bisect-report.mjs';
 import { cookNoteOf, isCookNote } from './lib.mjs';
 import { mostLeft } from './performance-replay.mjs';
 
@@ -108,16 +107,12 @@ export function stoppedCook(outcome, comments) {
   const prior = evidence ? null : readJson(path.join(work, 'triage.json'));
   const findings = evidence ? null : readJson(path.join(`${outcome.pass}-eval`, 'findings.json'));
   const finding = findings?.findings.find((entry) => entry.signature === outcome.signature);
-  const bisect = evidence ? null : [outcome.pass, outcome.pass.replace(/-p(\d+)$/, (_, n) => `-p${Number(n) - 1}`)]
-    .map((pass) => readJson(`${pass}-bisect/bisect.json`)).find((entry) => entry?.status === 'complete');
-  const attribution = evidence ? evidence.attribution : (regressedSignatures(bisect).some((entry) => entry.signature === outcome.signature)
-    ? { repo: bisect.repo || 'blocks-engine', commit: bisect.culprit.commit } : null);
   // The Cook's note, the loop's (cook-note.mjs) or Homeboy's from before it.
   const note = comments.find((comment) => cookNoteOf(comment.body, outcome.run));
   const at = note?.createdAt ?? outcome.at;
   return {
     stopped: { terminal: outcome.terminal, bases: evidence?.bases ?? prior?.bases,
-      attribution, ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
+      ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
     guidanceAfterStop: comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !/^<!-- import-loop:(?!tools-fix )/.test(body)),
   };
 }

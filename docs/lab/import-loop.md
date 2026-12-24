@@ -191,7 +191,7 @@ node lab/import-loop/gates/accept.mjs --url https://example.com/ --capture /tmp/
 
 Evaluation and acceptance fetch each route at its imported WordPress permalink, including native archives. Route digests cover normalized HTML and referenced same-origin assets. Shared asset bytes and inline global styles instead contribute to the site digest; a change there selects one captured route per template group at the evaluation widths, rather than marking every linking route changed. Missing legacy digests and capture-client changes also trigger template sampling.
 
-The gate uses the same `check-scope` path as the bisect probe and the tools gate. Each entry names `cells` and, optionally, a `check` (a finding's `measurement`, or its `check`) and a `signature`; a probe runs only when an entry selects a check it measures. Acceptance names the check only while it decides the finding itself (below); its scope measurement names cells only, so every check runs on them. The bisect probe and the tools gate name the check. The import report's route mapping is read for every scope, because the other probes need it. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
+The gate uses the same `check-scope` path as the tools gate. Each entry names `cells` and, optionally, a `check` (a finding's `measurement`, or its `check`) and a `signature`; a probe runs only when an entry selects a check it measures. Acceptance names the check only while it decides the finding itself (below); its scope measurement names cells only, so every check runs on them. The tools gate names the check. The import report's route mapping is read for every scope, because the other probes need it. Changed routes are measured at every evaluation width; exact finding cells keep their widths. Editor, page weight and authoring checks run only on selected routes, and unselected cells and route findings inherit base evidence. On a different host, `--base-site` and `--base-url` re-measure the same scope on the base. The gate logs its selection before comparison and records it in `acceptance.json` as `acceptance_scope`, alongside the proof and the count including inherited evidence.
 
 Acceptance decides the candidate's own finding first:
 
@@ -415,7 +415,7 @@ earlier Cook failed on ranks last. The Cook item carries the pair as `target`
 entry, so hit rate per pair can be measured.
 
 The tools lane always uses Static Site Importer. For a measured finding, a
-measured owner wins over a completed bisect attribution. Otherwise the
+measured owner wins. Otherwise the
 existing issue owns the default route and a site-scoped Cook decision can
 redirect it; with no issue, the finding's declared owner is the fallback. A
 trusted guidance comment can redirect a site by naming its URL and including
@@ -484,7 +484,7 @@ issues other reroutes filed in the pass, and to name the match in its decision.
 Repository-only decision reroutes in one pass with the same target repository,
 lane, evidence stage and cause (the decision's first sentence after the
 target, normalized; `rerouteCause`) file one issue; the other findings track
-it the same way. Measured and bisect reroutes keep one issue per finding.
+it the same way. Measured reroutes keep one issue per finding.
 
 The destination's issue record decides what triage does to the issue itself:
 
@@ -572,8 +572,8 @@ same decisions, so triage records `idle: { heads: [{ pr, head }] }` in
 pass's `score` (its scoreboard line carries `idle: true`). The supervisor
 resumes it (see below).
 
-A new fact is trusted guidance posted after the stop, new bisect attribution,
-a changed measured owner, or a changed base SHA. A design round must narrow
+A new fact is trusted guidance posted after the stop, a changed
+measured owner, or a changed base SHA. A design round must narrow
 the problem, change the approach, reroute it, find the check wrong, or accept
 it; it isn't another
 blind retry. Rework still counts toward the issue's Cook cap, and so does a
@@ -624,7 +624,7 @@ re-arms only the findings whose evidence it touched.
 Add `--dry-run` to print decisions and planned Cook items without GitHub
 writes. Use a scratch `--work` directory. To inspect a retained Lab pass
 without repeating its imports, add `--replay-triage <triage.json>` and supply
-that pass's findings, iteration, scoreboard, and bisect path. This uses
+that pass's findings, iteration and scoreboard. This uses
 saved issue/head measurements and reads surviving trusted comments as of the
 pass; it does not recreate missing historical GitHub state or build gates.
 
@@ -721,11 +721,11 @@ Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a glob
 
 #### Shared source observations
 
-Compare renders every frozen reference cell twice: the capture's own page (the source) and the import (the candidate). The source is the same in every comparison of one capture, so the loop passes the client `--source-observations <dir>` and it renders each source once. All comparisons of loop captures share one directory on the machine: pass evaluation, candidate gates, trunk confirmation (`gates/accept.mjs`), the tools gate and the corpus, for a whole capture or selected cells (`bisect-compare.mjs`).
+Compare renders every frozen reference cell twice: the capture's own page (the source) and the import (the candidate). The source is the same in every comparison of one capture, so the loop passes the client `--source-observations <dir>` and it renders each source once. All comparisons of loop captures share one directory on the machine: pass evaluation, candidate gates, trunk confirmation (`gates/accept.mjs`), the tools gate and the corpus, for a whole capture or selected cells (`scoped-compare.mjs`).
 
 - The directory is `source-observations/` in the shared home above (`IMPORT_LOOP_STUDIO_HOME`), so gates under a private HOME find it. Deleting it is safe: the next compare renders and stores again.
 - Only the source is shared. The candidate is rendered in every comparison.
-- The client decides what may be reused: its key covers its own code, the browser, the host, the website's bytes and the cell, a damaged entry is rendered again, and entries are renamed into place, so parallel gates can share the directory. The key does not cover the loop: if you change how `candidate-routes.mjs` or `bisect-compare.mjs` makes the client render the *source*, delete the directory.
+- The client decides what may be reused: its key covers its own code, the browser, the host, the website's bytes and the cell, a damaged entry is rendered again, and entries are renamed into place, so parallel gates can share the directory. The key does not cover the loop: if you change how `candidate-routes.mjs` or `scoped-compare.mjs` makes the client render the *source*, delete the directory.
 - The loop asks each installed client once per process (`compare --help`) and leaves the option out when the help does not name it. The version does not tell: v0.57.0 lacks the option.
 - The client's line `[compare] source observations: N reused, N rendered, N stored` is in `compare.log` and in the step's log.
 - Scoring removes entries unused for `runs_max_age_days`. Last use is the later of the file's access and modification times. On a filesystem mounted `noatime`, an entry expires that long after it was stored.
@@ -734,7 +734,7 @@ Compare renders every frozen reference cell twice: the capture's own page (the s
 
 Every loop site runs one pinned WordPress version, never Studio's `latest`, which moves when WordPress ships a release ([#3778](https://github.com/Automattic/static-site-importer/issues/3778): Studio's `latest` moved from 7.1.5 to 7.2 mid-run and every later import changed). `studio.sh` adds `--wp <version>` to every `studio site create` that does not pass its own: `gates/reimport.sh`, the corpus `measure`, `record`, `replay` and `recapture` runs, `gates/blocks-engine-contracts.sh`, and the tools gate. The version is `IMPORT_LOOP_WP_VERSION`, or, when that is empty, the `wp_version` default in `lab/import-loop/loop.json`, the one place the pin lives (`studio.sh wp-version` prints it; `studio.mjs` exports it as `wordpressVersion()`). The workflows thread one `wp_version` input:
 
-- `loop.json` `wp_version` (default the pin) is passed to the `import` step and as `--wp-version` to the steps that re-import (`import_failed`, `bisect`, `triage`, `confirm`, `confirm_uncooked`, `confirm_import_failed`). Triage records it as `triage.json` `reimport.wordpress`, and every Cook gate it writes exports it.
+- `loop.json` `wp_version` (default the pin) is passed to the `import` step and as `--wp-version` to the steps that re-import (`import_failed`, `triage`, `confirm`, `confirm_uncooked`, `confirm_import_failed`). Triage records it as `triage.json` `reimport.wordpress`, and every Cook gate it writes exports it.
 - `supervise.json` `wp_version` (empty: the chain's default) becomes each relaunched chain's `wp_version` (`run.sh` `LOOP_WP_VERSION`).
 - `corpus-pr.json` `wp_version` (empty: the pin) applies to every replay and baseline it records; `corpus.mjs` takes `--wp-version`.
 
@@ -868,7 +868,7 @@ Capture and visual parity install Chromium using the capture client's own Playwr
 
 ### `loop.json` workflow
 
-Steps, in order: `tools`, `import`, `import_failed`, `cook_import_failed`, `cook_note_import_failed`, `confirm_import_failed`, `evaluate`, `bisect`, `triage`, `cook`, `cook_note`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above), `cook_import_failed` (and `cook_note_import_failed`) when it queued a Cook and `confirm_import_failed` when it tracks the failure; `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
+Steps, in order: `tools`, `import`, `import_failed`, `cook_import_failed`, `cook_note_import_failed`, `confirm_import_failed`, `evaluate`, `triage`, `cook`, `cook_note`, `confirm_uncooked`, `confirm`, `score`. `import_failed` runs only when the import step reports `imported: false` (a deterministic import failure, see above), `cook_import_failed` (and `cook_note_import_failed`) when it queued a Cook and `confirm_import_failed` when it tracks the failure; `evaluate` and everything that depends on it run only on `imported: true`, and `score` always runs. Homeboy's `next_pass` starts the next pass while triage reports work to continue (a tracked finding that is not excepted, and a pass that was not idle), for at most 60 passes (`max_iterations`), and stops when the `score` progress key is unchanged for 3 passes (`stop_unchanged`). Each pass has a 400-step-run budget and a 36-hour deadline. Cook items and per-item confirm (which merges) may fail without ending the chain (`"join": {"min_succeeded": 0}`): the next pass sees the same findings and tries again.
 
 Inputs:
 
@@ -1459,43 +1459,6 @@ A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow
 its cell verdict in the status (`squarespace-bedford 1-child 576→540`), and the
 step output lists every site's `metrics` before and after.
-
-### Regression attribution
-
-After evaluation, `bisect.mjs` compares the preceding pass's triage bases with
-this pass's measured commits when `progress.regressed` is non-empty. It can search
-Blocks Engine and Static Site Importer. A change to Data Liberation Agent is
-listed in `unprobeable`: these probes reuse the current capture, not the client
-that produced it.
-
-When both searchable bases changed, one probe pairs the previous Blocks Engine
-commit with the current importer zip. Reproducing all added occurrences selects
-the importer; matching the previous counts selects Blocks Engine. Any other
-result is inconclusive. The search checks non-release first-parent commits in
-the selected range. Importer probes use the production release build step to
-package each commit (Homeboy's WordPress extension and Composer are required),
-with Blocks Engine held at its previous base. Both range ends are measured on
-the same capture: if no added signature grows between
-those probes, the result is `not_reproduced`.
-
-`<slug>-p<N>-bisect/bisect.json` records the attributed `repo`, probes, signatures,
-and the culprit commit and PR (including its diff stat), or the reason no culprit
-was found. Build, import and unmeasured-check failures never name a culprit.
-Search concurrency follows `checkHeads`' CPU-derived width, capped at two, and
-the step has a deadline. A runs-directory cache keyed by site and both sets of
-bases avoids repeating a range, including inconclusive ranges. The search assumes
-monotone first-parent history for the added signatures.
-
-Triage does not wait for bisect. It uses this pass's completed attribution or
-falls back to the preceding pass. It routes affected findings to the culprit's
-repository, posts retry-safe `import-loop:regressed-by` comments on tracked
-issues and the culprit PR, and adds the cause and diff stat to Cook guidance.
-
-Standalone replays may override the Blocks Engine bases with `--prev` and
-`--cur`, the preceding artifacts with `--previous` and `--previous-findings`,
-and the current bases with `--current <triage.json>`. They also need `--findings`,
-`--source`, `--ssi-zip`, `--blocks-engine` and `--work`. Normal workflow runs derive
-the preceding artifact paths from `--slug` and `--iteration`.
 
 ### Shared import checks
 

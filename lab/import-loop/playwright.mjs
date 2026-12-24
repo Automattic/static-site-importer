@@ -86,7 +86,7 @@ if (isEntry(import.meta.url)) {
     process.exit(INSTALL_FAILED);
   }
   const command = args[0] === '--scoped-compare'
-    ? [fileURLToPath(new URL('./bisect-compare.mjs', import.meta.url)), entry, ...args.slice(1)]
+    ? [fileURLToPath(new URL('./scoped-compare.mjs', import.meta.url)), entry, ...args.slice(1)]
     : [entry, ...args];
   const run = candidateRoutes
     ? spawnSync(process.execPath, ['--import', new URL('./candidate-routes.mjs', import.meta.url).href, ...command], {

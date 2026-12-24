@@ -546,6 +546,7 @@ export const cookHistory = (comments, site, contains = null) => {
       const moved = scopeOf(body.slice(REROUTE_NOTICE.length).trimStart());
       if (moved?.from && sameSite(moved.site, canonical)) reroutedFrom.push(moved.from);
     }
+    // Older issues still carry the loop's own `regressed-by` comments: not guidance.
     else if (!body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
