@@ -104,6 +104,11 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			if ( Static_Site_Importer_Product_Presentation::quantity_stepper( $entity ) ) {
 				$attributes['quantitySelectorStyle'] = 'stepper';
 			}
+			// A class, so an editor can remove the bar in the block's own settings.
+			$pinned = Static_Site_Importer_Product_Presentation::pinned_purchase( $entity );
+			if ( '' !== $pinned ) {
+				$attributes['className'] = trim( ( $attributes['className'] ?? '' ) . ' ssi-pinned-purchase' . ( 'after-scroll' === $pinned ? ' ssi-pinned-after-scroll' : '' ) );
+			}
 			if ( Static_Site_Importer_Product_Presentation::lacks_quantity( $entity ) ) {
 				$attributes['metadata']['staticSiteImporterFieldPresentation']['quantity'] = false;
 			}

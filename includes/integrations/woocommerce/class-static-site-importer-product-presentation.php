@@ -21,6 +21,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'submit-row'       => '.single_add_to_cart_button',
 		'submit-before'    => '.single_add_to_cart_button::before',
 		'submit-after'     => '.single_add_to_cart_button::after',
+		// Outranks the in-flow button's own rules, which the copy also matches.
+		'pinned'           => 'form.cart .single_add_to_cart_button.ssi-pinned-button',
 		'gallery'          => '.woocommerce-product-gallery',
 		'viewport'         => '.flex-viewport',
 		'image'            => '.woocommerce-product-gallery__image img',
@@ -172,7 +174,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$rules   = array_filter( $rules, static fn( string $declarations ): bool => '' !== $declarations );
 		$layout  = self::purchase_layout( $purchase, $entity['presentation_graph'] ?? array(), $indexes, $caption_row );
 		$frames  = $stepper ? self::stepper_rules( $entity, $stepper ) : array();
-		$overlay = self::artifact( array_merge( $rules, $layout, $frames, $layers, $conditional, self::gallery_rules( $entity['gallery'] ?? array() ) ) );
+		$overlay = self::artifact( array_merge( $rules, $layout, $frames, $layers, $conditional, self::pinned_rules( $entity ), self::gallery_rules( $entity['gallery'] ?? array() ) ) );
 		$wording = self::validate_wording( $entity['variation_wording'] ?? array() );
 		if ( $wording ) {
 			$overlay                      = $overlay ? $overlay : self::artifact( array(), true );
@@ -282,6 +284,111 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 		}
 		return $flow ? $pinned : array();
+	}
+
+	/**
+	 * How the source shows one pinned copy of its in-flow purchase button.
+	 *
+	 * A copy that rests outside the viewport edge it is pinned to comes into
+	 * view by script, once the in-flow button has scrolled away.
+	 *
+	 * @return string `always`, `after-scroll`, or empty without one placed copy.
+	 */
+	public static function pinned_purchase( array $entity ): string {
+		$pinned = null === self::purchase_action( $entity ) ? self::pinned_submits( $entity ) : array();
+		if ( 1 !== count( $pinned ) ) {
+			return '';
+		}
+		$states = array_column( self::pinned_states( $entity, $pinned[0] ), 'styles' );
+		$placed = array_filter( $states, static fn( array $styles ): bool => isset( $styles['top'] ) || isset( $styles['bottom'] ) );
+		if ( ! $placed ) {
+			return '';
+		}
+		foreach ( $states as $styles ) {
+			foreach ( array( 'top', 'bottom' ) as $edge ) {
+				if ( str_starts_with( (string) ( $styles[ $edge ] ?? '' ), '-' ) ) {
+					return 'after-scroll';
+				}
+			}
+		}
+		return 'always';
+	}
+
+	/**
+	 * The pinned copy's styles at rest, then per media query.
+	 *
+	 * @return list<array{query:string,styles:array<string,string>}>
+	 */
+	private static function pinned_states( array $entity, int $index ): array {
+		$graph  = $entity['presentation_graph'] ?? array();
+		$styles = $entity['controls'][ $index ]['styles'] ?? array();
+		foreach ( $graph['controls'] ?? array() as $row ) {
+			if ( ( $row['index'] ?? null ) === $index && isset( $row['control']['styles'] ) ) {
+				$styles = self::resolve_urls( $row['control']['styles'], $row['control']['provenance'] ?? array() );
+				break;
+			}
+		}
+		$states = array(
+			array(
+				'query'  => '',
+				'styles' => is_array( $styles ) ? $styles : array(),
+			),
+		);
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			$query = self::media_query( $variant['condition'] ?? null );
+			if ( '' !== $query && 'control' === ( $variant['role'] ?? '' ) && ( $variant['index'] ?? null ) === $index && is_array( $variant['style_patch'] ?? null ) ) {
+				$states[] = array(
+					'query'  => $query,
+					'styles' => self::resolve_urls( $variant['style_patch'], is_array( $variant['provenance'] ?? null ) ? array_values( array_filter( $variant['provenance'], 'is_array' ) ) : array() ),
+				);
+			}
+		}
+		return $states;
+	}
+
+	/** @return array<string,string> Slot => declarations. */
+	private static function pinned_rules( array $entity ): array {
+		if ( '' === self::pinned_purchase( $entity ) ) {
+			return array();
+		}
+		$rules = array();
+		foreach ( self::pinned_states( $entity, self::pinned_submits( $entity )[0] ) as $state ) {
+			$styles = $state['styles'];
+			if ( '' === $state['query'] ) {
+				// The copy starts from the in-flow button's rules; undo what the source copy does not have.
+				$styles += array(
+					'border'  => '0',
+					'display' => 'block',
+				);
+			}
+			$slot           = 'pinned' . ( '' === $state['query'] ? '' : '@' . $state['query'] );
+			$rules[ $slot ] = ( $rules[ $slot ] ?? '' ) . self::pinned_declarations( $styles, '' === $state['query'] );
+		}
+		return array_filter( $rules );
+	}
+
+	/** The pinned copy's paint, and only the placement a pinned button can have. */
+	private static function pinned_declarations( array $styles, bool $base ): string {
+		$styles = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
+		// A gradient is no border: browsers drop the whole declaration.
+		if ( str_contains( (string) ( $styles['border'] ?? '' ), 'gradient(' ) ) {
+			$styles['border'] = '0';
+		}
+		$css = self::declarations( $styles ) . ( $base ? 'position:fixed !important;margin:0 !important;' : '' );
+		foreach ( array( 'top', 'right', 'bottom', 'left' ) as $edge ) {
+			$value = $styles[ $edge ] ?? '';
+			// A negative edge is the resting place of a copy the runtime brings into view.
+			if ( 'auto' === $value || '' !== self::length( $value ) ) {
+				$css .= $edge . ':' . $value . ' !important;';
+			}
+		}
+		if ( is_string( $styles['z_index'] ?? null ) && preg_match( '/^\d{1,10}$/D', $styles['z_index'] ) ) {
+			$css .= 'z-index:' . $styles['z_index'] . ' !important;';
+		}
+		if ( isset( $styles['display'] ) ) {
+			$css .= 'display:' . ( 'none' === $styles['display'] ? 'none' : 'block' ) . ' !important;';
+		}
+		return $css;
 	}
 
 	/**
@@ -1406,7 +1513,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$frames   = array();
 		foreach ( $overlay['rules'] as $slot => $css ) {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
-			$is_conditional            = '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot );
+			$is_conditional            = 'pinned' === $base_slot || ( '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot ) );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
 			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
@@ -1438,6 +1545,10 @@ final class Static_Site_Importer_Product_Presentation {
 					return null;
 				}
 				$styles[ $pair[0] ] = substr( $pair[1], 0, -11 );
+			}
+			if ( 'pinned' === $base_slot ) {
+				$frames[ $slot ] = self::pinned_declarations( $styles, '' === $media );
+				continue;
 			}
 			if ( $is_conditional ) {
 				$styles          = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
