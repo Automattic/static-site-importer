@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { isEntry } from './entry.mjs';
 import { findingSignature } from './lib.mjs';
+import { mostLeft } from './performance-replay.mjs';
 
 // Counts are actual block instances where evidence supplies a count, not
 // merely the number of route/width cells carrying the finding.
@@ -26,8 +27,20 @@ export function excess(finding, cells) {
 export const blockerMeasures = (findings) => Object.fromEntries(findings
   .filter((f) => f.severity === 'blocker' && f.occurrences.some((o) => o.evidence?.measure))
   .map((f) => [f.signature, f.occurrences.map((o) => o.evidence?.measure).filter(Boolean).map((m) => ({ value: m.value, limit: m.limit }))[0]]));
-// Fewer occurrences, or as many and less excess past their limits.
+// Which way a finding moved, by any amount: fewer occurrences, or as many and
+// less excess past their limits, is negative. Any growth is a regression.
 const change = (was, now, wasExcess, nowExcess) => (now !== was ? now - was : Math.sign(nowExcess - wasExcess));
+// Whether a finding's counts ({ before, after, excess }) improved enough to
+// prove a fix: cleared, at least a fifth fewer occurrences (IMPROVED_RATIO), or
+// as many with at least a fifth less excess.
+const improvedEnough = ({ before, after, excess: past = { before: 0, after: 0 } }) => change(before, after, past.before, past.after) < 0
+  && (after === 0 || (after < before ? after <= mostLeft(before) : past.after <= mostLeft(past.before)));
+// A finding's own counts in `cells` on both sides, and whether it improved.
+export function ownChange(was, now, cells) {
+  const past = { before: excess(was, cells), after: excess(now, cells) };
+  const own = { before: occurrences(was, cells), after: occurrences(now, cells), ...(past.before || past.after ? { excess: past } : {}) };
+  return { own, improved: improvedEnough(own) };
+}
 
 // The scorer emits each defect as one failure string whose leading words name
 // its class. One finding per class gives a fix to one class its own signature,
@@ -174,6 +187,9 @@ const inMeasured = (finding, measured, keep = true) => finding && { ...finding, 
 // merged fix whose blocker remains only there still cleared what was measured.
 export const newlyMeasuredOnly = (progress) => (progress?.newly_measured || []).map((f) => f.signature)
   .filter((signature) => ![...(progress.regressed || []), ...(progress.unchanged || []), ...(progress.removed || [])].some((f) => f.signature === signature && f.after > 0));
+// Signatures this pass measured improved, in cells both passes measured, by the
+// rule acceptance uses: `removed` also lists smaller reductions.
+export const improvedSignatures = (progress) => (progress?.removed || []).filter(improvedEnough).map((f) => f.signature);
 // One line per pass: occurrences removed, regressed and newly measured.
 export const progressSummary = (progress) => {
   const sum = (list, value) => (list || []).reduce((n, f) => n + value(f), 0);
@@ -255,15 +271,23 @@ function revealedCells(before, after) {
     });
   }).map(([key]) => key));
 }
+// A cell whose capture reference and export disagree (checks.mjs
+// referenceDrift) measures the copy against a page it was never given: its
+// scores cannot show a regression. The drift stays a tracked blocker.
+const driftedCells = (before, after) => new Set([...before.findings, ...after.findings].filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
+function droppedCells(before, after) {
+  const drifted = driftedCells(before, after);
+  const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
+  return (before.visual || []).filter((v) => !drifted.has(`${v.route}@${v.width}`))
+    .map((cell) => ({ cell, views: droppedViews(cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
+}
+// The earlier findings without what only views the later import dropped showed.
+export const comparableFindings = (before, after) => withoutViews(before.findings, droppedCells(before, after));
+
 export function compareImports(before, after, signature, cells) {
   const blockers = { removed: [], regressed: [], unchanged: [], newly_measured: [] };
   const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
-  // A cell whose capture reference and export disagree (checks.mjs
-  // referenceDrift) measures the copy against a page it was never given: its
-  // scores cannot show a regression. The drift stays a tracked blocker.
-  const drifted = new Set([...before.findings, ...after.findings].filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
-  const dropped = (before.visual || []).filter((v) => !drifted.has(`${v.route}@${v.width}`))
-    .map((cell) => ({ cell, views: droppedViews(cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
+  const drifted = driftedCells(before, after), dropped = droppedCells(before, after);
   const a = new Map(withoutViews(before.findings, dropped).filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const b = new Map(after.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const revealed = revealedCells(before, after);
@@ -294,9 +318,7 @@ export function compareImports(before, after, signature, cells) {
     if (!next?.verified) { regressions.push(key); continue; }
     if (regressedViews(v, next).length) regressions.push(key);
   }
-  const own = { before: occurrences(a.get(signature), cells), after: occurrences(b.get(signature), cells) };
-  const ownExcess = { before: excess(a.get(signature), cells), after: excess(b.get(signature), cells) };
-  if (ownExcess.before || ownExcess.after) own.excess = ownExcess;
+  const { own, improved } = ownChange(a.get(signature), b.get(signature), cells);
   const unchecked = unmeasuredFindings([...before.findings, ...after.findings]);
   const measured = (before.visual || []).length > unmeasured.length;
   // A fix lands as incremental progress when nothing it touches gets worse.
@@ -308,7 +330,7 @@ export function compareImports(before, after, signature, cells) {
   const others = blockers.regressed.filter((f) => f.signature !== signature);
   const warnings = others.filter((f) => f.before > 0 && f.after === f.before && f.excess);
   const worse = others.filter((f) => !warnings.includes(f));
-  const pass = Boolean(signature && change(own.before, own.after, ownExcess.before, ownExcess.after) < 0 && !unchecked.length && !worse.length && !regressions.length && measured && after.visual?.length);
+  const pass = Boolean(signature && improved && !unchecked.length && !worse.length && !regressions.length && measured && after.visual?.length);
   return { pass, own, blockers, warnings, visual_regressions: [...new Set(regressions)], visual_unmeasured: unmeasured, visual_measured: newlyMeasured,
     visual_dropped: dropped.flatMap(({ cell, views }) => views.map(({ profile, state }) => ({ route: cell.route, width: cell.width, profile, state }))) };
 }

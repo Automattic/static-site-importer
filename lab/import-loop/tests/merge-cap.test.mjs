@@ -19,9 +19,11 @@ test('a merged Cook whose blocker holds counts toward the Cook cap unless its me
   for (const [name, chain, comments, expected] of [
     ['merges with no improvement use up the cap', [pass(1, 125, [1]), pass(2, 125, [2]), pass(3, 125)], [], { failed: 2, action: 'design' }],
     ['merges that move the measure toward its limit do not count', [pass(1, 125, [1]), pass(2, 110, [2]), pass(3, 100)], [], { failed: 0, action: 'cook' }],
+    ['a merge that moves the measure by a fraction counts', [pass(1, 125, [1]), pass(2, 124)], [], { failed: 1, action: 'cook' }],
     ['a merge that moves the measure away from its limit counts', [pass(1, 125, [1]), pass(2, 110, [2]), pass(3, 130)], [], { failed: 1, action: 'cook' }],
     ['a merge whose blocker is gone does not count', [pass(1, 125, [1]), { at: '2026-12-02T00:00:00.000Z', blockers: {}, measures: {} }], [], { failed: 0, action: 'cook' }],
     ['a merge whose blocker remains only in newly measured cells does not count', [pass(1, 125, [1]), { ...pass(2, 125), newly_measured: [sig] }], [], { failed: 0, action: 'cook' }],
+    ['a merge that leaves fewer occurrences does not count', [pass(1, 125, [1]), { ...pass(2, 125), improved: [sig] }], [], { failed: 0, action: 'cook' }],
     ['guidance resets the count', [pass(1, 125, [1]), pass(2, 125, [2]), pass(3, 125)], [guidance(2)], { failed: 0, action: 'cook' }],
     ['guidance before the merges does not', [pass(2, 125, [1]), pass(3, 125, [2]), pass(4, 125)], [guidance(1)], { failed: 2, action: 'design' }],
   ]) {

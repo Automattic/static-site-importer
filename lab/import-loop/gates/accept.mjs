@@ -78,7 +78,7 @@ async function stop(result, sides = []) {
 }
 
 // The candidate's own finding is decided before anything else is measured: a
-// candidate that does not fix it is refused whatever the rest shows. A reduced
+// candidate that does not improve it is refused whatever the rest shows. A reduced
 // page decides alone; else the finding's own check runs on its own cells.
 let repro = null;
 if (args.repro) {

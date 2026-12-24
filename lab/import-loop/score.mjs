@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
-import { blockerMeasures, excess, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
+import { blockerMeasures, excess, improvedSignatures, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
 import { passCost, passTiming } from './cost.mjs';
 import { expireSourceObservations, maxAgeDays, retain, sweep } from './retain.mjs';
 
@@ -164,6 +164,9 @@ const line = {
   measures: now ? blockerMeasures(evaluated.findings) : null,
   // Blockers this pass found only in cells the previous pass never measured.
   newly_measured: now ? newlyMeasuredOnly(evaluated.progress) : null,
+  // Blockers with at least a fifth fewer occurrences, or as many and a fifth
+  // less excess, than the previous pass.
+  improved: now ? improvedSignatures(evaluated.progress) : null,
   ...(incomplete.length ? { incomplete } : {}),
   // Also retain retries that recovered without producing a finding.
   ...(evaluated?.check_attempts ? { check_attempts: evaluated.check_attempts } : {}),

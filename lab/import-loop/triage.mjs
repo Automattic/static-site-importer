@@ -17,7 +17,7 @@ import { studioInstallCommand, useStudio, useWordPress } from './studio.mjs';
 import { measurementPending } from './acceptance.mjs';
 import { decide, destination, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
-import { blockerMeasures, newlyMeasuredOnly } from './progress.mjs';
+import { blockerMeasures, improvedSignatures, newlyMeasuredOnly } from './progress.mjs';
 import { cookGateEffects } from './triage-gate.mjs';
 import { agentGateText, agentSessionText, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
@@ -134,7 +134,7 @@ const { stageTools, acceptanceGate, performanceGate } = cookGateEffects({ here, 
 const cook_items = [];
 // Failed Cooks on one issue, since its last guidance, before the loop stops
 // cooking it. A merged Cook whose blocker the next pass still measures, with no
-// move toward its limit, counts as failed (unimprovedMerges).
+// improvement, counts as failed (unimprovedMerges).
 const COOK_CAP = Number(args['cook-cap'] || 2);
 const DESIGN_ROUNDS = Number(args['design-rounds'] || 2);
 // Cooks per pass. Every Cook runs a scoped acceptance gate, and the next
@@ -295,7 +295,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       ...(target.mode === 'compose' ? [`- Install the Studio CLI with \`${studioInstallCommand(studioInstall)}\` and set \`IMPORT_LOOP_STUDIO_CLI\` to \`$TMPDIR/studio-cli\`.`] : []),
       untrustedData(JSON.stringify(target)),
     ] : checkable ? [
-      '- Your change proves itself on the reduced page, or else clears every cell below, without regressing changed routes or the template sample. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
+      '- Your change proves itself on the reduced page, or else improves the finding in the cells below by at least a fifth, without regressing changed routes or the template sample. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
         ? 'It puts your own change (your difference from the newest trunk commit your branch contains) on `' + bases[item.repo] + '`, the commit of the capture client release this pass captured and compares with (when it does not apply alone, your whole branch is merged; a conflict there fails it), builds and packs that client, captures the source URL again with it, imports that capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`) and the Static Site Importer release, serves it, compares it with the same packed client,'
         : repo.candidate.slot === 'importer'
         ? 'It puts your own change (your difference from the newest trunk commit your branch contains) on `' + bases[item.repo] + '`, the commit of the Static Site Importer release this pass imported through (when it does not apply alone, your whole branch is merged; a conflict there fails it), lays its `' + repo.candidate.paths.join('`, `') + '` over that release, re-imports the capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`), serves it,'
@@ -311,7 +311,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       ] : []),
       ...(gate.pixel_evidence ? ['- Provider evidence `pixel-evidence` shows each cell of this finding as the pass measured it: one directory per `<route>@<width>`, with the route\'s exported `source.html` (the page the import was given) and, per profile and state, `source.png` (the frozen reference the import is compared against), `liberated.png` (the import) and `diff.png` (their difference). Extract it like any directory input and look at the regions the cells below name before deciding on a cause.'] : []),
       '- Declare the review form complete when your change fixes the root cause, ' + agentGate.done + ' Run those tests, not the whole repository suite: CI runs it on the pull request and the loop sends any failure back to the next Cook, and every Cook on the runner shares its CPU. Acceptance is the gate\'s verdict: Cook runs it with the pass\'s exact inputs, and confirm re-measures the head before anything merges.' + agentGate.local,
-      '- The finding must improve in its recorded cells on a whole candidate re-import: fewer occurrences, or as many with less excess past their limits. That is the gate\'s measure of progress, and a change that meets it is done even when occurrences remain. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.',
+      '- The finding must improve in its recorded cells on a whole candidate re-import: cleared, at least a fifth (20%) fewer occurrences, or as many with at least a fifth less excess past their limits. A smaller change is refused. Fix the root cause of the whole finding: aim to clear every cell. A sound partial improvement still passes when occurrences remain, and the next pass keeps tracking those. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.',
       '- No other blocker may appear or grow anywhere on the site, and visual parity must not regress on any route or width.',
       ...(item.site ? [] : ['- The site-wide import plans shared template parts and route styles together, which the reduced page alone does not show: reason about the whole import, not only the reduced page.']),
       '',
@@ -394,7 +394,7 @@ const outcomes = cookOutcomes(runsRoot, args.scoreboard, Number(args.iteration),
 const pass = args.scoreboard?.replace(/-scoreboard\.jsonl$/, '') || (replay ? args['replay-triage'].replace(/-p\d+-triage\/triage\.json$/, '') : args.work.replace(/-p\d+-triage\/?$/, ''));
 const previous = previousRefutations(`${pass}-p${Number(args.iteration) - 1}`);
 // This pass measures whether the last pass's merges held: it joins its chain.
-const thisPass = { at: replayBefore || new Date().toISOString(), blockers: Object.fromEntries(blockers.map((f) => [f.signature, f.occurrences.length])), measures: blockerMeasures(blockers), newly_measured: newlyMeasuredOnly(result.progress) };
+const thisPass = { at: replayBefore || new Date().toISOString(), blockers: Object.fromEntries(blockers.map((f) => [f.signature, f.occurrences.length])), measures: blockerMeasures(blockers), newly_measured: newlyMeasuredOnly(result.progress), improved: improvedSignatures(result.progress) };
 const merges = unimprovedMerges(scoreboards(runsRoot, args.scoreboard, Number(args.iteration), replayBefore)
   .map(({ current, lines }) => (current ? [...lines, thisPass] : lines)));
 const evidence = {};

@@ -3,9 +3,11 @@
 //
 // A tracked finding lists acceptance cells, one per route/width it was seen
 // in, each on the full captured page. Each head re-imports the capture as
-// triage did. A fix is confirmed only when the shared check comparison shows
-// fewer of its own occurrences, no other growing blocker, and no visual
-// regression. Each head's own change goes on the commit the pass measured for
+// triage did. A fix is confirmed only when its reduced page passes or, without
+// one, the shared check comparison shows its finding cleared, at least a fifth
+// fewer of its own occurrences, or as many with at least a fifth less excess
+// past their limits (IMPROVED_RATIO, 0.8); and no other growing blocker and no
+// visual regression. Each head's own change goes on the commit the pass measured for
 // its repository (triage's `bases`, gates/merge-onto.sh) and enters the re-import as repos.json's
 // `candidate` says: the transformer, the importer, or the capture client
 // (which re-exports the pass's capture). Fixes in a repository with no
