@@ -2018,9 +2018,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$held  = $stated[ implode( ' > ', $steps ) ] ?? null;
 		// The graph leaves out elements without layout. One that holds more than
 		// controls says nothing about the element below it; one that does not, does.
-		while ( null === $held && 1 < count( $steps ) ) {
-			array_pop( $steps );
-			$outer = $stated[ implode( ' > ', $steps ) ] ?? null;
+		for ( $depth = count( $steps ) - 1; null === $held && 0 < $depth; --$depth ) {
+			$outer = $stated[ implode( ' > ', array_slice( $steps, 0, $depth ) ) ] ?? null;
 			if ( null !== $outer ) {
 				return array() === $outer ? $outer : null;
 			}
