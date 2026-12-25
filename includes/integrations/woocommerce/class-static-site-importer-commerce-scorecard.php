@@ -131,7 +131,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 					'reason'         => 'measured_in_browser_by_import_loop',
 					'measured_by'    => 'browser',
 				),
-				'bound_commerce_ui'  => self::bound_commerce_ui( $scan, is_array( $context['regions'] ?? null ) ? $context['regions'] : array(), $context['storefront'] ?? array(), self::reference_names( $catalog, $products ) ),
+				'bound_commerce_ui'  => self::bound_commerce_ui( $scan, is_array( $context['regions'] ?? null ) ? $context['regions'] : array(), $context['storefront'] ?? array(), self::reference_names( $catalog, $products ), self::known_prices( $catalog, $products ) ),
 				'url_continuity'     => self::url_continuity( $catalog, $products, is_array( $context['routes'] ?? null ) ? $context['routes'] : array(), is_array( $context['redirects'] ?? null ) ? $context['redirects'] : array() ),
 				'structured_data'    => self::structured_data( $catalog, $products ),
 				'content_ownership'  => self::content_ownership( $scan, $catalog, $products ),
@@ -330,22 +330,24 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 * marker in a product-shaped text (see product_text()), and a button
 	 * worded or classed as add to cart. A price mentioned in prose (a
 	 * sentence, banner copy, a policy clause) is not a lookalike; a price
-	 * beside a product name (`$names`) is.
+	 * beside a product name (`$names`) is. Nor is a price of something the
+	 * store does not sell (see unsold_offer()).
 	 *
 	 * @param array<string,mixed>|null       $scan       Document scan, or null when unparsed.
 	 * @param array<int,array<string,mixed>> $regions    Unbound product regions.
 	 * @param array<string,mixed>            $storefront `commerce.storefront` receipt.
 	 * @param array<int,string>              $names      Normalized reference product names.
+	 * @param array<int,string>              $prices     Prices the catalog and the store know.
 	 * @return array<string,mixed>
 	 */
-	public static function bound_commerce_ui( ?array $scan, array $regions, array $storefront, array $names = array() ): array {
+	public static function bound_commerce_ui( ?array $scan, array $regions, array $storefront, array $names = array(), array $prices = array() ): array {
 		$threshold = array( 'static_lookalike_count_max' => 0 );
 		if ( null === $scan ) {
 			return self::not_measured( $threshold, 'block_documents_unavailable' );
 		}
 		$static = array_merge(
 			array_map( static fn( array $region ): array => array( 'kind' => 'unbound_product_region' ) + $region, $regions ),
-			array_map( static fn( array $text ): array => array( 'kind' => 'price_text' ) + self::locate( $text ), array_values( array_filter( $scan['texts'], static fn( array $text ): bool => self::priced_product_text( $text, $names ) ) ) ),
+			array_map( static fn( array $text ): array => array( 'kind' => 'price_text' ) + self::locate( $text ), array_values( array_filter( $scan['texts'], static fn( array $text ): bool => self::priced_product_text( $text, $names ) && ( self::names_product( $text, $names ) || ! self::unsold_offer( $text, self::figures( $text['text'] ), $prices, $scan ) ) ) ) ),
 			array_map( static fn( array $button ): array => array( 'kind' => 'add_to_cart' ) + self::locate( $button ), $scan['buttons'] )
 		);
 		$bound  = array_sum( $scan['bound'] );
@@ -558,7 +560,8 @@ final class Static_Site_Importer_Commerce_Scorecard {
 	 * figure beside a currency marker equal to its price, each only in a
 	 * product-shaped text (see product_text()), and the first 80 characters
 	 * of a catalog description of at least 24. A name or price mentioned in
-	 * prose is editorial text, not a stale copy of product data.
+	 * prose is editorial text, not a stale copy of product data, and so is
+	 * the name of an offer the store does not sell (see unsold_offer()).
 	 *
 	 * @param array<string,mixed>|null            $scan     Document scan, or null when unparsed.
 	 * @param array<string,mixed>|null            $catalog  Normalized source catalog.
@@ -575,8 +578,9 @@ final class Static_Site_Importer_Commerce_Scorecard {
 		if ( array() === $reference ) {
 			return self::not_measured( $threshold, $usable || null !== $products ? 'no_reference_products' : 'source_catalog_absent' );
 		}
-		$names = self::reference_names( $catalog, $products );
-		$texts = array();
+		$names  = self::reference_names( $catalog, $products );
+		$prices = self::known_prices( $catalog, $products );
+		$texts  = array();
 		foreach ( $scan['texts'] as $text ) {
 			$texts[] = array(
 				'scanned' => $text,
@@ -594,7 +598,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			$description = strlen( $description ) >= 24 ? substr( $description, 0, 80 ) : '';
 			foreach ( $texts as $text ) {
 				$found = array(
-					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ) && ! self::labels_other_destination( $text['scanned'], $product ),
+					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ) && ! self::labels_other_destination( $text['scanned'], $product ) && ! self::unsold_offer( $text['scanned'], $text['scanned']['offer'] ?? array(), $prices, $scan ),
 					'price'       => null !== $price && in_array( $price, $text['figures'], true ) && self::priced_product_text( $text['scanned'], $names ),
 					'description' => '' !== $description && str_contains( $text['words'], $description ),
 				);
@@ -797,6 +801,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			'bound'     => array(),
 			'texts'     => array(),
 			'buttons'   => array(),
+			'commerce'  => array(),
 		);
 		foreach ( $documents as $path => $blocks ) {
 			self::walk( $blocks, (string) $path, false, false, $scan );
@@ -834,7 +839,8 @@ final class Static_Site_Importer_Commerce_Scorecard {
 				}
 			}
 			if ( null !== $kind ) {
-				$scan['bound'][ $kind ] = ( $scan['bound'][ $kind ] ?? 0 ) + 1;
+				$scan['bound'][ $kind ]    = ( $scan['bound'][ $kind ] ?? 0 ) + 1;
+				$scan['commerce'][ $path ] = true;
 			}
 			$listing = null !== $kind && ( str_starts_with( $kind, 'woocommerce/product-collection' ) || 'woocommerce/product-template' === $kind );
 			$inside  = $bound || ( null !== $kind && ! $listing );
@@ -870,6 +876,11 @@ final class Static_Site_Importer_Commerce_Scorecard {
 					$scan['texts'][ $index ]['context'] ??= 'card';
 				}
 			}
+			$priced = array() === $inner ? array() : array_filter( array_map( static fn( int $index ): array => self::figures( $scan['texts'][ $index ]['text'] ), $subtree ) );
+			foreach ( array() !== $priced ? $subtree : array() as $index ) {
+				// The nearest container with a price; with several, no one price is the text's.
+				$scan['texts'][ $index ]['offer'] ??= 1 === count( $priced ) ? array_merge( ...$priced ) : array();
+			}
 			$level['texts'] = array_merge( $level['texts'], $subtree );
 			$level['image'] = $level['image'] || $image;
 		}
@@ -887,13 +898,66 @@ final class Static_Site_Importer_Commerce_Scorecard {
 		if ( array() === self::figures( (string) $text['text'] ) ) {
 			return false;
 		}
+		return self::names_product( $text, $names ) || self::product_text( $text, true, '' );
+	}
+
+	/**
+	 * Whether a scanned text is shaped as one of the products' names.
+	 *
+	 * @param array<string,mixed> $text  Scanned text.
+	 * @param array<int,string>   $names Normalized reference product names.
+	 */
+	private static function names_product( array $text, array $names ): bool {
 		$words = ' ' . self::name( (string) $text['text'] ) . ' ';
 		foreach ( $names as $name ) {
 			if ( str_contains( $words, ' ' . $name . ' ' ) && self::product_text( $text, true, $name ) ) {
 				return true;
 			}
 		}
-		return self::product_text( $text, true, '' );
+		return false;
+	}
+
+	/**
+	 * Whether a text belongs to an offer the store does not sell, such as a
+	 * workshop described on a services page: the owner edits it on the page,
+	 * so it is not a copy of product data, even when it shares a product's
+	 * name. The offer's price must be one neither the catalog nor the store
+	 * knows, on a page (not a template or part) without any bound commerce
+	 * block, outside a product card. Anything less certain stays reported.
+	 *
+	 * @param array<string,mixed> $text    Scanned text.
+	 * @param array<int,string>   $figures Price figures of the offer.
+	 * @param array<int,string>   $prices  Prices the catalog and the store know.
+	 * @param array<string,mixed> $scan    Document scan.
+	 */
+	private static function unsold_offer( array $text, array $figures, array $prices, array $scan ): bool {
+		return array() !== $figures
+			&& array() !== $prices
+			&& array() === array_intersect( $figures, $prices )
+			&& null === ( $text['context'] ?? null )
+			&& str_starts_with( (string) $text['document'], 'pages/' )
+			&& ! isset( $scan['commerce'][ $text['document'] ] );
+	}
+
+	/**
+	 * Every price the usable catalog (variants included) and the store hold,
+	 * as two-place decimals.
+	 *
+	 * @param array<string,mixed>|null            $catalog  Normalized source catalog.
+	 * @param array<int,array<string,mixed>>|null $products Woo products.
+	 * @return array<int,string>
+	 */
+	private static function known_prices( ?array $catalog, ?array $products ): array {
+		$rows   = array_merge( null !== $catalog && empty( $catalog['invalid'] ) ? ( $catalog['products'] ?? array() ) : array(), $products ?? array() );
+		$prices = array();
+		foreach ( $rows as $row ) {
+			foreach ( array_merge( array( $row ), is_array( $row['variants'] ?? null ) ? $row['variants'] : array() ) as $priced ) {
+				foreach ( array( 'price', 'regular_price', 'sale_price' ) as $field ) {
+					$prices[] = Static_Site_Importer_Commerce_Catalog::decimal( $priced[ $field ] ?? null );
+				}
+			}
+		}
+		return array_values( array_unique( array_filter( $prices, 'is_string' ) ) );
 	}
 
 	/**
