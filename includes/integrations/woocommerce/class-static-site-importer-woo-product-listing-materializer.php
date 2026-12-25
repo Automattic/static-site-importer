@@ -55,6 +55,9 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		'rating'     => 'rating',
 	);
 
+	/** Query variable naming the catalog order one listing query asks for. */
+	private const ORDER_QUERY_VAR = 'static_site_importer_listing_order';
+
 	/** Native paging appended after the grid of a paginated page listing. */
 	private const PAGINATION = '<!-- wp:query-pagination {"layout":{"type":"flex","justifyContent":"center"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->';
 
@@ -729,6 +732,8 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		define( 'STATIC_SITE_IMPORTER_LISTING_RUNTIME_REGISTERED', true );
 		add_filter( 'loop_shop_per_page', array( self::class, 'archive_per_page' ), 20 );
 		add_filter( 'query_loop_block_query_vars', array( self::class, 'page_ordering' ), 100, 2 );
+		// After the product collection's own sorting clauses.
+		add_filter( 'posts_clauses', array( self::class, 'order_clauses' ), 20, 2 );
 		add_filter( 'render_block', array( self::class, 'render_control' ), 10, 2 );
 	}
 
@@ -748,10 +753,39 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( ! in_array( $order, self::SORT_ORDERS, true ) || ! function_exists( 'WC' ) ) {
 			return $query;
 		}
-		// WooCommerce splits "price-desc" only when it reads the request itself.
-		$parts   = explode( '-', $order );
-		$catalog = WC()->query->get_catalog_ordering_args( $parts[0], $parts[1] ?? '' );
-		return array_merge( $query, $catalog );
+		// WooCommerce splits a value such as `price-desc` only when it reads the
+		// request itself; an explicit order is passed as its two parts.
+		list( $orderby, $direction ) = array_pad( explode( '-', $order, 2 ), 2, '' );
+
+		$catalog = WC()->query->get_catalog_ordering_args( $orderby, $direction );
+		// It sorts price, popularity and rating by filtering the clauses of every later
+		// query. `order_clauses()` applies them to this listing's query alone.
+		WC()->query->remove_ordering_args();
+		return array_merge( $query, $catalog, array( self::ORDER_QUERY_VAR => $order ) );
+	}
+
+	/**
+	 * Sort one listing query by WooCommerce's product lookup table.
+	 *
+	 * @param array<string,string> $clauses Query clauses.
+	 * @param WP_Query             $query   Query being built.
+	 * @return array<string,string>
+	 */
+	public static function order_clauses( array $clauses, WP_Query $query ): array {
+		if ( ! function_exists( 'WC' ) ) {
+			return $clauses;
+		}
+		switch ( $query->get( self::ORDER_QUERY_VAR ) ) {
+			case 'price':
+				return WC()->query->order_by_price_asc_post_clauses( $clauses );
+			case 'price-desc':
+				return WC()->query->order_by_price_desc_post_clauses( $clauses );
+			case 'popularity':
+				return WC()->query->order_by_popularity_post_clauses( $clauses );
+			case 'rating':
+				return WC()->query->order_by_rating_post_clauses( $clauses );
+		}
+		return $clauses;
 	}
 
 	/**

@@ -348,18 +348,58 @@ foreach ( array(
 class WP_Block {
 	public array $context = array();
 }
+class WP_Query {
+	public function __construct( private array $query_vars ) {}
+	public function get( string $name ): mixed {
+		return $this->query_vars[ $name ] ?? '';
+	}
+}
+/** WooCommerce's catalog ordering: an explicit order is used as given, and price, popularity and rating sort by a clause filter that stays until removed. */
+class WC_Query {
+	public array $clause_filters = array();
+	public function get_catalog_ordering_args( string $orderby = '', string $order = '' ): array {
+		if ( '' === $orderby ) {
+			list( $orderby, $order ) = array_pad( explode( '-', (string) ( $_GET['orderby'] ?? 'menu_order' ) ), 2, $order ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- Public request fixture.
+		}
+		$order = strtoupper( $order );
+		$args  = array(
+			'orderby' => $orderby,
+			'order'   => 'DESC' === $order ? 'DESC' : 'ASC',
+		);
+		if ( 'menu_order' === $orderby ) {
+			$args['orderby'] = 'menu_order title';
+		} elseif ( 'date' === $orderby ) {
+			$args['orderby'] = 'date ID';
+			$args['order']   = 'ASC' === $order ? 'ASC' : 'DESC';
+		} elseif ( 'price' === $orderby ) {
+			$this->clause_filters[] = 'DESC' === $order ? 'order_by_price_desc_post_clauses' : 'order_by_price_asc_post_clauses';
+		} elseif ( 'popularity' === $orderby ) {
+			$this->clause_filters[] = 'order_by_popularity_post_clauses';
+		} elseif ( 'rating' === $orderby ) {
+			$this->clause_filters[] = 'order_by_rating_post_clauses';
+		}
+		return $args;
+	}
+	public function remove_ordering_args(): void {
+		$this->clause_filters = array();
+	}
+	public function order_by_price_asc_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'min_price ASC' ) );
+	}
+	public function order_by_price_desc_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'max_price DESC' ) );
+	}
+	public function order_by_popularity_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'total_sales DESC' ) );
+	}
+	public function order_by_rating_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'average_rating DESC' ) );
+	}
+}
 function WC(): object { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid
-	return (object) array(
-		'query' => new class() {
-			// Like WooCommerce, a given field is used as is: only the request's own value is split.
-			public function get_catalog_ordering_args( string $orderby = '', string $order = '' ): array {
-				return array(
-					'orderby' => $orderby,
-					'order'   => 'DESC' === strtoupper( $order ) ? 'DESC' : 'ASC',
-				);
-			}
-		},
-	);
+	static $woocommerce = null;
+	$woocommerce ??= (object) array( 'query' => new WC_Query() );
+	return $woocommerce;
 }
 $block                   = new WP_Block();
 $block->context['query'] = $query;
@@ -371,10 +411,28 @@ $source_query            = array(
 $_GET['orderby']         = 'price-desc'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public request fixture.
 $ordered                 = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
 $assert( 'price' === $ordered['orderby'] && 'DESC' === $ordered['order'] && $source_query['post__in'] === $ordered['post__in'] && $source_query['tax_query'] === $ordered['tax_query'], 'Chosen catalog ordering changes order, not category or membership.' );
-foreach ( array( 'title-asc' => array( 'title', 'ASC' ), 'title-desc' => array( 'title', 'DESC' ), 'price' => array( 'price', 'ASC' ), 'rating' => array( 'rating', 'ASC' ) ) as $choice => $expected ) {
-	$_GET['orderby'] = $choice;
-	$ordered         = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
-	$assert( array( $ordered['orderby'], $ordered['order'] ) === $expected, $choice . ' reaches WooCommerce as a field and a direction.' );
+// The SQL order each option gives the listing's query, and the one a later query keeps.
+$sorted_by = static function ( array $query_vars ): string {
+	$clauses = array( 'orderby' => trim( ( $query_vars['orderby'] ?? '' ) . ' ' . ( $query_vars['order'] ?? '' ) ) );
+	foreach ( WC()->query->clause_filters as $filter ) {
+		$clauses = WC()->query->$filter( $clauses );
+	}
+	return Static_Site_Importer_Woo_Product_Listing_Materializer::order_clauses( $clauses, new WP_Query( $query_vars ) )['orderby'];
+};
+foreach ( array(
+	'menu_order' => 'menu_order title ASC',
+	'popularity' => 'total_sales DESC',
+	'rating'     => 'average_rating DESC',
+	'date'       => 'date ID DESC',
+	'price'      => 'min_price ASC',
+	'price-desc' => 'max_price DESC',
+	'title-asc'  => 'title ASC',
+	'title-desc' => 'title DESC',
+) as $option => $expected ) {
+	$_GET['orderby'] = $option;
+	$vars            = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
+	$assert( $expected === $sorted_by( $vars ), "Option {$option} sorts the listing by {$expected}, got {$sorted_by( $vars )}." );
+	$assert( 'date DESC' === $sorted_by( array( 'orderby' => 'date', 'order' => 'DESC' ) ), "Option {$option} leaves later queries on the page alone." );
 }
 unset( $_GET['orderby'] );
 $assert( Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block ) === $source_query, 'Hand-picked default keeps source order.' );
