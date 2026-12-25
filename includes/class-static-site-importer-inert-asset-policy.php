@@ -73,7 +73,8 @@ final class Static_Site_Importer_Inert_Asset_Policy {
 			return null;
 		}
 		try {
-			token_get_all( $code, TOKEN_PARSE );
+			$tokens = token_get_all( $code, TOKEN_PARSE );
+			unset( $tokens );
 		} catch ( ParseError $error ) {
 			$detail = sprintf( 'Generated %1$s does not parse: %2$s on line %3$d', $target, $error->getMessage(), $error->getLine() );
 			return new WP_Error(
