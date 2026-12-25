@@ -232,6 +232,10 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				$prepared['args']['provider_layout_overlays'][] = $binding['product_presentation'];
 			}
 		}
+		if ( ! empty( $prepared['args']['provider_layout_overlays'] ) ) {
+			// The cached bootstraps predate these stylesheets and would replace the one that loads them.
+			unset( $prepared['font_overlay'], $prepared['internal_link_overlay'] );
+		}
 		$prepared['args']['whole_page_provider_results']  = $page_ready ? array() : self::whole_page_provider_results( $entities );
 		$prepared['args']['activate']                     = $page_ready ? false : ! empty( $prepared['args']['activate'] );
 		$prepared['args']['defer_materialization_commit'] = true;
