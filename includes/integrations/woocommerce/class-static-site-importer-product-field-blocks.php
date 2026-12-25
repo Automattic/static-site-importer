@@ -7,6 +7,9 @@
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
 require_once __DIR__ . '/class-static-site-importer-product-grid-runtime.php';
+if ( ! class_exists( 'Static_Site_Importer_Product_Finding_Materializer' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-product-finding-materializer.php';
+}
 
 final class Static_Site_Importer_Product_Field_Blocks {
 	/** Carry only presentation supports to a replacement block. */
@@ -325,14 +328,118 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * Whether a text is the product's price: the amount, its currency and at
 	 * most a short label ("from $3.50"). A sentence that happens to hold the
 	 * same number ("over 150 rhinestones" on a 150.00 product) is prose.
+	 * Either separator may mark the decimals ("5,00", "5.00"); a lone group of
+	 * three digits ("1.234") is thousands, as catalog prices have two decimals.
 	 */
 	private static function shows_price( string $text, string $price ): bool {
-		if ( '' === $price || ! preg_match( '/^([^\d]*?)(\d+(?:[,.]\d+)*)([^\d]*)$/u', $text, $match ) || (float) str_replace( ',', '', $match[2] ) !== (float) $price ) {
-			return false;
+		return null !== self::price_parts( $text, $price );
+	}
+
+	/**
+	 * The text before, the figure, its digit-group separator and the text after,
+	 * when a text is the product's price.
+	 *
+	 * @return array<int|string,string>|null
+	 */
+	private static function price_parts( string $text, string $price ): ?array {
+		if ( '' === $price || ! preg_match( '/^(?<before>[^\d]*?)(?<figure>' . Static_Site_Importer_Product_Finding_Materializer::PRICE_FIGURE . ')(?<after>[^\d]*)$/u', $text, $match ) || (float) Static_Site_Importer_Product_Finding_Materializer::normalize_product_price( $match['figure'] ) !== (float) $price ) {
+			return null;
 		}
 		$currency = '(?:\p{Sc}|\b[A-Z]{3}\b)';
-		$marked   = preg_match( '/' . $currency . '\s*$/u', $match[1] ) || preg_match( '/^\s*' . $currency . '/u', $match[3] );
-		return preg_match_all( '/\p{L}+/u', $match[1] . ' ' . $match[3] ) <= ( $marked ? 6 : 2 );
+		$marked   = preg_match( '/' . $currency . '\s*$/u', $match['before'] ) || preg_match( '/^\s*' . $currency . '/u', $match['after'] );
+		return preg_match_all( '/\p{L}+/u', $match['before'] . ' ' . $match['after'] ) <= ( $marked ? 6 : 2 ) ? $match : null;
+	}
+
+	/**
+	 * How a page writes the product's price in the store's currency.
+	 *
+	 * `decimal` and `thousands` are '' where the figure shows none.
+	 *
+	 * @param string $markup   Source page markup.
+	 * @param array  $product  Product row.
+	 * @param string $currency Currency code.
+	 * @param string $symbol   Currency symbol.
+	 * @return array<int,array{position:string,decimal:string,thousands:string}>
+	 */
+	public static function price_formats( string $markup, array $product, string $currency, string $symbol ): array {
+		$formats = array();
+		$mark    = '(?:' . implode( '|', array_map( static fn( string $text ): string => preg_quote( $text, '/' ), array_filter( array( $symbol, $currency ) ) ) ) . ')';
+		$walk    = static function ( array $nodes ) use ( &$walk, &$formats, $product, $mark ): void {
+			foreach ( $nodes as $node ) {
+				$walk( $node['innerBlocks'] ?? array() );
+				if ( ! in_array( $node['blockName'], array( 'core/paragraph', 'core/heading' ), true ) ) {
+					continue;
+				}
+				foreach ( array( 'regular_price', 'sale_price' ) as $key ) {
+					$parts = self::price_parts( self::text( (string) $node['innerHTML'] ), (string) ( $product[ $key ] ?? '' ) );
+					if ( null === $parts ) {
+						continue;
+					}
+					if ( preg_match( '/' . $mark . '(\s*)$/u', $parts['before'], $space ) ) {
+						$position = 'left';
+					} elseif ( preg_match( '/^(\s*)' . $mark . '/u', $parts['after'], $space ) ) {
+						$position = 'right';
+					} else {
+						continue;
+					}
+					$formats[] = array(
+						'position'  => $position . ( '' === $space[1] ? '' : '_space' ),
+						'decimal'   => preg_match( '/([.,])\d{1,2}$/', $parts['figure'], $tail ) ? $tail[1] : '',
+						'thousands' => (string) preg_replace( '/\s/u', ' ', $parts['sep'] ),
+					);
+				}
+			}
+		};
+		$walk( parse_blocks( $markup ) );
+		return $formats;
+	}
+
+	/** The text of a paragraph that holds nothing but unformatted text, or ''. */
+	private static function plain_paragraph( array $node ): string {
+		if ( 'core/paragraph' !== $node['blockName'] || isset( $node['attrs']['dropCap'] ) || ! preg_match( '/^\s*<p\b[^>]*>([^<]+)<\/p>\s*$/i', (string) ( $node['innerHTML'] ?? '' ), $match ) ) {
+			return '';
+		}
+		return self::text( $match[1] );
+	}
+
+	/**
+	 * Path of the block with the last text in a tree, or ''.
+	 *
+	 * @param array  $nodes       Parsed blocks.
+	 * @param string $parent_path Path of the blocks' parent.
+	 */
+	private static function last_text_path( array $nodes, string $parent_path ): string {
+		foreach ( array_reverse( $nodes, true ) as $index => $node ) {
+			$path = $parent_path . '/' . $index;
+			$last = self::last_text_path( $node['innerBlocks'] ?? array(), $path );
+			if ( '' !== $last || '' !== self::block_text( $node ) ) {
+				return '' !== $last ? $last : $path;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * The live SKU for a line such as "SKU: 0012", keeping its label.
+	 *
+	 * The block prints the label, a space and the SKU. A line it would draw
+	 * differently (no space, no label, text alignment) stays as it is. A short
+	 * SKU is not proof enough: "Stock 12" may be another number.
+	 *
+	 * @param array  $node Parsed block.
+	 * @param string $sku  Product SKU.
+	 */
+	private static function sku_line( array $node, string $sku ): ?array {
+		$text  = self::plain_paragraph( $node );
+		$attrs = $node['attrs'] ?? array();
+		if ( strlen( $sku ) < 4 || ! str_ends_with( $text, ' ' . $sku ) || isset( $attrs['align'] ) || isset( $attrs['style']['typography']['textAlign'] ) || array_diff( array_keys( $attrs['style'] ?? array() ), array( 'color', 'typography', 'spacing' ) ) ) {
+			return null;
+		}
+		$label = substr( $text, 0, -strlen( ' ' . $sku ) );
+		if ( ! preg_match( '/^\D*\p{L}\D*$/u', $label ) || preg_match_all( '/\p{L}+/u', $label ) > 3 ) {
+			return null;
+		}
+		return self::dynamic_block( 'woocommerce/product-sku', self::presentation_attrs( $attrs, array( 'prefix' => htmlspecialchars( $label, ENT_NOQUOTES, 'UTF-8' ) ) ) );
 	}
 
 	/** Exact resource aliases from the producer plan and its attachment projection. */
@@ -632,6 +739,18 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			};
 			$photos( $blocks );
 		}
+		// A breadcrumb trail ends in the current page's own, unlinked name.
+		$trail_ends = array();
+		$trails     = static function ( array $nodes, string $parent_path = '' ) use ( &$trails, &$trail_ends ): void {
+			foreach ( $nodes as $index => $node ) {
+				$path = $parent_path . '/' . $index;
+				if ( 'core/group' === $node['blockName'] && 'nav' === ( $node['attrs']['tagName'] ?? '' ) ) {
+					$trail_ends[ self::last_text_path( $node['innerBlocks'] ?? array(), $path ) ] = true;
+				}
+				$trails( $node['innerBlocks'] ?? array(), $path );
+			}
+		};
+		$trails( $blocks );
 		$references = array();
 		foreach ( array( (string) ( $product['url'] ?? '' ), (string) ( $product['source_route'] ?? '' ) ) as $reference ) {
 			if ( 1 < strlen( trim( $reference, '/' ) ) ) {
@@ -640,7 +759,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			}
 		}
 		$references = array_values( array_filter( array_unique( $references ) ) );
-		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $trail_ends, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
 			if ( ( $has_gallery || null !== $gallery_path || $photo_paths ) && ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) ) {
 				$html = serialize_block( $node );
 				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $html, $sources );
@@ -657,6 +776,14 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			$name = self::text( (string) ( $product['name'] ?? '' ) );
 			if ( '' !== $name && $text === $name && 'core/heading' === $node['blockName'] ) {
 				$role = 'name';
+			}
+			if ( '' !== $name && isset( $trail_ends[ $path ] ) && self::plain_paragraph( $node ) === $name ) {
+				// Level 0 is the title as a paragraph.
+				return self::dynamic_block( 'core/post-title', self::presentation_attrs( $node['attrs'] ?? array(), array( 'level' => 0 ) ) );
+			}
+			$sku_line = self::sku_line( $node, self::text( (string) ( $product['sku'] ?? '' ) ) );
+			if ( null !== $sku_line ) {
+				return $sku_line;
 			}
 			if ( in_array( $node['blockName'], array( 'core/paragraph', 'core/heading' ), true ) ) {
 				foreach ( array( 'price', 'regular_price', 'sale_price' ) as $key ) {

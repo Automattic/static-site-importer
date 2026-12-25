@@ -21,6 +21,9 @@ if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Normalizer' ) ) {
 
 /** Seeds provider products from report findings and grafts cart shortcodes. */
 final class Static_Site_Importer_Product_Finding_Materializer {
+	/** Pattern of one price figure: digit groups with an optional decimal part, or a plain number. */
+	public const PRICE_FIGURE = '\d{1,3}(?<sep>[.,\x{27}\x{2019}\s\x{a0}\x{2009}\x{202f}])\d{2,3}(?:\k<sep>\d{2,3})*(?<=\d{3})(?:(?!\k<sep>)[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?';
+
 	/**
 	 * Resolve the page content key that owns a fallback region.
 	 *
