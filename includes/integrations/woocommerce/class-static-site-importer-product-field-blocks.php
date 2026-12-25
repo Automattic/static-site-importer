@@ -7,6 +7,9 @@
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
 require_once __DIR__ . '/class-static-site-importer-product-grid-runtime.php';
+if ( ! class_exists( 'Static_Site_Importer_Product_Finding_Materializer' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-product-finding-materializer.php';
+}
 
 final class Static_Site_Importer_Product_Field_Blocks {
 	/** Carry only presentation supports to a replacement block. */
@@ -325,14 +328,16 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * Whether a text is the product's price: the amount, its currency and at
 	 * most a short label ("from $3.50"). A sentence that happens to hold the
 	 * same number ("over 150 rhinestones" on a 150.00 product) is prose.
+	 * Either separator may mark the decimals ("5,00", "5.00"); a lone group of
+	 * three digits ("1.234") is thousands, as catalog prices have two decimals.
 	 */
 	private static function shows_price( string $text, string $price ): bool {
-		if ( '' === $price || ! preg_match( '/^([^\d]*?)(\d+(?:[,.]\d+)*)([^\d]*)$/u', $text, $match ) || (float) str_replace( ',', '', $match[2] ) !== (float) $price ) {
+		if ( '' === $price || ! preg_match( '/^(?<before>[^\d]*?)(?<figure>' . Static_Site_Importer_Product_Finding_Materializer::PRICE_FIGURE . ')(?<after>[^\d]*)$/u', $text, $match ) || (float) Static_Site_Importer_Product_Finding_Materializer::normalize_product_price( $match['figure'] ) !== (float) $price ) {
 			return false;
 		}
 		$currency = '(?:\p{Sc}|\b[A-Z]{3}\b)';
-		$marked   = preg_match( '/' . $currency . '\s*$/u', $match[1] ) || preg_match( '/^\s*' . $currency . '/u', $match[3] );
-		return preg_match_all( '/\p{L}+/u', $match[1] . ' ' . $match[3] ) <= ( $marked ? 6 : 2 );
+		$marked   = preg_match( '/' . $currency . '\s*$/u', $match['before'] ) || preg_match( '/^\s*' . $currency . '/u', $match['after'] );
+		return preg_match_all( '/\p{L}+/u', $match['before'] . ' ' . $match['after'] ) <= ( $marked ? 6 : 2 );
 	}
 
 	/** Exact resource aliases from the producer plan and its attachment projection. */

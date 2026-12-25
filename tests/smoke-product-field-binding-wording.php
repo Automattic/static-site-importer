@@ -45,6 +45,32 @@ foreach ( array( 'This laser engraved hat features fluttering butterflies and ov
 foreach ( array( '150', '$150', 'Fra 150 kr', 'Price: from $150 USD' ) as $figure ) {
 	$assert( str_contains( Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $figure ), array( 'price' => '150.00' ) ), 'woocommerce/product-price' ), 'A price label stays a price: ' . $figure );
 }
+// Price texts by number format: the price each one shows, and prices it must not be read as.
+foreach ( array(
+	array( '5,00 €', '5.00', array( '500.00' ) ),
+	array( '5.00 €', '5.00', array( '500.00' ) ),
+	array( '7,5 €', '7.50', array( '75.00' ) ),
+	array( '1.234,56 €', '1234.56', array( '123456.00', '1.23' ) ),
+	array( '$1,234.56', '1234.56', array( '123456.00', '1.23' ) ),
+	array( '1 234,56 €', '1234.56', array( '123456.00', '234.56' ) ),
+	array( "1\u{a0}234,56\u{a0}€", '1234.56', array( '123456.00', '234.56' ) ),
+	array( "1\u{202f}234,56\u{202f}€", '1234.56', array( '123456.00', '234.56' ) ),
+	array( "1\u{2009}234 €", '1234.00', array( '1.23', '234.00' ) ),
+	array( 'CHF 1’234.50', '1234.50', array( '234.50' ) ),
+	array( '1.234 €', '1234.00', array( '1.23' ) ),
+	array( '$1,234', '1234.00', array( '1.23' ) ),
+	array( '5.000 €', '5000.00', array( '5.00' ) ),
+	array( '1.234.567 €', '1234567.00', array( '1234.57' ) ),
+	array( '₹1,23,456.00', '123456.00', array( '1234.56' ) ),
+) as list( $figure, $price, $others ) ) {
+	$assert( str_contains( Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $figure ), array( 'price' => $price ) ), 'woocommerce/product-price' ), $figure . ' shows the price ' . $price );
+	foreach ( $others as $other ) {
+		$assert( $paragraph( $figure ) === Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $figure ), array( 'price' => $other ) ), $figure . ' is not the price ' . $other );
+	}
+}
+foreach ( array( '2 150 €', '1.2.34 €', '1,234.567 €', '1.50.00 €' ) as $figure ) {
+	$assert( $paragraph( $figure ) === Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $figure ), array( 'price' => '150.00' ) ), $figure . ' is not the price 150.00' );
+}
 $existing = '<!-- wp:woocommerce/product-image-gallery /-->' . $group( 'gallery-lightbox-wrapper', '<!-- wp:image --><figure><img src="/other.jpg" /></figure><!-- /wp:image -->' );
 $assert( $existing === Static_Site_Importer_Product_Field_Blocks::bind_document( $existing, array( 'images' => array( array( 'src' => '/product.jpg' ) ) ) ), 'Unrelated lightbox photos survive' );
 echo "PASS product field binding\n";
