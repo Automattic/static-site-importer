@@ -618,11 +618,78 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		) ?? $html;
 	}
 
+	/** Whether a CSS value is a plain length that means the same on any element. */
+	public static function is_absolute_length( mixed $value ): bool {
+		if ( ! is_string( $value ) || strlen( $value ) > 120 || ! preg_match( '/[0-9](?:px|rem|vw|vh)\b/', $value ) ) {
+			return false;
+		}
+		$arithmetic = preg_replace( '/\b(?:calc|min|max|clamp)(?=\()|(?<=[0-9])(?:px|rem|vw|vh)\b/', '', $value );
+		return is_string( $arithmetic ) && 1 === preg_match( '/^[0-9.,()+*\/\s-]+$/D', $arithmetic );
+	}
+
+	/** Carry a country picker's icon, its size and its color in className. */
+	public static function country_icon_token( string $svg, string $width, string $height, string $color ): string {
+		$svg  = self::sanitized_inline_svg( $svg );
+		$icon = array( $svg, $width, $height, self::is_plain_color( $color ) ? $color : '' );
+		$json = self::valid_country_icon( $icon ) ? wp_json_encode( $icon ) : false;
+		if ( ! is_string( $json ) || strlen( $json ) > 6144 ) {
+			return '';
+		}
+		return 'ssi-country-icon-' . rtrim( strtr( base64_encode( $json ), '+/', '-_' ), '=' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes a bounded icon for a persisted CSS-class transport token, not obfuscation.
+	}
+
+	/** Whether a value is a color name, hex color or color function. */
+	private static function is_plain_color( string $value ): bool {
+		return 1 === preg_match( '/^(?:#[0-9a-f]{3,8}|[a-z]{3,30}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([0-9a-z.%,\/\s+-]{1,80}\))$/Di', $value );
+	}
+
+	/** Validate a country icon before it is saved and again before it is rendered. */
+	private static function valid_country_icon( mixed $icon ): bool {
+		return is_array( $icon ) && array_is_list( $icon ) && 4 === count( $icon )
+			&& is_string( $icon[0] ) && str_starts_with( $icon[0], '<svg' ) && ! str_contains( $icon[0], '<!' ) && self::valid_inline_svg( $icon[0] )
+			&& self::is_absolute_length( $icon[1] ) && self::is_absolute_length( $icon[2] )
+			&& is_string( $icon[3] ) && ( '' === $icon[3] || self::is_plain_color( $icon[3] ) );
+	}
+
+	/**
+	 * Show the source country picker's icon while no country is selected.
+	 *
+	 * The provider paints nothing ahead of its arrow until a country is
+	 * chosen. The icon stands there until then and hides when the provider's
+	 * flag appears. It cancels the two provider gaps around the empty flag, so
+	 * the arrow follows the icon as in the source.
+	 *
+	 * @param string $html Provider field HTML.
+	 */
+	private static function with_country_icon( string $html ): string {
+		if ( ! preg_match_all( '/\bssi-country-icon-([A-Za-z0-9_-]+)/', $html, $matches ) ) {
+			return $html;
+		}
+		$html = preg_replace( '/\s?\bssi-country-icon-[A-Za-z0-9_-]+/', '', $html ) ?? $html;
+		// The provider suffixes the copy on its field wrapper; the shortest is the token itself.
+		usort( $matches[1], static fn( string $left, string $right ): int => strlen( $left ) <=> strlen( $right ) );
+		$json = strlen( $matches[1][0] ) <= 8192 ? base64_decode( strtr( $matches[1][0], '-_', '+/' ), true ) : false; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes the persisted icon transport token before validating it.
+		$icon = is_string( $json ) ? json_decode( $json, true ) : null;
+		if ( ! self::valid_country_icon( $icon ) ) {
+			return $html;
+		}
+		$style  = 'flex:none;width:' . $icon[1] . ';height:' . $icon[2] . ';margin-inline-end:-.8em' . ( '' !== $icon[3] ? ';color:' . $icon[3] : '' );
+		$markup = '<span class="ssi-country-icon" aria-hidden="true" data-wp-bind--hidden="context.selectedCountry.flag" style="' . htmlspecialchars( $style, ENT_QUOTES, 'UTF-8' ) . '">'
+			. '<svg style="display:block;width:100%;height:100%"' . substr( $icon[0], strlen( '<svg' ) ) . '</span>';
+		return preg_replace_callback(
+			'/<span\b[^>]*\bclass=("|\')[^"\']*\bjetpack-combobox-selected\b[^"\']*\1/i',
+			static fn( array $selected ): string => $markup . $selected[0],
+			$html,
+			1
+		) ?? $html;
+	}
+
 	/** Apply field help, choice label, phone destination and native sizing hooks. */
 	public static function project_wrapper_classes( string $html ): string {
 		// A telephone field without the country selector renders as a plain tel
 		// input ($is_plain_tel). It has no shell, carrier, or prefix box for those
 		// hooks to style.
+		$html                      = self::with_country_icon( $html );
 		$html                      = self::project_help_classes( $html );
 		$html                      = self::with_control_box( $html );
 		$choice_label              = array();

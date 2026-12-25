@@ -1598,10 +1598,53 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		if ( 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) && 0 < $control_index && Static_Site_Importer_Form_Field_Markup::is_provider_auxiliary_button( $state->controls, $control_index - 1 ) ) {
 			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $control_index - 1 ] );
+			if ( ! isset( $field_block['attrs']['default'] ) ) {
+				$field_block['attrs']['className'] = trim( $field_block['attrs']['className'] . ' ' . self::country_icon_token( $state, $control_index - 1 ) );
+			}
 		}
 		$state->field_blocks[ $control_index ] = $field_block;
 		$state->mapped_types[]                 = $field_block['name'];
 		$state->record_mapped( $control_index, $field_block['name'] );
+	}
+
+	/**
+	 * The leading icon of a consumed country picker that shows no country,
+	 * as the class token the form runtime renders it from.
+	 *
+	 * The provider draws its own arrow, so only an icon the source paints
+	 * ahead of a further one is carried: a lone icon may be the arrow itself.
+	 *
+	 * @param Static_Site_Importer_Form_Plan_State $state         Form plan state.
+	 * @param int                                  $trigger_index Country picker control index.
+	 */
+	private static function country_icon_token( Static_Site_Importer_Form_Plan_State $state, int $trigger_index ): string {
+		$icons = array();
+		foreach ( is_array( $state->form['presentation_graph']['visual_parts'] ?? null ) ? $state->form['presentation_graph']['visual_parts'] : array() as $part ) {
+			if ( is_array( $part ) && ( $part['index'] ?? null ) === $trigger_index && 'inline_svg' === ( $part['kind'] ?? null ) && preg_match( '/-svg-([0-9]{1,3})$/D', (string) ( $part['id'] ?? '' ), $ordinal ) ) {
+				$icons[ (int) $ordinal[1] ] = $part;
+			}
+		}
+		if ( count( $icons ) < 2 ) {
+			return '';
+		}
+		ksort( $icons );
+		$icon   = reset( $icons );
+		$styles = is_array( $icon['source_css']['styles'] ?? null ) ? $icon['source_css']['styles'] : array();
+		$size   = array();
+		foreach ( array( 'width', 'height' ) as $side ) {
+			$intrinsic     = $icon['intrinsic_size'][ $side ] ?? null;
+			$size[ $side ] = Static_Site_Importer_Provider_Form_Runtime_V1::is_absolute_length( $styles[ $side ] ?? null ) ? $styles[ $side ] : ( is_numeric( $intrinsic ) ? $intrinsic . 'px' : '' );
+		}
+		$token = Static_Site_Importer_Provider_Form_Runtime_V1::country_icon_token( is_string( $icon['markup'] ?? null ) ? trim( $icon['markup'] ) : '', $size['width'], $size['height'], is_string( $styles['color'] ?? null ) ? $styles['color'] : '' );
+		if ( '' === $token ) {
+			$state->control_attribute_losses[] = array(
+				'dimension'     => 'control',
+				'reason_code'   => 'inline_svg_icon_dropped',
+				'attribute'     => 'icon',
+				'control_index' => $trigger_index,
+			);
+		}
+		return $token;
 	}
 
 	/**

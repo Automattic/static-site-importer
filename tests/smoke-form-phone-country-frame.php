@@ -57,6 +57,23 @@ $checks['a box without a source sizing rule states none'] = ! str_contains( $siz
 $english = $seed( str_replace( "Téléphone. Sélectionnez l'indicatif du pays", 'Phone. Select a country code', $fixture ) );
 $checks['an English picker name is recognised'] = $framed( $english ) && ! str_contains( $english['markup'], 'Select a country code' );
 
+// #4349: the picker's leading icon shows until the provider paints a country's flag.
+$icon    = static function ( array $form ): string {
+	return preg_match( '/<button class="jetpack-combobox-trigger"[^>]*>(<span class="ssi-country-icon".*?<\/span>)<span class="jetpack-combobox-selected/s', $form['front'], $match ) ? $match[1] : '';
+};
+$carried = $icon( $form );
+$checks['the source icon stands before the provider flag'] = str_contains( $carried, 'd="M3 12h18"' ) && 1 === substr_count( $form['front'], 'M3 12h18' );
+$checks['the source arrow is not repeated'] = ! str_contains( $form['front'], 'M2 5l6 6 6-6' );
+$checks['a chosen country hides the icon'] = str_contains( $carried, 'data-wp-bind--hidden="context.selectedCountry.flag"' );
+$checks['the icon keeps its intrinsic size'] = str_contains( $carried, 'width:24px;height:24px' );
+$checks['no icon data reaches the page classes'] = ! str_contains( $form['front'], 'ssi-country-icon-' );
+$painted = $icon( $seed( str_replace( '.box input', '.prefix svg:first-child{width:max(calc(16px*1.4),20px);height:max(calc(16px*1.4),20px);color:rgb(0,90,60)}.box input', $fixture ) ) );
+$checks['the icon keeps its authored size and color'] = str_contains( $painted, 'width:max(calc(16px*1.4),20px);height:max(calc(16px*1.4),20px)' ) && str_contains( $painted, 'color:rgb(0,90,60)' );
+$globe   = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 12h18"/></svg>';
+$checks['a picker with only an arrow gets no icon'] = '' === $icon( $seed( str_replace( $globe, '', $fixture ) ) );
+$dialled = $seed( str_replace( $globe, $globe . '<span>+33</span>', $fixture ) );
+$checks['a picker showing a dial code gets no icon'] = str_contains( $dialled['markup'], '"default":"US"' ) && '' === $icon( $dialled );
+
 $name    = "Téléphone. Sélectionnez l'indicatif du pays";
 $caption = '<div><label class="caption-text" for="phone">Téléphone</label></div>';
 $kept    = array(
