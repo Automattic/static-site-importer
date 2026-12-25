@@ -754,7 +754,9 @@ class Static_Site_Importer_Form_Seeder {
 		$form     = Static_Site_Importer_Form_Presentation::normalize_unconditional_layout_variants( $form );
 		$controls = isset( $form['controls'] ) && is_array( $form['controls'] ) ? $form['controls'] : array();
 		$controls = self::with_file_type_restrictions( $form, $controls );
-		foreach ( self::intrinsic_width_counts( $form, $controls ) as $index => $count ) {
+		$counts   = self::intrinsic_width_counts( $form, $controls );
+		$form     = self::with_labels_on_their_own_line( $form, $controls, array_keys( $counts ) );
+		foreach ( $counts as $index => $count ) {
 			$controls[ $index ]['intrinsic_width_count'] = $count;
 			$widths                                      = self::authored_control_widths( $form, $index );
 			if ( isset( $widths['base'] ) && array() === array_filter( $widths, static fn ( string $width ): bool => ! self::is_definite_length( $width ) ) ) {
@@ -861,7 +863,7 @@ class Static_Site_Importer_Form_Seeder {
 	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
-	 * @return array<int,string> Attribute counts keyed by control index.
+	 * @return array<int,string> Attribute counts keyed by control index, empty for the browser default count.
 	 */
 	private static function intrinsic_width_counts( array $form, array $controls ): array {
 		$source = self::intrinsic_width_source_controls( $form, $controls );
@@ -879,9 +881,74 @@ class Static_Site_Importer_Form_Seeder {
 			};
 			if ( '' !== $attribute && preg_match( '/^0*([1-9][0-9]{0,8})$/D', trim( $element->getAttribute( $attribute ) ), $match ) ) {
 				$counts[ $index ] = $match[1];
+			} elseif ( '' !== $attribute && self::sits_in_flow( $form, $index ) ) {
+				// Without the attribute the browser draws its default count.
+				$counts[ $index ] = '';
 			}
 		}
 		return $counts;
+	}
+
+	/**
+	 * Keep each label above its control where a source `<br>` put it there. The
+	 * provider field has no line break: a control that fills the field wraps
+	 * below its label by itself, but one at its native width would sit beside it.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata.
+	 * @param array<int,int>                 $indexes  Controls at their native width.
+	 * @return array<string,mixed>
+	 */
+	private static function with_labels_on_their_own_line( array $form, array $controls, array $indexes ): array {
+		$source = array() === $indexes ? null : self::intrinsic_width_source_controls( $form, $controls );
+		$broken = array();
+		foreach ( $indexes as $index ) {
+			$break = $source[ $index ]->previousElementSibling ?? null;
+			$label = $break->previousElementSibling ?? null;
+			if ( 'br' === ( $break->tagName ?? '' ) && 'label' === ( $label->tagName ?? '' ) ) {
+				$broken[ $index ] = true;
+			}
+		}
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row_index => $row ) {
+			if ( isset( $broken[ $row['index'] ?? -1 ] ) ) {
+				$form['presentation_graph']['controls'][ $row_index ]['label']['styles'] = ( $row['label']['styles'] ?? array() ) + array( 'display' => 'block' );
+				unset( $broken[ $row['index'] ] );
+			}
+		}
+		foreach ( array_keys( $broken ) as $index ) {
+			$form['presentation_graph']['controls'][] = array(
+				'index' => $index,
+				'label' => array( 'styles' => array( 'display' => 'block' ) ),
+			);
+		}
+		return $form;
+	}
+
+	/**
+	 * Whether a control sits in normal flow, where an automatic width is its
+	 * native one. A flex or grid parent can stretch or grow the control. The
+	 * graph leaves out boxes without styles: a control it does not place counts
+	 * as in flow only when no box in the form is flex or grid.
+	 *
+	 * @param array<string,mixed> $form          Provider form manifest row.
+	 * @param int                 $control_index Control index.
+	 */
+	private static function sits_in_flow( array $form, int $control_index ): bool {
+		$nodes   = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$parent  = $nodes[ 'control-' . $control_index ]['parent'] ?? null;
+		$parents = null === $parent ? $nodes : array_intersect_key( $nodes, array( $parent => true ) );
+		$layouts = array_column( $parents, 'layout' );
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( isset( $parents[ $variant['node'] ?? '' ] ) ) {
+				$layouts[] = $variant['layout_patch'] ?? array();
+			}
+		}
+		foreach ( $layouts as $layout ) {
+			if ( 1 === preg_match( '/flex|grid|box/', (string) ( $layout['display'] ?? '' ) ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -938,10 +1005,10 @@ class Static_Site_Importer_Form_Seeder {
 		// Hidden inputs have no width, and the plan lists them after the visible
 		// controls wherever the source put them: match the others in order.
 		$visible = array_filter( $controls, static fn ( array $control ): bool => 'input' !== ( $control['tag'] ?? '' ) || 'hidden' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) );
-		foreach ( self::source_form_markup( $form ) as $html ) {
-			if ( ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
-				continue;
-			}
+		// A diagnostic copy can lack the attributes, so markup that states them goes first.
+		$markup = self::source_form_markup( $form );
+		$stated = array_filter( $markup, static fn ( string $html ): bool => 1 === preg_match( '/\b(?:size|cols)\s*=/i', $html ) );
+		foreach ( array_merge( $stated, array_diff_key( $markup, $stated ) ) as $html ) {
 			$document = new DOMDocument();
 			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 			$xpath  = new DOMXPath( $document );
