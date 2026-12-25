@@ -1215,8 +1215,14 @@ delivers once to the given notification route, one message per decision:
 homeboy workflow run lab/import-loop/supervise.json \
   --input sites=base44-imb,lovable-apex --input runs_dir=<runs> \
   --input tools_repo=<checkout> \
-  --input notification_transport=discord.run-completion --input notification_route=<route>
+  --input notification_transport=discord.run-completion --input notification_route=<route> \
+  --notification-transport discord.run-completion --notification-route <route>
 ```
+
+The two inputs route the supervisor's own decisions. The two flags route
+Homeboy's message when the cadence starts failing and when it recovers; without
+them a failing cadence is silent. Running the command again updates the
+registered cadence.
 
 The `sites` input accepts names from `sites.json` and slug bases of chains
 started from a URL. For a chain started with `ops/launch.sh <url> <base>-s1`,
@@ -1565,10 +1571,12 @@ flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the 
 ```sh
 IMPORT_LOOP_STUDIO= IMPORT_LOOP_STUDIO_HOME= homeboy workflow run lab/import-loop/corpus-pr.json \
   --input tools=<checkout> --input corpus=<corpus> --input runs_dir=<runs> \
-  --input sites=agency,bizcasual,bolt-lumen,sdnunca
+  --input sites=agency,bizcasual,bolt-lumen,sdnunca \
+  --notification-transport discord.run-completion --notification-route <route>
 ```
 
-Like the loop, each run first pins the tools at `origin/main` of the `tools`
+The notification flags route Homeboy's message when the cadence starts failing
+and when it recovers. Like the loop, each run first pins the tools at `origin/main` of the `tools`
 checkout (`tools.sh`), so merged tool changes apply on the next run without
 updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
