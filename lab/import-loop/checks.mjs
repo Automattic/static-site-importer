@@ -20,11 +20,14 @@ import { captureDir } from './capture-dir.mjs';
 import { readCaptureHtml } from './capture-includes.mjs';
 import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
+import { capturedPopupsFindings } from './captured-popups.mjs';
+import { capturedTabsFindings } from './captured-tabs.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
-import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
+import { whileServed } from './studio.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
@@ -380,7 +383,9 @@ export const unexportedRoutes = (held, parity, url, coverage = []) => {
 // An export that ships one document per device shows only one of them at
 // runtime; the walk skips other device documents and responsive-assembly
 // wrappers hidden at the reference profile and width. An assembly without a
-// phone or middle document shows its desktop document at every width.
+// phone or middle document shows its desktop document at every width. A document
+// reconciled from several devices marks elements shown on one device only or
+// hidden on some; the walk skips those the reference profile is not shown.
 const INTERACTION_PANELS = ['data-blocks-engine-capture-dialog-panel', 'data-blocks-engine-capture-listbox-panel'];
 const assemblyDocument = (node) => {
   if (node.tagName !== 'div' || !node.attrs.some(({ name }) => name === 'data-blocks-engine-capture-document-scope')) return null;
@@ -395,10 +400,11 @@ const assemblyDocuments = (node, found = new Set()) => {
 };
 const formControls = (html, shown = null, entry = null) => {
   const document = parse(html);
+  const device = entry && (entry.profile ?? entry.device ?? 'desktop');
   let shownAssembly = null;
   if (entry) {
     const shipped = assemblyDocuments(document);
-    if ((entry.profile ?? entry.device) === 'mobile' && shipped.has('mobile')) shownAssembly = 'mobile';
+    if (device === 'mobile' && shipped.has('mobile')) shownAssembly = 'mobile';
     else shownAssembly = entry.viewport < 1024 && shipped.has('middle') ? 'middle' : 'desktop';
   }
   const counts = new Map();
@@ -409,6 +415,8 @@ const formControls = (html, shown = null, entry = null) => {
     if (attrs.role === 'dialog' && attrs['aria-hidden'] === 'true') return;
     if (attrs.role === 'tabpanel' && 'hidden' in attrs) return;
     if (shown && 'data-blocks-engine-capture-device-document' in attrs && attrs['data-blocks-engine-capture-device-document'] !== shown) return;
+    if (device && (attrs['data-blocks-engine-capture-device-only'] ?? device) !== device) return;
+    if (device && attrs['data-blocks-engine-capture-device-hide']?.split(/\s+/).includes(device)) return;
     const assembly = shownAssembly && assemblyDocument(node);
     if (assembly && assembly !== shownAssembly) return;
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
@@ -546,32 +554,11 @@ function readPrevious(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
 }
 
-const answers = async (url) => {
-  try { await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }); return true; } catch { return false; }
-};
-
-// The import's server does not outlive a runner restart, and a caller of
-// checkImport other than evaluate.mjs (the tools gate re-evaluating a served
-// pass) does not start it. Every check that reads the site over HTTP would
-// then record a measurement gap. Start a Studio site that does not answer at
-// its URL, or whose server lost its files (restartBrokenSite), and stop it again
-// once measured; any other running server is left as is.
-// evaluate.mjs starts and stops the site itself and passes { serve: false }:
-// a second start would only wait out a URL that does not answer.
-async function serveSite(args) {
-  if (!fs.existsSync(path.join(args.site, 'wp-config.php'))) return false;
-  if (await answers(args['wp-url'])) {
-    if (!await restartBrokenSite(args['wp-url'], args.site, args['wp-cli'])) return false;
-  } else if (startSite(args.site, args['wp-cli']).status !== 0) return false;
-  for (let tries = 0; tries < 30 && !(await answers(args['wp-url'])); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
-  return true;
-}
-
+// `serve`: how the site is kept served (whileServed); false leaves that to the caller.
 export async function checkImport(args, { serve = true, clientEntry, freezeReference = false } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   const url = canonicalSiteUrl(args.url);
   if (!url) throw new Error('evaluate_argument_invalid: --url');
-  const started = serve && await serveSite(args);
   const getClient = (pkg) => {
     if (!clientEntry) {
       const prefix = fs.mkdtempSync(path.join(path.resolve(args.out), 'capture-client-'));
@@ -579,7 +566,8 @@ export async function checkImport(args, { serve = true, clientEntry, freezeRefer
     }
     return clientEntry;
   };
-  try { return await measureImport({ ...args, url }, getClient, freezeReference); } finally { if (started) stopSite(args.site, args['wp-cli']); }
+  const measure = () => measureImport({ ...args, url }, getClient, freezeReference);
+  return serve ? whileServed(args, measure, serve) : measure();
 }
 
 async function measureImport(args, getClient, freezeReference) {
@@ -617,7 +605,7 @@ async function measureImport(args, getClient, freezeReference) {
   const matchesCell = (c, route, sourceRoute, width) => routeOf(c) == null || (c.source_route != null ? c.source_route === sourceRoute : (c.route === route || c.route === sourceRoute)) && (c.width == null || width == null || c.width === width);
   const scopedCell = (route, sourceRoute, width, finding) => !scope || scope.some((s) => (!finding || selects(s, [measurementOf(finding)])) && s.cells.some((c) => matchesCell(c, route, sourceRoute, width)));
   // Visual cells are scoped only by an exact route and width: the scoped
-  // compare (bisect-compare.mjs) scores exactly those, so a whole-route
+  // compare (scoped-compare.mjs) scores exactly those, so a whole-route
   // finding (no width) never puts unscored visual cells in scope. The whole
   // site runs the full compare.
   const scopedVisual = (route, width) => wholeSite(...VISUAL) || scope.some((s) => selects(s, VISUAL) && s.cells.some((c) => routeOf(c) === route && c.width != null && c.width === width));
@@ -745,9 +733,10 @@ async function measureImport(args, getClient, freezeReference) {
   // Read by a scope resolver and by later evaluations of the whole result;
   // a scope of named checks has neither.
   const servedDigests = runs() ? await routeDigests(args['wp-url'], routes, importedRoutes) : null;
+  const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
+  const routeForUrl = (url) => byUrl.get(sourceKey(url));
   if (resolveScope) {
-    const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
-    scope = await resolveScope({ digests: servedDigests, routes, templateReport, routeForUrl: (url) => byUrl.get(sourceKey(url)) });
+    scope = await resolveScope({ digests: servedDigests, routes, templateReport, routeForUrl });
     routes = allRoutes.filter((route) => scopedCell(route, route));
     const entries = deferred;
     deferred = null;
@@ -770,7 +759,7 @@ async function measureImport(args, getClient, freezeReference) {
   if (visualScope && hasVisualScope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(visualScope));
-    compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile);
+    compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean));
   }
   // Pages WordPress serves only at their permalink, not at the capture route
   // compare visits. The map stays in the findings: the capture route's 404 is
@@ -790,10 +779,11 @@ async function measureImport(args, getClient, freezeReference) {
   const run = hasVisualScope ? spawnSync(compareCommand[0], compareCommand.slice(1), { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs }) : { status: 0, stdout: '', stderr: '' };
   const compareLog = path.join(args.out, 'compare.log');
   fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
+  logSourceObservations(run.stderr);
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow')) installChromium();
+  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -801,7 +791,8 @@ async function measureImport(args, getClient, freezeReference) {
   // A cell whose frozen reference drifted from the exported page compares the
   // import with a page it was not given: its pixel scores measure the capture,
   // which this drift finding owns, not the materializer.
-  const drift = referenceDrift(capture, args.url);
+  const measured = visualCells(capture, routes, parity, args.url);
+  const drift = referenceDrift(capture, args.url).filter(({ route }) => !measured.gated.includes(route));
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
   const unexported = !wholeVisual ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, captureCoverage);
@@ -813,8 +804,8 @@ async function measureImport(args, getClient, freezeReference) {
   // captures). An unsampled route has no reference, so its cells are never
   // measured: each is a blocker, never inferred from the sampled ones. A
   // sampled route without scores fails too.
-  const measured = visualCells(capture, routes, parity, args.url);
   const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
+  if (wholeVisual) for (const route of measured.gated) report({ stage: 'capture', check: 'capture_route_gated', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'members_only', severity: 'advisory', evidence: { route, reason: 'The source shows only its login here, so the page was imported as an owner note and not compared' }, route });
   for (const { route, width } of measured.unsampled) {
     if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
   }
@@ -877,6 +868,7 @@ async function measureImport(args, getClient, freezeReference) {
     });
     if (inspect && pages.length) cover({ check: 'editor', status: 'measured' });
     else if (inspect && wholeSite('editor', 'block_duplicated_content')) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
+    else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
     if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured' });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates, not_applicable: skipped } of inspect ? pages : []) {
@@ -918,6 +910,7 @@ async function measureImport(args, getClient, freezeReference) {
       if (!reason) throw new Error('No imported layout clusters');
       cover({ check: 'authoring_parity', status: 'not_applicable', reason });
     } else if (compared.length) cover({ check: 'authoring_parity', status: 'measured' });
+    else cover({ check: 'authoring_parity', status: 'unmeasured', reason: 'No imported layout cluster on the selected routes' });
     for (const finding of authoringParityFindings(compared, args['wp-url'])) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
     authoring = rows;
   }, { browser: true });
@@ -934,7 +927,23 @@ async function measureImport(args, getClient, freezeReference) {
     if (finding) report(finding);
     purchase = flow;
   }, { browser: true });
-  timings.purchase_flow = Date.now() - mark;
+  timings.purchase_flow = Date.now() - mark; mark = Date.now();
+  // Captured tabs (captured-tabs.mjs): compare sees each page only at rest,
+  // so the tabs the capture recorded are clicked here.
+  await runCheck({ stage: 'materialization', check: 'tabs_do_not_switch', subject: 'captured_tabs' }, 'captured_tabs', async (report, cover) => {
+    const tabs = await capturedTabsFindings({ wpUrl: args['wp-url'], captureRoot, receipt, routes, routeForUrl, importedRoutes });
+    for (const finding of tabs.findings) report(finding);
+    if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured' });
+  }, { browser: true });
+  timings.captured_tabs = Date.now() - mark; mark = Date.now();
+  // Captured popups and menus (captured-popups.mjs), clicked for the same reason.
+  await runCheck({ stage: 'materialization', check: 'popup_does_not_open', subject: 'captured_popups' }, 'captured_popups', async (report, cover) => {
+    const inScope = (route, sourceRoute, width) => scopedCell(route, sourceRoute, width, { check: 'popup_does_not_open' });
+    const popups = await capturedPopupsFindings({ wpUrl: args['wp-url'], captureRoot, routes, importedRoutes, inScope });
+    for (const finding of popups.findings) report(finding);
+    if (popups.measured) cover({ check: 'popup_does_not_open', status: 'measured', ...popups.coverage });
+  }, { browser: true });
+  timings.captured_popups = Date.now() - mark;
   for (const retry of retries) await retry();
 
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));

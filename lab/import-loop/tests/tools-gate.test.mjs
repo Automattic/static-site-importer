@@ -424,8 +424,8 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     assert.deepEqual(verdict.site, { pass: true, check: 'authoring_parity', measured: true });
     for (const probe of ['authoring', 'compare /@390 /@768 /@1440 /about/@390 /about/@768 /about/@1440', 'editor / /about/', 'theme', 'purchase', 'GET /']) assert.ok(everything.includes(probe), probe);
   });
-  // The scopes of the other callers: bisect names a finding and its check, an
-  // acceptance names cells only.
+  // The scopes of the other caller, acceptance: its own finding's names the
+  // finding and its check, the rest names cells only.
   await t.test('a scope that names a finding runs its check only and counts it as a full evaluation does', () => {
     const whole = full({ authoring: 'fails' }).findings.find((f) => f.check === 'authoring_parity');
     calls();
@@ -592,36 +592,75 @@ test('tools target: the signature of a trusted closed or linked issue', async ()
   ]) assert.deepEqual(toolsTargetSignatures(pr, github, ['bot'], run), expected, name);
 });
 
-// The release archive export-ignores lab/: merging a tools head writes every
-// tools path, lab/import-loop and lib/, from the merged tree.
-test('merge-onto writes every loop tools path of a merged head', async () => {
+// Trunk's newer commits are not the candidate's (issue 4267): only its own change
+// goes on the measured commit. The clone's origin/main stays at the measured
+// commit, as in a clone nobody fetched since. The release archive export-ignores
+// lab/, and every row also writes the lab/ and lib/ tools paths.
+test('merge-onto puts only the own change of a candidate on the measured commit', async (t) => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
-  const { execFileSync } = await import('node:child_process');
+  const { execFileSync, spawnSync } = await import('node:child_process');
   const { TOOLS_PATHS } = await import('../tools-paths.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-merge-onto-'));
-  const repo = path.join(root, 'repo');
-  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
-  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); };
-  try {
-    fs.mkdirSync(repo);
-    git('init', '-q', '-b', 'main');
-    write('.gitattributes', '/lab export-ignore\n');
-    write('lab/import-loop/checks.mjs', 'base\n');
-    write('lib/authoring-parity-runtime.php', 'base\n');
-    write('includes/rest.php', 'base\n');
-    git('add', '-A'); git('commit', '-q', '-m', 'base');
-    const onto = git('rev-parse', 'HEAD');
-    write('lib/authoring-parity-runtime.php', 'head\n');
-    git('commit', '-q', '-am', 'head');
-    const head = git('rev-parse', 'HEAD');
-    const out = path.join(root, 'out');
-    execFileSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, repo, onto, head, out, ...TOOLS_PATHS]);
-    assert.equal(fs.readFileSync(path.join(out, 'lab/import-loop/checks.mjs'), 'utf8'), 'base\n');
-    assert.equal(fs.readFileSync(path.join(out, 'lib/authoring-parity-runtime.php'), 'utf8'), 'head\n');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const origin = path.join(root, 'origin'), clone = path.join(root, 'clone');
+  const run = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  const git = (...a) => run(origin, ...a);
+  const commit = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(origin, file)), { recursive: true });
+      fs.writeFileSync(path.join(origin, file), text);
+    }
+    git('add', '-A'); git('commit', '-q', '-m', Object.keys(files).join(' '));
+    return git('rev-parse', 'HEAD');
+  };
+  const own = 'lab/import-loop/checks.mjs', shared = 'lib/shared.php', newer = 'lib/newer.php';
+  const branch = (name, from) => git('checkout', '-q', '-b', name, from);
+  fs.mkdirSync(origin);
+  git('init', '-q', '-b', 'main');
+  const measured = commit({ '.gitattributes': '/lab export-ignore\n', [own]: 'base\n', [shared]: 'base\n', 'includes/rest.php': 'base\n' });
+  execFileSync('git', ['clone', '-q', origin, clone]);
+  commit({ [newer]: 'trunk\n' });
+  const tip = commit({ [shared]: 'trunk\n' });
+  branch('old', measured);
+  const old = commit({ [own]: 'own\n' });
+  branch('fresh', tip);
+  const fresh = commit({ [own]: 'own\n' });
+  branch('merged', old);
+  git('merge', '-q', '--no-edit', 'main');
+  const merged = commit({ 'lab/import-loop/more.mjs': 'own\n' });
+  branch('dependent', tip);
+  const dependent = commit({ [newer]: 'own\n' });
+  branch('conflicting', measured);
+  const conflicting = commit({ [shared]: 'own\n' });
+  run(clone, 'fetch', '-q', 'origin', 'old', 'fresh', 'merged', 'dependent', 'conflicting');
+  assert.equal(run(clone, 'rev-parse', 'origin/main'), measured);
+  const untouched = { [own]: 'own\n', [shared]: 'base\n', [newer]: null };
+  const whole = { [own]: 'own\n', [shared]: 'trunk\n', [newer]: 'trunk\n' };
+  for (const [name, { onto = measured, rev, files = {}, status = 0, log = /^$/, before = () => {}, trunk = 'main' }] of Object.entries({
+    'newer trunk commits are left out': { rev: fresh, files: untouched },
+    'a candidate that merged trunk in': { rev: merged, files: { ...untouched, 'lab/import-loop/more.mjs': 'own\n' } },
+    'no trunk commit newer than the measured one': { rev: old, files: untouched },
+    'a candidate older than the measured commit': { onto: tip, rev: old, files: whole },
+    'the measured commit itself needs no trunk': { rev: measured, files: { ...untouched, [own]: 'base\n' }, trunk: '' },
+    'an own change that needs a newer trunk commit': { rev: dependent, files: { [own]: 'base\n', [shared]: 'trunk\n', [newer]: 'own\n' }, log: /^merge-onto: .*does not apply to \w{8} alone; merged whole, with 2 newer trunk commit\(s\) up to \w{8}\n$/ },
+    'a commit that is on trunk': { rev: tip, files: { ...whole, [own]: 'base\n' }, log: /^merge-onto: .*already on trunk; merged whole, with 2 newer trunk commit/ },
+    'a real conflict': { onto: tip, rev: conflicting, status: 3, log: /^import_failed: head conflicts with \w{8} in lib\/shared\.php: / },
+    'no trunk branch named': { rev: fresh, status: 1, log: /needs the trunk branch name/, trunk: '' },
+    'no trunk ref anywhere': { rev: fresh, status: 1, log: /cannot find trunk/, trunk: 'missing' },
+    // Last: these rows change the clone.
+    'an unreadable origin falls back to the local trunk ref and says so': { rev: fresh, files: untouched, log: /merge-onto: cannot read main from origin; using the local origin\/main at \w{8}/, before: () => { run(clone, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main'); run(clone, 'remote', 'set-url', 'origin', path.join(root, 'gone')); } },
+  })) await t.test(name, () => {
+    before();
+    const out = path.join(root, name.replaceAll(' ', '-'));
+    const result = spawnSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, clone, onto, rev, out, ...TOOLS_PATHS], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: trunk } });
+    assert.equal(result.status, status, result.stderr);
+    assert.match(result.stderr, log);
+    assert.equal(result.stdout, '', 'callers parse their own stdout');
+    for (const [file, text] of Object.entries(files)) assert.equal(fs.existsSync(path.join(out, file)) ? fs.readFileSync(path.join(out, file), 'utf8') : null, text, file);
     assert.equal(fs.existsSync(path.join(out, 'includes')), false);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 // Triage's merged tools pull requests (toolsPulls) and the supervisor's

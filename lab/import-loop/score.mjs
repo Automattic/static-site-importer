@@ -6,16 +6,17 @@
 //
 // Scoring ends the pass, so it also applies retention (retain.mjs): this slug's
 // servers stop and its sites go, except this pass's own site, its gate outputs
-// are pruned, and run entries older than --max-age-days are removed.
+// are pruned, and run entries and shared source observations unused for
+// --max-age-days are removed.
 //
 // Usage: score.mjs --instance <id> --runs <dir> --slug <slug> --iteration <n> [--max-age-days <n>]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
-import { blockerMeasures, excess, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
+import { blockerMeasures, excess, improvedSignatures, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
 import { passCost, passTiming } from './cost.mjs';
-import { maxAgeDays, retain, sweep } from './retain.mjs';
+import { expireSourceObservations, maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
 
@@ -83,6 +84,7 @@ const explain = (runId, outcome) => {
   const verdict = (data?.gate_failure_outputs || []).join('\n').split('\n').filter((l) => l.startsWith('{"pass":')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).at(-1);
   if (verdict) {
     if ('site' in verdict || 'error' in verdict) return verdict.error || verdict.site?.reason || verdict.corpus?.flatMap((r) => [...r.errors, ...r.differences].map((reason) => `${r.site}: ${reason}`))[0] || 'tools gate failed';
+    if (verdict.skipped) return `${verdict.own.after === null ? 'the reduced page does not go from failing to passing' : `own blocker ${verdict.own.before}->${verdict.own.after}`}; stopped there, not measured: ${verdict.skipped.checks.join(' ')}`;
     const measured = `own blocker ${verdict.own?.before}->${verdict.own?.after}${verdict.own?.excess ? ` (excess ${verdict.own.excess.before}->${verdict.own.excess.after})` : ''}; regressed ${verdict.blockers_regressed?.join(' ') || 'none'}; ${verdict.visual_regressions?.length ?? 0} visual regressions${verdict.visual_dropped?.length ? `; ${verdict.visual_dropped.length} reference views dropped` : ''}`;
     const unconfirmed = (verdict.unconfirmed?.blockers.length ?? 0) + (verdict.unconfirmed?.visual.length ?? 0);
     return verdict.pass ? `acceptance passed (${measured})` : `${measured}${unconfirmed ? `; ${unconfirmed} other differences not confirmed` : ''}`;
@@ -162,6 +164,9 @@ const line = {
   measures: now ? blockerMeasures(evaluated.findings) : null,
   // Blockers this pass found only in cells the previous pass never measured.
   newly_measured: now ? newlyMeasuredOnly(evaluated.progress) : null,
+  // Blockers with at least a fifth fewer occurrences, or as many and a fifth
+  // less excess, than the previous pass.
+  improved: now ? improvedSignatures(evaluated.progress) : null,
   ...(incomplete.length ? { incomplete } : {}),
   // Also retain retries that recovered without producing a finding.
   ...(evaluated?.check_attempts ? { check_attempts: evaluated.check_attempts } : {}),
@@ -221,6 +226,8 @@ const toolsProgress = (triage?.tracked || []).filter((item) => item.lane === 'to
 const progress = findings ? [...findings.findings.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${occurrences(f)}:${excess(f)}`).sort(), ...toolsProgress, ...merged.map((m) => `merged:${m}`)] : null;
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify({ blocker_count: line.blocker_count, occurrences: line.occurrences, merged: merged.length, minutes: line.minutes, board, progress }));
 const removed = retain(args.runs, args.slug, args.iteration);
-const { stale, expired } = sweep(args.runs, 2, maxAgeDays(args['max-age-days'] || undefined));
+const ageDays = maxAgeDays(args['max-age-days'] || undefined);
+const { stale, expired } = sweep(args.runs, 2, ageDays);
+const observations = expireSourceObservations(ageDays);
 const swept = stale.filter((s) => s.removed);
-console.error(`[score] retention: ${removed} sites removed for ${args.slug}${swept.length ? `; swept ${swept.map((s) => `${s.slug}:${s.removed}`).join(' ')}` : ''}${expired.length ? `; expired ${expired.join(' ')}` : ''}`);
+console.error(`[score] retention: ${removed} sites removed for ${args.slug}${swept.length ? `; swept ${swept.map((s) => `${s.slug}:${s.removed}`).join(' ')}` : ''}${expired.length ? `; expired ${expired.join(' ')}` : ''}${observations ? `; ${observations} source observations expired` : ''}`);

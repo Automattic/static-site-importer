@@ -130,11 +130,11 @@ test('confirm checks a tools head from the staged copy against triage.tools_base
     git('commit', '-q', '-m', message);
     return git('rev-parse', 'HEAD');
   };
-  execFileSync('git', ['init', '-q', '-b', 'trunk', tools]);
+  execFileSync('git', ['init', '-q', '-b', 'main', tools]);
   const root0 = commit('export const limit = 0;\n', 'root');
   git('checkout', '-q', '-b', 'fix', root0);
   const prHead = commit('export const limit = 2;\n', 'fix');
-  git('checkout', '-q', 'trunk');
+  git('checkout', '-q', 'main');
   commit('export const limit = 1;\n', 'trunk');
   git('update-ref', 'refs/pull/9/head', prHead);
   for (const repo of Object.values(repos)) {

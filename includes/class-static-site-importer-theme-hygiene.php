@@ -43,6 +43,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 	 */
 	public const BOOTSTRAP_FEATURES = array(
 		'accordion_icons',
+		'alternate_language_links',
 		'block_whitespace',
 		'breadcrumb_labels',
 		'button_variations',
@@ -56,6 +57,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'iframe_embeds',
 		'image_selection',
 		'inline_svg_images',
+		'intrinsic_featured_image',
 		'listing_fields',
 		'listing_overlay',
 		'listing_query',
@@ -71,8 +73,10 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'navigation_item_whitespace',
 		'navigation_links',
 		'navigation_opener',
+		'navigation_overlay_submenus',
 		'navigation_reference_items',
 		'navigation_route_state',
+		'navigation_scroll_controls',
 		'navigation_submenus',
 		'post_title_link_class',
 		'responsive_fragments',

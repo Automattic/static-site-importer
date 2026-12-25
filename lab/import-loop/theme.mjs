@@ -7,13 +7,14 @@
 // presets, element styles, literal style values) are measured once, by the
 // plugin's block theme scorecard; checks.mjs reads its findings from the
 // import report.
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { themeCss, QUALITY } from './quality.mjs';
 import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
 export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map(), tabs = Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) {
   // The Site Editor boots in the editor pages' budget, not the tab's 10 s
   // default: it timed out on a loaded host whose editor pages all loaded.
-  await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load', timeout: 120_000 });
+  await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
   await page.waitForFunction(() => window.wp?.apiFetch, null, { timeout: 120_000 });
   // apiFetch rejects with a plain REST error object, which Playwright reduces
   // to "Object": surface its path, code and message instead.
@@ -45,7 +46,7 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
       const front = await frontContext.newPage();
       while (next < routes.length) {
         const at = next++;
-        await front.goto(new URL(routes[at], wpUrl).href);
+        await front.goto(new URL(routes[at], wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
         results[at] = await measure(front);
       }
       await front.close();

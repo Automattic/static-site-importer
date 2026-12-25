@@ -175,6 +175,37 @@ test('reduceAndFile reduces findings concurrently and files the same results in 
   assert.ok(pooled.results.every(({ reduction }) => reduction.signature.check === 'delayed'));
 });
 
+test('a page saved in an issue is the acceptance repro only while it reproduces', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-acceptance-repro-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(root, 'predicates'));
+  // Reproduces only on the defect, with the issue's own target and the pass's capture.
+  fs.writeFileSync(path.join(root, 'predicates', 'saved.mjs'), `
+    import fs from 'node:fs';
+    const { subject } = JSON.parse(process.env.PREDICATE_TARGET);
+    process.exit(subject === "it's saved" && process.env.PREDICATE_CAPTURE === ${JSON.stringify(capture)} && fs.readFileSync(process.argv[3], 'utf8').includes('<b>') ? 0 : 1);
+  `);
+  const logs = [];
+  const { acceptanceRepro } = issueEffects({ here: root, args: { work: root }, result: { site: root }, repos: { engine: { predicate_root: true } }, transformer: root, reimport: { capture }, log: (...parts) => logs.push(parts.join(' ')) });
+  const page = '<b>Defect</b>\n<pre>\n```\ncode\n```\n</pre>';
+  for (const [signature, info, html, eol, reproduces] of [
+    ['info-string', 'html', page, '\n', true],
+    ['bare-fence', '', page, '\r\n', true],
+    ['no-longer-reproduces', 'html', '<p>Fixed</p>', '\n', false],
+  ]) {
+    const body = ['## Reduced page (40 bytes)', '', 'Reduced from 900 bytes.', '', `\`\`\`\`${info}`, html, '````', '', '## Reproduce', '', 'Prose, not <b>the page</b>.', '', '```',
+      `PREDICATE_TARGET='{"subject":"it'\\''s saved"}' \\`, '  PREDICATE_CAPTURE=<the site capture> \\', '  node predicate.mjs', '```'].join('\n').replaceAll('\n', eol);
+    logs.length = 0;
+    const repro = await acceptanceRepro({ signature, check: 'saved', subject: 'current', owner_repo: 'engine', occurrences: [{ route: '/' }] }, body);
+    const dir = path.join(root, signature, 'acceptance-repro');
+    assert.equal(repro, reproduces ? path.join(dir, 'repro.json') : null, signature);
+    assert.equal(fs.existsSync(dir), reproduces, signature);
+    if (reproduces) assert.equal(fs.readFileSync(path.join(dir, 'source.html'), 'utf8'), html, signature);
+    else assert.match(logs.join('\n'), /no-longer-reproduces.*does not reproduce/);
+  }
+});
+
 test('template sampling advises only for members with a captured representative', () => {
   const receipt = JSON.parse(fs.readFileSync(new URL('./fixtures/template-sampled-receipt.json', import.meta.url), 'utf8'));
   const [home, first, second, third] = ['/', '/post/first/', '/post/second/', '/post/third/'].map((route) => `https://example.com${route}`);
@@ -415,6 +446,11 @@ test('an export with one document per device counts only the document the refere
     ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
     ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
     ['responsive assembly without a mobile document at phone and desktop widths', assembly('desktop'), [...phone, [1440, 'desktop']], search, null],
+    ['reconciled document hides the desktop search on phones', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, phone, contact, null],
+    ['reconciled document keeps the desktop search on desktops', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, [[1440, 'desktop']], search + contact, null],
+    ['reconciled document shows a phone-only field on phones alone', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, phone, search + contact, null],
+    ['reconciled document hides a phone-only field elsewhere', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, [[1440, 'desktop'], [768, 'tablet']], contact, null],
+    ['a field hidden only on tablets still counts on phones', `<div data-blocks-engine-capture-device-hide="tablet">${search}</div>` + contact, phone, contact, { missing: {}, extra: { 'input[type=search]': 1 } }],
     ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));

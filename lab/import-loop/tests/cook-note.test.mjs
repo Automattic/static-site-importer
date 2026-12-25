@@ -142,7 +142,11 @@ test('a cook step note names the site and pass its decision counts for; an impor
       const { run, comments } = stage(root, { runStep: step, argStep: step, url: site });
       run();
       const [{ body }] = comments()[toolsIssue];
-      assert.equal(body.split('\n')[0], `<!-- import-loop:cook-note ${cook(0)}${named ? ` ${JSON.stringify({ site, instance })}` : ''} -->`, step);
+      // The site by its public id (public-text.test.mjs), never its URL.
+      const { site: noted, ...scope } = JSON.parse(body.match(/^<!-- import-loop:cook-note \S+ (\{.*\}) -->\n/)?.[1] ?? '{}');
+      assert.ok(body.startsWith(`<!-- import-loop:cook-note ${cook(0)} `), step);
+      assert.match(noted ?? 'none', named ? /^site-[0-9a-f]{12}$/ : /^none$/, step);
+      assert.deepEqual(scope, named ? { instance } : {}, step);
       // Every reader still finds it by its Cook id, and a rerun posts nothing.
       assert.equal(cookNoteOf(body, cook(0)), true);
       assert.equal(isGuidance(body), false);

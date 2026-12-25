@@ -6,6 +6,16 @@ import fs from 'node:fs';
 // Cook: it would be stopped mid-run, before it can confirm its change.
 export const AGENT_GATE_MAX_MINUTES = 20;
 
+/**
+ * How long a Cook's agent runs before Homeboy stops it, in minutes: three times
+ * the Cook steps' `timeout-ms` (loop.json), Homeboy's limit for an agent that is
+ * still working.
+ */
+export const AGENT_SESSION_MINUTES = 120;
+
+/** The time limit as the Cook prompt states it: the agent has no other way to know it. */
+export const agentSessionText = `Your session lasts at most ${AGENT_SESSION_MINUTES} minutes and is stopped then without a warning, before you can report anything. Run \`date\` first and again as you work. Get the smallest complete fix and its regression test into the worktree early. By ${AGENT_SESSION_MINUTES - 30} minutes stop looking for improvements, run the tests nearest your change, and finish; say in your report what you did not check.`;
+
 const seconds = (file, instance) => {
   try {
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -37,8 +47,8 @@ export function agentGateText(minutes) {
   const evidence = 'show each occurrence\'s evidence, which reproduce a finding without a reduced page.';
   if (minutes === null || minutes <= AGENT_GATE_MAX_MINUTES) return {
     run: `Run the scoped acceptance check yourself on your change before you finish: ${minutes === null ? '' : `it repeats work that took this pass about ${minutes} minutes, and `}when Cook's run of it fails, the fix waits for a whole new attempt.`,
-    use: `set \`IMPORT_LOOP_OUT\` to a scratch directory to keep its findings, and run \`bash "$IMPORT_LOOP_GATE"\`. It prints \`{"pass":…,"own":{"before":…,"after":…}}\`. The base findings and \`$IMPORT_LOOP_OUT/after\` ${evidence} Cook runs the same gate before publication, and its verdict decides.`,
-    done: 'your regression test and the tests nearest your change pass, and your own run of the gate prints `"pass":true`; when it does not, read `$IMPORT_LOOP_OUT/after`, fix, and run it again.',
+    use: `set \`IMPORT_LOOP_OUT\` to a scratch directory to keep its findings, and run \`bash "$IMPORT_LOOP_GATE"\`. It prints \`{"pass":…,"own":{"before":…,"after":…}}\`. It checks the finding itself first and stops when that is not fixed. The base findings and \`$IMPORT_LOOP_OUT/after\` (\`$IMPORT_LOOP_OUT/own\` when it stopped; neither when the reduced page failed) ${evidence} Cook runs the same gate before publication, and its verdict decides.`,
+    done: 'your regression test and the tests nearest your change pass, and your own run of the gate prints `"pass":true`; when it does not, read the findings it kept in `$IMPORT_LOOP_OUT`, fix, and run it again.',
     local: ' A local run creates its Studio site fresh and can differ from the pass, for example by serving a route the pass\'s import answers with 404, so a regression only your local run shows is evidence to report, not a reason to declare the task incomplete.',
   };
   return {

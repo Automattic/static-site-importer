@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { regressedSignatures } from './bisect-report.mjs';
 import { cookNoteOf, isCookNote } from './lib.mjs';
+import { mostLeft } from './performance-replay.mjs';
 
 export function readJson(file) {
   return file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
@@ -73,14 +73,18 @@ export function cookOutcomes(runs, scoreboard, iteration, before) {
   return outcomes;
 }
 
-// A measure moved toward its limit when it ends closer to it.
-const towardLimit = (before, after) => Boolean(before && after) && Math.abs(after.value - after.limit) < Math.abs(before.value - before.limit);
+// A measure moved toward its limit when it ends at least a fifth closer to it,
+// the improvement acceptance asks for (`ownChange` in progress.mjs).
+const distance = ({ value, limit }) => Math.round(Math.abs(value - limit) * 1000) / 1000;
+const towardLimit = (before, after) => Boolean(before && after) && distance(after) < distance(before) && distance(after) <= mostLeft(distance(before));
 const prRef = (url) => String(url).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/, '$1#$2');
 
 // Merged Cooks whose blocker the next measured pass of the same chain still
-// had, without its measure moving toward its limit: each counts toward the
-// issue's Cook cap like a failed Cook. A blocker the next pass found only in
-// cells this pass never measured (`newly_measured`) was not left unimproved.
+// had, neither improved (`improved`: at least a fifth fewer occurrences, or as
+// many with at least a fifth less excess) nor with its measure a fifth closer
+// to its limit: each counts toward the issue's Cook cap like a failed Cook. A
+// blocker the next pass found only in cells this pass never measured
+// (`newly_measured`) was not left unimproved.
 // `chains` are scoreboard line lists in pass order; the current pass joins its
 // chain as a last line with its own blockers and measures. Pure: [{ issue, signature, pr, at }].
 export function unimprovedMerges(chains) {
@@ -91,7 +95,7 @@ export function unimprovedMerges(chains) {
     const after = lines.slice(index + 1).find((l) => l.blockers);
     if (!after) return [];
     return (line.merged || []).map((pr) => ({ pr, cook: cooks.get(pr) }))
-      .filter(({ cook }) => cook && cook.signature in after.blockers && !after.newly_measured?.includes(cook.signature) && !towardLimit(before?.measures?.[cook.signature], after.measures?.[cook.signature]))
+      .filter(({ cook }) => cook && cook.signature in after.blockers && !after.newly_measured?.includes(cook.signature) && !after.improved?.includes(cook.signature) && !towardLimit(before?.measures?.[cook.signature], after.measures?.[cook.signature]))
       .map(({ pr, cook }) => ({ issue: cook.issue, signature: cook.signature, pr, at: line.at }));
   }));
 }
@@ -103,17 +107,13 @@ export function stoppedCook(outcome, comments) {
   const prior = evidence ? null : readJson(path.join(work, 'triage.json'));
   const findings = evidence ? null : readJson(path.join(`${outcome.pass}-eval`, 'findings.json'));
   const finding = findings?.findings.find((entry) => entry.signature === outcome.signature);
-  const bisect = evidence ? null : [outcome.pass, outcome.pass.replace(/-p(\d+)$/, (_, n) => `-p${Number(n) - 1}`)]
-    .map((pass) => readJson(`${pass}-bisect/bisect.json`)).find((entry) => entry?.status === 'complete');
-  const attribution = evidence ? evidence.attribution : (regressedSignatures(bisect).some((entry) => entry.signature === outcome.signature)
-    ? { repo: bisect.repo || 'blocks-engine', commit: bisect.culprit.commit } : null);
   // The Cook's note, the loop's (cook-note.mjs) or Homeboy's from before it.
   const note = comments.find((comment) => cookNoteOf(comment.body, outcome.run));
   const at = note?.createdAt ?? outcome.at;
   return {
     stopped: { terminal: outcome.terminal, bases: evidence?.bases ?? prior?.bases,
-      attribution, ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
-    guidanceAfterStop: comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !/^<!-- import-loop:(?!tools-fix )/.test(body)),
+      ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
+    guidanceAfterStop: comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !/^<!-- import-loop:(?!(?:tools-fix|reroute-served) )/.test(body)),
   };
 }
 
@@ -133,7 +133,7 @@ export function previousRefutations(pass) {
     // (confirm runs from triage's staged copy of the same commit): it records
     // that commit, and is reused only while it is still the tools base.
     const judged = { bases: prior.bases, ...(item.lane === 'tools' ? { tools: prior.tools_commit ?? null } : {}) };
-    const verdicts = confirmed.filter((v) => v.cells.some((cell) => cell.corpus || cell.signature === item.signature));
+    const verdicts = confirmed.filter((v) => v.cells.some((cell) => cell.corpus || cell.names || cell.signature === item.signature));
     const refs = new Map(verdicts.map((v) => [v.pr, { pr: v.pr, head: v.head, ...judged }]));
     if (item.refuted && !refs.has(item.refuted.pr)) {
       const { pr, head } = item.refuted;

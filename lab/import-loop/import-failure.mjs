@@ -49,6 +49,7 @@ import path from 'node:path';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { canonicalSiteUrl, relatedLines } from './lib.mjs';
+import { declareSite, publicId } from './public-text.mjs';
 
 export const AXES = ['capture', 'importer', 'transformer'];
 export const IMPORT_FAILED_NOTICE = '<!-- import-loop:import-failed -->';
@@ -185,14 +186,17 @@ export function issueAction(issue, pending) {
 const AXIS_LABEL = { capture: 'capture', importer: 'Static Site Importer release', transformer: 'Blocks Engine commit' };
 const show = (axis, input) => (axis === 'capture' ? `\`${input?.id?.slice(0, 12) ?? '?'}\` (client ${input?.client ?? '?'})` : `\`${axis === 'transformer' ? input?.id?.slice(0, 12) ?? '?' : input?.id ?? '?'}\``);
 
-export function issueBody({ failure, bisect, good, signature, owner, tools, untrustedData, disclosure, related = [] }) {
+// `facts` leaves out the quoted errors: what a site that is no public demo posts.
+export function issueBody({ failure, bisect, good, signature, owner, tools, untrustedData, disclosure, related = [], facts = false }) {
   const culprit = bisect.culprit;
   return [
     '## Import failed',
     '',
     `The import loop's re-import of ${failure.url} failed ${failure.attempts} times with the same error on identical inputs, so it is deterministic. Owner: \`${owner}\` (the code the error names${culprit ? `, or the input the bisect blamed` : ''}).`,
     '',
-    untrustedData(failure.error.trim()),
+    // The kept log tail can start inside a word: drop it, it may be the site's name.
+    facts ? 'This site is not a public demo. The quoted error stays in the import loop\'s runs directory, under this site id and signature, while this issue is open. The loop\'s Cooks get it as an input.'
+      : untrustedData((failure.error.length < 4000 ? failure.error : failure.error.replace(/^\S+/, '')).trim()),
     '',
     '## Inputs',
     '',
@@ -204,7 +208,7 @@ export function issueBody({ failure, bisect, good, signature, owner, tools, untr
     '',
     culprit ? `Swapping only the ${AXIS_LABEL[culprit.axis]} (${show(culprit.axis, { ...good.inputs[culprit.axis], id: culprit.from })} to ${show(culprit.axis, failure.inputs[culprit.axis])}) into the last inputs that imported reproduces the failure.` : `${bisect.status}: ${bisect.reason}.`,
     ...(bisect.probes.length ? ['', '| swapped input | from | to | outcome | reproduces |', '| --- | --- | --- | --- | --- |',
-      ...bisect.probes.map((p) => `| ${AXIS_LABEL[p.axis]} | \`${String(p.from).slice(0, 12)}\` | \`${String(p.to).slice(0, 12)}\` | ${p.outcome}${p.subject ? `: ${p.subject.replace(/\|/g, '\\|')}` : ''} | ${p.reproduces ? 'yes' : 'no'} |`)] : []),
+      ...bisect.probes.map((p) => `| ${AXIS_LABEL[p.axis]} | \`${String(p.from).slice(0, 12)}\` | \`${String(p.to).slice(0, 12)}\` | ${p.outcome}${p.subject && !facts ? `: ${p.subject.replace(/\|/g, '\\|')}` : ''} | ${p.reproduces ? 'yes' : 'no'} |`)] : []),
     '',
     '## Reproduce',
     '',
@@ -262,12 +266,16 @@ async function route(args) {
   const { measuredBases } = await import('./bases.mjs');
   const { confirmTriage } = await import('./import-failed-cook.mjs');
   const { useStudio } = await import('./studio.mjs');
+  const { keep, publish } = await import('./finding-record.mjs');
+  const { importedNames } = await import('./imported-names.mjs');
   const here = path.dirname(new URL(import.meta.url).pathname);
   const dryRun = process.argv.includes('--dry-run');
   const log = (...parts) => console.error('[import_failed]', ...parts);
   const failure = JSON.parse(fs.readFileSync(args.failure, 'utf8'));
   failure.url = canonicalSiteUrl(failure.url);
   const work = path.dirname(path.resolve(args.failure));
+  const names = importedNames({ capture: failure.inputs.capture.path });
+  declareSite({ site: failure.url, runs: args.runs, names });
   const slug = path.basename(work).replace(/-p\d+-import-failure$/, '');
   const clone = path.resolve(args['blocks-engine']);
   const good = resolveGood(lastImported(ledgerPath(args.runs, slug), failure.inputs), work, lib.gh);
@@ -279,7 +287,8 @@ async function route(args) {
   const allowlist = lib.trustedAccounts();
   const tools = spawnSync('git', ['-C', here, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || 'the pinned tools';
   const hits = lib.signatureHits(signature);
-  const body = issueBody({ failure, bisect, good, signature, owner, tools, untrustedData: lib.untrustedData, disclosure: lib.LOOP_DISCLOSURE, related: lib.relatedIssues(hits, signature, Object.keys(repos), allowlist) });
+  const render = (facts) => issueBody({ facts, failure, bisect, good, signature, owner, tools, untrustedData: lib.untrustedData, disclosure: lib.LOOP_DISCLOSURE, related: lib.relatedIssues(hits, signature, Object.keys(repos), allowlist) });
+  const body = render(false);
   // The commits the failing import measured: what a candidate merges onto.
   const client = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
   // The transformer commit is known without asking GitHub.
@@ -298,19 +307,21 @@ async function route(args) {
   const issue = lib.ownIssue(hits, signature, failure.url, Object.keys(repos), allowlist, pendingOf);
   const pending = issue?.state?.toLowerCase() === 'closed' ? pendingOf(issue) : null;
   const action = issueAction(issue, pending);
-  const finding = { signature, check: 'import_failed', subject: failure.subject };
+  const finding = { signature, stage: 'import', check: 'import_failed', owner_repo: owner, subject: failure.subject, url: failure.url, error: failure.error, attempts: failure.attempts, inputs: failure.inputs, bisect };
+  const reopened = (text) => `${IMPORT_FAILED_NOTICE}\nThe import of ${failure.url} fails again on inputs that contain this issue's fix.\n\n${text}`;
   let issueUrl = issue?.url ?? null;
-  if (action === 'file') issueUrl = issueEffects({ here, args: { work }, result: { url: failure.url }, repos, dryRun, log, disclosure: lib.LOOP_DISCLOSURE }).fileIssue(finding, repos[owner], body).issue_url;
+  if (action === 'file') issueUrl = issueEffects({ here, args: { work }, result: { url: failure.url }, repos, dryRun, log, disclosure: lib.LOOP_DISCLOSURE }).fileIssue(finding, repos[owner], body, {}, render(true)).issue_url;
+  else if (action !== 'awaiting_release') keep(signature, { finding, text: body, tracked: issueUrl });
   if (action === 'reopen' && !dryRun) {
     lib.gh('issue', 'reopen', issue.url);
-    lib.gh('issue', 'comment', issue.url, '--body', `${IMPORT_FAILED_NOTICE}\nThe import of ${failure.url} fails again on inputs that contain this issue's fix.\n\n${body}`);
+    lib.gh('issue', 'comment', issue.url, '--body', publish(signature, reopened(body), reopened(render(true)), issue.url));
   }
   const repoOf = action === 'file' ? owner : issue.repository.name;
   const cook = action === 'awaiting_release' || !issueUrl
     ? { decision: { type: 'wait', reason: 'awaiting release' }, cook_items: [], item: null, frozen: null }
     : await cookFailure({ args, lib, here, work, failure, signature, owner, issue: { url: issueUrl, number: Number(String(issueUrl).split('/').pop()) || null, state: 'open', repository: { name: repoOf } }, repos, allowlist, bases: known, cloneOf, dryRun, log, slug });
   const triagePath = path.join(work, 'triage.json');
-  fs.writeFileSync(triagePath, `${JSON.stringify(confirmTriage({ item: cook.item, frozen: cook.frozen ?? { url: failure.url, capture: failure.inputs.capture.path, ssi_zip: failure.inputs.importer.path, transformer: path.join(work, 'none'), inputs: failure.inputs }, bases: known, cookItems: cook.cook_items, studio: useStudio() }), null, 2)}\n`);
+  fs.writeFileSync(triagePath, `${JSON.stringify(confirmTriage({ runs: path.resolve(args.runs), names, item: cook.item, frozen: cook.frozen ?? { url: failure.url, capture: failure.inputs.capture.path, ssi_zip: failure.inputs.importer.path, transformer: path.join(work, 'none'), inputs: failure.inputs }, bases: known, cookItems: cook.cook_items, studio: useStudio() }), null, 2)}\n`);
   const record = { at: new Date().toISOString(), url: failure.url, signature, owner_repo: owner, subject: failure.subject, error_signature: failure.error_signature, issue_url: issueUrl, action, ...(pending && !pending.unknown ? { awaiting_release: pending } : {}), inputs: failure.inputs, bisect,
     cook: { decision: cook.decision, frozen: cook.frozen?.dir ?? null, reused: cook.frozen?.reused ?? false, cook_count: cook.cook_items.length } };
   fs.writeFileSync(path.join(work, 'import-failed.json'), `${JSON.stringify(record, null, 2)}\n`);
@@ -327,8 +338,10 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   const { designChoices } = await import('./triage-issues.mjs');
   const { FROZEN_SLOTS, freezeInputs, frozenDir, importFailedGate, importFailedPrompt, planImportFailedCook } = await import('./import-failed-cook.mjs');
   const { useStudio } = await import('./studio.mjs');
+  const { namesRefutation } = await import('./corpus-check.mjs');
   const real = /^https:/.test(issue.url);
-  const trusted = (comments) => (comments || []).filter((comment) => lib.trustedComment(comment, allowlist));
+  const { keptComments, reasonFacts, recordFile } = await import('./finding-record.mjs');
+  const trusted = (comments) => keptComments((comments || []).filter((comment) => lib.trustedComment(comment, allowlist)));
   const issueComments = real ? trusted(JSON.parse(lib.gh('issue', 'view', issue.url, '--json', 'comments')).comments) : [];
   const prs = real ? lib.linkedPullRequests(issue.url, allowlist) : [];
   const prComments = prs.map((pr) => trusted(JSON.parse(lib.gh('pr', 'view', pr.url, '--json', 'comments')).comments));
@@ -347,6 +360,9 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   if (pr && at && !dryRun) {
     const outcome = lib.importAtHead(item, pr, at);
     if (outcome.exit !== 'imported') refuted = { pr: pr.url, head: pr.headRefOid, reason: outcome.reason };
+    // One confirm refused for naming the site (public-text.mjs) is reworked too.
+    const names = refuted ? null : namesRefutation(prComments[0], pr.headRefOid);
+    if (names) refuted = { pr: pr.url, head: pr.headRefOid, names, reason: names.join('\n') };
   }
   const cookCap = Number(args['cook-cap'] || 2);
   const designRounds = Number(args['design-rounds'] || 2);
@@ -362,15 +378,17 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   lib.stageGateTools(path.join(here, '..', '..'), gateTools);
   const studioCli = useStudio();
   const studioInstall = studioCli ? studioCli.replace(/\/node_modules\/wp-studio\/dist\/cli\/main\.mjs$/, '') : null;
-  const studioVersion = (() => { try { return JSON.parse(fs.readFileSync(path.join(studioInstall, 'node_modules', 'wp-studio', 'package.json'), 'utf8')).version; } catch { return 'latest'; } })();
   const { repro, inputs } = importFailedGate({ work, item, repo, base: bases[item.repo], frozen, gateTools, studioInstall });
   const design = decision.type === 'design' ? { round: decision.round, reason: decision.reason } : null;
   const promptFile = path.join(work, `${signature}.prompt.md`);
-  fs.writeFileSync(promptFile, importFailedPrompt({ item, failure, frozen, comments: notes.filter((note) => note.body), design, designRounds, designChoices: designChoices(repos, item.repo), refuted, base: bases[item.repo], untrustedData: lib.untrustedData, studioVersion }));
-  if (design) comment(`${lib.DESIGN_NOTICE}\n${lib.designScope({ site: failure.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${design.round} of ${Math.max(design.round, designRounds)} on ${failure.url}: ${design.reason}. The next Cook decides this import failure's scope on this site from their reports and acts on it.`);
-  if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: the frozen inputs still fail to import with it; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
+  fs.writeFileSync(promptFile, importFailedPrompt({ item, failure, frozen, comments: notes.filter((note) => note.body), design, designRounds, designChoices: designChoices(repos, item.repo), refuted, base: bases[item.repo], untrustedData: lib.untrustedData, studioInstall }));
+  if (design) comment(`${lib.DESIGN_NOTICE}\n${lib.designScope({ site: failure.url, instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null })}\nDesign round ${design.round} of ${Math.max(design.round, designRounds)} on ${failure.url}: ${publicId() ? reasonFacts(design.reason ?? '') : design.reason}. The next Cook decides this import failure's scope on this site from their reports and acts on it.`);
+  if (refuted) comment(`${lib.REWORK_NOTE}\nPass ${path.basename(pass).match(/-p(\d+)$/)?.[1] ?? '?'} on ${failure.url} refuted ${pr.url} at head \`${pr.headRefOid.slice(0, 8)}\`: ${refuted.names ? 'its added lines name the site' : 'the frozen inputs still fail to import with it'}; a Cook reworks it on its branch. Reworks count toward this issue's Cook cap.`);
   // The agent reads the same inputs as provider evidence; a directory is one archive.
   const evidence = inputs.filter(({ id }) => id !== 'studio-cli').map(({ id, source }) => ({ id, source: fs.statSync(source).isDirectory() ? lib.evidenceArchive(source, path.join(work, 'evidence', `${id}.tgz`)) : source }));
+  const record = path.join(work, `${signature}.finding.json`);
+  fs.copyFileSync(recordFile(signature), record);
+  evidence.push({ id: 'finding', source: record });
   const cookItem = { signature, repo: item.repo, lane: 'product', placement: args['cook-placement'] || 'auto', issue_url: issue.url, task_url: decision.task || issue.url, prompt: `@${promptFile}`, frozen: frozen.dir,
     gate_env: [], gate_inputs: inputs.map((input) => JSON.stringify(input)), provider_evidence: evidence.map((input) => JSON.stringify(input)), repro: [repro], verify: [] };
   if (design) item.design = design.round;

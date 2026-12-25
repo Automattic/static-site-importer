@@ -3,10 +3,12 @@
 //
 // A tracked finding lists acceptance cells, one per route/width it was seen
 // in, each on the full captured page. Each head re-imports the capture as
-// triage did. A fix is confirmed only when the shared check comparison shows
-// fewer of its own occurrences, no other growing blocker, and no visual
-// regression. Each head is merged onto the commit the pass measured for its
-// repository (triage's `bases`) and enters the re-import as repos.json's
+// triage did. A fix is confirmed only when its reduced page passes or, without
+// one, the shared check comparison shows its finding cleared, at least a fifth
+// fewer of its own occurrences, or as many with at least a fifth less excess
+// past their limits (IMPROVED_RATIO, 0.8); and no other growing blocker and no
+// visual regression. Each head's own change goes on the commit the pass measured for
+// its repository (triage's `bases`, gates/merge-onto.sh) and enters the re-import as repos.json's
 // `candidate` says: the transformer, the importer, or the capture client
 // (which re-exports the pass's capture). Fixes in a repository with no
 // `candidate` are unconfirmed.
@@ -20,6 +22,9 @@
 // as soon as that Cook settles, so a fix merges without waiting for the pass's
 // slowest Cook. --uncooked 1 confirms the tracked issues no Cook works this
 // pass, alongside the Cooks. Confirmed drafts are marked ready for review.
+// A pull request on a private site is refused when its added lines name the site,
+// and its title and body are rewritten to the site's id before it lands
+// (public-text.mjs).
 // `merge` is the confirmed PRs still at the checked head; with --merge 1
 // Homeboy lands those with a recorded Cook publication. No human approves:
 // confirmation, green CI and the corpus status are the merge contract.
@@ -28,7 +33,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
-import { corpusCheck, corpusNote, corpusStatus } from './corpus-check.mjs';
+import { triageNames } from './imported-names.mjs';
+import { declareSite, publicDiffNames, publicId, publicText } from './public-text.mjs';
+import { corpusCheck, corpusNote, corpusStatus, namesNote, warningsNote } from './corpus-check.mjs';
 import { toolsHead } from './gates/tools.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
 import { unchangedRefutation } from './decide.mjs';
@@ -44,6 +51,7 @@ const triage = JSON.parse(fs.readFileSync(args.triage, 'utf8'));
 // Re-imports run the WordPress version the pass's triage recorded (or --wp-version).
 useWordPress(args['wp-version'] || triage.reimport?.wordpress);
 const runsRoot = path.dirname(path.dirname(path.resolve(args['blocks-engine'])));
+declareSite({ site: triage.url, runs: triage.runs ?? runsRoot, names: triageNames(triage) });
 const clones = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [
   name, name === 'blocks-engine' ? args['blocks-engine'] : repoClone(repo.github, runsRoot),
 ]));
@@ -140,16 +148,26 @@ for (const [pr, v] of entries) {
   gh('api', `repos/${v.at.pr.github}/statuses/${v.head}`, '-f', `state=${status.state}`, '-f', `context=${CORPUS_CONTEXT}`, '-f', `description=${status.description}`);
   log(pr, 'corpus status', status.state, status.description);
 }
+// A head whose added lines name a private site is refused, whatever it measures.
+if (publicId()) for (const [pr, v] of entries.filter(([, v]) => !v.failing.length && !v.reasons.length)) {
+  let names;
+  try { names = publicDiffNames(gh('pr', 'diff', pr)); } catch (error) { v.reasons.push(`could not read the diff to check it for the site's name: ${String(error.stderr || error.message).trim().split('\n').pop()}`); continue; }
+  if (!names.length) continue;
+  const lines = names.map(({ file, line }) => (line === null ? file : `${file}:${line}`));
+  log(pr, `names the site at ${lines.join(', ')}`);
+  v.failing.push({ names: lines, reason: `added lines name the imported site: ${lines.join(', ')}` });
+  gh('pr', 'comment', pr, '--body', `${namesNote(v.head, lines.slice(0, 50))}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+}
 const refuted = entries.filter(([, v]) => v.failing.length).map(([pr, v]) => ({ pr, head: v.head, cells: v.failing }));
 const unconfirmed = entries.filter(([, v]) => !v.failing.length && v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, reason: [...new Set(v.reasons)].join("; ") }));
-const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, warnings: [...new Set(v.warnings)] }));
+const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.length).map(([pr, v]) => ({ pr, head: v.head, warnings: v.warnings }));
 // A confirmed fix that ran another over-budget blocker further past its limit
 // says so on its pull request before it lands: the warning is recorded, and the
 // blocker stays tracked for the next pass.
 // A corpus regression is recorded on the pull request for that head, where the
 // next triage reads it and reworks the head on its branch.
 for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, f.corpus, f.baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
-for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `Import loop confirmed this head \`${c.head.slice(0, 8)}\` as incremental progress on ${triage.url}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${c.warnings.map((w) => `- \`${w}\``).join('\n')}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `${warningsNote(c.head, triage.url, c.warnings, readJson(triage.findings)?.findings)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 // `homeboy agent-task ship` returns structured outcomes even when some children
 // did not merge (nonzero exit). Read stdout before treating a command failure as a blocker.
 function homeboy(argv, timeout) {
@@ -175,11 +193,15 @@ for (const { pr, head } of confirmed) {
   const outcome = { pr, head };
   if (args.merge) landing.push(outcome);
   // Check the live head before changing review state or handing it to Homeboy.
-  const review = JSON.parse(gh('pr', 'view', pr, '--json', 'headRefOid,isDraft'));
+  const review = JSON.parse(gh('pr', 'view', pr, '--json', publicId() ? 'headRefOid,isDraft,title,body' : 'headRefOid,isDraft'));
   if (review.headRefOid !== head) {
     Object.assign(outcome, { state: 'waiting', reason: 'head changed since confirmation' });
     if (!args.merge) log(pr, outcome.reason);
     continue;
+  }
+  // Its title and body become the merge commit's message: gh.mjs sends them with the site's id.
+  if ([review.title, review.body].some((text) => text && publicText(text) !== text)) {
+    gh('api', '-X', 'PATCH', `repos/${github}/pulls/${number}`, '-f', `title=${review.title}`, '-f', `body=${review.body ?? ''}`);
   }
   if (review.isDraft) gh('pr', 'ready', pr);
   merge.push({ github, number, sha: head });

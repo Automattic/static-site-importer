@@ -23,6 +23,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	/** How a field-box label arranges its caption and control. */
 	private const FIELD_BOX_ARRANGEMENT_FACTS = array( 'display', 'flex_direction', 'gap', 'align_items', 'justify_content' );
 
+	/** The properties a painted frame states: its fill, border and radius. */
+	private const FRAME_PAINT = '/^(?:background(?:_color)?$|border(?:_|$))/D';
+
 	/**
 	 * The box and flex-item facts of a control box's source frames that the
 	 * control they framed states on itself once the frames are gone. The
@@ -900,21 +903,36 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	public static function with_control_slot_hook( array $root, string $class_name ): array {
-		$slot = $root['innerBlocks'][0];
-		if ( isset( $slot['attrs']['wrappers'][0] ) ) {
-			// A layout shell saves its classes on its wrappers, not as a className.
-			$tag = new WP_HTML_Tag_Processor( (string) $slot['innerContent'][0] );
-			$tag->next_tag();
-			$tag->add_class( $class_name );
-			$slot['innerContent'][0] = $tag->get_updated_html();
-
-			$slot['attrs']['wrappers'][0]['attributes']['class'] = trim( ( $slot['attrs']['wrappers'][0]['attributes']['class'] ?? '' ) . ' ' . $class_name );
-		} else {
-			$slot = self::with_saved_class( $slot, $class_name );
-		}
+		$slot                   = self::with_element_class( $root['innerBlocks'][0], $class_name );
 		$slot['innerHTML']      = implode( '', array_filter( $slot['innerContent'], 'is_string' ) );
 		$root['innerBlocks'][0] = $slot;
 		return $root;
+	}
+
+	/**
+	 * Add one class to an element a block saves: a layout shell saves its
+	 * classes on its wrappers, any other block as its className.
+	 *
+	 * @param array<string,mixed> $block      Readable block.
+	 * @param string              $class_name Class to add.
+	 * @param int                 $wrapper    Which of a layout shell's wrappers takes it, outermost first.
+	 * @return array<string,mixed>
+	 */
+	private static function with_element_class( array $block, string $class_name, int $wrapper = 0 ): array {
+		if ( ! isset( $block['attrs']['wrappers'][ $wrapper ] ) ) {
+			return self::with_saved_class( $block, $class_name );
+		}
+		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
+		for ( $depth = 0; $depth <= $wrapper; ++$depth ) {
+			if ( ! $tag->next_tag() ) {
+				return $block;
+			}
+		}
+		$tag->add_class( $class_name );
+		$block['innerContent'][0] = $tag->get_updated_html();
+
+		$block['attrs']['wrappers'][ $wrapper ]['attributes']['class'] = trim( ( $block['attrs']['wrappers'][ $wrapper ]['attributes']['class'] ?? '' ) . ' ' . $class_name );
+		return $block;
 	}
 
 	/** The control a layout node stands for, when a provider wrapper takes its place. */
@@ -971,6 +989,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				);
 			}
 			return self::parsed_block( $field );
+		}
+		// A step form's panel is never one field's box, whatever it holds.
+		if ( isset( $block['form_step_role'] ) ) {
+			return self::group_field( $block, $state );
 		}
 		$member = self::radio_member_slot( $block, $state );
 		if ( null !== $member ) {
@@ -1084,8 +1106,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$state->control_box_frames[ $index ] = array(
-			'facts' => $frame['facts'],
-			'wrap'  => $wraps,
+			'facts'     => $frame['facts'],
+			'wrap'      => $wraps,
+			'container' => null === $composite ? null : self::composite_container( $state->form, $index, count( self::saved_elements( $block ) ) ),
 		);
 		return $field;
 	}
@@ -1103,13 +1126,15 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * caption inside the frame. A shell qualifies only when every other child
 	 * holds nothing but the consumed trigger, or is the trigger's captured
 	 * listbox panel, and the control is the telephone field that consumed it.
+	 * A frame that is the block's only element arrives as a group instead of a
+	 * shell. A source frame that holds the caption or other copy too keeps its
+	 * place: moving it around the control would take that copy out of the box.
 	 *
 	 * @param array<string,mixed>                  $block Readable block.
 	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
 	 */
 	private static function composite_control_box_index( array $block, Static_Site_Importer_Form_Plan_State $state ): ?int {
-		$wrappers = $block['attrs']['wrappers'] ?? null;
-		if ( ! str_ends_with( (string) ( $block['blockName'] ?? '' ), '/layout-shell' ) || ! is_array( $wrappers ) || array() === $wrappers ) {
+		if ( ! self::is_plain_wrapper( $block ) ) {
 			return null;
 		}
 		$control  = null;
@@ -1135,7 +1160,113 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$field = $state->field_blocks[ $control ] ?? array();
-		return in_array( $field['name'] ?? null, array( self::provider_markup( 'field_telephone' ), self::provider_markup( 'field_phone' ) ), true ) && ! empty( $field['attrs']['showCountrySelector'] ) ? $control : null;
+		if ( ! in_array( $field['name'] ?? null, array( self::provider_markup( 'field_telephone' ), self::provider_markup( 'field_phone' ) ), true ) || empty( $field['attrs']['showCountrySelector'] ) ) {
+			return null;
+		}
+		$nodes    = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$node     = self::painted_ancestor( $state->form, $control, count( self::saved_elements( $block ) ) ) ?? $nodes[ $nodes[ 'control-' . $control ]['parent'] ?? '' ] ?? array();
+		$selector = $node['source']['selector'] ?? null;
+		// The readable tree already proved that the frame's one button is the trigger.
+		if ( isset( $node['foreign_content'] ) ) {
+			return array() === array_diff( $node['foreign_content'], array( 'button' ) ) ? $control : null;
+		}
+		$frame = is_string( $selector ) ? self::source_frame_element( $state->form, $selector ) : null;
+		return null === $frame || self::source_element_holds_control_alone( $frame, 'not(ancestor-or-self::button)' ) ? $control : null;
+	}
+
+	/**
+	 * The innermost painted wrapper of a control, among its nearest ancestors.
+	 *
+	 * @param array<string,mixed> $form  Producer form.
+	 * @param int                 $index Control index.
+	 * @param int                 $depth How many ancestors to consider.
+	 * @return array<string,mixed>|null Layout graph node.
+	 */
+	private static function painted_ancestor( array $form, int $index, int $depth ): ?array {
+		$nodes = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$node  = $nodes[ $nodes[ 'control-' . $index ]['parent'] ?? '' ] ?? null;
+		while ( 0 < $depth-- && is_array( $node ) && 'form' !== $node['id'] ) {
+			$styles = array_merge( array( $node['presentation']['styles'] ?? array() ), array_column( $node['presentation']['variants'] ?? array(), 'styles' ) );
+			if ( array() !== array_filter( $styles, array( self::class, 'paints_a_frame' ) ) ) {
+				return $node;
+			}
+			$node = $nodes[ $node['parent'] ?? '' ] ?? null;
+		}
+		return null;
+	}
+
+	/**
+	 * Whether styles fill or border an element. A radius or a reset paints nothing.
+	 *
+	 * @param array<string,string> $styles Presentation styles.
+	 */
+	private static function paints_a_frame( array $styles ): bool {
+		$classifier = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier();
+		foreach ( array( 'background', 'background_color' ) as $property ) {
+			if ( $classifier->isVisibleEmptyVisualPaint( $styles[ $property ] ?? '' ) ) {
+				return true;
+			}
+		}
+		foreach ( array( 'border', 'border_top', 'border_right', 'border_bottom', 'border_left' ) as $property ) {
+			if ( $classifier->isVisibleEmptyVisualBorder( $styles[ $property ] ?? '' ) ) {
+				return true;
+			}
+		}
+		foreach ( array( 'border_width', 'border_top_width', 'border_right_width', 'border_bottom_width', 'border_left_width' ) as $property ) {
+			if ( $classifier->isPositiveCssLength( $styles[ $property ] ?? '' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The painted frame of a composite control box, in the shape the producer
+	 * states a lone control's (`control_containers`). The producer states none
+	 * for a frame holding two source controls, but it does state each source
+	 * wrapper's presentation.
+	 *
+	 * @param array<string,mixed> $form  Producer form.
+	 * @param int                 $index The composite's control index.
+	 * @param int                 $depth How many ancestors the box takes the place of.
+	 * @return array{container:array<string,mixed>,variants:array<int,array<string,mixed>>}|null
+	 */
+	private static function composite_container( array $form, int $index, int $depth ): ?array {
+		$node = self::painted_ancestor( $form, $index, $depth );
+		if ( null === $node || in_array( $index, array_column( $form['presentation_graph']['control_containers'] ?? array(), 'index' ), true ) ) {
+			return null;
+		}
+		$paint      = static fn( array $styles ): array => array_filter( $styles, static fn( string $property ): bool => 1 === preg_match( self::FRAME_PAINT, $property ), ARRAY_FILTER_USE_KEY );
+		$provenance = static function ( array $rows, array $styles ): array {
+			foreach ( $rows as $key => $row ) {
+				$rows[ $key ]['properties'] = array_values( array_filter( $row['properties'], static fn( string $property ): bool => isset( $styles[ str_replace( '-', '_', $property ) ] ) ) );
+			}
+			return array_values( array_filter( $rows, static fn( array $row ): bool => array() !== $row['properties'] ) );
+		};
+		$styles     = $paint( $node['presentation']['styles'] );
+		$variants   = array();
+		foreach ( $node['presentation']['variants'] as $variant ) {
+			$patch = $paint( $variant['styles'] );
+			if ( array() !== $patch ) {
+				$variants[] = array(
+					'index'       => $index,
+					'role'        => 'control_container',
+					'condition'   => $variant['condition'],
+					'style_patch' => $patch,
+					'precedence'  => array_filter( $variant['precedence'], static fn( string $property ): bool => isset( $patch[ str_replace( '-', '_', $property ) ] ), ARRAY_FILTER_USE_KEY ),
+					'provenance'  => $provenance( $variant['provenance'], $patch ),
+				);
+			}
+		}
+		return array(
+			'container' => array(
+				'index'           => $index,
+				'source_selector' => $node['source']['selector'],
+				'styles'          => $styles,
+				'provenance'      => $provenance( $node['presentation']['provenance'], $styles ),
+			),
+			'variants'  => $variants,
+		);
 	}
 
 	/**
@@ -1154,8 +1285,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( ( $child['form_control_index'] ?? null ) === $control || array() === self::control_indices( $child ) ) {
 				continue;
 			}
-			$outer = $child['attrs']['wrappers'][0] ?? null;
-			foreach ( Static_Site_Importer_Form_Presentation::class_tokens( is_array( $outer ) ? ( $outer['attributes'] ?? null ) : null ) as $class ) {
+			// A trigger without an element of its own has no classes to carry.
+			$outer = isset( $child['form_control_index'] ) ? array() : self::saved_elements( $child )[0];
+			foreach ( $outer as $class ) {
 				if ( count( $classes ) < 16 && 1 === preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $class ) ) {
 					$classes[ $class ] = true;
 				}
@@ -1210,10 +1342,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array{classes:array<int,string>,facts:array<string,string>}
 	 */
 	private static function control_box_frame( array $shell, int $index, Static_Site_Importer_Form_Plan_State $state ): array {
-		$wrappers = is_array( $shell['attrs']['wrappers'] ?? null ) ? $shell['attrs']['wrappers'] : array();
+		$wrappers = self::saved_elements( $shell );
 		$classes  = array();
 		foreach ( $wrappers as $wrapper ) {
-			foreach ( Static_Site_Importer_Form_Presentation::class_tokens( is_array( $wrapper ) ? ( $wrapper['attributes'] ?? null ) : null ) as $class ) {
+			foreach ( $wrapper as $class ) {
 				if ( count( $classes ) < 16 && 1 === preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $class ) ) {
 					$classes[ $class ] = true;
 				}
@@ -1222,10 +1354,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$nodes  = array_column( is_array( $state->form['control_topology']['nodes'] ?? null ) ? $state->form['control_topology']['nodes'] : array(), null, 'id' );
 		$parent = current( array_filter( $nodes, static fn( array $node ): bool => 'control' === ( $node['kind'] ?? '' ) && ( $node['control'] ?? null ) === $index ) )['parent'] ?? null;
 		$layout = array_column( is_array( $state->form['layout_graph']['nodes'] ?? null ) ? $state->form['layout_graph']['nodes'] : array(), null, 'id' );
-		// A marked shell without a wrapper chain still frames the control with
-		// its own element: the control's direct parent.
-		$facts = array();
-		$depth = 0 < count( $wrappers ) ? count( $wrappers ) : 1;
+		$facts  = array();
+		$depth  = count( $wrappers );
 		while ( 0 < $depth-- && is_string( $parent ) && isset( $nodes[ $parent ], $layout[ $parent ] ) && 'wrapper' === ( $nodes[ $parent ]['kind'] ?? '' ) ) {
 			foreach ( array_intersect_key( is_array( $layout[ $parent ]['layout'] ?? null ) ? $layout[ $parent ]['layout'] : array(), self::CONTROL_BOX_ITEM_FACTS ) as $fact => $value ) {
 				if ( is_string( $value ) && '' !== trim( $value ) ) {
@@ -1233,6 +1363,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				}
 			}
 			$parent = $nodes[ $parent ]['parent'] ?? null;
+		}
+		// The box carries the painted frame's border and padding, so a stated size
+		// counts them the way that frame did.
+		$sizing = self::painted_ancestor( $state->form, $index, count( $wrappers ) )['presentation']['styles']['box_sizing'] ?? null;
+		if ( is_string( $sizing ) && array() !== array_intersect_key( $facts, array_flip( array( 'width', 'min_width', 'max_width', 'height', 'min_height', 'max_height' ) ) ) ) {
+			$facts['box_sizing'] = $sizing;
 		}
 		return array(
 			'classes' => array_keys( $classes ),
@@ -1305,9 +1441,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * around the control, so its copy of the destination stands in at the
 	 * control itself, exactly where the facts restated when the box was flat.
 	 *
-	 * @param array<int,array<string,mixed>>                         $descriptors Presentation descriptors by control index.
-	 * @param string                                                 $scope       Provider form scope.
-	 * @param array<int,array{facts:array<string,string>,wrap:bool}> $frames      Recorded control-box frames.
+	 * @param array<int,array<string,mixed>>                                                                                                                      $descriptors Presentation descriptors by control index.
+	 * @param string                                                                                                                                              $scope       Provider form scope.
+	 * @param array<int,array{facts:array<string,string>,wrap:bool,container?:array{container:array<string,mixed>,variants:array<int,array<string,mixed>>}|null}> $frames      Recorded control-box frames.
 	 * @return array<int,array<string,mixed>>
 	 */
 	public static function with_control_box_destinations( array $descriptors, string $scope, array $frames ): array {
@@ -1317,12 +1453,21 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( empty( $frame['wrap'] ) || ! is_array( $descriptors[ $index ]['destinations'] ?? null ) ) {
 				continue;
 			}
-			$class                                 = Static_Site_Importer_Form_Presentation_Descriptor::control_box_destination_class( $scope, $index );
-			$editor_class                          = $descriptors[ $index ]['phone_destinations'][0]['class'] ?? $control_class;
-			$editor                                = array(
+			$class        = Static_Site_Importer_Form_Presentation_Descriptor::control_box_destination_class( $scope, $index );
+			$editor_class = $descriptors[ $index ]['phone_destinations'][0]['class'] ?? $control_class;
+			$editor       = array(
 				'selector' => '{scope} .' . $editor_class,
 				'priority' => 'important',
 			);
+			if ( isset( $frame['container'] ) ) {
+				$descriptors[ $index ]['destinations'][]   = array(
+					'part'       => 'control_container',
+					'role'       => 'control_container',
+					'selector'   => '.' . $scope . ' .' . $class,
+					'properties' => array_values( array_filter( array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map() ), static fn( string $property ): bool => 1 === preg_match( self::FRAME_PAINT, $property ) ) ),
+				);
+				$descriptors[ $index ]['has_presentation'] = true;
+			}
 			$descriptors[ $index ]['destinations'] = self::with_control_box_container( self::with_item_facts_on_control( $descriptors[ $index ]['destinations'] ), $scope, $class, $editor );
 			if ( array() === $facts || '' === $control_class ) {
 				continue;
@@ -1410,13 +1555,17 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * the facts on the control itself, replacing the control's own sizing
 	 * exactly as before the box existed.
 	 *
-	 * @param array<string,mixed>                                    $graph  Presentation graph.
-	 * @param array<int,array{facts:array<string,string>,wrap:bool}> $frames Box facts by control index.
+	 * @param array<string,mixed>                                                                                                                                 $graph  Presentation graph.
+	 * @param array<int,array{facts:array<string,string>,wrap:bool,container?:array{container:array<string,mixed>,variants:array<int,array<string,mixed>>}|null}> $frames Box facts by control index.
 	 * @return array<string,mixed>
 	 */
 	public static function with_control_box_frames( array $graph, array $frames ): array {
 		foreach ( $frames as $index => $frame ) {
 			$facts = $frame['facts'];
+			if ( isset( $frame['container'] ) && ! empty( $frame['wrap'] ) ) {
+				$graph['control_containers'][] = $frame['container']['container'];
+				$graph['variants']             = array_merge( $graph['variants'] ?? array(), $frame['container']['variants'] );
+			}
 			if ( array() === $facts ) {
 				continue;
 			}
@@ -1456,7 +1605,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>|null
 	 */
 	private static function group_field( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
-		if ( self::is_decorated_control_frame( $block, $state ) ) {
+		$painted = self::painted_control_frame( $block, $state );
+		if ( null !== $painted ) {
+			$state->control_frames[ $painted['control'] ] = $painted['frame'];
+
+			$block = self::with_element_class( $block, self::control_frame_hook( $state->scope, $painted['control'] ), $painted['wrapper'] );
+			$block = self::with_control_frame_marker( $block );
+		} elseif ( self::is_decorated_control_frame( $block, $state ) ) {
 			$block = self::with_control_frame_marker( $block );
 		}
 		$children = array();
@@ -1664,7 +1819,16 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			++$decoration;
 		}
-		if ( null === $control || 0 === $decoration || isset( $state->suppressed_controls[ $control ] ) || ! isset( $state->field_blocks[ $control ] )
+		// The painted frame around this control already moves whole.
+		return null !== $control && 0 < $decoration && ! isset( $state->control_frames[ $control ] ) && self::is_frameable_control( $control, $state );
+	}
+
+	/**
+	 * Whether a control's provider field renders one bare input or textarea,
+	 * with its caption outside the control, so a frame can move around it.
+	 */
+	private static function is_frameable_control( int $control, Static_Site_Importer_Form_Plan_State $state ): bool {
+		if ( isset( $state->suppressed_controls[ $control ] ) || ! isset( $state->field_blocks[ $control ] )
 			|| Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control ) ) {
 			return false;
 		}
@@ -1682,6 +1846,292 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
+	 * The painted source frame a block saves around one control, when the
+	 * control sits deeper in it, or beside its captured option list.
+	 *
+	 * The producer states a control's painted frame (`control_containers`).
+	 * The block saving that element is the frame when everything it holds is
+	 * the control, content-free decoration, and the control's hidden captured
+	 * listbox panel. The source decides whether the frame holds copy: the
+	 * producer lifts a control's label out of the readable tree wherever the
+	 * label stood, so a caption inside the frame is visible only there.
+	 *
+	 * @param array<string,mixed>                  $block Readable block.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array{control:int,wrapper:int,frame:array{before:int,after:int,height:string}}|null
+	 */
+	private static function painted_control_frame( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
+		$indices = self::control_indices( $block );
+		if ( 1 !== count( $indices ) || isset( $state->control_frames[ $indices[0] ] ) || ! is_string( $block['innerContent'][0] ?? null ) || ! self::is_frameable_control( $indices[0], $state ) ) {
+			return null;
+		}
+		$control  = $indices[0];
+		$levels   = self::control_frame_levels( $block, $control );
+		$selector = array_column( $state->form['presentation_graph']['control_containers'] ?? array(), 'source_selector', 'index' )[ $control ] ?? null;
+		if ( null === $levels || ! is_string( $selector ) ) {
+			return null;
+		}
+		$nodes = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$node  = $nodes[ $nodes[ 'control-' . $control ]['parent'] ?? '' ] ?? null;
+		$depth = 1;
+		while ( is_array( $node ) && ( $node['source']['selector'] ?? null ) !== $selector ) {
+			$node = $nodes[ $node['parent'] ?? '' ] ?? null;
+			++$depth;
+		}
+		if ( ! is_array( $node ) ) {
+			return null;
+		}
+		$classes  = $node['source']['classes'] ?? array();
+		$elements = self::saved_elements( $block );
+		$wrapper  = null;
+		foreach ( $elements as $key => $element ) {
+			$matches = array() === $classes ? $levels + count( $elements ) - $key === $depth : array() === array_diff( $classes, $element );
+			$wrapper = $matches ? $key : $wrapper;
+		}
+		if ( null === $wrapper || ! self::source_frame_holds_control_alone( $state->form, $selector, $wrapper ) ) {
+			return null;
+		}
+		$children = array_values( array_filter( $block['innerBlocks'], static fn( array $child ): bool => ! self::is_hidden_listbox_panel( $child ) ) );
+		// Decorations take columns beside the control only when they are the
+		// painted element's own children.
+		$position = count( $elements ) - 1 === $wrapper ? (int) key( array_filter( $children, static fn( array $child ): bool => array() !== self::control_indices( $child ) ) ) : 0;
+		$layout   = $node['layout'] ?? array();
+		$height   = (string) ( $layout['min_height'] ?? $layout['height'] ?? '' );
+		return array(
+			'control' => $control,
+			'wrapper' => $wrapper,
+			'frame'   => array(
+				'before' => $position,
+				'after'  => count( $elements ) - 1 === $wrapper ? count( $children ) - 1 - $position : 0,
+				'height' => 1 === preg_match( '/^[0-9]{1,4}(?:\.[0-9]{1,4})?(?:px|rem|em)$/D', $height ) ? $height : '',
+			),
+		);
+	}
+
+	/**
+	 * How many saved elements stand between a block's own and the control it
+	 * holds, or null when the block holds anything beside the control but
+	 * decoration and the control's hidden option list.
+	 *
+	 * @param array<string,mixed> $block   Readable block.
+	 * @param int                 $control The control the block holds.
+	 */
+	private static function control_frame_levels( array $block, int $control ): ?int {
+		if ( isset( $block['form_control_box'] ) || ! self::is_plain_wrapper( $block ) ) {
+			return null;
+		}
+		$levels = null;
+		foreach ( $block['innerBlocks'] ?? array() as $child ) {
+			if ( ( $child['form_control_index'] ?? null ) === $control ) {
+				$levels = 0;
+				continue;
+			}
+			if ( array( $control ) === self::control_indices( $child ) ) {
+				$inner = self::control_frame_levels( $child, $control );
+				if ( null === $inner ) {
+					return null;
+				}
+				$levels = $inner + count( self::saved_elements( $child ) );
+				continue;
+			}
+			if ( ! self::is_hidden_listbox_panel( $child ) && ! self::is_frame_decoration( $child ) ) {
+				return null;
+			}
+		}
+		return $levels;
+	}
+
+	/**
+	 * Whether a block only wraps its children in `div` or `span` elements.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function is_plain_wrapper( array $block ): bool {
+		$wrappers = $block['attrs']['wrappers'] ?? null;
+		if ( str_ends_with( (string) ( $block['blockName'] ?? '' ), '/layout-shell' ) && is_array( $wrappers ) && array() !== $wrappers ) {
+			return array() === array_diff( array_map( static fn( mixed $wrapper ): string => strtolower( (string) ( $wrapper['tagName'] ?? 'div' ) ), $wrappers ), array( 'div', 'span' ) );
+		}
+		return 'core/group' === ( $block['blockName'] ?? '' ) && 'div' === ( $block['attrs']['tagName'] ?? 'div' );
+	}
+
+	/**
+	 * Content-free decoration, alone or in wrappers of its own.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function is_frame_decoration( array $block ): bool {
+		if ( ! self::is_plain_wrapper( $block ) ) {
+			return self::is_content_free_decoration( $block );
+		}
+		return array() === array_filter( $block['innerBlocks'] ?? array(), static fn( array $child ): bool => ! self::is_frame_decoration( $child ) );
+	}
+
+	/**
+	 * The class tokens of each element a wrapper block saves, outermost first.
+	 *
+	 * @param array<string,mixed> $block Readable wrapper block.
+	 * @return array<int,array<int,string>>
+	 */
+	private static function saved_elements( array $block ): array {
+		$wrappers = is_array( $block['attrs']['wrappers'] ?? null ) && array() !== $block['attrs']['wrappers']
+			? array_column( $block['attrs']['wrappers'], 'attributes' )
+			: array( array( 'class' => $block['attrs']['className'] ?? '' ) );
+		return array_map( static fn( mixed $attributes ): array => Static_Site_Importer_Form_Presentation::class_tokens( $attributes ), $wrappers );
+	}
+
+	/**
+	 * Whether a source frame, and the wrappers its block saves around it, hold
+	 * no copy, label or second interaction beside the control and its hidden
+	 * option list.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string              $selector The frame's source selector.
+	 * @param int                 $wrappers How many saved wrappers surround the frame.
+	 */
+	private static function source_frame_holds_control_alone( array $form, string $selector, int $wrappers ): bool {
+		$content = self::stated_foreign_content( $form, $selector, $wrappers );
+		if ( null !== $content ) {
+			return array() === $content;
+		}
+		$frame = self::source_frame_element( $form, $selector );
+		while ( $frame instanceof DOMElement && 0 < $wrappers-- ) {
+			$frame = $frame->parentNode;
+		}
+		return $frame instanceof DOMElement && self::source_element_holds_control_alone( $frame );
+	}
+
+	/**
+	 * What the producer states an element some levels above a source frame holds
+	 * besides controls. Form markup is an excerpt, so a field late in a long form
+	 * is known only from this fact.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string              $selector The frame's source selector.
+	 * @param int                 $levels   How many levels above the frame.
+	 * @return array<int,string>|null Null when the producer does not state it.
+	 */
+	private static function stated_foreign_content( array $form, string $selector, int $levels ): ?array {
+		$stated = array();
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( isset( $node['foreign_content'] ) ) {
+				$stated[ $node['source']['selector'] ] = $node['foreign_content'];
+			}
+		}
+		$steps = explode( ' > ', $selector );
+		$steps = array_slice( $steps, 0, count( $steps ) - $levels );
+		$held  = $stated[ implode( ' > ', $steps ) ] ?? null;
+		// The graph leaves out elements without layout. One that holds more than
+		// controls says nothing about the element below it; one that does not, does.
+		for ( $depth = count( $steps ) - 1; null === $held && 0 < $depth; --$depth ) {
+			$outer = $stated[ implode( ' > ', array_slice( $steps, 0, $depth ) ) ] ?? null;
+			if ( null !== $outer ) {
+				return array() === $outer ? $outer : null;
+			}
+		}
+		return $held;
+	}
+
+	/**
+	 * The element of a form's source markup a producer selector names.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string              $selector Source selector inside the form.
+	 */
+	private static function source_frame_element( array $form, string $selector ): ?DOMElement {
+		$root = (string) ( $form['selector'] ?? '' );
+		if ( '' === $root || ! str_starts_with( $selector, $root . ' > ' ) || ! is_string( $form['html'] ?? null ) || '' === $form['html'] || ! class_exists( 'DOMDocument' ) ) {
+			return null;
+		}
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$loaded   = $document->loadHTML( '<?xml encoding="utf-8" ?>' . $form['html'] );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$frame = $loaded ? $document->getElementsByTagName( 'body' )->item( 0 )?->firstElementChild : null;
+		foreach ( explode( ' > ', substr( $selector, strlen( $root ) + 3 ) ) as $step ) {
+			if ( ! $frame instanceof DOMElement || 1 !== preg_match( '/^([a-z][a-z0-9-]*):nth-of-type\(([0-9]+)\)$/D', $step, $match ) ) {
+				return null;
+			}
+			$position = (int) $match[2];
+			$found    = null;
+			foreach ( $frame->childNodes as $child ) {
+				if ( $child instanceof DOMElement && strtolower( $child->tagName ) === $match[1] && 0 === --$position ) {
+					$found = $child;
+					break;
+				}
+			}
+			$frame = $found;
+		}
+		return $frame instanceof DOMElement ? $frame : null;
+	}
+
+	/**
+	 * Whether a source element holds no copy, label or second interaction
+	 * beside its control and the control's hidden option list.
+	 *
+	 * @param DOMElement $frame  Source element.
+	 * @param string     $except XPath condition content must meet to count.
+	 */
+	private static function source_element_holds_control_alone( DOMElement $frame, string $except = 'true()' ): bool {
+		$outside = 'not(ancestor-or-self::*[@hidden and @data-blocks-engine-capture-listbox-panel]) and ' . $except;
+		$content = ( new DOMXPath( $frame->ownerDocument ) )->query(
+			'.//*[self::label or self::a or self::button or self::select][' . $outside . ']'
+			. '|.//text()[translate(normalize-space(.), "' . "\u{a0}\u{200b}" . '", "") != ""][' . $outside . '][not(ancestor::svg or ancestor::style or ancestor::script or ancestor::textarea)]',
+			$frame
+		);
+		return false !== $content && 0 === $content->length;
+	}
+
+	/** The hook of a control's painted source frame. */
+	private static function control_frame_hook( string $scope, int $index ): string {
+		return Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) . '-destination-frame';
+	}
+
+	/**
+	 * Paint each kept control frame on the frame itself. The container
+	 * destination otherwise paints the field's layout hook, which reaches the
+	 * control inside the frame, and in the editor the caption with it. The
+	 * editor paints the row of the frame that holds the control
+	 * (Form_Presentation_Overlay::with_control_frames()).
+	 *
+	 * @param array<int,array<string,mixed>>                         $descriptors Presentation descriptors by control index.
+	 * @param string                                                 $scope       Provider form scope.
+	 * @param array<int,array{before:int,after:int,height:string}> $frames      Kept frames by control index.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function with_control_frame_destinations( array $descriptors, string $scope, array $frames ): array {
+		foreach ( array_keys( array_intersect_key( $frames, $descriptors ) ) as $index ) {
+			$hook   = self::control_frame_hook( $scope, $index );
+			$editor = array( 'selector' => '{scope} .' . $hook . '::before' );
+
+			$descriptors[ $index ]['destinations'] = self::with_control_box_container( $descriptors[ $index ]['destinations'], $scope, $hook, $editor );
+		}
+		return $descriptors;
+	}
+
+	/**
+	 * The hooks and arrangement the editor lays each kept control frame out by.
+	 *
+	 * @param array<int,array<string,mixed>>                         $descriptors Presentation descriptors by control index.
+	 * @param string                                                 $scope       Provider form scope.
+	 * @param array<int,array{before:int,after:int,height:string}> $frames      Kept frames by control index.
+	 * @return array<int,array{hook:string,control:string,before:int,after:int,height:string}>
+	 */
+	public static function editor_control_frames( array $descriptors, string $scope, array $frames ): array {
+		$rows = array();
+		foreach ( $frames as $index => $frame ) {
+			$control = $descriptors[ $index ]['phone_destinations'][0]['class'] ?? $descriptors[ $index ]['control_class'] ?? '';
+			if ( '' !== $control ) {
+				$rows[] = array(
+					'hook'    => self::control_frame_hook( $scope, $index ),
+					'control' => $control,
+				) + $frame;
+			}
+		}
+		return $rows;
+	}
+
+	/**
 	 * Whether a readable block renders no copy and no interaction: an image
 	 * with neither link nor caption, as a lowered inline icon arrives.
 	 *
@@ -1696,7 +2146,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * Mark a decorated control frame on its saved class list, in both the
+	 * Mark a decorated control frame on its outermost saved element, in both the
 	 * block's className and its opening fragment, so the saved markup stays
 	 * what core/group saves for that className.
 	 *
@@ -1704,7 +2154,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>
 	 */
 	private static function with_control_frame_marker( array $block ): array {
-		return self::with_saved_class( $block, Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
+		return self::with_element_class( $block, Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS );
 	}
 
 	/**
@@ -1790,6 +2240,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				}
 			}
 		}
+		// Copy the source shows after the field keeps its own paragraph there,
+		// so the provider must not print the same words again under the control.
+		$active = array_values( array_filter( $indices, static fn( int $index ): bool => ! isset( $state->suppressed_controls[ $index ] ) ) );
+		$help   = 1 === count( $active ) ? ( $state->field_blocks[ $active[0] ]['attrs']['helpText'] ?? null ) : null;
+		if ( is_string( $help ) && '' !== $help && in_array( $help, self::paragraphs_after_control( $block, $active[0] ), true ) ) {
+			unset( $state->field_blocks[ $active[0] ]['attrs']['helpText'] );
+		}
 		foreach ( $block['innerBlocks'] ?? array() as $slot => $child ) {
 			// A sibling option label belongs to the control in this wrapper,
 			// even when another group reuses its authored id.
@@ -1863,6 +2320,30 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$consumed[ $slot ] = true;
 		}
 		return $consumed;
+	}
+
+	/**
+	 * Text of the readable paragraphs that follow a control inside a block.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 * @param int                 $index Control index.
+	 * @param bool                $seen  Whether the control was already passed.
+	 * @return array<int,string>
+	 */
+	private static function paragraphs_after_control( array $block, int $index, bool &$seen = false ): array {
+		if ( ( $block['form_control_index'] ?? null ) === $index ) {
+			$seen = true;
+			return array();
+		}
+		if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) ) {
+			$text = html_entity_decode( wp_strip_all_tags( $block['innerHTML'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			return $seen ? array( trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) ) : array();
+		}
+		$paragraphs = array();
+		foreach ( $block['innerBlocks'] ?? array() as $child ) {
+			array_push( $paragraphs, ...self::paragraphs_after_control( $child, $index, $seen ) );
+		}
+		return $paragraphs;
 	}
 
 	/**
@@ -2035,6 +2516,23 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$tag = new WP_HTML_Tag_Processor( $opening );
 		return $tag->next_tag() && null !== $tag->get_attribute( 'data-blocks-engine-capture-listbox-panel' );
+	}
+
+	/**
+	 * Whether a readable block is a captured listbox panel that rests hidden.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function is_hidden_listbox_panel( array $block ): bool {
+		$source = $block['attrs']['metadata']['blocksEngineControlBox'] ?? null;
+		if ( is_array( $source ) && isset( $source['data-blocks-engine-capture-listbox-panel'], $source['hidden'] ) ) {
+			return true;
+		}
+		if ( ! self::is_captured_listbox_panel( $block ) ) {
+			return false;
+		}
+		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
+		return $tag->next_tag() && null !== $tag->get_attribute( 'hidden' );
 	}
 
 	/**

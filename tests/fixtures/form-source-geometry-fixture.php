@@ -383,6 +383,14 @@ namespace {
 				'close' => '<div class="terms">Read the full terms <a href="/terms/">here</a></div></div></div>',
 			),
 		),
+		// A full-width email that shrinks beside its submit without growing:
+		// the input fills the row, so the submit stays at the row's end.
+		'full_width_email_row' => array(
+			'*,::before,::after{box-sizing:border-box}input,button{margin:0}.wrap{width:384px}.line{display:flex;align-items:center;border-bottom:1px solid #999}'
+				. '.entry{width:100%;padding:12px 0;border:0;background:transparent;font-size:14px;line-height:20px}.go{margin-left:12px;padding:12px 0;border:0;background:transparent;font-size:11px;line-height:16px}',
+			'<form><div class="line"><input class="entry" type="email" name="email" placeholder="your@email.com"><button type="submit" class="go">Subscribe</button></div></form>',
+			'<div class="wrap">',
+		),
 	);
 
 	$forms = array();

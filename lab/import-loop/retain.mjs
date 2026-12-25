@@ -19,8 +19,9 @@
 // sweep() applies the same to every slug whose scoreboard has not moved for
 // `staleDays`: a chain that was cancelled or crashed never scores its last pass.
 // Then an age backstop removes every top-level entry of the runs directory
-// untouched for `maxAgeDays` (old passes, bisect caches, corpus snapshots),
-// except the long-lived roots (PROTECTED), the scoreboards, status pages and import ledgers,
+// untouched for `maxAgeDays` (old passes, corpus snapshots),
+// except the long-lived roots (PROTECTED), the scoreboards, status pages, import ledgers
+// and chain definitions (run.sh: Homeboy reads one again for every next pass),
 // and any entry holding a site Studio reports running. Before an entry goes,
 // every Studio site registered under it is deleted from Studio, so no stale
 // registration outlives its files.
@@ -36,6 +37,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { RECORDS, expireRecords } from './finding-record.mjs';
+import { SITE_SECRET } from './public-text.mjs';
+import { sourceObservationsDir } from './source-observations.mjs';
 import { deleteSite, listSites, stopSite } from './studio.mjs';
 
 const PASS = /^(.+)-p(\d+)(-.*)?$/;
@@ -131,10 +135,12 @@ export function retain(runs, slug, keep) {
 // Roots the loop keeps across passes: the loop checkouts, the corpus and the
 // repository clones. The age backstop never removes them.
 // `captures` expires per site instead: by its kept capture's last use.
-// `corpus-pr` expires per child instead (expireCorpusWork).
+// `corpus-pr` expires per child instead (expireCorpusWork), and `findings` per
+// record once its issues are closed (finding-record.mjs expireRecords).
 export const CORPUS_WORK = 'corpus-pr';
-export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK]);
-const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl)$/;
+// The secret behind the sites' public ids stays: a new one would rename every site.
+export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK, RECORDS, SITE_SECRET]);
+const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl|loop\.json)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 // Replay output is failure evidence to read soon after its run, and one run can
 // keep 18 GB. A shorter `maxAgeDays` applies to it too.
@@ -313,7 +319,25 @@ function emptyTrash(work) {
   for (const dir of dirs(work)) if (path.basename(dir).startsWith(TRASH)) try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
 }
 
-export function sweep(runs, staleDays = 2, ageDays = maxAgeDays()) {
+// Removes the shared source observations (source-observations.mjs) no compare
+// has used for `days`, with what an interrupted write left. The client does not
+// mark a reused entry, so last use is the later of its access and modification
+// times: relatime records an access once a day, and without access times an
+// entry goes `days` after it was stored and the next compare stores it again.
+// A compare that loses an entry to this renders that source. Returns the count.
+export function expireSourceObservations(days = maxAgeDays(), dir = sourceObservationsDir()) {
+  const cutoff = Date.now() - days * 86400e3;
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  return names.filter((name) => {
+    const file = path.join(dir, name), stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || Math.max(stat.atimeMs, stat.mtimeMs) > cutoff) return false;
+    fs.rmSync(file, { force: true });
+    return true;
+  }).length;
+}
+
+export function sweep(runs, staleDays = 2, ageDays = maxAgeDays(), gh = undefined) {
   const cutoff = Date.now() - staleDays * 86400e3;
   const stale = fs.readdirSync(runs).filter((name) => name.endsWith('-scoreboard.jsonl')).flatMap((name) => {
     const board = path.join(runs, name);
@@ -322,5 +346,5 @@ export function sweep(runs, staleDays = 2, ageDays = maxAgeDays()) {
     const last = fs.readFileSync(board, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).at(-1);
     return [{ slug, removed: retain(runs, slug, last?.iteration ?? 0) }];
   });
-  return { stale, expired: [...expire(runs, ageDays), ...expireCorpusWork(runs, ageDays)] };
+  return { stale, expired: [...expire(runs, ageDays), ...expireCorpusWork(runs, ageDays), ...expireRecords(runs, ageDays, gh)] };
 }

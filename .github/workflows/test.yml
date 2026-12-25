@@ -101,7 +101,7 @@ jobs:
           # Every loop site is a Studio site, made with the loop's Studio CLI (studio.sh).
           # Studio's trunk nightly (the standalone CLI every trunk build publishes), so a
           # Studio change that breaks the loop fails here before it ships in a release.
-          # The Lab loop pins a released wp-studio (tools.sh).
+          # The Lab loop pins the nightly current when a pass starts (tools.sh).
           # The loop's own tools (reimport.sh, its fixtures) need zip, unzip and jq.
           apt-get update -qq && apt-get install -y -qq zip unzip jq > /dev/null
           mkdir -p .studio-cli/nightly

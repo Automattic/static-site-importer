@@ -9,6 +9,8 @@
 // the same widths (cards, testimonials) are repeated structure, which
 // `block_repeated_structure` covers, not duplication.
 
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
+
 export const MIN_TEXT = 12;
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -142,7 +144,7 @@ export async function duplicatedContentOnPage(browser, url, postContent, widths)
   try {
     for (const width of widths) {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(url, { waitUntil: 'load' });
+      await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
       samples[width] = await page.evaluate(sampleVisibility, { keys });
     }
   } finally { await page.close(); }

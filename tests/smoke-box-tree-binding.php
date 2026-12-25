@@ -5,7 +5,8 @@
  * A box-tree sidecar binds its geometry to a document by `source_path` and the
  * SHA-256 of the captured bytes. The inert client-script policy rewrites every
  * captured page before Blocks Engine hashes it, so without rebinding no sidecar
- * matches and every evidence-guarded wrapper fold runs blind.
+ * matches and every evidence-guarded wrapper fold runs blind. Deferred media
+ * intake rewrites documents before that policy, so it must rebind too.
  *
  * Run from the repository root:
  * php tests/smoke-box-tree-binding.php
@@ -37,6 +38,11 @@ if ( ! function_exists( 'is_wp_error' ) ) {
 if ( ! function_exists( 'wp_json_encode' ) ) {
 	function wp_json_encode( $value, int $options = 0 ) {
 		return json_encode( $value, $options );
+	}
+}
+if ( ! function_exists( 'wp_parse_url' ) ) {
+	function wp_parse_url( string $url, int $component = -1 ) {
+		return parse_url( $url, $component );
 	}
 }
 if ( ! function_exists( 'add_filter' ) ) {
@@ -192,6 +198,33 @@ $assert( 1 === count( $dropped['dropped'] ), 'unproven-inline-script-is-dropped'
 $dropped_files = $files_by_path( $dropped['artifact'], $reader );
 $assert( ! str_contains( (string) $dropped_files['website/index.html']['bytes'], 'viewerModel' ), 'unproven-inline-script-is-removed-from-the-page' );
 $assert( array( 'website/box-tree/index.json' ) === $bound_sidecars( $dropped['artifact'], $reader ), 'blocks-engine-binds-the-sidecar-after-unproven-scripts-drop' );
+
+// Deferred media intake rewrites a document's media links to their source URLs.
+$source_url = 'https://source.example/garden.png';
+$deferred   = $capture . '/deferred/website';
+mkdir( $deferred . '/box-tree', 0777, true );
+file_put_contents( $capture . '/deferred/capture-receipt.json', wp_json_encode( array( 'schema' => 'blocks-engine-capture/capture-receipt/v1', 'websiteRoot' => 'website' ) ) );
+file_put_contents( $capture . '/deferred/media-queue.json', wp_json_encode( array( 'schema' => 'example/media-queue/v1', 'entries' => array( array( 'path' => 'deferred-media/a1/garden.png', 'status' => 'pending', 'url' => $source_url ) ) ) ) );
+$fixture_html = (string) file_get_contents( __DIR__ . '/fixtures/box-tree-binding/website/index.html' );
+$linked_html  = str_replace( '</h1>', '</h1><img src="/deferred-media/a1/garden.png" alt="Garden">', $fixture_html );
+foreach ( array( 'index' => $linked_html, 'stale' => $linked_html, 'plain' => $fixture_html ) as $name => $page ) {
+	file_put_contents( "{$deferred}/{$name}.html", $page );
+	$page_tree = array( 'source_path' => "website/{$name}.html", 'source_hash' => 'stale' === $name ? str_repeat( 'a', 64 ) : hash( 'sha256', $page ) );
+	file_put_contents( "{$deferred}/box-tree/{$name}.json", wp_json_encode( array_merge( $captured_tree, $page_tree ), JSON_UNESCAPED_SLASHES ) );
+}
+file_put_contents( $capture . '/deferred.json', wp_json_encode( array( 'operation' => 'plan', 'client_script_policy' => 'inert', 'source' => array( 'type' => 'files', 'ref' => 'request-bundle:deferred' ) ) ) );
+$flags    = array( 'request' => $capture . '/deferred.json' );
+$input    = Static_Site_Importer_Import_Command::prepare_request( Static_Site_Importer_Import_Command::resolve_input( array(), $flags ), $flags );
+$assert( is_array( $input ), 'deferred-request-admitted' );
+$resolved = apply_filters( 'static_site_importer_resolve_source_reference', null, 'request-bundle:deferred', 'files' );
+$reader   = $resolved['payload_reader'];
+$artifact = Static_Site_Importer_Content_Policy::admit_artifact( static_site_importer_source_runtime( $resolved['source'], $reader )['artifact'], $reader )['artifact'];
+$files    = $files_by_path( $artifact, $reader );
+$assert( str_replace( '/deferred-media/a1/garden.png', $source_url, $linked_html ) === $files['website/index.html']['bytes'], 'deferred-intake-changes-only-the-media-url' );
+$assert( array( 'website/box-tree/index.json', 'website/box-tree/plain.json' ) === $bound_sidecars( $artifact, $reader ), 'blocks-engine-binds-the-sidecar-after-deferred-intake-and-refuses-the-stale-one' );
+$assert( file_get_contents( $deferred . '/box-tree/plain.json' ) === $files['website/box-tree/plain.json']['bytes'], 'a-page-without-deferred-media-keeps-its-sidecar' );
+$policy = Static_Site_Importer_Client_Script_Policy::apply( $artifact, array( 'client_script_policy' => 'inert' ), $reader );
+$assert( array( 'website/box-tree/index.json', 'website/box-tree/plain.json' ) === $bound_sidecars( $policy['artifact'], $reader ), 'the-binding-survives-deferred-intake-and-the-inert-policy' );
 
 Static_Site_Importer_Request_Bundle::remove_tree( $capture );
 

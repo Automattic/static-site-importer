@@ -10,21 +10,16 @@ import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
+import { canonicalSiteUrl, publicId } from './public-text.mjs';
 import { gitNetwork } from './git-network.mjs';
+import { mostLeft } from './performance-replay.mjs';
 
 export const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[index + 1]]] : pairs), []));
 
-// Source-site identity, not the WordPress path or a comparison route. Keep the
-// path and query; URL normalizes the scheme, host, port and empty HTTP path.
-export function canonicalSiteUrl(value) {
-  if (typeof value !== 'string') return null;
-  try {
-    const url = new URL(value);
-    url.hash = '';
-    return url.href;
-  } catch { return null; }
-}
-const sameSite = (recorded, site) => Boolean(site && canonicalSiteUrl(recorded) === site);
+export { canonicalSiteUrl };
+// Whether text posted earlier names `site` (a canonical URL): by its public id,
+// or by its URL, as markers were posted before ids and still are for demos.
+const sameSite = (recorded, site) => Boolean(site && recorded && (canonicalSiteUrl(recorded) === site || recorded === publicId(site)));
 const canonicalScope = (scope) => ({ ...scope, site: canonicalSiteUrl(scope.site) });
 
 // A check reads the capture as <source>/<captureName(url)> (capture-dir.mjs), as
@@ -171,7 +166,8 @@ export function routeDocument(website, cell = '/') {
 // repository. Triage files
 // the finding in that repository with a reroute scope naming the site, and
 // that site's passes track the finding there from then on (ownIssue); every
-// other site keeps the original issue.
+// other site keeps the original issue. A decision naming an issue that was
+// completed after it is served: the finding stays with its owner (cookHistory).
 // Gate tools: lab/, tools/ and lib/ in the repository layout, plus the packages the
 // import-loop modules reach (through relative imports) and those packages'
 // own dependencies, so a check that adds an import runs on the runner too.
@@ -221,6 +217,10 @@ const scopeOf = (body = '') => {
   const scope = body.match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1];
   return scope ? JSON.parse(scope) : null;
 };
+// Whether `body` carries the reroute scope of `scope`, its site by id or URL.
+export const carriesScope = (body, { site, from, signature, path: lane }) => [...String(body || '').matchAll(/<!-- import-loop:reroute-scope (\{.*?\}) -->/g)]
+  .map((match) => JSON.parse(match[1]))
+  .some((posted) => sameSite(posted.site, canonicalSiteUrl(site)) && posted.from === from && posted.signature === signature && posted.path === lane);
 // The issue a site tracks a finding on: its own rerouted issue first, else the
 // shared one; open before closed, so a finding that returns reopens its record.
 // A signature names a kind of finding, not one bug, so a closed issue is the
@@ -267,14 +267,21 @@ export const printedVerdict = (stdout) => {
   }
   return null;
 };
-// A refuted head is a near miss when only its acceptance refuted it (no failing
-// cell, CI job, conflict or corpus regression) and its own finding improved on
-// the whole re-import: returns that own count, else null.
-export const nearMiss = (refuted) => {
-  if (!refuted?.collateral || refuted.cells?.length || refuted.ci || refuted.conflicting || refuted.corpus) return null;
-  const own = printedVerdict(refuted.collateral[0])?.own;
-  return own && own.after < own.before ? own : null;
+// The own count of a head that only its acceptance refuted (no failing cell, CI
+// job, conflict, corpus regression or site name), else null.
+const refusedOwn = (refuted) => {
+  if (!refuted?.collateral || refuted.cells?.length || refuted.ci || refuted.conflicting || refuted.corpus || refuted.names) return null;
+  return printedVerdict(refuted.collateral[0])?.own ?? null;
 };
+// Such a head is a near miss when its own finding improved on the re-import:
+// returns that own count, else null.
+export const nearMiss = (refuted) => {
+  const own = refusedOwn(refuted);
+  return own && own.after != null && own.after < own.before ? own : null;
+};
+// Its acceptance stopped at the reduced page, before counting the finding on
+// the import: whether it improved is unknown.
+export const ownNotCounted = (refuted) => refusedOwn(refuted)?.after === null;
 export const designScope = (scope) => `<!-- import-loop:design-scope ${JSON.stringify(canonicalScope(scope))} -->`;
 const designOf = (body) => { const scope = body.match(/<!-- import-loop:design-scope (\{.*?\}) -->/)?.[1]; return scope ? JSON.parse(scope) : null; };
 // A pass cancelled after triage posted its design notice never runs that
@@ -301,7 +308,9 @@ export const withPullRequestNotes = (issueComments, pullRequestComments, merges 
 // the tools lane. A decision can name an existing issue instead
 // (`owner/repo#N`, or the issue's URL): `issue` carries its URL, and triage
 // tracks the finding there when that issue is open, trusted and in a
-// loop-owned repository (triage-issues.mjs `reroute`).
+// loop-owned repository (triage-issues.mjs `reroute`). Once that issue is
+// completed the decision is served, and the finding cooks at its owner again
+// (cookHistory `served`).
 //
 // `Decision: check-wrong` is a product Cook finding the import's output
 // correct and the check wrong: it reroutes to the tools lane like
@@ -454,6 +463,13 @@ export const toolsFixNotes = (issueUrl, pulls) => pulls
 export const toolsFixesSince = (issueUrls, pulls, since) => pulls
   .filter((pr) => Date.parse(pr.mergedAt) > since)
   .flatMap((pr) => issueUrls.filter((issue) => linksPull(pr, issue)).map((issue) => ({ pr: pr.url, issue })));
+// A served reroute as a history note (cookHistory `served`), so the next Cook
+// reads that the issue its predecessor waited for is fixed. It is a new fact
+// after a Cook that stopped (triage-history.mjs `stoppedCook`).
+export const servedNote = ({ url, at, fixes = [] }) => ({
+  author: { login: 'import-loop' }, createdAt: at,
+  body: `<!-- import-loop:reroute-served -->\n${url} is fixed${fixes.length ? ` (${fixes.join(', ')})` : ''}: it was completed after the decision that named it. This finding is cooked at its owner issue again, on inputs that contain the fix.`,
+});
 // The site a cap notice names as excepted (triage's `except` effect).
 const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
 // The workflow instance (pass) that posted a loop notice, so history can resolve
@@ -488,7 +504,13 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // answer. It is marked `ordinary` so decide.mjs can send one it cannot follow to
 // a design round, which then replaces it. Its accept decides nothing.
 // `reroutedFrom` lists the issues this site's finding was moved here from.
-export const cookHistory = (comments, site, contains = null) => {
+//
+// `servedBy(url, at)` answers whether the issue a decision names was completed
+// after the decision was written (triage-issues.mjs), as `{ url, at, fixes,
+// unreleased }` or null. Such a decision carries the answer as `rerouted.served`:
+// decide.mjs keeps the finding with its owner, and neither the Cook nor the
+// design round that reported it counts.
+export const cookHistory = (comments, site, contains = null, servedBy = () => null) => {
   const canonical = canonicalSiteUrl(site);
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [], reroutedFrom = [];
@@ -496,7 +518,11 @@ export const cookHistory = (comments, site, contains = null) => {
   const stale = (instance) => pending.length > 0 && pending.some((commit) => !instance || !contains || contains(instance, commit) !== true);
   // A decision from a pass with every pending fix consumes them.
   const decides = (instance) => { if (stale(instance)) return false; pending = []; return true; };
-  for (const [index, { body = '', via, commit }] of comments.entries()) {
+  const decision = (target, body, at) => {
+    const served = target.issue ? servedBy(target.issue, at) : null;
+    return { ...target, note: body, ...(served ? { served } : {}) };
+  };
+  for (const [index, { body = '', via, commit, createdAt }] of comments.entries()) {
     if (isCookNote(body)) {
       const key = cookKey(body);
       const scope = scopes.find((s) => s.instance && key.startsWith(`${s.instance}-`));
@@ -508,19 +534,26 @@ export const cookHistory = (comments, site, contains = null) => {
       if (answer) {
         // The issue's rework note already counted a rework's Cook.
         if (via) failed = Math.max(0, failed - 1);
-        if (ownNote && decides(noted.instance)) rerouted = { ...answer, note: body, ordinary: true };
+        if (ownNote && decides(noted.instance)) rerouted = { ...decision(answer, body, createdAt), ordinary: true };
+        continue;
+      }
+      const target = ownScope && (designs || scope.served) ? rerouteOf(body) : null;
+      const decided = target && decision(target, body, createdAt);
+      if (decided?.served) {
+        // The round's one count goes once, however many attempts reported it.
+        if (!scope.served) designs--;
+        scope.served = true; reopened = false; rerouted = decided;
         continue;
       }
       if (!via && (!designs || !scope || ownScope)) failed++;
       if (designs && ownScope) {
         reopened = false;
         if (/Decision:\W*accept/i.test(body)) accepted = true;
-        const target = rerouteOf(body);
-        if (target) rerouted = { ...target, note: body };
+        if (decided) rerouted = decided;
       }
       // A tools-lane Cook (no design round) that found the check right hands
       // the finding back to its owner lane (decide.mjs resolves the target).
-      else if (!scope && ownNote && checkRight(body)) rerouted = { ...rerouteOf(body), note: body };
+      else if (!scope && ownNote && checkRight(body)) rerouted = decision(rerouteOf(body), body, createdAt);
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
@@ -531,19 +564,20 @@ export const cookHistory = (comments, site, contains = null) => {
       const ownScope = sameSite(scope?.site, canonical);
       if (!scope || (ownScope && unrunDesign(comments, index, canonical))) continue;
       scopes.push(scope);
-      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; if (rerouted?.ordinary) rerouted = null; }
+      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; if (rerouted?.ordinary && !rerouted.served) rerouted = null; }
     }
     else if (body.startsWith(CAP_NOTICE)) { if (sameSite(capSite(body), canonical) && decides(instanceOf(body))) { accepted = true; reopened = false; } }
     else if (body.startsWith(REROUTE_NOTICE)) {
       const moved = scopeOf(body.slice(REROUTE_NOTICE.length).trimStart());
       if (moved?.from && sameSite(moved.site, canonical)) reroutedFrom.push(moved.from);
     }
+    // Older issues still carry the loop's own `regressed-by` comments: not guidance.
     else if (!body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
       failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
       // Guidance that names this site and decides a reroute is that decision.
       const target = rerouteOf(body);
-      const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+/gi);
-      if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = { ...target, note: body };
+      const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+|\bsite-[0-9a-f]{12}\b/gi);
+      if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = decision(target, body, createdAt);
     }
   }
   return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
@@ -556,6 +590,15 @@ export const predicateEnv = (subject, cell, site) => ({
   // The loop's Studio (studio.sh), which finds its sites under any HOME.
   WP_CLI: args['wp-cli'] || process.env.WP_CLI || STUDIO_WP,
 });
+// The environment an acceptance repro (repro.json) is checked in, by triage
+// before it uses a page saved in an issue and by the gate (gates/accept.mjs).
+export function reproEnv({ subject, cell, target, captureContext }, site, capture) {
+  const env = predicateEnv(subject, cell, site);
+  delete env.PREDICATE_CAPTURE;
+  if (captureContext) env.PREDICATE_CAPTURE = path.resolve(capture);
+  if (target) env.PREDICATE_TARGET = JSON.stringify(target);
+  return env;
+}
 
 // A clone of `github` kept beside the passes (`runs`/clones), fetched by the
 // commits each check needs: a repository the loop measures without a caller's
@@ -616,7 +659,7 @@ export function containsCommit(clone, base, commit) {
 // request, or every merge is contained (the reopen path applies).
 export function unreleasedFix(issue, bases, clones, { run = gh, contains = containsCommit } = {}) {
   if (issue?.state?.toLowerCase() !== 'closed') return null;
-  const { closedByPullRequestsReferences: refs = [] } = JSON.parse(run('issue', 'view', issue.url, '--json', 'closedByPullRequestsReferences'));
+  const { closedByPullRequestsReferences: refs = [] } = issue.closedByPullRequestsReferences ? issue : JSON.parse(run('issue', 'view', issue.url, '--json', 'closedByPullRequestsReferences'));
   for (const ref of refs) {
     const repo = ref.repository?.name;
     if (!bases[repo] || !clones[repo]) continue;
@@ -663,21 +706,28 @@ export function treeAt(commit, dir, { clone, paths }) {
   return dir;
 }
 
-// A pull request is judged as it would ship: its head merged onto the base the
-// pass measured (`at.base`: Blocks Engine's trunk for the transformer, the
-// importer release's commit for the importer), against that measurement
-// (`base_findings`). A stale branch's own merge base can predate the release
+// A pull request is judged by its own change (its difference from the newest
+// trunk commit it contains, gates/merge-onto.sh) on the base the pass measured
+// (`at.base`: Blocks Engine's trunk for the transformer, the importer release's
+// commit for the importer), against that measurement (`base_findings`). A stale branch's own merge base can predate the release
 // and fail to import at all, which says nothing about the fix. `mergedHead`
 // writes the repository's `candidate.paths` of the merge once per head under
 // `work`/heads (gates/merge-onto.sh); a conflict is an import_failed reason.
+// `-own-on-` names that rule: a tree an older rule wrote is never reused.
 const heads = new Map();
-export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-on-${base.slice(0, 8)}`;
+const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
+export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-own-on-${base.slice(0, 8)}`;
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = headDir(item, pr, { base, work });
   if (!heads.has(dir) && !fs.existsSync(dir)) {
     gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
-    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8' });
-    if (merge.status) heads.set(dir, Object.assign(new Error(merge.stderr.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`), { import_failed: true }));
+    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: repos[item.repo].branch } });
+    // The log says when a whole merge includes newer trunk commits.
+    if (merge.stderr) process.stderr.write(merge.stderr);
+    const reason = merge.stderr?.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`;
+    // Only a conflict (exit 3) says something about the head.
+    if (merge.status === 3) heads.set(dir, Object.assign(new Error(reason), { import_failed: true }));
+    else if (merge.status !== 0) throw new Error(reason);
   }
   return dir;
 }
@@ -747,19 +797,27 @@ const collaterals = new Map();
 // nothing: without the verdict line it is a failed comparison (2), which leaves
 // the head unconfirmed instead of refuting it and charging the issue a rework.
 export const collateralResult = (run) => ({ exit: run.status === 1 && printedVerdict(run.stdout)?.pass !== false ? 2 : run.status ?? 2, report: [run.stdout || '', run.stderr || ''] });
+// A finding's own counts, and how much a fix has to change them (progress.mjs `ownChange`).
+const notEnough = ({ before, after, excess } = {}) => `the finding's own cells count ${before} occurrences before and ${after} after${excess ? `, with an excess past their limits of ${excess.before} before and ${excess.after} after` : ''}. `
+  + `A fix must clear the finding, or leave at least a fifth fewer occurrences${before ? ` (at most ${Math.floor(mostLeft(before))})` : ''}, or as many with at least a fifth less excess past their limits${excess?.before ? ` (at most ${mostLeft(excess.before)})` : ''}`;
 // What a refused head's acceptance tells the next Cook. A head that does not
-// prove its own fix is told that first; differences accept.mjs did not confirm
+// prove its own improvement is told that first; differences accept.mjs did not confirm
 // are never presented as regressions.
 export function refusalFeedback(pr, report) {
   const verdict = printedVerdict(report[0]);
   const head = `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`)`;
   const unproved = verdict?.own_view_gone ? 'the candidate capture dropped the reference view that showed the finding, so its absence proves nothing'
     : verdict?.own_repro ? 'the reduced page does not go from failing to passing'
-      : `the finding's own cells count ${verdict?.own?.before} occurrences before and ${verdict?.own?.after} after`;
+      : notEnough(verdict?.own);
+  const regressed = (verdict?.blockers_regressed?.length ?? 0) - (verdict?.warnings?.length ?? 0) + (verdict?.visual_regressions?.length ?? 0);
+  const rest = verdict?.skipped
+    ? 'The check stopped there. What `skipped` names was not measured, so nothing is known about it: it is neither cleared nor unchanged:'
+    : 'Differences listed under `unconfirmed` were seen once and not confirmed, so they are not known regressions:';
   return [
     verdict?.own_proved === false
-      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and fix the finding first. Differences listed under \`unconfirmed\` were seen once and not confirmed, so they are not known regressions:`
-      : `${head} clears the defect but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
+      ? `${head} does not prove its fix: ${unproved}. Continue on its branch and improve the finding first. ${rest}`
+      : verdict?.confirmation_unmeasured && !regressed ? `${head} improves the finding where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
+      : `${head} improves the finding but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
   ];
 }

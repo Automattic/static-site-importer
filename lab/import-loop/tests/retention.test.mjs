@@ -99,6 +99,8 @@ test('the sweep age backstop removes stale entries and their Studio sites, never
   const protectedRoots = ['loops', 'corpus', 'clones'].map((root) => write(path.join(runs, root, 'x', 'file')));
   const board = write(path.join(runs, 'old-scoreboard.jsonl'), '{"iteration":1}\n');
   const status = write(path.join(runs, 'old-status.md'));
+  // A chain's definition: Homeboy reads it for a next pass however old it is.
+  const definition = write(path.join(runs, 'old-loop.json'), '{}');
   const live = site(path.join(runs, 'served-p1', 'site'));
   const dead = site(path.join(runs, 'dead-p1', 'site'));
   const deadHead = site(path.join(runs, 'dead-p1-confirm', 'abc', 'heads', 'be-1-site'));
@@ -119,7 +121,7 @@ test('the sweep age backstop removes stale entries and their Studio sites, never
   const { expired } = sweep(runs, 2, 7);
   assert.deepEqual(expired.sort(), ['corpus.pre-v100', 'dead-p1', 'dead-p1-confirm', 'old-p1-triage']);
   assert.deepEqual([stale, snapshot, dead, deadHead].map((p) => fs.existsSync(p)), [false, false, false, false]);
-  assert.deepEqual([fresh, touched, live, board, status, ...protectedRoots].map((p) => fs.existsSync(p)), Array(8).fill(true));
+  assert.deepEqual([fresh, touched, live, board, status, definition, ...protectedRoots].map((p) => fs.existsSync(p)), Array(9).fill(true));
   const deletes = studio.calls().filter((call) => call.startsWith('site delete')).sort();
   assert.deepEqual(deletes, [dead, deadHead, orphan].map((dir) => `site delete --path ${dir} --no-files`).sort());
 });
@@ -299,4 +301,26 @@ test('accept links the capture into its source instead of copying it', (t) => {
   const linked = path.join(out, 'source', 'example.com');
   assert.ok(fs.lstatSync(linked).isSymbolicLink());
   assert.equal(fs.realpathSync(linked), fs.realpathSync(path.dirname(capture)));
+});
+
+test('scoring a pass expires the shared source observations no compare used', (t) => {
+  const runs = tempRuns(t, 'retain-observations-');
+  stubStudio(t, runs);
+  const shared = path.join(process.env.IMPORT_LOOP_STUDIO_HOME, 'source-observations');
+  const entry = (name, stored, used) => { const file = write(path.join(shared, name)); fs.utimesSync(file, new Date(Date.now() - used * 86400e3), new Date(Date.now() - stored * 86400e3)); };
+  entry('reused.json', 30, 1);
+  entry('stored.json', 1, 1);
+  entry('unused.json', 30, 5);
+  entry('.unused.interrupted.tmp', 5, 5);
+  const score = (days) => {
+    const run = spawnSync(process.execPath, [new URL('../score.mjs', import.meta.url).pathname, '--runs', runs, '--slug', 'wix', '--iteration', '1', '--instance', 'observations', '--max-age-days', days], { encoding: 'utf8', env: { ...process.env, PATH: `${runs}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(runs, 'step.json') } });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stderr;
+  };
+  write(path.join(runs, 'homeboy'), '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(path.join(runs, 'homeboy'), 0o755);
+  assert.doesNotMatch(score('7'), /source observations expired/);
+  assert.equal(fs.readdirSync(shared).length, 4);
+  assert.match(score('4'), /2 source observations expired/);
+  assert.deepEqual(fs.readdirSync(shared).sort(), ['reused.json', 'stored.json']);
 });

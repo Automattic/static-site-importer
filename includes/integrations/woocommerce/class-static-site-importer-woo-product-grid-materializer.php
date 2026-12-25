@@ -362,7 +362,32 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			}
 		}
 		self::mark_card_images( $card );
-		return serialize_block( $card );
+		return serialize_block( self::as_item_content( $card ) );
+	}
+
+	/**
+	 * Save a source list-item card as the content of WooCommerce's own `li`.
+	 *
+	 * The product template prints an `li` around every card. A second `li`
+	 * directly inside it is invalid: the browser closes the first one, and the
+	 * card becomes a child of WooCommerce's list, whose `> li` rules then set
+	 * its width and margin. The card keeps its classes, including the plan's
+	 * source-tag marker that carries the source's `li` rules.
+	 *
+	 * @param array<string,mixed> $card Parsed card block.
+	 * @return array<string,mixed> Card block whose element may sit in an `li`.
+	 */
+	private static function as_item_content( array $card ): array {
+		$last = count( $card['innerContent'] ) - 1;
+		if ( 'core/group' !== $card['blockName'] || 'li' !== ( $card['attrs']['tagName'] ?? '' ) || ! is_string( $card['innerContent'][0] ?? null ) || ! is_string( $card['innerContent'][ $last ] ) ) {
+			return $card;
+		}
+		// `div` is the group block's default element, so it is not an attribute.
+		unset( $card['attrs']['tagName'] );
+		$card['innerContent'][0]       = (string) preg_replace( '/^(\s*<)li(?=[\s>])/i', '${1}div', $card['innerContent'][0] );
+		$card['innerContent'][ $last ] = (string) preg_replace( '/<\/li>(\s*)$/i', '</div>${1}', $card['innerContent'][ $last ] );
+		$card['innerHTML']             = implode( '', array_filter( $card['innerContent'], 'is_string' ) );
+		return $card;
 	}
 
 	/** Scope link-box sizing to native images inside imported cards. */

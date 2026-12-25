@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from '../canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled, showsEmptyCart, setCartViews, EMPTY_CART_VIEW } from '../canvas-parity.mjs';
 
 const el = (text, tag = 'P', color = 'rgb(0, 0, 0)') => ({ text, tag, color, font: 'Inter' });
 
@@ -373,4 +373,86 @@ if (args[0] === 'post' && args[1] === 'list') process.stdout.write('[]');
   const warm = commands.findIndex(([command, code]) => command === 'eval' && /WP_Theme_JSON_Resolver::get_user_global_styles_post_id\(\)/.test(code));
   assert.notEqual(warm, -1, `no global styles warm-up in ${JSON.stringify(commands)}`);
   assert.ok(commands[warm].includes('--user=admin'), 'the post is created as the probe user, who may assign its theme term');
+});
+
+// A cart link's count badge stays `hidden` until the cart holds something. A
+// visitor reads "Cart" in both places, so the badge's "0" is not its text. Text
+// that is displayed on one side only is still reported.
+test('text in an element that is not displayed is not part of the line', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => { await page.setContent(`<main>${html}</main>`); return page.locator('main').evaluate(sampleCanvas); };
+    const cart = (badge) => `<p><a href="/cart/"><mark>Cart</mark>${badge}</a></p>`;
+    const editor = await sample(cart(''));
+    for (const badge of ['<mark hidden>0</mark>', '<span style="display: none"><b>0</b></span>']) {
+      const frontend = await sample(cart(badge));
+      assert.deepEqual(frontend.map((e) => e.text), ['Cart']);
+      assert.deepEqual(canvasParityMismatches(editor, frontend), []);
+    }
+    assert.equal(canvasParityMismatches(editor, await sample(cart('<mark>0</mark>'))).length, 1);
+    // A boxless paragraph's displayed content still counts.
+    assert.deepEqual((await sample('<p style="display: contents"><a href="/">Back <i hidden>x</i></a></p>')).map((e) => e.text), ['Back']);
+  } finally {
+    await browser.close();
+  }
+});
+
+// A WooCommerce Cart block opens in the editor on its filled view, drawn with
+// WooCommerce's sample products, while a visitor with an empty cart reads the
+// empty view. The canvas is compared in the view the visitor sees, so sample
+// products are not missing text, and an empty view that differs, or a filled
+// view on both sides, is still reported.
+test('a cart is compared in the view the front end shows', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const filled = (shown, text = 'Sample hat') => `<div class="wp-block-woocommerce-filled-cart-block" data-view="woocommerce/filled-cart-block" ${shown ? '' : 'style="display: none"'}><h2>Products in cart</h2><p>${text}</p></div>`;
+    const empty = (shown, text = 'Nothing here yet.') => `<div class="wp-block-woocommerce-empty-cart-block" data-view="woocommerce/empty-cart-block" ${shown ? '' : 'style="display: none"'}><p>${text}</p></div>`;
+    const load = (html) => page.setContent(`<main><h1>My cart</h1>${html}</main>`);
+    const front = async (html) => { await load(html); const main = page.locator('main'); return { samples: await main.evaluate(sampleCanvas), isEmpty: await main.evaluate(showsEmptyCart) }; };
+    // An editor whose Cart block shows the view its `currentView` names.
+    const editor = async (html, frontend, views = ['woocommerce/filled-cart-block', EMPTY_CART_VIEW]) => {
+      await load(html);
+      await page.evaluate((held) => {
+        const attributes = { cart: { currentView: 'woocommerce/filled-cart-block' } };
+        window.changes = [];
+        const store = {
+          getBlocksByName: (name) => (name === 'woocommerce/cart' ? ['cart'] : []), getBlockOrder: () => held, getBlockName: (id) => id, getBlockAttributes: (id) => attributes[id],
+          updateBlockAttributes: (id, next) => { window.changes.push(next.currentView); attributes[id] = next; document.querySelectorAll('[data-view]').forEach((e) => { e.style.display = e.dataset.view === next.currentView ? '' : 'none'; }); },
+        };
+        window.wp = { data: { select: () => store, dispatch: () => store } };
+      }, views);
+      const restore = frontend.isEmpty ? await page.evaluate(setCartViews, { view: EMPTY_CART_VIEW }) : [];
+      const samples = await page.locator('main').evaluate(sampleCanvas);
+      await page.evaluate(setCartViews, { restore });
+      return { samples, changes: await page.evaluate(() => window.changes) };
+    };
+    const missing = (a, b) => canvasParityMismatches(a.samples, b.samples).map((e) => e.text);
+
+    const visitor = await front(empty(true));
+    assert.equal(visitor.isEmpty, true);
+    const same = await editor(filled(true) + empty(false), visitor);
+    assert.deepEqual(missing(same, visitor), []);
+    assert.deepEqual(same.changes, [EMPTY_CART_VIEW, 'woocommerce/filled-cart-block'], 'the filled view is restored');
+
+    // The message the visitor should read is lost or changed.
+    assert.deepEqual(missing(same, await front(empty(true, 'Another message.'))), ['Nothing here yet.']);
+    // Text beside the cart is still owed.
+    assert.deepEqual(missing(await editor(`<p>Free delivery</p>${filled(true)}${empty(false)}`, visitor), visitor), ['Free delivery']);
+    // A filled cart on the front end is compared with the filled view.
+    const shopper = await front(filled(true, 'Real hat') + empty(false));
+    assert.equal(shopper.isEmpty, false);
+    assert.deepEqual(missing(await editor(filled(true) + empty(false), shopper), shopper), ['Sample hat']);
+    // A front end with no cart at all hides nothing.
+    const none = await front('<p>Nothing here yet.</p>');
+    assert.equal(none.isEmpty, false);
+    assert.deepEqual(missing(await editor(filled(true) + empty(false), none), none), ['Products in cart', 'Sample hat']);
+    // A Cart block that holds no empty view keeps the one it has.
+    assert.deepEqual((await editor(filled(true), visitor, ['woocommerce/filled-cart-block'])).changes, []);
+  } finally {
+    await browser.close();
+  }
 });

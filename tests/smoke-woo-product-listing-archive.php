@@ -76,6 +76,9 @@ $GLOBALS['ssi_listing_products'] = array(
 	'alpha-item' => array( 22, 7 ),
 );
 function get_post_meta( int $id, string $key, bool $single ): string {
+	if ( isset( $GLOBALS['ssi_document_posts'][ $id ] ) ) {
+		return $GLOBALS['ssi_document_posts'][ $id ][ $key ] ?? '';
+	}
 	return Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY === $key && $single && $id > 0 ? '1' : '';
 }
 function get_page_by_path( string $slug ): ?WP_Post {
@@ -136,7 +139,7 @@ function is_shop(): bool {
 function is_product_taxonomy(): bool {
 	return $GLOBALS['ssi_archive_taxonomy'] ?? false; }
 function wc_get_page_id( string $name ): int {
-	return 'shop' === $name ? 6 : 0; }
+	return $GLOBALS['ssi_store_pages'][ $name ] ?? ( 'shop' === $name ? 6 : 0 ); }
 
 /** A block's saved markup, as rendered without dynamic callbacks. */
 function render_block_stub( array $block ): string {

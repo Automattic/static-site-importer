@@ -166,6 +166,10 @@ test('checkImport serves a stopped Studio site while it measures it', async (t) 
   await t.test('a site that answers is left running', async () => {
     assert.deepEqual((await measure(true)).calls, []);
   });
+  await t.test('a caller that requires a served site is refused before measuring', async () => {
+    const { dir, bin, site } = fakeStudio();
+    await assert.rejects(checkImport({ url: 'https://example.test/', 'wp-url': 'http://127.0.0.1:1', site, source: path.join(dir, 'source'), out: path.join(dir, 'checks'), 'wp-cli': `env STUDIO_FAIL_START=1 ${bin} wp` }, { serve: 'required' }), /^Error: site_not_serving: /);
+  });
 });
 
 // Studio writes the auto_prepend_file every request runs first under the

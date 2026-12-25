@@ -1,0 +1,11 @@
+<!doctype html><html lang="fr"><head><style>
+.field{display:flex;flex-direction:column}.caption-text{font-size:14px;line-height:17px}
+.box{display:flex;align-items:center;border:1px solid rgb(51,51,51);background-color:rgb(250,250,240);border-radius:4px}
+.pill{display:flex;border:1px solid rgb(51,51,51)}
+.prefix{display:flex;padding-left:12px}.prefix button{display:flex;align-items:center;border:0;padding:0;background:transparent}
+.box input,.pill input{flex:1;min-width:0;border:0;background:transparent;padding:12px}
+</style></head><body><main><form action="/devis" method="post">
+<div><label class="caption-text" for="email">Email</label></div><div class="pill"><input id="email" name="email" type="email"></div>
+<div><label class="caption-text" for="phone">Téléphone</label></div>
+<div data-field-type="CONTACTS_PHONE"><div class="field hasPrefix"><div><div class="box"><span class="prefix"><button type="button" aria-label="Téléphone. Sélectionnez l'indicatif du pays"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 12h18"/></svg><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 5l6 6 6-6"/></svg></button></span><input id="phone" name="phone" type="phone"></div></div></div></div>
+<button type="submit">Envoyer</button></form></main></body></html>

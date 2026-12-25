@@ -25,6 +25,17 @@ test('a corpus refutation confirm records reworks that head only', async () => {
   assert.equal(corpusRefutation([{ body: 'unrelated' }], 'a'.repeat(40)), null);
 });
 
+test('a confirmed head names each blocker it ran further past its limit once', async () => {
+  const { warningsNote } = await import('../corpus-check.mjs');
+  const css = { signature: 'e0097a4a7dd7', before: 1, after: 1, delta: 0, excess: { before: 1070.4, after: 1094.4 } };
+  const other = { signature: '62da5af65317', before: 1, after: 1, delta: 0, excess: { before: 5, after: 9 } };
+  const note = warningsNote('a'.repeat(40), 'https://example.com/', [css, other, { ...css }], [{ signature: 'e0097a4a7dd7', check: 'theme_css_weight', subject: 'theme_css_weight' }]);
+  assert.deepEqual(note.split('\n').filter((line) => line.startsWith('- ')), [
+    '- theme_css_weight `e0097a4a7dd7`: 1 occurrence, 1070.4 -> 1094.4 past the limit',
+    '- `62da5af65317`: 1 occurrence, 5 -> 9 past the limit',
+  ]);
+});
+
 test('a corpus replay posts failure for regressions, error when unmeasured, success otherwise', async () => {
   const { corpusStatus } = await import('../corpus-check.mjs');
   const sites = ['agency', 'bizcasual'];

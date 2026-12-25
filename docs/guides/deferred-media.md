@@ -18,6 +18,17 @@ Request-bundle intake reads the queue from the capture root:
   is imported. Entries without a well-formed HTTP(S) source URL, or whose URL
   contains whitespace or HTML delimiters, are skipped with a WordPress debug
   notice.
+- A box-tree sidecar bound to a document whose references changed is rebound
+  to the new bytes, so Blocks Engine still accepts its layout evidence. A
+  sidecar that did not match the captured document stays unmatched.
+- A page whose plan names its featured image by source URL
+  (`metadata.featured_image` with `source_url` and `alt`, and no
+  `asset_token`) gets that one file imported now and set as its post
+  thumbnail. The media stage reuses the attachment. If the URL is not queued,
+  or its file is missing or cannot be imported, an image block with the source
+  URL leads the post content instead, and the import report carries a
+  `media_library_asset_unavailable` finding with the reason. All other queued
+  media waits for the media stage.
 - The completed import receipt carries a `media` block with the stage `ref`
   and the `pending` count.
 

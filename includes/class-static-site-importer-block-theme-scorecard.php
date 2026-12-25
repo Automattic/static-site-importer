@@ -208,7 +208,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
 				'design_scale'         => self::design_scale( $json ),
-				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks, $routes ),
+				'theme_json'           => self::theme_json( $json, $template_blocks, $parts, $route_blocks, $routes, $context ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
 				'theme_metadata'       => self::theme_metadata( $theme_dir, $context ),
@@ -1019,7 +1019,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * reported, not required: no source evidence implies a per-block style.
 	 *
 	 * A page's button that the capture saw unrendered at rest, such as a pager
-	 * link the source hides, is reported and not counted as used.
+	 * link the source hides, is reported and not counted as used. A template's
+	 * or part's button is judged by the routes that render it: it is skipped
+	 * only when every template that places it serves routes, and all of them
+	 * record it as unrendered.
 	 *
 	 * The editor's appearance controls (margin, padding, border, line height,
 	 * link color, position) are required: without `settings.appearanceTools`
@@ -1028,20 +1031,18 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 *
 	 * @param array<string,mixed>    $json            Parsed theme.json.
 	 * @param array<array-key,mixed> $template_blocks Parsed templates by file.
-	 * @param array<array-key,mixed> $part_blocks     Parsed template parts by file.
+	 * @param array<string,string>   $parts           Template part markup by file.
 	 * @param array<array-key,mixed> $route_blocks    Parsed route content, keyed as `$routes`.
 	 * @param array<array-key,mixed> $routes          Measured routes.
+	 * @param array<string,mixed>    $context         Scorecard context.
 	 * @return array<string,mixed>
 	 */
-	private static function theme_json( array $json, array $template_blocks, array $part_blocks, array $route_blocks, array $routes ): array {
+	private static function theme_json( array $json, array $template_blocks, array $parts, array $route_blocks, array $routes, array $context ): array {
 		$used       = array();
 		$blocks     = array();
 		$unrendered = array();
-		foreach ( array( $template_blocks, $part_blocks ) as $group ) {
-			foreach ( $group as $parsed ) {
-				array_push( $blocks, ...self::flatten( $parsed ) );
-			}
-		}
+		$sources    = array();
+		$served     = array();
 		foreach ( $route_blocks as $key => $parsed ) {
 			$hidden = array();
 			foreach ( $routes[ $key ]['unrendered_landmarks'] ?? array() as $row ) {
@@ -1049,10 +1050,27 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 					$hidden[ (string) ( $row['text_fingerprint'] ?? '' ) ] = true;
 				}
 			}
+			$sources[] = array( (string) ( $routes[ $key ]['route'] ?? $key ), $parsed, $hidden );
+			$served[ (string) self::served_template( $routes[ $key ], $template_blocks, $context ) ][] = $hidden;
+		}
+		// Buttons hidden on every route a template serves, and in a part on
+		// every route of every template that places it.
+		$part_hidden = array();
+		foreach ( $template_blocks as $slug => $parsed ) {
+			$hidden    = isset( $served[ $slug ] ) ? array_intersect_key( ...$served[ $slug ] ) : array();
+			$sources[] = array( 'templates/' . $slug, $parsed, $hidden );
+			foreach ( self::part_references( $parsed, $parts ) as $reference ) {
+				$part                 = (string) ( $reference['attrs']['slug'] ?? '' );
+				$part_hidden[ $part ] = array_intersect_key( $part_hidden[ $part ] ?? $hidden, $hidden );
+			}
+		}
+		foreach ( $parts as $slug => $markup ) {
+			$sources[] = array( 'parts/' . $slug, parse_blocks( $markup ), $part_hidden[ $slug ] ?? array() );
+		}
+		foreach ( $sources as list( $source, $parsed, $hidden ) ) {
 			foreach ( self::flatten( $parsed ) as $block ) {
 				if ( $hidden && 'core/button' === $block['blockName'] && isset( $hidden[ self::block_fingerprint( array( $block ) ) ] ) ) {
-					$path                = (string) ( $routes[ $key ]['route'] ?? $key );
-					$unrendered[ $path ] = ( $unrendered[ $path ] ?? 0 ) + 1;
+					$unrendered[ $source ] = ( $unrendered[ $source ] ?? 0 ) + 1;
 					continue;
 				}
 				$blocks[] = $block;

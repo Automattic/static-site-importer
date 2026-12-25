@@ -52,10 +52,16 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $skipped                  = array();
 	public array $unsupported_capabilities = array();
 	public array $control_attribute_losses = array();
-	/** @var array<int,array{facts:array<string,string>,wrap:bool}> Box facts each substituted control's control-box shell stated, and whether the runtime renders them on a real box around the control (facts land on the control itself when it does not). */
+	/** @var array<int,array{facts:array<string,string>,wrap:bool,container?:array{container:array<string,mixed>,variants:array<int,array<string,mixed>>}|null}> Box facts each substituted control's control-box shell stated, and whether the runtime renders them on a real box around the control (facts land on the control itself when it does not), with the painted frame of a phone control that shares it with its country trigger. */
 	public array $control_box_frames = array();
+	/** @var array<int,array{before:int,after:int,height:string}> Painted source frames kept around a control and its decoration, by control index: the decorations before and after the control, and the frame's stated height. */
+	public array $control_frames = array();
 	/** @var array<int,array<int,string>> Presentation roles per control index whose text colour the provider block saves natively, so the overlay no longer states it. */
 	public array $native_text_colors = array();
+	/** @var array<string,string|bool> Provider form attributes of a multi-step form; empty when the form has one page. */
+	public array $step_form_attributes = array();
+	/** @var array<int,array<string,string>> Declared step facts the provider form does not carry. */
+	public array $step_losses = array();
 	/** @var array<int,mixed> Planned theme palette entries a saved text colour may name by slug. */
 	public array $palette = array();
 

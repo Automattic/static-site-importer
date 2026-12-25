@@ -11,6 +11,7 @@ import { baseEvaluations, cacheKey, fileDigest, readCached, treeDigest, writeCac
 import { gh, linkCapture, mergedHead } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
+import { logSourceObservations } from '../source-observations.mjs';
 import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP, wordpressVersion } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
@@ -190,24 +191,25 @@ const EVALUATION_SECONDS = 60 * 60;
 // Runs in the evaluation's own process, holding the pass's lock: a gate that
 // waited for another gate's evaluation of the same tools reads that result.
 const EVALUATE = `const fs = await import('node:fs');
-const [module, inputs, clientEntry, saved] = process.argv.slice(1);
+const [module, inputs, clientEntry, saved, serve] = process.argv.slice(1);
 const args = JSON.parse(inputs), findings = args.out + '/findings.json';
 if (saved && fs.existsSync(saved)) { fs.mkdirSync(args.out, { recursive: true }); fs.copyFileSync(saved, findings); }
 else {
   if (args.inherit) args.inherit = JSON.parse(fs.readFileSync(args.inherit, 'utf8'));
   const { checkImport } = await import(module);
-  await checkImport(args, { clientEntry: clientEntry || undefined });
+  await checkImport(args, { clientEntry: clientEntry || undefined, serve: serve || true });
   if (saved) { fs.mkdirSync(saved.slice(0, saved.lastIndexOf('/')), { recursive: true }); fs.copyFileSync(findings, saved + '.' + process.pid); fs.renameSync(saved + '.' + process.pid, saved); }
 }`;
 
 // `lock` serializes evaluations of one live site; `saved` is where this exact
 // evaluation is shared (only trusted, unchanged tools may write one).
 // `inputs.inherit` names a findings file: a pass does not fit in an argument.
-export function evaluate(repo, inputs, env, { lock, clientEntry, saved, seconds = EVALUATION_SECONDS } = {}) {
+// `serve` is checkImport's.
+export function evaluate(repo, inputs, env, { lock, clientEntry, saved, serve, seconds = EVALUATION_SECONDS } = {}) {
   fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
   const module = pathToFileURL(path.join(repo, TOOLS_LANE.path, 'checks.mjs')).href;
   // A separate process also keeps WordPress/Studio environment private per replay.
-  const argv = ['--input-type=module', '-e', EVALUATE, module, JSON.stringify(inputs), clientEntry || '', saved || ''];
+  const argv = ['--input-type=module', '-e', EVALUATE, module, JSON.stringify(inputs), clientEntry || '', saved || '', serve || ''];
   // Editor and authoring checks temporarily write to WordPress. Parallel Cooks
   // and confirms on one pass must not run those probes at the same time. The
   // time limit starts once the lock is held: a gate that queued behind other
@@ -218,10 +220,17 @@ export function evaluate(repo, inputs, env, { lock, clientEntry, saved, seconds 
   const run = spawnSync(command[0], command.slice(1), { env, encoding: 'utf8', ...(lock ? {} : { timeout: seconds * 1000 }), maxBuffer: 64 << 20 });
   if (lock && [124, 137].includes(run.status)) throw new Error(`evaluation exceeded ${seconds} seconds`);
   if (run.status !== 0) throw new Error(run.error?.message || String(run.stderr || run.stdout).trim().slice(-1500));
+  logSourceObservations(run.stderr);
   const result = json(path.join(inputs.out, 'findings.json'));
   if (!Array.isArray(result.findings)) throw new Error('checkImport did not return findings');
   return result;
 }
+
+// Measure the pass's own site: the import it already made and evaluated. Every
+// gate that does so (this one, and accept.mjs to confirm on trunk) takes turns
+// on the one lock beside that site.
+export const evaluatePass = (repo, pass, inputs, env, options = {}) => evaluate(repo, { 'wp-url': pass.wp_url, ...inputs, site: pass.site }, env,
+  { ...options, lock: path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock') });
 
 // The captures the corpus holds now: a recapture changes what a verdict proved.
 const corpusCaptures = (corpus) => fs.readdirSync(corpus).sort().flatMap((site) => {
@@ -274,18 +283,18 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     };
     if (findings) {
       const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
-      const env = privateGateEnv(scratch), lock = path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock');
+      const env = privateGateEnv(scratch);
       // checkImport retries a thrown target probe under the same lock before
       // reporting its final measurement. Do not rerun the whole evaluation.
-      const after = evaluate(tree, scope ? { ...args, 'check-scope': scope, inherit: path.resolve(findings) } : args, env, { lock, ...(unchanged ? { saved: path.join(saved, `evaluation-${cacheKey([baseTools, candidateTools, scope, fileDigest(findings)])}.json`) } : {}) });
+      const after = evaluatePass(tree, pass, scope ? { ...args, 'check-scope': scope, inherit: path.resolve(findings) } : args, env, unchanged ? { saved: path.join(saved, `evaluation-${cacheKey([baseTools, candidateTools, scope, fileDigest(findings)])}.json`) } : {});
       for (const target of own) target.site = toolsSiteOutcome(pass, after, target.signature);
       site = siteVerdict(own);
       // A finding near its threshold appears in some evaluations of one import
       // and not others (SSI#3721: visual_parity motion on sdnunca). Take a
       // second sample of each side before other differences fail the site.
       if (!site.pass && site.differences?.length) {
-        const again = evaluate(path.resolve(base), args, env, { lock });
-        const afterAgain = evaluate(tree, args, env, { lock });
+        const again = evaluatePass(path.resolve(base), pass, args, env);
+        const afterAgain = evaluatePass(tree, pass, args, env);
         site = recheckToolsSite(site, { before: pass, again, after, afterAgain });
       }
       if (!site.pass || unchanged) return { pass: site.pass, site, corpus: [] };

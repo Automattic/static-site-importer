@@ -52,3 +52,15 @@ test('a cell records the views its reference declares, and nothing when the refe
   assert.deepEqual(declared(reference, [view('tablet', 390)])[0], null, 'a scored view the reference does not declare');
   assert.deepEqual(declared({ entries: [{ route: '/about/', viewport: 390 }] }, [view('desktop', 390)])[0], null, 'a reference naming no profile');
 });
+
+test('a members-only page held as an owner note has no visual cell', () => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'visual-gated-'));
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ routes: [
+    { url: 'https://example.com/about', path: 'website/about/index.html' },
+    { url: 'https://example.com/members', path: 'website/members/index.html', accessGate: { rule: 'wix-members-gate', provider: 'Wix' } },
+  ] }));
+  const parity = { scores: [], pending: [{ route: '/members/', viewport: 390, reason: 'entrance never played' }] };
+  const { cells, gated } = visualCells(capture, ['/about/', '/members/'], parity, 'https://example.com/');
+  assert.deepEqual([...new Set(cells.map((cell) => cell.route))], ['/about/']);
+  assert.deepEqual(gated, ['/members/']);
+});

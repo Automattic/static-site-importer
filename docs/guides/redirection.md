@@ -14,6 +14,7 @@ Authorization follows the import. Web requests call the provider as their authen
 
 - Rules live in a source-scope group and remain editable in **Tools → Redirection**.
 - Eligible source paths redirect permanently to final native destinations with query passthrough. Collision inspection reads the provider's complete rule inventory.
+- A captured page whose own-site canonical link names a catalog product's captured page is imported as an alias of that page only when both hold the same text, links, images and form fields; its address then redirects to the product. A page with any difference of its own stays a page.
 - Reserved WordPress paths and existing routes that WordPress resolves outside imported pages and posts are skipped and reported. The same check applies to stored post and date archive source routes; a skipped post keeps its normal permalink.
 - Reimport preserves IDs and rejects owner-created or owner-edited redirect collisions, ambiguous destinations, and redirect chains.
 - Removed aliases disable owned rules while retaining IDs and history. Mutation journals restore prior rule configuration and enabled state, remove newly created rules/groups, and verify native readback and ownership restoration.

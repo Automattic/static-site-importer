@@ -20,9 +20,11 @@ import { baselineDir, phpMatches, staleBaselines, wordpressMatches } from './cor
 import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
+import { publicId } from './public-text.mjs';
 
 const KNOWN_SITES = JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'));
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
+const NAMES_NOTE = '<!-- import-loop:names-site ';
 
 // One replay's verdict: regressed and improved cells per site, anything the
 // replay could not measure, and each site's structure and weight against the
@@ -42,15 +44,23 @@ export function corpusOutcome(replay) {
   };
 }
 
-// The regressions confirm recorded on a pull request for this exact head, or null.
-export function corpusRefutation(comments, head) {
-  for (const { body = '' } of [...comments].reverse()) {
-    if (!body.startsWith(CORPUS_NOTE)) continue;
-    const note = JSON.parse(body.slice(CORPUS_NOTE.length, body.indexOf(' -->')));
-    return note.head === head ? note.regressed : null;
-  }
-  return null;
-}
+// What confirm recorded on a pull request under `marker` for this exact head, or null.
+const refutationNote = (comments, marker, head) => {
+  const body = comments.findLast((comment) => comment.body?.startsWith(marker))?.body;
+  const note = body && JSON.parse(body.slice(marker.length, body.indexOf(' -->')));
+  return note?.head === head ? note : null;
+};
+export const corpusRefutation = (comments, head) => refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
+// The added lines (`file:line`) that name the imported site.
+export const namesRefutation = (comments, head) => refutationNote(comments, NAMES_NOTE, head)?.lines ?? null;
+export const namesNote = (head, lines) => [
+  `${NAMES_NOTE}${JSON.stringify({ head, lines })} -->`,
+  `Import loop refused head \`${head.slice(0, 8)}\`: its diff names the imported site, which is private, at:`,
+  '',
+  ...lines.map((line) => `- \`${line}\``),
+  '',
+  'The next pass reworks this head on its branch.',
+].join('\n');
 
 // GitHub caps status descriptions at 140 characters. Corpus sites without a
 // baseline were not replayed: a verdict names them ahead of its notes, so the
@@ -88,6 +98,19 @@ export const corpusNote = (head, regressed, baseline) => [
   '',
   'A fix must leave every corpus site no worse. The next pass reworks this head on its branch.',
 ].join('\n');
+
+// The comment on a confirmed head that ran other over-budget blockers further
+// past their limit. `warnings` are accept.mjs's entries; `findings` name them,
+// by check alone for a site that is no public demo: a subject quotes the page.
+export const warningsNote = (head, site, warnings, findings = []) => {
+  const lines = new Map(warnings.map(({ signature, after, excess }) => {
+    const finding = findings.find((f) => f.signature === signature);
+    const subject = publicId() ? null : finding?.subject;
+    const name = finding ? `${finding.check}${subject && subject !== finding.check ? ` (${subject})` : ''} ` : '';
+    return [signature, `- ${name}\`${signature}\`: ${after} occurrence${after === 1 ? '' : 's'}, ${excess.before} -> ${excess.after} past the limit`];
+  }));
+  return `Import loop confirmed this head \`${head.slice(0, 8)}\` as incremental progress on ${site}: its own finding improves with no regression. It lands with these warnings, blockers that fail in the same places and run further past their limit; each stays tracked and the next pass measures it:\n\n${[...lines.values()].join('\n')}`;
+};
 
 // Cell keys per site, from [{site, cells}].
 const cellsOf = (list, site) => list.find((r) => r.site === site)?.cells || [];

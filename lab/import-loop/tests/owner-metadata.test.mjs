@@ -12,12 +12,13 @@ import { expectedSiteTitle, expectedTagline, mediaLibraryFindings, pageIdentityF
 const fixture = new URL('./fixtures/owner-metadata/', import.meta.url).pathname;
 const read = (file) => JSON.parse(fs.readFileSync(path.join(fixture, file), 'utf8'));
 
-const evaluate = (change = () => {}) => {
+const evaluate = (change = () => {}, catalog = null) => {
   const state = { receipt: read('capture/capture-receipt.json'), import: read('import.json'), wordpress: read('wordpress.json') };
   change(state);
   const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
   fs.cpSync(path.join(fixture, 'capture'), capture, { recursive: true });
   fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify(state.receipt));
+  if (catalog) fs.writeFileSync(path.join(capture, 'commerce-catalog.json'), JSON.stringify(catalog));
   const { site_identity: identity, desired_pages: desired, plan_pages: plan, site_url: url } = state.import;
   return [
     ...siteIdentityFindings(capture, state.wordpress, identity),
@@ -128,4 +129,22 @@ test('owner metadata: the capture receipt title comes before og:site_name', () =
   assert.deepEqual(findings('Harbour Books | Rare maps', 'harbourbks'), []);
   // Any other name is still wrong, the slug the receipt outranks included.
   for (const actual of ['Another Shop', 'harbourbks']) assert.deepEqual(findings("Harbour's Books", actual), [{ expected: "Harbour's Books", actual, source: 'capture_receipt_title' }]);
+});
+
+// A slash in a product's name splits its URL; the catalog still declares one slug.
+test('a product whose name splits its URL is compared with its catalog slug', () => {
+  const catalog = { products: [{ name: 'Ribbon 5000/Roll', slug: 'ribbon-5000-roll', source_url: 'https://apex-auto-crafted.lovable.app/shop/ribbon-5000/roll' }] };
+  const product = (postName, postType = 'product') => (state) => {
+    const source = 'website/shop/ribbon-5000/roll/index.html';
+    state.receipt.routes.push({ url: 'https://apex-auto-crafted.lovable.app/shop/ribbon-5000/roll', path: source });
+    state.import.desired_pages.push({ source_path: source, materialized_post_id: 71, slug: 'roll', post_type: 'page' });
+    state.import.plan_pages.push({ ...state.import.plan_pages[2], source_path: source, slug: 'roll' });
+    state.wordpress.posts[71] = { ...post(state, 31), post_type: postType, post_name: postName, permalink: `http://127.0.0.1:42685/product/${postName}/` };
+  };
+  const finding = [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/shop/ribbon-5000/roll/' }];
+  assert.deepEqual(evaluate(product('ribbon-5000-roll'), catalog), []);
+  assert.deepEqual(evaluate(product('ribbon-5000-roll-2'), catalog), finding);
+  assert.deepEqual(evaluate(product('roll'), catalog), finding);
+  assert.deepEqual(evaluate(product('ribbon-5000-roll')), finding);
+  assert.deepEqual(evaluate(product('ribbon-5000-roll', 'page'), catalog), finding);
 });

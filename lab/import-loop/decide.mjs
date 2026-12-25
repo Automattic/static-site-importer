@@ -20,17 +20,29 @@ const recordScope = (issue) => {
   try { return JSON.parse(String(issue?.body || '').match(/^<!-- import-loop:reroute-scope (\{.*?\}) -->/)?.[1] || '{}'); } catch { return {}; }
 };
 const toolsRecord = (issue) => issue?.lane === 'tools' || recordScope(issue).path === TOOLS_LANE.path;
+// A reroute decision that names an issue is served when that issue was closed
+// as completed after the decision was written: what blocked the finding is
+// gone, so it stays with its owner. An issue closed as not planned, or already
+// closed when the decision was written, serves nothing.
+export const completedAfter = (issue, at) => Boolean(at && issue?.closedAt && String(issue.state).toLowerCase() === 'closed'
+  && String(issue.stateReason).toLowerCase() === 'completed' && Date.parse(issue.closedAt) > Date.parse(at));
+const servedReroute = (history) => history?.rerouted?.served ?? null;
+// The merged fix this pass's inputs lack (lib.mjs `unreleasedFix`): the closed
+// record's own, or that of the issue a served decision named.
+export const pendingFix = (issue, { unreleased, history }) => unreleased?.[issue?.url] ?? servedReroute(history)?.unreleased ?? null;
 // `Decision: check-right` on a tools record (lib.mjs `rerouteOf`): a tools-lane
 // Cook found the check right on the current tools, so the finding goes back to
 // the owner lane for this site. A named target wins; otherwise the original
-// owner issue the tools record was rerouted from (its scope's `from`). Returns
-// null when neither resolves to a loop-owned repository.
+// owner issue the tools record was rerouted from (its scope's `from`), also
+// when the named issue has served its decision. Returns null when neither
+// resolves to a loop-owned repository, or while that issue's fix is unreleased.
 const ownerIssueRepo = (url) => { try { return new URL(url).pathname.split('/')[2] || null; } catch { return null; } };
 export const checkRightTarget = (facts) => {
   const decided = facts.history?.rerouted;
   if (!decided?.checkRight || facts.issue?.state !== 'open' || !toolsRecord(facts.issue)) return null;
-  const { note } = decided;
-  if (decided.repo) return facts.repos.includes(decided.repo) ? { repo: decided.repo, note, ...(decided.issue ? { issue: decided.issue } : {}) } : null;
+  const { note, served } = decided;
+  if (served?.unreleased) return null;
+  if (decided.repo && !served) return facts.repos.includes(decided.repo) ? { repo: decided.repo, note, ...(decided.issue ? { issue: decided.issue } : {}) } : null;
   const from = recordScope(facts.issue).from;
   const repo = from && ownerIssueRepo(from);
   return repo && facts.repos.includes(repo) ? { repo, note, issue: from } : null;
@@ -46,9 +58,9 @@ const returns = (facts) => {
   return left.some((url) => url && ownerIssueRepo(url) === rerouted.repo);
 };
 // An ordinary Cook's decision the route did not follow (a return, an unknown
-// repository, a higher-priority attribution) needs a design round, not a repeat.
+// repository, a measured owner) needs a design round, not a repeat.
 const unfollowed = (route, facts, { rerouted }) => {
-  if (!rerouted?.ordinary) return false;
+  if (!rerouted?.ordinary || rerouted.served) return false;
   const moved = route.reroute || route.path || route.issue?.url !== facts.issue?.url;
   return !(moved && rerouted.repo === route.repo && rerouted.path === route.path);
 };
@@ -58,7 +70,7 @@ const toolsLane = (finding, facts) => toolsFinding(finding) || Boolean(facts.pat
 // capture client changes it: a client Cook re-exports the capture with the
 // candidate (gates/client-candidate.sh). It cooks in its owner, or in the
 // tools lane when the check is wrong, never in a product repository whose
-// issue happens to carry its signature or that a bisect or design names.
+// issue happens to carry its signature or that a design names.
 // Those Cooks can only end without a change or with an unmoved gate.
 export const captureOnly = (finding) => finding.measured !== false && finding.stage === 'capture';
 const captureTarget = (finding, target) => !captureOnly(finding) || target.repo === finding.owner_repo || target.path === TOOLS_LANE.path;
@@ -79,10 +91,9 @@ export function unchangedRefutation(pr, previous, bases, tools) {
 // base in the tools lane, none in the product lane.
 const refutationTools = (finding, facts) => (toolsLane(finding, facts) ? facts.toolsCommit ?? null : undefined);
 
-function needsInformation({ stopped, guidanceAfterStop, measuredOwner, bisect, bases }) {
+function needsInformation({ stopped, guidanceAfterStop, measuredOwner, bases }) {
   if (!['no_change', 'agent_declined'].includes(stopped?.terminal) || guidanceAfterStop) return false;
   if ('measuredOwner' in stopped && (measuredOwner ?? null) !== stopped.measuredOwner) return false;
-  if (bisect && (bisect.repo !== stopped.attribution?.repo || bisect.commit !== stopped.attribution?.commit)) return false;
   return !stopped.bases || !bases || sameBases(stopped.bases, bases);
 }
 
@@ -98,13 +109,13 @@ const table = {
   destination: [
     [toolsFinding, () => ({ ...TOOLS_LANE })],
     [(_, f) => f.repos.includes(f.measuredOwner), (_, f) => ({ repo: f.measuredOwner, measured: true, note: `The route's stylesheet provenance assigns this finding to ${f.measuredOwner}.` })],
-    [(_, f) => f.repos.includes(f.bisect?.repo), (_, f) => f.bisect],
     // The existing issue owns the default. A site-scoped Cook decision can
-    // redirect that issue only when neither higher-priority attribution exists.
+    // redirect that issue only when there is no measured owner, and until the
+    // issue it names is completed (completedAfter).
     // A tools-lane Cook's `Decision: check-right` returns a tools record to
     // the owner lane for this site (checkRightTarget).
     [(_, f) => checkRightTarget(f), (_, f) => checkRightTarget(f)],
-    [(_, f) => f.issue?.state === 'open' && !f.history?.rerouted?.checkRight && !returns(f) && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
+    [(_, f) => f.issue?.state === 'open' && !f.history?.rerouted?.checkRight && !servedReroute(f.history) && !returns(f) && f.repos.includes(f.history?.rerouted?.repo), (_, f) => f.history.rerouted],
     [(_, f) => f.issue, (_, f) => ({ repo: f.issue.repository.name, ...(toolsRecord(f.issue) ? { path: TOOLS_LANE.path } : {}) })],
     [() => true, (finding) => ({ repo: finding.owner_repo })],
   ],
@@ -112,7 +123,8 @@ const table = {
     [(_, f) => !f.repos.includes(f.repo), () => wait('no repository config')],
     // A closed issue whose merged fix the measured base does not contain yet:
     // keep tracking it, without reopening or cooking, until a pass measures it.
-    [(_, f) => f.record === 'awaiting_release', (_, f) => wait('awaiting release', { awaiting_release: f.unreleased[f.issue.url] })],
+    // The same for the fix of an issue a served reroute named.
+    [(_, f) => f.record === 'awaiting_release' || servedReroute(f.history)?.unreleased, (_, f) => wait('awaiting release', { awaiting_release: pendingFix(f.issue, f) })],
     [predicateGap, () => wait('predicate gap')],
     [productBlocked, () => wait('measurement repair pending', { deferred: true })],
     [(finding, f) => f.pr && unchangedRefutation(f.pr, f.previous, f.bases, refutationTools(finding, f)), () => wait('refuted at unchanged head and bases')],
@@ -170,8 +182,7 @@ export function destination(finding, facts) {
   // the same repository, unless the record already is that issue.
   const moves = issue && (repo !== issue.repository.name || (named && named !== issue.url));
   const reroute = moves ? { repo, note, measured, ...(path ? { path } : {}), ...(named ? { issue: named } : {}) } : null;
-  const closed = () => (facts.unreleased?.[issue.url] ? 'awaiting_release' : 'reopen');
-  return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : issue.state === 'open' ? 'track' : closed() };
+  return { repo, issue, ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : pendingFix(issue, facts) ? 'awaiting_release' : issue.state === 'open' ? 'track' : 'reopen' };
 }
 
 export function decide(finding, facts) {
@@ -219,8 +230,10 @@ export function draftClosures(contexts, drafts, now, hours) {
   return [...closes.values()];
 }
 
+// A near miss stays open with a note. A head whose finding was never counted on
+// the import (`not_counted`) may be one, so it is not closed either.
 export function exceptionDisposition(tracked) {
   const active = new Set(tracked.filter((item) => !item.excepted).map((item) => item.open_pr));
   return tracked.filter((item) => item.excepted && item.refuted && !active.has(item.refuted.pr))
-    .map((item) => ({ item, keep: Boolean(item.near), close: !item.near }));
+    .map((item) => ({ item, keep: Boolean(item.near), close: !item.near && !item.not_counted }));
 }

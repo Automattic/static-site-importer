@@ -98,7 +98,9 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * The engine addresses such an inline element by its rich-text marker. On
 	 * one shared wrapper the paragraph's type would compete with the price's,
 	 * so the paragraph stays a box around the live price, and the price block
-	 * carries the marker for the runtime to print.
+	 * carries the marker for the runtime to print. The engine writes `1` in
+	 * place of a name no rule uses: the price then keeps its type through its
+	 * classes alone, and there is no marker to print.
 	 *
 	 * @param array $node Parsed price block.
 	 * @return array|null The paragraph's box holding the live price, or null when the price is not marked.
@@ -124,7 +126,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			$box->set_attribute( 'style', $style );
 		}
 		$tags->next_tag();
-		if ( ! preg_match( '/--blocks-engine-richtext-marker:\s*(' . Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_PATTERN . ')\s*(?:;|$)/', (string) $tags->get_attribute( 'style' ), $marker ) ) {
+		if ( ! preg_match( '/--blocks-engine-richtext-marker:\s*(' . Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_PATTERN . '|1)\s*(?:;|$)/', (string) $tags->get_attribute( 'style' ), $marker ) ) {
 			return null;
 		}
 		$open = substr( $box->get_updated_html(), 0, -strlen( '</div>' ) );
@@ -134,10 +136,9 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			'innerBlocks'  => array(
 				self::dynamic_block(
 					'woocommerce/product-price',
-					array(
-						'isDescendentOfSingleProductTemplate' => true,
-						'metadata' => array( Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_KEY => $marker[1] ),
-					) + $price
+					array( 'isDescendentOfSingleProductTemplate' => true )
+					+ ( '1' === $marker[1] ? array() : array( 'metadata' => array( Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_KEY => $marker[1] ) ) )
+					+ $price
 				),
 			),
 			'innerHTML'    => $open . '</div>',

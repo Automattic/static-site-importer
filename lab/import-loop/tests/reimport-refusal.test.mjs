@@ -14,6 +14,8 @@ const gate = path.join(repo, 'lab', 'import-loop', 'gates', 'reimport.sh');
 // (or a wordpress.org slug at its --version), `wp plugin list` reports those
 // slugs, and `wp static-site-importer import` leaves what FAKE_IMPORT_MODE
 // names (`jetpack`: installs Jetpack's newest, 16.5, unless one is installed).
+// `site create` writes the WP_DEVELOPMENT_MODE Studio defines, and `wp config`
+// reads and sets it (FAKE_IMPORT_MODE=read-only: the setting does not hold).
 // The server uses an index.php that mimics
 // wp_maintenance() from `php -S`; `site status` reports the URL; `site stop`
 // and `site delete` stop the server.
@@ -36,6 +38,7 @@ case $cmd in
     [ ! -e "$path" ] || { echo "directory not empty" >&2; exit 1; }
     mkdir -p "$path"
     printf '%s\\n' "\${args[@]}" > "$path/.fake-create-args"
+    printf '%s\\n' '<?php' "define( 'WP_DEVELOPMENT_MODE', 'theme' );" > "$path/wp-config.php"
     cat > "$path/index.php" <<'PHP'
 <?php
 if ( file_exists( __DIR__ . '/.fake-maintenance-screen' ) ) { http_response_code( 503 ); header( 'Retry-After: 600' ); echo 'Maintenance'; return; }
@@ -55,6 +58,8 @@ PHP
         echo 'Loading site…'; printf '['; sep=''
         for dir in "$path"/wp-content/plugins/*/; do [ -d "$dir" ] || continue; printf '%s{"name":"%s","version":"%s","status":"active"}' "$sep" "$(basename "$dir")" "$(cat "$dir/version")"; sep=,; done
         echo ']' ;;
+      'config get') echo 'Loading site…'; sed -n "s/.*'WP_DEVELOPMENT_MODE', '\\(.*\\)'.*/\\"\\1\\"/p" "$path/wp-config.php" ;;
+      'config set') [ "\${FAKE_IMPORT_MODE:-}" = read-only ] || sed -i.bak "s/'WP_DEVELOPMENT_MODE', '.*'/'WP_DEVELOPMENT_MODE', '\${args[3]}'/" "$path/wp-config.php" ;;
       'static-site-importer import')
         request=\${args[2]#--request=}
         test -f "$(dirname "$request")/capture/capture-receipt.json"
@@ -187,6 +192,35 @@ test('reimport.sh pins the plugin versions the base import recorded', () => {
   });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(run.plugins, [{ name: 'jetpack', version: '16.4' }]);
+});
+
+// #4259: Studio's 'theme' mode turns WordPress's theme.json cache off, so every
+// check measured pages at twice a visitor's cost.
+test('reimport.sh turns development mode off once, between the import and the first served page', () => {
+  const run = reimport('', undefined, (_, run) => {
+    const config = path.join(run.f.site, 'wp-config.php');
+    run.config = fs.readFileSync(config, 'utf8');
+    fs.rmSync(run.f.log);
+    run.again = spawnSync('bash', [path.join(repo, 'lab', 'import-loop', 'development-mode-off.sh'), run.f.site], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_STUDIO: run.f.studio, IMPORT_LOOP_STUDIO_HOME: path.join(run.f.root, 'studio-home'), FAKE_STUDIO_LOG: run.f.log } });
+    run.configAgain = fs.readFileSync(config, 'utf8');
+    run.callsAgain = fs.readFileSync(run.f.log, 'utf8').trim().split('\n');
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.config, /'WP_DEVELOPMENT_MODE', ''/);
+  const steps = run.calls.flatMap((call) => call.match(/static-site-importer import|wp_clean_themes_cache|config set|^site start/)?.[0] ?? []);
+  assert.deepEqual(steps, ['static-site-importer import', 'wp_clean_themes_cache', 'config set', 'site start']);
+  assert.equal(run.again.status, 0, run.again.stderr);
+  assert.equal(run.configAgain, run.config);
+  assert.equal(run.callsAgain.length, 1, 'a switched site is only read');
+  assert.match(run.callsAgain[0], /config get WP_DEVELOPMENT_MODE/);
+});
+
+test('reimport.sh refuses a site whose development mode cannot be turned off', () => {
+  const run = reimport('read-only');
+  assert.notEqual(run.status, 0);
+  assert.equal(run.stdout.trim(), '');
+  assert.match(importFailure(run.stderr, 'reimport.log'), /development_mode_not_switched: /);
+  assert.ok(!run.calls.some((call) => call.startsWith('site start')), 'never served in the old mode');
 });
 
 function composerFixture(f, env, changed) {

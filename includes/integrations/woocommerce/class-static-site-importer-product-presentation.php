@@ -12,6 +12,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'quantity'         => 'input.qty',
 		'quantity-frame'   => 'form.cart .quantity',
 		'quantity-button'  => 'form.cart .quantity .wc-block-components-quantity-selector__button',
+		'quantity-minus'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus',
+		'quantity-plus'    => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus',
 		'quantity-caption' => 'form.cart .ssi-purchase-quantity-label',
 		'submit'           => '.single_add_to_cart_button',
 		'submit-host'      => '.single_add_to_cart_button',
@@ -19,6 +21,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'submit-row'       => '.single_add_to_cart_button',
 		'submit-before'    => '.single_add_to_cart_button::before',
 		'submit-after'     => '.single_add_to_cart_button::after',
+		// Outranks the in-flow button's own rules, which the copy also matches.
+		'pinned'           => 'form.cart .single_add_to_cart_button.ssi-pinned-button',
 		'gallery'          => '.woocommerce-product-gallery',
 		'viewport'         => '.flex-viewport',
 		'image'            => '.woocommerce-product-gallery__image img',
@@ -79,6 +83,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$stepper     = self::quantity_stepper( $entity );
 		$buttons     = $stepper ? array_column( $stepper['members'], 'index' ) : array();
 		$action      = self::purchase_action( $entity );
+		$pinned      = null === $action ? self::pinned_submits( $entity ) : array();
 
 		$purchase_wording = array();
 		foreach ( $entity['controls'] ?? array() as $index => $control ) {
@@ -105,6 +110,16 @@ final class Static_Site_Importer_Product_Presentation {
 			$styles  = $control['styles'] ?? self::block_styles( $control['presentation']['style'] ?? array() );
 			$caption = array();
 			$label   = array();
+			// The source's own wording for the quantity caption and the button. A
+			// pinned copy still names the action.
+			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
+			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
+			if ( '' !== $text && self::validate_wording( array( $role => array( 'label' => $text ) ) ) ) {
+				$purchase_wording[ $role ] = array( 'label' => $text );
+			}
+			if ( 'submit' === $role && in_array( $index, $pinned, true ) ) {
+				continue;
+			}
 			foreach ( $entity['presentation_graph']['controls'] ?? array() as $row ) {
 				if ( ( $row['index'] ?? null ) === $index ) {
 					$styles  = isset( $row['control']['styles'] ) ? self::resolve_urls( $row['control']['styles'], $row['control']['provenance'] ?? array() ) : $styles;
@@ -134,16 +149,10 @@ final class Static_Site_Importer_Product_Presentation {
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
 			$declarations      = self::declarations( $styles );
-			// The source's own wording for the quantity caption and the button.
-			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
-			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
-			if ( '' !== $text && self::validate_wording( array( $role => array( 'label' => $text ) ) ) ) {
-				$purchase_wording[ $role ] = array( 'label' => $text );
-				// The runtime prints the quantity caption; it keeps the source's text style.
-				if ( 'quantity' === $role ) {
-					$rules['quantity-caption'] = self::caption_declarations( $label );
-					$conditional               = array_merge( $conditional, self::conditional_rules( $entity['presentation_graph']['variants'] ?? array(), $index, 'quantity-caption', false ) );
-				}
+			// The runtime prints the quantity caption; it keeps the source's text style.
+			if ( 'quantity' === $role && '' !== $text && isset( $purchase_wording['quantity'] ) ) {
+				$rules['quantity-caption'] = self::caption_declarations( $label );
+				$conditional               = array_merge( $conditional, self::conditional_rules( $entity['presentation_graph']['variants'] ?? array(), $index, 'quantity-caption', false ) );
 			}
 			// Each variation may have its own captured design; do not flatten
 			// several source selects onto the last control's presentation.
@@ -165,7 +174,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$rules   = array_filter( $rules, static fn( string $declarations ): bool => '' !== $declarations );
 		$layout  = self::purchase_layout( $purchase, $entity['presentation_graph'] ?? array(), $indexes, $caption_row );
 		$frames  = $stepper ? self::stepper_rules( $entity, $stepper ) : array();
-		$overlay = self::artifact( array_merge( $rules, $layout, $frames, $layers, $conditional, self::gallery_rules( $entity['gallery'] ?? array() ) ) );
+		$overlay = self::artifact( array_merge( $rules, $layout, $frames, $layers, $conditional, self::pinned_rules( $entity ), self::gallery_rules( $entity['gallery'] ?? array() ) ) );
 		$wording = self::validate_wording( $entity['variation_wording'] ?? array() );
 		if ( $wording ) {
 			$overlay                      = $overlay ? $overlay : self::artifact( array(), true );
@@ -198,9 +207,11 @@ final class Static_Site_Importer_Product_Presentation {
 			$type    = $quantity['type'] ?? 'text';
 			$pattern = trim( (string) ( $quantity['pattern'] ?? '' ), '^$' );
 			$numeric = 'number' === $type || ( in_array( $type, array( 'tel', 'text' ), true ) && ( 'numeric' === ( $quantity['inputmode'] ?? '' ) || in_array( $pattern, array( '[0-9]*', '[0-9]+', '\\d*', '\\d+' ), true ) ) );
+			// A plain text field that submits the quantity holds a number too.
+			$numeric = $numeric || ( in_array( $type, array( 'tel', 'text' ), true ) && in_array( strtolower( (string) ( $quantity['name'] ?? '' ) ), array( 'quantity', 'qty' ), true ) );
 			// The quantity is an input, or a readout the producer typed as a number:
 			// text between the buttons that the source's script updates.
-			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || 'button' !== ( $before['tag'] ?? '' ) || 'button' !== ( $after['tag'] ?? '' ) ) {
+			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || ! self::is_step_button( $before ) || ! self::is_step_button( $after ) ) {
 				continue;
 			}
 			// A producer-marked cart action settles which control purchases:
@@ -233,6 +244,12 @@ final class Static_Site_Importer_Product_Presentation {
 		return array();
 	}
 
+	/** A button element, or a link the producer typed as a button because it leads nowhere. */
+	private static function is_step_button( array $control ): bool {
+		$tag = $control['tag'] ?? '';
+		return 'button' === $tag || ( 'a' === $tag && 'button' === ( $control['type'] ?? '' ) );
+	}
+
 	/**
 	 * The control the producer marked as the region's cart action, when exactly
 	 * one is marked. A formless purchase region has no submit semantics, so the
@@ -241,6 +258,137 @@ final class Static_Site_Importer_Product_Presentation {
 	private static function purchase_action( array $entity ): ?int {
 		$marked = array_keys( array_filter( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array(), static fn( $control ): bool => is_array( $control ) && true === ( $control['purchase_action'] ?? null ) ) );
 		return 1 === count( $marked ) && is_int( $marked[0] ) ? $marked[0] : null;
+	}
+
+	/**
+	 * Submits pinned to the viewport beside one that stays in the form's flow.
+	 *
+	 * A phone layout often repeats the purchase button in a fixed bar. The
+	 * native form has one button, in the flow, so the copy must not style it.
+	 *
+	 * @return list<int> Control indexes.
+	 */
+	private static function pinned_submits( array $entity ): array {
+		$pinned = array();
+		$flow   = false;
+		$styles = array_column( $entity['presentation_graph']['controls'] ?? array(), 'control', 'index' );
+		foreach ( $entity['controls'] ?? array() as $index => $control ) {
+			$type = strtolower( (string) ( $control['type'] ?? '' ) );
+			if ( 'submit' !== $type && ! ( 'button' === strtolower( (string) ( $control['tag'] ?? '' ) ) && '' === $type ) && 'button' !== strtolower( (string) ( $control['role'] ?? '' ) ) ) {
+				continue;
+			}
+			if ( 'fixed' === ( $styles[ $index ]['styles']['position'] ?? $control['styles']['position'] ?? '' ) ) {
+				$pinned[] = $index;
+			} else {
+				$flow = true;
+			}
+		}
+		return $flow ? $pinned : array();
+	}
+
+	/**
+	 * How the source shows one pinned copy of its in-flow purchase button.
+	 *
+	 * A copy that rests outside the viewport edge it is pinned to comes into
+	 * view by script, once the in-flow button has scrolled away.
+	 *
+	 * @return string `always`, `after-scroll`, or empty without one placed copy.
+	 */
+	public static function pinned_purchase( array $entity ): string {
+		$pinned = null === self::purchase_action( $entity ) ? self::pinned_submits( $entity ) : array();
+		if ( 1 !== count( $pinned ) ) {
+			return '';
+		}
+		$states = array_column( self::pinned_states( $entity, $pinned[0] ), 'styles' );
+		$placed = array_filter( $states, static fn( array $styles ): bool => isset( $styles['top'] ) || isset( $styles['bottom'] ) );
+		if ( ! $placed ) {
+			return '';
+		}
+		foreach ( $states as $styles ) {
+			foreach ( array( 'top', 'bottom' ) as $edge ) {
+				if ( str_starts_with( (string) ( $styles[ $edge ] ?? '' ), '-' ) ) {
+					return 'after-scroll';
+				}
+			}
+		}
+		return 'always';
+	}
+
+	/**
+	 * The pinned copy's styles at rest, then per media query.
+	 *
+	 * @return list<array{query:string,styles:array<string,string>}>
+	 */
+	private static function pinned_states( array $entity, int $index ): array {
+		$graph  = $entity['presentation_graph'] ?? array();
+		$styles = $entity['controls'][ $index ]['styles'] ?? array();
+		foreach ( $graph['controls'] ?? array() as $row ) {
+			if ( ( $row['index'] ?? null ) === $index && isset( $row['control']['styles'] ) ) {
+				$styles = self::resolve_urls( $row['control']['styles'], $row['control']['provenance'] ?? array() );
+				break;
+			}
+		}
+		$states = array(
+			array(
+				'query'  => '',
+				'styles' => is_array( $styles ) ? $styles : array(),
+			),
+		);
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			$query = self::media_query( $variant['condition'] ?? null );
+			if ( '' !== $query && 'control' === ( $variant['role'] ?? '' ) && ( $variant['index'] ?? null ) === $index && is_array( $variant['style_patch'] ?? null ) ) {
+				$states[] = array(
+					'query'  => $query,
+					'styles' => self::resolve_urls( $variant['style_patch'], is_array( $variant['provenance'] ?? null ) ? array_values( array_filter( $variant['provenance'], 'is_array' ) ) : array() ),
+				);
+			}
+		}
+		return $states;
+	}
+
+	/** @return array<string,string> Slot => declarations. */
+	private static function pinned_rules( array $entity ): array {
+		if ( '' === self::pinned_purchase( $entity ) ) {
+			return array();
+		}
+		$rules = array();
+		foreach ( self::pinned_states( $entity, self::pinned_submits( $entity )[0] ) as $state ) {
+			$styles = $state['styles'];
+			if ( '' === $state['query'] ) {
+				// The copy starts from the in-flow button's rules; undo what the source copy does not have.
+				$styles += array(
+					'border'  => '0',
+					'display' => 'block',
+				);
+			}
+			$slot           = 'pinned' . ( '' === $state['query'] ? '' : '@' . $state['query'] );
+			$rules[ $slot ] = ( $rules[ $slot ] ?? '' ) . self::pinned_declarations( $styles, '' === $state['query'] );
+		}
+		return array_filter( $rules );
+	}
+
+	/** The pinned copy's paint, and only the placement a pinned button can have. */
+	private static function pinned_declarations( array $styles, bool $base ): string {
+		$styles = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
+		// A gradient is no border: browsers drop the whole declaration.
+		if ( str_contains( (string) ( $styles['border'] ?? '' ), 'gradient(' ) ) {
+			$styles['border'] = '0';
+		}
+		$css = self::declarations( $styles ) . ( $base ? 'position:fixed !important;margin:0 !important;' : '' );
+		foreach ( array( 'top', 'right', 'bottom', 'left' ) as $edge ) {
+			$value = $styles[ $edge ] ?? '';
+			// A negative edge is the resting place of a copy the runtime brings into view.
+			if ( 'auto' === $value || '' !== self::length( $value ) ) {
+				$css .= $edge . ':' . $value . ' !important;';
+			}
+		}
+		if ( is_string( $styles['z_index'] ?? null ) && preg_match( '/^\d{1,10}$/D', $styles['z_index'] ) ) {
+			$css .= 'z-index:' . $styles['z_index'] . ' !important;';
+		}
+		if ( isset( $styles['display'] ) ) {
+			$css .= 'display:' . ( 'none' === $styles['display'] ? 'none' : 'block' ) . ' !important;';
+		}
+		return $css;
 	}
 
 	/**
@@ -633,8 +781,12 @@ final class Static_Site_Importer_Product_Presentation {
 				$rules[ 'quantity-frame@' . $query ] = $declarations;
 			}
 		}
-		$flanks = array();
-		foreach ( array( 0, 2 ) as $position ) {
+		$flanks  = array();
+		$borders = array();
+		foreach ( array(
+			'quantity-minus' => 0,
+			'quantity-plus'  => 2,
+		) as $slot => $position ) {
 			$index  = $stepper['members'][ $position ]['index'];
 			$styles = $entity['controls'][ $index ]['styles'] ?? self::block_styles( $entity['controls'][ $index ]['presentation']['style'] ?? array() );
 			foreach ( $entity['presentation_graph']['controls'] ?? array() as $row ) {
@@ -643,13 +795,28 @@ final class Static_Site_Importer_Product_Presentation {
 					break;
 				}
 			}
-			$flanks += is_array( $styles ) ? $styles : array();
+			$styles           = is_array( $styles ) ? $styles : array();
+			$borders[ $slot ] = self::border_declarations( $styles );
+			$flanks          += $styles;
 		}
-		$buttons = self::button_declarations( $flanks );
+		// Joined buttons each drop the border the field already draws, so one
+		// button's sides must not reach the other.
+		$own_borders = $borders['quantity-minus'] !== $borders['quantity-plus'];
+		// Such cells draw the whole outline: Woo's frame must not add a second one.
+		if ( $own_borders && ! array_filter( array_keys( $frame ), static fn( $property ): bool => str_starts_with( (string) $property, 'border' ) ) ) {
+			$frame['border']         = '0';
+			$rules['quantity-frame'] = self::frame_declarations( $frame );
+		}
+		$buttons = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
-		return $rules;
+		return $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
+	}
+
+	/** Only the border of one button. */
+	private static function border_declarations( array $styles ): string {
+		return self::declarations( array_filter( $styles, static fn( $property ): bool => str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) );
 	}
 
 	/** A frame that declares no width, around three controls that each declare theirs, is as wide as they are. */
@@ -1346,7 +1513,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$frames   = array();
 		foreach ( $overlay['rules'] as $slot => $css ) {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
-			$is_conditional            = '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot );
+			$is_conditional            = 'pinned' === $base_slot || ( '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot ) );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
 			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
@@ -1365,7 +1532,7 @@ final class Static_Site_Importer_Product_Presentation {
 				continue;
 			}
 			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
-			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
+			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
 				return null;
 			}
 			$styles = array();
@@ -1378,6 +1545,10 @@ final class Static_Site_Importer_Product_Presentation {
 					return null;
 				}
 				$styles[ $pair[0] ] = substr( $pair[1], 0, -11 );
+			}
+			if ( 'pinned' === $base_slot ) {
+				$frames[ $slot ] = self::pinned_declarations( $styles, '' === $media );
+				continue;
 			}
 			if ( $is_conditional ) {
 				$styles          = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
@@ -1394,6 +1565,10 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 			if ( 'quantity-button' === $slot ) {
 				$frames[ $slot ] = self::button_declarations( $styles );
+				continue;
+			}
+			if ( 'quantity-minus' === $slot || 'quantity-plus' === $slot ) {
+				$frames[ $slot ] = self::border_declarations( $styles );
 				continue;
 			}
 			if ( 'submit-host' === $slot ) {

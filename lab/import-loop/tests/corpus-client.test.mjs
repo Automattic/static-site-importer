@@ -7,6 +7,8 @@ import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
+import { privateGateEnv } from '../gate-env.mjs';
+import { evaluate } from '../gates/tools.mjs';
 import { installClient } from '../playwright.mjs';
 
 const loop = path.resolve(import.meta.dirname, '..');
@@ -31,6 +33,7 @@ function fixture(t) {
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json'), CALLS: path.join(root, 'calls'), IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(root, 'studio-home') };
   delete env.IMPORT_LOOP_CLIENT_PACKAGE;
   delete env.FAIL_BROWSER;
+  delete env.OBSERVING_CLIENT;
   delete env.npm_config_cache;
   script('npx', 'echo unexpected-npx >> "$CALLS"; exit 99');
   // Exercise the real launcher and its package-local Playwright resolution;
@@ -39,6 +42,13 @@ function fixture(t) {
   fs.writeFileSync(cli, `
 const fs = require('node:fs'), path = require('node:path');
 const [mode, capture] = process.argv.slice(2);
+if (capture === '--help') {
+  fs.appendFileSync(process.env.CALLS + '.help', 'help\\n');
+  console.log('--candidate <url>' + (process.env.OBSERVING_CLIENT ? '\\n--source-observations <dir>  With --candidate, reuse source observations' : ''));
+  process.exit(0);
+}
+fs.appendFileSync(process.env.CALLS + '.args', JSON.stringify(process.argv.slice(2)) + '\\n');
+if (process.argv.includes('--source-observations')) console.error('[compare] source observations: 3 reused, 0 rendered, 0 stored');
 fs.appendFileSync(process.env.CALLS, mode + ' ' + __filename + '\\n');
 if (mode === 'reference') {
   fs.writeFileSync(path.join(capture, 'reference-stage.json'), '{"status":"complete"}');
@@ -60,6 +70,13 @@ fs.writeFileSync(report, JSON.stringify(parity));
 if (process.env.FAIL_BROWSER) process.exit(1);
 `);
   env.CLIENT_FIXTURE = cli;
+  // The client's API, which a compare of selected cells calls.
+  fs.writeFileSync(`${cli}.bundle`, `import fs from 'node:fs';
+export async function checkFidelity({ log, ...options }) {
+  fs.appendFileSync(process.env.CALLS + '.args', JSON.stringify(options) + '\\n');
+  if (options.sourceObservations) log('[compare] source observations: 1 reused, 0 rendered, 0 stored');
+  return ${JSON.stringify(parity)};
+}`);
   script('npm', `
 [[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${pkg}' ]]
 printf 'install %s\\n' "$3" >> "$CALLS"
@@ -67,6 +84,7 @@ echo "$npm_config_cache" >> "$CALLS.cache"
 modules="$3/node_modules"
 mkdir -p "$modules/.bin" "$modules/playwright" "$modules/playwright-core" "$3/npm-logs"
 cp "$CLIENT_FIXTURE" "$modules/.bin/data-liberation"
+cp "$CLIENT_FIXTURE.bundle" "$modules/.bin/capture-engine.bundle.mjs"
 echo '{}' > "$modules/playwright/package.json"
 echo 'exports.chromium = { launch: async () => ({ close() {} }) };' > "$modules/playwright/index.js"
 echo '{}' > "$modules/playwright-core/package.json"
@@ -84,6 +102,7 @@ esac`);
 
 test('corpus-pr shares one pinned install and reports retained diagnostics only for the failed replay', async t => {
   const { root, env, write, capture, script, calls } = fixture(t);
+  env.OBSERVING_CLIENT = '1';
   const server = createServer((_req, res) => res.end('<html></html>'));
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -134,7 +153,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.equal(path.dirname(kept), replayDir);
   // While it replayed, the run claimed every tree it used, so a pass scored
   // meanwhile could not expire one (retain.mjs); its claims end with it.
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-on-${trunk.slice(0, 8)}`]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-own-on-${trunk.slice(0, 8)}`]);
   assert.deepEqual(fs.readdirSync(path.join(runs, 'corpus-pr', '.claims')), []);
   const [install, ...compares] = calls();
   assert.match(install, /^install /);
@@ -143,7 +162,12 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   // The install's HOME is disposable, but its downloads are reused between runs.
   assert.equal(fs.readFileSync(`${env.CALLS}.cache`, 'utf8').trim(), path.join(root, '.npm'));
   assert.deepEqual(compares, Array(3).fill(`compare ${prefix}/node_modules/.bin/data-liberation`));
+  // Every site shares the machine's source observations; the client is asked once.
+  const compareArgs = fs.readFileSync(`${env.CALLS}.args`, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(compareArgs.map((argv) => argv.slice(-2)), Array(3).fill(['--source-observations', path.join(env.IMPORT_LOOP_STUDIO_HOME, 'source-observations')]));
+  assert.equal(fs.readFileSync(`${env.CALLS}.help`, 'utf8'), 'help\n');
   const failed = path.join(kept, 'bizcasual');
+  assert.match(fs.readFileSync(path.join(failed, 'compare.log'), 'utf8'), /source observations: 3 reused/);
   assert.match(fs.readFileSync(path.join(failed, 'compare.log'), 'utf8'), /full compare diagnostic/);
   assert.match(fs.readFileSync(path.join(failed, 'reimport.log'), 'utf8'), /full import diagnostic/);
   assert.match(fs.readFileSync(path.join(failed, 'npm-logs', 'debug.log'), 'utf8'), /site npm diagnostic/);
@@ -183,6 +207,40 @@ for (const { name, deferred } of [
     if (deferred) assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), { status: 'complete' });
   });
 }
+
+// checkImport as the pass and the gates run it, under a gate's private HOME.
+for (const observing of [true, false]) {
+  test(`a compare ${observing ? 'shares source observations with a client that knows the option' : 'leaves the option out for a client that does not know it'}`, t => {
+    const { root, env, capture } = fixture(t);
+    if (observing) env.OBSERVING_CLIENT = '1';
+    const source = path.join(root, 'source'), shared = path.join(env.IMPORT_LOOP_STUDIO_HOME, 'source-observations');
+    capture(path.join(source, 'example.test'));
+    const errors = t.mock.method(console, 'error', () => {});
+    const measure = (name, scope) => {
+      const gateEnv = privateGateEnv(path.join(root, name), env);
+      assert.notEqual(gateEnv.HOME, env.HOME);
+      fs.rmSync(`${env.CALLS}.args`, { force: true });
+      const out = path.join(root, name, 'checks');
+      evaluate(path.resolve(loop, '../..'), { url: 'https://example.test/', 'wp-url': 'http://127.0.0.1:1', site: root, source, out, 'wp-cli': 'false', 'check-scope': scope }, gateEnv, { serve: false });
+      return { args: JSON.parse(fs.readFileSync(`${env.CALLS}.args`, 'utf8')), log: fs.readFileSync(path.join(out, 'compare.log'), 'utf8') };
+    };
+    const cells = measure('cells', [{ check: 'visual_parity', cells: [{ route: '/', width: 390 }] }]);
+    assert.equal(cells.args.sourceObservations, observing ? shared : undefined);
+    const whole = measure('whole', [{ check: 'visual_parity', cells: [{ route: null }] }]);
+    assert.deepEqual(whole.args.slice(2), ['--candidate', 'http://127.0.0.1:1', ...(observing ? ['--source-observations', shared] : [])]);
+    // The client's line stays in compare.log and reaches the gate's own log.
+    for (const { log } of [cells, whole]) assert.equal(/source observations: \d reused/.test(log), observing);
+    assert.deepEqual(errors.mock.calls.map((call) => call.arguments[0]), observing ? ['[compare] source observations: 1 reused, 0 rendered, 0 stored', '[compare] source observations: 3 reused, 0 rendered, 0 stored'] : []);
+  });
+}
+
+test('a private gate HOME finds the same source observations without any configuration', t => {
+  const { root, env } = fixture(t);
+  delete env.IMPORT_LOOP_STUDIO_HOME;
+  const dir = (from) => spawnSync(process.execPath, ['--input-type=module', '-e', `import { sourceObservationsDir } from ${JSON.stringify(path.join(loop, 'source-observations.mjs'))}; console.log(sourceObservationsDir());`], { env: from, encoding: 'utf8' }).stdout.trim();
+  const shared = path.join(os.userInfo().homedir, '.import-loop-studio', 'source-observations');
+  assert.deepEqual([dir(env), dir(privateGateEnv(path.join(root, 'gate'), env))], [shared, shared]);
+});
 
 test('a client install that fails once is retried, and a repeated failure names its cause first', t => {
   const { root, env, script } = fixture(t);

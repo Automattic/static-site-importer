@@ -356,6 +356,13 @@ $printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div class="
 $assert( str_contains( $printed, 'data-blocks-engine-richtext-marker="' . $marker . '"' ), 'The live price prints the marker: ' . $printed );
 $live_price['attrs']['metadata']['staticSiteImporterTextMarker'] = 'x" onclick="y';
 $assert( ! str_contains( Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div>$36.00</div>', $live_price ), 'data-' ), 'Only an engine marker is printed' );
+// The engine writes `1` for a marker no rule names; the price's own classes then carry its type, so it must not share the paragraph's element.
+$idle_bound = Static_Site_Importer_Product_Field_Blocks::bind_document( str_replace( $marker, '1', $marked_price ), array( 'price' => '36.00' ) );
+$idle_block = parse_blocks( $idle_bound )[0];
+$idle_price = $idle_block['innerBlocks'][0] ?? array();
+$assert( 'core/group' === $idle_block['blockName'] && 'cost large-type' === $idle_block['attrs']['className'] && 'now' === ( $idle_price['attrs']['className'] ?? '' ), 'A price with an idle marker keeps its own element: ' . $idle_bound );
+$assert( ! isset( $idle_price['attrs']['metadata'] ) && ! str_contains( Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div class="now">$36.00</div>', $idle_price ), 'data-' ), 'An idle marker is not printed: ' . $idle_bound );
+$assert( $idle_bound === Static_Site_Importer_Product_Field_Blocks::bind_document( $idle_bound, array( 'price' => '36.00' ) ), 'An idle boxed price binding is idempotent' );
 $aligned = Static_Site_Importer_Product_Field_Blocks::bind_document( str_replace( '{"className"', '{"align":"center","className"', $marked_price ), array( 'price' => '36.00' ) );
 $assert( 'woocommerce/product-price' === parse_blocks( $aligned )[0]['blockName'], 'Paragraph-only text settings stay on the price block' );
 

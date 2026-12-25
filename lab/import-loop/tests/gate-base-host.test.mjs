@@ -25,7 +25,7 @@ function stubTools(root, log) {
   return path.join(root, 'tools');
 }
 
-function runGate(host, { advance, change = true, published = true, status = 0 } = {}) {
+function runGate(host, { advance, change = true, published = true, status = 0, output = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-base-host-'));
   try {
     const log = path.join(root, 'calls.log');
@@ -55,12 +55,13 @@ function runGate(host, { advance, change = true, published = true, status = 0 } 
     const env = { ...process.env, IMPORT_LOOP_TOOLS: stubTools(root, log), IMPORT_LOOP_STUDIO_CLI: path.join(work, 'studio-cli'), IMPORT_LOOP_CAPTURE: path.join(work, 'capture'), IMPORT_LOOP_SSI_ZIP: zip, IMPORT_LOOP_BASE: findings, IMPORT_LOOP_TRANSFORMER: path.join(work, 'engine') };
     const run = spawnSync('bash', [path.join(work, `${item.signature}.accept.sh`)], { cwd: candidate, env, encoding: 'utf8' });
     assert.equal(run.status, status, run.stdout + run.stderr);
+    if (output) assert.match(run.stdout, output);
     return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
 test('acceptance gate re-measures trunk beside the candidate only on another host than the base', () => {
-  const elsewhere = runGate('the-controller');
+  const elsewhere = runGate('the-controller', { output: /^import-loop-gate phase=base_reimport reason=other_host seconds=\d+$/m });
   assert.equal(elsewhere.filter((call) => call.startsWith('reimport')).length, 2, elsewhere.join('\n'));
   assert.ok(elsewhere.some((call) => /^reimport \S+\/engine\/php-transformer \S+ \S+\/base-site$/.test(call)), 'trunk re-imported on the gate host');
   assert.match(elsewhere.at(-1), /^accept .*--base-site \S+\/base-site --base-url http:\/\/base-site /);

@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, installClient } from './playwright.mjs';
+import { logSourceObservations } from './source-observations.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
@@ -233,6 +234,7 @@ export async function replayCorpus(mode, args, evaluate) {
       const log = path.join(dir, 'compare.log');
       fs.writeFileSync(log, '');
       const compared = await run(program, argv, env, timeoutMs, log);
+      logSourceObservations(compared.stderr);
       if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${log})`);
       assertClientBrowser(compared, null, log);
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);

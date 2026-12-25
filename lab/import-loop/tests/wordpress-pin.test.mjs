@@ -22,7 +22,7 @@ shift 2; args=("$@")
 while [ $# -gt 0 ]; do case $1 in --path) path=$2; shift ;; esac; shift; done
 case $cmd in
   'site create') mkdir -p "$path"; echo "site create \${args[*]}" >> "$FAKE_STUDIO_LOG" ;;
-  'wp --path='*) echo '{"status":"imported"}' ;;
+  'wp --path='*) if [ "\${args[0]}" = config ]; then echo '""'; else echo '{"status":"imported"}'; fi ;;
   'site status') echo '{"siteUrl": "http://127.0.0.1:9/"}' ;;
   'site start' | 'site stop' | 'site delete') ;;
   *) echo "unexpected: $cmd" >&2; exit 1 ;;

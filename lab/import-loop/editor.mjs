@@ -13,11 +13,12 @@ import { wordpressRunner } from './wordpress.mjs';
 import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled, showsEmptyCart, setCartViews, EMPTY_CART_VIEW } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -195,7 +196,7 @@ const ENTITY_BLOCK = /^core\/(template-part|block|navigation)$/;
 
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
 async function loadFront(page, url) {
-  const response = await page.goto(url, { waitUntil: 'load', timeout: 120_000 }).catch((error) => { throw unobserved(error.message); });
+  const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS }).catch((error) => { throw unobserved(error.message); });
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
 
@@ -372,14 +373,14 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
-    await page.goto(new URL('/wp-login.php', wpUrl).href);
+    await page.goto(new URL('/wp-login.php', wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
     // Logging in lands on the first wp-admin load of a fresh import, which runs
     // one-time admin work that can outlast even an editor-boot budget on a
     // loaded host. Wait only for the redirect to wp-admin to commit, not for
     // that page's load event: the editor checks navigate on their own.
     try {
       await Promise.all([
-        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
+        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: NAVIGATION_TIMEOUT_MS }),
         submitLogin(page, user, pass),
       ]);
     } catch (error) {
@@ -472,8 +473,16 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // default 30s locator wait timed out on a page that renders, and
           // reported a working canvas as a blocker (pass 8 of one site's chain).
           await loadFront(front, url);
-          const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
-          const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
+          const shown = front.locator('main, .wp-site-blocks').first();
+          const b = await shown.evaluate(sampleCanvas, null, { timeout: 120_000 });
+          const cartViews = await shown.evaluate(showsEmptyCart) ? await page.evaluate(setCartViews, { view: EMPTY_CART_VIEW }) : [];
+          let a;
+          try {
+            if (cartViews.length) await frame.locator(`[data-type="${EMPTY_CART_VIEW}"]`).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+            a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
+          } finally {
+            if (cartViews.length) await page.evaluate(setCartViews, { restore: cartViews });
+          }
           const missing = canvasParityMismatches(a, b);
           if (missing.length) throw new Error(canvasParityEvidence(a, b, missing));
         } finally { await front.close(); }
