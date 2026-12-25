@@ -253,6 +253,45 @@ $mixed_card              = parse_blocks( Static_Site_Importer_Woo_Product_Grid_M
 $assert( Static_Site_Importer_Product_Grid_Runtime::render_slot( $dynamic_alpha, $mixed_card ) === $dynamic_beta, 'styled card pooled from a listing whose template card differs' );
 $price_method = method_exists( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) ? new ReflectionMethod( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) : null;
 $assert( null !== $price_method && '2.345,75 €' === $price_method->invoke( null, '1.234,50 €', '1234.50', '2345.75' ), 'decimal comma and trailing currency preserved' );
+// An owner's design edit to a template slot shows for every product, on markup
+// captured per product and on slots the live product fills by itself.
+$plan_text  = static fn( string $text, string $own = '' ): string => '<!-- wp:paragraph {"className":"note' . $own . '"} --><p class="note' . $own . '" style="line-height:1">' . $text . '</p><!-- /wp:paragraph -->';
+$edit_cases = array(
+	'captured text' => array( $plan_text( 'First' ), $plan_text( 'Second', ' wide' ), 'Second', true ),
+	'live price'    => array( $plan_text( '1234.50 each' ), $plan_text( '2345.75 each' ), '2345.75 each', false ),
+);
+foreach ( $edit_cases as $case => list( $first, $second, $expected_text, $keeps_copies ) ) {
+	$edit_node = parse_blocks( $first )[0];
+	$edit_args = array(
+		&$edit_node,
+		array(),
+		array( 'id' => 'note', 'role' => 'field' ),
+		array( 11 => array( 'note' => array( 'markup' => $first ) ), 12 => array( 'note' => array( 'markup' => $second ) ) ),
+		'<div>Alpha &amp; Item 1234.50</div>',
+		'Alpha & Item',
+		11,
+	);
+	$method->invokeArgs( null, $edit_args );
+	$edit_slot = $edit_node['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ];
+	$GLOBALS['ssi_current_product'] = 12;
+	$unedited = Static_Site_Importer_Product_Grid_Runtime::render_slot( $edit_node['innerHTML'], $edit_node );
+	$assert( parse_blocks( $second )[0]['innerHTML'] === $unedited, $case . ': unedited slot prints the source markup: ' . $unedited );
+	$edited                        = $edit_node;
+	$edited['attrs']['className'] .= ' owner-class';
+	$edited['attrs']['textColor']  = 'accent';
+	$edited['innerContent']        = array( str_replace( array( 'class="note', 'line-height:1' ), array( 'class="has-accent-color owner-class note', 'line-height:1;font-size:31px;margin-top:13px' ), $edit_node['innerHTML'] ) );
+	$edited['innerHTML']           = $edited['innerContent'][0];
+	foreach ( array( 11 => wp_strip_all_tags( $first ), 12 => $expected_text ) as $product_id => $text ) {
+		$GLOBALS['ssi_current_product'] = $product_id;
+		$printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( $edited['innerHTML'], $edited );
+		$tags    = new WP_HTML_Tag_Processor( $printed );
+		$tags->next_tag();
+		$assert( $tags->has_class( 'owner-class' ) && $tags->has_class( 'has-accent-color' ) && $tags->has_class( 'note' ) && str_contains( (string) $tags->get_attribute( 'style' ), 'font-size:31px' ) && str_contains( (string) $tags->get_attribute( 'style' ), 'margin-top:13px' ), $case . ': owner edit shows for product ' . $product_id . ': ' . $printed );
+		$assert( wp_strip_all_tags( $printed ) === $text, $case . ': product ' . $product_id . ' keeps its own text: ' . $printed );
+		$assert( ! $keeps_copies || 11 === $product_id || $tags->has_class( 'wide' ), $case . ': captured block keeps its own class: ' . $printed );
+	}
+	$assert( $keeps_copies === ( array() !== $edit_slot['values'] ), $case . ': only text the live product cannot supply is stored' );
+}
 // Exercise the public collection binding, not just the field mapper.
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {

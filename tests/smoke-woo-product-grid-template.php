@@ -266,6 +266,10 @@ class WC_Product {
 		return 11 === $this->id ? 'Alpha Item' : 'Beta Item'; }
 	public function get_id(): int {
 		return $this->id; }
+	public function get_image_id(): int {
+		return 0; }
+	public function get_gallery_image_ids(): array {
+		return array(); }
 	public function is_purchasable(): bool {
 		return true; }
 	public function is_in_stock(): bool {

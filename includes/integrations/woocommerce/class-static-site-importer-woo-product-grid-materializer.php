@@ -26,7 +26,9 @@ require_once __DIR__ . '/class-static-site-importer-woo-product-seeder.php';
  * - the `description` slot shows the product's live description;
  * - the `add_to_cart` slot keeps the source control and wires it to
  *   WooCommerce's AJAX add-to-cart;
- * - every other slot renders the current product's own source block.
+ * - every other slot shows what the source showed for the current product: the
+ *   template block filled with live values when that reproduces it, otherwise
+ *   the product's own source block with the owner's design edits applied.
  *
  * The source grid wrapper stays, minus the attributes its script used to
  * redraw the cards. The plan supplies transport classes and CSS for the native
@@ -488,9 +490,36 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				if ( '' !== $source_name ) {
 					$marker['template']['name'] = $source_name;
 				}
+				if ( ! $marker['optional'] && self::is_live( $source_markup, $marker['template'], $marker['values'] ) ) {
+					$marker['values'] = array();
+				}
 			}
 		}
 		$node['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ] = $marker;
+		return true;
+	}
+
+	/**
+	 * Whether the template block, filled from each live product, is exactly
+	 * what the source showed for it. Such a slot saves no copy per product, so
+	 * it follows both the owner's edits and later catalog changes. One product
+	 * cannot tell a live value from fixed text.
+	 *
+	 * @param string              $source   Template slot markup.
+	 * @param array<string,mixed> $template Recorded template values.
+	 * @param array<array-key,string> $values Product id => captured markup.
+	 */
+	private static function is_live( string $source, array $template, array $values ): bool {
+		if ( count( $values ) < 2 || ! function_exists( 'wc_get_product' ) ) {
+			return false;
+		}
+		foreach ( $values as $product_id => $markup ) {
+			$product = wc_get_product( (int) $product_id );
+			$block   = self::single_block( $markup );
+			if ( ! $product instanceof WC_Product || null === $block || Static_Site_Importer_Product_Grid_Runtime::render_live( $source, $template, $product ) !== serialize_block( $block ) ) {
+				return false;
+			}
+		}
 		return true;
 	}
 
