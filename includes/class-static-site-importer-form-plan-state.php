@@ -56,6 +56,8 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $control_box_frames = array();
 	/** @var array<int,array{before:int,after:int,height:string}> Painted source frames kept around a control and its decoration, by control index: the decorations before and after the control, and the frame's stated height. */
 	public array $control_frames = array();
+	/** @var array<int,bool> Captions kept for handed-off file inputs, by control index: whether the source label shares its button's container. */
+	public array $handoff_captions = array();
 	/** @var array<int,array<int,string>> Presentation roles per control index whose text colour the provider block saves natively, so the overlay no longer states it. */
 	public array $native_text_colors = array();
 

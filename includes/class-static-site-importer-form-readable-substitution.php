@@ -965,7 +965,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( isset( $block['form_control_index'] ) ) {
 			$index = $block['form_control_index'];
 			if ( isset( $state->suppressed_controls[ $index ] ) || ! isset( $state->field_blocks[ $index ] ) ) {
-				return null;
+				return self::handoff_caption( $block, $state );
 			}
 			$field = $state->field_blocks[ $index ];
 			// A choice group's label is its caption; the first choice's own label is an option.
@@ -1009,6 +1009,222 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		return self::group_field( $block, $state );
+	}
+
+	/**
+	 * The caption of a handed-off file input whose row keeps the button that
+	 * opens it. The provider has no field for the input, so nothing else
+	 * renders the words that name the button. A caption the source does not
+	 * show stays out, and one the readable tree holds as its own block is there
+	 * already.
+	 *
+	 * @param array<string,mixed>                  $block Readable slot of the input.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array<string,mixed>|null
+	 */
+	private static function handoff_caption( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
+		$index  = $block['form_control_index'];
+		$button = self::handoff_button( $index, $state );
+		$html   = is_string( $block['form_field']['label'] ?? null ) ? self::caption_markup( $block['form_field']['label'] ) : '';
+		if ( null === $button || '' === $html || self::holds_label_block( $state->form['readable_blocks'], trim( (string) ( $state->form['controls'][ $index ]['id'] ?? '' ) ) ) ) {
+			return null;
+		}
+		// Outside a step form nothing reveals a row the source hides.
+		if ( array() === $state->step_form_attributes && false === ( $state->form['controls'][ $index ]['workflow_step']['rendered'] ?? null ) ) {
+			return null;
+		}
+		$styles = array_column( $state->form['presentation_graph']['controls'] ?? array(), null, 'index' )[ $index ]['label']['styles'] ?? array();
+		$node   = self::label_node( $state->form, $index );
+		$label  = null === $node ? null : self::source_frame_element( $state->form, (string) ( $node['source']['selector'] ?? '' ) );
+		if ( 'none' === ( $styles['display'] ?? '' ) || 'hidden' === ( $styles['visibility'] ?? '' ) || in_array( $styles['position'] ?? '', array( 'absolute', 'fixed' ), true ) || ( null !== $label && $label->hasAttribute( 'hidden' ) ) ) {
+			return null;
+		}
+		// The label's own display decides the line only inside the button's own
+		// container; anywhere else the caption is a line of its own.
+		$state->handoff_captions[ $index ] = null !== $node
+			&& ( self::control_ancestors( $state->form, $button )[0] ?? 'form' ) === ( $node['parent'] ?? null )
+			&& 'block' !== Static_Site_Importer_Form_Presentation_Descriptor::source_label_text_display( $state->form, $index );
+
+		$class   = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $index, 'label' );
+		$caption = '<p class="wp-block-paragraph ' . $class . '">' . $html . '</p>';
+		return array(
+			'blockName'    => 'core/paragraph',
+			'attrs'        => array( 'className' => $class ),
+			'innerBlocks'  => array(),
+			'innerHTML'    => $caption,
+			'innerContent' => array( $caption ),
+		);
+	}
+
+	/**
+	 * The visible button beside a handed-off file input, in the input's own row.
+	 *
+	 * @param int                                  $index Control index.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 */
+	private static function handoff_button( int $index, Static_Site_Importer_Form_Plan_State $state ): ?int {
+		$contract = $state->field_contract[ $index ] ?? array();
+		if ( isset( $state->suppressed_controls[ $index ] ) || 'handoff' !== ( $contract['decision'] ?? null ) || 'file' !== ( $contract['source']['type'] ?? null ) ) {
+			return null;
+		}
+		$styles = array_column( $state->form['presentation_graph']['controls'] ?? array(), null, 'index' );
+		$row    = self::control_ancestors( $state->form, $index );
+		foreach ( array( $index + 1, $index - 1 ) as $button ) {
+			if ( 'core/button' !== ( $state->field_blocks[ $button ]['name'] ?? null ) || 'button' !== ( $state->controls[ $button ]['type'] ?? null ) || 'none' === ( $styles[ $button ]['control']['styles']['display'] ?? '' ) ) {
+				continue;
+			}
+			// One container holds both, directly or for one of them in a wrapper.
+			$other = self::control_ancestors( $state->form, $button );
+			if ( $row === $other || ( array() !== $row && in_array( $row[0], $other, true ) ) || ( array() !== $other && in_array( $other[0], $row, true ) ) ) {
+				return $button;
+			}
+		}
+		return null;
+	}
+
+	/** @return array<int,string> Topology wrappers around a control, innermost first. */
+	private static function control_ancestors( array $form, int $index ): array {
+		$nodes     = array_column( $form['control_topology']['nodes'] ?? array(), null, 'id' );
+		$parent    = $nodes[ 'control-' . $index ]['parent'] ?? null;
+		$ancestors = array();
+		while ( is_string( $parent ) && isset( $nodes[ $parent ] ) && ! in_array( $parent, $ancestors, true ) ) {
+			$ancestors[] = $parent;
+			$parent      = $nodes[ $parent ]['parent'] ?? null;
+		}
+		return $ancestors;
+	}
+
+	/** Whether the readable tree holds a control's label as a block of its own. */
+	private static function holds_label_block( array $blocks, string $id ): bool {
+		foreach ( '' === $id ? array() : $blocks as $block ) {
+			if ( in_array( $id, array( $block['attrs']['htmlFor'] ?? null, $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ?? null ), true ) || self::holds_label_block( $block['innerBlocks'] ?? array(), $id ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The layout node of a control's source label, when the producer states one. */
+	private static function label_node( array $form, int $index ): ?array {
+		$control = 'control-' . $index;
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( 'label' === ( $node['kind'] ?? null ) && ( $node['for_control'] ?? null ) === $control ) {
+				return $node;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A caption's inline markup as paragraph content, without a button its label
+	 * wraps too. Markup a paragraph cannot hold leaves the caption's text.
+	 *
+	 * @param string $html Source label content.
+	 */
+	private static function caption_markup( string $html ): string {
+		$html = (string) preg_replace( '#<button\b.*?</button>#is', '', $html );
+		$text = trim( (string) preg_replace( '/[\s\x{a0}]+/u', ' ', html_entity_decode( wp_strip_all_tags( (string) preg_replace( '/(?=<)/', ' ', $html ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		if ( '' === $text ) {
+			return '';
+		}
+		$tags = new WP_HTML_Tag_Processor( trim( $html ) );
+		while ( $tags->next_tag() ) {
+			if ( ! in_array( $tags->get_tag(), array( 'A', 'ABBR', 'B', 'BR', 'CODE', 'EM', 'I', 'MARK', 'S', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP', 'U' ), true ) ) {
+				return esc_html( $text );
+			}
+			foreach ( $tags->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
+				$value = (string) $tags->get_attribute( $name );
+				$safe  = 'href' === $name
+					? 1 !== preg_match( '/^(?!https?:|mailto:|tel:)[a-z][a-z0-9+.-]*:/i', (string) preg_replace( '/[\x00-\x20]+/', '', $value ) )
+					: in_array( $name, array( 'aria-hidden', 'class', 'dir', 'lang', 'rel', 'style', 'target', 'title' ), true ) || str_starts_with( $name, 'data-blocks-engine-' );
+				if ( ! $safe ) {
+					$tags->remove_attribute( $name );
+				}
+			}
+		}
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Move a handed-off file input's slot, which its caption takes, to where the
+	 * source label stands when the button precedes the input.
+	 *
+	 * @param array<string,mixed>                  $block Readable block.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array<string,mixed>
+	 */
+	private static function with_handoff_caption_order( array $block, Static_Site_Importer_Form_Plan_State $state ): array {
+		foreach ( $block['innerBlocks'] ?? array() as $slot => $child ) {
+			$index = $child['form_control_index'] ?? null;
+			if ( ! is_int( $index ) || self::handoff_button( $index, $state ) !== $index - 1 || true === ( $state->form['controls'][ $index ]['label_after_control'] ?? null ) ) {
+				continue;
+			}
+			foreach ( array_slice( $block['innerBlocks'], 0, $slot ) as $at => $sibling ) {
+				if ( ! in_array( $index - 1, self::control_indices( $sibling ), true ) ) {
+					continue;
+				}
+				$label = self::label_node( $state->form, $index )['order'] ?? null;
+				$input = array_column( $state->form['layout_graph']['nodes'] ?? array(), 'order', 'id' )[ 'control-' . $index ] ?? null;
+				if ( is_int( $label ) && is_int( $input ) ) {
+					// Copy can stand between the label and the button.
+					$at = min( $slot, max( 0, $slot - ( $input - $label - 1 ) ) );
+				}
+				array_splice( $block['innerBlocks'], $slot, 1 );
+				array_splice( $block['innerBlocks'], $at, 0, array( $child ) );
+				return $block;
+			}
+		}
+		return $block;
+	}
+
+	/**
+	 * Presentation of the captions kept for handed-off file inputs: the source
+	 * label's own, on the paragraph that takes its place.
+	 *
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @param array<string,mixed>                  $graph Producer presentation graph.
+	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>}
+	 */
+	public static function handoff_caption_presentation( Static_Site_Importer_Form_Plan_State $state, array $graph ): array {
+		$result = array(
+			'descriptors' => array(),
+			'controls'    => array(),
+		);
+		$rows   = array_column( $graph['controls'] ?? array(), null, 'index' );
+		foreach ( $state->handoff_captions as $index => $same_line ) {
+			$label      = $rows[ $index ]['label'] ?? array(
+				'styles'     => array(),
+				'provenance' => array(),
+			);
+			$properties = array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_keys() );
+			if ( Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $index ) ) {
+				// The kept label group states the rest of that box.
+				$properties = self::LABEL_TEXT_FACTS;
+			} elseif ( ! $same_line && str_starts_with( (string) ( $label['styles']['display'] ?? '' ), 'inline' ) ) {
+				$properties = array_values( array_diff( $properties, array( 'display' ) ) );
+			}
+			$result['controls'][]            = array(
+				'index' => $index,
+				'label' => $label,
+			);
+			$result['descriptors'][ $index ] = array(
+				'has_presentation' => true,
+				'destinations'     => array(
+					array(
+						'part'       => 'handoff_caption',
+						'editor'     => array(),
+						'role'       => 'label',
+						'selector'   => '.' . $state->scope . ' .' . Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $index, 'label' ),
+						'properties' => $properties,
+						'resets'     => array(
+							'margin'  => '0',
+							'display' => $same_line ? 'inline' : 'block',
+						),
+					),
+				),
+			);
+		}
+		return $result;
 	}
 
 	/**
@@ -1724,6 +1940,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @return array<string,mixed>|null
 	 */
 	private static function group_field( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
+		$block   = self::with_handoff_caption_order( $block, $state );
 		$painted = self::painted_control_frame( $block, $state );
 		if ( null !== $painted ) {
 			$state->control_frames[ $painted['control'] ] = $painted['frame'];

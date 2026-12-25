@@ -519,6 +519,9 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
+		$captions                        = Static_Site_Importer_Form_Readable_Substitution::handoff_caption_presentation( $state, $state->form['presentation_graph'] ?? array() );
+		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $captions['descriptors'] );
+		$presentation_form['presentation_graph']['controls'] = array_merge( $presentation_form['presentation_graph']['controls'], $captions['controls'] );
 		// A colour the provider block saves natively is the editor's to change;
 		// neither surface restates it (Form_Presentation::native_text_color()).
 		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Presentation::without_native_text_colors( $presentation_form['presentation_graph'], $state->native_text_colors );
