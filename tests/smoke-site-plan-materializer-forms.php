@@ -39,6 +39,42 @@ $overlay_functions   = (string) file_get_contents( $overlay_root . '/functions.p
 $assert( 1 === substr_count( (string) file_get_contents( $overlay_root . '/' . $overlay_form_target ), '.ssi-form-123456789abc > form.jetpack-contact-form__form{display:flex;gap:1rem}' ) && ! str_contains( (string) file_get_contents( $overlay_root . '/style.css' ), 'ssi-form-123456789abc' ) && str_contains( (string) file_get_contents( $overlay_root . '/assets/css/editor-style.css' ), 'provider layout overlay: abcdef123456' ), 'the plan delivers the deduplicated form rule in its own overlay stylesheet and in the editor stylesheet' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixtures.
 $assert( str_contains( $overlay_functions, $overlay_form_target ) && ! str_contains( $overlay_functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $overlay_functions, "wp_add_inline_style( 'static-site-importer-form-overlays" ), 'the plan references the external overlay without a block render filter or inline injection' );
 $assert( in_array( $overlay_form_target, array_column( $overlay_receipt['completed']['files'] ?? array(), 'target_path' ), true ), 'the form stylesheet is recorded in the file receipt' );
+// Forms are seeded after preparation, so the prepared bootstrap must be composed again to load
+// their stylesheets. No media is uploaded here: an attachment rebind would hide a stale one.
+$staged = Static_Site_Importer_Prepared_Plan_Application::materialize(
+	Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization(
+		$plan,
+		array(
+			'slug'                 => 'provider-overlay-staged',
+			'font_materialization' => array(),
+		)
+	),
+	array(
+		'dependencies' => array(),
+		'entities'     => array(
+			'form' => array(
+				'adapter'  => array(
+					'provider'     => 'jetpack',
+					'materializer' => static fn( array $manifest ): array => array(
+						'status' => 'completed',
+						'forms'  => array(
+							$manifest['forms'][0] + array(
+								'status'                      => 'mapped',
+								'runtime_mapped'              => true,
+								'provider_layout_overlay_css' => $overlay,
+							),
+						),
+					),
+				),
+				'manifest' => array( 'forms' => array( array( 'source_path' => 'index.html' ) ) ),
+			),
+		),
+	),
+	null,
+	array(),
+	array()
+);
+$assert( ! is_wp_error( $staged ) && str_contains( (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/provider-overlay-staged/functions.php' ), $overlay_form_target ), 'a theme prepared before its forms were seeded still loads their stylesheets' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the generated local fixture.
 $overlay_manifest = Static_Site_Importer_Receipt_Projection::compose( $overlay_receipt, array(), array(), array(), array(), 'provider-overlay-plan', array(), array() )['manifest'];
 $manifest_files   = array_column( $overlay_manifest['desired']['files'], null, 'path' );
 $assert(
