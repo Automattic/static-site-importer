@@ -754,7 +754,9 @@ class Static_Site_Importer_Form_Seeder {
 		$form     = Static_Site_Importer_Form_Presentation::normalize_unconditional_layout_variants( $form );
 		$controls = isset( $form['controls'] ) && is_array( $form['controls'] ) ? $form['controls'] : array();
 		$controls = self::with_file_type_restrictions( $form, $controls );
-		foreach ( self::intrinsic_width_counts( $form, $controls ) as $index => $count ) {
+		$counts   = self::intrinsic_width_counts( $form, $controls );
+		$form     = self::with_labels_on_their_own_line( $form, $controls, array_keys( $counts ) );
+		foreach ( $counts as $index => $count ) {
 			$controls[ $index ]['intrinsic_width_count'] = $count;
 			$widths                                      = self::authored_control_widths( $form, $index );
 			if ( isset( $widths['base'] ) && array() === array_filter( $widths, static fn ( string $width ): bool => ! self::is_definite_length( $width ) ) ) {
@@ -885,6 +887,41 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 		return $counts;
+	}
+
+	/**
+	 * Keep each label above its control where a source `<br>` put it there. The
+	 * provider field has no line break: a control that fills the field wraps
+	 * below its label by itself, but one at its native width would sit beside it.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata.
+	 * @param array<int,int>                 $indexes  Controls at their native width.
+	 * @return array<string,mixed>
+	 */
+	private static function with_labels_on_their_own_line( array $form, array $controls, array $indexes ): array {
+		$source = array() === $indexes ? null : self::intrinsic_width_source_controls( $form, $controls );
+		$broken = array();
+		foreach ( $indexes as $index ) {
+			$break = $source[ $index ]->previousElementSibling ?? null;
+			$label = $break->previousElementSibling ?? null;
+			if ( 'br' === ( $break->tagName ?? '' ) && 'label' === ( $label->tagName ?? '' ) ) {
+				$broken[ $index ] = true;
+			}
+		}
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row_index => $row ) {
+			if ( isset( $broken[ $row['index'] ?? -1 ] ) ) {
+				$form['presentation_graph']['controls'][ $row_index ]['label']['styles'] = ( $row['label']['styles'] ?? array() ) + array( 'display' => 'block' );
+				unset( $broken[ $row['index'] ] );
+			}
+		}
+		foreach ( array_keys( $broken ) as $index ) {
+			$form['presentation_graph']['controls'][] = array(
+				'index' => $index,
+				'label' => array( 'styles' => array( 'display' => 'block' ) ),
+			);
+		}
+		return $form;
 	}
 
 	/**

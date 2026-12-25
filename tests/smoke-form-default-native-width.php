@@ -25,8 +25,10 @@ foreach ( $cases as $name => list( $css, $field, $native ) ) {
 	$entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
 	$seeded      = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'][0];
 	$released    = 1 === preg_match( '/__control-0\{[^}]*\bwidth:auto/', $seeded['provider_layout_overlay_css']['css'] ?? '' );
-	if ( 'mapped' !== $seeded['status'] || $released !== $native ) {
-		$failures[] = $name . ': status ' . $seeded['status'] . ', native width ' . var_export( $released, true );
+	// The line break that puts the label above the field is not carried, so the label takes its own line.
+	$own_line    = 1 === preg_match( '/__label-0\{[^}]*\bdisplay:block/', $seeded['provider_layout_overlay_css']['css'] ?? '' );
+	if ( 'mapped' !== $seeded['status'] || $released !== $native || $own_line !== $native ) {
+		$failures[] = $name . ': status ' . $seeded['status'] . ', native width ' . var_export( $released, true ) . ', label on its own line ' . var_export( $own_line, true );
 	}
 }
 foreach ( $failures as $failure ) {
