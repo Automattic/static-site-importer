@@ -173,7 +173,7 @@ foreach ( array( 'unique', 'declared', 'ambiguous', 'unseeded', 'missing_anchor'
 // quantity when the source gives them one row, and above it otherwise. The
 // real compiler supplies each region's form facts.
 $stepper = static fn( string $classes = 'step' ): string => '<div class="' . $classes . '"><button>−</button><span>1</span><button>+</button></div>';
-$text    = 'color:rgb(110,100,90) !important;font-size:.875rem !important;';
+$text    = 'color:rgb(110,100,90) !important;font-size:.875rem !important;padding:4px !important;';
 $stacked = 'display:flex !important;margin:8px 0 24px !important;';
 $above   = array( 'quantity-caption' => $text, 'layout:quantity-row' => null, 'layout:quantity-box' => 'display:flex !important;margin:0 !important;' );
 $cases   = array(
