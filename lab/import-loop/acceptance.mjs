@@ -1,4 +1,6 @@
 import { routeOf } from './changed-routes.mjs';
+import { didNoMoreWork } from './corpus-metrics.mjs';
+import { TIME_CHECKS } from './performance.mjs';
 import { comparableFindings, compareImports, derivedPage, excess, holdsRoute, measurementOf, occurrences, overlaps, ownChange, readsRoute, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
@@ -51,6 +53,20 @@ const reportsGap = (finding, cell) => finding?.check === 'capture_source_unready
 function findingDelta(before, after, signature, cells) {
   const restrict = (state) => scopedEvaluation({ ...state, findings: state.findings.filter((f) => f.signature === signature || f.measured === false || ['capture_reference_drift', 'capture_source_unready'].includes(f.check)) }, cells);
   return compareImports(restrict(before), restrict(after)).blockers.regressed.find((f) => f.signature === signature);
+}
+
+// The regressed blockers that only the host's load explains: time budgets
+// (TIME_CHECKS) of an import that did no more work than the one before it. The
+// candidate's own finding (`own`) is never one: its time is what it has to improve.
+const loadOnly = (before, after, regressed, own) => (didNoMoreWork(before.performance?.import, after.performance?.import)
+  ? regressed.filter(({ signature }) => signature !== own && TIME_CHECKS.includes(findingFor(after, signature)?.check)) : []);
+// compareImports as acceptance judges it: those are listed under `load`, not as
+// regressions or warnings. A pass's own progress still counts them.
+function compareCandidate(before, after, signature, cells) {
+  const result = compareImports(before, after, signature, cells);
+  const load = loadOnly(before, after, result.blockers.regressed, signature);
+  const rest = (list) => list.filter((f) => !load.includes(f));
+  return { ...result, load, warnings: rest(result.warnings), blockers: { ...result.blockers, regressed: rest(result.blockers.regressed) } };
 }
 
 // Checks that open the selected routes: what they report without a route (an
@@ -127,7 +143,7 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
 
 export function acceptanceConfirmation(before, after, signature, scope, repro = null) {
   const base = scopedEvaluation(before, scope.cells);
-  const result = compareImports(base, after, signature, scope.finding_cells);
+  const result = compareCandidate(base, after, signature, scope.finding_cells);
   const shared = baseGaps(before, signature, scope);
   const blockers = result.blockers.regressed.flatMap((flag) => {
     const finding = findingFor(after, flag.signature);
@@ -197,7 +213,9 @@ const countsBySelection = (states, flag) => Boolean(flag.signature) && ROUTE_PRO
 // The first trunk measurement (`trunk: 'first'`) has to clear a flag on its
 // own, so there drift counts as a gap, a recovered gap must show no regression
 // in its measurement, and a count that depends on the selected routes stays open.
-function judgeAgainst(trunk, state, candidate) {
+// The trunk retry can be another import, with its own instruction count: what only
+// load explains there is `load`, except the candidate's own finding (`own`).
+function judgeAgainst(trunk, state, candidate, own = null) {
   const compared = compareImports(state, candidate);
   const first = trunk === 'first';
   return (flag) => {
@@ -205,12 +223,14 @@ function judgeAgainst(trunk, state, candidate) {
       const paired = visualPair(state, candidate, flag.cell), key = keyOf(flag.cell);
       const measuredGap = flag.own_gap && !paired.before?.verified && paired.after?.verified && !driftedIn(state, flag.cell) && !driftedIn(candidate, flag.cell);
       const outcome = measuredGap ? 'noise' : visualGap(paired) || compared.visual_unmeasured.includes(key) ? 'unmeasured' : compared.visual_regressions.includes(key) ? 'regressed' : 'noise';
-      return { trunk, outcome, paired, observed: [] };
+      return { trunk, outcome, paired, observed: [], load: [] };
     }
     const paired = { before: flagEvidence(state, flag), after: flagEvidence(candidate, flag) };
     const signatures = flag.signature ? [flag.signature]
       : first ? candidate.findings.filter((f) => f.measured !== false && measurementOf(f) === flag.measurement).map((f) => f.signature) : [];
-    const observed = signatures.flatMap((signature) => findingDelta(state, candidate, signature, flag.cells) ?? []);
+    const grown = signatures.flatMap((signature) => findingDelta(state, candidate, signature, flag.cells) ?? []);
+    const load = first ? [] : loadOnly(state, candidate, grown, own);
+    const observed = grown.filter((f) => !load.includes(f));
     if (first && !observed.length && countsBySelection([state, candidate], flag)) {
       const { cells, measurement, ...seen } = flag;
       observed.push(seen);
@@ -218,7 +238,7 @@ function judgeAgainst(trunk, state, candidate) {
     const unmeasured = incomplete(paired.before) || incomplete(paired.after)
       || ((flag.signature || first) && (parityUnverified(state, flag) || parityUnverified(candidate, flag)))
       || (first && flag.measurement === 'visual_parity' && flag.cells.some((cell) => driftedIn(state, cell) || driftedIn(candidate, cell)));
-    return { trunk, outcome: unmeasured ? 'unmeasured' : observed.length ? 'regressed' : 'noise', paired, observed };
+    return { trunk, outcome: unmeasured ? 'unmeasured' : observed.length ? 'regressed' : 'noise', paired, observed, load };
   };
 }
 
@@ -244,13 +264,14 @@ export function trunkConfirmation(before, scope, flags, candidate) {
 // Decides every flag from the candidate retry (`pair.after`) and the trunk
 // measurement it needs: the first where that clears it, else the retry
 // (`pair.before`). Without a trunk retry a remaining regression is unconfirmed.
-function confirm(result, firstBase, firstAfter, pair) {
-  const noise = [], unmeasured = [], regressed = [], warnings = [], visualRegressions = [], visualUnmeasured = [], unconfirmed = { blockers: [], visual: [] };
+function confirm(result, firstBase, firstAfter, pair, own) {
+  const load = [...result.load], noise = [], unmeasured = [], regressed = [], warnings = [], visualRegressions = [], visualUnmeasured = [], unconfirmed = { blockers: [], visual: [] };
   const judgeFirst = judgeAgainst('first', firstBase, pair.after);
-  const judgeRetry = pair.before && judgeAgainst('retry', pair.before, pair.after);
+  const judgeRetry = pair.before && judgeAgainst('retry', pair.before, pair.after, own);
   for (const flag of flagsOf(pair)) {
     const initial = judgeFirst(flag);
-    const { trunk, outcome, paired, observed } = initial.outcome === 'noise' || !judgeRetry ? initial : judgeRetry(flag);
+    const { trunk, outcome, paired, observed, load: loaded } = initial.outcome === 'noise' || !judgeRetry ? initial : judgeRetry(flag);
+    load.push(...loaded);
     const { signature, cells, measurement, ...seen } = flag;
     const entry = flag.cell ? { ...flag, trunk, paired }
       : signature ? { kind: 'blocker', signature, measurement, cells, first: seen, trunk, paired }
@@ -266,15 +287,15 @@ function confirm(result, firstBase, firstAfter, pair) {
       warnings.push(...observed.filter((f) => result.warnings.some((w) => w.signature === signature) && f.before > 0 && f.delta === 0 && f.excess));
     }
   }
-  return { noise, unconfirmed, confirmation_unmeasured: unmeasured, confirmed: { ...result, blockers: { ...result.blockers, regressed }, warnings, visual_regressions: visualRegressions, visual_unmeasured: visualUnmeasured } };
+  return { noise, unconfirmed, confirmation_unmeasured: unmeasured, confirmed: { ...result, load, blockers: { ...result.blockers, regressed }, warnings, visual_regressions: visualRegressions, visual_unmeasured: visualUnmeasured } };
 }
 
 // `pair`: the confirmation's flags with the candidate retry (`after`) and the
 // trunk retry (`before`, null when trunkConfirmation needed none).
 export function acceptanceVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, pair = null) {
   const base = scopedEvaluation(before, scope.cells);
-  const first = compareImports(base, measured, signature, scope.finding_cells);
-  const confirmation = pair && confirm(first, base, measured, pair);
+  const first = compareCandidate(base, measured, signature, scope.finding_cells);
+  const confirmation = pair && confirm(first, base, measured, pair, signature);
   const shared = baseGaps(before, signature, scope);
   const onBase = (gap, o) => shared.measurement(measurementOf(gap), asCell(o));
   const allGaps = unmeasuredFindings(measured.findings);
@@ -343,7 +364,7 @@ export function stoppedVerdict(before, measured, inherited, signature, scope, re
     own_unmeasured: !measured || viewGone || gapsIn(state, scope.finding_cells, measurement).length > 0
       || scope.finding_cells.some((cell) => derivedPage(before, routeOf(cell)) && !readsRoute(state, routeOf(cell), measurement)),
     own_site: { ...siteOwn, delta: measured ? siteOwn.after - siteOwn.before : null },
-    blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
+    blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, load: [], warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
     unconfirmed: { blockers: [], visual: [] }, unmeasured_on_base: [], noise: [], confirmation_unmeasured: [],
     acceptance_scope: { ...scope, measured_cells: state.visual.filter((cell) => cell.verified).length } };
 }
@@ -444,7 +465,8 @@ function risenCells({ before, after }, signature, cells) {
 // The gate log's account of what got worse: one line per regressed blocker and
 // per regressed view that the verdict (`result`) lists, read from the two states
 // that decided it: the retries of the confirmation (`pair`, its flags) where
-// they ran, else the first measurements. `sides` is as in unmeasuredLines.
+// they ran, else the first measurements. `sides` is as in unmeasuredLines. A time
+// budget let through as load is named too, with both instruction counts.
 export function regressionLines(sides, result, pair = null) {
   const sideOf = (...names) => names.map((name) => sides.find(({ side }) => side === name)).find(Boolean);
   const compared = (trunk, candidate) => trunk && candidate && { before: trunk.side === 'trunk' ? scopedEvaluation(trunk.state, trunk.cells) : trunk.state, after: candidate.state, names: `${trunk.side},${candidate.side}` };
@@ -464,6 +486,7 @@ export function regressionLines(sides, result, pair = null) {
     const found = uniqueCells((finding?.occurrences ?? []).filter((o) => !cells || inScope(cells, o)).map(asCell));
     const { signature, before, after, excess: past } = entry;
     return `status=${status} compared=${states.names} signature=${signature} check=${finding?.check} subject=${JSON.stringify(clip(finding?.subject, WORSE_TEXT))} count=${before}->${after}${before === after && past ? ` excess=${past.before}->${past.after}` : ''}${
+      status === 'load' ? ` instructions=${[states.before, states.after].map((state) => state.performance.import.instructions).join('->')}` : ''}${
       listed('cells', risenCells(states, signature, found).map((cell) => `${routeOf(cell) ?? '*'}@${cell.width ?? '*'}`))}`;
   };
   const viewLines = (key, status) => {
@@ -480,7 +503,7 @@ export function regressionLines(sides, result, pair = null) {
   const { regressed } = result.blockers;
   return [
     ...bounded('blocker', [...regressed.filter((entry) => !warned(entry)).map((entry) => blockerLine(entry, 'regressed')),
-      ...result.unconfirmed.blockers.map((entry) => blockerLine(entry, 'unconfirmed')), ...regressed.filter(warned).map((entry) => blockerLine(entry, 'warning'))]),
+      ...result.unconfirmed.blockers.map((entry) => blockerLine(entry, 'unconfirmed')), ...regressed.filter(warned).map((entry) => blockerLine(entry, 'warning')), ...result.load.map((entry) => blockerLine(entry, 'load'))]),
     ...bounded('visual', [...result.visual_regressions.flatMap((key) => viewLines(key, 'regressed')), ...result.unconfirmed.visual.flatMap((key) => viewLines(key, 'unconfirmed'))]),
   ];
 }

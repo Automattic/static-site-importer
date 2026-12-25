@@ -130,6 +130,16 @@ export const INSTRUCTIONS_CELL = 'import_instructions_per_page';
 // differed by at most 1.7% in instructions, a one-off cost some runs have).
 // Wall and CPU time depend on the machine's load: reported, not gated.
 export const METRIC_NOISE = { page_bytes_max_route: 0.02, page_requests_max_route: 0, [INSTRUCTIONS_CELL]: 0.02 };
+const worsened = (key, before, after) => after > before * (1 + METRIC_NOISE[key]);
+// Whether a baseline's instruction count was made by `php`, the build a replay
+// just counted with: another build runs other instructions for the same code.
+// A replay that counted nothing names no build and matches any baseline.
+export const phpMatches = (expected, php) => !php || expected?.metrics?.import?.php === php;
+// Whether two imports' instruction counts (performance.mjs siteImportTime) show
+// that the later one did no more work: both counted, with one PHP build, and the
+// later within the noise floor. Whatever time it took longer is the host's load.
+export const didNoMoreWork = (before, after) => Boolean(before?.instructions > 0 && after?.instructions > 0 && after.php
+  && phpMatches({ metrics: { import: before } }, after.php) && !worsened(INSTRUCTIONS_CELL, before.instructions, after.instructions));
 // Why each given side ({ baseline?, head? }) has no import speed to compare.
 export function metricUnmeasured(sides) {
   return Object.entries(sides).filter(([, metrics]) => !(metrics?.import?.instructions_per_page > 0))
@@ -138,7 +148,7 @@ export function metricUnmeasured(sides) {
 // The gated metrics a head worsened beyond their noise floor, as regression
 // keys a replay lists beside its regressed cells (corpus-check.mjs rechecks both).
 export function metricRegressions(before, after) {
-  return METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && get(after) > get(before) * (1 + METRIC_NOISE[key])).map(([key]) => key);
+  return METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && worsened(key, get(before), get(after))).map(([key]) => key);
 }
 export function metricChanges(sites) {
   const out = [];

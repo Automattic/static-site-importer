@@ -338,6 +338,10 @@ export function overBudgetSteps(list, limit) {
   });
 }
 
+// The checks below whose measure is time, which the host's load stretches
+// (page_compile's CPU time too). Peak memory and page weight are not.
+export const TIME_CHECKS = ['import_wall', 'page_compile', 'compose_step', 'materialize_step'];
+
 // The hosted importer's budgets for one imported site, as findings
 // checkImport reports: the whole import's wall time (import_wall), the
 // heaviest page compile (page_compile, CPU time when recorded), the run's peak memory (peak_memory)

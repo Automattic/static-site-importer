@@ -710,6 +710,43 @@ test('the gate log says what got worse, from the comparison that decided the ver
   assert.ok(line.length < 1300 && /classes_left_out=3 new_failures=9 first=/.test(line), line);
 });
 
+test('a time budget the candidate crossed without doing more work is load, not a regression', () => {
+  const scope = { cells: [{ route: '/', width: 1440 }], finding_cells: [{ route: '/', width: 1440 }] };
+  const own = { signature: 'own', check: 'non_core_block', subject: 'core/html', severity: 'blocker', occurrences: [{ route: '/', width: 1440 }] };
+  const budget = (check, value) => ({ signature: 'budget', check, subject: check, severity: 'blocker', occurrences: [{ route: null, width: null, evidence: { measure: { value, limit: 300 } } }] });
+  const counted = (instructions, php = '8.4.1 sha256:a') => ({ instructions, php });
+  const state = (time, ...findings) => ({ ...evaluation([cell('/', 1440)], { routes: ['/'], performance: { import: time } }), findings });
+  const line = (status, sides, change, check = 'compose_step') => `import-loop-gate worse kind=blocker status=${status} compared=${sides} signature=budget check=${check} subject="${check}" ${change}`;
+  const first = 'trunk,candidate', retried = 'trunk_retry,candidate_retry';
+  const refused = { pass: false, log: [line('regressed', retried, 'count=0->1 cells=*@*')] };
+  const allowed = (count, check) => ({ pass: true, retry: false, log: [line('load', first, `count=0->1 instructions=1000->${count} cells=*@*`, check)] });
+  for (const { label, check = 'compose_step', was = [], base = counted(1000), time, trunk = base, signature = 'own', repro = null, pass, retry = true, log } of [
+    { label: 'equal instructions', time: counted(1000), ...allowed(1000) },
+    { label: 'more instructions, within the noise floor', time: counted(1020), ...allowed(1020) },
+    ...['import_wall', 'page_compile', 'materialize_step'].map((check) => ({ label: check, check, time: counted(1000), ...allowed(1000, check) })),
+    { label: 'further past a budget the base exceeds too', was: [budget('compose_step', 310)], time: counted(1000), pass: true, retry: false, log: [line('load', first, 'count=1->1 excess=10->120 instructions=1000->1000 cells=*@*')] },
+    { label: 'instructions above the noise floor', time: counted(1021), ...refused },
+    { label: 'no count on the candidate', time: { instructions_unmeasured: 'no perf' }, ...refused },
+    { label: 'no count on the base', base: {}, time: counted(1000), ...refused },
+    { label: 'another PHP build', time: counted(1000, '8.4.2 sha256:b'), ...refused },
+    { label: 'counts that name no PHP build', base: { instructions: 1000 }, time: { instructions: 1000 }, ...refused },
+    { label: 'memory, which is not time', check: 'peak_memory', time: counted(1000), pass: false, log: [line('regressed', retried, 'count=0->1 cells=*@*', 'peak_memory')] },
+    { label: 'the candidate\'s own finding', signature: 'budget', repro: { before: 0, after: 1 }, time: counted(1000), ...refused },
+    { label: 'a trunk imported again with a comparable count', base: counted(1000, 'other'), trunk: counted(1000), time: counted(1000), pass: true, log: [line('load', retried, 'count=0->1 instructions=1000->1000 cells=*@*')] },
+  ]) {
+    const before = state(base, own, ...was), after = state(time, budget(check, 420));
+    const flags = acceptanceConfirmation(before, after, signature, scope, repro);
+    assert.equal(flags.cells.length > 0, retry, `${label}: needs a retry`);
+    const pair = retry ? { ...flags, before: state(trunk, own, ...was), after } : null;
+    const verdict = acceptanceVerdict(before, after, after, signature, scope, repro, before, pair);
+    const sides = [...(pair ? [{ side: 'candidate_retry', state: pair.after, cells: flags.cells }, { side: 'trunk_retry', state: pair.before, cells: flags.cells }] : []),
+      { side: 'candidate', state: after, cells: scope.cells }, { side: 'trunk', state: before, cells: scope.cells }];
+    assert.deepEqual([verdict.pass, regressionLines(sides, verdict, pair)], [pass, log], label);
+    // The pass's progress still counts it.
+    assert.equal(compareImports(before, after).blockers.regressed.length, 1, label);
+  }
+});
+
 test('a gap the base has too does not fail a fix to another check or cell', () => {
   const gapAt = (check, measurement, occurrences) => ({ signature: `${check}-gap`, check, measurement, measured: false, severity: 'blocker', occurrences });
   const cellGap = gapAt('editor_saved_image', 'editor', [{ route: '/wp-contact/', source_route: '/contact/', width: 1440 }]);
