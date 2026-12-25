@@ -58,6 +58,13 @@ final class Static_Site_Importer_Form_Plan_State {
 	public array $control_frames = array();
 	/** @var array<int,array<int,string>> Presentation roles per control index whose text colour the provider block saves natively, so the overlay no longer states it. */
 	public array $native_text_colors = array();
+
+	/**
+	 * Source country trigger icons, by the generated prefix hook of their phone field.
+	 *
+	 * @var array<string,array{trigger:int,icon:array<string,string>}>
+	 */
+	public array $phone_country_icons = array();
 	/** @var array<string,string|bool> Provider form attributes of a multi-step form; empty when the form has one page. */
 	public array $step_form_attributes = array();
 	/** @var array<int,array<string,string>> Declared step facts the provider form does not carry. */
