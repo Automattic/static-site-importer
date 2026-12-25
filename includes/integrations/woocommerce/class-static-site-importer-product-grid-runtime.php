@@ -48,6 +48,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Class scoping the imported card image link. */
 	public const CARD_CLASS = 'ssi-item-template-card';
 
+	/** Block attributes an owner's design edit changes; none of them holds product data. */
+	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
+
 	/** Register the shared runtime hooks once. */
 	public static function register(): void {
 		// Every copy (the importer's own, each generated companion's renamed one)
@@ -571,10 +574,15 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( 'field' === $role ) {
 			$markup = $slot['values'][ (string) $product->get_id() ] ?? null;
 			if ( ! is_string( $markup ) ) {
-				return empty( $slot['optional'] ) ? self::render_uncaptured( $content, $slot['template'] ?? array(), $product ) : '';
+				return empty( $slot['optional'] ) ? self::render_live( $content, $slot['template'] ?? array(), $product ) : '';
 			}
-			$blocks = array_values( array_filter( parse_blocks( $markup ), static fn( array $item ): bool => is_string( $item['blockName'] ?? null ) ) );
-			return 1 === count( $blocks ) ? render_block( $blocks[0] ) : '';
+			$captured = self::single_block( $markup );
+			if ( null === $captured ) {
+				return '';
+			}
+			// The template product's own value is the slot as imported.
+			$source = self::single_block( (string) ( $slot['values'][ (string) ( $slot['template']['product_id'] ?? '' ) ] ?? '' ) );
+			return render_block( null === $source ? $captured : self::with_design_edits( $captured, $source, $block ) );
 		}
 		if ( 'description' === $role ) {
 			$text = trim( wp_strip_all_tags( '' !== $product->get_short_description() ? $product->get_short_description() : $product->get_description() ) );
@@ -601,6 +609,117 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $content;
+	}
+
+	/**
+	 * Parse exactly one block.
+	 *
+	 * @param string $markup Serialized block.
+	 * @return array<string,mixed>|null Parsed block.
+	 */
+	private static function single_block( string $markup ): ?array {
+		$blocks = array_values( array_filter( parse_blocks( $markup ), static fn( array $item ): bool => is_string( $item['blockName'] ?? null ) ) );
+		return 1 === count( $blocks ) ? $blocks[0] : null;
+	}
+
+	/**
+	 * Repeat on one product's captured block what the owner changed in the
+	 * template's design since import. The captured block keeps its content and
+	 * its own classes and styles; without an edit it is returned as captured.
+	 *
+	 * @param array<string,mixed> $captured Product's captured block.
+	 * @param array<string,mixed> $source   Template block as imported.
+	 * @param array<string,mixed> $edited   Template block as saved now.
+	 * @return array<string,mixed> Block to render.
+	 */
+	private static function with_design_edits( array $captured, array $source, array $edited ): array {
+		if ( ( $edited['blockName'] ?? null ) !== $source['blockName'] || $captured['blockName'] !== $source['blockName'] ) {
+			return $captured;
+		}
+		$design            = array_flip( self::DESIGN_ATTRIBUTES );
+		$captured['attrs'] = self::with_changes( $captured['attrs'], array_intersect_key( $source['attrs'], $design ), array_intersect_key( $edited['attrs'] ?? array(), $design ) );
+		// The first chunk holds the block's own elements, before any inner block.
+		if ( is_string( $captured['innerContent'][0] ?? null ) && is_string( $source['innerContent'][0] ?? null ) && is_string( $edited['innerContent'][0] ?? null ) ) {
+			$tags   = new WP_HTML_Tag_Processor( $captured['innerContent'][0] );
+			$before = new WP_HTML_Tag_Processor( $source['innerContent'][0] );
+			$after  = new WP_HTML_Tag_Processor( $edited['innerContent'][0] );
+			while ( $tags->next_tag() && $before->next_tag() && $after->next_tag() && $tags->get_tag() === $before->get_tag() && $after->get_tag() === $before->get_tag() ) {
+				foreach ( array( 'class', 'style' ) as $name ) {
+					$own     = self::attribute_parts( $name, $tags->get_attribute( $name ) );
+					$changed = self::with_changes( $own, self::attribute_parts( $name, $before->get_attribute( $name ) ), self::attribute_parts( $name, $after->get_attribute( $name ) ) );
+					if ( $changed === $own ) {
+						continue;
+					}
+					if ( array() === $changed ) {
+						$tags->remove_attribute( $name );
+					} else {
+						$tags->set_attribute( $name, implode( 'class' === $name ? ' ' : ';', $changed ) );
+					}
+				}
+			}
+			$captured['innerContent'][0] = $tags->get_updated_html();
+			$captured['innerHTML']       = implode( '', array_filter( $captured['innerContent'], 'is_string' ) );
+		}
+		$count = count( $source['innerBlocks'] );
+		if ( count( $captured['innerBlocks'] ) === $count && count( $edited['innerBlocks'] ?? array() ) === $count ) {
+			foreach ( $source['innerBlocks'] as $index => $inner ) {
+				$captured['innerBlocks'][ $index ] = self::with_design_edits( $captured['innerBlocks'][ $index ], $inner, $edited['innerBlocks'][ $index ] );
+			}
+		}
+		return $captured;
+	}
+
+	/**
+	 * Apply to `$own` the keys that differ between `$before` and `$after`.
+	 *
+	 * @param array<array-key,mixed> $own    Values to change.
+	 * @param array<array-key,mixed> $before Values as imported.
+	 * @param array<array-key,mixed> $after  Values as saved now.
+	 * @return array<array-key,mixed> Changed values.
+	 */
+	private static function with_changes( array $own, array $before, array $after ): array {
+		foreach ( array_keys( $before + $after ) as $key ) {
+			$old = $before[ $key ] ?? null;
+			$new = $after[ $key ] ?? null;
+			if ( $old === $new ) {
+				continue;
+			}
+			if ( 'className' === $key ) {
+				$new = implode( ' ', self::with_changes( self::attribute_parts( 'class', $own[ $key ] ?? null ), self::attribute_parts( 'class', $old ), self::attribute_parts( 'class', $new ) ) );
+			} elseif ( is_array( $old ) || is_array( $new ) ) {
+				$new = self::with_changes( is_array( $own[ $key ] ?? null ) ? $own[ $key ] : array(), is_array( $old ) ? $old : array(), is_array( $new ) ? $new : array() );
+			}
+			if ( in_array( $new, array( null, '', array() ), true ) ) {
+				unset( $own[ $key ] );
+			} else {
+				$own[ $key ] = $new;
+			}
+		}
+		return $own;
+	}
+
+	/**
+	 * Split a class list by class, or an inline style by property.
+	 *
+	 * @param string $name  `class` or `style`.
+	 * @param mixed  $value Attribute value.
+	 * @return array<array-key,string> Class => class, or property => declaration.
+	 */
+	private static function attribute_parts( string $name, mixed $value ): array {
+		if ( ! is_string( $value ) ) {
+			return array();
+		}
+		if ( 'class' === $name ) {
+			preg_match_all( '/\S+/', $value, $classes );
+			return array_combine( $classes[0], $classes[0] );
+		}
+		// A semicolon inside quotes or parentheses belongs to the value.
+		preg_match_all( '/([-\w]+)\s*:\s*((?:"[^"]*"|\'[^\']*\'|\([^()"\']*\)|[^;"\'])+)/', $value, $rows, PREG_SET_ORDER );
+		$parts = array();
+		foreach ( $rows as $row ) {
+			$parts[ $row[1] ] = $row[1] . ':' . trim( $row[2] );
+		}
+		return $parts;
 	}
 
 	/** Print the source text's marker on the live block, where the imported stylesheet addresses it. */
@@ -654,13 +773,13 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	}
 
 	/**
-	 * Fill an uncaptured required slot without replacing bytes inside HTML syntax.
+	 * Fill a slot from the live product without replacing bytes inside HTML syntax.
 	 *
-	 * @param string              $content Rendered template slot.
+	 * @param string              $content Template slot markup.
 	 * @param array<string,mixed> $source Recorded template values.
 	 * @param WC_Product          $product Current product.
 	 */
-	private static function render_uncaptured( string $content, array $source, WC_Product $product ): string {
+	public static function render_live( string $content, array $source, WC_Product $product ): string {
 		if ( empty( $source ) ) {
 			// Legacy markers have no source identity to map safely.
 			return $content;
@@ -738,7 +857,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * @param string $price Current product price.
 	 */
 	private static function replace_price_figure( string $text, string $source, string $price ): string {
-		if ( ! is_numeric( $source ) || ! is_numeric( $price ) ) {
+		if ( ! is_numeric( $source ) ) {
 			return $text;
 		}
 		return (string) preg_replace_callback(
@@ -751,6 +870,14 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 						}
 						for ( $places = 0; $places <= 4; ++$places ) {
 							if ( number_format( (float) $source, $places, $decimal, $thousands ) === $figure[0] ) {
+								if ( ! is_numeric( $price ) ) {
+									return '';
+								}
+								// A whole template price does not round another product's cents away.
+								if ( 0 === $places && floor( (float) $price ) !== (float) $price ) {
+									$places  = 2;
+									$decimal = function_exists( 'wc_get_price_decimal_separator' ) ? (string) wc_get_price_decimal_separator() : $decimal;
+								}
 								return number_format( (float) $price, $places, $decimal, $thousands );
 							}
 						}
