@@ -234,6 +234,36 @@ $partial                         = $intake( $invalid );
 $assert( 1 === count( $partial['artifact']['metadata']['runtime_declarations'][0]['payload']['entities'] ) && 1 === $partial['catalog']['declaration']['rejected'], 'An unpriced catalog row is rejected without dropping the others.', $partial['catalog']['declaration'] );
 $assert( 'commerce_catalog_product_skipped' === ( $partial['findings'][0]['code'] ?? '' ) && '$.products[1].regular_price' === $partial['findings'][0]['path'], 'The rejected row is an intake finding.', $partial['findings'] );
 
+// A product page's purchase panel read as a card is not a second product; a card on a listing or with its own page is.
+$record = static fn( string $extractor, string $name, string $url ): array => array(
+	'source_url' => 'https://shop.example' . $url,
+	'name'       => $name,
+	'slug'       => str_replace( ' ', '-', strtolower( $name ) ),
+	'price'      => '5.00',
+	'evidence'   => array( 'extractor' => $extractor ),
+);
+$panels = $artifact;
+
+$panels['files'][3]['content'] = json_encode(
+	array(
+		'schema'        => 'data-liberation/commerce-catalog/v1',
+		'product_count' => 6,
+		'products'      => array(
+			$record( 'cards', 'Delivery details', '/product/cr%C3%A8me/' ),
+			$record( 'json-ld', 'crème', '/product/crème' ),
+			$record( 'cards', 'Linked Soap', '/product/linked-soap' ),
+			$record( 'json-ld', 'Listed Balm', '/shop' ),
+			$record( 'cards', 'Listed Candle', '/shop' ),
+			$record( 'cards', 'Lone Towel', '/product/undeclared' ),
+		),
+	)
+);
+
+$owned          = $intake( $panels );
+$expected_names = array( 'crème', 'Linked Soap', 'Listed Balm', 'Listed Candle', 'Lone Towel' );
+$assert( $expected_names === array_column( $owned['artifact']['metadata']['runtime_declarations'][0]['payload']['entities'], 'name' ), 'A card read from a declared product\'s own page is not seeded.', $owned['artifact']['metadata']['runtime_declarations'] );
+$assert( $expected_names === array_column( $owned['catalog']['products'], 'name' ) && 5 === $owned['catalog']['product_count'] && 'product_page_card' === ( $owned['catalog']['omissions'][0]['reason'] ?? '' ), 'The scorecard compares the same products and the omission is recorded.', $owned['catalog'] );
+
 // A slash in a name splits the product's URL; a listing URL is still never a product route.
 $route = static fn( string $name, string $slug, string $path ): ?string => Static_Site_Importer_Commerce_Catalog::product_rows( array( array( 'name' => $name, 'slug' => $slug, 'source_url' => 'https://shop.example' . $path ) ) )[0]['source_route'] ?? null;
 $assert( '/ribbons/ribbon-5000/roll' === $route( 'Ribbon 5000/Roll', 'ribbon-5000-roll', '/ribbons/ribbon-5000/roll' ), 'A URL split by a slash in the name is the product route.' );
