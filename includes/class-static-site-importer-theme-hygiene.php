@@ -48,6 +48,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'breadcrumb_labels',
 		'button_variations',
 		'choice_groups',
+		'comment_reply_title',
 		'device_stylesheet_fallback',
 		'dialogs',
 		'document_attributes',
