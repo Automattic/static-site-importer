@@ -332,12 +332,66 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	 * three digits ("1.234") is thousands, as catalog prices have two decimals.
 	 */
 	private static function shows_price( string $text, string $price ): bool {
+		return null !== self::price_parts( $text, $price );
+	}
+
+	/**
+	 * The text before, the figure, its digit-group separator and the text after,
+	 * when a text is the product's price.
+	 *
+	 * @return array<int|string,string>|null
+	 */
+	private static function price_parts( string $text, string $price ): ?array {
 		if ( '' === $price || ! preg_match( '/^(?<before>[^\d]*?)(?<figure>' . Static_Site_Importer_Product_Finding_Materializer::PRICE_FIGURE . ')(?<after>[^\d]*)$/u', $text, $match ) || (float) Static_Site_Importer_Product_Finding_Materializer::normalize_product_price( $match['figure'] ) !== (float) $price ) {
-			return false;
+			return null;
 		}
 		$currency = '(?:\p{Sc}|\b[A-Z]{3}\b)';
 		$marked   = preg_match( '/' . $currency . '\s*$/u', $match['before'] ) || preg_match( '/^\s*' . $currency . '/u', $match['after'] );
-		return preg_match_all( '/\p{L}+/u', $match['before'] . ' ' . $match['after'] ) <= ( $marked ? 6 : 2 );
+		return preg_match_all( '/\p{L}+/u', $match['before'] . ' ' . $match['after'] ) <= ( $marked ? 6 : 2 ) ? $match : null;
+	}
+
+	/**
+	 * How a page writes the product's price in the store's currency.
+	 *
+	 * `decimal` and `thousands` are '' where the figure shows none.
+	 *
+	 * @param string $markup   Source page markup.
+	 * @param array  $product  Product row.
+	 * @param string $currency Currency code.
+	 * @param string $symbol   Currency symbol.
+	 * @return array<int,array{position:string,decimal:string,thousands:string}>
+	 */
+	public static function price_formats( string $markup, array $product, string $currency, string $symbol ): array {
+		$formats = array();
+		$mark    = '(?:' . implode( '|', array_map( static fn( string $text ): string => preg_quote( $text, '/' ), array_filter( array( $symbol, $currency ) ) ) ) . ')';
+		$walk    = static function ( array $nodes ) use ( &$walk, &$formats, $product, $mark ): void {
+			foreach ( $nodes as $node ) {
+				$walk( $node['innerBlocks'] ?? array() );
+				if ( ! in_array( $node['blockName'], array( 'core/paragraph', 'core/heading' ), true ) ) {
+					continue;
+				}
+				foreach ( array( 'regular_price', 'sale_price' ) as $key ) {
+					$parts = self::price_parts( self::text( (string) $node['innerHTML'] ), (string) ( $product[ $key ] ?? '' ) );
+					if ( null === $parts ) {
+						continue;
+					}
+					if ( preg_match( '/' . $mark . '(\s*)$/u', $parts['before'], $space ) ) {
+						$position = 'left';
+					} elseif ( preg_match( '/^(\s*)' . $mark . '/u', $parts['after'], $space ) ) {
+						$position = 'right';
+					} else {
+						continue;
+					}
+					$formats[] = array(
+						'position'  => $position . ( '' === $space[1] ? '' : '_space' ),
+						'decimal'   => preg_match( '/([.,])\d{1,2}$/', $parts['figure'], $tail ) ? $tail[1] : '',
+						'thousands' => (string) preg_replace( '/\s/u', ' ', $parts['sep'] ),
+					);
+				}
+			}
+		};
+		$walk( parse_blocks( $markup ) );
+		return $formats;
 	}
 
 	/** The text of a paragraph that holds nothing but unformatted text, or ''. */

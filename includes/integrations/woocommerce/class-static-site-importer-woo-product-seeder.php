@@ -317,6 +317,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		);
 
 		$currencies              = array();
+		$price_formats           = array();
 		self::$category_term_ids = array();
 		$counting                = self::defer_term_counting();
 		try {
@@ -373,7 +374,12 @@ class Static_Site_Importer_Woo_Product_Seeder {
 
 				$status = $row['status'] ?? 'error';
 				if ( in_array( $status, array( 'created', 'updated' ), true ) && isset( $product['currency'] ) ) {
-					$currencies[] = self::string_value( $product, 'currency' );
+					$currency     = self::string_value( $product, 'currency' );
+					$currencies[] = $currency;
+					if ( is_array( $document ) && function_exists( 'get_woocommerce_currency_symbol' ) ) {
+						$symbol        = html_entity_decode( get_woocommerce_currency_symbol( $currency ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+						$price_formats = array_merge( $price_formats, Static_Site_Importer_Product_Field_Blocks::price_formats( $document['post_content'], $product, $currency, $symbol ) );
+					}
 				}
 				if ( isset( $report['counts'][ $status ] ) ) {
 					++$report['counts'][ $status ];
@@ -388,6 +394,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( $report['counts']['created'] + $report['counts']['updated'] > 0 ) {
 			$report['store_visibility'] = self::publish_fresh_store();
 			$report['store_currency']   = self::seed_store_currency( $currencies );
+			$report['price_format']     = self::seed_price_format( $price_formats, $report['store_currency'], $report['counts']['created'] );
 			$report['store_address']    = self::seed_store_address( is_array( $args['store_address'] ?? null ) ? $args['store_address'] : array() );
 		}
 
@@ -414,6 +421,72 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		return array(
 			'status'   => 'set',
 			'currency' => $currency,
+		);
+	}
+
+	/**
+	 * Adopt how the source writes prices (currency position and separators)
+	 * when its product pages agree and the store is new: it holds only products
+	 * this import created, took the source's currency, and still has every
+	 * WooCommerce default. The number of decimals stays at WooCommerce's two,
+	 * so an amount such as 7.50 is never rounded; whole amounts drop their
+	 * zeros per product.
+	 *
+	 * @param array<int,array{position:string,decimal:string,thousands:string}> $formats        Formats read from the source.
+	 * @param array                                                             $store_currency Currency report.
+	 * @param int                                                               $created        Products this import created.
+	 */
+	private static function seed_price_format( array $formats, array $store_currency, int $created ): array {
+		if ( ! $formats ) {
+			return self::setting_kept( 'no_price_format' );
+		}
+		if ( 'set' !== $store_currency['status'] ) {
+			return self::setting_kept( 'store_currency_kept' );
+		}
+		$seen = static fn( string $key ): array => array_values( array_unique( array_filter( array_column( $formats, $key ) ) ) );
+		foreach ( array( 'position', 'decimal', 'thousands' ) as $key ) {
+			if ( 1 < count( $seen( $key ) ) ) {
+				return self::setting_kept( 'conflicting_price_formats' );
+			}
+		}
+		$decimal   = $seen( 'decimal' )[0] ?? '';
+		$thousands = $seen( 'thousands' )[0] ?? '';
+		if ( '' !== $decimal && $decimal === $thousands ) {
+			return self::setting_kept( 'conflicting_price_formats' );
+		}
+		// One separator the source never shows is the other one of the pair.
+		if ( '' === $decimal ) {
+			$decimal = '.' === $thousands ? ',' : '.';
+		}
+		if ( '' === $thousands ) {
+			$thousands = ',' === $decimal ? '.' : ',';
+		}
+		$defaults = array(
+			'woocommerce_currency_pos'       => 'left',
+			'woocommerce_price_thousand_sep' => ',',
+			'woocommerce_price_decimal_sep'  => '.',
+			'woocommerce_price_num_decimals' => '2',
+		);
+		foreach ( $defaults as $name => $value ) {
+			if ( (string) get_option( $name, $value ) !== $value ) {
+				return self::setting_kept( 'configured_price_format' );
+			}
+		}
+		if ( array_sum( array_map( 'intval', (array) wp_count_posts( 'product' ) ) ) > $created ) {
+			return self::setting_kept( 'existing_products' );
+		}
+		$options = array(
+			'woocommerce_currency_pos'       => $seen( 'position' )[0],
+			'woocommerce_price_thousand_sep' => $thousands,
+			'woocommerce_price_decimal_sep'  => $decimal,
+		);
+		foreach ( $options as $name => $value ) {
+			update_option( $name, $value );
+		}
+		return array(
+			'status'   => 'set',
+			'options'  => $options,
+			'previous' => array_intersect_key( $defaults, $options ),
 		);
 	}
 
@@ -543,9 +616,11 @@ class Static_Site_Importer_Woo_Product_Seeder {
 		if ( 'published' === ( $report['store_visibility']['status'] ?? '' ) ) {
 			delete_option( self::COMING_SOON_OPTION );
 		}
-		if ( 'set' === ( $report['store_address']['status'] ?? '' ) ) {
-			foreach ( $report['store_address']['previous'] ?? array() as $name => $value ) {
-				update_option( (string) $name, $value );
+		foreach ( array( 'store_address', 'price_format' ) as $setting ) {
+			if ( 'set' === ( $report[ $setting ]['status'] ?? '' ) ) {
+				foreach ( $report[ $setting ]['previous'] ?? array() as $name => $value ) {
+					update_option( (string) $name, $value );
+				}
 			}
 		}
 		$term_failures       = array_merge( self::cleanup_terms( $report['rollback']['created_terms'] ?? array() ), self::cleanup_product_attributes( $report['rollback']['created_product_attributes'] ?? array() ) );
