@@ -51,7 +51,6 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'device_stylesheet_fallback',
 		'dialogs',
 		'document_attributes',
-		'edited_root_text',
 		'editor_interaction',
 		'editor_resting_state',
 		'editor_stylesheets',
