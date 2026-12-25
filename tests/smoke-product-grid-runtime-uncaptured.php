@@ -25,6 +25,14 @@ ssi_test_require_core_block_parser( dirname( $wp_includes ) );
 require_once __DIR__ . '/fixtures/core-charset.php';
 /** Core diagnostic stub. */
 function _doing_it_wrong(): void {}
+/** Core filter callback. */
+function __return_true(): bool {
+	return true;
+}
+/** The shop's imported products. */
+function get_posts( array $args ): array {
+	return '_static_site_importer_source_route' === $args['meta_key'] ? $GLOBALS['ssi_test_imported_products'] : array();
+}
 /** Core charset stub. */
 function is_utf8_charset(): bool {
 	return true;
@@ -440,4 +448,18 @@ if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
 }
+
+// Zoom would cover the product photo and take its click from the larger view.
+// A shop with no imported product keeps WooCommerce's own setting.
+Static_Site_Importer_Product_Grid_Runtime::register();
+// WooCommerce's gallery block does this when it renders.
+add_filter( 'woocommerce_single_product_zoom_enabled', '__return_true' );
+foreach ( array( array( array( 7 ), false ), array( array(), true ) ) as list( $imported, $zoom ) ) {
+	$GLOBALS['ssi_test_imported_products'] = $imported;
+	if ( apply_filters( 'woocommerce_single_product_zoom_enabled', true ) !== $zoom ) {
+		fwrite( STDERR, 'FAIL: hover zoom with imported products ' . wp_json_encode( $imported ) . ".\n" );
+		exit( 1 );
+	}
+}
+
 echo "OK: product grid runtime uncaptured smoke passed.\n";
