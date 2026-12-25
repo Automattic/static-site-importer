@@ -261,6 +261,7 @@
           "tests/smoke-form-visible-copy.php",
           "tests/smoke-form-sibling-caption.php",
           "tests/smoke-form-decorated-control-frame.php",
+          "tests/smoke-form-linked-choice-select.php",
           "tests/smoke-form-listbox-control-frame.php",
           "tests/smoke-form-phone-country-frame.php",
           "tests/smoke-form-phone-country-icon.php",
