@@ -262,6 +262,7 @@
           "tests/smoke-form-decorated-control-frame.php",
           "tests/smoke-form-listbox-control-frame.php",
           "tests/smoke-form-phone-country-frame.php",
+          "tests/smoke-form-phone-country-icon.php",
           "tests/smoke-form-button-parent.php",
           "tests/smoke-form-placeholder-colors.php",
           "tests/smoke-form-linked-placeholder-colors.php",

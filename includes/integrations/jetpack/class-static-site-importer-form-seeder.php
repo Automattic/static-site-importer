@@ -530,6 +530,19 @@ class Static_Site_Importer_Form_Seeder {
 			$state->scope,
 			$is_steps
 		);
+		foreach ( $state->phone_country_icons as $hook => $source ) {
+			$drawn = Static_Site_Importer_Jetpack_Form_Presentation::with_phone_country_icon( $overlay, $state->scope, $hook, $source['icon'] );
+			if ( null === $drawn ) {
+				$state->control_attribute_losses[] = array(
+					'dimension'     => 'control',
+					'reason_code'   => 'inline_svg_icon_dropped',
+					'attribute'     => 'icon',
+					'control_index' => $source['trigger'],
+				);
+				continue;
+			}
+			$overlay = $drawn;
+		}
 		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_control_frames( $overlay['overlay'], $state->scope, Static_Site_Importer_Form_Readable_Substitution::editor_control_frames( $state->presentation_descriptors, $state->scope, $state->control_frames ) );
 		$receipt            = array();
 		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'operations', array_merge( Static_Site_Importer_Form_Step_Projection::operations( $state ), $overlay['operations'] ) );
@@ -1598,6 +1611,15 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		if ( 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) && 0 < $control_index && Static_Site_Importer_Form_Field_Markup::is_provider_auxiliary_button( $state->controls, $control_index - 1 ) ) {
 			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $control_index - 1 ] );
+			// A field with a default country shows its flag from the start.
+			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index - 1 );
+			$hook = array_values( array_filter( array_column( $control_phone_destinations, 'class' ), static fn( string $class_name ): bool => str_ends_with( $class_name, '-destination-prefix' ) ) );
+			if ( null !== $icon && array() !== $hook ) {
+				$state->phone_country_icons[ $hook[0] ] = array(
+					'trigger' => $control_index - 1,
+					'icon'    => $icon,
+				);
+			}
 		}
 		$state->field_blocks[ $control_index ] = $field_block;
 		$state->mapped_types[]                 = $field_block['name'];

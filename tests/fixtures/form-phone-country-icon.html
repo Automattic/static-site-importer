@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><style>
+.field{display:flex;flex-direction:column;width:300px;font:16px/20px sans-serif}
+.box{display:flex;align-items:center;height:40px;border:1px solid rgb(51,51,51)}
+.prefix{display:flex;padding-left:12px}.prefix button{display:flex;align-items:center;gap:6px;border:0;padding:0;background:transparent}
+.world{width:24px;height:24px;color:rgb(0,71,255)}.open{width:16px;height:16px}
+.box input{flex:1;min-width:0;border:0;padding:8px;font:inherit}
+</style></head><body><main><form action="/quote" method="post">
+<div class="field"><label for="phone">Phone</label><div class="box"><span class="prefix"><button type="button" aria-haspopup="listbox" aria-label="Phone. Select a country code"><svg class="world" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2 2h20v20H2z"/></svg><svg class="open" viewBox="0 0 16 16" fill="none" stroke="currentColor"><path d="M2 5l6 6 6-6"/></svg></button></span><input id="phone" name="phone" type="tel"></div></div>
+<button type="submit">Send</button></form></main></body></html>

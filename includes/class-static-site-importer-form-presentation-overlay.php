@@ -1252,8 +1252,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return false;
 		}
 		$body = substr( $css, strlen( $header[0] ) );
-		// The one admitted url() is a choice proxy's inline SVG glyph image.
-		$unglyphed = preg_replace( '/background-image:' . self::GLYPH_IMAGE . '(?=[;}!])/', 'background-image:none', $body ) ?? $body;
+		// The one admitted url() is an inline SVG glyph: a choice proxy's image or a phone trigger icon's mask.
+		$unglyphed = preg_replace( '/(background|mask)-image:' . self::GLYPH_IMAGE . '(?=[;}!])/', '$1-image:none', $body ) ?? $body;
 		if ( ! str_ends_with( $body, "\n" ) || str_contains( $unglyphed, 'url(' ) || str_contains( $body, '@import' ) ) {
 			return false;
 		}
@@ -1326,6 +1326,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		// select hook. Do not admit arbitrary declarations on provider icons.
 		if ( isset( $grammar['dropdown_reset'] ) && preg_match( $grammar['dropdown_reset'], $rule ) ) {
 			return true;
+		}
+		if ( isset( $grammar['phone_country_icon'] ) && preg_match( $grammar['phone_country_icon'], $rule, $icon ) ) {
+			return ! isset( $icon['image'] ) || ( self::safe_presentation_value( $icon['color'] ) && self::safe_glyph_image( $icon['image'] ) );
 		}
 		$body = self::unwrap_condition( $rule );
 		if ( null !== $body ) {

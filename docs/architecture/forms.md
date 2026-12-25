@@ -149,5 +149,12 @@ replaces it, and a painted box that held only the button and the number input is
 drawn around the provider control, below the caption. A box that also holds the
 caption, other copy or another control keeps its place.
 
+A trigger that draws one single-colour icon and then its arrow, with no caption,
+has no country selected. The front-end overlay draws that icon where Jetpack
+paints the flag, at the source size and colour, and gives Jetpack's arrow the
+space the source arrow held. The rules apply only while Jetpack's dial code is
+empty, so a chosen country's flag shows alone. A lone drawing (icon or arrow) or
+a multi-colour one (possibly a flag) names no icon, and the field is unchanged.
+
 The generated companion carries this runtime projection, so the imported site
 does not need Static Site Importer to remain installed.
