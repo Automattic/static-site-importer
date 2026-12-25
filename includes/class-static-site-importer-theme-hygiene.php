@@ -81,6 +81,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'post_title_link_class',
 		'responsive_fragments',
 		'runtime_attributes',
+		'comment_reply_title',
 		'script_attributes',
 		'scripts',
 		'scroll_state',
