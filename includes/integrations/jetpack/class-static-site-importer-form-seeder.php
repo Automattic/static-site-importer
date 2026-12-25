@@ -740,15 +740,18 @@ class Static_Site_Importer_Form_Seeder {
 		$controls = self::with_file_type_restrictions( $form, $controls );
 		foreach ( self::intrinsic_width_counts( $form, $controls ) as $index => $count ) {
 			$controls[ $index ]['intrinsic_width_count'] = $count;
-			$form                                        = self::with_control_styles(
+			$widths                                      = self::authored_control_widths( $form, $index );
+			if ( isset( $widths['base'] ) && array() === array_filter( $widths, static fn ( string $width ): bool => ! self::is_definite_length( $width ) ) ) {
+				// Every authored width is definite, so the native width is never used.
+				continue;
+			}
+			$form = self::with_control_styles(
 				$form,
 				$index,
 				// Native width depends on the control's font metrics. Release
-				// Jetpack's inherited size unless the source specified one.
-				static fn ( array $styles ): array => $styles + ( isset( $styles['font'] ) ? array( 'width' => 'auto' ) : array(
-					'width'     => 'auto',
-					'font_size' => 'revert',
-				) )
+				// Jetpack's inherited size unless the source specified one, and
+				// its width unless the source authored one.
+				static fn ( array $styles ): array => $styles + ( isset( $styles['font'] ) ? array() : array( 'font_size' => 'revert' ) ) + array( 'width' => $widths['base'] ?? 'auto' )
 			);
 		}
 		$form               = self::project_submit_style_into_presentation_graph( $form, $controls );
@@ -836,6 +839,10 @@ class Static_Site_Importer_Form_Seeder {
 	 * the diagnostic fallback HTML, the binding contains the complete markup.
 	 * Manifests without a matching binding can still use their fallback HTML.
 	 *
+	 * An authored width does not retire the attributes: under a percentage they
+	 * still set the control's contribution to a shrink-to-fit parent, and under
+	 * a definite width they have no effect.
+	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
 	 * @return array<int,string> Attribute counts keyed by control index.
@@ -845,32 +852,8 @@ class Static_Site_Importer_Form_Seeder {
 		if ( null === $source ) {
 			return array();
 		}
-		$authored = array();
-		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
-			if ( isset( $row['control']['styles']['width'] ) ) {
-				$authored[ $row['index'] ] = true;
-			}
-		}
-		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
-			if ( isset( $node['layout']['width'] ) && preg_match( '/^control-([0-9]+)$/D', $node['id'] ?? '', $match ) ) {
-				$authored[ (int) $match[1] ] = true;
-			}
-		}
-		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
-			if ( 'control' === ( $variant['role'] ?? null ) && isset( $variant['style_patch']['width'] ) ) {
-				$authored[ $variant['index'] ] = true;
-			}
-		}
-		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
-			if ( isset( $variant['layout_patch']['width'] ) && preg_match( '/^control-([0-9]+)$/D', $variant['node'] ?? '', $match ) ) {
-				$authored[ (int) $match[1] ] = true;
-			}
-		}
 		$counts = array();
 		foreach ( $source as $index => $element ) {
-			if ( isset( $authored[ $index ] ) ) {
-				continue;
-			}
 			$control   = $controls[ $index ];
 			$tag       = $element->tagName;
 			$attribute = match ( true ) {
@@ -886,17 +869,59 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * Every width the source authored for one control: its unconditional width
+	 * under `base`, then each conditional one (media query or state).
+	 *
+	 * @param array<string,mixed> $form          Provider form manifest row.
+	 * @param int                 $control_index Control index.
+	 * @return array<int|string,string>
+	 */
+	private static function authored_control_widths( array $form, int $control_index ): array {
+		$node_id = 'control-' . $control_index;
+		$widths  = array();
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
+			if ( ( $row['index'] ?? null ) === $control_index && isset( $row['control']['styles']['width'] ) ) {
+				$widths['base'] = (string) $row['control']['styles']['width'];
+			}
+		}
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( ( $node['id'] ?? null ) === $node_id && isset( $node['layout']['width'] ) ) {
+				$widths['base'] ??= (string) $node['layout']['width'];
+			}
+		}
+		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
+			if ( 'control' === ( $variant['role'] ?? null ) && ( $variant['index'] ?? null ) === $control_index && isset( $variant['style_patch']['width'] ) ) {
+				$widths[] = (string) $variant['style_patch']['width'];
+			}
+		}
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $node_id && isset( $variant['layout_patch']['width'] ) ) {
+				$widths[] = (string) $variant['layout_patch']['width'];
+			}
+		}
+		return $widths;
+	}
+
+	/** Whether a CSS width is a plain length, which neither its container nor its content can change. */
+	private static function is_definite_length( string $width ): bool {
+		return 1 === preg_match( '/^\+?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[a-z]+)?$/iD', trim( $width ) );
+	}
+
+	/**
 	 * Pair the manifest with a single source form, never with a fragment whose
 	 * parsed control count or identity differs from the manifest.
 	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
-	 * @return list<DOMElement>|null
+	 * @return array<int,DOMElement>|null Visible controls keyed by control index.
 	 */
 	private static function intrinsic_width_source_controls( array $form, array $controls ): ?array {
 		if ( ! class_exists( 'DOMDocument' ) || empty( $controls ) ) {
 			return null;
 		}
+		// Hidden inputs have no width, and the plan lists them after the visible
+		// controls wherever the source put them: match the others in order.
+		$visible = array_filter( $controls, static fn ( array $control ): bool => 'input' !== ( $control['tag'] ?? '' ) || 'hidden' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) );
 		foreach ( self::source_form_markup( $form ) as $html ) {
 			if ( ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
 				continue;
@@ -905,16 +930,21 @@ class Static_Site_Importer_Form_Seeder {
 			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 			$xpath  = new DOMXPath( $document );
 			$source = $xpath->query( '//form[count(//form) = 1]//*[self::input or self::textarea or self::button or self::select]' );
-			if ( false === $source || count( $controls ) !== $source->length ) {
+			$source = array_values( array_filter(
+				false === $source ? array() : iterator_to_array( $source, false ),
+				static fn ( $element ): bool => $element instanceof DOMElement && ( 'input' !== $element->tagName || 'hidden' !== strtolower( trim( $element->getAttribute( 'type' ) ) ) )
+			) );
+			if ( count( $visible ) !== count( $source ) ) {
 				continue;
 			}
 			$matched = array();
-			foreach ( $source as $index => $element ) {
-				$control = $controls[ $index ] ?? array();
-				if ( ! $element instanceof DOMElement || ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
+			foreach ( array_keys( $visible ) as $position => $index ) {
+				$control = $visible[ $index ];
+				$element = $source[ $position ];
+				if ( ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
 					continue 2;
 				}
-				$matched[] = $element;
+				$matched[ $index ] = $element;
 			}
 			return $matched;
 		}
