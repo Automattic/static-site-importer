@@ -330,7 +330,7 @@ fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringif
   for (const [route] of pages) if (failed(route)) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route, width: 1440, evidence: 'editor boot' });
   return pages.filter(([route]) => !failed(route)).map(([route]) => ({ route, blocks: [], duplicates: [] }));
 }`,
-    'authoring-parity.mjs': `export async function authoringParity() { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
+    'authoring-parity.mjs': `export async function authoringParity(site, cli, routes = ['/', '/tag/about/', '/post/derived/']) { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'siblings') return [{ cluster: 'page', pass: true, sibling: routes[0], siblings: routes.map((sibling) => ({ sibling })) }]; if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
 export const frontPageOnly = () => ({ pages: 1 });`,
     'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
 export const purchaseFlowFinding = () => null;`,
@@ -379,14 +379,14 @@ const server = http.createServer((request, response) => {
     const findings = write(`eval-${++runs}/findings.json`, pass);
     return toolsGate({ base: repo, candidate: repo, corpus, transformer, findings, signature, capture, wpCli: 'false', unchanged: true });
   };
-  return { full, gate, calls };
+  return { full, gate, calls, write };
 }
 
 // The verdict of an unmeasured target reads its own check only, so the gate
 // runs only that, where the pass could not measure it, and decides as a full
 // evaluation does. `ran` is every probe and request the gate made.
 test('tools gate: an unmeasured target is evaluated on its own check and cells, with the verdict of a full evaluation', async (t) => {
-  const { full, gate, calls } = await servedPass(t);
+  const { full, gate, calls, write } = await servedPass(t);
   for (const [name, check, before, after, pass, ran] of [
     ['page weight now measured', 'page_weight', { down: '/tag/about/' }, {}, true, ['GET /tag/about/']],
     ['page weight still unmeasured', 'page_weight', { down: '/tag/about/' }, { down: '/tag/about/' }, false, ['GET /tag/about/']],
@@ -439,6 +439,26 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     const ran = calls();
     for (const probe of ['authoring', 'compare /about/@1440', 'editor /about/', 'theme', 'purchase']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
     assert.ok(!ran.includes('GET /'), String(ran));
+  });
+  await t.test('a derived page is recorded apart from the routes, with the checks that measured it', () => {
+    const url = 'https://pass.example/derived/', at = { route: '/post/derived/', source_route: '/derived/', width: null };
+    write('capture/website/derived/index.html', '<!doctype html><title>Page</title><p>Page</p>');
+    write('capture/capture-receipt.json', { producer: { name: 'data-liberation', version: '1.0.0' }, discoveryDiagnostics: [{ code: 'route_template_derived', url }],
+      routes: ['', 'about/', 'derived/'].map((route) => ({ path: `website/${route}index.html`, url: `https://pass.example/${route}` })) });
+    const imported = (...routes) => write('pass/site/wp-content/static-site-importer/run/materialization-receipt.json', { skipped_targets: routes.map(([source, wordpress_route]) => ({ source_path: `website/${source}/index.html`, wordpress_route })) });
+    const about = ['about', '/tag/about/'], authored = [{ route: '/derived/', checks: ['source_device_documents', 'authoring_parity'] }];
+    const held = (state, cells) => { const { routes, derived_routes } = full(state, cells && [{ cells }]); return [routes, derived_routes]; };
+    imported(about, ['derived', '/post/derived/']);
+    assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], authored]);
+    calls();
+    assert.deepEqual(held({ authoring: 'siblings' }, [{ route: '/about/', width: 1440 }, at]), [['/about/'], authored], 'a scope that names it opens it');
+    const ran = calls();
+    assert.ok(ran.includes('editor /about/'), String(ran));
+    const unopened = [{ route: '/derived/', checks: ['source_device_documents'] }];
+    assert.deepEqual(held({ authoring: 'siblings' }, [{ route: '/about/', width: 1440 }]), [['/about/'], unopened], 'another scope does not');
+    assert.deepEqual(held({ authoring: 'throws' }), [['/', '/about/'], unopened]);
+    imported(about);
+    assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], []], 'the import does not hold it');
   });
 });
 

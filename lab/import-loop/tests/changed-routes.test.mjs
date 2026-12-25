@@ -138,6 +138,62 @@ test('acceptance confirms only first-pass flags with a paired scoped measurement
   }
 });
 
+// An authoring finding on two compared pages and one derived page, which the
+// capture holds without a browser reference.
+test('a finding on a derived page is judged by its own check, and only where that check opened the page', () => {
+  const derived = '/post/derived/', failing = ['/about/', '/contact/', derived];
+  const at = (route) => ({ route: `/wp${route}`, source_route: route, width: null });
+  // `checks`: what measured the derived page; null when the import does not hold it.
+  const state = (parity, { checks = ['authoring_parity'], theme = 0, field = true, gap = false } = {}) => evaluation(cells({}), {
+    findings: [
+      { signature: 'parity', check: 'authoring_parity', severity: 'blocker', occurrences: parity.map(at) },
+      { signature: 'theme', check: 'theme_checks', severity: 'blocker', occurrences: Array.from({ length: theme }, () => ({ route: null, width: null })) },
+      ...(gap ? [{ signature: 'gap', check: 'authoring_parity', measured: false, severity: 'blocker', subject: 'authoring_parity', occurrences: [{ route: null, width: null, evidence: 'Timeout' }] }] : []),
+    ].filter((f) => f.occurrences.length),
+    coverage: ['theme_checks', ...(gap ? [] : ['authoring_parity'])].map((check) => ({ check, status: 'measured' })),
+    ...(field ? { derived_routes: checks ? [{ route: derived, checks }] : [] } : {}),
+  });
+  const same = { schema: 'import-loop/served-digests/v3', site: 'same', routes: Object.fromEntries(routes.map((route) => [route, 'same'])) };
+  const unopened = `import-loop-gate unmeasured side=candidate measurement=authoring_parity cells=${derived}@* reason="The check did not open this derived page"`;
+  const lostPage = `import-loop-gate unmeasured side=candidate measurement=route cells=${derived}@* reason="The import does not hold this route"`;
+  const flag = { theme: 1 };
+  for (const { label, before = state(failing), after, retry, trunk, skipped = null, pass, count, unmeasured, removed = 3, lines = [] } of [
+    { label: 'all fixed', after: state([]), pass: true, count: 0, unmeasured: false },
+    { label: 'all fixed, another flag open on trunk', after: state([], flag), retry: state([], flag), trunk: state(failing, flag), pass: true, count: 0, unmeasured: false },
+    { label: 'all fixed, against a trunk evaluated before derived pages were recorded', before: state(failing, { field: false }), after: state([], flag), retry: state([], flag), trunk: state(failing, flag), pass: true, count: 0, unmeasured: false },
+    { label: 'a retry opens the page', after: state([], { checks: [], gap: true }), retry: state([]), trunk: null, skipped: 'all_cleared', pass: true, count: 0, unmeasured: false, removed: 0 },
+    { label: 'a retry opens the page, against a trunk without the field', before: state(failing, { field: false }), after: state([], { checks: [], gap: true }), retry: state([]), trunk: state(failing), pass: true, count: 0, unmeasured: false, removed: 0 },
+    { label: 'a retry does not open the page', after: state([], { checks: [], gap: true }), retry: state([], { checks: [] }), trunk: null, skipped: 'candidate_unmeasured', pass: false, count: 0, unmeasured: true, removed: 0 },
+    { label: 'the derived page still fails', after: state([derived]), pass: true, count: 1, unmeasured: false, removed: 2 },
+    { label: 'the derived page and another still fail', after: state(failing), pass: false, count: 3, unmeasured: false, removed: 0 },
+    { label: 'the derived page was not opened', after: state([], { checks: ['owner_metadata'] }), pass: false, count: 0, unmeasured: true, removed: 2, lines: [unopened] },
+    { label: 'the derived page is lost', after: state([], { checks: null }), pass: false, count: 0, unmeasured: true, removed: 2, lines: [lostPage] },
+    { label: 'an evaluation without the field holds no derived page', after: state([], { field: false }), pass: false, count: 0, unmeasured: true, removed: 2, lines: [lostPage] },
+  ]) {
+    const scope = compareScope({ ...before, served_digests: same }, same, routes, null, failing.map(at), WIDTHS, (route) => route, false, [derived]);
+    assert.deepEqual(scope.cells.filter((c) => c.source_route === derived || c.route === derived), [at(derived)], `${label}: no visual or editor cell`);
+    assert.equal(scope.cells.filter((c) => c.width != null).length, 2 * WIDTHS.length, label);
+    const flags = acceptanceConfirmation(before, after, 'parity', scope);
+    assert.equal(flags.cells.length > 0, retry !== undefined, `${label}: needs a retry`);
+    if (retry) assert.equal(trunkConfirmation(before, scope, flags, retry).skipped, skipped, label);
+    const verdict = acceptanceVerdict(before, after, after, 'parity', scope, null, before, retry ? { ...flags, before: trunk, after: retry } : null);
+    assert.deepEqual([verdict.pass, verdict.own.after, verdict.own_unmeasured, verdict.visual_unmeasured], [pass, count, unmeasured, []], label);
+    // Between passes, too, an occurrence there compares only where both sides measured it.
+    const cleared = compareImports(before, after).blockers.removed.find((f) => f.signature === 'parity');
+    assert.equal(cleared ? cleared.before - cleared.after : 0, removed, label);
+    if (!retry) assert.deepEqual(unmeasuredLines([{ side: 'candidate', state: after, cells: scope.cells }], verdict, 'authoring_parity'), lines, label);
+  }
+  // Too little improved, with the derived page unopened or not: refused, and the page is named unmeasured.
+  for (const [checks, unmeasured] of [[['authoring_parity'], false], [[], true]]) {
+    const now = state(['/about/', '/contact/', derived].filter((route) => checks.length || route !== derived).concat('/about/'), { checks });
+    const stopped = stoppedVerdict(state(failing), now, now, 'parity', { finding_cells: failing.map(at), cells: failing.map(at) });
+    assert.deepEqual([stopped.pass, stopped.own_unmeasured], [false, unmeasured]);
+  }
+  // Out of scope, a finding on a derived page the import holds is kept, not dropped.
+  const [kept] = inheritRoutes(state(failing), state([]), routes, () => false, () => false).findings;
+  assert.deepEqual(kept.occurrences, failing.map(at));
+});
+
 // What a measurement of a site that stopped answering holds.
 const lost = { ...evaluation(['/', '/contact/'].map((route) => ({ ...cell(route, 390), scores: [], verified: false }))), routes: ['/', '/contact/'] };
 

@@ -50,8 +50,8 @@ const checkCandidate = (out, extra) => checkImport({ ...common, site: args['cand
 // Measures the candidate, selecting the scope once the import's digests are read.
 let decision, checks;
 const measureCandidate = (out, select) => checkCandidate(out, { inherit: before,
-  'check-scope': ({ digests, routes, templateReport, routeForUrl }) => {
-    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE));
+  'check-scope': ({ digests, routes, derivedRoutes, templateReport, routeForUrl }) => {
+    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE), derivedRoutes);
     return [select(decision)];
   },
 });

@@ -1,5 +1,5 @@
 import { routeOf } from './changed-routes.mjs';
-import { comparableFindings, compareImports, excess, measurementOf, occurrences, overlaps, ownChange, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
+import { comparableFindings, compareImports, derivedPage, excess, holdsRoute, measurementOf, occurrences, overlaps, ownChange, readsRoute, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
@@ -24,7 +24,7 @@ const uniqueCells = (cells) => [...new Map(cells.map((cell) => [keyOf(cell), cel
 const findingFor = (state, signature) => state.findings.find((finding) => finding.signature === signature);
 const gapsIn = (state, cells, measurement) => unmeasuredFindings(state.findings).filter((finding) =>
   measurementOf(finding) === measurement && finding.occurrences.some((o) => inScope(cells, o)));
-const missingRoutes = (state, cells) => cells.some((cell) => routeOf(cell) != null && !state.routes.includes(routeOf(cell)));
+const missingRoutes = (state, cells, measurement) => cells.some((cell) => routeOf(cell) != null && !readsRoute(state, routeOf(cell), measurement));
 // Whether a check that reports its coverage did not measure this state.
 const unobserved = (state, check) => ['editor', 'theme_checks', 'authoring_parity'].includes(check) && !state.coverage.some((entry) => entry.check === check && entry.status === 'measured');
 const visualFor = (state, cell) => state.visual.find((v) => keyOf(v) === keyOf(cell)) ?? null;
@@ -40,7 +40,7 @@ function baseGaps(before, signature, scope) {
   const own = findingFor(before, signature);
   const mine = (measurement, cell) => own && measurementOf(own) === measurement && (routeOf(cell) == null || inScope(scope.finding_cells, cell));
   return {
-    visual: (cell) => !mine('visual_parity', cell) && before.routes.includes(routeOf(cell)) && (!visualFor(before, cell)?.verified || driftedIn(before, cell)),
+    visual: (cell) => !mine('visual_parity', cell) && holdsRoute(before, routeOf(cell)) && (!visualFor(before, cell)?.verified || driftedIn(before, cell)),
     measurement: (measurement, cell) => !mine(measurement, cell) && gapsIn(before, [cell], measurement).length > 0,
   };
 }
@@ -59,9 +59,9 @@ const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'page_weight
 // Whether `after` opened a route that shows a route-less occurrence. One that
 // names its imported routes in its evidence is missing, not fixed, when none
 // of them was selected.
-function openedIn(before, after) {
+function openedIn(before, after, measurement) {
   const routes = new Set([...after.routes, ...[...before.findings, ...after.findings].flatMap((f) => f.occurrences)
-    .filter((o) => o.route != null && after.routes.includes(routeOf(o))).map((o) => o.route)]);
+    .filter((o) => o.route != null && readsRoute(after, routeOf(o), measurement)).map((o) => o.route)]);
   return (o) => {
     const shownOn = o.evidence?.routes ?? (o.evidence?.route ? [o.evidence.route] : []);
     return routeOf(o) != null || !shownOn.length || shownOn.some((route) => routes.has(route));
@@ -103,7 +103,7 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
     if (!state || !against) return [];
     if (!occurrences(left, scope.finding_cells)) return found(state).filter(selected);
     const finding = findingFor({ findings: comparableFindings(state, against) }, signature);
-    const opened = ROUTE_PROBES.includes(measurement) ? openedIn(before, against) : () => true;
+    const opened = ROUTE_PROBES.includes(measurement) ? openedIn(before, against, measurement) : () => true;
     return (finding?.occurrences || []).filter((o) => selected(o) && opened(o) && !loss(finding, state, o));
   };
   const base = { occurrences: [
@@ -144,7 +144,7 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
     if (shared.visual(cell)) return [];
     const ownGap = !first.before?.verified && reportsGap(findingFor(before, signature), cell);
     if (ownGap && first.after?.verified && !result.visual_unmeasured.includes(key)) return [];
-    if ((!first.before?.verified && before.routes.includes(cell.route)) || !first.after?.verified || result.visual_unmeasured.includes(key)) return [{ cell, first, kind: 'visual_unmeasured', ...(ownGap ? { own_gap: true } : {}) }];
+    if ((!first.before?.verified && holdsRoute(before, cell.route)) || !first.after?.verified || result.visual_unmeasured.includes(key)) return [{ cell, first, kind: 'visual_unmeasured', ...(ownGap ? { own_gap: true } : {}) }];
     if (result.visual_regressions.includes(key)) return [{ cell, first, kind: 'visual_regression' }];
     return [];
   });
@@ -160,7 +160,9 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
   const retryRoutes = (flag) => {
     if (!ROUTE_PROBES.includes(flag.measurement) || !flag.cells.some((cell) => routeOf(cell) == null)) return flag;
     const editor = ['editor', 'theme_checks'].includes(flag.measurement);
-    const routes = scope.cells.filter((c) => routeOf(c) != null && (!editor || c.width == null || c.width === 1440));
+    // Of these checks, only authoring parity needs no reference, so only it opens derived pages.
+    const reads = (route) => flag.measurement === 'authoring_parity' || !(derivedPage(before, route) || derivedPage(after, route));
+    const routes = scope.cells.filter((c) => routeOf(c) != null && reads(routeOf(c)) && (!editor || c.width == null || c.width === 1440));
     return { ...flag, cells: uniqueCells([...flag.cells, ...routes.map((c) => ({ route: routeOf(c), width: null }))]) };
   };
   const unmeasured = [...gaps].map(([measurement, cells]) => retryRoutes({ kind: 'measurement', measurement, cells: uniqueCells(cells) }));
@@ -174,7 +176,7 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
 function flagEvidence(state, flag) {
   const finding = findingFor(state, flag.signature);
   const scoped = finding && { ...finding, occurrences: finding.occurrences.filter((o) => inScope(flag.cells, o)) };
-  return { gaps: gapsIn(state, flag.cells, flag.measurement), missing_route: missingRoutes(state, flag.cells),
+  return { gaps: gapsIn(state, flag.cells, flag.measurement), missing_route: missingRoutes(state, flag.cells, flag.measurement),
     ...(flag.signature ? { count: occurrences(scoped), excess: excess(scoped) } : {}),
     not_observed: unobserved(state, flag.measurement) };
 }
@@ -282,7 +284,9 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const openGaps = pair ? [...pair.visual, ...pair.unmeasured] : [];
   const { own, proved: proof, unsettled, unfixed, viewGone: ownViewGone, retried, measurement: ownMeasurement } = ownProof(before, measured, signature, scope, repro, confirmation?.noise, pair, openGaps);
   const recoveredVisual = confirmation?.noise.filter((flag) => flag.kind === 'visual_unmeasured').map((flag) => flag.cell) ?? [];
-  const ownUnmeasured = ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !measured.routes.includes(routeOf(cell)))
+  // A retry can open a derived page the first run held but did not open.
+  const ownRead = (cell) => readsRoute(measured, routeOf(cell), ownMeasurement) || (holdsRoute(measured, routeOf(cell)) && retried(cell));
+  const ownUnmeasured = ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !ownRead(cell))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
     || gaps.some((gap) => measurementOf(gap) === ownMeasurement && gap.occurrences.some((o) => inScope([cell], o) && !retried(o))))
     || (unobserved(measured, ownMeasurement)
@@ -336,7 +340,8 @@ export function stoppedVerdict(before, measured, inherited, signature, scope, re
   return { pass: false, skipped: { reason: 'own_finding_not_proved', checks: checks.filter((check) => check !== ran).sort(),
     cells: selection && selection.cells.filter((cell) => routeOf(cell) != null).length - scope.cells.length },
     own: measured ? own : { ...own, after: null }, own_proved: false, own_unfixed: unfixed, own_repro: repro, own_view_gone: viewGone,
-    own_unmeasured: !measured || viewGone || gapsIn(state, scope.finding_cells, measurement).length > 0,
+    own_unmeasured: !measured || viewGone || gapsIn(state, scope.finding_cells, measurement).length > 0
+      || scope.finding_cells.some((cell) => derivedPage(before, routeOf(cell)) && !readsRoute(state, routeOf(cell), measurement)),
     own_site: { ...siteOwn, delta: measured ? siteOwn.after - siteOwn.before : null },
     blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
     unconfirmed: { blockers: [], visual: [] }, unmeasured_on_base: [], noise: [], confirmation_unmeasured: [],
@@ -365,8 +370,9 @@ function gapReason(evidence) {
 const withSubject = (subject, evidence) => [subject, gapReason(evidence)].filter(Boolean).join(': ');
 
 // What one measurement could not measure in `cells`: { measurement, cell, reason }.
-// `checks`: the checks whose missing coverage counted against the candidate.
-function gapEntries({ state, cells, checks = [] }) {
+// `checks`: the checks whose missing coverage counted against the candidate;
+// `ownCheck`: the finding's own, which has to open its derived pages.
+function gapEntries({ state, cells, checks = [], ownCheck }) {
   const entries = [];
   const add = (measurement, cell, reason) => entries.push({ measurement, cell: `${routeOf(cell) ?? '*'}@${cell.width ?? '*'}`, reason });
   for (const finding of state.findings) {
@@ -375,8 +381,9 @@ function gapEntries({ state, cells, checks = [] }) {
     for (const o of finding.occurrences) if (inScope(cells, o)) add(measurementOf(finding), o, withSubject(drift ? `${finding.check} ${finding.subject}` : finding.subject, o.evidence));
   }
   const routed = uniqueCells(cells.filter((cell) => routeOf(cell) != null).map(asCell));
-  const absent = new Set(routed.map(routeOf).filter((route) => !state.routes.includes(route)));
+  const absent = new Set(routed.map(routeOf).filter((route) => !holdsRoute(state, route)));
   for (const route of absent) add('route', { route }, 'The import does not hold this route');
+  if (ownCheck) for (const { route } of routed) if (!absent.has(route) && !readsRoute(state, route, ownCheck)) add(ownCheck, { route }, 'The check did not open this derived page');
   // A cell a capture finding explains (an unready source) has no unmeasured finding.
   for (const cell of routed) {
     if (cell.width == null || absent.has(cell.route) || !state.visual.length) continue;
@@ -411,7 +418,7 @@ export function unmeasuredLines(sides, result, ownCheck = null) {
   const unseen = (when, trunk) => result.confirmation_unmeasured.filter((flag) => flag.paired[when]?.not_observed && (!trunk || flag.trunk === trunk)).map((flag) => flag.measurement);
   const checks = { candidate: [ownCheck], candidate_retry: unseen('after'), trunk: unseen('before', 'first'), trunk_retry: unseen('before', 'retry') };
   const groups = new Map();
-  for (const { side, state, cells } of sides) for (const { measurement, cell, reason } of gapEntries({ state, cells, checks: checks[side] })) {
+  for (const { side, state, cells } of sides) for (const { measurement, cell, reason } of gapEntries({ state, cells, checks: checks[side], ownCheck })) {
     const key = JSON.stringify([side, measurement, oneLine(reason)]);
     groups.set(key, (groups.get(key) ?? new Set()).add(cell));
   }

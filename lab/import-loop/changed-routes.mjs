@@ -2,6 +2,7 @@
 // asset bytes trigger a template sample, not one comparison per linking route.
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
+import { holdsRoute } from './progress.mjs';
 export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v3';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
@@ -154,7 +155,7 @@ export async function servedDigests(wpUrl, routes, importedRoutes = new Map(), {
 
 export const routeOf = (cell) => cell.source_route ?? cell.route;
 
-export function compareScope(base, digests, routes, templateGroups, findingCells, widths, routeForUrl, clientChanged = false) {
+export function compareScope(base, digests, routes, templateGroups, findingCells, widths, routeForUrl, clientChanged = false, derivedRoutes = []) {
   const recorded = base.served_digests;
   const comparable = recorded?.schema === SERVED_DIGESTS_SCHEMA && recorded.routes;
   const reason = clientChanged ? 'capture_client_changed' : !comparable ? 'base_digests_missing'
@@ -166,9 +167,11 @@ export function compareScope(base, digests, routes, templateGroups, findingCells
     [representative, ...members].filter(Boolean).map(routeForUrl).find((route) => routes.includes(route))) : [];
   // Older captures without a group report still get a bounded site sample.
   const sampledRoutes = reason !== 'served_digests' && !sample.some(Boolean) ? routes.slice(0, 1) : [...new Set(sample.filter(Boolean))];
+  // A width selects visual and editor cells, which a derived page never has.
+  const selected = findingCells.map((cell) => (derivedRoutes.includes(routeOf(cell)) ? { ...cell, width: null } : cell));
   const cells = [...new Map([
-    ...findingCells,
-    ...[...new Set([...changedRoutes, ...sampledRoutes, ...findingCells.filter((cell) => cell.width == null && routeOf(cell) != null).map(routeOf)])].flatMap((route) => widths.map((width) => ({ route, width }))),
+    ...selected,
+    ...[...new Set([...changedRoutes, ...sampledRoutes, ...findingCells.filter((cell) => cell.width == null && routeOf(cell) != null && !derivedRoutes.includes(routeOf(cell))).map(routeOf)])].flatMap((route) => widths.map((width) => ({ route, width }))),
   ].map((cell) => [`${routeOf(cell)}@${cell.width ?? '*'}`, cell])).values()];
   const inheritedRoutes = routes.filter((route) => !cells.some((cell) => routeOf(cell) === route));
   return { finding_cells: findingCells, changed_routes: changedRoutes, sampled_routes: sampledRoutes, inherited_routes: inheritedRoutes, reason, cells };
@@ -178,8 +181,9 @@ export function compareScope(base, digests, routes, templateGroups, findingCells
 // widths of a partly measured route. Site-wide checks never inherit.
 export function inheritRoutes(base, result, routes, measuredCell, measuredVisual) {
   const findings = new Map(result.findings.map((f) => [f.signature, f]));
+  const held = { routes, derived_routes: result.derived_routes };
   for (const finding of base.findings || []) {
-    const occurrences = finding.occurrences.filter((o) => routes.includes(routeOf(o)) && !measuredCell(o.route, routeOf(o), o.width, finding));
+    const occurrences = finding.occurrences.filter((o) => holdsRoute(held, routeOf(o)) && !measuredCell(o.route, routeOf(o), o.width, finding));
     if (!occurrences.length) continue;
     const mine = findings.get(finding.signature);
     findings.set(finding.signature, mine ? { ...mine, occurrences: [...mine.occurrences, ...occurrences] } : { ...finding, occurrences });
