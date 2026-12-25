@@ -1007,7 +1007,7 @@ class Static_Site_Importer_Form_Seeder {
 		$visible = array_filter( $controls, static fn ( array $control ): bool => 'input' !== ( $control['tag'] ?? '' ) || 'hidden' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) );
 		// A diagnostic copy can lack the attributes, so markup that states them goes first.
 		$markup = self::source_form_markup( $form );
-		$stated = preg_grep( '/\b(?:size|cols)\s*=/i', $markup );
+		$stated = array_filter( $markup, static fn ( string $html ): bool => 1 === preg_match( '/\b(?:size|cols)\s*=/i', $html ) );
 		foreach ( array_merge( $stated, array_diff_key( $markup, $stated ) ) as $html ) {
 			$document = new DOMDocument();
 			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
