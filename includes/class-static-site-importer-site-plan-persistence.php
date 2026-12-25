@@ -697,6 +697,16 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt( $state, $publications->get_error_code() );
 			}
 		}
+		// Theme PHP loads on every request, so a file that does not parse takes
+		// the whole site down. Checked last: overlays append to functions.php.
+		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+		foreach ( $state['applied']['files'] as $file ) {
+			$target = (string) $file['target_path'];
+			$parses = str_ends_with( $target, '.php' ) ? Static_Site_Importer_Inert_Asset_Policy::validate_php( (string) file_get_contents( $state['theme_dir'] . '/' . $target ), $target ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify the written theme PHP.
+			if ( null !== $parses ) {
+				return self::failed_receipt_from_error( $state, $parses );
+			}
+		}
 		return null;
 	}
 
